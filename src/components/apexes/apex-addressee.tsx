@@ -1,7 +1,9 @@
-import { useDeferredValue, useMemo, useState } from "react"
+import { useDeferredValue, useEffect, useState } from "react"
 import { XIcon } from "lucide-react"
 import { ApexMark } from "@/components/ui/apex-mark"
-import { addressApex, routeSuggestion, unaddressApex, useApexAddressee, useApexList } from "@/state/apexes"
+import type { ApexEntry } from "@mako/host/contracts/apexes"
+import { ROUTE_MIN_WORDS, type RouteAnswer } from "@mako/host/contracts/routing"
+import { addressApex, dismissRoute, forgetRoute, routeDraft, unaddressApex, useApexAddressee, useApexList, useRouteDismissed } from "@/state/apexes"
 import { useWorktrees } from "@/state/worktrees"
 
 /** "To Mobile": the Apex a message from `@` goes to, above the draft, until it's sent or cleared. */
@@ -9,54 +11,95 @@ export function ApexAddresseeNote({ draft }: { draft: string }) {
   const apex = useApexAddressee((state) => state.to[draft])
   if (!apex) return null
   return (
-    <div data-apex-addressee={apex.name} className="flex min-w-0 items-center gap-1.5 px-4 pt-2.5 text-label text-faint">
-      <span className="flex h-6 min-w-0 shrink items-center gap-1.5 bg-fill-hover pr-0.5 pl-2 text-ui text-foreground">
+    <div data-apex-addressee={apex.name} data-apex-routed={apex.routed ? "" : undefined} className="flex min-w-0 items-center gap-1.5 px-4 pt-2.5 text-label text-faint">
+      <span title={apex.routed ? `Why ${apex.name}: ${apex.routed}` : undefined} className="flex h-6 min-w-0 shrink items-center gap-1.5 bg-fill-hover pr-0.5 pl-2 text-ui text-foreground">
         <ApexMark className="text-muted-foreground" />
         <span className="min-w-0 truncate">To {apex.name}</span>
         <button
           type="button"
           aria-label="Write here instead"
           title="Write here instead"
-          onClick={() => unaddressApex(draft)}
+          onClick={() => {
+            if (apex.routed) dismissRoute(draft, apex.thread)
+            unaddressApex(draft)
+          }}
           className="pressable flex size-5 shrink-0 items-center justify-center text-faint hover:text-foreground"
         >
           <XIcon className="size-3" />
         </button>
       </span>
+      {apex.routed ? <span className="min-w-0 truncate">{apex.routed}</span> : null}
     </div>
   )
 }
 
+/** How long a draft stays still before it's routed. */
+const ROUTE_STILL_MS = 600
+
 /**
- * A new Thread's message that one of the person's Apexes covers: its folder and purpose match, so the composer offers
- * to send it there instead, one tap; two that fit as well are both offered, the person choosing. Nothing when none
- * fits or the message is still a few words.
+ * A new Thread's draft that one of the person's Apexes handles, as the router judged it (`mako:apex-route`): on
+ * `clear` the draft is addressed to that Apex (the "To" chip above, its × keeping it here); on `likely` it's offered,
+ * one tap, with the second Apex that could be it beside; on doubt, nothing. It asks once the draft has six words and
+ * has been still a moment, and again as it changes.
  */
 export function ApexRouteNote({ draft, draftKey, folder, active }: { draft: string; draftKey: string; folder?: string; active: boolean }) {
   const apexes = useApexList()
-  const addressed = useApexAddressee((state) => state.to[draftKey] !== undefined)
+  const addressed = useApexAddressee((state) => state.to[draftKey])
+  const dismissed = useRouteDismissed((state) => state.drafts[draftKey])
   const words = useDeferredValue(draft)
-  const [dismissed, setDismissed] = useState<string | null>(null)
   const project = useWorktrees((state) => (folder ? state.folderMap(folder) ?? folder : undefined))
-  const route = useMemo(() => (active && words.trim().split(/\s+/).length >= 4 ? routeSuggestion(words, project, apexes.filter((apex) => apex.conversation)) : undefined), [active, words, project, apexes])
-  if (!route || addressed) return null
-  const fits = route.kind === "one" ? [route.apex] : route.apexes
-  const key = fits.map((apex) => apex.thread).join(",")
-  if (dismissed === key) return null
-  const send = (thread: string) => {
-    const apex = apexes.find((each) => each.thread === thread)
-    if (apex?.conversation) addressApex(draftKey, { thread: apex.thread, name: apex.name, conversation: apex.conversation })
+  const [answer, setAnswer] = useState<{ text: string; route: RouteAnswer } | undefined>(undefined)
+  const [offerClosed, setOfferClosed] = useState<string | null>(null)
+  const text = words.trim()
+  const wanted = active && text.split(/\s+/).length >= ROUTE_MIN_WORDS && apexes.some((apex) => apex.conversation && apex.description)
+  useEffect(() => {
+    if (!wanted) return
+    let current = true
+    const timer = setTimeout(() => {
+      void routeDraft(text, project).then((route) => {
+        if (current) setAnswer({ text, route })
+      })
+    }, ROUTE_STILL_MS)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [wanted, text, project])
+  // A draft sent or emptied starts over: what the person took off it was for those words.
+  useEffect(() => {
+    if (!draft.trim() && dismissed) forgetRoute(draftKey)
+  }, [draft, dismissed, draftKey])
+  const route = wanted && answer?.text === text ? answer.route : undefined
+  const to = route && "to" in route ? apexes.find((apex) => apex.thread === route.to && apex.conversation) : undefined
+  const also = route && "also" in route ? apexes.find((apex) => apex.thread === route.also && apex.conversation) : undefined
+  // What the router says of the words in the draft now, once it has said it: a stale answer moves nothing.
+  const settled = words === draft && (!wanted || answer?.text === text)
+  // Clear: addressed to it, unless the person took it off this draft already or chose an Apex themselves. A chip the
+  // router set goes again once the words no longer say so; one the person chose stays.
+  useEffect(() => {
+    if (!settled) return
+    const fits = route?.level === "clear" && to?.conversation ? to : undefined
+    if (addressed?.routed !== undefined && addressed.thread !== fits?.thread) unaddressApex(draftKey)
+    if (!fits || (addressed && addressed.thread === fits.thread) || (addressed && addressed.routed === undefined) || dismissed === fits.thread) return
+    addressApex(draftKey, { thread: fits.thread, name: fits.name, conversation: fits.conversation!, routed: route!.why })
+  }, [settled, route, to, addressed, dismissed, draftKey])
+  if (route?.level !== "likely" || !to || addressed) return null
+  const key = [to.thread, also?.thread].filter(Boolean).join(",")
+  if (offerClosed === key) return null
+  const send = (apex: ApexEntry) => {
+    if (apex.conversation) addressApex(draftKey, { thread: apex.thread, name: apex.name, conversation: apex.conversation })
   }
+  const fits = also ? [to, also] : [to]
   return (
-    <div data-apex-route={route.kind} className="flex min-w-0 flex-wrap items-center gap-1.5 px-4 pt-2.5 text-label text-faint">
+    <div data-apex-route="likely" title={route.why} className="flex min-w-0 flex-wrap items-center gap-1.5 px-4 pt-2.5 text-label text-faint">
       <ApexMark className="size-3" />
-      <span>{route.kind === "one" ? `${fits[0]!.name} covers this` : "Two of your Apexes cover this"}</span>
+      <span>{also ? `${to.name} or ${also.name} handles this` : `${to.name} handles this`}</span>
       {fits.map((apex) => (
-        <button key={apex.thread} type="button" data-apex-route-to={apex.name} title={apex.purpose} onClick={() => send(apex.thread)} className="pressable flex h-6 items-center bg-fill-hover px-2 text-ui text-foreground hover:bg-fill-selected">
+        <button key={apex.thread} type="button" data-apex-route-to={apex.name} title={apex.purpose} onClick={() => send(apex)} className="pressable flex h-6 items-center bg-fill-hover px-2 text-ui text-foreground hover:bg-fill-selected">
           Send to {apex.name}
         </button>
       ))}
-      <button type="button" aria-label="Keep it a new Thread" title="Keep it a new Thread" onClick={() => setDismissed(key)} className="pressable flex size-5 items-center justify-center text-faint hover:text-foreground">
+      <button type="button" aria-label="Keep it a new Thread" title="Keep it a new Thread" onClick={() => setOfferClosed(key)} className="pressable flex size-5 items-center justify-center text-faint hover:text-foreground">
         <XIcon className="size-3" />
       </button>
     </div>

@@ -21,7 +21,6 @@ import {
   parsePlan,
   planGaps,
   planText,
-  routeFor,
   ruleLayerLines,
   ruleParts,
   seedPlan,
@@ -161,18 +160,6 @@ try {
   assert.equal(apexDescription({ purpose: "The apps" }), "The apps", "a profile from before descriptions has its line")
   assert.equal(apexDescription({ purpose: "The apps", description: "The apps\nNot: web." }), "The apps\nNot: web.")
   assert.equal(apexDescription({ purpose: "The apps and iPad", description: "The apps\nNot: web." }), "The apps and iPad\nNot: web.", "a line an older build changed wins, over the rest it kept")
-
-  // ── Routing ──
-  const apexes = [
-    { thread: "a", name: "Mobile", purpose: "The iOS and Android apps, TestFlight builds", folder: "/m" },
-    { thread: "b", name: "Docs", purpose: "Public docs and the API reference", folder: "/m" },
-    { thread: "c", name: "Release", purpose: "Release trains and the changelog", folder: "/other" },
-  ]
-  const routed = routeFor("the android build crashes on launch", "/m", apexes)
-  assert.equal(routed?.kind === "one" ? routed.apex.name : routed, "Mobile")
-  assert.equal(routeFor("update the changelog", "/m", apexes), undefined, "an Apex in another folder isn't suggested")
-  assert.equal(routeFor("mobile docs for the api", "/m", apexes)?.kind, "two", "two that fit about as well: ask which")
-  assert.equal(routeFor("hello there", "/m", apexes), undefined)
 
   // ── The service on a real store ──
   const store = new ThreadStore(join(root, "threads.sqlite"), { now })
@@ -407,7 +394,7 @@ try {
   const reopened = new ThreadStore(join(root, "threads.sqlite"), { now })
   assert.deepEqual(reopened.apexes().map((apex) => apex.name).sort(), ["Docs", "Other folder work", "Phones", "Release"])
   reopened.close()
-  console.log("apexes: plan, digest, layers, routing, create, listing, promote, demote, gather, hand, rules and lessons hold")
+  console.log("apexes: plan, digest, layers, create, listing, promote, demote, gather, hand, rules and lessons hold")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

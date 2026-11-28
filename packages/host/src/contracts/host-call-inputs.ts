@@ -907,6 +907,7 @@ const inputs = {
       }),
     ]),
   "mako:apex-demote": () => z.tuple([z.string()]),
+  "mako:apex-describe-draft": () => z.tuple([z.string()]),
   "mako:apex-gather": () =>
     z.tuple([z.string(), z.array(z.string()), z.boolean().optional()]),
   "mako:apex-plan-answer": () =>
@@ -924,6 +925,8 @@ const inputs = {
         purpose: z.union([z.null(), z.string()]).optional(),
       }),
     ]),
+  "mako:apex-route": () =>
+    z.tuple([z.object({ text: z.string(), folder: z.string().optional() })]),
   "mako:apex-rule-save": () =>
     z.tuple([
       z.union([
@@ -3935,12 +3938,14 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-act", "conversations"],
   ["mako:apex-create", "conversations"],
   ["mako:apex-demote", "conversations"],
+  ["mako:apex-describe-draft", "conversations"],
   ["mako:apex-gather", "conversations"],
   ["mako:apex-plan-answer", "conversations"],
   ["mako:apex-plan-check", "conversations"],
   ["mako:apex-plan-read", "conversations"],
   ["mako:apex-plan-save", "conversations"],
   ["mako:apex-promote", "conversations"],
+  ["mako:apex-route", "conversations"],
   ["mako:apex-rule-save", "conversations"],
   ["mako:apex-rules-read", "conversations"],
   ["mako:apex-seen", "conversations"],

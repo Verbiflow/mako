@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react"
-import { apexDigest, routeFor, type ApexDigest, type ApexEntry, type ApexPlanReading, type RouteCandidate } from "@mako/host/contracts/apexes"
+import { apexDigest, type ApexDigest, type ApexEntry, type ApexPlanReading } from "@mako/host/contracts/apexes"
+import { ROUTE_TIMEOUT_MS, type RouteAnswer } from "@mako/host/contracts/routing"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import type { ListedApex, ListedSession } from "@mako/protocol/thread-listing"
 import { apexesStore, planAsksOf, type ApexElsewhere, type PlanAsk } from "@/state/apexes"
@@ -307,10 +308,16 @@ export function useWebPlanAsks(client: WebClient): WebPlanAsk[] {
 
 followListed()
 
-/** The Apex a new message most likely is for, on the Mac it starts on and in its folder: one, two to choose from, or none. */
-export function webRoute(text: string, deviceId: string | undefined, folder: string | undefined, apexes: readonly (ApexEntry & { deviceId: string })[]) {
-  const candidates: RouteCandidate[] = apexes
-    .filter((apex) => apex.conversation && (!deviceId || apex.deviceId === deviceId))
-    .map((apex) => ({ thread: apex.thread, name: apex.name, ...(apex.purpose && { purpose: apex.purpose }), ...(apex.folder && { folder: apex.folder }) }))
-  return routeFor(text, folder, candidates)
+/**
+ * Which of a Mac's Apexes a new Thread's message belongs to, asked of that Mac's router (`mako:apex-route`): the
+ * Apexes it names on `clear` or `likely`, the first the one it fits best; none on doubt, or when the Mac can't say in
+ * time, so the message goes as a Thread of its own.
+ */
+export async function webRoute(client: WebClient, deviceId: string, text: string, folder: string | undefined, apexes: readonly (ApexEntry & { deviceId: string })[]): Promise<(ApexEntry & { deviceId: string })[]> {
+  if (!apexes.some((apex) => apex.deviceId === deviceId && apex.conversation && apex.description)) return []
+  const asked = macCall<RouteAnswer>(client.gateway, client.deviceId, deviceId, "mako:apex-route", [{ text, ...(folder && { folder }) }])
+  const route = await Promise.race([asked, new Promise<undefined>((resolve) => setTimeout(resolve, ROUTE_TIMEOUT_MS + 1_000))]).catch(() => undefined)
+  if (!route || !("to" in route)) return []
+  const ids = [route.to, route.also].filter((id): id is string => id !== undefined)
+  return ids.flatMap((id) => apexes.find((apex) => apex.thread === id && apex.deviceId === deviceId && apex.conversation) ?? [])
 }

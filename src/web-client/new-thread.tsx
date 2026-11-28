@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { loadWebApexes, useEveryWebApex, webRoute } from "./apexes"
+import { ROUTE_MIN_WORDS } from "@mako/host/contracts/routing"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { CheckIcon, ChevronDownIcon, CloudIcon, FolderIcon, LaptopIcon, ShieldAlertIcon, ShieldIcon, XIcon } from "lucide-react"
@@ -117,7 +118,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   }
   const [status, setStatus] = useState<string | undefined>(undefined)
   const [failure, setFailure] = useState<string | undefined>(undefined)
-  // A message one of the person's Apexes covers: offered to it before a new Thread starts (`webRoute`), once per message.
+  // A message one of the person's Apexes handles: offered to it before a new Thread starts (`webRoute`), once per message.
   const apexes = useEveryWebApex()
   const [routing, setRouting] = useState<{ text: string; attachments: PromptAttachment[]; to: (ApexEntry & { deviceId: string })[] } | null>(null)
   const routedDevice = place?.kind === "mac" ? place.deviceId : undefined
@@ -231,12 +232,13 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     if (!place || !project || !harness) return false
     if (!text && !attachments.length) return false
     setFailure(undefined)
-    // No owner named: the Apex whose folder and purpose fit is offered first, both when two fit as well.
-    if (!adding && !asked && place.kind === "mac") {
-      const route = webRoute(text, place.deviceId, project, apexes.filter((apex) => apex.deviceId === place.deviceId))
-      if (route) {
-        const ids = route.kind === "one" ? [route.apex.thread] : route.apexes.map((each) => each.thread)
-        setRouting({ text, attachments, to: apexes.filter((apex) => ids.includes(apex.thread)) })
+    // No owner named: the Apex the Mac's router says handles it is offered first, with the second it may be.
+    if (!adding && !asked && place.kind === "mac" && text.trim().split(/\s+/).length >= ROUTE_MIN_WORDS) {
+      setStatus("Starting…")
+      const to = await webRoute(client, place.deviceId, text, project, apexes)
+      setStatus(undefined)
+      if (to.length) {
+        setRouting({ text, attachments, to })
         return false
       }
     }

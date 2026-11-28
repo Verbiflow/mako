@@ -111,6 +111,10 @@ const reads = [
   "mako:apexes",
   "mako:apex-plan-read",
   "mako:apex-rules-read",
+  /** Which Apex a draft belongs to: one utility-model call, kept ten minutes; it changes nothing. */
+  "mako:apex-route",
+  /** A description drafted for a Thread being made an Apex: one utility-model call; it keeps nothing. */
+  "mako:apex-describe-draft",
   "mako:rule-layers",
   /** A GitHub owner's avatar, kept on disk once fetched: asking again reaches the same picture. */
   "mako:repo-avatar",

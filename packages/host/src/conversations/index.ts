@@ -39,6 +39,7 @@ import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject,
 import { NativeRuns } from "./native-runs.js"
 import { declareAgentMethods } from "./agent-tools.js"
 import { declareApexMethods } from "./apex-methods.js"
+import { ApexRouter, type ApexRouterDeps } from "./routing.js"
 import { Apexes } from "./apexes.js"
 import { placeLink } from "./place-link.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
@@ -142,6 +143,8 @@ export interface Conversations {
   agents?: Agents
   /** Deliberate Apexes, their plans and rules, and the person's layered rules; none where the Thread store didn't open. */
   apexes?: Apexes
+  /** Which Apex a draft belongs to, by the person's utility model (`contracts/routing.ts`); with the Apexes. */
+  router?: ApexRouter
   native: NativeRequests
   continuation: ContinuationPlanner<unknown>
   /** Replies with their history as pages, for clients that page it. */
@@ -226,6 +229,8 @@ export interface ConversationsDeps {
   invoke: HostMethods["invoke"]
   /** The person's model choices for Fins (Settings › Fins) and what they use on each harness. */
   finDefaults?: Pick<FinDefaultsStore, "reading">
+  /** The person's utility model for routing, and where its spend goes; none on a host with no utility models. */
+  routing?: Pick<ApexRouterDeps, "model" | "record">
   /** This machine's build slots now, for a heavy suite's note (`build-slots-full`). */
   builds?(): { slots: number; holders: string[] }
   /** This device's Fins at once (`FinCapacity`); without it, `FIN_LIMIT`. */
@@ -290,6 +295,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const assessResume = resumingUnder(memory ?? undefined, restoring)
   let agents: Agents | undefined
   let apexes: Apexes | undefined
+  let router: ApexRouter | undefined
   /**
    * Makes again the worktree Mako retired from under a finished Fin, for conversation `id` about to run in `cwd`, and
    * says in its transcript how that went, once: the person reading the Fin's Thread sees where it works now, or why it
@@ -558,6 +564,22 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     })
     agents.apexes = apexes
     apexes.migrate()
+    if (deps.routing) {
+      const made = apexes
+      const store = () => threads.store ?? undefined
+      router = new ApexRouter({
+        apexes: () => made.list(),
+        // Its Fins' titles, newest first: the work it took lately, which says more of its area than an old description.
+        recent: (thread) => {
+          const kept = store()
+          if (!kept) return []
+          return [...kept.edges().children(thread)].sort((a, b) => b.createdAt - a.createdAt).slice(0, 3)
+            .flatMap((edge) => kept.thread(edge.child)?.title ?? edge.asked.brief?.objective?.split(/[.\n]/, 1)[0] ?? [])
+        },
+        working: (conversation) => live.session(conversation)?.status === "running",
+        ...deps.routing,
+      })
+    }
     await agents.resumeInSlices()
   }
   const native = new NativeRequests(join(dataRoot, "native-requests"), {
@@ -609,6 +631,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     runs,
     ...(agents && { agents }),
     ...(apexes && { apexes }),
+    ...(router && { router }),
     native,
     continuation,
     history,
@@ -696,7 +719,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return conversations.snapshotBudget.preview()
   })
   declareAgentMethods(methods, () => conversations.agents)
-  declareApexMethods(methods, () => conversations.apexes)
+  declareApexMethods(methods, () => conversations.apexes, () => conversations.router)
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))
   methods.handle("mako:conversation-settings", () => live.conversationSettings())
   methods.handle("mako:conversation-settings-set", (settings: ConversationSettings) => live.setConversationSettings(settings))
