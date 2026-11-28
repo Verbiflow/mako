@@ -1,4 +1,4 @@
-// Settings › Simulators as the production component draws it, from the mock bridge's fixture (`mock-simulators.ts`).
+// Settings › Integrations as the production component draws it, from the mock bridge's fixture (`mock-simulators.ts`).
 // `?theme=dark` draws the dark theme, anything else the light one; `&simulators=<scenario>` the line at one step;
 // `&details` opens Details. No host is touched.
 import { createRoot } from "react-dom/client"

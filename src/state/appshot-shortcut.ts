@@ -299,7 +299,7 @@ export async function readAppshotPermissions(): Promise<void> {
 /**
  * Ask macOS for the grants a capture needs, through the desktop app, which
  * explains each one in front of Mako's window and opens the right pane of
- * System Settings (`computer-permissions.ts`, as Settings › MCP's Allow does).
+ * System Settings (`computer-permissions.ts`, as Settings › Integrations's Allow does).
  */
 export async function requestAppshotPermissions(): Promise<void> {
   if (!hasBridge() || appshotShortcutStore.get().asking) return

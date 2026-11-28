@@ -31,7 +31,7 @@ const signIns = new McpSignIns({
 })
 
 // Every server that didn't start is kept, said once however many sessions report it, each with what fixes it: the
-// harness's own sign-in where it has one, else Settings › MCP. A Claude server needing sign-in that isn't a claude.ai
+// harness's own sign-in where it has one, else Settings › Integrations. A Claude server needing sign-in that isn't a claude.ai
 // connector, and a Codex server it couldn't connect to, stay visible.
 signIns.reported({ harness: "codex", server: "todoist", reason: "sign-in required" })
 signIns.reported({ harness: "codex", server: "todoist", reason: "sign-in required" })
@@ -49,7 +49,7 @@ assert.deepEqual(signIns.snapshot().servers.map(({ harness, server, reason, way 
 assert.equal(told.length, 5, "each server is said when it's first reported, not each time a session reports it")
 assert.ok(mcpServerUnreachable({ reason: "could not connect" }) && mcpServerUnreachable({ reason: "timed out" }), "an unreachable server is Settings' quiet status")
 assert.ok(!mcpServerUnreachable({ reason: "sign-in required" }) && !mcpServerUnreachable({ reason: "setup required" }))
-// A server with no sign-in to run is fixed in Settings › MCP: pressing for it runs nothing.
+// A server with no sign-in to run is fixed in Settings › Integrations: pressing for it runs nothing.
 await signIns.signIn("claude", "linear")
 assert.equal(signIns.snapshot().servers.some(({ server }) => server === "linear"), true)
 
@@ -83,4 +83,4 @@ assert.equal(timers[0]?.ms, MCP_SIGN_IN_KEPT_MS)
 timers[0]!.run()
 assert.equal(kept.snapshot().servers.length, 0, "unreported for an hour: gone")
 
-console.log("MCP sign-ins: the harnesses' own words read as sign-in; every server that didn't start is kept once, with its harness's sign-in or Settings › MCP; a command clears it once it exits 0 and says when it doesn't, a page clears it, an hour unreported clears it")
+console.log("MCP sign-ins: the harnesses' own words read as sign-in; every server that didn't start is kept once, with its harness's sign-in or Settings › Integrations; a command clears it once it exits 0 and says when it doesn't, a page clears it, an hour unreported clears it")

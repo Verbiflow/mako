@@ -11,7 +11,7 @@ import { useSession } from "@/state/session"
 import { simulatorSetup, useSimulatorSetup } from "@/state/simulator-setup"
 
 /**
- * Settings › Simulators: iPhone and iPad simulators on this Mac, from nothing to one agents can drive, as one calm
+ * Settings › Integrations: iPhone and iPad simulators on this Mac, from nothing to one agents can drive, as one calm
  * surface. Mako does every step it can and says what it's doing; the two that are the person's (their Apple ID for
  * Xcode, their password for Xcode's license) are said as what to do, with macOS's own prompts. Once set up, the same
  * card is the status: healthy, or what broke with the one press that repairs it.

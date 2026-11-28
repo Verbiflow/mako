@@ -43,7 +43,7 @@ mcp.ensure("/work")
 await new Promise((resolve) => setTimeout(resolve, 20))
 assert.deepEqual(channels(), [], "and once for a workspace")
 
-// Settings › MCP reads all of it, as it did.
+// Settings › Integrations reads all of it, as it did.
 await mcp.load()
 assert.deepEqual(channels().sort(), ["mako:browser-control-status", "mako:computer-driver", "mako:computer-permissions", "mako:mcp-discover"])
 console.log("control unasked: a window opening asks for the simulators as the person, and the composer's menu for the MCP servers alone; Settings reads the computer's grants, browsers and driver")

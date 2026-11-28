@@ -15,11 +15,9 @@ import { section as notifications } from "@/components/settings/sections/notific
 import { section as conversation } from "@/components/settings/sections/conversation"
 import { section as keyboard } from "@/components/settings/sections/keyboard"
 import { section as appshots } from "@/components/settings/sections/appshots"
-import { section as simulators } from "@/components/settings/sections/simulators"
 import { section as projects } from "@/components/settings/sections/projects"
 import { section as git } from "@/components/settings/sections/git"
 import { section as integrations } from "@/components/settings/sections/integrations"
-import { section as mcp } from "@/components/settings/sections/mcp"
 import { section as skills } from "@/components/settings/sections/skills"
 import { section as nativeAuthoring } from "@/components/settings/sections/native-authoring"
 import { section as plugins } from "@/components/settings/sections/plugins"
@@ -42,11 +40,9 @@ const SECTIONS: readonly SettingsSection[] = [
   projects,
   git,
   integrations,
-  mcp,
   skills,
   nativeAuthoring,
   plugins,
-  simulators,
   account,
   devices,
   updates,

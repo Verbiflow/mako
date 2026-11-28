@@ -361,7 +361,7 @@ console.log("Markers: one quiet line each in the tool column; attention is the h
 /* ------------------------------------------------------------------ */
 
 const setup = draw(streamed([...signIn.map(marker), go, { kind: "text", id: "a", text: "Going ahead." }]))
-// A server that didn't start is said once, with its way in, in the rail and Settings › MCP (`McpSignIns`): never in the conversation.
+// A server that didn't start is said once, with its way in, in the rail and Settings › Integrations (`McpSignIns`): never in the conversation.
 assert.doesNotMatch(text(setup), /MCP server/, "no MCP line in the conversation")
 assert.equal(setup.match(/data-event-line/g)?.length ?? 0, 0, "three notices, none drawn")
 const history = draw(saved([...signIn.map((note): ThreadEntry => ({ kind: "event", ...note })), { kind: "user", text: "Go" }, say("Going ahead.")]))

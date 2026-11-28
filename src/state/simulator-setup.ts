@@ -3,7 +3,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
 /**
- * Settings › Simulators, as the host follows it (`mako:simulator-setup`, then its `simulator-setup` events): this
+ * Settings › Integrations, as the host follows it (`mako:simulator-setup`, then its `simulator-setup` events): this
  * store only mirrors the line, so every window says the same. Each step is read from Xcode's own tools on the host;
  * nothing here decides a step is done.
  */

@@ -4,53 +4,19 @@ import { cn } from "@/lib/utils"
 import type { McpSyncTarget } from "@/lib/types"
 import { mcp, useMcp } from "@/state/mcp"
 import { AlertTriangleIcon, RefreshCwIcon } from "lucide-react"
-import { BrowserConnections } from "./browser-connections"
 import { DesktopPermissions } from "./desktop-permissions"
 import { Shimmer } from "@/components/ui/shimmer"
 import { authoring, useAuthoring } from "@/state/native-authoring"
 import { McpPlaces } from "./mcp-places"
-import { McpSignInsList } from "./mcp-sign-ins"
 
-export function McpSection() {
+/** Computer use on this Mac: the grants it needs, and the driver Mako verified. Part of Settings › Integrations. */
+export function ComputerUse() {
   const state = useMcp((value) => value)
-  const [targets, setTargets] = useState<McpSyncTarget[]>([])
-  const [scope, setScope] = useState<"user" | "workspace">("user")
-
-  const authoringViews = useAuthoring((value) => value.catalog?.views)
-  const applied = useAuthoring((value) => value.applied)
-  const authoringError = useAuthoring((value) => value.error)
-  const authoringNotice = useAuthoring((value) => value.notice)
-  const mcpViews = (authoringViews ?? []).filter((view) => view.family === "mcp" && !view.absent)
-
   useEffect(() => {
     void mcp.load()
-    void authoring.load()
   }, [])
-
-  // A switch or removal changed an agent's file: the registry reads them again.
-  useEffect(() => {
-    if (applied) void mcp.load()
-  }, [applied])
-
-  const snapshot = state.snapshot
-  const orderedServers = snapshot
-    ? [
-        ...snapshot.servers.filter((server) => !server.managed),
-        ...snapshot.servers.filter((server) => server.managed),
-      ]
-    : []
-  const toggleTarget = (target: McpSyncTarget) => {
-    setTargets((current) =>
-      current.some((candidate) => sameTarget(candidate, target))
-        ? current.filter((candidate) => !sameTarget(candidate, target))
-        : [...current, target]
-    )
-  }
-
   return (
-    <div>
-      <McpSignInsList />
-      <BrowserConnections />
+    <>
       {state.permissions?.supported ? (
         <section
           aria-label="Computer use"
@@ -117,15 +83,58 @@ export function McpSection() {
         </div>
       ) : null}
 
+    </>
+  )
+}
+
+/**
+ * The MCP servers in every agent's own settings, and the copies Mako makes of one agent's into another's: part of
+ * Settings › Integrations.
+ */
+export function McpServers() {
+  const state = useMcp((value) => value)
+  const [targets, setTargets] = useState<McpSyncTarget[]>([])
+  const [scope, setScope] = useState<"user" | "workspace">("user")
+
+  const authoringViews = useAuthoring((value) => value.catalog?.views)
+  const applied = useAuthoring((value) => value.applied)
+  const authoringError = useAuthoring((value) => value.error)
+  const authoringNotice = useAuthoring((value) => value.notice)
+  const mcpViews = (authoringViews ?? []).filter((view) => view.family === "mcp" && !view.absent)
+
+  useEffect(() => {
+    void mcp.load()
+    void authoring.load()
+  }, [])
+
+  // A switch or removal changed an agent's file: the registry reads them again.
+  useEffect(() => {
+    if (applied) void mcp.load()
+  }, [applied])
+
+  const snapshot = state.snapshot
+  const orderedServers = snapshot
+    ? [
+        ...snapshot.servers.filter((server) => !server.managed),
+        ...snapshot.servers.filter((server) => server.managed),
+      ]
+    : []
+  const toggleTarget = (target: McpSyncTarget) => {
+    setTargets((current) =>
+      current.some((candidate) => sameTarget(candidate, target))
+        ? current.filter((candidate) => !sameTarget(candidate, target))
+        : [...current, target]
+    )
+  }
+
+  return (
+    <div>
       {state.status === "loading" && !snapshot ? (
         <p className="text-ui text-faint"><Shimmer text="Reading provider configurations…" /></p>
       ) : null}
 
       {snapshot ? (
         <>
-          <p className="mb-3 text-label text-muted-foreground">
-            MCP servers from your agents’ settings.
-          </p>
           <div className="flex items-center justify-between pt-2 pb-1">
             <Eyebrow className="px-0">Sync to</Eyebrow>
             <span className="flex bg-raised p-0.5 text-label">

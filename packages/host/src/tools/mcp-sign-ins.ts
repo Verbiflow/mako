@@ -33,7 +33,7 @@ export const MCP_SIGN_IN_KEPT_MS = 60 * 60_000
 
 /**
  * Every MCP server a harness couldn't start, kept from what sessions report, each with the one thing that fixes it:
- * the harness's own sign-in where it has one, else Settings › MCP. Each is logged when first reported. A sign-in that
+ * the harness's own sign-in where it has one, else Settings › Integrations. Each is logged when first reported. A sign-in that
  * finishes clears its server; any line not reported again within `MCP_SIGN_IN_KEPT_MS` goes, and is back if the
  * harness reports it again.
  */

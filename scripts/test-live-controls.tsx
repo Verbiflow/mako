@@ -758,7 +758,7 @@ assert.match(failedMarkup, /class="[^"]*text-negative">Turn failed/, "a failure 
 assert.doesNotMatch(failedMarkup, /aria-expanded/, "a marker without a body is not a control")
 const setupMarkup = markerExchange(mcpServerFailedEvent("linear", "could not connect"), mcpServerFailedEvent("drive", "sign-in required"),
   {label:"Model changed",detail:"gpt-5 → gpt-5-mini"})
-// An MCP server that didn't start is said once, with its way in, in the rail and Settings › MCP (`McpSignIns`), never in
+// An MCP server that didn't start is said once, with its way in, in the rail and Settings › Integrations (`McpSignIns`), never in
 // the conversation; the turn's own marker beside them still reads.
 assert.doesNotMatch(setupMarkup, /MCP server|>linear|>drive|could not connect/, "no MCP line in the conversation")
 assert.match(setupMarkup, /Model changed<\/span><span class="[^"]*">gpt-5 → gpt-5-mini/, "the turn marker beside them keeps its line")

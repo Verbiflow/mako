@@ -29,7 +29,7 @@ export function stampedCaller(caller: SimulatorCaller, client = hostClient()): S
   return client.startsWith(THROUGH_GATEWAY) ? { ...rest, via: { from: client.slice(THROUGH_GATEWAY.length) } } : rest
 }
 
-/** Settings › Simulators' setup line, and `mako:simulators-<verb>`: every door's one way to a simulator. */
+/** Settings › Integrations' setup line, and `mako:simulators-<verb>`: every door's one way to a simulator. */
 export function declareSimulatorMethods(methods: MethodTable, setup: Pick<SimulatorSetupFollower, "read" | "press">, simulators: Simulators): void {
   methods.handle("mako:simulator-setup", (refresh?: boolean) => setup.read(refresh === true))
   methods.handle("mako:simulator-setup-press", (fix: SetupFix, input?: { folder?: string; allowed?: boolean }) => setup.press(fix, input))

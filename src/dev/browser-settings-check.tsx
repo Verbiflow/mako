@@ -1,6 +1,7 @@
 // Isolated fixture for the production Settings component; never an app entry.
 import { createRoot } from "react-dom/client"
-import { McpSection } from "@/components/settings/mcp-section"
+import { BrowserConnections } from "@/components/settings/browser-connections"
+import { ComputerUse, McpServers } from "@/components/settings/mcp-section"
 import { mcpStore } from "@/state/mcp"
 import { installMockBridge } from "./mock-bridge"
 import type { BrowserControlStatus } from "@/lib/types"
@@ -81,6 +82,6 @@ window.mako!.browserControlStatus = async () => mcpStore.get().browsers
 createRoot(document.getElementById("root")!).render(
   <main className="mx-auto max-w-2xl px-6 py-8">
     <p className="mb-6 text-label text-faint">Settings / Tools</p>
-    <McpSection />
+    <><BrowserConnections /><ComputerUse /><McpServers /></>
   </main>
 )

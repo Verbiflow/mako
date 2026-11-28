@@ -28,7 +28,7 @@ import { SimulatorUnsupported, type SimulatorHost } from "@mako/host/control/sim
 import { PINNED_TOOLS } from "@mako/host/control/simulators/tools"
 
 /**
- * Settings › Simulators' setup line, read from what Xcode's own tools say: the Command Line Tools alone (as on a Mac
+ * Settings › Integrations' setup line, read from what Xcode's own tools say: the Command Line Tools alone (as on a Mac
  * that never had Xcode, whose words here are a real Mac's), an Xcode not finished, one without its runtime, every step
  * done, and one that was ready and broke. Then the one-Thread-at-a-time rules of `Simulators`.
  */
@@ -529,7 +529,7 @@ test("on a Mac without Xcode, every door hears why, in the setup line's words", 
   const simulators = new Simulators({ hosts: [new LocalSimulatorHost({ setup: async () => setup, folder: scratch })], consent: async () => [], agent: () => undefined })
   const listed = await simulators.list({ kind: "person" })
   assert.ok("hosts" in listed)
-  assert.deepEqual(listed.hosts[0]?.platforms.ios, { ready: false, blocker: "no-xcode", why: "This Mac has no Xcode, so no iOS Simulator.", fix: "Settings › Simulators" })
+  assert.deepEqual(listed.hosts[0]?.platforms.ios, { ready: false, blocker: "no-xcode", why: "This Mac has no Xcode, so no iOS Simulator.", fix: "Settings › Integrations" })
   assert.deepEqual(listed.simulators, [])
   const opened = await simulators.open({ kind: "person" }, { host: "local", simulator: "anything" })
   assert.deepEqual(opened, { refused: "unavailable", why: "This Mac has no Xcode, so no iOS Simulator." })

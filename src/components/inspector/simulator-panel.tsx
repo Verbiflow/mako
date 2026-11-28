@@ -29,7 +29,7 @@ export function SimulatorPanel() {
           title="No simulator yet"
           body={host && !host.platforms.ios.ready ? host.platforms.ios.why : "Set up an iPhone and an iPad, and agents' Safari shows here as they drive it."}
           action={
-            <Action tone="outline" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "simulators" }))}>
+            <Action tone="outline" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#simulators" }))}>
               Set up simulators
             </Action>
           }
