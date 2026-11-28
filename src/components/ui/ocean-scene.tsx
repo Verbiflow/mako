@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react"
-import { usePrefs, type OceanTone } from "@/state/prefs"
 import { OceanFin } from "./ocean-fin"
 import oceanEngraving from "/artwork/mako-ocean-engraving.webp?url"
 
@@ -9,6 +8,9 @@ import oceanEngraving from "/artwork/mako-ocean-engraving.webp?url"
  */
 const OCEAN_REST_MS = 30_000
 const WAKING_INPUT = ["pointermove", "pointerdown", "keydown", "wheel"] as const
+
+/** The engraving's two inks: the warm one Mako shows, and a silver study kept for the design pages. */
+export type OceanTone = "ink" | "moon"
 
 /**
  * The engraving stays still. A small, blended light layer moves over the water while the window
@@ -21,9 +23,8 @@ export function OceanScene({
   tone?: OceanTone
   animated?: boolean
 }) {
-  const preference = usePrefs((prefs) => prefs.oceanTone)
-  const motionPreference = usePrefs((prefs) => prefs.oceanMotion)
-  const motion = animated ?? motionPreference
+  // The light moves unless the caller holds it, and never under macOS's Reduce motion (below).
+  const motion = animated ?? true
   const scene = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = scene.current
@@ -81,7 +82,7 @@ export function OceanScene({
     <div
       ref={scene}
       className="ocean-scene"
-      data-ocean-tone={tone ?? preference}
+      data-ocean-tone={tone ?? "ink"}
       aria-hidden="true"
     >
       <img

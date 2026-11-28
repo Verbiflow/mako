@@ -94,14 +94,12 @@ function CloneInto() {
 
 function ChangesView() {
   const layout = usePrefs((prefs) => prefs.changesView)
-  const diffStyle = usePrefs((prefs) => prefs.diffStyle)
-  const wrapDiff = usePrefs((prefs) => prefs.wrapDiff)
   const filesView = usePrefs((prefs) => prefs.filesView)
   return (
     <section className="flex flex-col gap-3">
       <div>
         <h3 className="text-ui font-medium">Changes</h3>
-        <p className="mt-0.5 text-label text-muted-foreground">How the Changes panel shows your working tree. Both commit, push and open pull requests the same way.</p>
+        <p className="mt-0.5 text-label text-muted-foreground">How the Changes panel shows your working tree. Both commit, push and open pull requests the same way. Diff style and line wrap are the buttons above each diff.</p>
       </div>
       <div role="radiogroup" aria-label="Changes layout" className="grid grid-cols-2 gap-3">
         <LayoutChoice value="files" chosen={layout} title="Files" description="The changed files, with staging on each. A diff opens as a tab.">
@@ -112,17 +110,6 @@ function ChangesView() {
         </LayoutChoice>
       </div>
       <ListCard>
-        <SettingRow title="Diff style" description="Side by side needs a wide panel; maximize Changes into the center for it.">
-          <Segmented
-            label="Diff style"
-            value={diffStyle}
-            options={[{ value: "unified", label: "Unified" }, { value: "split", label: "Side by side" }]}
-            onChange={(next) => setPref("diffStyle", next)}
-          />
-        </SettingRow>
-        <SettingRow title="Wrap long lines" description="Off scrolls each line sideways instead.">
-          <Toggle label="Wrap long lines" on={wrapDiff} onChange={() => setPref("wrapDiff", !wrapDiff)} />
-        </SettingRow>
         <SettingRow title="Files list" description="A folded tree, or each folder once with its files under it.">
           <Segmented
             label="Files list"

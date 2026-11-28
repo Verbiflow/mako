@@ -143,7 +143,7 @@ export function NotificationsSection() {
         <ListCard>
           <SettingRow
             title="Interface sounds"
-            description="A quiet cue when a reply lands in front of you; banners carry their own"
+            description="A quiet cue when a reply lands in front of you. Off, desktop banners arrive silently too"
           >
             <Toggle
               label="Interface sounds"

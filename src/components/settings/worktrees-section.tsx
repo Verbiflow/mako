@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { FolderOpenIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
+import { FolderOpenIcon, Trash2Icon } from "lucide-react"
 import type { WorktreeRetentionReport, WorktreeRetentionSettings, WorktreeInventory } from "@mako/host/contracts/thread-worktrees"
 import { Action, Blank, Chip, IconAction, ListCard, ListCardRow, SettingRow, Toggle } from "@/components/ui/kit"
 import { Shimmer } from "@/components/ui/shimmer"
@@ -134,10 +134,6 @@ export function WorktreesSection() {
               <span className="flex-1 text-label text-faint">
                 {worktrees.length ? `${plural(worktrees.length, "worktree")} · ${formatBytes(measured)} of their own files` : ""}
               </span>
-              <Action tone="outline" size="xs" disabled={busy} onClick={() => void act(async () => {})}>
-                <RefreshCwIcon className="size-3" />
-                Refresh
-              </Action>
               <Action
                 tone="outline"
                 size="xs"

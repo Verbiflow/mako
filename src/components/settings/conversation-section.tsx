@@ -8,7 +8,6 @@ import { localWords } from "@mako/protocol/computer-words"
 
 export function ConversationSection() {
   const showThinking = usePrefs((prefs) => prefs.showThinking)
-  const autoDiff = usePrefs((prefs) => prefs.autoOpenDiff)
   const steerOnEnter = usePrefs((prefs) => prefs.steerOnEnter)
   const settings = useConversationSettings((store) => store.settings)
   useEffect(() => {
@@ -77,16 +76,6 @@ export function ConversationSection() {
           label="Show reasoning"
           on={showThinking}
           onChange={() => togglePref("showThinking")}
-        />
-      </SettingRow>
-      <SettingRow
-        title="Open the diff on select"
-        description="Off keeps the changes panel as a plain list"
-      >
-        <Toggle
-          label="Open the diff on select"
-          on={autoDiff}
-          onChange={() => togglePref("autoOpenDiff")}
         />
       </SettingRow>
     </ListCard>

@@ -1,14 +1,11 @@
+import { useState } from "react"
 import { createRoot } from "react-dom/client"
 import { OceanScene } from "@/components/ui/ocean-scene"
 import { MakoMark } from "@/components/ui/mako-mark"
-import { setPref, usePrefs } from "@/state/prefs"
 import "../index.css"
 
-// The selected treatment, not a gallery of alternatives.
-setPref("oceanTone", "ink")
-
 export function Studies() {
-  const motion = usePrefs((prefs) => prefs.oceanMotion)
+  const [motion, setMotion] = useState(true)
   return (
     <div className="flex h-full flex-col bg-background text-ui text-foreground">
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-6">
@@ -18,7 +15,7 @@ export function Studies() {
         <button
           type="button"
           aria-pressed={motion}
-          onClick={() => setPref("oceanMotion", !motion)}
+          onClick={() => setMotion(!motion)}
           className="pressable ocean-preview-controls px-3 py-1.5 text-muted-foreground hover:bg-fill-hover hover:text-foreground focus-visible:outline focus-visible:outline-1"
         >
           {motion ? "Pause animation" : "Play animation"}
