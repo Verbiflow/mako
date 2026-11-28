@@ -51,7 +51,7 @@ import type { RetiredWorktree, ThreadWorktree } from "../contracts/thread-worktr
 import type { ThreadPurpose, ThreadPurposeKind } from "../contracts/thread-purposes.js"
 import type { ThreadTitleEntry } from "../contracts/thread-titles.js"
 import { WorkStatusSchema, type ThreadMarkChange, type ThreadMarkEntry } from "../contracts/thread-marks.js"
-import { ApexProfileSchema, type ApexProfile } from "../contracts/apexes.js"
+import { ApexProfileSchema, RetiredFinsSchema, type ApexProfile, type RetiredFins } from "../contracts/apexes.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironmentValues } from "../contracts/thread-environments.js"
 import { FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -109,6 +109,8 @@ export const THREAD_STORE_MIGRATION = 7
  */
 /** The fields of a profile this build knows: a row keeps the rest a newer build added. */
 const APEX_FIELDS: ReadonlySet<string> = new Set(ApexProfileSchema.keyof().options)
+/** Fields an earlier build kept that this one migrated away: a row written again drops them. */
+const RETIRED_APEX_FIELDS: ReadonlySet<string> = new Set(["fins"])
 
 const OPEN_WAIT_MS = 5000
 const WRITE_WAIT_MS = 1000
@@ -2584,6 +2586,16 @@ export class ThreadStore {
     return row ? ApexProfileSchema.safeParse(JSON.parse(RecordRowSchema.parse(row).record)).data : undefined
   }
 
+  /**
+   * The Fins' defaults an earlier build kept on an Apex's row, which a migration reads once: undefined when it has
+   * none, an empty set when it has some this build can't read (they're dropped all the same).
+   */
+  retiredFins(thread: string): RetiredFins | undefined {
+    const row = this.sql("SELECT record FROM apexes WHERE thread_id = ?").get(thread)
+    const fins = row ? LooseRecordSchema.safeParse(JSON.parse(RecordRowSchema.parse(row).record)).data?.fins : undefined
+    return fins === undefined ? undefined : RetiredFinsSchema.safeParse(fins).data ?? {}
+  }
+
   /** Keeps an Apex's profile, over the fields a newer build added to the row it replaces. */
   keepApex(profile: ApexProfile): ApexProfile {
     const parsed = ApexProfileSchema.parse(profile)
@@ -2592,7 +2604,7 @@ export class ThreadStore {
       const kept = this.sql("SELECT record FROM apexes WHERE thread_id = ?").get(parsed.thread)
       const before = kept ? LooseRecordSchema.safeParse(JSON.parse(RecordRowSchema.parse(kept).record)).data : undefined
       // Only what this build doesn't know stays from the row before: a field it knows and left out is cleared.
-      const added = before ? Object.fromEntries(Object.entries(before).filter(([key]) => !APEX_FIELDS.has(key))) : undefined
+      const added = before ? Object.fromEntries(Object.entries(before).filter(([key]) => !APEX_FIELDS.has(key) && !RETIRED_APEX_FIELDS.has(key))) : undefined
       const record = JSON.stringify({ ...added, ...parsed })
       this.sql(`INSERT INTO apexes (thread_id, record, updated_at) VALUES (?, ?, ?)
         ON CONFLICT (thread_id) DO UPDATE SET record = excluded.record, updated_at = excluded.updated_at`).run(parsed.thread, record, this.now())

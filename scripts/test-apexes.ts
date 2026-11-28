@@ -369,7 +369,7 @@ try {
   const raw = new DatabaseSync(join(root, "threads.sqlite"))
   const rowOf = (id: string) => JSON.parse(String(raw.prepare("SELECT record FROM apexes WHERE thread_id = ?").get(id)!.record))
   raw.prepare("INSERT INTO apexes (thread_id, record, updated_at) VALUES (?, ?, ?)").run(old.thread, JSON.stringify({ thread: old.thread, name: "Release", purpose: "Release trains and the changelog", fins: { harness: "codex", run: "here" }, createdAt: 5, from: "thread", by: "person", newer: "a field a later build added" }), 5)
-  raw.prepare("INSERT INTO apexes (thread_id, record, updated_at) VALUES (?, ?, ?)").run(changed.thread, JSON.stringify({ thread: changed.thread, name: "Phones", purpose: "Phones and tablets", description: "Phones\nNot: the API (Backend).", createdAt: 6, from: "thread", by: "person" }), 6)
+  raw.prepare("INSERT INTO apexes (thread_id, record, updated_at) VALUES (?, ?, ?)").run(changed.thread, JSON.stringify({ thread: changed.thread, name: "Phones", purpose: "Phones and tablets", description: "Phones\nNot: the API (Backend).", fins: { harness: "claude", model: "claude-opus-5-5", run: "device:studio" }, createdAt: 6, from: "thread", by: "person" }), 6)
   assert.equal(store.apex(old.thread)?.description, undefined)
   assert.equal(service.list().find((each) => each.thread === old.thread)?.description, "Release trains and the changelog", "read before it's migrated")
   service.migrate()
@@ -377,7 +377,13 @@ try {
   assert.equal(store.apex(old.thread)?.description, "Release trains and the changelog", "migrated: its line is its description")
   assert.equal(store.apex(old.thread)?.purpose, "Release trains and the changelog", "and the line stays for older builds")
   assert.equal(rowOf(old.thread).newer, "a field a later build added", "what a later build added stays")
+  assert.equal(rowOf(old.thread).fins, undefined, "the Fins' defaults are dropped once migrated")
+  assert.equal(rowOf(old.thread).owner?.kind, "person", "and it is the person's")
+  assert.equal(readFileSync(join(root, "user", "apexes", old.thread, "RULES.md"), "utf8"), "- Start your Fins on harness codex (agents_start harness, model) unless a Fin rule or the person names another.\n", "and kept as a line of its own rules, which it reads; once, however often it runs")
   assert.equal(service.list().find((each) => each.thread === changed.thread)?.description, "Phones and tablets\nNot: the API (Backend).", "a line an older build changed wins, over the rest it kept")
+  assert.equal(readFileSync(join(root, "user", "apexes", changed.thread, "RULES.md"), "utf8"), "- Start your Fins on harness claude, model claude-opus-5-5 (agents_start harness, model) unless a Fin rule or the person names another.\n- Run your Fins on studio when it's online (agents_start place: device:studio) unless the work needs another place.\n")
+  assert.match(service.standing(changed.conversation, new Set())["rules:apex"]!, /Run your Fins on studio/, "the Apex reads them in its note")
+  assert.equal(rowOf(changed.thread).fins, undefined)
   raw.close()
 
   // A reopened store keeps the profiles.

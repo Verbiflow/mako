@@ -1311,7 +1311,9 @@ wins, `apexDescription`), `from: new|thread`, `seenAt`, and `needsSaid`) and its
 `<user root>/apexes/<thread>/` (`PLAN.md`, `RULES.md`, `FIN-RULES.md`), which every window and the phone read through
 this host (`mako:apex-*`). A profile from before descriptions takes its line as its description once, as the host
 opens (`Apexes.migrate`). There are no kinds: what it's for is its description, read whole in its role line, and every
-device's list carries it (`ListedApex.description`, link version 34; before it, the line alone). Making one runs no
+device's list carries it (`ListedApex.description`, link version 34; before it, the line alone). The profile holds no
+harness, model or place for its Fins: an earlier build's Fins' defaults became lines of the Apex's own rules
+(`finDefaultsAsRules`), which it reads since it's the one that starts them, and the field is dropped once migrated. Making one runs no
 turn: its first is the first task it gets, which is told it's new and to write the lasting parts of its description
 into its rules and plan first. Made from the New Apex form or the palette (`mako:apex-create`,
 its profile written with its Session before its harness starts, `LiveStartOptions.apex`), from any Thread's menu

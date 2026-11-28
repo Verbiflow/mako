@@ -317,7 +317,6 @@ export const APEX_TOOL: ThreadToolDefinition = {
       name: "A short name, as the person said it.",
       description: `create, promote, update: what it handles, which decides what work finds it. A first line of at most ${APEX_LINE_CHARS} characters saying who it is and what it owns, then up to ${APEX_MORE_CHARS} more: "Covers:" the folders, systems and kinds of task, and "Not:" what's another Apex's, naming it. Take it from the person's words; don't invent scope they didn't give.`,
       folder: "create: absent, this Thread's.",
-      finsRun: "Where its Fins run: here or device:<name>, as the person said.",
       text: `plan_write: the whole plan. rules_write: the layer, at most ${RULE_LAYER_CHARS} characters.`,
       layer: "rules_write: apex or fins.",
       threads: "gather: Threads by handle, title or ID. hand: the one Fin.",

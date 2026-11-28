@@ -20,10 +20,6 @@ export const APEX_MORE_CHARS = 600
 /** A whole description: its line, the newline after it, and the rest. */
 export const APEX_DESCRIPTION_CHARS = APEX_LINE_CHARS + 1 + APEX_MORE_CHARS
 
-/** Where an Apex's Fins run unless a start names a place: `here` (this device) or `device:<name>`. */
-export const FinsRunSchema = z.string().regex(/^(?:here|device:.{1,120})$/)
-export type FinsRun = z.infer<typeof FinsRunSchema>
-
 export const ApexProfileSchema = z.object({
   thread: z.string().uuid(),
   name: z.string().trim().min(1).max(APEX_NAME_CHARS),
@@ -37,8 +33,6 @@ export const ApexProfileSchema = z.object({
    * that differs from the description's first line was changed by such a build, and wins (`apexDescription`).
    */
   purpose: z.string().trim().max(APEX_LINE_CHARS).optional(),
-  /** What its Fins start on when a start names nothing: its harness, model, and where they run. */
-  fins: z.object({ harness: z.string().min(1).max(64).optional(), model: z.string().min(1).max(200).optional(), run: FinsRunSchema.optional() }).optional(),
   createdAt: z.number(),
   /**
    * Whose Apex it is: the person's own today. A seam for shared accounts, where a team keeps one; nothing reads it yet.
@@ -52,7 +46,7 @@ export const ApexProfileSchema = z.object({
   seenAt: z.number().optional(),
   /** The Needs you the Apex last saw at a turn's start, by item key: its next turn's note says whether it changed. */
   needsSaid: z.array(z.string().max(300)).max(64).optional(),
-  /** When its name, purpose or Fins' defaults last changed: what its row's `apex.at` counts from (`listedApex`). */
+  /** When its name or description last changed: what its row's `apex.at` counts from (`listedApex`). */
   changedAt: z.number().optional(),
 })
 export type ApexProfile = z.infer<typeof ApexProfileSchema>
@@ -96,6 +90,23 @@ export function apexDescription(profile: Pick<ApexProfile, "description" | "purp
   if (!parts) return line || undefined
   if (line && line !== parts.line) return descriptionText({ line, ...(parts.more && { more: parts.more }) })
   return descriptionText(parts)
+}
+
+/** An earlier build's Fins' defaults, as its profile kept them: read once, to migrate them into the Apex's rules. */
+export const RetiredFinsSchema = z.lazy(() => z.object({ harness: z.string().max(64).optional(), model: z.string().max(200).optional(), run: z.string().max(130).optional() }))
+export type RetiredFins = z.infer<typeof RetiredFinsSchema>
+
+/**
+ * What an earlier build's Fins' defaults say as lines of the Apex's own rules (it starts its Fins; they don't read its
+ * rules): the harness and model they start on, and where they run. None for defaults that said nothing.
+ */
+export function finDefaultsAsRules(fins: RetiredFins): string[] {
+  const { harness, model, run } = fins
+  const lines: string[] = []
+  if (harness || model) lines.push(`- Start your ${FIN_WORD}s on ${[harness && `harness ${harness}`, model && `model ${model}`].filter(Boolean).join(", ")} (agents_start harness, model) unless a ${FIN_WORD} rule or the person names another.`)
+  const device = run?.startsWith("device:") ? run.slice("device:".length).trim() : undefined
+  if (device) lines.push(`- Run your ${FIN_WORD}s on ${device} when it's online (agents_start place: device:${device}) unless the work needs another place.`)
+  return lines
 }
 
 /** A profile's description and the line older builds read, both from one text; none clears both. */
@@ -719,7 +730,6 @@ export interface ApexCreateInput {
   model?: string
   /** The model's options as the picker set them (reasoning, speed), by their ids. */
   options?: Record<string, string | boolean>
-  fins?: { harness?: string; model?: string; run?: string }
   /** At most the caller's; absent, the harness's default (the person) or the caller's (an agent). */
   modeId?: string
   /** A repeat with the same key is the same Apex. */
@@ -733,7 +743,6 @@ export interface ApexChange {
   description?: string | null
   /** @deprecated Its first line alone, from a build before descriptions: replaces the line and keeps the rest. Null clears all. */
   purpose?: string | null
-  fins?: { harness?: string; model?: string; run?: string } | null
 }
 
 export type ApexProfileResult = { apex: ApexEntry } | ApexRefused
@@ -781,8 +790,6 @@ export interface ApexActInput {
   /** create: its harness and model; absent, this Thread's. */
   harness?: string
   model?: string
-  /** create, update: where its Fins run: here or device:<name>. */
-  finsRun?: string
   /** gather: the Threads to move into this Apex, by handle, title or Thread ID. hand: the one Fin to hand over. */
   threads?: string[]
   /** hand: the Apex that takes it, by name, handle or Thread ID. get: which Apex; absent, this one. */

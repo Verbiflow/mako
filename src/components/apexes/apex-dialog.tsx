@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { APEX_NAME_CHARS, APEX_LINE_CHARS } from "@mako/host/contracts/apexes"
-import { localWords } from "@mako/protocol/computer-words"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import type { FinTarget } from "@mako/host/contracts/fin-tuning"
 import { TargetPicker } from "@/components/settings/fin-rules"
 import { FileIcon } from "@/components/ui/file-icon"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { Action, FIELD, Keys, Segmented } from "@/components/ui/kit"
+import { Action, FIELD, Keys } from "@/components/ui/kit"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { formatChord } from "@/extend/commands"
 import { useHarnessIdentity } from "@/lib/harness-label"
@@ -23,9 +22,10 @@ import { useWorktrees } from "@/state/worktrees"
 import { useThreads } from "@/state/thread-store"
 
 /**
- * New Apex, and Make this an Apex: a name, its folder, what it handles, the harness and model it starts on, and
- * where its Fins run. No kinds: its description says what it's for, and the Apex writes the lasting parts of it into
- * its rules and plan at its first task. Making one runs no turn: it opens for the person's first task. Keyboard first: the name has focus, ⌘↩ makes it, Escape leaves.
+ * New Apex, and Make this an Apex: a name, its folder, what it handles, and the harness and model it starts on. No
+ * kinds: its description says what it's for, and the Apex writes the lasting parts of it into its rules and plan at
+ * its first task. Making one runs no turn: it opens for the person's first task. Keyboard first: the name has focus,
+ * ⌘↩ makes it, Escape leaves.
  */
 export function ApexDialog() {
   const open = useApexDialog((state) => state.open)
@@ -165,12 +165,10 @@ function NewApex({ folder: asked }: { folder?: string }) {
   const signedIn = useMemo(() => order.filter((each) => profiles[each]?.available), [order, profiles])
   const [target, setTarget] = useState<FinTarget | undefined>(undefined)
   const harness = target?.harness ?? signedIn[0] ?? composerHarness ?? order[0] ?? "claude"
-  const [run, setRun] = useState<"here" | "device">("here")
-  const [device, setDevice] = useState("")
   const [busy, setBusy] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
   useEffect(() => nameRef.current?.focus(), [])
-  const ready = Boolean(name.trim() && folder && harness && (run === "here" || device.trim()))
+  const ready = Boolean(name.trim() && folder && harness)
   const submit = async () => {
     if (!ready || busy) return
     setBusy(true)
@@ -181,7 +179,6 @@ function NewApex({ folder: asked }: { folder?: string }) {
       harness,
       ...(target?.settings?.model && { model: target.settings.model }),
       ...(target?.settings?.options && Object.keys(target.settings.options).length && { options: target.settings.options }),
-      ...(run === "device" && { fins: { run: `device:${device.trim()}` } }),
       clientKey: crypto.randomUUID(),
     })
     setBusy(false)
@@ -215,12 +212,6 @@ function NewApex({ folder: asked }: { folder?: string }) {
             </span>
           </Field>
         </div>
-        <Field label="Its Fins run">
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmented label="Its Fins run" value={run} onChange={setRun} options={[{ value: "here", label: localWords("This Mac") }, { value: "device", label: "Another device" }]} />
-            {run === "device" ? <input aria-label="Device name" data-apex-field="device" className={cn(FIELD, "h-7 w-44")} placeholder="Studio" value={device} onChange={(event) => setDevice(event.target.value)} /> : null}
-          </div>
-        </Field>
       </div>
       <Footer busy={busy} ready={ready} label="Make Apex" onSubmit={() => void submit()} />
     </div>

@@ -876,7 +876,6 @@ const inputs = {
         folder: z.string().optional(),
         harness: z.string().optional(),
         model: z.string().optional(),
-        finsRun: z.string().optional(),
         threads: z.array(z.string()).optional(),
         to: z.string().optional(),
         confirm: z.boolean().optional(),
@@ -903,13 +902,6 @@ const inputs = {
         options: z
           .record(z.string(), z.union([z.boolean(), z.string()]))
           .optional(),
-        fins: z
-          .object({
-            harness: z.string().optional(),
-            model: z.string().optional(),
-            run: z.string().optional(),
-          })
-          .optional(),
         modeId: z.string().optional(),
         clientKey: z.string(),
       }),
@@ -930,16 +922,6 @@ const inputs = {
         name: z.string().optional(),
         description: z.union([z.null(), z.string()]).optional(),
         purpose: z.union([z.null(), z.string()]).optional(),
-        fins: z
-          .union([
-            z.null(),
-            z.object({
-              harness: z.string().optional(),
-              model: z.string().optional(),
-              run: z.string().optional(),
-            }),
-          ])
-          .optional(),
       }),
     ]),
   "mako:apex-rule-save": () =>
@@ -967,16 +949,6 @@ const inputs = {
         name: z.string().optional(),
         description: z.union([z.null(), z.string()]).optional(),
         purpose: z.union([z.null(), z.string()]).optional(),
-        fins: z
-          .union([
-            z.null(),
-            z.object({
-              harness: z.string().optional(),
-              model: z.string().optional(),
-              run: z.string().optional(),
-            }),
-          ])
-          .optional(),
       }),
     ]),
   "mako:apexes": () => z.tuple([]),
@@ -2164,13 +2136,6 @@ const inputs = {
             from: z.union([z.literal("thread"), z.literal("new")]),
             by: z.union([z.literal("agent"), z.literal("person")]),
             description: z.string().optional(),
-            fins: z
-              .object({
-                harness: z.string().optional(),
-                model: z.string().optional(),
-                run: z.string().optional(),
-              })
-              .optional(),
             purpose: z.string().optional(),
           })
           .optional(),
