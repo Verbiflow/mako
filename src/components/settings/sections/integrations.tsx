@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "integrations",
   title: "Integrations",
-  group: "Extensions",
+  group: "Tools",
   icon: PlugIcon,
   keywords: [
     "slack",

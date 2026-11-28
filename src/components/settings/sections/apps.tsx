@@ -8,7 +8,7 @@ const SETUP_KEYWORDS = ["setup", "set up", "drive", "files", "packages", "grants
 export const section = {
   id: APPS_SECTION,
   title: "Apps",
-  group: "Project",
+  group: "Projects",
   icon: AppWindowIcon,
   keywords: [
     "app",

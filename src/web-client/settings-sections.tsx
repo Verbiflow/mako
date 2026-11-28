@@ -13,20 +13,20 @@ import { AccountGroup, Appearance, Conversation, Diagnostics, Notifications, Pul
  */
 export function webSettingsSections(onSetup: (project: string) => void): readonly SettingsSection[] {
   return [
-    { id: "agents", title: "Agents", group: "Providers", icon: BotIcon, keywords: ["harness", "sign in", "signed in", "models", "mac"], perHarness: true, Component: AgentsSettings },
-    { id: "fins", title: "Fins", group: "Providers", icon: WorkflowIcon, keywords: ["apex", "rules", "at once", "limit", "model"], Component: Fins },
-    { id: "notifications", title: "Notifications", group: "Desk", icon: BellIcon, keywords: ["push", "quiet hours", "alerts"], Component: Notifications },
-    { id: "transcript", title: "Conversation", group: "Desk", icon: MessagesSquareIcon, keywords: ["steer", "queue", "send"], Component: Conversation },
-    { id: "appearance", title: "Appearance", group: "Desk", icon: PaletteIcon, keywords: ["theme", "dark", "light"], Component: Appearance },
-    { id: "setup", title: "Setup", group: "Project", icon: PackageIcon, keywords: ["project", "files", "accounts", "environments"], Component: () => <Setups onOpen={onSetup} /> },
-    { id: "pull-requests", aliases: ["git"], title: "Pull requests", group: "Project", icon: GitPullRequestIcon, keywords: ["github", "token", "commits", "author"], Component: PullRequests },
-    { id: "account", title: "Account", group: "Application", icon: CircleUserRoundIcon, keywords: ["sign out", "email", "browser"], Component: () => (
+    { id: "agents", title: "Agents", group: "Agents", icon: BotIcon, keywords: ["harness", "sign in", "signed in", "models", "mac"], perHarness: true, Component: AgentsSettings },
+    { id: "fins", title: "Fins", group: "Agents", icon: WorkflowIcon, keywords: ["apex", "rules", "at once", "limit", "model"], Component: Fins },
+    { id: "notifications", title: "Notifications", group: "App", icon: BellIcon, keywords: ["push", "quiet hours", "alerts"], Component: Notifications },
+    { id: "transcript", title: "Conversation", group: "App", icon: MessagesSquareIcon, keywords: ["steer", "queue", "send"], Component: Conversation },
+    { id: "appearance", title: "Appearance", group: "App", icon: PaletteIcon, keywords: ["theme", "dark", "light"], Component: Appearance },
+    { id: "setup", title: "Setup", group: "Projects", icon: PackageIcon, keywords: ["project", "files", "accounts", "environments"], Component: () => <Setups onOpen={onSetup} /> },
+    { id: "pull-requests", aliases: ["git"], title: "Pull requests", group: "Projects", icon: GitPullRequestIcon, keywords: ["github", "token", "commits", "author"], Component: PullRequests },
+    { id: "account", title: "Account", group: "Mako", icon: CircleUserRoundIcon, keywords: ["sign out", "email", "browser"], Component: () => (
       <>
         <AccountGroup />
         <ThisBrowser />
       </>
     ) },
-    { id: "devices", title: "Devices", group: "Application", icon: MonitorSmartphoneIcon, keywords: ["mac", "machine", "phone", "add a machine"], Component: WebDevices },
-    { id: "diagnostics", title: "Diagnostics", group: "Application", icon: ActivityIcon, keywords: ["connection", "logs", "copy"], Component: Diagnostics },
+    { id: "devices", title: "Devices", group: "Mako", icon: MonitorSmartphoneIcon, keywords: ["mac", "machine", "phone", "add a machine"], Component: WebDevices },
+    { id: "diagnostics", title: "Diagnostics", group: "Mako", icon: ActivityIcon, keywords: ["connection", "logs", "copy"], Component: Diagnostics },
   ]
 }

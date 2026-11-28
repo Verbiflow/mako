@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "account",
   title: "Account",
-  group: "Application",
+  group: "Mako",
   icon: CircleUserRoundIcon,
   keywords: ["sign in", "sign out", "log in", "mako account", "browsers", "cloud", "github", "google"],
   Component: AccountSection,

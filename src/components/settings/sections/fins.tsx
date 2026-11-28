@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "fins",
   title: "Fins",
-  group: "Providers",
+  group: "Agents",
   icon: WorkflowIcon,
   keywords: ["fin", "fins", "apex", "agents", "subagent", "delegate", "orchestration", "model", "reasoning", "effort", "fast", "speed", "default"],
   perHarness: true,

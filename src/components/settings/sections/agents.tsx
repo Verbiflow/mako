@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "agents",
   title: "Agents",
-  group: "Providers",
+  group: "Agents",
   icon: BotIcon,
   keywords: [
     "login",

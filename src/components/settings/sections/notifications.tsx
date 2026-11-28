@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "notifications",
   title: "Notifications",
-  group: "Desk",
+  group: "App",
   icon: BellIcon,
   keywords: [
     "notifications",

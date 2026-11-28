@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "keyboard",
   title: "Keyboard shortcuts",
-  group: "Desk",
+  group: "App",
   icon: KeyboardIcon,
   keywords: [
     "keys",

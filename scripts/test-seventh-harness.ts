@@ -210,7 +210,7 @@ assert.match(icon, /fill-rule="evenodd"/)
 assert.doesNotMatch(icon, /stop-color/, "a mark is one ink unless its brand colour is asked for")
 assert.match(renderToStaticMarkup(createElement(HarnessIcon, { harness: "seventh", tinted: true })), /stop-color="#9BD3B5"/)
 assert.match(renderToStaticMarkup(createElement(ProviderIcon, { provider: "seventh" })), /M0 0h16v16H0z/, "a model the harness serves itself wears its mark")
-const agents: SettingsSection = { id: "agents", title: "Agents", group: "Providers", icon: BotIcon, keywords: ["login"], perHarness: true, Component: () => null }
+const agents: SettingsSection = { id: "agents", title: "Agents", group: "Agents", icon: BotIcon, keywords: ["login"], perHarness: true, Component: () => null }
 assert.ok(sectionKeywords(agents, [described]).includes("Seventh Agent"))
 assert.ok(!sectionKeywords({ ...agents, perHarness: undefined }, [described]).includes("Seventh Agent"))
 

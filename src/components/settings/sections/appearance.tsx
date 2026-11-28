@@ -7,7 +7,7 @@ export const section = {
   id: "appearance",
   aliases: ["editor", "privacy"],
   title: "General",
-  group: "Desk",
+  group: "App",
   icon: SlidersHorizontalIcon,
   keywords: [
     "theme", "dark", "light", "auto", "system", "color", "appearance",
