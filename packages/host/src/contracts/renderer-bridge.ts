@@ -733,7 +733,7 @@ export function createMakoBridge(transport: BridgeTransport) {
         startedAt: number
         sessions: number
       } | null>("mako:daemon-status"),
-    daemonLogin: () => invokeTrustedHost<boolean>("mako:daemon-login"),
+    daemonLogin: () => invokeTrustedHost<boolean | null>("mako:daemon-login"),
     setDaemonLogin: (enabled: boolean) =>
       invokeTrustedHost<void>("mako:daemon-login-set", enabled),
 

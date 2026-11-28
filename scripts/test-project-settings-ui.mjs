@@ -259,7 +259,11 @@ async function checkWindow() {
   // 8. A project not set up: its scripts offer the setup Thread.
   await evaluate(`import('/src/state/project-settings.ts').then(({openProjectSettings}) => { openProjectSettings('/Users/you/site'); return true })`)
   await until(`${onProjects} && document.querySelector('[data-project-page="site"] [data-project-action="set-up"]') !== null`, "site's page")
-  assert.match(await mainText(), /The folder’s origin isn’t on GitHub/)
+  // The fixture's site has a GitHub origin, so its cloud Threads clone it; a project not set up still has one.
+  await until(`document.querySelector('[data-project-page="site"] [data-project-cloud]') !== null`, "site's GitHub repository")
+  const sitePage = await mainText()
+  assert.match(sitePage, /[\w.-]+\/site\b/, `site's page names its GitHub repository:\n${sitePage}`)
+  assert.match(sitePage, /Cloud Threads and automations of this project clone it/)
   await settingsPage("14-project-site-not-set-up")
 
   clearTimeout(watchdog)

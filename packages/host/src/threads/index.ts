@@ -19,7 +19,7 @@ import { declareThreadTitleMethods } from "./title-methods.js"
 import { declareThreadMarkMethods } from "./mark-methods.js"
 import { declareChatFolderMethods } from "./chat-folder-methods.js"
 import { Lineage } from "./lineage.js"
-import { daemonLoginEnabled, setDaemonLogin, type DaemonApp } from "./daemon-login.js"
+import { daemonLoginChoice, setDaemonLogin, type DaemonApp } from "./daemon-login.js"
 import type { HostEnvironment } from "../base/host-environment.js"
 import type { ThreadHarnesses } from "./harnesses.js"
 import type { ThreadChildContext, ThreadContextOptions } from "../contracts/conversation-session.js"
@@ -235,7 +235,7 @@ export function declareThreadMethods(methods: MethodTable, { threads, live, nati
   methods.handle("mako:daemon-status", () => catalog.daemonStatus())
   methods.handle("mako:session-reader-history", () => catalog.readerHistory())
   methods.handle("mako:store-formats", () => threads.formats())
-  methods.handle("mako:daemon-login", () => daemonLoginEnabled())
+  methods.handle("mako:daemon-login", () => daemonLoginChoice(threads.app))
   methods.handle("mako:daemon-login-set", (enabled: boolean) => setDaemonLogin(threads.app, enabled))
 
   const lifecycle = new ThreadLifecycle({
