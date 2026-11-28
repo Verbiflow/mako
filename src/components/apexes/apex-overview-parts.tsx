@@ -68,7 +68,6 @@ function ApexFields({ apex }: { apex: ApexEntry }) {
     if (next !== (apex.purpose ?? "")) void updateApex(apex.thread, { purpose: next || null })
   }
   const folder = apex.folder?.split("/").filter(Boolean).at(-1)
-  const run = apex.fins?.run?.startsWith("device:") ? `on ${apex.fins.run.slice("device:".length)}` : "here"
   return (
     <div data-apex-header className="flex flex-col gap-0.5 px-2 pt-2 pb-3">
       <input
@@ -101,7 +100,7 @@ function ApexFields({ apex }: { apex: ApexEntry }) {
         }}
         className="-mx-1 min-w-0 resize-none bg-transparent px-1 text-ui leading-snug text-muted-foreground outline-none [field-sizing:content] placeholder:text-faint hover:bg-fill-hover focus:bg-raised"
       />
-      <span className="px-0 pt-1 text-label text-faint">{[folder, `${FIN_WORD}s run ${run}`].filter(Boolean).join(" · ")}</span>
+      {folder ? <span className="px-0 pt-1 text-label text-faint">{folder}</span> : null}
     </div>
   )
 }

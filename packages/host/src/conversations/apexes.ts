@@ -21,6 +21,7 @@ import {
   apexDigest,
   answeredLine,
   describedAs,
+  finDefaultsAsRules,
   descriptionParts,
   descriptionRefusal,
   checkPlanItem,
@@ -247,23 +248,36 @@ export class Apexes {
   }
 
   /**
-   * Profiles from before descriptions take their line as their description, once, so every reader after reads one
-   * field. The line stays beside it for older builds (`purpose`). A repeat finds nothing to do.
+   * Profiles from earlier builds, migrated in place once: one from before descriptions takes its line as its
+   * description (the line stays beside it, as `purpose`, for older builds); one with Fins' defaults has them written
+   * into its own rules as lines (`finDefaultsAsRules`), which it reads from its next turn, and the defaults dropped;
+   * one with no owner is the person's.
+   * A repeat finds nothing to do, and a line already in its rules isn't written twice.
    */
   migrate(): void {
     const store = this.store()
     if (!store) return
     let described = 0
+    let ruled = 0
     for (const profile of store.apexes()) {
-      if (profile.description !== undefined || !profile.purpose) continue
+      const retiredFins = store.retiredFins(profile.thread)
+      const retired = retiredFins !== undefined
+      const lines = retiredFins ? finDefaultsAsRules(retiredFins) : []
+      if (profile.description !== undefined && !retired && profile.owner) continue
       try {
-        store.keepApex({ ...profile, ...describedAs(profile.purpose) })
-        described += 1
+        if (lines.length) {
+          const rules = this.read(profile.thread, RULES_FILE)?.trim() ?? ""
+          const missing = lines.filter((line) => !rules.includes(line))
+          if (missing.length) this.write(profile.thread, RULES_FILE, `${[rules, missing.join("\n")].filter(Boolean).join("\n\n")}\n`)
+          ruled += 1
+        }
+        store.keepApex({ ...profile, ...(profile.description === undefined && profile.purpose && describedAs(profile.purpose)), owner: profile.owner ?? { kind: "person", id: store.localPrincipal } })
+        if (profile.description === undefined && profile.purpose) described += 1
       } catch (error) {
         hostLog("apexes", "not migrated", { thread: profile.thread, error: error instanceof Error ? error.message : String(error) })
       }
     }
-    if (described) hostLog("apexes", "migrated", { described })
+    if (described || ruled) hostLog("apexes", "migrated", { described, ruled })
   }
 
   // ── Making one ──
@@ -291,7 +305,6 @@ export class Apexes {
     const apex: ApexStart = ApexStartSchema.parse({
       name,
       ...describedAs(description),
-      ...(input.fins && Object.keys(input.fins).length && { fins: input.fins }),
       from: "new",
       by,
     })
@@ -341,8 +354,6 @@ export class Apexes {
     if (before?.seenAt !== undefined) next.seenAt = before.seenAt
     if (before?.needsSaid) next.needsSaid = before.needsSaid
     Object.assign(next, describedAs(description))
-    const fins = change.fins === null ? undefined : change.fins ?? before?.fins
-    if (fins) next.fins = fins
     const profile = store.keepApex(next)
     if (change.name?.trim() && record?.title !== name) {
       const entry = store.titleEntry(store.renameThread({ operationId: namedUuid(`apex-name:${thread}:${name}`), thread: ThreadIdSchema.parse(thread), title: name, actor: store.person() }).id)
@@ -834,7 +845,6 @@ export class Apexes {
           cwd,
           harness: input.harness ?? session?.harness ?? "claude",
           ...(input.model && { model: input.model }),
-          ...(input.finsRun && { fins: { run: input.finsRun } }),
           ...(session?.launchMode && { modeId: session.launchMode }),
           clientKey: `${own.thread}:${input.clientKey}`,
         }, by)
@@ -847,7 +857,6 @@ export class Apexes {
         const made = this.promote(own.conversation, {
           ...(input.name && { name: input.name }),
           ...(input.description !== undefined && { description: input.description }),
-          ...(input.finsRun && { fins: { run: input.finsRun } }),
         }, by)
         if ("refused" in made) return made
         return { outcome: input.action === "promote" ? "promoted" : "updated", apex: made.apex, next: input.action === "promote" ? AFTER_APEX.promoted : AFTER_APEX.updated }
