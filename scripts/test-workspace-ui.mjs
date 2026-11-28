@@ -199,7 +199,7 @@ async function checkWindow() {
   await until(`document.querySelector('[data-mention-menu]') === null`)
   await click('button[aria-label="Add to message"]')
   await click('[data-add="mcp"]')
-  await until(`window.settingsSection === 'mcp'`)
+  await until(`window.settingsSection === 'integrations#mcp-servers'`)
   await click(".composer-input")
   await type("Keep this unfinished paragraph")
   await until(`document.querySelector('.composer-input').value === 'Keep this unfinished paragraph'`)
