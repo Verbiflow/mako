@@ -1,13 +1,16 @@
 import type { ComponentType } from "react"
 import type { LucideIcon } from "lucide-react"
 
-/** The five nav groups, in the order the rail lists them. */
+/**
+ * The five nav groups, in the order the rail lists them: the agents and what they run on, how the app behaves, each
+ * project, the tools agents are handed, and Mako itself.
+ */
 export const SETTINGS_GROUPS = [
-  "Providers",
-  "Desk",
-  "Project",
-  "Extensions",
-  "Application",
+  "Agents",
+  "App",
+  "Projects",
+  "Tools",
+  "Mako",
 ] as const
 
 export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]

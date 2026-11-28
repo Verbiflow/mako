@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "mcp",
   title: "MCP servers",
-  group: "Extensions",
+  group: "Tools",
   icon: ServerIcon,
   keywords: [
     "mcp",

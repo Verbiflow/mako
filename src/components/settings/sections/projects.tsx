@@ -6,7 +6,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: PROJECTS_SECTION,
   title: "Projects",
-  group: "Project",
+  group: "Projects",
   icon: FolderGit2Icon,
   keywords: [
     "project",

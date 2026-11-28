@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "transcript",
   title: "Conversation",
-  group: "Desk",
+  group: "App",
   icon: MessagesSquareIcon,
   keywords: [
     "transcript",

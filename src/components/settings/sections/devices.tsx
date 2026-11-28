@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "devices",
   title: "Devices",
-  group: "Application",
+  group: "Mako",
   icon: MonitorSmartphoneIcon,
   keywords: ["devices", "machine", "linux", "server", "add a machine", "mako-host", "join", "docker", "remove device", "online", "quiet", "mac"],
   Component: DevicesSection,

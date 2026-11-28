@@ -6,7 +6,7 @@ export const section = {
   id: "git",
   title: "Git",
   aliases: ["commits", "worktrees"],
-  group: "Project",
+  group: "Projects",
   icon: GitBranchIcon,
   keywords: [
     "changes",

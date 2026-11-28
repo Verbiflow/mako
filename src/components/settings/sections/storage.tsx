@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "storage",
   title: "Storage",
-  group: "Application",
+  group: "Mako",
   icon: HardDriveIcon,
   keywords: [
     "disk",

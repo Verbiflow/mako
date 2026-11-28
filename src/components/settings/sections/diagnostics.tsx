@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "diagnostics",
   title: "Diagnostics",
-  group: "Application",
+  group: "Mako",
   icon: ActivityIcon,
   keywords: [
     "crash",

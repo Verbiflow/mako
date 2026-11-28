@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "usage",
   title: "Usage",
-  group: "Providers",
+  group: "Agents",
   icon: GaugeIcon,
   keywords: [
     "cost",

@@ -3,6 +3,6 @@ import { NativeAuthoringSection } from "@/components/settings/native-authoring-s
 import type { SettingsSection } from "./manifest"
 
 export const section = {
-  id: "native-authoring", title: "Hooks and commands", group: "Providers", icon: FileCodeIcon,
+  id: "native-authoring", title: "Hooks and commands", group: "Tools", icon: FileCodeIcon,
   keywords: ["native", "hook", "command", "instructions", "configuration"], Component: NativeAuthoringSection,
 } as const satisfies SettingsSection

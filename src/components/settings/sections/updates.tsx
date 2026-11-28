@@ -7,7 +7,7 @@ export const section = {
   // About was merged in: its links and licence are at the foot, and its deep link lands here.
   aliases: ["about"],
   title: "Updates",
-  group: "Application",
+  group: "Mako",
   icon: DownloadIcon,
   keywords: [
     "version",
