@@ -85,7 +85,7 @@ export function DiagnosticsSection() {
   return (
     <div className="flex flex-col gap-1">
       <p className="pb-2 text-ui leading-relaxed text-muted-foreground">
-        Every report is kept here in full. With error reports on in Privacy,
+        Every report is kept here in full. With error reports on in General,
         Mako also gets its message and stack, with paths, emails and secrets
         taken out. Copy a report to pass on all of it.
       </p>
