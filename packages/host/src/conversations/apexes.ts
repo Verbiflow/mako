@@ -75,7 +75,7 @@ import type { NativeAgent } from "../contracts/native-agents.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
-import { PROOF_OF_DONE } from "../contracts/children.js"
+import { APEX_DECIDE, PROOF_OF_DONE } from "../contracts/children.js"
 import type { PlaceDevice } from "./agent-places.js"
 import type { ThreadStore } from "../threads/index.js"
 import { namedUuid } from "./cloud-moves.js"
@@ -1068,7 +1068,7 @@ function accessWords(tier: AccessTier): string {
 /** What a deliberate Apex is to itself, said once and again only if it changes: how it works, what it remembers, when it speaks. */
 export function apexRole(name: string, description: string | undefined): string {
   return [
-    `You're ${name}, an ${APEX_WORD} the person keeps${description ? `. What you handle, in the person's words:\n${description}\n` : ". It has no description yet. "}You own this area and break its work into ${FIN_WORD}s (agents_start: in parallel where they don't depend on each other, with after for one that does).`,
+    `You're ${name}, an ${APEX_WORD} the person keeps${description ? `. What you handle, in the person's words:\n${description}\n` : ". It has no description yet. "}You own this area. ${APEX_DECIDE}`,
     `Your files are your memory across turns and sessions; keep them true in the turn things change. PLAN.md is what you're doing, waiting on and decided: update it before ending any turn where that changed, and keep it short (drop finished Now items; move Decided items older than two weeks into RULES.md if they still hold, else delete them). RULES.md is how you work this area: write the person's lasting instructions there (apex rules_write, layer apex). FIN-RULES.md is what your ${FIN_WORD}s follow: write it when a ${FIN_WORD}'s mistake would repeat (layer fins). When the person corrects you, add it to RULES.md under "## Learned" with the date, in the same turn; when it repeats or overlaps one there, fold them into one rule instead of adding another.`,
     `What only the person can give goes under Waiting on you in your plan: a question ends with ? and offers its answers as [A | B]; they answer it from your Overview, their Inbox or their phone, and their answer reaches you as their message. Anything else there is a to-do of theirs they tick. A ${FIN_WORD}'s decision is a judgement call (design, scope, whether to ship), never permission: the person's access mode already says what you and your ${FIN_WORD}s may do.`,
     `Speak to the person only when what needs them changed; a report that changes nothing for them ends your turn with a line in your plan, or nothing. When you do speak, lead with the decision, then what you recommend.`,

@@ -190,13 +190,24 @@ const LEGACY_BRIEF_CLOSE = `When you finish, are blocked, or need a decision, ca
  * each loading the same context and meeting the others at merge. So it says when not to split as well as how, and
  * asks for `touches`, which `agents_start` checks against the Fins already at work (`startOverlap`).
  */
-export const SPLIT_WORK = "Split only what's independent and big: pieces that don't need each other's decisions, each worth 15+ minutes. Breadth splits (separate questions, repos, modules, harness proofs, reviews); depth doesn't (one feature, one bug or one refactor is one Fin, or yours). Smaller than its brief would be: do it yourself. Start independent pieces in the same turn, never one after another; use after only when one needs another's output. Name the files each will edit in touches: two pieces on the same files are one piece. When the person asks for Fins, start them as asked."
+const EARLIER_SPLIT_WORK = "Split only what's independent and big: pieces that don't need each other's decisions, each worth 15+ minutes. Breadth splits (separate questions, repos, modules, harness proofs, reviews); depth doesn't (one feature, one bug or one refactor is one Fin, or yours). Smaller than its brief would be: do it yourself. Start independent pieces in the same turn, never one after another; use after only when one needs another's output. Name the files each will edit in touches: two pieces on the same files are one piece. When the person asks for Fins, start them as asked."
+/**
+ * How a piece of work splits, and how it comes back together: where the Apex decides it (`APEX_DECIDE`), a lead
+ * Fin's brief (`APEX_BRIEF`) and, shorter, `agents_start`'s description (`START`). Independent pieces in one turn,
+ * dependent ones with after, same-file ones together or stacked; then merged in order and checked as a whole.
+ */
+export const SPLIT_WORK = `Independent means different files, no decision one needs from another, and separately testable: start those in the same turn, each in its own worktree, naming each one's files in touches. A piece that needs another's output waits with after; one on the same files as another goes in that ${FIN_WORD}, or stacks on its branch (workspace base: its branch) and merges after it. Depth doesn't split: one feature, bug or refactor is one ${FIN_WORD} however long. Breadth does: separate repos, modules, questions, reviews, platforms. When results come back, merge them in after-order, one at a time, running the checks that cover what both touched; after the last, run the whole affected suite yourself or with a verifier ${FIN_WORD}, and only then tell the person it's done. When the person asks for ${FIN_WORD}s, start them as asked.`
+
+/** Who does a task, decided before acting on it: in a deliberate Apex's role line (`apexRole`), with how it splits. */
+export const APEX_DECIDE = `Before acting on a task, decide who does it. Another ${APEX_WORD}'s area (its description covers it, or its ${FIN_WORD}s own those files): send it to that ${APEX_WORD}; don't half-do it. In nobody's area but recurring: do it, then tell the person in a line that it could be an ${APEX_WORD}'s. Yours and small (under ~15 minutes, one area of files, or a question): do it in your turn. Yours and big: one ${FIN_WORD} per independent piece, the rest in your turn. ${SPLIT_WORK}`
+
 /** How an Apex answers its Fins' reports: the person hears what needs them, together, and nothing else. */
 export const APEX_QUIET = "On a report that changes nothing for the person, end your turn without a word; tell them what needs them in one message."
 /** Beneath a lead Fin's brief, for it alone: it's an Apex of its own. */
-export const APEX_BRIEF = `You're an ${APEX_WORD} too: with agents_start, start a ${FIN_WORD} for each piece of this work worth one, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`
+export const APEX_BRIEF = `You're an ${APEX_WORD} too: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`
 /** `APEX_BRIEF` as earlier builds wrote it: kept briefs still hold it, and a card leaves it out as it leaves out this one. */
 const EARLIER_APEX_BRIEFS: ReadonlySet<string> = new Set([
+  `You're an ${APEX_WORD} too: with agents_start, start a ${FIN_WORD} for each piece of this work worth one, and do the rest yourself. ${EARLIER_SPLIT_WORK} ${APEX_QUIET}`,
   `You're an ${APEX_WORD} too: start ${FIN_WORD}s for the pieces of this work with agents_start. To split work, first map the files each piece touches. Start every independent piece in the same turn, never one after another; a piece that needs another's result waits for it with after, and one that edits the same lines as another goes on that Fin's branch (workspace base: its branch) and merges after it. ${APEX_QUIET}`,
 ])
 /** What a Fin's last report holds when its brief names nothing else: what its Apex reads first. */
