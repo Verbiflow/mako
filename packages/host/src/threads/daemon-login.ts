@@ -191,6 +191,15 @@ export async function stopDaemonLoginJob(): Promise<void> {
   }
 }
 
+/**
+ * Whether this host can offer the login sync at all: only on a Mac, where launchd runs it, and only for a host
+ * that shares the person's data. Null otherwise, so a window draws no switch that could only fail.
+ */
+export async function daemonLoginChoice(app: DaemonApp): Promise<boolean | null> {
+  if (!onMac() || app.isolated) return null
+  return daemonLoginEnabled()
+}
+
 export async function daemonLoginEnabled(): Promise<boolean> {
   if (!onMac()) return false
   try {
