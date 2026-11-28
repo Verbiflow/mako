@@ -2164,7 +2164,6 @@ const inputs = {
             from: z.union([z.literal("thread"), z.literal("new")]),
             by: z.union([z.literal("agent"), z.literal("person")]),
             description: z.string().optional(),
-            purpose: z.string().optional(),
             fins: z
               .object({
                 harness: z.string().optional(),
@@ -2172,6 +2171,7 @@ const inputs = {
                 run: z.string().optional(),
               })
               .optional(),
+            purpose: z.string().optional(),
           })
           .optional(),
       }),
