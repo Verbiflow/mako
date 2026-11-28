@@ -5,7 +5,7 @@ import { Action, Chip, Segmented } from "@/components/ui/kit"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
 import { Shimmer } from "@/components/ui/shimmer"
 import { cn } from "@/lib/utils"
-import { openAppSetup } from "@/state/app-setup"
+import { openProjectSettings } from "@/state/project-settings"
 import { addTo, choosePlace, rebuildBase, shownPlace, threadPlaceId, useSetup } from "@/state/setup"
 import { useSetupView } from "./use-setup-view"
 import { NeedsYou, PartRows, PartSummaryRow, PlaceIcon, SetupAwayNote, SetupPlaceBody, SetupReadFailed } from "./setup-parts"
@@ -73,7 +73,7 @@ function PlaceHeader({ folder, place, away }: { folder: string; place: SetupPlac
   )
 }
 
-/** Settings › Apps › a project › Setup: what each place has for the project, a place at a time. */
+/** Settings › Projects › a project › Setup: what each place has for the project, a place at a time. */
 export function SetupPage({ folder, addOpen }: { folder: string; addOpen?: boolean }) {
   const { view, failed } = useSetupView(folder)
   const picked = useSetup((state) => state.place[folder])
@@ -115,7 +115,7 @@ export function ThreadSetup({ folder, thread, elsewhere, onAll }: { folder: stri
           <span className="truncate">{place.place.kind === "cloud" ? "This Thread's cloud machine" : place.title}</span>
         </span>
         <span className="flex-1" />
-        <Action size="xs" className="-mr-1.5 shrink-0 text-label text-faint" onClick={() => (onAll ? onAll(view.root) : openAppSetup(view.root, "setup"))}>
+        <Action size="xs" className="-mr-1.5 shrink-0 text-label text-faint" onClick={() => (onAll ? onAll(view.root) : openProjectSettings(view.root, "setup"))}>
           All of {view.project}
           <ArrowUpRightIcon />
         </Action>

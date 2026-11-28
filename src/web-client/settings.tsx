@@ -88,7 +88,7 @@ export function Setups({ onOpen }: { onOpen: (project: string) => void }) {
   const projects = useMemo(() => [...new Set(rows.map((row) => projectOf(row.folder)).filter((name): name is string => Boolean(name)))].sort(), [rows])
   if (!projects.length) return null
   return (
-    <Group title="Setup" footer="What each place has for a project, from your Mac to the cloud. Agents ask here; only your tap adds.">
+    <Group title="Projects" footer="What each place has for a project, from your Mac to the cloud. Agents ask here; only your tap adds.">
       {projects.map((project) => (
         <button key={project} type="button" data-setup-project={project} onClick={() => onOpen(project)} className="pressable text-left">
           <Row label={project} end={<ChevronRightIcon aria-hidden className="size-4 text-faint" />} />

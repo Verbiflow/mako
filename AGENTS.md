@@ -4339,8 +4339,8 @@ file (Settings' footer, the palette) opens `<user root>/preferences.json` (`mako
 editor. `scripts/test-project-settings.ts` and `test-project-settings-ui.mjs` cover them.
 
 Setup is what each place a project's Threads run in has for the project:
-Settings › Apps › a project › Setup, a Setup tab in a Thread's side panel
-showing that Thread's own place, and the phone's Settings › Setup. A
+Settings › Projects › a project › Setup, a Setup tab in a Thread's side panel
+showing that Thread's own place, and the phone's Settings › Projects. A
 segmented control picks the place (this Mac, each device, Cloud); six parts
 follow in a fixed order (Needs you, Code, Files, Accounts and secrets, Tools,
 Services), and every row ends in one dot and a few words against its source

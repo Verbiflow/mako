@@ -1,10 +1,12 @@
 import { FolderGit2Icon } from "lucide-react"
 import { ProjectsSection } from "@/components/settings/projects-section"
-import { PROJECTS_SECTION } from "@/state/project-settings"
+import { APPS_SECTION, PROJECTS_SECTION } from "@/state/project-settings"
 import type { SettingsSection } from "./manifest"
 
 export const section = {
   id: PROJECTS_SECTION,
+  // Apps merged in: each project's app and setup are parts of its page, and the old deep link lands here.
+  aliases: [APPS_SECTION, "setup"],
   title: "Projects",
   group: "Projects",
   icon: FolderGit2Icon,
@@ -27,6 +29,25 @@ export const section = {
     "repository",
     "github",
     "cloud",
+    "app",
+    "apps",
+    "run",
+    "recipe",
+    "install",
+    "checks",
+    "port",
+    "setup",
+    "set up",
+    "drive",
+    "files",
+    "packages",
+    "grants",
+    "credentials",
+    "secrets",
+    ".env",
+    "environment",
+    "carry",
+    "linked",
   ],
   Component: ProjectsSection,
 } as const satisfies SettingsSection

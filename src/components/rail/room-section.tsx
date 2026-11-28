@@ -33,7 +33,7 @@ const STATE_WORDS = {
 } satisfies Record<RoomApp["state"], string>
 
 /**
- * Every app on this Mac, in Settings › Apps: what it is, what it holds and how long it has been up. A crash older than
+ * Every app on this Mac, in Settings › Projects: what it is, what it holds and how long it has been up. A crash older than
  * a day is dropped (its Thread says it, with Restart); how many copies of each project's app fit and the memory
  * reading are the header's tip, not lines of their own. Rows select for stopping several at once; stopping an app
  * that isn't the one in view asks first. Watched only while it shows.

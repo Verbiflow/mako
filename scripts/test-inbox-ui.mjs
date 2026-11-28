@@ -135,18 +135,20 @@ async function checkWindow() {
   await evaluate(`import('/src/state/prefs.ts').then(({ setRailNav }) => { setRailNav('setup', true); return true })`)
   await until(`Boolean(document.querySelector('[data-rail-top-row="setup"]'))`, "Setup shown")
   await click('[data-rail-top-row="setup"]')
-  await until(`Boolean(document.querySelector('[data-project-tab="setup"][aria-selected="true"], [data-app-project]'))`, "Setup from the left rail")
-  if (await evaluate(`!document.querySelector('[data-project-tab="setup"][aria-selected="true"]')`))
-    await click('[data-app-project]')
-  await until(`Boolean(document.querySelector('[data-project-tab="setup"][aria-selected="true"]'))`, "the chosen project's Setup, not its recipe")
-  await evaluate(`Promise.all(document.querySelector('[data-project-tab="setup"]').closest('[role="dialog"]').getAnimations().map((animation) => animation.finished)).then(() => true)`)
+  // Setup is a part of the project's page in Settings › Projects: opened on the project in view, or the list to pick one.
+  const SETUP_PART = `document.querySelector('[data-project-part="Setup"]')`
+  await until(`Boolean(${SETUP_PART} || document.querySelector('[data-project-row]'))`, "Setup from the left rail")
+  if (await evaluate(`!${SETUP_PART}`))
+    await click('[data-project-row]')
+  await until(`Boolean(${SETUP_PART}) && Boolean(document.querySelector('[data-project-part="App"]'))`, "the chosen project's page, its Setup beside its app")
+  await evaluate(`Promise.all(${SETUP_PART}.closest('[role="dialog"]').getAnimations().map((animation) => animation.finished)).then(() => true)`)
   await capture("setup-from-rail.png")
   await evaluate(`window.dispatchEvent(new CustomEvent('mako:close-settings'))`)
-  await until(`document.querySelector('[data-project-tab="setup"]') === null`, "Setup closed")
+  await until(`${SETUP_PART} === null`, "Setup closed")
   await evaluate(`import('/src/extend/commands.ts').then(({runCommand}) => runCommand('view.project-setup'))`)
-  await until(`Boolean(document.querySelector('[data-project-tab="setup"][aria-selected="true"], [data-app-project]'))`, "Project setup command")
+  await until(`Boolean(${SETUP_PART} || document.querySelector('[data-project-row]'))`, "Project setup command")
   await evaluate(`window.dispatchEvent(new CustomEvent('mako:close-settings'))`)
-  await until(`document.querySelector('[data-project-tab="setup"]') === null`, "Setup command closed")
+  await until(`!document.querySelector('[aria-label="Search settings"]')`, "Setup command closed")
   console.log("PASS: Setup rail entry and command reuse the project's Setup page")
 
   // Search through the rendered inputs, not the command registry or Settings store.
@@ -166,7 +168,7 @@ async function checkWindow() {
     if (index === null) searchFailures.push(`Cmd+K ${term} omits Project setup`)
     if (term === "drive" && index !== null) {
       await click(`[aria-label="Command palette"] [data-palette-row][data-index="${index}"]`)
-      await until(`Boolean(document.querySelector('[data-project-tab="setup"][aria-selected="true"], [data-app-project]'))`, "Drive palette result opens Setup")
+      await until(`Boolean(${SETUP_PART} || document.querySelector('[data-project-row]'))`, "Drive palette result opens Setup")
       await evaluate(`window.dispatchEvent(new CustomEvent('mako:close-settings'))`)
       await until(`!document.querySelector('[aria-label="Search settings"]')`, "palette's Setup closed")
     } else {
@@ -175,34 +177,22 @@ async function checkWindow() {
     }
     await until(`!document.querySelector('[aria-label="Command palette"]')`, "palette closed")
   }
-  for (const [term, tab] of [["Drive", "setup"], ["credentials", "setup"], ["packages", "setup"], ["grants", "setup"], ["app", "recipe"], ["run", "recipe"], ["checks", "recipe"]]) {
-    await evaluate(`import('/src/state/app-setup.ts').then(({appSetupStore}) => {appSetupStore.set({chosen: undefined, tab: undefined}); window.dispatchEvent(new CustomEvent('mako:settings', {detail: 'models'}))})`)
+  // Settings search: what a project's app and setup are known by finds Projects, and a project's page holds both.
+  for (const term of ["Drive", "credentials", "packages", "grants", "app", "run", "checks"]) {
+    await evaluate(`import('/src/state/project-settings.ts').then(({projectSettingsStore}) => {projectSettingsStore.set({chosen: undefined}); window.dispatchEvent(new CustomEvent('mako:settings', {detail: 'models'}))})`)
     await until(`Boolean(document.querySelector('[aria-label="Search settings"]'))`, "fresh Settings")
     await replaceInput('[aria-label="Search settings"]', term)
-    if (term === "Drive" && !(await evaluate(`document.querySelector('[role="dialog"] main').textContent.includes('Choose a project to see its files')`))) searchFailures.push("Settings Drive auto-selection loses Setup intent")
-    await click('[data-settings-section="apps"]')
-    await until(`Boolean(document.querySelector('[data-app-project="mako"]'))`, `${term} project picker`)
-    if (term === "Drive" && !(await evaluate(`document.querySelector('[role="dialog"] main').textContent.includes('Choose a project to see its files')`))) searchFailures.push("Settings Drive picker loses Setup intent")
-    await click('[data-app-project="mako"]')
-    await until(`Boolean(document.querySelector('[data-project-tab]'))`, `${term} chosen project`)
-    if (!(await evaluate(`Boolean(document.querySelector('[data-project-tab="${tab}"][aria-selected="true"]'))`))) searchFailures.push(`Settings ${term} opens the wrong project tab`)
-    if (term === "Drive") {
-      await replaceInput('[aria-label="Search settings"]', "run")
-      if (!(await evaluate(`Boolean(document.querySelector('[data-project-tab="recipe"][aria-selected="true"]'))`))) searchFailures.push("Settings run does not return the open project to Recipe")
-      await replaceInput('[aria-label="Search settings"]', "Drive")
-      if (!(await evaluate(`Boolean(document.querySelector('[data-project-tab="setup"][aria-selected="true"]'))`))) searchFailures.push("Settings Drive does not return the open project to Setup")
-      await click('[role="dialog"] main button')
-      await until(`Boolean(document.querySelector('[data-app-project="api"]'))`, "All projects preserves Setup")
-      await click('[data-app-project="api"]')
-      await until(`Boolean(document.querySelector('[data-project-tab]'))`, "another project")
-      if (!(await evaluate(`Boolean(document.querySelector('[data-project-tab="setup"][aria-selected="true"]'))`))) searchFailures.push("All projects loses Setup on another project")
-      await capture("setup-settings-search.png")
-    }
+    if (!(await evaluate(`Boolean(document.querySelector('[data-settings-section="projects"]'))`))) searchFailures.push(`Settings ${term} doesn't find Projects`)
+    await click('[data-settings-section="projects"]')
+    await until(`Boolean(document.querySelector('[data-project-row="mako"]'))`, `${term} project list`)
+    await click('[data-project-row="mako"]')
+    await until(`Boolean(${SETUP_PART}) && Boolean(document.querySelector('[data-project-part="App"]'))`, `${term} chosen project`)
+    if (term === "Drive") await capture("setup-settings-search.png")
     await click('[role="dialog"] header button')
     await until(`!document.querySelector('[aria-label="Search settings"]')`, "Settings closed")
   }
   assert.deepEqual(searchFailures, [], "command aliases and Settings search keep the intended destination")
-  console.log("PASS: actual Cmd+K aliases and Settings resource/recipe searches, including another project")
+  console.log("PASS: actual Cmd+K aliases and Settings searches for a project's app and setup land on its page")
 
   // 2. The Inbox's count is the needs-you facts.
   // The facts as the Inbox's count reads them: a Setup ask arrives once its folder's Setup is read, a plan line once

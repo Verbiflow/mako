@@ -5,7 +5,7 @@ import { createHook, createStore } from "@/state/store"
 /**
  * Each project's carried files in Mako Cloud, by the folder they were asked for (`mako:cloud-carried-files`): what its
  * recipe carries, the person's word, and where each file stands. The host keeps the truth; this mirrors its answers,
- * so Settings › Apps and the move's question read the same.
+ * so Settings › Projects and the move's question read the same.
  */
 interface CarriedFilesState {
   byFolder: Record<string, CarriedFilesView>

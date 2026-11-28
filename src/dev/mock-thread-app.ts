@@ -238,7 +238,7 @@ export function installMockThreadApp(): void {
     timers.clear()
   }
 
-  // Settings › Apps: mako copies its env file and links its fixtures; api copies its env files; site isn't set up.
+  // Settings › Projects: mako copies its env file and links its fixtures; api copies its env files; site isn't set up.
   const projectOf = (folder: string) => (folder.startsWith(`${CWD}/`) || folder.includes("/.mako/worktrees/mako") ? CWD : folder.includes("/.mako/worktrees/") ? "/Users/you/api" : folder)
   const mockSetup = (folder: string): ProjectAppSetup => {
     const root = projectOf(folder)
