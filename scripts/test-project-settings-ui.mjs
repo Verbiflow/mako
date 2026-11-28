@@ -168,7 +168,7 @@ async function checkWindow() {
 
   // 2. Its page: the folder, where new Threads start, the scripts, the environment and the cloud repository.
   const apiPage = await mainText()
-  for (const text of ["All projects", "api", "~/api", "Copy path", "Show in the sidebar", "Start from", "Automatic", "Scripts", "Setup", "Run · api", "uv run uvicorn app.main:app --port $PORT", "Environment", "DATABASE_URL", "Files new worktrees get", "Cloud", "acme/api"])
+  for (const text of ["All projects", "api", "~/api", "Copy path", "Start from", "Automatic", "Scripts", "Setup", "Run · api", "uv run uvicorn app.main:app --port $PORT", "Environment", "DATABASE_URL", "Files new worktrees get", "Cloud", "acme/api"])
     assert.ok(apiPage.includes(text), `api's page shows ${text}:\n${apiPage}`)
   await settingsPage("02-project-api")
 
@@ -199,11 +199,13 @@ async function checkWindow() {
   assert.equal(attached.files.length, 1, "the recipe goes with it")
   await both("06-script-request-thread")
 
-  // 5. Hidden: the page's switch hides it; the list puts it under Hidden, and Show brings it back.
+  // 5. Hidden: hidden from the rail's menu, the page says so with the one way back; the list puts it under Hidden,
+  // and Show brings it back. A shown project's page has no switch for it: the rail's menu is where it's hidden.
   await evaluate(`import('/src/state/project-settings.ts').then(({openProjectSettings}) => { openProjectSettings('/Users/you/api'); return true })`)
   await until(`${onProjects} && document.querySelector('[data-project-page="api"]') !== null`, "api's page again")
-  await click('[data-project-page="api"] [role="switch"][aria-label="Show in the sidebar"]')
-  await until(`document.querySelector('[data-project-page="api"]').textContent.includes('Hidden')`, "api marked hidden")
+  assert.equal(await evaluate(`document.querySelector('[data-project-page="api"] [data-project-unhide], [data-project-page="api"] [role="switch"][aria-label="Show in the sidebar"]')`), null, "a shown project offers nothing to show it")
+  await evaluate(`import('/src/state/prefs.ts').then(({setProjectHidden}) => { setProjectHidden('/Users/you/api', true); return true })`)
+  await until(`document.querySelector('[data-project-page="api"] [data-project-unhide]') !== null`, "api marked hidden, with Show in the sidebar")
   assert.deepEqual(await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.get().hiddenProjects)`), ["/Users/you/api"])
   await both("07-project-hidden", ['[data-project-page="api"] h3', '[data-project-part="Folder"]'])
   await click('[role="dialog"] main button:first-child')

@@ -12,7 +12,6 @@ import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/automati
  */
 
 export type Theme = "dark" | "light" | "system"
-export type OceanTone = "ink" | "moon"
 
 /** What the left rail is showing: your conversations, or the project. */
 export type RailMode = "threads" | "agents" | "files"
@@ -31,8 +30,6 @@ interface SurfaceWidthMap {
 }
 
 export interface Prefs {
-  oceanTone: OceanTone
-  oceanMotion: boolean
   soundEnabled: boolean
   soundVolume: number
   theme: Theme
@@ -158,8 +155,6 @@ const KEY = "mako.prefs.v1"
 const LEGACY_KEY = "pi.prefs.v1"
 
 const defaults: Prefs = {
-  oceanTone: "ink",
-  oceanMotion: true,
   soundEnabled: false,
   soundVolume: 0.25,
   theme: "dark",
@@ -398,8 +393,6 @@ function readAppshotShortcut(value: StoredValue): AppshotShortcut {
 function parsePrefs(value: JsonValue): Prefs | null {
   if (!isJsonObject(value)) return null
   const prefs: Prefs = {
-    oceanTone: readChoice(value.oceanTone, ["ink", "moon"], defaults.oceanTone),
-    oceanMotion: readBoolean(value.oceanMotion, defaults.oceanMotion),
     soundEnabled: readBoolean(value.soundEnabled, defaults.soundEnabled),
     soundVolume: Math.max(
       0,

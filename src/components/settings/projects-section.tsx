@@ -4,7 +4,7 @@ import { ChevronLeftIcon, ChevronRightIcon, EyeIcon } from "lucide-react"
 import type { ProjectSettingsView } from "@mako/host/contracts/project-settings"
 import type { ProjectAppSetup, RecipeView } from "@mako/host/contracts/project-app"
 import type { WorktreeBranch } from "@mako/host/contracts/thread-worktrees"
-import { Action, Blank, Chip, Eyebrow, Field, ListCard, ListCardRow, SettingRow, Toggle } from "@/components/ui/kit"
+import { Action, Blank, Chip, Eyebrow, Field, ListCard, ListCardRow, SettingRow } from "@/components/ui/kit"
 import { IfCanReveal } from "@/components/ui/machine-gate"
 import { SearchSelect } from "@/components/ui/search-select"
 import { Shimmer } from "@/components/ui/shimmer"
@@ -13,7 +13,6 @@ import { openAppSetup } from "@/state/app-setup"
 import { desktop } from "@/state/desktop"
 import { prefsStore, setProjectHidden, usePrefs } from "@/state/prefs"
 import {
-  PROJECTS_DEFAULTS,
   projectSettingsStore,
   readProjectSettings,
   saveProjectBase,
@@ -50,7 +49,6 @@ function ProjectList({ onOpen }: { onOpen: (root: string) => void }) {
       <p className="text-ui leading-relaxed text-muted-foreground">
         Each project’s folder, where its new Threads start, how its app installs and runs, and the GitHub repository its cloud Threads use.
       </p>
-      {PROJECTS_DEFAULTS.map((Part, index) => <Part key={index} />)}
       <section className="flex flex-col gap-2" data-projects="active">
         <Eyebrow>Active</Eyebrow>
         {active.length ? (
@@ -131,7 +129,14 @@ function ProjectPage({ root, onBack }: { root: string; onBack: () => void }) {
         </Action>
         <div className="flex items-center gap-2.5">
           <h3 className="min-w-0 truncate text-title font-semibold text-foreground">{folderName(root)}</h3>
-          {hidden ? <Chip>Hidden</Chip> : null}
+          {hidden ? (
+            <>
+              <Chip>Hidden</Chip>
+              <Action size="xs" className="text-muted-foreground" data-project-unhide onClick={() => setProjectHidden(root, false)}>
+                Show in the sidebar
+              </Action>
+            </>
+          ) : null}
         </div>
       </div>
 
@@ -152,11 +157,6 @@ function ProjectPage({ root, onBack }: { root: string; onBack: () => void }) {
             </Action>
           </div>
           <p className="mt-1 text-label text-faint">Mako names the project after its folder.</p>
-        </ListCardRow>
-        <ListCardRow className="py-0 first:pt-0 last:pb-0">
-          <SettingRow title="Show in the sidebar" description="A hidden project is listed under Hidden at the end of the sidebar, and comes back once you work in it.">
-            <Toggle label="Show in the sidebar" on={!hidden} onChange={() => setProjectHidden(root, !hidden)} />
-          </SettingRow>
         </ListCardRow>
       </Part>
 

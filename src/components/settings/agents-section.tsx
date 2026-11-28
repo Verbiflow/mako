@@ -1,5 +1,4 @@
 import { Toggle } from "@/components/ui/kit"
-import { useThreads } from "@/state/thread-store"
 import { useEffect } from "react"
 import { harnessLabels } from "@/components/rail/harness-meta"
 import { providers, useProviders } from "@/state/providers"
@@ -20,7 +19,6 @@ export function AgentsSection() {
   const availability = useProviders((state) => state.availability)
   const daemon = useProviders((state) => state.daemon)
   const loginStart = useProviders((state) => state.daemonLogin)
-  useThreads((state) => state.descriptors)
   const labels = harnessLabels()
   const harnesses = Object.keys(availability ?? labels).map((id) => ({
     id,

@@ -1,4 +1,4 @@
-import { useMemo, type ComponentType } from "react"
+import { useMemo } from "react"
 import { toast } from "sonner"
 import type { ProjectSettingsView } from "@mako/host/contracts/project-settings"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -15,13 +15,6 @@ export const PROJECTS_SECTION = "projects"
 
 /** Projects listed, the ones worked in most recently first. */
 const LISTED = 40
-
-/**
- * What every project shares, drawn in Settings › Projects above the list: the folder new projects are cloned into
- * belongs here once the Open project… flow has it. Each part is a component of its own, added to this list where it's
- * built.
- */
-export const PROJECTS_DEFAULTS: readonly ComponentType[] = []
 
 interface ProjectSettingsState {
   /** The project Settings › Projects shows, by its folder; none shows the list. */
