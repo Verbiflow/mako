@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { CheckIcon, ChevronRightIcon, MessageCircleQuestionIcon, PencilLineIcon, XIcon } from "lucide-react"
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
+import { DescriptionCount, DescriptionField } from "@/components/apexes/description-field"
 import { FIN_WORD } from "@mako/host/contracts/agents"
-import { APEX_LINE_CHARS, DIGEST_HEADINGS, RULE_LAYER_CHARS, parsePlan, planQuestion, type ApexEntry, type Plan, type ApexRulesReading, type DigestItem, type Memory, type RuleLayer, type RulePart } from "@mako/host/contracts/apexes"
+import { DIGEST_HEADINGS, descriptionRefusal, RULE_LAYER_CHARS, parsePlan, planQuestion, type ApexEntry, type Plan, type ApexRulesReading, type DigestItem, type Memory, type RuleLayer, type RulePart } from "@mako/host/contracts/apexes"
 import { stoodFor } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { OverviewHeading } from "@/components/inspector/apex-overview"
@@ -36,7 +37,7 @@ export function ApexHeader({ apex }: { apex: ApexEntry }) {
   const elsewhere = useApexElsewhere(apex.thread)
   if (elsewhere) return <ApexElsewhereHeader apex={apex} elsewhere={elsewhere} />
   // Each field starts over from what the host says once it says something new.
-  return <ApexFields key={`${apex.name}\n${apex.purpose ?? ""}`} apex={apex} />
+  return <ApexFields key={`${apex.name}\n${apex.description ?? apex.purpose ?? ""}`} apex={apex} />
 }
 
 /**
@@ -48,7 +49,7 @@ function ApexElsewhereHeader({ apex, elsewhere }: { apex: ApexEntry; elsewhere: 
   return (
     <div data-apex-header data-apex-elsewhere={elsewhere.device} className="flex flex-col gap-0.5 px-2 pt-2 pb-3">
       <span data-apex-name className="min-w-0 truncate text-title font-semibold text-foreground">{apex.name}</span>
-      {apex.purpose ? <span data-apex-purpose className="text-ui leading-snug text-muted-foreground">{apex.purpose}</span> : null}
+      {apex.description ?? apex.purpose ? <span data-apex-purpose className="text-ui leading-snug whitespace-pre-wrap text-muted-foreground">{apex.description ?? apex.purpose}</span> : null}
       <span className="pt-1 text-label text-faint">{[folder, `on ${elsewhere.device}`].filter(Boolean).join(" · ")}</span>
     </div>
   )
@@ -57,15 +58,18 @@ function ApexElsewhereHeader({ apex, elsewhere }: { apex: ApexEntry; elsewhere: 
 
 function ApexFields({ apex }: { apex: ApexEntry }) {
   const [name, setName] = useState(apex.name)
-  const [purpose, setPurpose] = useState(apex.purpose ?? "")
+  const saved = apex.description ?? apex.purpose ?? ""
+  const [description, setDescription] = useState(saved)
   const saveName = () => {
     const next = name.trim()
     if (!next) return setName(apex.name)
     if (next !== apex.name) void updateApex(apex.thread, { name: next })
   }
-  const savePurpose = () => {
-    const next = purpose.trim()
-    if (next !== (apex.purpose ?? "")) void updateApex(apex.thread, { purpose: next || null })
+  const saveDescription = () => {
+    const next = description.trim()
+    // One that doesn't fit stays as typed, its count saying by how much, until it does or Escape puts it back.
+    if (!fitsAsDescription(next)) return
+    if (next !== saved) void updateApex(apex.thread, { description: next || null })
   }
   const folder = apex.folder?.split("/").filter(Boolean).at(-1)
   return (
@@ -79,28 +83,24 @@ function ApexFields({ apex }: { apex: ApexEntry }) {
         onKeyDown={editKeys(() => leaveField(), () => setName(apex.name))}
         className="-mx-1 min-w-0 bg-transparent px-1 text-title font-semibold text-foreground outline-none hover:bg-fill-hover focus:bg-raised"
       />
-      <textarea
-        aria-label="What it covers"
-        data-apex-purpose
-        rows={1}
-        value={purpose}
-        maxLength={APEX_LINE_CHARS}
-        placeholder="Say what it covers, in a line"
-        onChange={(event) => setPurpose(event.target.value.replace(/\n/g, " "))}
-        onBlur={savePurpose}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault()
-            leaveField()
-          } else if (event.key === "Escape") {
-            event.preventDefault()
-            setPurpose(apex.purpose ?? "")
-            leaveField()
-          }
-        }}
-        className="-mx-1 min-w-0 resize-none bg-transparent px-1 text-ui leading-snug text-muted-foreground outline-none [field-sizing:content] placeholder:text-faint hover:bg-fill-hover focus:bg-raised"
-      />
-      {folder ? <span className="px-0 pt-1 text-label text-faint">{folder}</span> : null}
+      <div data-apex-purpose className="-mx-2.5 flex flex-col gap-1">
+        <DescriptionField
+          value={description}
+          onChange={setDescription}
+          onBlur={saveDescription}
+          onKeyDown={editKeys(() => leaveField(), () => {
+            setDescription(saved)
+            requestAnimationFrame(leaveField)
+          })}
+          placeholder="Add what it handles so work finds it"
+          rows={1}
+          className=" bg-transparent hover:bg-fill-hover focus-within:bg-raised"
+        />
+        <span className="flex items-baseline gap-2 px-2.5 text-label text-faint">
+          {folder}
+          <span className="ml-auto"><DescriptionCount value={description} /></span>
+        </span>
+      </div>
     </div>
   )
 }
@@ -459,3 +459,8 @@ const PLACEHOLDERS = {
   apex: "What this Apex follows: what to report, what never to do",
   "apex-fins": "What every Fin of this Apex follows each turn",
 } as const satisfies Record<RuleLayer, string>
+
+/** Whether a description as typed fits its room: its line and what's below it each within theirs. */
+function fitsAsDescription(value: string): boolean {
+  return descriptionRefusal(value) === undefined
+}
