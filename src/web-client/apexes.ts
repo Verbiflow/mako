@@ -99,8 +99,12 @@ function entryOf(listed: ListedWebApex, live: ApexEntry | undefined): ApexEntry 
     harness: listed.harness,
   }
   delete entry.purpose
+  delete entry.description
   delete entry.seenAt
   if (listed.purpose) entry.purpose = listed.purpose
+  // An owner on a link before 34 lists the line alone; one with nothing below its line lists that line alone too.
+  const description = listed.description ?? listed.purpose
+  if (description) entry.description = description
   if (listed.seenAt !== undefined) entry.seenAt = listed.seenAt
   if (listed.folder) entry.folder = listed.folder
   return entry

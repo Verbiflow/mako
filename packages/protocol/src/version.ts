@@ -50,9 +50,10 @@ export const PROTOCOL_VERSION = 1
  person last read its digest and its plan (`apex`, `APEX_LISTED_VERSION`), so every device shows it while its owner is
  off. 32 lets a borrower be a Thread in no project, in a `source-ask` or `lent` frame
  (`PROJECTLESS_BORROWER_LINK_VERSION`). 33 lets a `borrow` frame's push be `grants`: a grant reaching the Thread
- changed (`GRANTS_PUSH_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
+ changed (`GRANTS_PUSH_LINK_VERSION`). 34 lets a listed Apex say its whole description, what it covers and doesn't
+ * below its line (`description`, `APEX_DESCRIPTION_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 33
+export const LINK_VERSION = 34
 
 /** The first link version a runtime may send `activity` on; a gateway that agreed less never sees one. */
 export const ACTIVITY_VERSION = 2
@@ -235,6 +236,12 @@ export const PROJECTLESS_BORROWER_LINK_VERSION = 32
  * parser would refuse; that runtime's Thread finds the push among its pushes when it next asks for them.
  */
 export const GRANTS_PUSH_LINK_VERSION = 33
+
+/**
+ * The first link version whose gateway takes a listed Apex's whole description (`ListedApexSchema.description`): a
+ * gateway that agreed less gets the Apex with its first line alone (`purpose`), as before.
+ */
+export const APEX_DESCRIPTION_VERSION = 34
 
 /**
  * The link versions this build can speak. A gateway keeps older versions working for runtimes that wake

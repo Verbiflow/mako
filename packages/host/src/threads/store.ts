@@ -107,6 +107,9 @@ export const THREAD_STORE_MIGRATION = 7
  * lock for more than one batch of `PLACE_BATCH` rows (about 25 ms), so a
  * longer wait means a host is stuck, and freezing this one helps nobody.
  */
+/** The fields of a profile this build knows: a row keeps the rest a newer build added. */
+const APEX_FIELDS: ReadonlySet<string> = new Set(ApexProfileSchema.keyof().options)
+
 const OPEN_WAIT_MS = 5000
 const WRITE_WAIT_MS = 1000
 const PLACE_BATCH = 500
@@ -2588,7 +2591,9 @@ export class ThreadStore {
       if (!this.sql("SELECT id FROM threads WHERE id = ?").get(parsed.thread)) throw new Error("That Thread isn't in the Thread store")
       const kept = this.sql("SELECT record FROM apexes WHERE thread_id = ?").get(parsed.thread)
       const before = kept ? LooseRecordSchema.safeParse(JSON.parse(RecordRowSchema.parse(kept).record)).data : undefined
-      const record = JSON.stringify({ ...before, ...parsed })
+      // Only what this build doesn't know stays from the row before: a field it knows and left out is cleared.
+      const added = before ? Object.fromEntries(Object.entries(before).filter(([key]) => !APEX_FIELDS.has(key))) : undefined
+      const record = JSON.stringify({ ...added, ...parsed })
       this.sql(`INSERT INTO apexes (thread_id, record, updated_at) VALUES (?, ?, ?)
         ON CONFLICT (thread_id) DO UPDATE SET record = excluded.record, updated_at = excluded.updated_at`).run(parsed.thread, record, this.now())
       return parsed

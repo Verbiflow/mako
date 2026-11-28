@@ -2,14 +2,18 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import {
   PLAN_SECTIONS,
   RULES_BUDGET_CHARS,
   apexDigest,
+  apexDescription,
   apexNoteLine,
   asksNobody,
+  descriptionParts,
+  descriptionRefusal,
   planQuestion,
   checkPlanItem,
   digestNote,
@@ -139,6 +143,17 @@ try {
   assert.match(lines["rules:you"]!, /none now/, "a layer read before and now empty says so once")
   assert.equal(lines["rules:you-folder"], undefined, "a layer never read and empty adds nothing")
 
+  // ── The description ──
+  const described = "The iOS and Android apps: features, TestFlight builds and crash fixes.\r\nCovers: apps/mobile, the release lanes.  \n\n\n\nNot: the API (Backend)."
+  assert.deepEqual(descriptionParts(described), { line: "The iOS and Android apps: features, TestFlight builds and crash fixes.", more: "Covers: apps/mobile, the release lanes.\n\nNot: the API (Backend)." }, "its line, and the rest tidied")
+  assert.equal(descriptionParts("  \n "), undefined)
+  assert.equal(descriptionRefusal(described), undefined)
+  assert.match(descriptionRefusal("x".repeat(141))!, /first line .* at most 140 characters; this one is 141/)
+  assert.match(descriptionRefusal(`Mobile\n${"y".repeat(601)}`)!, /at most 600 characters; this is 601/)
+  assert.equal(apexDescription({ purpose: "The apps" }), "The apps", "a profile from before descriptions has its line")
+  assert.equal(apexDescription({ purpose: "The apps", description: "The apps\nNot: web." }), "The apps\nNot: web.")
+  assert.equal(apexDescription({ purpose: "The apps and iPad", description: "The apps\nNot: web." }), "The apps and iPad\nNot: web.", "a line an older build changed wins, over the rest it kept")
+
   // ── Routing ──
   const apexes = [
     { thread: "a", name: "Mobile", purpose: "The iOS and Android apps, TestFlight builds", folder: "/m" },
@@ -208,25 +223,28 @@ try {
   const service = new Apexes(deps)
 
   // A new Apex: its profile, its title and its plan, before it runs; a repeat of the key is the same Apex.
-  const created = await service.create({ name: "Mobile", purpose: "The iOS and Android apps", cwd: folder, harness: "claude", clientKey: "k1" }, "person")
+  const created = await service.create({ name: "Mobile", description: "The iOS and Android apps\nCovers: apps/mobile.\nNot: the API (Backend).", cwd: folder, harness: "claude", clientKey: "k1" }, "person")
   const mobile = accepted(created)
   assert.equal(store.apex(mobile.thread)?.name, "Mobile")
   assert.equal(store.thread(ThreadIdSchema.parse(mobile.thread))?.title, "Mobile", "its Thread is named for it")
   assert.equal(readFileSync(join(root, "user", "apexes", mobile.thread, "PLAN.md"), "utf8"), seedPlan("Mobile", "The iOS and Android apps"))
-  assert.equal(submitted.length, 0, "with no first message it waits for the person's")
+  assert.equal(submitted.length, 0, "making an Apex runs no turn")
+  assert.equal(store.apex(mobile.thread)?.owner?.kind, "person", "it is the person's, a seam for teams")
+  assert.equal(store.apex(mobile.thread)?.purpose, "The iOS and Android apps", "its line is kept for older builds")
+  assert.equal(store.apex(mobile.thread)?.description, "The iOS and Android apps\nCovers: apps/mobile.\nNot: the API (Backend).")
   const again = await service.create({ name: "Mobile", cwd: folder, harness: "claude", clientKey: "k1" }, "person")
   assert.equal(accepted(again).deduped, true)
   assert.equal(store.apexes().length, 1)
-  const long = await service.create({ name: "x".repeat(10), purpose: "y".repeat(141), cwd: folder, harness: "claude", clientKey: "k2" }, "person")
+  const long = await service.create({ name: "x".repeat(10), description: "y".repeat(141), cwd: folder, harness: "claude", clientKey: "k2" }, "person")
   assert.ok("refused" in long && /at most 140/.test(long.why))
   assert.ok(events.some((event) => event.type === "apexes"))
 
-  // Its first turn: it's told it's new and to write its purpose into its rules and plan, and what needs the person.
+  // Its first turn: it's told it's new and to write the lasting parts of its description into its rules and plan, and what needs the person.
   const first = service.turnLines(mobile.conversation)
-  assert.match(first[0]!, /You're new/)
+  assert.match(first[0]!, /You're new: .*Your description says what you handle/)
   assert.match(first.at(-1)!, /Nothing needs the person now/)
   const standing = service.standing(mobile.conversation, new Set())
-  assert.match(standing["apex-role"]!, /You're Mobile, an Apex the person keeps for: The iOS and Android apps/)
+  assert.match(standing["apex-role"]!, /You're Mobile, an Apex the person keeps\. What you handle, in the person's words:\nThe iOS and Android apps\nCovers: apps\/mobile\.\nNot: the API \(Backend\)\.\nYou own this area/)
 
   // Its plan and rules, through the tools.
   const caller = { kind: "agent" as const, session: store.journalPlacement(mobile.conversation)!.session }
@@ -301,6 +319,8 @@ try {
   const listed = service.listed(mobile.thread, mobile.conversation)!
   assert.deepEqual(ListedApexSchema.parse(listed), listed, "what a row carries")
   assert.equal(listed.name, "Mobile")
+  assert.equal(listed.purpose, "The iOS and Android apps")
+  assert.equal(listed.description, "The iOS and Android apps\nCovers: apps/mobile.\nNot: the API (Backend).", "the whole description, for every device")
   assert.equal(listed.plan, readFileSync(join(root, "user", "apexes", mobile.thread, "PLAN.md"), "utf8"))
   assert.equal(service.listed(mobile.thread, randomUUID()), undefined, "another Session of its Thread carries none of it")
   assert.equal(service.listed(plain.thread, plain.conversation), undefined, "nor does a Thread that isn't a deliberate Apex")
@@ -313,6 +333,13 @@ try {
   accepted(service.update(mobile.thread, { purpose: "The iOS, Android and iPad apps" }))
   const renamed = service.listed(mobile.thread, mobile.conversation)!
   assert.equal(renamed.purpose, "The iOS, Android and iPad apps")
+  assert.equal(renamed.description, "The iOS, Android and iPad apps\nCovers: apps/mobile.\nNot: the API (Backend).", "a line alone replaces the line and keeps the rest")
+  accepted(service.update(mobile.thread, { description: "The iOS, Android and iPad apps\nNot: the API (Backend)." }))
+  assert.equal(store.apex(mobile.thread)?.description, "The iOS, Android and iPad apps\nNot: the API (Backend).")
+  accepted(service.update(mobile.thread, { description: null }))
+  assert.equal(store.apex(mobile.thread)?.description, undefined, "cleared, it's gone")
+  assert.equal(store.apex(mobile.thread)?.purpose, undefined, "and its line with it")
+  accepted(service.update(mobile.thread, { description: "The iOS, Android and iPad apps\nCovers: apps/mobile.\nNot: the API (Backend)." }))
   assert.ok(renamed.at >= replannedListed.at)
   assert.ok(store.apex(mobile.thread)?.changedAt !== undefined, "a change of its profile is kept with when")
   const longPlan = `## Now\n${Array.from({ length: 400 }, (_, index) => `- [ ] Step ${index} of the long migration`).join("\n")}\n`
@@ -335,10 +362,28 @@ try {
   assert.equal(service.turnLines(mobile.conversation).length, 0, "a Thread again, it reads no plan")
   assert.match(service.standing(mobile.conversation, new Set(["apex-role"]))["apex-role"]!, /no longer a deliberate Apex/)
 
+  // A row a build before descriptions wrote (its line alone, and the Fins' defaults) reads and is migrated once; one it
+  // wrote over a newer row (its line changed, the description kept from before) reads with its line.
+  const old = thread("claude", folder, "Release")
+  const changed = thread("claude", folder, "Phones")
+  const raw = new DatabaseSync(join(root, "threads.sqlite"))
+  const rowOf = (id: string) => JSON.parse(String(raw.prepare("SELECT record FROM apexes WHERE thread_id = ?").get(id)!.record))
+  raw.prepare("INSERT INTO apexes (thread_id, record, updated_at) VALUES (?, ?, ?)").run(old.thread, JSON.stringify({ thread: old.thread, name: "Release", purpose: "Release trains and the changelog", fins: { harness: "codex", run: "here" }, createdAt: 5, from: "thread", by: "person", newer: "a field a later build added" }), 5)
+  raw.prepare("INSERT INTO apexes (thread_id, record, updated_at) VALUES (?, ?, ?)").run(changed.thread, JSON.stringify({ thread: changed.thread, name: "Phones", purpose: "Phones and tablets", description: "Phones\nNot: the API (Backend).", createdAt: 6, from: "thread", by: "person" }), 6)
+  assert.equal(store.apex(old.thread)?.description, undefined)
+  assert.equal(service.list().find((each) => each.thread === old.thread)?.description, "Release trains and the changelog", "read before it's migrated")
+  service.migrate()
+  service.migrate()
+  assert.equal(store.apex(old.thread)?.description, "Release trains and the changelog", "migrated: its line is its description")
+  assert.equal(store.apex(old.thread)?.purpose, "Release trains and the changelog", "and the line stays for older builds")
+  assert.equal(rowOf(old.thread).newer, "a field a later build added", "what a later build added stays")
+  assert.equal(service.list().find((each) => each.thread === changed.thread)?.description, "Phones and tablets\nNot: the API (Backend).", "a line an older build changed wins, over the rest it kept")
+  raw.close()
+
   // A reopened store keeps the profiles.
   store.close()
   const reopened = new ThreadStore(join(root, "threads.sqlite"), { now })
-  assert.deepEqual(reopened.apexes().map((apex) => apex.name).sort(), ["Docs", "Other folder work"])
+  assert.deepEqual(reopened.apexes().map((apex) => apex.name).sort(), ["Docs", "Other folder work", "Phones", "Release"])
   reopened.close()
   console.log("apexes: plan, digest, layers, routing, create, listing, promote, demote, gather, hand, rules and lessons hold")
 } finally {

@@ -6,15 +6,19 @@ import type { NativeAgent } from "./native-agents.js"
 
 /**
  * A deliberate Apex (AGENTS.md, "Deliberate Apexes"): a top-level Thread the person, or an agent for them, made an Apex on purpose,
- * with a name, a one-line purpose, its own rules, its Fins' rules and a plan. No kinds or types: what it's for is the
- * person's first message, which the Apex writes into its rules and plan. An Apex that came about by starting a Fin is
- * still an Apex (`Agents.isApex`); a deliberate one has this profile beside it, in the Thread store (`apexes`), and
- * its files in its folder of the person's data (`apexFolder`).
+ * with a name, a description of what it handles, its own rules, its Fins' rules and a plan. No kinds or types: what
+ * it's for is its description, which the Apex writes the lasting parts of into its rules and plan at its first task.
+ * An Apex that came about by starting a Fin is still an Apex (`Agents.isApex`); a deliberate one has this profile
+ * beside it, in the Thread store (`apexes`), and its files in its folder of the person's data (`apexFolder`).
  */
 
 export const APEX_NAME_CHARS = 60
-/** "Whose Apex this is and what it covers", on its row, the addressee picker and the routing suggestion. */
-export const APEX_PURPOSE_CHARS = 140
+/** A description's first line: who it is and what it owns, on its row, the addressee picker and notifications. */
+export const APEX_LINE_CHARS = 140
+/** What a description says below its first line: what it covers, what it doesn't, and whom to ask instead. */
+export const APEX_MORE_CHARS = 600
+/** A whole description: its line, the newline after it, and the rest. */
+export const APEX_DESCRIPTION_CHARS = APEX_LINE_CHARS + 1 + APEX_MORE_CHARS
 
 /** Where an Apex's Fins run unless a start names a place: `here` (this device) or `device:<name>`. */
 export const FinsRunSchema = z.string().regex(/^(?:here|device:.{1,120})$/)
@@ -23,10 +27,23 @@ export type FinsRun = z.infer<typeof FinsRunSchema>
 export const ApexProfileSchema = z.object({
   thread: z.string().uuid(),
   name: z.string().trim().min(1).max(APEX_NAME_CHARS),
-  purpose: z.string().trim().max(APEX_PURPOSE_CHARS).optional(),
+  /**
+   * What it handles, "What it handles" in the New Apex form: a first line, then what it covers and doesn't
+   * (`descriptionParts`). What the router, its peers and its own role line read.
+   */
+  description: z.string().max(APEX_DESCRIPTION_CHARS).optional(),
+  /**
+   * The description's first line, kept beside it for builds before descriptions, which read and write only this. One
+   * that differs from the description's first line was changed by such a build, and wins (`apexDescription`).
+   */
+  purpose: z.string().trim().max(APEX_LINE_CHARS).optional(),
   /** What its Fins start on when a start names nothing: its harness, model, and where they run. */
   fins: z.object({ harness: z.string().min(1).max(64).optional(), model: z.string().min(1).max(200).optional(), run: FinsRunSchema.optional() }).optional(),
   createdAt: z.number(),
+  /**
+   * Whose Apex it is: the person's own today. A seam for shared accounts, where a team keeps one; nothing reads it yet.
+   */
+  owner: z.object({ kind: z.enum(["person", "team"]), id: z.string().min(1).max(200) }).optional(),
   /** Made new, or an existing Thread made an Apex (it keeps its history, branch and Fins). */
   from: z.enum(["new", "thread"]),
   /** The person, or the agent of the Thread that made it for them. */
@@ -40,8 +57,55 @@ export const ApexProfileSchema = z.object({
 })
 export type ApexProfile = z.infer<typeof ApexProfileSchema>
 
+/** A description in its two parts: the line rows show, and what it covers and doesn't below it. */
+export interface DescriptionParts {
+  line: string
+  more?: string
+}
+
+/** A description's parts, its whitespace tidied: none when it says nothing. */
+export function descriptionParts(text: string | undefined): DescriptionParts | undefined {
+  const tidy = text?.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").trim()
+  if (!tidy) return undefined
+  const [first = "", ...rest] = tidy.split("\n")
+  const more = rest.join("\n").replace(/\n{3,}/g, "\n\n").trim()
+  return { line: first.trim(), ...(more && { more }) }
+}
+
+/** A description written back from its parts. */
+export function descriptionText(parts: DescriptionParts): string {
+  return parts.more ? `${parts.line}\n${parts.more}` : parts.line
+}
+
+/** Why a description can't be kept as it is, in words that say how to fix it; none when it fits. */
+export function descriptionRefusal(text: string | undefined): string | undefined {
+  const parts = descriptionParts(text)
+  if (!parts) return undefined
+  if (parts.line.length > APEX_LINE_CHARS) return `The first line of what it handles is at most ${APEX_LINE_CHARS} characters; this one is ${parts.line.length}. Keep who it is and what it owns there, and move the rest to the lines below.`
+  if ((parts.more?.length ?? 0) > APEX_MORE_CHARS) return `Below its first line, what it handles is at most ${APEX_MORE_CHARS} characters; this is ${parts.more!.length}. Say what it covers, what it doesn't and whom to ask; how it works goes in its rules.`
+  return undefined
+}
+
+/**
+ * An Apex's description as it stands. A profile from before descriptions has its line alone (`purpose`); one whose
+ * line a build before descriptions changed has that line over the rest it kept.
+ */
+export function apexDescription(profile: Pick<ApexProfile, "description" | "purpose">): string | undefined {
+  const parts = descriptionParts(profile.description)
+  const line = profile.purpose?.trim()
+  if (!parts) return line || undefined
+  if (line && line !== parts.line) return descriptionText({ line, ...(parts.more && { more: parts.more }) })
+  return descriptionText(parts)
+}
+
+/** A profile's description and the line older builds read, both from one text; none clears both. */
+export function describedAs(text: string | undefined): Pick<ApexProfile, "description" | "purpose"> {
+  const parts = descriptionParts(text)
+  return parts ? { description: descriptionText(parts), purpose: parts.line } : {}
+}
+
 /** What a start that makes an Apex says of it (`LiveStartOptions.apex`): its profile less the Thread the start makes. */
-export const ApexStartSchema = ApexProfileSchema.omit({ thread: true, createdAt: true, seenAt: true, needsSaid: true, changedAt: true })
+export const ApexStartSchema = ApexProfileSchema.omit({ thread: true, createdAt: true, seenAt: true, needsSaid: true, changedAt: true, owner: true })
 export type ApexStart = z.input<typeof ApexStartSchema>
 
 // ── Rules, in layers ──
@@ -259,14 +323,18 @@ export const PLAN_FILE = "PLAN.md"
 export const PLAN_LINE = "apex-plan"
 
 /**
- * A deliberate Apex as its row lists it for every other device (`ListedApex`, link version 31 on): its name, purpose,
- * when its digest was last read and its plan, cut at a line to what a row carries, and when any of them last changed
+ * A deliberate Apex as its row lists it for every other device (`ListedApex`, link version 31 on): its name, its
+ * description's line (and from link version 34 the whole of it, when there's more), when its digest was last read and its plan, cut at a line to what a row carries, and when any of them last changed
  * (`at`), from its profile's times and its plan file's (`planAt`), so a list keeps the newer of two.
  */
 export function listedApex(profile: ApexProfile, plan: string | undefined, planAt: number | undefined): ListedApex {
   const at = Math.max(profile.createdAt, profile.seenAt ?? 0, profile.changedAt ?? 0, planAt ?? 0)
   const listed: ListedApex = { name: profile.name.slice(0, APEX_NAME_CHARS), at: Math.max(0, Math.floor(at)) }
-  if (profile.purpose) listed.purpose = profile.purpose.slice(0, APEX_PURPOSE_CHARS)
+  const described = descriptionParts(apexDescription(profile))
+  if (described) {
+    listed.purpose = described.line.slice(0, APEX_LINE_CHARS)
+    if (described.more) listed.description = descriptionText(described).slice(0, APEX_DESCRIPTION_CHARS)
+  }
   if (profile.seenAt !== undefined) listed.seenAt = profile.seenAt
   if (plan) {
     if (plan.length <= LISTED_PLAN_CHARS) listed.plan = plan
@@ -348,9 +416,14 @@ export function planText(plan: Plan): string {
   return `${out.join("\n").trimEnd()}\n`
 }
 
-/** A new Apex's plan: its name, its purpose when it has one, and the six sections waiting for it to fill. */
-export function seedPlan(name: string, purpose?: string): string {
-  return planText({ title: name, ...(purpose && { intro: purpose }), sections: [] })
+/** A new Apex's plan: its name, its description's first line when it has one, and the six sections waiting for it to fill. */
+export function seedPlan(name: string, line?: string): string {
+  return planText({ title: name, ...(line && { intro: line }), sections: [] })
+}
+
+/** A plan with nothing in any section yet: what a new Apex starts with, whatever its intro says. */
+export function planIsEmpty(markdown: string): boolean {
+  return parsePlan(markdown).sections.every((section) => !section.items.length && !section.text)
 }
 
 /** An item checked or unchecked, by its section and its place there: the Overview's checkbox. */
@@ -636,6 +709,9 @@ export interface ApexRefused {
 /** A new Apex, from the New Apex form, the palette or an agent's `apex create`. */
 export interface ApexCreateInput {
   name: string
+  /** What it handles: a first line, then what it covers and doesn't (`descriptionParts`). */
+  description?: string
+  /** @deprecated A build before descriptions sends its first line alone; `description` wins when both come. */
   purpose?: string
   /** The folder its Thread works in, and so its Fins. */
   cwd: string
@@ -644,8 +720,6 @@ export interface ApexCreateInput {
   /** The model's options as the picker set them (reasoning, speed), by their ids. */
   options?: Record<string, string | boolean>
   fins?: { harness?: string; model?: string; run?: string }
-  /** Its first message: what it's for and what to start on. Absent, it greets the person and asks. */
-  message?: string
   /** At most the caller's; absent, the harness's default (the person) or the caller's (an agent). */
   modeId?: string
   /** A repeat with the same key is the same Apex. */
@@ -655,7 +729,9 @@ export type ApexCreateResult = { thread: string; conversation: string; name: str
 
 export interface ApexChange {
   name?: string
-  /** Null clears it. */
+  /** What it handles, whole; null clears it. */
+  description?: string | null
+  /** @deprecated Its first line alone, from a build before descriptions: replaces the line and keeps the rest. Null clears all. */
   purpose?: string | null
   fins?: { harness?: string; model?: string; run?: string } | null
 }
@@ -698,15 +774,13 @@ export interface ApexActInput {
   action: ApexAction
   /** create, promote, update: its name. */
   name?: string
-  /** create, promote, update: whose Apex this is and what it covers, in a line. */
-  purpose?: string
+  /** create, promote, update: what it handles; a first line, then Covers: and Not: lines. */
+  description?: string
   /** create: the folder it works in; absent, this Thread's. */
   folder?: string
   /** create: its harness and model; absent, this Thread's. */
   harness?: string
   model?: string
-  /** create: its first message, in the person's words where they gave them. */
-  message?: string
   /** create, update: where its Fins run: here or device:<name>. */
   finsRun?: string
   /** gather: the Threads to move into this Apex, by handle, title or Thread ID. hand: the one Fin to hand over. */
@@ -735,7 +809,7 @@ export type ApexActResult =
   | { outcome: "created"; apex: { thread: string; name: string; conversation: string }; next: string }
   | { outcome: "promoted" | "updated"; apex: ApexEntry; next: string }
   | { outcome: "demoted"; released: string[]; next: string }
-  | { outcome: "listed"; apexes: { handle: string; name: string; purpose?: string; folder?: string; fins: number; you?: true }[] }
+  | { outcome: "listed"; apexes: { handle: string; name: string; description?: string; folder?: string; fins: number; you?: true }[] }
   | { outcome: "got"; apex: ApexEntry; digest: ApexDigest; plan?: string }
   | { outcome: "gathered"; moved: ApexGathered["moved"]; stayed: GatherRefused[]; next: string }
   | { outcome: "handed"; thread: string; to: string; next: string }
@@ -789,8 +863,8 @@ export type MemorySaveResult = { outcome: "saved"; id: string; replaced?: true; 
 
 /** What each answer tells an agent to do next. */
 export const AFTER_APEX = {
-  created: "It's started on its first message and runs on its own: tell the person its name and that it's in their rail. Don't message it unless they ask.",
-  promoted: `This Thread is an ${APEX_WORD} now. Write what it's for into your rules (apex rules_write) and your plan (apex plan_write) before anything else.`,
+  created: "It's made and waits for work: tell the person its name and that it's in their rail. If they gave it a task, send it with agents_send to apex:<its handle>; otherwise don't message it.",
+  promoted: `This Thread is an ${APEX_WORD} now. Write the lasting parts of what it handles into your rules (apex rules_write) and your plan (apex plan_write) before anything else.`,
   updated: "Saved.",
   demoted: "This Thread is a Thread again: its history, branch and Fins it started stay; Threads moved in went back to being their own.",
   gathered: `Read each with agents_read and fold it into your plan under Now.`,

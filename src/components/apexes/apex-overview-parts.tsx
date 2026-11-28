@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { CheckIcon, ChevronRightIcon, MessageCircleQuestionIcon, PencilLineIcon, XIcon } from "lucide-react"
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { FIN_WORD } from "@mako/host/contracts/agents"
-import { APEX_PURPOSE_CHARS, DIGEST_HEADINGS, RULE_LAYER_CHARS, parsePlan, planQuestion, type ApexEntry, type Plan, type ApexRulesReading, type DigestItem, type Memory, type RuleLayer, type RulePart } from "@mako/host/contracts/apexes"
+import { APEX_LINE_CHARS, DIGEST_HEADINGS, RULE_LAYER_CHARS, parsePlan, planQuestion, type ApexEntry, type Plan, type ApexRulesReading, type DigestItem, type Memory, type RuleLayer, type RulePart } from "@mako/host/contracts/apexes"
 import { stoodFor } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { OverviewHeading } from "@/components/inspector/apex-overview"
@@ -85,7 +85,7 @@ function ApexFields({ apex }: { apex: ApexEntry }) {
         data-apex-purpose
         rows={1}
         value={purpose}
-        maxLength={APEX_PURPOSE_CHARS}
+        maxLength={APEX_LINE_CHARS}
         placeholder="Say what it covers, in a line"
         onChange={(event) => setPurpose(event.target.value.replace(/\n/g, " "))}
         onBlur={savePurpose}

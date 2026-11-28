@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
-import { APEX_NAME_CHARS, APEX_PURPOSE_CHARS } from "@mako/host/contracts/apexes"
+import { APEX_NAME_CHARS, APEX_LINE_CHARS } from "@mako/host/contracts/apexes"
 import { localWords } from "@mako/protocol/computer-words"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import type { FinTarget } from "@mako/host/contracts/fin-tuning"
@@ -23,9 +23,9 @@ import { useWorktrees } from "@/state/worktrees"
 import { useThreads } from "@/state/thread-store"
 
 /**
- * New Apex, and Make this an Apex: a name, its folder, a line of what it covers, the harness and model it runs on,
- * where its Fins run, and its first message, which says what it's for. No kinds: the first message is its purpose,
- * and the Apex writes it into its rules and plan. Keyboard first: the name has focus, ⌘↩ makes it, Escape leaves.
+ * New Apex, and Make this an Apex: a name, its folder, what it handles, the harness and model it starts on, and
+ * where its Fins run. No kinds: its description says what it's for, and the Apex writes the lasting parts of it into
+ * its rules and plan at its first task. Making one runs no turn: it opens for the person's first task. Keyboard first: the name has focus, ⌘↩ makes it, Escape leaves.
  */
 export function ApexDialog() {
   const open = useApexDialog((state) => state.open)
@@ -167,7 +167,6 @@ function NewApex({ folder: asked }: { folder?: string }) {
   const harness = target?.harness ?? signedIn[0] ?? composerHarness ?? order[0] ?? "claude"
   const [run, setRun] = useState<"here" | "device">("here")
   const [device, setDevice] = useState("")
-  const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
   useEffect(() => nameRef.current?.focus(), [])
@@ -177,13 +176,12 @@ function NewApex({ folder: asked }: { folder?: string }) {
     setBusy(true)
     const created = await createApex({
       name: name.trim(),
-      ...(purpose.trim() && { purpose: purpose.trim() }),
+      ...(purpose.trim() && { description: purpose.trim() }),
       cwd: folder,
       harness,
       ...(target?.settings?.model && { model: target.settings.model }),
       ...(target?.settings?.options && Object.keys(target.settings.options).length && { options: target.settings.options }),
       ...(run === "device" && { fins: { run: `device:${device.trim()}` } }),
-      ...(message.trim() && { message: message.trim() }),
       clientKey: crypto.randomUUID(),
     })
     setBusy(false)
@@ -198,8 +196,8 @@ function NewApex({ folder: asked }: { folder?: string }) {
         <Field label="Name">
           <input ref={nameRef} data-apex-field="name" className={cn(FIELD, "h-9 text-title")} placeholder="Mobile" maxLength={APEX_NAME_CHARS} value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
-        <Field label="What it covers" aside={<Count value={purpose} max={APEX_PURPOSE_CHARS} />}>
-          <input data-apex-field="purpose" className={FIELD} placeholder="The iOS and Android apps, TestFlight and crash fixes" maxLength={APEX_PURPOSE_CHARS} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
+        <Field label="What it covers" aside={<Count value={purpose} max={APEX_LINE_CHARS} />}>
+          <input data-apex-field="purpose" className={FIELD} placeholder="The iOS and Android apps, TestFlight and crash fixes" maxLength={APEX_LINE_CHARS} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
         </Field>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Folder">
@@ -222,16 +220,6 @@ function NewApex({ folder: asked }: { folder?: string }) {
             <Segmented label="Its Fins run" value={run} onChange={setRun} options={[{ value: "here", label: localWords("This Mac") }, { value: "device", label: "Another device" }]} />
             {run === "device" ? <input aria-label="Device name" data-apex-field="device" className={cn(FIELD, "h-7 w-44")} placeholder="Studio" value={device} onChange={(event) => setDevice(event.target.value)} /> : null}
           </div>
-        </Field>
-        <Field label="First message" aside={<span className="text-faint">optional</span>}>
-          <textarea
-            data-apex-field="message"
-            rows={4}
-            className={cn(FIELD, "h-auto min-h-24 resize-none py-2.5 leading-snug [field-sizing:content]")}
-            placeholder="What it's for and what to start on. It writes this into its rules and plan. Leave it empty and it waits for you."
-            value={message}
-            onChange={(event) => setMessage(event.target.value)}
-          />
         </Field>
       </div>
       <Footer busy={busy} ready={ready} label="Make Apex" onSubmit={() => void submit()} />
@@ -260,8 +248,8 @@ function PromoteApex({ conversation, name: was }: { conversation: string; name: 
         <Field label="Name">
           <input ref={nameRef} data-apex-field="name" className={cn(FIELD, "h-9 text-title")} maxLength={APEX_NAME_CHARS} value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
-        <Field label="What it covers" aside={<Count value={purpose} max={APEX_PURPOSE_CHARS} />}>
-          <input data-apex-field="purpose" className={FIELD} placeholder="Release trains, hotfixes and the changelog" maxLength={APEX_PURPOSE_CHARS} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
+        <Field label="What it covers" aside={<Count value={purpose} max={APEX_LINE_CHARS} />}>
+          <input data-apex-field="purpose" className={FIELD} placeholder="Release trains, hotfixes and the changelog" maxLength={APEX_LINE_CHARS} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
         </Field>
       </div>
       <Footer busy={busy} ready={ready} label="Make Apex" onSubmit={() => void submit()} />

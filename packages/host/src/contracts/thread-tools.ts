@@ -2,7 +2,7 @@ import type { HostCallReplay } from "./host-call-policy.js"
 import type { JsonValue } from "./json.js"
 import type { ReturnLanded } from "./cloud-threads.js"
 import { localWords } from "@mako/protocol/computer-words"
-import { APEX_PURPOSE_CHARS, PLAN_FILE, PLAN_SECTIONS, RULE_LAYER_CHARS } from "./apexes.js"
+import { APEX_LINE_CHARS, APEX_MORE_CHARS, PLAN_FILE, PLAN_SECTIONS, RULE_LAYER_CHARS } from "./apexes.js"
 
 /**
  * The Thread's own place as an agent or a shell moves it: Move to the cloud, Bring it back to this Mac and Continue in
@@ -307,7 +307,7 @@ export const APEX_TOOL: ThreadToolDefinition = {
     name: "apex",
     description: [
       "Apexes: Threads the person keeps for an area of work, each with Fins, a plan and rules.",
-      "create one when the person asks (name, purpose, message: what they said it's for); promote makes this Thread one, demote a Thread again; list and get read them.",
+      "create one when the person asks (name, description: what they said it handles); promote makes this Thread one, demote a Thread again; list and get read them, each with its description.",
       `As an Apex: plan reads ${PLAN_FILE} (sections ${PLAN_SECTIONS.join(", ")}; items "- [ ] fin:<name> what"; under Waiting on you, a question for the person ends in ? with answers as [A | B], and they answer it; anything else there is their to-do), plan_write replaces it, plan_edit swaps old for new, plan_check ticks section/item.`,
       "rules reads every layer you and your Fins read; rules_write sets layer apex (yours) or fins (every Fin's).",
       "gather moves Threads the person names into this Apex; hand gives one Fin to another Apex. One that would lose access waits for the person: then confirm.",
@@ -315,9 +315,8 @@ export const APEX_TOOL: ThreadToolDefinition = {
     fields: {
       action: "create, promote, demote, update, list, get, plan, plan_write, plan_edit, plan_check, rules, rules_write, gather or hand.",
       name: "A short name, as the person said it.",
-      purpose: `What it covers, at most ${APEX_PURPOSE_CHARS} characters.`,
+      description: `create, promote, update: what it handles, which decides what work finds it. A first line of at most ${APEX_LINE_CHARS} characters saying who it is and what it owns, then up to ${APEX_MORE_CHARS} more: "Covers:" the folders, systems and kinds of task, and "Not:" what's another Apex's, naming it. Take it from the person's words; don't invent scope they didn't give.`,
       folder: "create: absent, this Thread's.",
-      message: "create: its first message, in the person's words.",
       finsRun: "Where its Fins run: here or device:<name>, as the person said.",
       text: `plan_write: the whole plan. rules_write: the layer, at most ${RULE_LAYER_CHARS} characters.`,
       layer: "rules_write: apex or fins.",

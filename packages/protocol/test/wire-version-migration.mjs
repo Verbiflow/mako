@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import * as migrationForms from "../dist/live-form.js"
 import { BorrowPushSchema } from "../dist/borrow.js"
-import { SESSION_ORDER_VERSION, ADVERTISE_LINK_VERSION, LEND_LINK_VERSION, QUIET_PROJECT_LINK_VERSION, QUIET_OTHERS_LINK_VERSION, EPHEMERAL_LIVE_VERSION, PASSING_THREAD_VERSION, THREAD_MARKS_VERSION, TREE_NOTICES_LINK_VERSION, APEX_LISTED_VERSION, PROJECTLESS_BORROWER_LINK_VERSION, GRANTS_PUSH_LINK_VERSION, lendableAt, pushableAt, LINK_VERSION, PROTOCOL_VERSION, SUPPORTED_VERSIONS, negotiate, decodeRuntimeFrame, encodeRuntimeFrame, WireError, serveRuntime } from "../dist/index.js"
+import { SESSION_ORDER_VERSION, ADVERTISE_LINK_VERSION, LEND_LINK_VERSION, QUIET_PROJECT_LINK_VERSION, QUIET_OTHERS_LINK_VERSION, EPHEMERAL_LIVE_VERSION, PASSING_THREAD_VERSION, THREAD_MARKS_VERSION, TREE_NOTICES_LINK_VERSION, APEX_LISTED_VERSION, PROJECTLESS_BORROWER_LINK_VERSION, GRANTS_PUSH_LINK_VERSION, APEX_DESCRIPTION_VERSION, lendableAt, pushableAt, LINK_VERSION, PROTOCOL_VERSION, SUPPORTED_VERSIONS, negotiate, decodeRuntimeFrame, encodeRuntimeFrame, WireError, serveRuntime } from "../dist/index.js"
 import { ReportedSessionSchema, ListedSessionSchema, LISTED_PLAN_CHARS, newerApex, rowsForLink, sameListed } from "../dist/thread-listing.js"
 import { createFakeGateway } from "../dist/fake-gateway.js"
 describe("Session order and borrowing version migration", () => {
@@ -20,10 +20,11 @@ describe("Session order and borrowing version migration", () => {
     assert.equal(APEX_LISTED_VERSION, 31)
     assert.equal(PROJECTLESS_BORROWER_LINK_VERSION, 32)
     assert.equal(GRANTS_PUSH_LINK_VERSION, 33)
-    assert.equal(LINK_VERSION, 33)
+    assert.equal(APEX_DESCRIPTION_VERSION, 34)
+    assert.equal(LINK_VERSION, 34)
     assert.equal(PROTOCOL_VERSION, 1)
     assert.equal(SUPPORTED_VERSIONS.min, 1)
-    for (const maximum of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33]) assert.equal(negotiate(SUPPORTED_VERSIONS, { min: 1, max: maximum }), maximum)
+    for (const maximum of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34]) assert.equal(negotiate(SUPPORTED_VERSIONS, { min: 1, max: maximum }), maximum)
   })
   test("order survives strict row, report and wire parsing from 22, and is stripped before 22 without mutating the owner", () => {
     for (const version of [20, 21, 22, 23, 24]) {
@@ -76,6 +77,17 @@ describe("Session order and borrowing version migration", () => {
     assert.equal(newerApex(apex, later), later)
     assert.equal(newerApex(apex, undefined), undefined, "a report saying none takes it off")
     assert.equal(newerApex(undefined, apex), apex)
+  })
+  test("a listed Apex's whole description goes from 34; before it the Apex goes with its line alone, the owner's row untouched", () => {
+    const apex = { name: "Mobile", purpose: "The iOS and Android apps", description: "The iOS and Android apps\nCovers: apps/mobile.\nNot: the API (Backend).", at: 1_700_000_100_000 }
+    const described = { ...row, apex }
+    assert.deepEqual(ReportedSessionSchema.parse(described), described)
+    assert.deepEqual(rowsForLink([described], APEX_DESCRIPTION_VERSION)[0].apex, apex)
+    const [older] = rowsForLink([described], APEX_DESCRIPTION_VERSION - 1)
+    assert.deepEqual(older.apex, { name: "Mobile", purpose: "The iOS and Android apps", at: apex.at })
+    assert.deepEqual(decodeRuntimeFrame(encodeRuntimeFrame({ type: "sessions", report: { listed: [older], gone: [] } })).report.listed, [older])
+    assert.equal(described.apex.description, apex.description, "the owner's row keeps it")
+    assert.equal(ReportedSessionSchema.safeParse({ ...row, apex: { ...apex, description: "x".repeat(742) } }).success, false, "at most 741 characters")
   })
   test("wire schemas keep refusing unknown fields, invalid order and unknown frames", () => {
     for (const order of [-1, 1.5, 100001, "0", null]) assert.equal(ReportedSessionSchema.safeParse({ ...row, order }).success, false)

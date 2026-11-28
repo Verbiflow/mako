@@ -551,6 +551,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       },
     })
     agents.apexes = apexes
+    apexes.migrate()
     await agents.resumeInSlices()
   }
   const native = new NativeRequests(join(dataRoot, "native-requests"), {
