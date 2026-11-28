@@ -616,19 +616,6 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   return permission
 }
 
-/** A banner on demand, so Settings can prove the path end to end. */
-export async function sendTestNotification(): Promise<boolean> {
-  const env = environment
-  if (!env) return false
-  return env.desktop({
-    id: `mako:test:${env.now()}`,
-    subject: "mako:test",
-    title: "Mako",
-    subtitle: "Notifications are on",
-    body: "You will hear from your agents here when Mako is in the background.",
-  })
-}
-
 /** Label a subject's workspace the way the rail does. */
 export function subjectWorkspace(cwd?: string): string | undefined {
   return cwd ? workspaceName(cwd) : undefined

@@ -143,7 +143,7 @@ export interface Prefs {
   notifyFailed: boolean
   /** Threads with something unseen, counted on the app icon. */
   badgeCount: boolean
-  /** The Appshot shortcut is on (Settings › Appshots). Off until the person turns it on. */
+  /** The Appshot shortcut is on (Settings › Shortcuts). Off until the person turns it on. */
   appshotShortcutOn: boolean
   /** Its keys, kept while it is off. */
   appshotShortcut: AppshotShortcut

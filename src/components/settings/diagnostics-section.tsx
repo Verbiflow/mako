@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from "react"
-import { Action, ListCard, SettingRow, Toggle } from "@/components/ui/kit"
+import { Action } from "@/components/ui/kit"
 import { AppshotShortcutReadout } from "@/components/settings/appshots-section"
 import { desktop } from "@/state/desktop"
 import { IfCanReveal } from "@/components/ui/machine-gate"
 import { diagnostics } from "@/state/diagnostics"
-import { togglePref, usePrefs } from "@/state/prefs"
 import { copyAge, formatBytes, formatRelative, formatTime } from "@/lib/format"
 import type { CrashReport } from "@mako/host/contracts/crash-report"
 import type { ProviderResidencySnapshot } from "@mako/host/contracts/provider-residency"
@@ -17,6 +16,7 @@ import { UnreadRecords } from "@/components/settings/unread-records"
 import { UnopenedConversations } from "@/components/settings/unopened-conversations"
 import { SyncReadout } from "@/components/settings/sync-readout"
 import { SyncDaemonRow } from "@/components/settings/sync-daemon-row"
+import { ChangesMade } from "@/components/settings/changes-made"
 import { ContinueReadout } from "@/components/settings/continue-readout"
 import type { ContinueReading } from "@mako/host/contracts/cloud-continues"
 import { syncStatus, useSyncStatus } from "@/state/sync-status"
@@ -39,7 +39,6 @@ import { localWords } from "@mako/protocol/computer-words"
  * actually needs when they want to tell you what happened.
  */
 export function DiagnosticsSection() {
-  const showOriginals = usePrefs((prefs) => prefs.showOriginals)
   const [crashes, setCrashes] = useState<CrashReport[]>([])
   const [dir, setDir] = useState("")
   const [hostLog, setHostLog] = useState("")
@@ -87,17 +86,10 @@ export function DiagnosticsSection() {
       <p className="pb-2 text-ui leading-relaxed text-muted-foreground">
         Every report is kept here in full. With error reports on in General,
         Mako also gets its message and stack, with paths, emails and secrets
-        taken out. Copy a report to pass on all of it.
+        taken out. Copy a report to pass on all of it. Toggle originals, in the command palette, shows each answer's
+        records as its harness wrote them.
       </p>
 
-      <ListCard>
-        <SettingRow
-          title="Show originals"
-          description="Adds Original to each answer and marker in a conversation, showing the records the harness wrote it in, and marks where Mako continued a turn, with what it told the agent"
-        >
-          <Toggle label="Show originals" on={showOriginals} onChange={() => togglePref("showOriginals")} />
-        </SettingRow>
-      </ListCard>
 
       {changed.length ? (
         <div data-store-formats="" className="mb-2 bg-raised">
@@ -195,6 +187,10 @@ export function DiagnosticsSection() {
       <ContinueReadout readings={continues} />
 
       <UnreadRecords report={unread} />
+      <section aria-labelledby="diagnostics-changes" className="mt-2 flex flex-col gap-2">
+        <p id="diagnostics-changes" className="text-ui">Changes agents made</p>
+        <ChangesMade />
+      </section>
 
       {agents?.fins ? <FinsReadout agents={agents} /> : null}
 

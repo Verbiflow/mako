@@ -253,7 +253,7 @@ test("a connection token is renewed before it runs out, never on every ask, howe
 })
 
 test("a row says one fact under its title: what it waits on, that it failed or works, else its project", () => {
-  // A machine of the person's own beside the Mac, as #468's Settings › Devices adds one.
+  // A machine of the person's own beside the Mac, as #468's Settings › Account › Devices adds one.
   const BUILD_BOX = uuid(960)
   const rows = [
     row(10, { thread: uuid(110), state: "waiting", waitingOn: "Approve: npm test" }),

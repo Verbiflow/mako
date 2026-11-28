@@ -1,4 +1,4 @@
-import { ActivityIcon, BellIcon, BotIcon, CircleUserRoundIcon, FolderGit2Icon, GitPullRequestIcon, MessagesSquareIcon, MonitorSmartphoneIcon, PaletteIcon, WorkflowIcon } from "lucide-react"
+import { ActivityIcon, BellIcon, BotIcon, CircleUserRoundIcon, FolderGit2Icon, GitPullRequestIcon, MessagesSquareIcon, PaletteIcon, WorkflowIcon } from "lucide-react"
 import type { SettingsSection } from "@/components/settings/sections/manifest"
 import { AgentsSettings } from "./agents-settings"
 import { WebDevices } from "./devices"
@@ -20,13 +20,13 @@ export function webSettingsSections(onSetup: (project: string) => void): readonl
     { id: "appearance", title: "Appearance", group: "App", icon: PaletteIcon, keywords: ["theme", "dark", "light"], Component: Appearance },
     { id: "projects", aliases: ["setup", "apps"], title: "Projects", group: "Projects", icon: FolderGit2Icon, keywords: ["project", "setup", "files", "accounts", "environments"], Component: () => <Setups onOpen={onSetup} /> },
     { id: "pull-requests", aliases: ["git"], title: "Pull requests", group: "Projects", icon: GitPullRequestIcon, keywords: ["github", "token", "commits", "author"], Component: PullRequests },
-    { id: "account", title: "Account", group: "Mako", icon: CircleUserRoundIcon, keywords: ["sign out", "email", "browser"], Component: () => (
+    { id: "account", aliases: ["devices"], title: "Account", group: "Mako", icon: CircleUserRoundIcon, keywords: ["sign out", "email", "browser", "devices", "mac", "machine", "phone", "add a machine"], Component: () => (
       <>
         <AccountGroup />
+        <WebDevices />
         <ThisBrowser />
       </>
     ) },
-    { id: "devices", title: "Devices", group: "Mako", icon: MonitorSmartphoneIcon, keywords: ["mac", "machine", "phone", "add a machine"], Component: WebDevices },
     { id: "diagnostics", title: "Diagnostics", group: "Mako", icon: ActivityIcon, keywords: ["connection", "logs", "copy"], Component: Diagnostics },
   ]
 }

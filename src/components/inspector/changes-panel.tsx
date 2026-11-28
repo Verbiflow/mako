@@ -30,6 +30,7 @@ import { buildFileTree, type TreeRow } from "@/lib/file-tree"
 import { cn } from "@/lib/utils"
 import { discardFiles } from "@/state/git-discard"
 import { prefsStore, setPref, togglePref, usePrefs } from "@/state/prefs"
+import { Menu, MenuContent, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import { viewer } from "@/state/viewer"
 import type { GitDiff, GitFile, GitStatus } from "@/lib/types"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
@@ -47,6 +48,7 @@ import {
   GitBranchIcon,
   Maximize2Icon,
   MinusIcon,
+  SlidersHorizontalIcon,
   PlusIcon,
   Undo2Icon,
   WrapTextIcon,
@@ -804,6 +806,7 @@ function ChangesHeader({ files, staged, staging, counts = true, onStageAll, onEx
           </IconAction>
         </span>
       ) : null}
+      <ChangesViewMenu />
       {counts && files.length > 0 ? (
         // The counts already project pending checkbox intent, so a stage write in flight only marks the reading busy.
         <span role="status" aria-label={sentence} aria-busy={staging || undefined} title={sentence} data-changes-counts className={cn("flex items-center pr-1", actions && "group-hover/head:hidden group-focus-within/head:hidden")}>
@@ -811,6 +814,37 @@ function ChangesHeader({ files, staged, staging, counts = true, onStageAll, onEx
         </span>
       ) : null}
     </div>
+  )
+}
+
+/**
+ * How the panel lays out the working tree, beside it rather than in Settings: Files (a list with staging, a diff as a
+ * tab) or Review (every diff in one scroll), and whether the list is a folded tree or each folder once.
+ */
+function ChangesViewMenu() {
+  const layout = usePrefs((prefs) => prefs.changesView)
+  const filesView = usePrefs((prefs) => prefs.filesView)
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <IconAction label="How Changes shows the working tree" size="xs" data-changes-view className="text-faint">
+          <SlidersHorizontalIcon />
+        </IconAction>
+      </MenuTrigger>
+      <MenuContent align="end" className="w-56">
+        <MenuLabel>Layout</MenuLabel>
+        <MenuRadioGroup value={layout} onValueChange={(next) => { if (next === "files" || next === "review") setPref("changesView", next) }}>
+          <MenuRadioItem value="files" data-changes-layout="files">Files, a diff as a tab</MenuRadioItem>
+          <MenuRadioItem value="review" data-changes-layout="review">Review, every diff in one scroll</MenuRadioItem>
+        </MenuRadioGroup>
+        <MenuSeparator />
+        <MenuLabel>Files list</MenuLabel>
+        <MenuRadioGroup value={filesView} onValueChange={(next) => { if (next === "tree" || next === "folders") setPref("filesView", next) }}>
+          <MenuRadioItem value="tree" data-changes-files="tree">A folded tree</MenuRadioItem>
+          <MenuRadioItem value="folders" data-changes-files="folders">Each folder once</MenuRadioItem>
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
   )
 }
 

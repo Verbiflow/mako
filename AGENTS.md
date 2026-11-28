@@ -3145,7 +3145,7 @@ refused move paused goes on here in words that say it stayed
 it.
 
 The account's devices are one component on a Mac and in a browser
-(`src/components/settings/devices.tsx`, `Devices`): Settings › Devices on the
+(`src/components/settings/devices.tsx`, `Devices`): Settings › Account › Devices on the
 desk (`devices-section.tsx`, fed by the host's `mako:cloud-devices`) and the
 web app's Settings (`web-client/devices.tsx`, fed by the account's list and
 the gateway). It reads nothing itself; `form` picks a window's sizes or a

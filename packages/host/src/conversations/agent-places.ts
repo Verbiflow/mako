@@ -266,7 +266,7 @@ export class AgentPlaces {
     if (!found.length)
       return { refused: "place-unavailable", why: `No device of this account is named ${name}. ${others.length ? `Its other devices: ${others.join(", ")}.` : "It has no other device: add one with mako-host join."}` }
     if (found.length > 1)
-      return { refused: "place-unavailable", why: `${found.length} devices of this account are named ${name} (${found.map((device) => `${device.name}${device.platform ? `, ${device.platform}` : ""}`).join("; ")}), so the place is ambiguous. Rename one in Settings › Devices, then name it.` }
+      return { refused: "place-unavailable", why: `${found.length} devices of this account are named ${name} (${found.map((device) => `${device.name}${device.platform ? `, ${device.platform}` : ""}`).join("; ")}), so the place is ambiguous. Rename one in Settings › Account › Devices, then name it.` }
     const device = found[0]!
     if (device.id === self) return { kind: "here" }
     return { kind: "away", target: { kind: "device", device: device.id, name: device.name }, where: `device:${device.name}` }

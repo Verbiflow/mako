@@ -623,6 +623,14 @@ const DESK_COMMANDS: DeskCommand[] = [
     run: () => togglePref("showThinking"),
   },
   {
+    // For reading what a harness wrote behind an answer; it was a switch in Settings › Diagnostics.
+    id: "view.toggle-originals",
+    title: "Toggle originals",
+    section: "View",
+    hint: "Each answer's records as its harness wrote them, and where Mako continued a turn",
+    run: () => togglePref("showOriginals"),
+  },
+  {
     id: "view.guide",
     title: "What is where",
     section: "View",

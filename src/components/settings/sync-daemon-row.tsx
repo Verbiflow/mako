@@ -1,16 +1,11 @@
 import { useEffect } from "react"
-import { Toggle } from "@/components/ui/kit"
 import { formatBytes, formatRelative } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { providers, useProviders } from "@/state/providers"
 
-/**
- * The sessions daemon that keeps the rail's sessions in step, and whether it starts at login so they stay in step
- * while Mako is closed. On by default; it was a strip on Settings › Agents, which is about sign-ins.
- */
+/** The sessions daemon that keeps the rail's sessions in step: a readout. Whether it starts at login is in General. */
 export function SyncDaemonRow() {
   const daemon = useProviders((state) => state.daemon)
-  const loginStart = useProviders((state) => state.daemonLogin)
   useEffect(() => {
     void providers.loadStatus()
   }, [])
@@ -25,12 +20,6 @@ export function SyncDaemonRow() {
             : "Not running: the app watches sessions itself while it's open."}
         </p>
       </div>
-      {loginStart !== null ? (
-        <span className="flex shrink-0 items-center gap-2 text-label text-muted-foreground">
-          Keep syncing when closed
-          <Toggle label="Keep syncing when closed" on={loginStart} onChange={() => void providers.setDaemonLogin(!loginStart)} />
-        </span>
-      ) : null}
     </div>
   )
 }

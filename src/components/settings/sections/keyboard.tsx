@@ -1,20 +1,17 @@
 import { KeyboardIcon } from "lucide-react"
-import { KeyboardSection } from "@/components/settings/keyboard-section"
+import { ShortcutsSection } from "@/components/settings/shortcuts-section"
 import type { SettingsSection } from "./manifest"
 
 export const section = {
   id: "keyboard",
-  title: "Keyboard shortcuts",
+  // Appshots merged in: an Appshot is a shortcut that works from any app. Its deep link lands here.
+  aliases: ["appshots"],
+  title: "Shortcuts",
   group: "App",
   icon: KeyboardIcon,
   keywords: [
-    "keys",
-    "shortcut",
-    "binding",
-    "chord",
-    "hotkey",
-    "command",
-    "rebind",
+    "keys", "keyboard", "shortcut", "binding", "chord", "hotkey", "command", "rebind",
+    "appshot", "capture", "window", "screenshot", "shift", "screen recording", "accessibility", "permission",
   ],
-  Component: KeyboardSection,
+  Component: ShortcutsSection,
 } as const satisfies SettingsSection

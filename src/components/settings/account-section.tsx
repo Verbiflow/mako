@@ -25,6 +25,7 @@ import { formatDay, formatRelative } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type { CloudAccountState, CloudBrowserSession, CloudKeptSignIn, CloudPerson, CloudSignInRow } from "@/lib/types"
 import { localWords } from "@mako/protocol/computer-words"
+import { DevicesSection } from "./devices-section"
 
 type SignedIn = Extract<CloudAccountState, { status: "signed-in" }>
 
@@ -34,7 +35,7 @@ const SIGNED_IN_WITH = {
   local: "with a test account",
 } satisfies Record<NonNullable<CloudPerson["signedInWith"]>, string>
 
-/** This Mac's Mako account: signing in through the browser, and the browsers signed in to it. Its devices are Settings › Devices. */
+/** This Mac's Mako account: signing in through the browser, the browsers signed in to it, and its devices (they were a page of their own). */
 export function AccountSection() {
   const account = useCloudAccount((state) => state.account)
   useEffect(() => cloudAccount.load(), [])
@@ -43,7 +44,13 @@ export function AccountSection() {
   return (
     <div key={state.status} className="flex animate-enter flex-col gap-6" data-testid="account-section">
       {state.status === "signed-in" ? (
-        <SignedInView state={state} cloud={account.cloud} />
+        <>
+          <SignedInView state={state} cloud={account.cloud} />
+          <section id="devices" className="flex scroll-mt-9 flex-col gap-3" aria-label="Devices">
+            <h3 className="text-ui font-medium">Devices</h3>
+            <DevicesSection />
+          </section>
+        </>
       ) : (
         <SignedOutView state={state} cloud={account.cloud} />
       )}

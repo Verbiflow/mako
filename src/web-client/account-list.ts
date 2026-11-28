@@ -21,7 +21,7 @@ export interface WebDevice {
   appVersion?: string | null
   /** When the cloud last took its sign-in (a few minutes coarse): not whether it's connected now. */
   lastSeenAt?: string
-  /** When, how and from where it joined the account, as Settings › Devices says of each (`DeviceRecord`). */
+  /** When, how and from where it joined the account, as Settings › Account › Devices says of each (`DeviceRecord`). */
   createdAt?: string
   enrolledBy?: "browser" | "device-code"
   enrolledFrom?: { city: string | null; region: string | null; country: string | null } | null
@@ -228,7 +228,7 @@ export class AccountList {
   }
 
   /**
-   * Removes a device from the account, as Settings › Devices asks: its sign-in ends within seconds, wherever it is,
+   * Removes a device from the account, as Settings › Account › Devices asks: its sign-in ends within seconds, wherever it is,
    * and its Sessions leave the list. Gone from this browser's devices at once; the account's stream says the rest.
    */
   async removeDevice(id: string): Promise<void> {

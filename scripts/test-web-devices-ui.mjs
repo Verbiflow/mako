@@ -8,7 +8,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
 import { atSize, withMotion } from "./lib/test-window.mjs"
 
 /**
- * The web app's Settings › Devices (`src/dev/web-devices-check.tsx`: `WebDevices`, the desktop's own `Devices`, on an
+ * The web app's Settings › Account › Devices (`src/dev/web-devices-check.tsx`: `WebDevices`, the desktop's own `Devices`, on an
  * account's list held by the fixture), at a phone's width and at a laptop's:
  *
  * - Every device of the account, this browser first, each with its kind, system, Mako and health: online, quiet since
@@ -142,7 +142,7 @@ async function check() {
   const commands = () => evaluate(`[...document.querySelectorAll('[data-machine-command] pre')].map((each) => each.textContent)`)
   const open = async (form, query = "") => {
     await window.loadURL(`${new URL("scripts/web-devices.html", base).href}${query}`)
-    await until(`Boolean(document.querySelector('${DEVICES}[data-form="${form}"]'))`, `Settings › Devices, ${form}`)
+    await until(`Boolean(document.querySelector('${DEVICES}[data-form="${form}"]'))`, `Settings › Account › Devices, ${form}`)
   }
 
   /**

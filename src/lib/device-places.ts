@@ -3,7 +3,7 @@ import type { DeviceRuns } from "@mako/host/contracts/account-devices"
 /*
  * What a Mac's window knows of the account's devices from the conversations it holds: its own, and the ones its host
  * listed from the account on another device, each carrying the account's word on that device (quiet since a time, or
- * nothing while it's heard). Pure, so Settings › Devices and its test read it the same way.
+ * nothing while it's heard). Pure, so Settings › Account › Devices and its test read it the same way.
  */
 
 /** A conversation as this reads it: where it runs, whether it's a Fin, and its device's quiet word. */
@@ -45,7 +45,7 @@ export function placeCounts(conversations: Iterable<PlacedConversation>) {
   return counted
 }
 
-/** What Settings › Devices is handed of each device: what runs there, and the account's word on it. */
+/** What Settings › Account › Devices is handed of each device: what runs there, and the account's word on it. */
 export interface DeviceEvidence {
   runs: Map<string, DeviceRuns>
   quiet: Map<string, string>

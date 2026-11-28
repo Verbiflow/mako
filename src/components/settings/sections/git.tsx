@@ -9,11 +9,6 @@ export const section = {
   group: "Projects",
   icon: GitBranchIcon,
   keywords: [
-    "changes",
-    "review",
-    "files",
-    "layout",
-    "diff",
     "commit",
     "commit message",
     "generate",

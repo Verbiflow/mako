@@ -295,7 +295,7 @@ async function check() {
   await load("/scripts/web-desk.html?settings&theme=dark")
   // Settings there are the desktop's panes: a nav of sections, one drawn at a time.
   await until("Boolean(document.querySelector('[data-settings-section=projects]'))", "Settings in the laptop browser, with Projects (each project's Setup) in its nav")
-  assert.ok(await evaluate("Boolean(document.querySelector('[data-settings-section=devices]'))"), "and Devices")
+  assert.ok(await evaluate("Boolean(document.querySelector('[data-settings-section=account]'))"), "and Account, which holds the devices")
   await press("[data-settings-section=projects]")
   await until("document.querySelectorAll('[data-setup-project]').length > 0", "Setup's projects")
   await press("[data-setup-project]")

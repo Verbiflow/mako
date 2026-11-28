@@ -295,7 +295,7 @@ export function ThisBrowser() {
   const [steps, setSteps] = useState(false)
   const [confirming, setConfirming] = useState(false)
   return (
-    <Group title="This browser" footer="Signing out here, or removing this browser in Settings › Devices on another device, ends it at once.">
+    <Group title="This browser" footer="Signing out here, or removing this browser in Settings › Account › Devices on another device, ends it at once.">
       {way !== "none" ? (
         <button type="button" onClick={() => (way === "prompt" ? void install() : setSteps(true))} className="web-row flex min-h-12 w-full items-center gap-3 px-4 text-left text-ui">
           <SmartphoneIcon className="size-4 text-muted-foreground" />

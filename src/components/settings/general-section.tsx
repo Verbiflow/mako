@@ -1,4 +1,6 @@
-import type { ReactNode } from "react"
+import { useEffect, type ReactNode } from "react"
+import { ListCard, SettingRow, Toggle } from "@/components/ui/kit"
+import { providers, useProviders } from "@/state/providers"
 import { AppearanceSection } from "./appearance-section"
 import { EditorSection } from "./editor-section"
 import { PrivacySection } from "./privacy-section"
@@ -25,6 +27,31 @@ export function GeneralSection() {
       <Part title="Privacy">
         <PrivacySection />
       </Part>
+      <KeepSyncing />
     </div>
+  )
+}
+
+/**
+ * Whether the sessions daemon starts at login, so the sidebar's sessions are current when Mako opens. On by default;
+ * drawn only where the host can change it (a Mac, sharing the person's data).
+ */
+function KeepSyncing() {
+  const loginStart = useProviders((state) => state.daemonLogin)
+  useEffect(() => {
+    void providers.loadStatus()
+  }, [])
+  if (loginStart === null) return null
+  return (
+    <Part title="When Mako is closed">
+      <ListCard>
+        <SettingRow
+          title="Keep sessions in sync"
+          description="A small background process keeps your agents' sessions read, so Mako opens straight onto them. Off, Mako reads them each time it opens."
+        >
+          <Toggle label="Keep syncing when closed" on={loginStart} onChange={() => void providers.setDaemonLogin(!loginStart)} />
+        </SettingRow>
+      </ListCard>
+    </Part>
   )
 }
