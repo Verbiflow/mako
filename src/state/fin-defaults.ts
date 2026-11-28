@@ -1,5 +1,5 @@
 import type { SessionSettings } from "@mako/sessions/settings"
-import type { FinChoicesReading, FinPolicy, RoleRules } from "@mako/host/contracts/fin-tuning"
+import type { FinChoicesReading, FinPolicy, RoleRules, RunOut } from "@mako/host/contracts/fin-tuning"
 import { getMako } from "@/lib/bridge"
 import { quietly } from "@/lib/quiet-retry"
 import { createHook, createStore } from "./store"
@@ -38,12 +38,12 @@ export async function chooseFinDefault(harness: string, settings: SessionSetting
   }
 }
 
-/** Whether a Fin whose account runs out goes on to the next one: shown at once, put back if the host refuses. */
-export async function chooseMoveOnLimit(on: boolean): Promise<void> {
+/** When a plan runs out mid-work: shown at once, put back if the host refuses. */
+export async function chooseRunOut(choice: RunOut): Promise<void> {
   const before = store.get().reading
-  if (before) store.set({ reading: { ...before, moveOnLimit: on } })
+  if (before) store.set({ reading: { ...before, onRunOut: choice, onRunOutChosen: true } })
   try {
-    store.set({ reading: await quietly("Fin move on limit", () => getMako().chooseFinMoveOnLimit(on)) })
+    store.set({ reading: await quietly("run-out choice", () => getMako().chooseRunOut(choice)) })
   } catch (error) {
     store.set({ reading: before })
     throw error

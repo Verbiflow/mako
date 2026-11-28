@@ -7,6 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { CommandPalette } from "@/components/palette/command-palette"
 import { OpenProjectPalette } from "@/components/palette/open-project-palette"
 import { Guide } from "@/components/onboarding/guide"
+import { RunOutQuestion } from "@/components/onboarding/run-out-question"
 import { ConversionOverlay } from "@/components/viewer/conversion-overlay"
 import { usePlugins } from "@/extend/use-plugins"
 import { SessionRail } from "@/components/rail/session-rail"
@@ -202,6 +203,7 @@ export function AppShell() {
           </Suspense>
         )}
         <Guide />
+        <RunOutQuestion />
         <ConversionOverlay />
         <ApplicationDialog />
       </WorkspaceFocusProvider>

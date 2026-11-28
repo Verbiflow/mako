@@ -1,12 +1,13 @@
 import { hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import type { AccessTier } from "../contracts/access.js"
+import type { RunOut } from "../contracts/fin-tuning.js"
 import { fallbackOrder, fallbackSpent, placeKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackInput, type FallbackStep } from "../contracts/fin-fallback.js"
 
 /** What a Fin's fallback order reads of the host (`contracts/fin-fallback.ts`), each through its existing store. */
 export interface FinMovesDeps {
-  /** Settings › Fins: "When an account runs out, continue on the next one". */
-  on(): boolean
+  /** When a plan runs out mid-work (Settings › Fins): continue, wait or ask. */
+  runOut(): RunOut
   /** The harness's accounts in the person's order; `on` is the one the Fin runs on, `all` reads every one's room. */
   accounts(harness: string, on?: string, all?: boolean): Promise<readonly FallbackAccount[]>
   /** The person's model connections as `harness`'s declared routes take them. */
@@ -49,12 +50,18 @@ export class FinMoves {
     this.deps = deps
   }
 
-  on(): boolean {
+  /** The person's choice for when a plan runs out; a store that can't be read is the default, continue. */
+  runOut(): RunOut {
     try {
-      return this.deps.on()
+      return this.deps.runOut()
     } catch {
-      return true
+      return "continue"
     }
+  }
+
+  /** Whether Mako moves work on by itself when its plan runs out (`continue`). */
+  on(): boolean {
+    return this.runOut() === "continue"
   }
 
   /** The accounts of `harness` as they stand, the one the Fin runs on read first (`HarnessAccounts.standing`). */

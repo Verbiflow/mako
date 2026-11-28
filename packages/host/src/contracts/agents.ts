@@ -438,8 +438,26 @@ export const FinTurnSchema = z.lazy(() => z.object({
   visited: z.array(z.string().min(1).max(400)).max(64),
   handled: z.array(z.string().min(1).max(600)).max(64),
   moving: z.object({ owner: z.number(), wait: z.string().min(1).max(600), at: z.number() }).optional(),
+  /** Where it goes back to at the reset (`FinBack`): kept across its turns until it's back or has no reason to go. */
+  back: FinBackSchema.optional(),
 }))
 export type FinTurn = z.infer<typeof FinTurnSchema>
+
+/**
+ * A Thread a limit moved, and where it came from: at `until` its plan has reset, and at its next turn boundary it goes
+ * back there (when the person chose continue) or is offered to (wait or ask). `to` is where the limit sent it
+ * (`placeKey`): a Thread on any other place was moved since by the person, and stays.
+ */
+export const FinBackSchema = z.object({
+  harness: z.string().min(1).max(100),
+  account: z.string().min(1).max(200).optional(),
+  model: z.string().min(1).max(200).optional(),
+  /** As the person reads it: "Claude", or "Claude (personal)" for another account of the same harness. */
+  words: z.string().min(1).max(300),
+  to: z.string().min(1).max(400),
+  until: z.number(),
+})
+export type FinBack = z.infer<typeof FinBackSchema>
 
 /** A limit's one notice for a tree (`limit_notices`, by its root Thread): said once, kept until seen or its reset passes. */
 export const LimitNoticeSchema = z.lazy(() => z.object({
@@ -452,7 +470,7 @@ export const LimitNoticeSchema = z.lazy(() => z.object({
   until: z.number().optional(),
   seen: z.literal(true).optional(),
   /** What the limit did to its tree so far, kept as it happens so a restart loses none of it: nobody reads it until it's said. */
-  gathering: z.object({ account: z.string().optional(), apex: z.string().optional(), moved: z.array(z.string()), stopped: z.number() }).optional(),
+  gathering: z.object({ account: z.string().optional(), apex: z.string().optional(), moved: z.array(z.string()), stopped: z.number(), paused: z.number().optional() }).optional(),
 }))
 export type LimitNotice = z.infer<typeof LimitNoticeSchema>
 

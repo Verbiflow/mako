@@ -12,7 +12,7 @@ import type { AccountContinuation, FallbackConnection } from "@mako/host/contrac
 import type { UsageLimit } from "@mako/sessions/events"
 import { ExecutionAccountChanged, ExecutionIdentityMismatch } from "@mako/host/harnesses/accounts"
 import { withExecutionAdmission, type AccountAdmission } from "@mako/host/harnesses/execution-admission"
-import type { FinPolicy } from "@mako/host/contracts/fin-tuning"
+import type { FinPolicy, RunOut } from "@mako/host/contracts/fin-tuning"
 import type { LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
@@ -246,8 +246,8 @@ export interface WorldOptions {
   continuation?: Partial<Record<string, AccountContinuation>>
   /** The person's model connections as each harness's routes take them. */
   connections?: Partial<Record<string, FallbackConnection[]>>
-  /** Settings › Fins' switch, as it stands when read; absent, on. */
-  moveOnLimit?: () => boolean
+  /** When a plan runs out (`RunOut`), as it stands when read; absent, continue. */
+  runOut?: () => RunOut
   /** Runs as a harness's catalog is read for a Fin, before it answers: a hand-off's preparation reads it. */
   readingChoices?: (harness: string) => Promise<void> | void
   /** Runs as a harness's accounts are read, before they answer: `all` is a move's read of every one. */
@@ -433,7 +433,7 @@ export class AgentsWorld {
         },
         connections: async (harness: string) => this.options.connections?.[harness] ?? [],
         accountContinuation: (harness: string) => this.options.continuation?.[harness] ?? { kind: "resumes" as const, via: "Scripted model" },
-        ...(this.options.moveOnLimit && { moveOnLimit: this.options.moveOnLimit }),
+        ...(this.options.runOut && { runOut: this.options.runOut }),
       }),
       ...(this.options.now && { now: this.options.now }),
       ...(this.options.order && { harnessOrder: async () => this.options.order! }),

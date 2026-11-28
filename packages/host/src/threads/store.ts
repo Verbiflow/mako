@@ -53,7 +53,7 @@ import type { ThreadTitleEntry } from "../contracts/thread-titles.js"
 import { WorkStatusSchema, type ThreadMarkChange, type ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { ApexProfileSchema, RetiredFinsSchema, type ApexProfile, type RetiredFins } from "../contracts/apexes.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironmentValues } from "../contracts/thread-environments.js"
-import { FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
+import { FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { enableSharedWal } from "../base/sqlite-wal.js"
 import { keepPreSplitCopy, SPLIT_TABLES, splitThreads } from "./thread-split.js"
@@ -1367,13 +1367,15 @@ export class ThreadStore {
    * it is without one: kept now, gathering what else it touches until `sayLimitNotice`. False when this episode was said
    * already, seen or not.
    */
-  gatherLimitNotice(root: string, first: LimitNotice & { gathering: NonNullable<LimitNotice["gathering"]> }, to?: string, apex = false): boolean {
+  gatherLimitNotice(root: string, first: LimitNotice & { gathering: NonNullable<LimitNotice["gathering"]> }, to?: string, apex = false, held = false): boolean {
     return this.write(() => {
       const kept = this.keptLimitNotice(root, first.id)
       if (kept && !kept.gathering) return false
       const notice = kept ?? first
       const { moved, stopped, ...rest } = notice.gathering!
-      const gathering = apex ? { ...rest, moved, stopped, ...(to && { apex: to }) } : to ? { ...rest, moved: [...moved, to], stopped } : { ...rest, moved, stopped: stopped + 1 }
+      // `held`: a Fin waiting for the reset because the person chose ask, not one with nowhere to go.
+      const gathering = held ? { ...rest, moved, stopped, paused: (rest.paused ?? 0) + 1 }
+        : apex ? { ...rest, moved, stopped, ...(to && { apex: to }) } : to ? { ...rest, moved: [...moved, to], stopped } : { ...rest, moved, stopped: stopped + 1 }
       this.sql("INSERT INTO limit_notices (root_thread, id, record) VALUES (?, ?, ?) ON CONFLICT (root_thread, id) DO UPDATE SET record = excluded.record").run(root, first.id, JSON.stringify({ ...notice, gathering }))
       return true
     })
@@ -1426,16 +1428,42 @@ export class ThreadStore {
       const next: FinTurn = moved === "retired"
         ? { ...rest, handled: [...rest.handled, moving.wait].slice(-64) }
         : moved
-          ? { visited: [...new Set([...rest.visited, ...moved.visited])].slice(-64), handled: [...rest.handled, moving.wait].slice(-64) }
+          ? { ...rest, visited: [...new Set([...rest.visited, ...moved.visited])].slice(-64), handled: [...rest.handled, moving.wait].slice(-64) }
           : rest
       this.sql("UPDATE fin_moves SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), child)
       return true
     })
   }
 
-  /** The Fin's turn ended without a limit: its next one goes from the person's first choice again. */
+  /** The Fin's turn ended without a limit: its next one goes from the person's first choice again. Its way back stays. */
   clearFinTurn(child: string): void {
-    this.write(() => this.sql("DELETE FROM fin_moves WHERE child_thread = ?").run(child))
+    this.write(() => {
+      const back = this.finTurn(child)?.back
+      if (!back) return void this.sql("DELETE FROM fin_moves WHERE child_thread = ?").run(child)
+      this.sql("UPDATE fin_moves SET record = ? WHERE child_thread = ?").run(JSON.stringify({ visited: [], handled: [], back } satisfies FinTurn), child)
+    })
+  }
+
+  /** Where a Thread goes back to at its reset (`FinBack`), or with undefined, nowhere: it's back, or has no reason to go. */
+  setFinBack(child: string, back: FinBack | undefined): void {
+    this.write(() => {
+      const turn = this.finTurn(child)
+      if (!turn && !back) return
+      const next: FinTurn = { ...(turn ?? { visited: [], handled: [] }) }
+      delete next.back
+      if (back) next.back = back
+      if (!back && !next.visited.length && !next.handled.length && !next.moving) return void this.sql("DELETE FROM fin_moves WHERE child_thread = ?").run(child)
+      this.sql("INSERT INTO fin_moves (child_thread, record) VALUES (?, ?) ON CONFLICT (child_thread) DO UPDATE SET record = excluded.record").run(child, JSON.stringify(next))
+    })
+  }
+
+  /** Every Thread with a way back at its reset: what a host arms its timers from as it opens. */
+  finBacks(): { thread: string; back: FinBack }[] {
+    return this.sql("SELECT child_thread, record FROM fin_moves").all().flatMap((row) => {
+      const { child_thread: thread, record } = z.object({ child_thread: z.string(), record: z.string() }).parse(row)
+      const parsed = FinTurnSchema.safeParse(JSON.parse(record))
+      return parsed.success && parsed.data.back ? [{ thread, back: parsed.data.back }] : []
+    })
   }
 
   /**

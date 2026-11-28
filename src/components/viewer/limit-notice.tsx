@@ -47,11 +47,19 @@ export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: Pers
       {waiting ? <p data-limit-auto={waiting.at} className="mt-1 text-label text-muted-foreground">
         {waiting.resets ? `Resets at ${time}. ${waiting.count === 1 ? "The Fin goes" : "The Fins go"} on by ${waiting.count === 1 ? "itself" : "themselves"}.` : `Next try at ${time}, automatically.`}
       </p> : null}
-      {(!waiting || next?.choice) ? <button type="button" data-limit-seen={!waiting || undefined} data-limit-use={waiting ? next?.harness : undefined}
-        disabled={busy} onClick={() => { void go() }}
-        className={cn("pressable mt-2 flex items-center bg-foreground px-2.5 text-label font-medium text-background hover:bg-foreground/90 disabled:opacity-50", compact ? "h-9" : "h-7")}>
-        {waiting ? `Use ${next!.label} now` : ask.ask.options?.[0]?.label ?? "Got it"}
-      </button> : null}
+      <div className="mt-2 flex items-center gap-1.5">
+        {(!waiting || next?.choice) ? <button type="button" data-limit-seen={!waiting || undefined} data-limit-use={waiting ? next?.harness : undefined}
+          disabled={busy} onClick={() => { void go() }}
+          className={cn("pressable flex items-center bg-foreground px-2.5 text-label font-medium text-background hover:bg-foreground/90 disabled:opacity-50", compact ? "h-9" : "h-7")}>
+          {waiting ? `Continue on ${next!.label}` : ask.ask.options?.[0]?.label ?? "Got it"}
+        </button> : null}
+        {/* Asked (`RunOut` ask): waiting is the other answer, and sets nothing for next time. */}
+        {waiting ? <button type="button" data-limit-wait disabled={busy} title="Answers this time only; Settings › Fins keeps what happens next time"
+          onClick={() => { setBusy(true); void answerFin(apex, ask, { option: 0 }).finally(() => setBusy(false)) }}
+          className={cn("pressable flex items-center px-2.5 text-label font-medium text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50", compact ? "h-9" : "h-7")}>
+          Wait
+        </button> : null}
+      </div>
     </div>
   )
 }

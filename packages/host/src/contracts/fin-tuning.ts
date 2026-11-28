@@ -196,11 +196,34 @@ export interface FinChoicesReading {
   ceiling?: number
   /** The cloud's, once Fins start there: by the person's plan and spend ceiling, never this device's count. */
   cloud?: CloudFinLimits
-  /**
-   * "When an account runs out, continue on the next one" (`contracts/fin-fallback.ts`): on unless the person turned
-   * it off, which keeps a Fin where it is when its account runs out, as before.
-   */
-  moveOnLimit: boolean
+  /** When a plan runs out mid-work (`RunOut`), for every Thread, Apex and Fin alike. */
+  onRunOut: RunOut
+  /** The person chose it: answered the question, skipped it (which chooses continue), or changed the row. */
+  onRunOutChosen?: true
+}
+
+/**
+ * When a harness's plan runs out in the middle of work, for every Thread, Apex and Fin alike (Settings › Fins, asked
+ * once): `continue` goes on at the next step of the fallback order (`contracts/fin-fallback.ts`) and comes back at the
+ * reset; `wait` holds the work until the plan resets; `ask` holds it and asks the person once per limit episode.
+ */
+export const RunOutSchema = z.enum(["continue", "wait", "ask"])
+export type RunOut = z.infer<typeof RunOutSchema>
+
+/**
+ * The choice in effect from what the account holds. Builds before the three-way choice read and write only
+ * `fins.moveOnLimit` (off is false), so that one says whether work goes on and `onRunOut` says which of wait or ask
+ * holds it: an older build's switch, turned since, still counts.
+ */
+/** The choice in effect, and whether the person made one (`FinChoicesReading.onRunOutChosen`). */
+export interface RunOutReading {
+  choice: RunOut
+  chosen: boolean
+}
+
+export function runOutOf(onRunOut: RunOut | undefined, moveOnLimit: boolean | undefined): RunOutReading {
+  if (moveOnLimit === false) return { choice: onRunOut === "wait" ? "wait" : "ask", chosen: true }
+  return { choice: "continue", chosen: onRunOut !== undefined }
 }
 
 /**

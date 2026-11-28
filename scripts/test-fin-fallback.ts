@@ -874,7 +874,7 @@ try {
   {
     const held = accounts()
     held.claude[0]!.spentUntil = RESET
-    const off = { accounts: held, selected: { claude: "personal" }, moveOnLimit: () => false }
+    const off = { accounts: held, selected: { claude: "personal" }, runOut: () => "wait" as const }
     const unnamed = await run("off-start", { ...off, fin: () => "Labelled." })
     assert.ok(!("refused" in unnamed))
     await until("its turn", () => unnamed.finTurns().length === 1)
@@ -888,7 +888,7 @@ try {
     const midRun = await run("off-mid-run", {
       accounts: fresh,
       selected: { claude: "personal" },
-      moveOnLimit: () => false,
+      runOut: () => "wait",
       fin: (_turn, end) => {
         fresh.claude[0]!.spentUntil = RESET
         end({ limit: { resetsAt: RESET }, fail: LIMIT })

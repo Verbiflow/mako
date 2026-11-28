@@ -826,9 +826,13 @@ one whose Apex named no harness or model starts on the person's next harness
 with room (`harnessOrder`), its answer's `limited` and its row's note saying
 until when and which other account of that harness has room; a named one,
 or one with nowhere to go, is refused (`limited`) with the same. That is the
-rule with Settings › Fins' one switch, "When an account runs out, continue on
-the next one" (`FinChoicesReading.moveOnLimit`), off. On, the default, a Fin
-goes on at the first step of one harness-blind order with room
+rule when the person chose wait or ask for "When a plan runs out"
+(`limits.onRunOut`, `RunOut`: continue, wait or ask; one onboarding question,
+`RunOutQuestion`, asked once two harnesses are signed in, a skip choosing
+continue; one row in Settings › Fins on the desk and the web). Older builds read
+`fins.moveOnLimit`, written beside it (false for wait and ask) and read with it
+(`runOutOf`), so an older build's switch still counts. Under continue, the
+default, a Fin goes on at the first step of one harness-blind order with room
 (`fallbackOrder`, `contracts/fin-fallback.ts`, read by `FinMoves`): the
 person's other accounts of its harness in their order
 (`HarnessAccounts.standing`; an unread one is never taken), keeping harness
@@ -848,11 +852,20 @@ yielding to a Stop (`unlessStopped`), and handOff guards its send as every
 send's. What it was decided on (`stillDecided`: the Fin open and not released,
 this host's claim on the same wait) is read at admission and again before
 commit; when that or the request's state (a Stop's latch, `pause`) no longer
-holds, the move is retired in the store and nothing says it moved. An Apex with
-Fins open moves the same way, whatever waits, its person's message included, and
-what stood idle on that account goes with the tree; a Fin that finished stays
-until a message finds it. A Thread with no Fins is the person's: one card offers
-the next place (`Agents.nextPlace`). It goes
+holds, the move is retired in the store and nothing says it moved. Any
+top-level Thread, an Apex or one with no Fins, moves the same way under
+continue, whatever waits, its person's message included, and what stood idle on
+that account goes with the tree; a Fin that finished stays until a message finds
+it. Under wait or ask nothing moves by itself: a Thread's composer line offers
+the next place (`Agents.nextPlace`), and under ask a Fin held for the reset is
+said once in its tree's notice for the episode (`askLimit`, `paused`), in Needs
+you with Continue on and Wait. Each limit move keeps where it came from
+(`FinTurn.back`, `FinBack`: the first place, the place it went, the reset), kept
+across turns: at the reset, at the Thread's next turn boundary (idle at once, or
+when the running turn settles), it goes back through `continueOn` under continue
+and is offered back ("Back to Claude", `useLimitBack`) under wait or ask. It
+stays if the person moved it since, if the plan it left is at its limit again
+(it waits for that reset), or if the Fin finished (`test-limit-back.ts`). It goes
 on in the same session on another account where its driver declares
 `accountContinuation` `resumes` (Claude; `test-harness-definitions.ts`
 requires every harness to declare it), on a connection's model, or by a

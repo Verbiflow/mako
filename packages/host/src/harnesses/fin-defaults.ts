@@ -3,7 +3,7 @@ import { readFileSync, statSync } from "node:fs"
 import { publishFileSync } from "../base/published-files.js"
 import { z } from "zod"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
-import { FIN_CEILING, FinCeilingSchema, FinDefaultsSchema, FinLimitSchema, FinPolicySchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, type FinCapacityReading, type FinChoicesReading, type FinDefaults, type FinPolicy, type RoleRules } from "../contracts/fin-tuning.js"
+import { FIN_CEILING, FinCeilingSchema, FinDefaultsSchema, FinLimitSchema, FinPolicySchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, RunOutSchema, runOutOf, type RunOut, type FinCapacityReading, type FinChoicesReading, type FinDefaults, type FinPolicy, type RoleRules } from "../contracts/fin-tuning.js"
 import type { MethodTable } from "../base/methods.js"
 import type { JsonObject } from "../contracts/json.js"
 import type { PreferenceName, PreferenceValue } from "../contracts/preferences.js"
@@ -20,7 +20,7 @@ export interface FinPreferences {
 }
 
 /** The Fin settings that follow the account, as this file keeps them, in the shape `mirror` compares. */
-type Synced = { chosen: FinDefaults; rules: Pick<FinPolicy, "rules" | "otherwise">; forFins?: string; forApexes?: string; ceiling?: number; moveOnLimit?: false }
+type Synced = { chosen: FinDefaults; rules: Pick<FinPolicy, "rules" | "otherwise">; forFins?: string; forApexes?: string; ceiling?: number; onRunOut?: RunOut; moveOnLimit?: false }
 
 const HarnessSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
 /** One entry a newer Mako wrote in a shape this build doesn't read is left out, never a reason the others aren't. */
@@ -45,7 +45,9 @@ const StoredSchema = z
       .default({ rules: [] }),
     limit: FinLimitSchema.optional().catch(undefined),
     ceiling: FinCeilingSchema.optional().catch(undefined),
-    /** Kept only once the person turned "When an account runs out, continue on the next one" off. */
+    /** When a plan runs out mid-work, once the person chose (`RunOut`). */
+    onRunOut: RunOutSchema.optional().catch(undefined),
+    /** What builds before `onRunOut` read: false for wait and ask, written beside it (`runOutOf`). */
     moveOnLimit: z.literal(false).optional().catch(undefined),
     /**
      * The synced settings as the last mirror wrote them (`FinDefaultsStore.mirror`), by whichever host of this user wrote
@@ -58,7 +60,7 @@ const StoredSchema = z
 const ROLES = z.enum(["forFins", "forApexes"]) satisfies z.ZodType<RoleRules>
 
 /** What the file holds: `other` and `policyOther` are the fields beside and in the policy this build doesn't read, so a save here never drops them. */
-type Stored = { chosen: FinDefaults; used: Record<string, SessionSettings>; policy: FinPolicy; limit?: number; ceiling?: number; moveOnLimit?: false; mirrored?: string; other: JsonObject; policyOther: JsonObject }
+type Stored = { chosen: FinDefaults; used: Record<string, SessionSettings>; policy: FinPolicy; limit?: number; ceiling?: number; onRunOut?: RunOut; moveOnLimit?: false; mirrored?: string; other: JsonObject; policyOther: JsonObject }
 
 function kept(entries: Readonly<Record<string, SessionSettings | undefined>>): Record<string, SessionSettings> {
   return Object.fromEntries(Object.entries(entries).filter((entry): entry is [string, SessionSettings] => entry[1] !== undefined))
@@ -96,9 +98,10 @@ export class FinDefaultsStore {
 
   reading(): FinChoicesReading {
     const { used, limit } = this.#read()
-    const { chosen, rules, forFins, forApexes, ceiling, moveOnLimit } = this.#synced()
+    const { chosen, rules, forFins, forApexes, ceiling, onRunOut, moveOnLimit } = this.#synced()
     const policy = withoutEmpty({ ...rules, ...(forFins && { forFins }), ...(forApexes && { forApexes }) })
-    return { chosen: { ...chosen }, used: { ...used }, policy, ...(limit !== undefined && { limit }), ceiling: ceiling ?? FIN_CEILING, moveOnLimit: moveOnLimit ?? true }
+    const runOut = runOutOf(onRunOut, moveOnLimit)
+    return { chosen: { ...chosen }, used: { ...used }, policy, ...(limit !== undefined && { limit }), ceiling: ceiling ?? FIN_CEILING, onRunOut: runOut.choice, ...(runOut.chosen && { onRunOutChosen: true as const }) }
   }
 
   /**
@@ -117,6 +120,7 @@ export class FinDefaultsStore {
     preferences.offer("fins.forFins", file.forFins, at)
     preferences.offer("fins.forApexes", file.forApexes, at)
     preferences.offer("fins.ceiling", file.ceiling, at)
+    preferences.offer("limits.onRunOut", file.onRunOut, at)
     preferences.offer("fins.moveOnLimit", file.moveOnLimit === false ? false : undefined, at)
   }
 
@@ -143,6 +147,7 @@ export class FinDefaultsStore {
         if (file.forFins !== before.forFins) edited = preferences.edit("fins.forFins", file.forFins ?? null, at) || edited
         if (file.forApexes !== before.forApexes) edited = preferences.edit("fins.forApexes", file.forApexes ?? null, at) || edited
         if (file.ceiling !== before.ceiling) edited = preferences.edit("fins.ceiling", file.ceiling ?? null, at) || edited
+        if (file.onRunOut !== before.onRunOut) edited = preferences.edit("limits.onRunOut", file.onRunOut ?? null, at) || edited
         if (file.moveOnLimit !== before.moveOnLimit) edited = preferences.edit("fins.moveOnLimit", file.moveOnLimit ?? null, at) || edited
         // The edits are in effect now, and announced: the next mirror writes what's in effect, theirs included.
         if (edited) return
@@ -153,6 +158,7 @@ export class FinDefaultsStore {
     if (wanted === said && stored.mirrored === wanted) return
     const next: Stored = { ...stored }
     delete next.ceiling
+    delete next.onRunOut
     delete next.moveOnLimit
     const { forFins, forApexes } = want
     this.#write({ ...next, chosen: want.chosen, policy: withoutEmpty({ ...want.rules, ...(forFins && { forFins }), ...(forApexes && { forApexes }) }), ...withOwnSynced(want), mirrored: wanted })
@@ -167,21 +173,23 @@ export class FinDefaultsStore {
     const forFins = pick("fins.forFins", file.forFins)
     const forApexes = pick("fins.forApexes", file.forApexes)
     const ceiling = pick("fins.ceiling", file.ceiling)
+    const onRunOut = pick("limits.onRunOut", file.onRunOut)
     return {
       chosen: pick("fins.chosen", file.chosen) ?? {},
       rules: pick("fins.rules", file.rules) ?? { rules: [] },
       ...(forFins && { forFins }),
       ...(forApexes && { forApexes }),
       ...(ceiling !== undefined && ceiling !== FIN_CEILING && { ceiling }),
+      ...(onRunOut && { onRunOut }),
       ...(pick("fins.moveOnLimit", file.moveOnLimit) === false && { moveOnLimit: false as const }),
     }
   }
 
   /** The synced settings as this file keeps them. */
   #fileSynced(): Synced {
-    const { chosen, policy, ceiling, moveOnLimit } = this.#read()
+    const { chosen, policy, ceiling, onRunOut, moveOnLimit } = this.#read()
     const { rules, otherwise, forFins, forApexes } = policy
-    return { chosen, rules: { rules, ...(otherwise && { otherwise }) }, ...(forFins && { forFins }), ...(forApexes && { forApexes }), ...(ceiling !== undefined && { ceiling }), ...(moveOnLimit === false && { moveOnLimit }) }
+    return { chosen, rules: { rules, ...(otherwise && { otherwise }) }, ...(forFins && { forFins }), ...(forApexes && { forApexes }), ...(ceiling !== undefined && { ceiling }), ...(onRunOut && { onRunOut }), ...(moveOnLimit === false && { moveOnLimit }) }
   }
 
   #modified(): number | undefined {
@@ -200,15 +208,24 @@ export class FinDefaultsStore {
     return this.reading()
   }
 
-  /** Whether a Fin whose account runs out goes on to the next step of its order (`contracts/fin-fallback.ts`). */
-  chooseMoveOnLimit(on: boolean): FinChoicesReading {
-    z.boolean().parse(on)
+  /**
+   * When a plan runs out mid-work (`RunOut`): the onboarding question's answer (a skip is `continue`) or the Settings
+   * row's. Kept as chosen even when it's the default, so the question isn't asked again; `fins.moveOnLimit` is written
+   * beside it for older builds.
+   */
+  chooseRunOut(choice: RunOut): FinChoicesReading {
+    const parsed = RunOutSchema.parse(choice)
+    const legacy = parsed === "continue" ? undefined : false as const
     if (this.#preferences) {
-      if (this.reading().moveOnLimit !== on) this.#preferences.change("fins.moveOnLimit", on ? null : false)
+      const before = this.reading()
+      if (before.onRunOut !== parsed || !before.onRunOutChosen) {
+        this.#preferences.change("limits.onRunOut", parsed)
+        if (this.#synced().moveOnLimit !== legacy) this.#preferences.change("fins.moveOnLimit", legacy ?? null)
+      }
       return this.reading()
     }
-    const { moveOnLimit, ...stored } = this.#read()
-    if ((moveOnLimit ?? true) !== on) this.#write(on ? stored : { ...stored, moveOnLimit: false })
+    const { onRunOut, moveOnLimit, ...stored } = this.#read()
+    if (onRunOut !== parsed || moveOnLimit !== legacy) this.#write({ ...stored, onRunOut: parsed, ...(legacy === false && { moveOnLimit: legacy }) })
     return this.reading()
   }
 
@@ -305,7 +322,7 @@ export class FinDefaultsStore {
     }
     if (modified === this.#readAt) return this.#stored
     try {
-      const { chosen, used, policy, limit, ceiling, moveOnLimit, preferencesMirror, ...other } = StoredSchema.parse(JSON.parse(readFileSync(this.#file, "utf8")))
+      const { chosen, used, policy, limit, ceiling, onRunOut, moveOnLimit, preferencesMirror, ...other } = StoredSchema.parse(JSON.parse(readFileSync(this.#file, "utf8")))
       const { rules, otherwise, forFins, forApexes, ...policyOther } = policy
       this.#stored = {
         chosen: kept(chosen),
@@ -313,6 +330,7 @@ export class FinDefaultsStore {
         policy: withoutEmpty({ rules: rules.filter((rule) => rule !== undefined), otherwise, forFins, forApexes }),
         ...(limit !== undefined && { limit }),
         ...(ceiling !== undefined && { ceiling }),
+        ...(onRunOut && { onRunOut }),
         ...(moveOnLimit === false && { moveOnLimit }),
         ...(preferencesMirror !== undefined && { mirrored: preferencesMirror }),
         other,
@@ -327,8 +345,8 @@ export class FinDefaultsStore {
 
   #write(next: Stored): void {
     this.#stored = next
-    const { chosen, used, policy, limit, ceiling, moveOnLimit, mirrored, other, policyOther } = next
-    publishFileSync(this.#file, `${JSON.stringify({ ...other, version: 1, chosen, used, policy: { ...policyOther, ...policy }, ...(limit !== undefined && { limit }), ...(ceiling !== undefined && { ceiling }), ...(moveOnLimit === false && { moveOnLimit }), ...(mirrored !== undefined && { preferencesMirror: mirrored }) })}\n`)
+    const { chosen, used, policy, limit, ceiling, onRunOut, moveOnLimit, mirrored, other, policyOther } = next
+    publishFileSync(this.#file, `${JSON.stringify({ ...other, version: 1, chosen, used, policy: { ...policyOther, ...policy }, ...(limit !== undefined && { limit }), ...(ceiling !== undefined && { ceiling }), ...(onRunOut && { onRunOut }), ...(moveOnLimit === false && { moveOnLimit }), ...(mirrored !== undefined && { preferencesMirror: mirrored }) })}\n`)
     this.#readAt = statSync(this.#file).mtimeMs
   }
 }
@@ -339,6 +357,7 @@ const SyncedSchema = z.object({
   forFins: z.string().optional().catch(undefined),
   forApexes: z.string().optional().catch(undefined),
   ceiling: z.number().optional().catch(undefined),
+  onRunOut: RunOutSchema.optional().catch(undefined),
   moveOnLimit: z.literal(false).optional().catch(undefined),
 })
 
@@ -353,6 +372,7 @@ function parseSynced(text: string): Synced | undefined {
       ...(parsed.forFins !== undefined && { forFins: parsed.forFins }),
       ...(parsed.forApexes !== undefined && { forApexes: parsed.forApexes }),
       ...(parsed.ceiling !== undefined && { ceiling: parsed.ceiling }),
+      ...(parsed.onRunOut && { onRunOut: parsed.onRunOut }),
       ...(parsed.moveOnLimit === false && { moveOnLimit: false as const }),
     }
   } catch {
@@ -361,8 +381,8 @@ function parseSynced(text: string): Synced | undefined {
 }
 
 /** The synced numbers of `want` as the file keeps them: each only when it isn't the default. */
-function withOwnSynced(want: Synced): Pick<Stored, "ceiling" | "moveOnLimit"> {
-  return { ...(want.ceiling !== undefined && { ceiling: want.ceiling }), ...(want.moveOnLimit === false && { moveOnLimit: false }) }
+function withOwnSynced(want: Synced): Pick<Stored, "ceiling" | "onRunOut" | "moveOnLimit"> {
+  return { ...(want.ceiling !== undefined && { ceiling: want.ceiling }), ...(want.onRunOut && { onRunOut: want.onRunOut }), ...(want.moveOnLimit === false && { moveOnLimit: false }) }
 }
 
 /** `stored` with one of the person's numbers set, or left out for the default. */
@@ -394,5 +414,5 @@ export function declareFinDefaultMethods(methods: MethodTable, store: FinDefault
     changed?.()
     return reading
   })
-  methods.handle("mako:fin-move-on-limit", (on: boolean) => read(store.chooseMoveOnLimit(on)))
+  methods.handle("mako:fin-on-run-out", (choice: RunOut) => read(store.chooseRunOut(choice)))
 }

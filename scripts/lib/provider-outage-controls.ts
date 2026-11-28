@@ -83,7 +83,7 @@ export async function providerOutageControls(root: string): Promise<void> {
         root: join(root, `outage-${index}-${outcome}`),
         // An available fixture account, unchanged throughout the outage.
         accounts: { claude: [{ name: "default" }] },
-        moveOnLimit: () => false,
+        runOut: () => "wait",
         script: async turn => {
           if (!heldOnce && turn.text.includes("Outage input")) {
             heldOnce = true

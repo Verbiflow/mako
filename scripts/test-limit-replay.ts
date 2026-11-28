@@ -71,7 +71,7 @@ async function tree(name: string, harness: string, accounts: Record<string, Worl
     selected: {},
     catalogs: CATALOGS,
     order,
-    moveOnLimit: () => moveOnLimit,
+    runOut: () => moveOnLimit ? "continue" : "wait",
     ...(readingAccounts && { readingAccounts }),
     refusePrompt: (conversation, on) => {
       if (!state.out || on !== harness) return undefined
@@ -135,7 +135,9 @@ async function somewhereToGo(harness: string): Promise<void> {
     const notices = world.agents.roster(apex.conversation).filter((agent) => agent.child?.limitNotice)
     assert.equal(notices.length, 1, `${harness}: the person is told once`)
     assert.match(notices[0]!.child!.limitNotice!.line, /ran out until .*This Thread and [23] Fins moved to /, `${harness}: and what happened: ${notices[0]!.child!.limitNotice!.line}`)
-    assert.equal(world.store.finTurn(world.store.journalPlacement(apex.conversation)!.thread), undefined, `${harness}: a turn that finished leaves nowhere closed to the next one, so the harness that ran out can have it back`)
+    const left = world.store.finTurn(world.store.journalPlacement(apex.conversation)!.thread)
+    assert.deepEqual([left?.visited ?? [], left?.moving], [[], undefined], `${harness}: a turn that finished leaves nowhere closed to the next one, so the harness that ran out can have it back`)
+    assert.equal(left?.back?.harness, harness, `${harness}: and keeps the way back for the reset`)
   } finally {
     await world.close()
   }
@@ -221,7 +223,7 @@ async function digestFirst(harness: string): Promise<void> {
   }
 }
 
-/** The person's own message meets the limit first, in an Apex over a Fin at rest, and in a Thread with no Fins. */
+/** The person's own message meets the limit first, in an Apex over a Fin at rest, and in a Thread with no Fins: under continue both go on. */
 async function personFirst(harness: string): Promise<void> {
   const refusal = REFUSALS.get(harness)
   const accounts = everyAccount()
@@ -236,15 +238,10 @@ async function personFirst(harness: string): Promise<void> {
     assert.equal(await world.agents.nextPlace(apex.conversation), undefined, `${harness}: no card: nothing is waiting`)
     const alone = await world.apex(harness, "full")
     const words = world.say(alone.conversation, "No Fins here.")
-    await until(`${harness}: it to wait`, () => rows(world, alone.conversation).some((request) => request.id === words && request.retry?.cause === "rate-limited"))
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    assert.equal(world.live.session(alone.conversation)?.harness, harness, `${harness}: a Thread with no Fins is the person's to decide`)
-    accounts[harness]![0]!.spentUntil = reset
-    const next = await world.agents.nextPlace(alone.conversation)
-    assert.ok(next, `${harness}: its card says where it would go`)
-    assert.notEqual(next.harness, harness, `${harness}: and names the harness it would go on, for its mark`)
-    assert.equal(await world.agents.continueNext(alone.conversation, randomUUID()), true, `${harness}: and one press takes it there`)
+    // Under continue, the person's choice, a Thread with no Fins goes on by itself as an Apex does: no card to press.
     await until(`${harness}: their message there`, () => rows(world, alone.conversation).find((request) => request.id === words)?.status === "completed")
+    assert.notEqual(world.live.session(alone.conversation)?.harness, harness, `${harness}: a Thread with no Fins went on by itself`)
+    assert.equal(await world.agents.nextPlace(alone.conversation), undefined, `${harness}: no card under continue`)
     assert.notEqual(heardBy(world, alone.conversation).at(-1)!.harness, harness)
   } finally {
     world.release(fins.working!)
@@ -253,7 +250,7 @@ async function personFirst(harness: string): Promise<void> {
   }
 }
 
-/** Settings' switch off: nothing moves by itself, the Apex included, and the person has the card. */
+/** Wait: nothing moves by itself, the Apex included, and the person has the card. */
 async function switchOff(harness: string): Promise<void> {
   const accounts = everyAccount()
   const reset = Date.now() + 3 * 3_600_000
@@ -356,6 +353,8 @@ async function stopInTheRead(harness: string): Promise<void> {
   const single = new AgentsWorld({
     root: join(root, `${harness}-card`),
     script: () => "Done.",
+    // The card is the way on under wait or ask: under continue the Thread goes by itself.
+    runOut: () => "wait",
     accounts: everyAccount(),
     selected: {},
     catalogs: CATALOGS,
