@@ -16,6 +16,7 @@ import type { UnreadReport } from "@mako/host/contracts/unread-records"
 import { UnreadRecords } from "@/components/settings/unread-records"
 import { UnopenedConversations } from "@/components/settings/unopened-conversations"
 import { SyncReadout } from "@/components/settings/sync-readout"
+import { SyncDaemonRow } from "@/components/settings/sync-daemon-row"
 import { ContinueReadout } from "@/components/settings/continue-readout"
 import type { ContinueReading } from "@mako/host/contracts/cloud-continues"
 import { syncStatus, useSyncStatus } from "@/state/sync-status"
@@ -183,6 +184,7 @@ export function DiagnosticsSection() {
       <UnopenedConversations />
 
       {reader ? <SessionReaderRow history={reader} /> : null}
+      <SyncDaemonRow />
 
       {fileEventsService && fileEventsService.state !== "unknown" ? <FileEventsReadout service={fileEventsService} /> : null}
 

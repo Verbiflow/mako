@@ -15,6 +15,9 @@ export const section = {
     "report",
     "diagnostics",
     "logs",
+    "daemon",
+    "sync",
+    "keep syncing",
   ],
   Component: DiagnosticsSection,
 } as const satisfies SettingsSection

@@ -1,3 +1,4 @@
+import { AboutMako } from "./about-section"
 import { useEffect } from "react"
 import {
   CheckIcon,
@@ -558,6 +559,7 @@ export function UpdatesSection() {
           time.
         </p>
       </div>
+      <AboutMako />
     </div>
   )
 }

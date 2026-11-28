@@ -9,6 +9,9 @@ export const section = {
   icon: MessagesSquareIcon,
   keywords: [
     "transcript",
+    "title",
+    "titles",
+    "name threads",
     "reasoning",
     "thinking",
     "diff",

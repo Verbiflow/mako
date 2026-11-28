@@ -1,12 +1,9 @@
-import { Toggle } from "@/components/ui/kit"
 import { useEffect } from "react"
 import { harnessLabels } from "@/components/rail/harness-meta"
 import { providers, useProviders } from "@/state/providers"
 import { providerConnections } from "@/state/provider-connections"
 import { accounts } from "@/state/accounts"
 import { ProviderTable } from "./provider-table"
-import { cn } from "@/lib/utils"
-import { formatBytes, formatRelative } from "@/lib/format"
 
 /**
  * The harnesses this machine can host, and the accounts that need keys.
@@ -17,8 +14,6 @@ import { formatBytes, formatRelative } from "@/lib/format"
 export function AgentsSection() {
   const profiles = useProviders((state) => state.profiles)
   const availability = useProviders((state) => state.availability)
-  const daemon = useProviders((state) => state.daemon)
-  const loginStart = useProviders((state) => state.daemonLogin)
   const labels = harnessLabels()
   const harnesses = Object.keys(availability ?? labels).map((id) => ({
     id,
@@ -39,27 +34,6 @@ export function AgentsSection() {
         Manage sign-in and updates for the agents Mako uses on this machine.
       </p>
       <ProviderTable harnesses={harnesses} availability={availability} />
-      <div className="mt-5 pt-4">
-        <p className="mb-3 flex items-center gap-1.5 bg-surface px-2.5 py-1.5 text-label text-faint">
-          <span
-            className={cn(
-              "size-1.5 rounded-full",
-              daemon ? "bg-added" : "bg-faint/50"
-            )}
-          />
-          <span className="min-w-0 flex-1">
-            {daemon
-              ? `Sync daemon running — ${daemon.sessions} sessions watched · ${daemon.rss === undefined ? "memory unavailable" : `${formatBytes(daemon.rss)} RSS`} · ${daemon.eventLoopP99Ms === undefined ? "event-loop delay unavailable" : `${daemon.eventLoopP99Ms.toFixed(1)} ms event-loop p99`} · up since ${formatRelative(new Date(daemon.startedAt).toISOString())}`
-              : "Sync daemon not running — the app is watching sessions itself while open"}
-          </span>
-          {loginStart !== null ? (
-            <span className="flex shrink-0 items-center gap-2">
-              Keep syncing when closed
-              <Toggle label="Keep syncing when closed" on={loginStart} onChange={() => void providers.setDaemonLogin(!loginStart)} />
-            </span>
-          ) : null}
-        </p>
-      </div>
     </div>
   )
 }

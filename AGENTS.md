@@ -571,7 +571,7 @@ report, and a stop or an archive of it closes it in those words
 (`test:fin-close`). The sweep runs on the job `close finished Fins`, only
 while an open Fin has finished, as a turn settles and as a host starts. Its
 worktree goes after it: the retention pass (`WorktreeRetention`, Settings ›
-Worktrees), preview-only for every other checkout until the person chooses
+Storage), preview-only for every other checkout until the person chooses
 removal, retires the checkout of a Fin closed as finished by default, under
 every guard a checkout's retirement has (nothing uncommitted, its HEAD on a
 fetched remote ref, no private ignored files, no process, terminal, app or
@@ -5171,7 +5171,7 @@ asks a model for a title. A row shows it as it shows a rename, through the
 same `thread-titles` event and `threadTitle` on a listed row, so no surface
 reads it specially; a person's rename and a frozen name replace it and it
 never replaces them (`UNNAMED`). It is off until the person turns on Settings
-› Git › Title Threads (`THREAD_TITLES` in the utility choices file), because a
+› Conversation › Title Threads (`THREAD_TITLES` in the utility choices file), because a
 title sends the Thread's first prompt and the start of its first answer to
 the provider of the API connection commit messages use, which need not be
 the provider the Thread's harness talks to. It runs only on that connection

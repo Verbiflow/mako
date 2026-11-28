@@ -10,6 +10,9 @@ export const section = {
   icon: FolderGit2Icon,
   keywords: [
     "project",
+    "clone",
+    "clone into",
+    "projects folder",
     "folder",
     "path",
     "hidden",

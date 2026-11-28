@@ -16,8 +16,6 @@ export const section = {
     "account",
     "provider",
     "harness",
-    "daemon",
-    "sync",
     "conversion",
     "transcript replay",
   ],

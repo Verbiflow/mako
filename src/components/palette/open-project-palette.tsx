@@ -246,7 +246,7 @@ function OpenProjectDialog() {
     }
 
     if (mode === "clone" && parsed.kind !== "repository") {
-      list.push({ id: "clone:hint", section: "Clone", icon: DownloadIcon, title: name ? "That isn't a GitHub repository. Try owner/name, or paste its address." : `Clones go in ${into ? tilde(into) : "your home folder"}`, detail: name ? undefined : "Settings › Git › Clone into" })
+      list.push({ id: "clone:hint", section: "Clone", icon: DownloadIcon, title: name ? "That isn't a GitHub repository. Try owner/name, or paste its address." : `Clones go in ${into ? tilde(into) : "your home folder"}`, detail: name ? undefined : "Settings › Projects › Clone into" })
       return list
     }
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { ListCard, SettingRow } from "@/components/ui/kit"
 import { SearchSelect } from "@/components/ui/search-select"
 import { desktop } from "@/state/desktop"
 import type { ExternalEditor } from "@/lib/types"
@@ -14,23 +15,11 @@ export function EditorSection() {
   }, [])
 
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-ui leading-relaxed text-muted-foreground">
-        Files open in a detected editor without changing the app that macOS uses
-        for every file type. Mako checks Zed, Cursor, VS Code, Windsurf, Sublime
-        Text, and Xcode on this machine.
-      </p>
-      <div className="flex items-center gap-3 bg-raised px-3 py-2.5">
-        <span className="min-w-0 flex-1">
-          <span className="block text-ui font-medium text-foreground">
-            Open files with
-          </span>
-          <span className="block text-label text-faint">
-            {editors.length > 0
-              ? `${editors.length} editors detected`
-              : "No supported editor detected yet"}
-          </span>
-        </span>
+    <ListCard>
+      <SettingRow
+        title="Open files with"
+        description={`${editors.length > 0 ? `${editors.length} editors found. ` : ""}Only for files Mako opens; macOS keeps its own choice for every file type.`}
+      >
         <SearchSelect
           value={selected ?? "auto"}
           label="External editor"
@@ -52,7 +41,7 @@ export function EditorSection() {
             setPref("externalEditor", next === "auto" ? undefined : next)
           }
         />
-      </div>
-    </div>
+      </SettingRow>
+    </ListCard>
   )
 }

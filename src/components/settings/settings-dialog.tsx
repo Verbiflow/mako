@@ -13,7 +13,6 @@ import { section as usage } from "@/components/settings/sections/usage"
 import { section as appearance } from "@/components/settings/sections/appearance"
 import { section as notifications } from "@/components/settings/sections/notifications"
 import { section as conversation } from "@/components/settings/sections/conversation"
-import { section as editor } from "@/components/settings/sections/editor"
 import { section as keyboard } from "@/components/settings/sections/keyboard"
 import { section as appshots } from "@/components/settings/sections/appshots"
 import { section as simulators } from "@/components/settings/sections/simulators"
@@ -29,9 +28,7 @@ import { section as account } from "@/components/settings/sections/account"
 import { section as devices } from "@/components/settings/sections/devices"
 import { section as updates } from "@/components/settings/sections/updates"
 import { section as storage } from "@/components/settings/sections/storage"
-import { section as privacy } from "@/components/settings/sections/privacy"
 import { section as diagnostics } from "@/components/settings/sections/diagnostics"
-import { section as about } from "@/components/settings/sections/about"
 
 const SECTIONS: readonly SettingsSection[] = [
   agents,
@@ -41,7 +38,6 @@ const SECTIONS: readonly SettingsSection[] = [
   appearance,
   notifications,
   conversation,
-  editor,
   keyboard,
   appshots,
   projects,
@@ -57,9 +53,7 @@ const SECTIONS: readonly SettingsSection[] = [
   devices,
   updates,
   storage,
-  privacy,
   diagnostics,
-  about,
 ]
 
 /** Every section, in the nav's order: what the palette lists of Settings (`useSettingsItems`). */
