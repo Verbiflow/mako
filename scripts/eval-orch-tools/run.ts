@@ -81,7 +81,7 @@ async function record(result: CaseResult) {
 const execFileAsync = promisify(execFile)
 
 /** The mobile and phone-web apps beside the service, for the cases that split, hand off or prove work in them. */
-const APP_FILES: Record<string, string> = {
+const APP_FILES = {
   "index.html": "<!doctype html>\n<title>acme</title>\n<h1>Track orders</h1>\n<script type=\"module\" src=\"/src/router.ts\"></script>\n",
   "apps/mobile/tokens/colors.json": "{ \"background\": \"#ffffff\", \"text\": \"#111111\" }\n",
   "apps/ios/App/AppDelegate.swift": "import UIKit\n@main final class AppDelegate: UIResponder, UIApplicationDelegate {}\n",
@@ -95,7 +95,7 @@ const APP_FILES: Record<string, string> = {
   "apps/android/feed/FeedScreen.kt": "class FeedScreen\n",
   "apps/web/phone/server/index.ts": "export const routes = [\"/orders\"]\n",
   "apps/web/phone/orders/OrdersScreen.tsx": "export function OrdersScreen() { return null }\n",
-}
+} satisfies Record<string, string>
 
 async function gitHistory(project: string): Promise<void> {
   const git = (...args: string[]) => execFileAsync("git", ["-C", project, "-c", "user.name=Eval", "-c", "user.email=eval@example.com", "-c", "commit.gpgsign=false", ...args])

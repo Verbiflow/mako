@@ -119,6 +119,13 @@ export interface ApexesDeps {
   now?(): number
 }
 
+/** The account's other devices as the briefing last read them, and whether it's reading them again. */
+interface KnownDevices {
+  at: number
+  list: readonly PlaceDevice[]
+  reading?: true
+}
+
 /** How long the account's devices, as last read, stand for the briefing. */
 const DEVICES_FRESH_MS = 5 * 60_000
 
@@ -154,7 +161,7 @@ export class Apexes {
   /** When each Apex's last turn started, here: its plan's gaps count Fins that ended since. */
   private readonly turnsAt = new Map<string, number>()
   /** The account's other devices as last read, for the briefing; read again at most every few minutes. */
-  private devices: { at: number; list: readonly PlaceDevice[]; reading?: true } = { at: 0, list: [] }
+  private devices: KnownDevices = { at: 0, list: [] }
 
   constructor(deps: ApexesDeps) {
     this.deps = deps

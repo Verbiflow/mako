@@ -44,6 +44,7 @@ const toolOf = (channel: AgentToolDefinition["channel"]) => AGENT_TOOLS.find((to
 /** What the stub answers a call, given the children it started for the same conversation. */
 const Named = z.object({ name: z.string().optional() }).catch({})
 const Scoped = z.object({ scope: z.string().optional() }).catch({})
+const ApexAction = z.object({ action: z.string().optional() }).catch({})
 const Sent = z.object({ to: z.string().optional(), deliver: z.enum(["queue", "steer", "interrupt"]).optional() }).catch({})
 /** What a send answers for a working Fin on Claude, by how it was asked to go, as the host words it. */
 const SENT = {
@@ -61,7 +62,7 @@ export function stubAnswer(tool: string, args: ToolArgs, started: AgentsStarted[
   if (tool === THREAD_MOVE_TOOL.mcp.name) return { outcome: "handing-off", move: randomUUID(), next: AFTER_MOVE.handingOff }
   // An Apex's own files, as a deliberate Apex's case writes them: saved, as the host answers.
   if (tool === "apex") {
-    const action = z.object({ action: z.string().optional() }).catch({}).parse(args).action
+    const action = ApexAction.parse(args).action
     if (action === "plan_write" || action === "rules_write") return { outcome: "written", chars: 400, next: action === "plan_write" ? AFTER_APEX.planWritten : AFTER_APEX.rulesWritten }
     if (action === "plan_edit" || action === "plan_check") return { outcome: "edited", replacements: 1, chars: 400 }
     if (action === "plan") return { outcome: "read", plan: "", chars: 0 }
