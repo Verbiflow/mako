@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
-import { APEX_NAME_CHARS, APEX_LINE_CHARS } from "@mako/host/contracts/apexes"
+import { APEX_NAME_CHARS, descriptionRefusal } from "@mako/host/contracts/apexes"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import type { FinTarget } from "@mako/host/contracts/fin-tuning"
 import { TargetPicker } from "@/components/settings/fin-rules"
@@ -8,6 +8,7 @@ import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/component
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Action, FIELD, Keys } from "@/components/ui/kit"
 import { ApexMark } from "@/components/ui/apex-mark"
+import { DescriptionCount, DescriptionField } from "@/components/apexes/description-field"
 import { formatChord } from "@/extend/commands"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
@@ -52,22 +53,16 @@ function Heading({ title, line }: { title: string; line?: string }) {
   )
 }
 
-function Field({ label, aside, children }: { label: string; aside?: ReactNode; children: ReactNode }) {
+function Field({ label, aside, children, as: Tag = "label" }: { label: string; aside?: ReactNode; children: ReactNode; as?: "label" | "div" }) {
   return (
-    <label className="flex min-w-0 flex-col gap-1.5">
+    <Tag className="flex min-w-0 flex-col gap-1.5">
       <span className="flex items-baseline gap-2 text-label text-muted-foreground">
         {label}
         {aside ? <span className="ml-auto">{aside}</span> : null}
       </span>
       {children}
-    </label>
+    </Tag>
   )
-}
-
-/** A purpose's count, quiet until the last twenty characters. */
-function Count({ value, max }: { value: string; max: number }) {
-  const left = max - value.length
-  return <span data-purpose-count={value.length} className={cn("tabular text-label", left < 20 ? "text-caution" : "text-faint")}>{value.length}/{max}</span>
 }
 
 function Footer({ busy, ready, label, onSubmit }: { busy: boolean; ready: boolean; label: string; onSubmit: () => void }) {
@@ -94,11 +89,12 @@ function submitKeys(submit: () => void) {
   }
 }
 
-/** Opens a conversation the host just started, once this window has heard of it. */
+/** Opens a conversation the host just started, once this window has heard of it, its composer ready for the first task. */
 async function openWhenHeard(conversation: string): Promise<void> {
   for (let tries = 0; tries < 40; tries += 1) {
     if (acpStore.get().conversations[conversation]) {
       acp.open(conversation)
+      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("mako:focus-composer")))
       return
     }
     await new Promise((resolve) => setTimeout(resolve, 125))
@@ -159,7 +155,7 @@ function NewApex({ folder: asked }: { folder?: string }) {
     return paths.map((path) => ({ path, name: recent.find((each) => each.path === path)?.name ?? path.split("/").filter(Boolean).at(-1) ?? path }))
   }, [asked, project, recent])
   const [name, setName] = useState("")
-  const [purpose, setPurpose] = useState("")
+  const [description, setDescription] = useState("")
   const [folder, setFolder] = useState(asked ?? folders[0]?.path ?? "")
   const profiles = useProviders((state) => state.profiles)
   const signedIn = useMemo(() => order.filter((each) => profiles[each]?.available), [order, profiles])
@@ -168,13 +164,13 @@ function NewApex({ folder: asked }: { folder?: string }) {
   const [busy, setBusy] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
   useEffect(() => nameRef.current?.focus(), [])
-  const ready = Boolean(name.trim() && folder && harness)
+  const ready = Boolean(name.trim() && folder && harness && fitsAsDescription(description))
   const submit = async () => {
     if (!ready || busy) return
     setBusy(true)
     const created = await createApex({
       name: name.trim(),
-      ...(purpose.trim() && { description: purpose.trim() }),
+      ...(description.trim() && { description: description.trim() }),
       cwd: folder,
       harness,
       ...(target?.settings?.model && { model: target.settings.model }),
@@ -193,14 +189,14 @@ function NewApex({ folder: asked }: { folder?: string }) {
         <Field label="Name">
           <input ref={nameRef} data-apex-field="name" className={cn(FIELD, "h-9 text-title")} placeholder="Mobile" maxLength={APEX_NAME_CHARS} value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
-        <Field label="What it covers" aside={<Count value={purpose} max={APEX_LINE_CHARS} />}>
-          <input data-apex-field="purpose" className={FIELD} placeholder="The iOS and Android apps, TestFlight and crash fixes" maxLength={APEX_LINE_CHARS} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
+        <Field label="What it handles" aside={<DescriptionCount value={description} />}>
+          <DescriptionField value={description} onChange={setDescription} />
         </Field>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Folder">
+          <Field label="Folder" as="div">
             <FolderPicker folders={folders} folder={folder} onChoose={setFolder} />
           </Field>
-          <Field label="Runs on">
+          <Field label="Starts on" as="div">
             <span data-apex-field="harness" className="flex">
               <TargetPicker
                 target={target ?? { harness }}
@@ -212,6 +208,11 @@ function NewApex({ folder: asked }: { folder?: string }) {
             </span>
           </Field>
         </div>
+        <p data-apex-later className="text-label leading-snug text-faint">
+          Its Fins can run on any of your devices.
+          <br />
+          Where it runs, and what it runs on, can change later.
+        </p>
       </div>
       <Footer busy={busy} ready={ready} label="Make Apex" onSubmit={() => void submit()} />
     </div>
@@ -220,15 +221,15 @@ function NewApex({ folder: asked }: { folder?: string }) {
 
 function PromoteApex({ conversation, name: was }: { conversation: string; name: string }) {
   const [name, setName] = useState(was)
-  const [purpose, setPurpose] = useState("")
+  const [description, setDescription] = useState("")
   const [busy, setBusy] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
   useEffect(() => nameRef.current?.select(), [])
-  const ready = Boolean(name.trim())
+  const ready = Boolean(name.trim()) && fitsAsDescription(description)
   const submit = async () => {
     if (!ready || busy) return
     setBusy(true)
-    const made = await promoteToApex(conversation, { name: name.trim(), ...(purpose.trim() && { purpose: purpose.trim() }) })
+    const made = await promoteToApex(conversation, { name: name.trim(), ...(description.trim() && { description: description.trim() }) })
     setBusy(false)
     if (made) closeApexDialog()
   }
@@ -239,11 +240,16 @@ function PromoteApex({ conversation, name: was }: { conversation: string; name: 
         <Field label="Name">
           <input ref={nameRef} data-apex-field="name" className={cn(FIELD, "h-9 text-title")} maxLength={APEX_NAME_CHARS} value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
-        <Field label="What it covers" aside={<Count value={purpose} max={APEX_LINE_CHARS} />}>
-          <input data-apex-field="purpose" className={FIELD} placeholder="Release trains, hotfixes and the changelog" maxLength={APEX_LINE_CHARS} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
+        <Field label="What it handles" aside={<DescriptionCount value={description} />}>
+          <DescriptionField value={description} onChange={setDescription} placeholder={"Release trains, hotfixes and the changelog.\nCovers: the release branches, the changelog, store submissions.\nNot: feature work (the app's Apexes)."} />
         </Field>
       </div>
       <Footer busy={busy} ready={ready} label="Make Apex" onSubmit={() => void submit()} />
     </div>
   )
+}
+
+/** Whether a description as typed fits its room: its line and what's below it each within theirs. */
+function fitsAsDescription(value: string): boolean {
+  return descriptionRefusal(value) === undefined
 }

@@ -68,7 +68,7 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
     ? [{
         thread: APEX_THREAD,
         name: APEX_TITLE,
-        purpose: NEW ? undefined : "Phone and iPad polish before 0.9: notices, sheets, chips, dictation",
+        ...describedAs(NEW ? undefined : "Phone and iPad polish before 0.9: notices, sheets, chips, dictation.\nCovers: the web client's phone and iPad forms, sheets, chips and dictation.\nNot: the desk (Desk), the host (Host)."),
         createdAt: now - 3 * 86_400_000,
         from: "new",
         by: "person",
@@ -120,7 +120,7 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
     },
     promoteApex: async (conversation, change) => {
       const thread = conversation === APEX_CONVERSATION ? APEX_THREAD : crypto.randomUUID()
-      const entry: ApexEntry = { thread, name: change.name ?? "Apex", ...(change.purpose && { purpose: change.purpose }), createdAt: Date.now(), from: "thread", by: "person", handle: `mako-${thread.slice(0, 4)}`, conversation, folder: APEX_CWD }
+      const entry: ApexEntry = { thread, name: change.name ?? "Apex", ...describedAs(change.description ?? change.purpose ?? undefined), createdAt: Date.now(), from: "thread", by: "person", handle: `mako-${thread.slice(0, 4)}`, conversation, folder: APEX_CWD }
       apexes = [...apexes.filter((apex) => apex.thread !== thread), entry]
       tell()
       return { apex: entry }
@@ -129,8 +129,10 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
       const before = apexes.find((apex) => apex.thread === thread)
       if (!before) return { refused: "not-apex", why: "That Thread isn't a deliberate Apex." }
       const next: ApexEntry = { ...before, ...(change.name && { name: change.name }) }
-      if (change.purpose === null) delete next.purpose
-      else if (change.purpose !== undefined) next.purpose = change.purpose
+      if (change.description === null || change.purpose === null) {
+        delete next.purpose
+        delete next.description
+      } else if (change.description !== undefined || change.purpose !== undefined) Object.assign(next, describedAs(change.description ?? change.purpose ?? undefined))
       apexes = apexes.map((apex) => (apex.thread === thread ? next : apex))
       tell()
       return { apex: next }
