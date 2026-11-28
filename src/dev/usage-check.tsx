@@ -10,6 +10,7 @@ import { ConversationScopeContext } from "@/state/conversation-scope"
 import { useAccountLimitNotice } from "@/components/composer/account-notice"
 import { ProducedNotice } from "@/components/composer/composer-notices"
 import { UsageSection } from "@/components/settings/usage-section"
+import { ChangesMade } from "@/components/settings/changes-made"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { threadsStore } from "@/state/thread-store"
 import { accountsStore } from "@/state/accounts"
@@ -165,6 +166,11 @@ function Fixture() {
         </section>
         <section className="w-[720px]" data-fixture-settings>
           <UsageSection />
+          {/* Changes agents made is a Diagnostics readout now; drawn here so its figures stay checked. */}
+          <section aria-labelledby="usage-changes" className="mt-8 flex flex-col gap-2">
+            <p id="usage-changes" className="text-ui">Changes agents made</p>
+            <ChangesMade />
+          </section>
         </section>
         <section className="fixed right-6 bottom-6 flex items-center gap-2 bg-surface py-1 pr-1 pl-3 ring-1 ring-hairline" data-fixture-bounded>
           <span className="text-label text-faint">A long Claude Code session&rsquo;s meter</span>

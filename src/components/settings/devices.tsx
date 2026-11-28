@@ -32,7 +32,7 @@ import { cn } from "@/lib/utils"
 import { Group } from "@/web-client/settings-rows"
 
 /**
- * Settings › Devices, the one component a Mac's window and the web app both draw: every device of the account, this
+ * Settings › Account › Devices, the one component a Mac's window and the web app both draw: every device of the account, this
  * one first, each with its kind, system, Mako, health and what runs there, and Remove, asked first with what stops.
  * Add a machine opens the lines to run on a machine of one's own, and says so when it joins. It reads nothing itself:
  * whoever shows it hands it the account's devices and how to change them, a Mac from its host and a browser from the

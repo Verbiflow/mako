@@ -1,6 +1,6 @@
 import { DropdownMenu } from "radix-ui"
 import { CheckIcon, MoreHorizontalIcon } from "lucide-react"
-import { prefsStore, setPref, usePrefs } from "@/state/prefs"
+import { setPref, usePrefs } from "@/state/prefs"
 import { stage, useStage } from "@/state/stage"
 import { useTabs } from "@/state/tabs"
 import { terminalActions } from "@/state/terminal"
@@ -119,20 +119,23 @@ export function TerminalOptions({ canSplit, canSearch }: { canSplit: boolean; ca
             Reset font
           </DropdownMenu.Item>
           <DropdownMenu.Separator className="my-1 h-px bg-hairline" />
-          <DropdownMenu.Item
-            className={item}
-            onSelect={() =>
-              setPref(
-                "terminalOptionAsMeta",
-                prefsStore.get().terminalOptionAsMeta === "on" ? "off" : "on"
-              )
-            }
+          {/* The Option key, here beside the terminal it changes: Auto is Meta on a US layout, characters elsewhere. */}
+          <div className="px-2 pt-1 pb-0.5 text-label text-faint">Option key</div>
+          <DropdownMenu.RadioGroup
+            value={optionAsMeta}
+            onValueChange={(next) => {
+              if (next === "auto" || next === "on" || next === "off") setPref("terminalOptionAsMeta", next)
+            }}
           >
-            <span className="flex-1">Use Option as Meta</span>
-            {optionAsMeta === "on" ? (
-              <CheckIcon className="size-3.5 text-muted-foreground" />
-            ) : null}
-          </DropdownMenu.Item>
+            {([["auto", "Auto"], ["on", "Meta"], ["off", "Characters"]] as const).map(([value, label]) => (
+              <DropdownMenu.RadioItem key={value} value={value} className={item} data-terminal-option-key={value}>
+                <span className="flex-1">{label}</span>
+                <DropdownMenu.ItemIndicator>
+                  <CheckIcon className="size-3.5 text-muted-foreground" />
+                </DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

@@ -9,7 +9,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
 import { atSize, withMotion } from "./lib/test-window.mjs"
 
 /**
- * Settings › Devices and Settings › Account against the production components
+ * Settings › Account › Devices and Settings › Account against the production components
  * and the fixture desk. Devices: every device of the account, this Mac first,
  * each with its kind, system, Mako, health (online, quiet since, never
  * connected, needs Mako's update) and how it joined; Remove says what stops
@@ -90,6 +90,8 @@ async function checkWindow() {
   }
   /** The whole window, and a crop around `around` when given. */
   const capture = async (name, around) => {
+    // Devices sit under the account's own parts on its page: bring what's captured into the window first.
+    if (around) await evaluate(`(() => { const node = ${literal(around)}.map(selector => document.querySelector(selector)).find(Boolean); node?.scrollIntoView({ block: 'nearest' }); return true })()`)
     await settle()
     await writeFile(join(evidence, `${name}.png`), (await page.capturePage()).toPNG())
     if (!around) return
@@ -137,7 +139,7 @@ async function checkWindow() {
   const deviceRow = (name) => evaluate(`(() => { const label = [...document.querySelectorAll('${DEVICES} [data-device-name]')].find((each) => each.textContent === ${literal(name)}); return label ? label.closest('[data-device-row]').innerText.replace(/\\n+/g, '\\n') : null })()`)
   const pressIn = (name, label) => evaluate(`(() => { const row = [...document.querySelectorAll('${DEVICES} [data-device-name]')].find((each) => each.textContent === ${literal(name)}).closest('[data-device-row]'); [...row.querySelectorAll('button')].find((each) => each.innerText.trim() === ${literal(label)}).click(); return true })()`)
 
-  // 1. Settings › Devices: every device of the account, this Mac first, each with its kind, system, Mako, health and how it joined.
+  // 1. Settings › Account › Devices: every device of the account, this Mac first, each with its kind, system, Mako, health and how it joined.
   await openSettings("&cloud=signed-in&invited", "devices")
   await until(`document.querySelectorAll('${DEVICES} [data-device-joined]').length >= 6`, "the devices")
   const lines = await evaluate(`[...document.querySelectorAll('[data-device-joined]')].map((line) => line.textContent)`)
@@ -278,7 +280,7 @@ async function checkWindow() {
     await both("thread-machine", ['[data-run-place="device"]', "[data-place-row]"])
   }
 
-  // Account no longer lists the devices: they're Settings › Devices.
+  // Account no longer lists the devices: they're Settings › Account › Devices.
   await openAccount("&cloud=signed-in&invited")
 
   // 2. The browsers signed in to the account: named, where each signed in and was last used, signed out when asked twice.

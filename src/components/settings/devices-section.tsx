@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react"
 import { XIcon } from "lucide-react"
 import { Devices, type MachineSheetProps } from "@/components/settings/devices"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { Action, IconAction } from "@/components/ui/kit"
+import { IconAction } from "@/components/ui/kit"
 import { useAcp } from "@/state/acp"
 import { cloudAccount, useCloudAccount, watchAccountDetail } from "@/state/cloud-account"
 import { desktop } from "@/state/desktop"
@@ -13,22 +13,14 @@ import { localWords } from "@mako/protocol/computer-words"
 
 type SignedIn = Extract<CloudAccountState, { status: "signed-in" }>
 
-/** Settings › Devices on a Mac: the account's devices as its host reads them, and adding a machine of one's own. */
+/** Settings › Account › Devices on a Mac: the account's devices as its host reads them, and adding a machine of one's own. */
 export function DevicesSection() {
   const account = useCloudAccount((state) => state.account)
   useEffect(() => cloudAccount.load(), [])
   if (!account) return <p className="text-ui text-faint">Reading your account…</p>
   if (account.state.status !== "signed-in")
-    return (
-      <div className="flex flex-col items-start gap-3" data-testid="devices-section">
-        <p className="max-w-[34rem] text-ui leading-relaxed text-pretty text-muted-foreground">
-          Sign in to Mako to see every device of your account here, and to add a machine of your own for Threads to run on.
-        </p>
-        <Action tone="outline" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" }))}>
-          Open Account
-        </Action>
-      </div>
-    )
+    // Drawn in Settings › Account under the sign-in, so signed out there is nothing to show.
+    return null
   return (
     <div className="flex animate-enter flex-col gap-6" data-testid="devices-section">
       <AccountDevices state={account.state} cloud={account.cloud} />

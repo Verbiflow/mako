@@ -1,11 +1,9 @@
-import { useEffect, useState } from "react"
-import { toast } from "sonner"
+import { useEffect } from "react"
 import { Action, Eyebrow, ListCard, SettingRow, Toggle } from "@/components/ui/kit"
 import { playFeedback } from "@/state/feedback"
 import {
   refreshNotificationPermission,
   requestNotificationPermission,
-  sendTestNotification,
   useNotifications,
 } from "@/state/notifications"
 import { setPref, togglePref, usePrefs } from "@/state/prefs"
@@ -27,7 +25,6 @@ export function NotificationsSection() {
   const sound = usePrefs((prefs) => prefs.soundEnabled)
   const volume = usePrefs((prefs) => prefs.soundVolume)
   const permission = useNotifications((state) => state.permission)
-  const [testing, setTesting] = useState(false)
 
   // The user may flip the switch in System Settings and come back: re-read
   // the platform's answer whenever the window regains focus.
@@ -42,30 +39,6 @@ export function NotificationsSection() {
     const next = !desktop
     setPref("notifyDesktop", next)
     if (next) void requestNotificationPermission()
-  }
-
-  const test = async () => {
-    setTesting(true)
-    try {
-      const delivered = await sendTestNotification()
-      if (!delivered) {
-        toast.error("The notification was not delivered", {
-          description:
-            permission === "unsupported"
-              ? "This desk cannot show desktop notifications."
-              : permission === "unsigned"
-                ? "macOS refuses banners from an unsigned checkout. Use the installed app."
-                : "Allow Mako under System Settings > Notifications, then try again.",
-        })
-      }
-      await refreshNotificationPermission()
-      if (delivered)
-        toast.success("Handed to the system", {
-          description: "If nothing appeared, check System Settings > Notifications.",
-        })
-    } finally {
-      setTesting(false)
-    }
   }
 
   const blocked = desktop && permission === "denied"
@@ -85,7 +58,7 @@ export function NotificationsSection() {
                   : permission === "unsupported"
                     ? "Not available on this desk"
                     : permission === "default" && desktop
-                      ? "macOS asks once, on the first banner. Send the test one to answer now."
+                      ? "macOS asks once, on the first banner."
                       : "While Mako is in the background. Click one to open its thread."
             }
           >
@@ -105,14 +78,6 @@ export function NotificationsSection() {
               on={badge}
               onChange={() => togglePref("badgeCount")}
             />
-          </SettingRow>
-          <SettingRow
-            title="Send a test notification"
-            description="Proves the whole path, and asks the system for permission the first time"
-          >
-            <Action disabled={testing || !desktop} onClick={() => void test()}>
-              Send
-            </Action>
           </SettingRow>
         </ListCard>
       </div>

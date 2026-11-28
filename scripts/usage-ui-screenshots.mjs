@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url"
 
 // The usage surfaces from `scripts/usage-check.html` (src/dev/usage-check.tsx),
 // light and dark: the meter's popover for four kinds of harness reading (Cursor's itemized), the
-// line offering another account at a plan limit, and Settings › Usage with the
-// changes agents made. Checks
+// line offering another account at a plan limit, Settings › Usage, and the
+// changes agents made (a Diagnostics readout). Checks
 // what each must say and writes the screenshots into <out>.
 //
 //   node scripts/usage-ui-screenshots.mjs <out> [--port 20024]
@@ -109,7 +109,7 @@ async function shoot() {
     await evaluate("[...document.querySelectorAll('[aria-label=Measure] button')].find((button) => button.textContent === 'Cost').click()")
     await evaluate("[...document.querySelectorAll('[aria-label=\"Break down by\"] button')].find((button) => button.textContent === 'Project').click()")
     await until("/more projects/.test(document.querySelector('[data-usage-breakdown=project]')?.textContent ?? '')", "the projects past the twelfth summed as one row")
-    await until("Boolean(document.querySelector('[data-fixture-settings] [data-changes-total]'))", "Settings › Usage read the changes agents made")
+    await until("Boolean(document.querySelector('[data-fixture-settings] [data-changes-total]'))", "the changes agents made (Settings › Diagnostics) read")
     const changes = await text("[aria-labelledby='usage-changes']")
     assert.match(changes, /1,284 files/)
     assert.match(changes, /by 23 threads in the last 14 days/)

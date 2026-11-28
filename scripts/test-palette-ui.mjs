@@ -165,7 +165,7 @@ async function checkWindow() {
   await evaluate(`window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'appearance' })); true`)
   await until(SETTINGS, "Settings opens")
   const sections = await evaluate(`[...document.querySelectorAll('[data-settings-section]')].map(node => node.dataset.settingsSection)`)
-  assert.ok(sections.length >= 20, `Settings lists its sections, received ${sections.length}`)
+  assert.ok(sections.length >= 15, `Settings lists its sections, received ${sections.length}`)
   for (const [index, id] of sections.entries()) {
     await evaluate(`document.querySelector('[data-settings-section="${id}"]').scrollIntoView({ block: 'nearest' }); true`)
     await frames()

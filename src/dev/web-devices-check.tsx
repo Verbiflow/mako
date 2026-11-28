@@ -1,4 +1,4 @@
-// Explicit isolated fixture for the web app's Settings › Devices; never imported by the application entry point.
+// Explicit isolated fixture for the web app's Settings › Account › Devices; never imported by the application entry point.
 import { createRoot } from "react-dom/client"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { JOIN_WAIT_MS } from "@mako/host/contracts/account-devices"
@@ -14,7 +14,7 @@ import { applyTheme } from "@/web-client/theme"
 import "../web-client/style.css"
 
 /*
- * The web app's Settings › Devices (`WebDevices`, the desktop's own `Devices`) in Settings' frame, on an account's
+ * The web app's Settings › Account › Devices (`WebDevices`, the desktop's own `Devices`) in Settings' frame, on an account's
  * list held here: this browser; `build-box`, a Linux machine that's online and runs two Sessions; `gpu-rig`, one
  * quiet for three hours; `nas`, one whose Mako is behind; a Mac; and a terminal that never connected. A phone's
  * width draws the touch form and its sheet, a laptop's the desk's. `?theme=light` draws it light; `?devices=one` has
@@ -62,10 +62,10 @@ accountListStore.set({
 })
 
 let removalsFail = false
-/** How often Settings › Devices read the devices' records again. */
+/** How often Settings › Account › Devices read the devices' records again. */
 let refreshes = 0
 
-// A stand-in for the started client, without its constructor's gateway: what Settings › Devices asks of it. Removing a
+// A stand-in for the started client, without its constructor's gateway: what Settings › Account › Devices asks of it. Removing a
 // device answers as the gateway does, after a moment.
 const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   account: { id: "account-check", name: "Ada Lovelace", email: "ada@example.com", image: null, entitlements: [] },

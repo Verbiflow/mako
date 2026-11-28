@@ -128,7 +128,7 @@ async function check() {
   await page.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true })
   await until("Boolean(document.querySelector('[data-composer] textarea'))", "the composer", 30_000)
 
-  /* Settings › Appshots --------------------------------------------------------- */
+  /* Settings › Shortcuts --------------------------------------------------------- */
 
   await evaluate(`window.dispatchEvent(new CustomEvent("mako:settings", { detail: "appshots" })); true`)
   await until(`document.body.textContent.includes("Appshot shortcut")`, "the Appshots section")

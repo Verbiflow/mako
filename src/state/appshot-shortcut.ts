@@ -13,7 +13,7 @@ import { currentOnScreen } from "@/state/thread-sessions"
 /**
  * The Appshot shortcut, on the desk's side.
  *
- * The desk owns the choice (Settings › Appshots, kept in its
+ * The desk owns the choice (Settings › Shortcuts, kept in its
  * preferences) and asks its client to hold the keys. When they are
  * pressed in another app, the client tells the window the person last
  * used, and this module takes it from there: it finds the window they were
@@ -144,9 +144,9 @@ function attach(input: AttachmentInput): boolean {
 async function failureMessage(reason: string): Promise<string> {
   const permissions = await getMako().computerPermissions().catch(() => null)
   if (permissions?.supported && permissions.screenRecording !== "granted")
-    return "Mako needs Screen Recording to take Appshots. Allow it in Settings › Appshots."
+    return "Mako needs Screen Recording to take Appshots. Allow it in Settings › Shortcuts."
   if (permissions?.supported && !permissions.accessibility)
-    return "Mako needs Accessibility to read the window. Allow it in Settings › Appshots."
+    return "Mako needs Accessibility to read the window. Allow it in Settings › Shortcuts."
   return reason
 }
 

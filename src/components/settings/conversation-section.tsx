@@ -1,7 +1,6 @@
 import { useEffect } from "react"
 import { Action, ListCard, SettingRow, Toggle } from "@/components/ui/kit"
 import { nameThreads, refreshCommitModel, useCommitModelSettings } from "@/state/commit-model"
-import { conversationSettings, useConversationSettings } from "@/state/conversation-settings"
 import { togglePref, usePrefs } from "@/state/prefs"
 import { keepAwake, keepAwakeWarning, useKeepAwake } from "@/state/keep-awake"
 import { KEEP_AWAKE_BATTERY_FLOOR } from "@mako/host/contracts/keep-awake"
@@ -10,11 +9,6 @@ import { localWords } from "@mako/protocol/computer-words"
 export function ConversationSection() {
   const showThinking = usePrefs((prefs) => prefs.showThinking)
   const steerOnEnter = usePrefs((prefs) => prefs.steerOnEnter)
-  const settings = useConversationSettings((store) => store.settings)
-  useEffect(() => {
-    void conversationSettings.load()
-  }, [])
-  const continueAfterRestart = settings?.continueAfterRestart ?? true
   const awake = useKeepAwake((store) => store.state)
   useEffect(() => {
     void keepAwake.load()
@@ -33,17 +27,6 @@ export function ConversationSection() {
           label="Enter steers a running turn"
           on={steerOnEnter}
           onChange={() => togglePref("steerOnEnter")}
-        />
-      </SettingRow>
-      <SettingRow
-        title="Continue interrupted turns after Mako restarts"
-        description="After a restart, Mako checks what finished and picks up the remaining work. Stops stay stopped. At most three automatic continuations in five minutes"
-      >
-        <Toggle
-          label="Continue interrupted turns after Mako restarts"
-          on={continueAfterRestart}
-          disabled={!settings}
-          onChange={() => void conversationSettings.set({ continueAfterRestart: !continueAfterRestart })}
         />
       </SettingRow>
       <SettingRow

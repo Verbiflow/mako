@@ -180,7 +180,7 @@ async function checkDesk() {
     await window.loadURL(`${new URL("scripts/web-desk.html", process.env.MAKO_DESK_URL).href}?settings&theme=dark`)
     await until("document.querySelectorAll('[data-settings-section]').length > 0", "the browser's Settings")
     const nav = await evaluate("[...document.querySelectorAll('[data-settings-section]')].map((node) => node.dataset.settingsSection)")
-    assert.deepEqual(nav, ["agents", "fins", "notifications", "transcript", "appearance", "projects", "pull-requests", "account", "devices", "diagnostics"], `the browser's Settings sections: ${JSON.stringify(nav)}`)
+    assert.deepEqual(nav, ["agents", "fins", "notifications", "transcript", "appearance", "projects", "pull-requests", "account", "diagnostics"], `the browser's Settings sections: ${JSON.stringify(nav)}`)
     assert.equal(await evaluate("Boolean(document.querySelector('input[aria-label=\\'Search settings\\']'))"), true, "with the desktop's search")
     await until("document.querySelectorAll('[data-agent-row]').length > 0", "Agents, read from the Mac")
     await evaluate("document.querySelector('[data-settings-section=\\'transcript\\']').click(), true")

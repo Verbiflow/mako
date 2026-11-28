@@ -1,10 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useState } from "react"
 import { RotateCcwIcon } from "lucide-react"
 import { Action, Keys, ListCard, Segmented, SettingRow } from "@/components/ui/kit"
 import { formatChord } from "@/extend/commands"
-import { cn } from "@/lib/utils"
 import type { CommitAnalysisMode } from "@/lib/types"
-import type { Prefs } from "@/state/prefs"
 import { setPref, usePrefs } from "@/state/prefs"
 import { git } from "@/state/git"
 import { refreshCommitModel } from "@/state/commit-model"
@@ -15,13 +13,12 @@ import { desktopGitHubTokens } from "@/state/github-token"
 import { desktopGitHubAuthorships } from "@/state/github-authorship"
 import { useGitHub } from "@/state/github"
 
-/** Settings › Git: how Changes looks, what writes commit messages, who cloud commits and pull requests are from, and worktrees. */
+/** Settings › Git: what writes commit messages, who cloud commits and pull requests are from, and worktrees. How Changes looks is its own panel's menu. */
 export function GitSection() {
   // The repository in view, which a new GitHub token is checked against.
   const repository = useGitHub((state) => state.status?.repo)
   return (
     <div className="flex flex-col gap-8">
-      <ChangesView />
       <CommitMessages />
       <PullRequestsAsMe tokens={desktopGitHubTokens} authorships={desktopGitHubAuthorships} repository={repository} />
       <section className="flex flex-col gap-3">
@@ -29,125 +26,6 @@ export function GitSection() {
         <WorktreesSection />
       </section>
     </div>
-  )
-}
-
-function ChangesView() {
-  const layout = usePrefs((prefs) => prefs.changesView)
-  const filesView = usePrefs((prefs) => prefs.filesView)
-  return (
-    <section className="flex flex-col gap-3">
-      <div>
-        <h3 className="text-ui font-medium">Changes</h3>
-        <p className="mt-0.5 text-label text-muted-foreground">How the Changes panel shows your working tree. Both commit, push and open pull requests the same way. Diff style and line wrap are the buttons above each diff.</p>
-      </div>
-      <div role="radiogroup" aria-label="Changes layout" className="grid grid-cols-2 gap-3">
-        <LayoutChoice value="files" chosen={layout} title="Files" description="The changed files, with staging on each. A diff opens as a tab.">
-          <FilesPicture />
-        </LayoutChoice>
-        <LayoutChoice value="review" chosen={layout} title="Review" description="Every changed file's diff in one scroll. Commit what you see.">
-          <ReviewPicture />
-        </LayoutChoice>
-      </div>
-      <ListCard>
-        <SettingRow title="Files list" description="A folded tree, or each folder once with its files under it.">
-          <Segmented
-            label="Files list"
-            value={filesView}
-            options={[{ value: "tree", label: "Tree" }, { value: "folders", label: "By folder" }]}
-            onChange={(next) => setPref("filesView", next)}
-          />
-        </SettingRow>
-      </ListCard>
-    </section>
-  )
-}
-
-function LayoutChoice({ value, chosen, title, description, children }: {
-  value: Prefs["changesView"]
-  chosen: Prefs["changesView"]
-  title: string
-  description: string
-  children: ReactNode
-}) {
-  const selected = value === chosen
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={selected}
-      aria-label={title}
-      onClick={() => setPref("changesView", value)}
-      className={cn(
-        "pressable flex flex-col gap-3 p-3 text-left transition-[background-color,box-shadow] duration-150 ease-[var(--ease-out)]",
-        selected
-          ? "bg-fill-selected [box-shadow:inset_0_0_0_1px_var(--border)]"
-          : "bg-raised hover:bg-fill-hover"
-      )}
-    >
-      <span aria-hidden className="block h-28 overflow-hidden bg-surface">
-        {children}
-      </span>
-      <span>
-        <span className="flex items-center gap-2 text-ui font-medium">
-          <span className={cn("flex size-3 items-center justify-center rounded-full ring-1 ring-inset", selected ? "ring-foreground" : "ring-border")}>
-            {selected ? <span className="size-1.5 rounded-full bg-foreground" /> : null}
-          </span>
-          {title}
-        </span>
-        <span className="mt-1 block text-label leading-relaxed text-muted-foreground">{description}</span>
-      </span>
-    </button>
-  )
-}
-
-type PictureLine = "add" | "remove" | "same"
-
-function PictureLines({ lines }: { lines: readonly PictureLine[] }) {
-  return lines.map((line, index) => (
-    <span key={index} className={cn("flex h-2 items-center px-1.5", line === "add" ? "bg-added/15" : line === "remove" ? "bg-removed/15" : "")}>
-      <span className={cn("h-0.5 rounded-full", line === "same" ? "w-10 bg-foreground/15" : line === "add" ? "w-14 bg-added/50" : "w-9 bg-removed/50")} />
-    </span>
-  ))
-}
-
-/** Two files' headers, each over a few added and removed lines. */
-function ReviewPicture() {
-  const file = (lines: readonly PictureLine[]) => (
-    <span className="block">
-      <span className="flex h-3 items-center gap-1 px-1.5">
-        <span className="h-1 w-1 rounded-full bg-caution/70" />
-        <span className="h-1 w-12 rounded-full bg-foreground/25" />
-        <span className="ml-auto h-1 w-4 rounded-full bg-foreground/15" />
-      </span>
-      <PictureLines lines={lines} />
-    </span>
-  )
-  return (
-    <span className="flex flex-col gap-1 p-1.5">
-      {file(["same", "remove", "add", "add", "same"])}
-      {file(["same", "add", "add", "same"])}
-    </span>
-  )
-}
-
-/** A short tree with checkboxes over one file's diff. */
-function FilesPicture() {
-  const rows = [{ depth: 0, dir: true }, { depth: 1, dir: false }, { depth: 1, dir: false }, { depth: 0, dir: false }]
-  return (
-    <span className="flex h-full flex-col">
-      <span className="flex flex-col gap-1 p-1.5">
-        {rows.map((row, index) => (
-          <span key={index} className="flex h-2 items-center gap-1" style={{ paddingInlineStart: row.depth * 8 }}>
-            <span className={cn("size-1.5 ring-1 ring-inset", index === 1 ? "bg-foreground/60 ring-foreground/60" : "ring-foreground/30")} />
-            <span className={cn("h-1 rounded-full", row.dir ? "w-8 bg-foreground/20" : "w-12 bg-foreground/30")} />
-          </span>
-        ))}
-      </span>
-      <span className="mt-auto block py-1">
-        <PictureLines lines={["same", "remove", "add", "same"]} />
-      </span>
-    </span>
   )
 }
 

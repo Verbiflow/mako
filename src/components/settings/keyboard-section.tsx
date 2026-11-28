@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { SearchIcon } from "lucide-react"
-import { Action, Keys, ListCard, Segmented, SettingRow } from "@/components/ui/kit"
+import { Action, Keys, ListCard } from "@/components/ui/kit"
 import {
   chordFromEvent,
   formatChord,
@@ -14,7 +14,6 @@ import { cn } from "@/lib/utils"
 export function KeyboardSection() {
   const commands = useCommands()
   const keybindings = usePrefs((prefs) => prefs.keybindings)
-  const optionAsMeta = usePrefs((prefs) => prefs.terminalOptionAsMeta)
   const [query, setQuery] = useState("")
   const [capturing, setCapturing] = useState<string>()
   const [candidate, setCandidate] = useState("")
@@ -58,26 +57,9 @@ export function KeyboardSection() {
         </div>
         <p className="text-label leading-relaxed text-muted-foreground">
           Click a shortcut, then press the new keys. Mako shortcuts take priority
-          inside the terminal; unassigned terminal keys still go straight to the shell.
+          inside the terminal; unassigned terminal keys still go straight to the shell. The Option key is in the terminal’s own menu.
         </p>
       </div>
-      <ListCard>
-        <SettingRow
-          title="Option key in terminal"
-          description="Auto uses Meta on a US layout and preserves characters on international layouts."
-        >
-          <Segmented
-            label="Option key in terminal"
-            value={optionAsMeta}
-            options={[
-              { value: "auto", label: "Auto" },
-              { value: "on", label: "Meta" },
-              { value: "off", label: "Characters" },
-            ]}
-            onChange={(value) => setPref("terminalOptionAsMeta", value)}
-          />
-        </SettingRow>
-      </ListCard>
       {[...groups].map(([section, entries]) => (
         <div key={section} className="flex flex-col gap-2">
           <h3 className="px-1 text-label font-medium text-muted-foreground">{section}</h3>

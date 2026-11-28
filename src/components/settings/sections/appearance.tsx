@@ -13,6 +13,7 @@ export const section = {
     "theme", "dark", "light", "auto", "system", "color", "appearance",
     "editor", "zed", "cursor", "visual studio code", "vscode", "windsurf", "sublime", "xcode", "open file",
     "privacy", "telemetry", "analytics", "usage", "error reports", "tracking", "data", "opt out",
+    "sync", "daemon", "keep syncing", "login", "closed",
   ],
   Component: GeneralSection,
 } as const satisfies SettingsSection

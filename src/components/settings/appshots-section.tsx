@@ -44,7 +44,7 @@ function choices(): Array<{ value: Choice; label: string }> {
 }
 
 /**
- * Settings › Appshots: the Appshot shortcut, which captures the window the
+ * Settings › Shortcuts: the Appshot shortcut, which captures the window the
  * person is in from any app. Off until the person
  * turns it on, because it listens in every app; the keys are both keys of a
  * modifier pair (both Shift, which apps can't register) or a chord checked

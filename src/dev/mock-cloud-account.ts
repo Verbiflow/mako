@@ -28,7 +28,7 @@ export const MOCK_GITHUB_USER_ID = "583231"
  * Codex fresh, retrying Grok and needing Claude signed in again. Three browsers are signed in to the account's pages,
  * one of them last used from another country; `browsers=none` has none.
  *
- * The account's devices are every state Settings › Devices draws: this Mac; `build-box`, a Linux machine that's
+ * The account's devices are every state Settings › Account › Devices draws: this Mac; `build-box`, a Linux machine that's
  * online; `gpu-rig`, one quiet for three hours; `nas`, one whose Mako is too old for this build; Studio, a Mac seen
  * five hours ago; and a terminal that joined and never connected; `devices=one` has this Mac alone.
  * `globalThis.makoMockAccount` drives what the account would: `join()` has a machine join as its stream says it
