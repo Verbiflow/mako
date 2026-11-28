@@ -113,7 +113,7 @@ async function check() {
       const reply = text.indexOf(forked)
       assert.ok(history >= 0 && history < prompt, "the fork shows its parent's turns above its own")
       assert.ok(prompt < reply, "its answer under its prompt")
-      // The MCP servers its session couldn't start are said once in the rail and Settings › MCP (`McpSignIns`), not here.
+      // The MCP servers its session couldn't start are said once in the rail and Settings › Integrations (`McpSignIns`), not here.
       assert.ok(!text.includes("MCP server"), "no MCP line in the conversation")
       assert.equal(await evaluate("document.querySelectorAll('[data-event-line]').length"), 0, "and nothing else draws a note")
       await capture(`fork-${theme}.png`)

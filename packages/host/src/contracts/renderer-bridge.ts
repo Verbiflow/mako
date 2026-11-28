@@ -633,7 +633,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudTurnOn: () => invokeTrustedHost<CloudTurnOn>("mako:cloud-turn-on"),
     cloudTurnOnCheck: () => invokeTrustedHost<CloudTurnOn>("mako:cloud-turn-on-check"),
     cloudTurnOnRetryBases: () => invokeTrustedHost<CloudTurnOn>("mako:cloud-turn-on-retry-bases"),
-    /** Settings › Simulators' setup line; `refresh` reads it again from Xcode's tools. */
+    /** Settings › Integrations' setup line; `refresh` reads it again from Xcode's tools. */
     simulatorSetup: (refresh?: boolean) => invokeTrustedHost<SimulatorSetup>("mako:simulator-setup", refresh),
     simulatorSetupPress: (fix: SetupFix, input?: { folder?: string; allowed?: boolean }) => invokeTrustedHost<SimulatorSetup>("mako:simulator-setup-press", fix, input),
     simulatorsList: () => invokeTrustedHost<SimulatorsListed>("mako:simulators-list", { kind: "person" }),

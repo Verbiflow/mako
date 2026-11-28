@@ -181,7 +181,7 @@ function BrowserRow({ browser }: { browser: ElementPickBrowser }) {
       {setup || browser.status === "unavailable" ? (
         <button
           type="button"
-          onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "mcp#browser-use" }))}
+          onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#browser-use" }))}
           className="pressable shrink-0 px-1.5 py-0.5 text-label font-medium text-foreground hover:bg-fill-hover"
         >
           Set up

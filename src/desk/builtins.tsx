@@ -191,7 +191,7 @@ function installSetupDrafter(): () => void {
   return () => setSetupDrafter(undefined)
 }
 
-/** The simulator panel, offered only while a host here can run one: until then Settings › Simulators sets one up. */
+/** The simulator panel, offered only while a host here can run one: until then Settings › Integrations sets one up. */
 function installSimulatorSurface(): () => void {
   let unregister: (() => void) | undefined
   const sync = () => {

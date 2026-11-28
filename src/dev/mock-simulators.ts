@@ -20,7 +20,7 @@ const SCENARIOS = ["clt", "waiting", "low-disk", "finish", "prompt-closed", "dow
 type Scenario = (typeof SCENARIOS)[number]
 
 /**
- * Settings › Simulators for `?mock&simulators=<scenario>`: `clt` (the default) is a Mac with only the Command Line
+ * Settings › Integrations for `?mock&simulators=<scenario>`: `clt` (the default) is a Mac with only the Command Line
  * Tools, as this one; `waiting` after Get Xcode; `low-disk` without room for it; `finish` with Xcode not set up;
  * `prompt-closed` after the password prompt was closed; `downloading` the iOS runtime at 43%; `make` with Mako's
  * simulators still to make; `ready`; `broken` once ready, its runtime since removed; `unavailable` off macOS.
@@ -71,7 +71,7 @@ export function mockSimulators(emit: (event: HostEvent) => void) {
  * the iPhone driven by a Thread (`agent`), by the person (`person`), or by nobody (`idle`); `none` lists nothing.
  */
 function panel(who: string | null, since: number, held: SimulatorClaim | undefined): SimulatorsListed {
-  if (who === "none" || who === null) return { hosts: [{ id: "local", label: "This Mac", kind: "local", platforms: { ios: { ready: false, blocker: "no-xcode", why: "This Mac has no Xcode, so no iOS Simulator.", fix: "Settings › Simulators" }, android: { ready: false, blocker: "not-built", why: "Android emulators come after iOS." } } }], simulators: [], consent: "allowed" }
+  if (who === "none" || who === null) return { hosts: [{ id: "local", label: "This Mac", kind: "local", platforms: { ios: { ready: false, blocker: "no-xcode", why: "This Mac has no Xcode, so no iOS Simulator.", fix: "Settings › Integrations" }, android: { ready: false, blocker: "not-built", why: "Android emulators come after iOS." } } }], simulators: [], consent: "allowed" }
   const claim: SimulatorClaim | undefined =
     held ?? (who === "agent" ? { thread: "t-scroll", conversation: "c-scroll", title: "Fix the jump when a reply streams", since: since - 4 * 60_000, lastAt: since - 3_000, generation: 2 } : who === "person" ? { thread: "person", title: "You", since, lastAt: since, generation: 3 } : undefined)
   const base = { hostId: "stand-in", platform: "ios" as const, state: "booted" as const, standIn: true as const }

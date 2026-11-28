@@ -12,7 +12,7 @@ import { reviewSection } from "./authoring-review-section"
 import "../index.css"
 
 /**
- * Settings › Hooks and commands and Settings › MCP servers over the authoring
+ * Settings › Hooks and commands and Settings › Integrations › MCP servers over the authoring
  * fixture (`mock-authoring.ts`), for `scripts/test-authoring-ui.mjs` and the
  * audit's screenshots: every harness's sources, a Codex hook waiting on
  * trust, a shadowed Grok command, and one server set in six agents' files.

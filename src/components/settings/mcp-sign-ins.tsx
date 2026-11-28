@@ -6,7 +6,7 @@ import { signInMcp, useMcpSignIns } from "@/state/mcp-sign-ins"
 const ACTION = "pressable -my-0.5 h-5 shrink-0 px-1.5 text-label font-medium text-foreground/80 hover:bg-fill-hover hover:text-foreground disabled:opacity-50"
 
 function openMcpSettings() {
-  window.dispatchEvent(new CustomEvent("mako:settings", { detail: "mcp" }))
+  window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#mcp-servers" }))
 }
 
 /** The one thing that fixes it, in its words: "Sign in to todoist", "Signing in…", or "Try again" after one that didn't finish. */
@@ -41,7 +41,7 @@ function byAction(left: McpSignIn, right: McpSignIn): number {
 }
 
 /**
- * Settings › MCP: every server a harness couldn't start, each with the one thing that fixes it (its sign-in, or its
+ * Settings › Integrations: every server a harness couldn't start, each with the one thing that fixes it (its sign-in, or its
  * entry below), and quietly those it couldn't reach. A line goes once it's fixed.
  */
 export function McpSignInsList() {
@@ -67,7 +67,7 @@ export function McpSignInsList() {
 
 /**
  * Above the rail's footer while a server needs the person: the first with the one thing that fixes it (its sign-in,
- * else Settings › MCP), the rest one press away in Settings › MCP. Said here once, not in every conversation that
+ * else Settings › Integrations), the rest one press away in Settings › Integrations. Said here once, not in every conversation that
  * starts. A server that only couldn't be reached is Settings' alone.
  */
 export function McpSignInRailLine({ className }: { className?: string }) {
@@ -83,7 +83,7 @@ export function McpSignInRailLine({ className }: { className?: string }) {
         <>
           <span className="min-w-0 flex-1 truncate" title={serverLine(first)}>{first.server} didn't start</span>
           <button type="button" data-mcp-open-settings={first.server} onClick={openMcpSettings} className={ACTION}>
-            Open Settings › MCP
+            Open Settings › Integrations
           </button>
         </>
       ) : (

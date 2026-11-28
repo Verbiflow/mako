@@ -618,7 +618,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   const unfollowBounds = fixtureDesk ? undefined : liveCallBounds.subscribe((bounds) => late.attribution?.bounds(bounds))
   // MCP servers a harness couldn't start, each with the one thing that fixes it (the harness's own sign-in where it has
-  // one, else Settings › MCP), for the rail and Settings › MCP. A conversation no longer draws them.
+  // one, else Settings › Integrations), for the rail and Settings › Integrations. A conversation no longer draws them.
   const mcpSignIns = new McpSignIns({
     login: (harness, server) => harnesses.tools.mcpSources.get(harness)?.login?.(server),
     run: async (harness, args) => {

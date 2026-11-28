@@ -7,7 +7,7 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
-// Settings › Simulators from `scripts/simulators-check.html` (src/dev/simulators-check.tsx), light and dark, at every
+// Settings › Integrations from `scripts/simulators-check.html` (src/dev/simulators-check.tsx), light and dark, at every
 // step a Mac meets: only the Command Line Tools, waiting for Xcode, too little disk, Xcode to finish (and its password
 // prompt closed), the runtime downloading, the simulators to make, ready, broken, and off macOS. The fixture is built
 // once and opened from disk by a headless Chromium, which checks what each must say and writes the screenshots into

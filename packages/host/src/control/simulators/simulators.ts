@@ -328,7 +328,7 @@ export class Simulators {
     const remote = this.#remotes().find((each) => each.id === input.host)
     if (!remote) return undefined
     if (who.kind === "agent" && (await this.#consentFor(who, caller)) !== "allowed")
-      return this.#refuse(verb, who, id, { refused: "not-allowed", why: "The person hasn't allowed simulators in this project. They can in Settings › Simulators." })
+      return this.#refuse(verb, who, id, { refused: "not-allowed", why: "The person hasn't allowed simulators in this project. They can in Settings › Integrations." })
     hostLog("simulators", "handed on", { verb, ...whoLog(who, caller), simulator: id })
     return { host: remote, caller: this.#handed(caller, who) }
   }
@@ -383,7 +383,7 @@ export class Simulators {
       this.#leases?.used?.(lease, verb)
     }
     if (who.kind === "agent" && !caller.via && (await this.#consentFor(who, caller)) !== "allowed")
-      return this.#refuse(verb, who, id, { refused: "not-allowed", why: "The person hasn't allowed simulators in this project. They can in Settings › Simulators." })
+      return this.#refuse(verb, who, id, { refused: "not-allowed", why: "The person hasn't allowed simulators in this project. They can in Settings › Integrations." })
     const host = this.#hosts.get(input.host)
     if (!host) return this.#refuse(verb, who, id, { refused: "not-found", why: `No host here is called ${input.host}; simulator_list names them.` })
     const simulator = (await host.list()).find((entry) => entry.id === input.simulator)

@@ -42,7 +42,7 @@ export function ComposerAdditions({ onAttach, onReference, ...controls }: Compos
           <BookOpenIcon className="size-4 text-muted-foreground" />Use a skill or command<span className="ml-auto text-label text-faint">/</span>
         </button>
         <div className="my-1 border-t border-hairline" />
-        <button type="button" data-add="mcp" className={itemClass} onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent("mako:settings", { detail: "mcp" })) }}>
+        <button type="button" data-add="mcp" className={itemClass} onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#mcp-servers" })) }}>
           <PlugIcon className="size-4 text-muted-foreground" />Manage MCP tools
         </button>
       </PopoverContent>

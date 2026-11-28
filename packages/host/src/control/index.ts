@@ -81,7 +81,7 @@ export interface Control {
   /** Elements a person points at in a browser tab, for the composer. */
   elementPicks: ElementPicks
   sessions: ControlSessions
-  /** Settings › Simulators' setup line: Xcode, its runtime, Mako's iPhone and iPad, the pinned tools, consent. */
+  /** Settings › Integrations' setup line: Xcode, its runtime, Mako's iPhone and iPad, the pinned tools, consent. */
   simulatorSetup: SimulatorSetupFollower
   /** The simulators every host here runs, and the one Thread that drives each. */
   simulators: Simulators
