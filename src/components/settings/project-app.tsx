@@ -1,29 +1,22 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import type { CarriedFilesView, CarriedFileView } from "@mako/host/contracts/cloud-carried-files"
 import type { ProjectAppSetup, RecipeProofSummary, RecipeVersionView, RecipeView } from "@mako/host/contracts/project-app"
 import { environmentRepairPrompt } from "@mako/host/contracts/thread-environments"
 import { Action, Blank, Chip, Eyebrow, ListCard, ListCardRow } from "@/components/ui/kit"
 import { Shimmer } from "@/components/ui/shimmer"
-import { SetupPage } from "@/components/setup/setup-page"
-import { RoomSection } from "@/components/rail/room-section"
 import { Skeleton } from "@/components/ui/skeleton"
 import { changeWithAgent } from "@/state/recipe-change"
 import { cn } from "@/lib/utils"
-import { appSetupStore, useAppSetup } from "@/state/app-setup"
 import { decideCarriedFiles, keepCarriedFile, readCarriedFiles, useCarriedFiles } from "@/state/carried-files"
 import { useCloudAccount } from "@/state/cloud-account"
+import { PROJECT_APP_PART } from "@/state/project-settings"
 import { desktop } from "@/state/desktop"
 import { IfCanReveal } from "@/components/ui/machine-gate"
 import { setupAgentLabel, startProjectSetup, useSetupAgent } from "@/state/project-setup"
 import { actions } from "@/state/session"
 import { showSetupFor, threadAppDriver, useThreadApp } from "@/state/thread-app"
-import { useProjectRoots } from "@/state/project-settings"
 import { localWords } from "@mako/protocol/computer-words"
 
-const HOME = /^\/(?:Users|home)\/[^/]+(?=\/)/
-const shortPath = (path: string) => path.replace(HOME, "~")
-const folderName = (path: string) => path.split("/").filter(Boolean).at(-1) ?? path
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
 function close() {
   window.dispatchEvent(new CustomEvent("mako:close-settings"))
@@ -36,103 +29,12 @@ async function newThreadWith(root: string, text: string) {
   requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("mako:compose", { detail: { text } })))
 }
 
-export function AppsSection() {
-  const chosen = useAppSetup((state) => state.chosen)
-  return chosen ? (
-    <ProjectApp key={chosen} root={chosen} onBack={() => appSetupStore.set({ chosen: undefined })} />
-  ) : (
-    <ProjectList onOpen={(root) => appSetupStore.set({ chosen: root })} />
-  )
-}
-
-/* ------------------------------------------------------------------ */
-/* Every project                                                       */
-/* ------------------------------------------------------------------ */
-
-function ProjectList({ onOpen }: { onOpen: (root: string) => void }) {
-  const roots = useProjectRoots()
-  const tab = useAppSetup((state) => state.tab)
-  const [setups, setSetups] = useState<Record<string, ProjectAppSetup | null>>({})
-  const key = roots.join("\n")
-  useEffect(() => {
-    const setup = threadAppDriver()?.setup
-    if (!setup) return
-    let live = true
-    for (const root of key ? key.split("\n") : [])
-      void setup(root).then(
-        (found) => live && setSetups((current) => ({ ...current, [root]: found })),
-        () => live && setSetups((current) => ({ ...current, [root]: null })),
-      )
-    return () => { live = false }
-  }, [key])
-
-  return (
-    <div>
-      <p className="pb-4 text-ui leading-relaxed text-muted-foreground">
-        {tab === "setup"
-          ? localWords("Choose a project to see its files, accounts, tools and services on this Mac, your devices and the cloud.")
-          : "How each project’s Threads install, start and check their own copy of its app. An agent works this out once and Mako keeps it as the project’s recipe, for every branch."}
-      </p>
-      {roots.length ? (
-        <ListCard className="px-0">
-          {roots.map((root) => (
-            <ProjectRow key={root} root={root} setup={setups[root]} onOpen={() => onOpen(root)} />
-          ))}
-        </ListCard>
-      ) : (
-        <div className="bg-raised">
-          <Blank title="No projects yet" body="Start a Thread in a project folder and it shows up here." />
-        </div>
-      )}
-      {tab === "setup" ? null : (
-        <div className="pt-6">
-          <RoomSection />
-        </div>
-      )}
-    </div>
-  )
-}
-
-function ProjectRow({ root, setup, onOpen }: { root: string; setup: ProjectAppSetup | null | undefined; onOpen: () => void }) {
-  return (
-    <button
-      type="button"
-      data-app-project={folderName(root)}
-      onClick={onOpen}
-      className="group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors duration-100 hover:bg-fill-hover"
-    >
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-ui font-medium text-foreground">{setup?.project ?? folderName(root)}</span>
-        <span className="mt-0.5 block truncate text-label text-faint">{shortPath(root)}</span>
-      </span>
-      <ProjectState setup={setup} />
-      <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-faint transition-colors duration-100 group-hover:text-muted-foreground" />
-    </button>
-  )
-}
-
-function ProjectState({ setup }: { setup: ProjectAppSetup | null | undefined }) {
-  if (setup === undefined) return <Skeleton className="h-[18px] w-16 shrink-0" />
-  if (setup === null) return <span className="shrink-0 text-label text-faint">Couldn’t read</span>
-  const { recipe } = setup
-  if (recipe.kind === "none") return <Chip>Not set up</Chip>
-  if (recipe.kind === "invalid") return <Chip tone="negative">Recipe broken</Chip>
-  return <span className="max-w-[16rem] shrink-0 truncate text-label text-muted-foreground">{runsSummary(recipe.recipe)}</span>
-}
-
-function runsSummary(recipe: RecipeView): string {
-  const names = recipe.processes.map((entry) => entry.name)
-  const shown = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ")
-  const checks = [recipe.checks.quick, recipe.checks.full].filter(Boolean).length
-  return [shown || "No processes", checks ? plural(checks, "check") : ""].filter(Boolean).join(" · ")
-}
-
-/* ------------------------------------------------------------------ */
-/* One project                                                         */
-/* ------------------------------------------------------------------ */
-
-function ProjectApp({ root, onBack }: { root: string; onBack: () => void }) {
-  const tab = useAppSetup((state) => state.tab ?? "recipe")
+/**
+ * A project's app, on its page in Settings › Projects: the recipe its Threads install, start and check their own copy
+ * by, or the one step that gets it there (set up, fix), and its files in Mako Cloud. A recipe changes only through an
+ * agent, which Mako proves before every Thread gets it.
+ */
+export function AppPart({ root }: { root: string }) {
   const [setup, setSetup] = useState<ProjectAppSetup | null>(null)
   const [failure, setError] = useState<string | null>(null)
   const error = threadAppDriver()?.setup ? failure : "This Mako can't run apps."
@@ -150,50 +52,42 @@ function ProjectApp({ root, onBack }: { root: string; onBack: () => void }) {
     window.addEventListener("focus", again)
     return () => window.removeEventListener("focus", again)
   }, [read])
-
   return (
-    <div className="flex flex-col gap-7">
-      <div>
-        <Action size="xs" className="-ml-1.5 mb-3 text-faint" onClick={onBack}>
-          <ChevronLeftIcon />
-          All projects
-        </Action>
-        <div className="flex items-start gap-4">
-          <div className="min-w-0 flex-1">
-            <h3 className="truncate text-title font-semibold text-foreground">{setup?.project ?? folderName(root)}</h3>
-            <p className="mt-0.5 truncate text-label text-faint">{shortPath(setup?.root ?? root)}</p>
-          </div>
-          {tab === "recipe" && setup?.recipe.kind === "ready" ? (
-            <Action tone="outline" data-app-setup-action="change" onClick={() => void changeWithAgent(setup)}>
-              Change with an agent
-            </Action>
-          ) : null}
-        </div>
-        <div role="tablist" aria-label="Project" className="mt-3 flex gap-1">
-          {(["recipe", "setup"] as const).map((name) => (
-            <Action key={name} role="tab" size="xs" aria-selected={tab === name} data-on={tab === name} data-project-tab={name} onClick={() => appSetupStore.set({ tab: name })}>
-              {name === "recipe" ? "Recipe" : "Setup"}
-            </Action>
-          ))}
-        </div>
+    <section id={PROJECT_APP_PART} className="flex scroll-mt-9 flex-col gap-4" data-project-part="App">
+      <div className="flex items-center gap-3">
+        <h3 className="flex-1 text-ui font-medium">App</h3>
+        {setup?.recipe.kind === "ready" ? (
+          <Action size="xs" className="text-muted-foreground" data-app-setup-action="change" onClick={() => void changeWithAgent(setup)}>
+            Change with an agent
+          </Action>
+        ) : null}
       </div>
-
-      {tab === "setup" ? <SetupPage folder={root} /> : <RecipePage setup={setup} error={error} />}
-    </div>
-  )
-}
-
-function RecipePage({ setup, error }: { setup: ProjectAppSetup | null; error: string | null }) {
-  return (
-    <>
       {error ? <p className="text-ui text-negative">The project&apos;s app couldn&apos;t be read: {error}</p> : null}
       {!setup && !error ? <p className="text-ui text-faint"><Shimmer text="Reading the recipe…" /></p> : null}
       {setup?.recipe.kind === "none" ? <NotSetUp setup={setup} /> : null}
       {setup?.recipe.kind === "invalid" ? <Broken setup={setup} message={setup.recipe.message} file={setup.recipe.file} /> : null}
       {setup?.recipe.kind === "ready" ? <Recipe state={setup.recipe} root={setup.root} /> : null}
-    </>
+    </section>
   )
 }
+
+/** A project's app in a word, for its row in the list. */
+export function ProjectState({ setup }: { setup: ProjectAppSetup | null | undefined }) {
+  if (setup === undefined) return <Skeleton className="h-[18px] w-16 shrink-0" />
+  if (setup === null) return <span className="shrink-0 text-label text-faint">Couldn’t read</span>
+  const { recipe } = setup
+  if (recipe.kind === "none") return <Chip>Not set up</Chip>
+  if (recipe.kind === "invalid") return <Chip tone="negative">Recipe broken</Chip>
+  return <span className="max-w-[16rem] shrink-0 truncate text-label text-muted-foreground">{runsSummary(recipe.recipe)}</span>
+}
+
+function runsSummary(recipe: RecipeView): string {
+  const names = recipe.processes.map((entry) => entry.name)
+  const shown = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ")
+  const checks = [recipe.checks.quick, recipe.checks.full].filter(Boolean).length
+  return [shown || "No processes", checks ? plural(checks, "check") : ""].filter(Boolean).join(" · ")
+}
+
 
 function NotSetUp({ setup }: { setup: ProjectAppSetup }) {
   const agent = useSetupAgent()

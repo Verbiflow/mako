@@ -27,7 +27,7 @@ import { AppProbeMenu } from "@/components/stage/app-probe"
 import { AppMarkIcon } from "@/components/rail/app-mark"
 import { cn } from "@/lib/utils"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
-import { openAppSetup } from "@/state/app-setup"
+import { openProjectSettings } from "@/state/project-settings"
 import { desktop } from "@/state/desktop"
 import {
   setUpInThisThread,
@@ -233,7 +233,7 @@ function SetupItem({ project }: { project: string }) {
 
 function SetupRowItem({ project }: { project: string }) {
   return (
-    <MenuItem data-app-action="app-setup" onSelect={() => openAppSetup(project)}>
+    <MenuItem data-app-action="app-setup" onSelect={() => openProjectSettings(project, "app")}>
       App setup
     </MenuItem>
   )

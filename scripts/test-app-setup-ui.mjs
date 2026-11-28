@@ -9,7 +9,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
 /**
  * A project's app setup against the production components and the fixture
  * desk: the Run control's right-click and its menu, the project's
- * right-click in the sidebar, and Settings › Apps (the list, a project set
+ * right-click in the sidebar, and Settings › Projects (the list, a project's app set
  * up with files copied, linked and holding credentials, one committed
  * with the project, one not set up). Screenshots of each, dark and light, stay in
  * the printed directory.
@@ -131,7 +131,8 @@ async function checkWindow() {
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
   }
   const menuItems = () => evaluate(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(item => item.textContent.trim())`)
-  const settingsOpen = `document.querySelector('[role="dialog"] main h2')?.textContent === 'Apps'`
+  const settingsOpen = `document.querySelector('[role="dialog"] main h2')?.textContent === 'Projects' && Boolean(document.querySelector('[data-project-part="App"]'))`
+  const appText = `document.querySelector('[data-project-part="App"]').innerText`
 
   await window.loadURL(`${base}?mock&app=stopped`)
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
@@ -144,12 +145,12 @@ async function checkWindow() {
   assert.deepEqual(await menuItems(), ["Run app", "App setup"])
   await both("run-right-click", ['[role="menu"]', '[data-app-control]'])
   await click('[role="menu"] [data-app-action="app-setup"]')
-  await until(settingsOpen, "Settings opened on Apps")
+  await until(settingsOpen, "Settings opened on the project's app")
   await until(`document.querySelector('[data-app-setup-action="change"]') !== null && document.body.textContent.includes('.env.local')`, "mako's app page")
-  const page1 = await evaluate(`document.querySelector('[role="dialog"] main').innerText`)
+  const page1 = await evaluate(appText)
   for (const text of ["Runs", "web", "npm run web", "Thread port", "Checks", "Quick check", "Before it starts", "npm install", "New Threads also get", "Copied", "config/dev.local.json", ".env.local", "Linked to the main folder", "fixtures/recordings", "Every Thread uses the main folder’s", ".env.local holds credentials", "agents are told never to open it", "Values", "MAKO_HOME", "Version 4, kept by your account for every branch, on this Mac and on cloud machines; 3 earlier versions kept", "Proved on this Mac and on a cloud machine", "Proved on this Mac · failed on a cloud machine at verify web"])
     assert.ok(page1.includes(text), `the project's page shows ${text}:\n${page1}`)
-  assert.equal(await evaluate(`document.querySelector('[role="dialog"] main [role="switch"]')`), null, "nothing to allow: credentials are carried as the recipe says")
+  assert.equal(await evaluate(`document.querySelector('[data-project-part="App"] [role="switch"]')`), null, "nothing to allow: credentials are carried as the recipe says")
   assert.doesNotMatch(page1, /couldn’t reach your account/, "the account answered, so nothing says it may be behind")
   await settingsPage("apps-mako")
   await evaluate(`(() => {
@@ -164,8 +165,8 @@ async function checkWindow() {
 
   // 2. Every project, with what state each is in.
   await click('[role="dialog"] main button:first-child')
-  await until(`document.querySelectorAll('[data-app-project]').length >= 3`, "the list of projects")
-  const rows = await evaluate(`Object.fromEntries([...document.querySelectorAll('[data-app-project]')].map(row => [row.dataset.appProject, row.innerText.replace(/\\s+/g, ' ').trim()]))`)
+  await until(`document.querySelectorAll('[data-project-row]').length >= 3`, "the list of projects")
+  const rows = await evaluate(`Object.fromEntries([...document.querySelectorAll('[data-project-row]')].map(row => [row.dataset.projectRow, row.innerText.replace(/\\s+/g, ' ').trim()]))`)
   assert.match(rows.mako, /web · 2 checks/)
   assert.doesNotMatch(rows.mako, /Credentials/)
   assert.match(rows.api, /api, worker, temporal · 1 check/)
@@ -173,34 +174,34 @@ async function checkWindow() {
   await settingsPage("apps-list")
 
   // 3. A recipe committed with the project, with a fixed port and one copy at a time.
-  await click('[data-app-project="api"]')
+  await click('[data-project-row="api"]')
   await until(`document.body.textContent.includes('One copy at a time')`, "api's page")
-  const page2 = await evaluate(`document.querySelector('[role="dialog"] main').innerText`)
+  const page2 = await evaluate(appText)
   for (const text of ["Port 7233, fixed", "Committed with the project", "server/.env", "postgres://localhost:5432/api_{thread}", "uv sync"])
     assert.ok(page2.includes(text), `api's page shows ${text}:\n${page2}`)
   await settingsPage("apps-api")
 
   // 4. Not set up: one button that starts it, naming the agent.
   await click('[role="dialog"] main button:first-child')
-  await until(`document.querySelector('[data-app-project="site"]') !== null`)
-  await click('[data-app-project="site"]')
+  await until(`document.querySelector('[data-project-row="site"]') !== null`)
+  await click('[data-project-row="site"]')
   await until(`document.querySelector('[data-app-setup-action="set-up"]') !== null`, "site's page")
-  assert.match(await evaluate(`document.querySelector('[role="dialog"] main').innerText`), /site isn’t set up to run yet/)
+  assert.match(await evaluate(appText), /site isn’t set up to run yet/)
   await settingsPage("apps-site")
   await escape()
   await until(`!document.querySelector('[role="dialog"] main h2')`, "Settings closed")
 
-  // 5. The project's right-click in the sidebar opens the same page.
+  // 5. The project's right-click in the sidebar has one row for its settings, which hold its app.
   const header = `.thread-jump-scope [data-flip-key="folder:/Users/you/api"]`
   await until(`document.querySelector(${JSON.stringify(header)}) !== null`, "api's folder in the sidebar")
   await rightClick(header)
-  await until(`document.querySelector('[role="menu"] [data-folder-action="app-setup"]') !== null`, "the project's right-click menu")
+  await until(`document.querySelector('[role="menu"] [data-folder-action="project-settings"]') !== null`, "the project's right-click menu")
   const folderMenu = await menuItems()
-  assert.ok(folderMenu.includes("App setup"), `the project's menu has App setup: ${folderMenu}`)
-  assert.equal(folderMenu.indexOf("App setup") + 1, folderMenu.indexOf("Open in editor"), "it leads the folder's own group")
+  assert.ok(!folderMenu.includes("App setup"), `the project's menu has one row for its settings: ${folderMenu}`)
+  assert.equal(folderMenu.indexOf("Project settings") + 1, folderMenu.indexOf("Open in editor"), "it leads the folder's own group")
   await both("project-right-click", ['[role="menu"]', header])
-  await click('[role="menu"] [data-folder-action="app-setup"]')
-  await until(`${settingsOpen} && document.body.textContent.includes('One copy at a time')`, "the sidebar's App setup opened api's page")
+  await click('[role="menu"] [data-folder-action="project-settings"]')
+  await until(`${settingsOpen} && document.body.textContent.includes('One copy at a time')`, "the sidebar's Project settings opened api's page, its app on it")
   await escape()
   await until(`!document.querySelector('[role="dialog"] main h2')`)
 
@@ -211,7 +212,7 @@ async function checkWindow() {
   await until(`document.querySelector('[role="menu"] [data-app-action="app-setup"]') !== null`)
   await click('[role="menu"] [data-app-action="app-setup"]')
   await until(`${settingsOpen} && document.body.textContent.includes('MAKO_HOME')`, "mako's app page, out of reach")
-  assert.match(await evaluate(`document.querySelector('[role="dialog"] main').innerText`), /3 earlier versions kept\. Mako couldn’t reach your account just now, so this may not be its newest version\./)
+  assert.match(await evaluate(appText), /3 earlier versions kept\. Mako couldn’t reach your account just now, so this may not be its newest version\./)
   await settingsPage("apps-mako-behind")
   await escape()
   await until(`!document.querySelector('[role="dialog"] main h2')`)
@@ -227,6 +228,6 @@ async function checkWindow() {
   await both("running-menu", ['[role="menu"]', '[data-app-control]'])
 
   clearTimeout(watchdog)
-  console.log("App setup UI checks clean: Run control right-click and menu, project right-click, Settings › Apps (list, set up with copied, linked and credentials files, versions kept by the account with each place's proof, out of reach, committed, not set up)")
+  console.log("App setup UI checks clean: Run control right-click and menu, project right-click, Settings › Projects (list with each app's state, an app set up with copied, linked and credentials files, versions kept by the account with each place's proof, out of reach, committed, not set up)")
   app.exit(0)
 }

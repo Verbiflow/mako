@@ -71,7 +71,6 @@ import {
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { useWindowRoutes, windowRoutesStore } from "@/state/window-routes"
 import { prefsStore, setPref, setProjectHidden, toggleApexOpen, toggleGroupCollapsed, togglePinnedProject, usePrefs } from "@/state/prefs"
-import { openAppSetup } from "@/state/app-setup"
 import { openProjectSettings } from "@/state/project-settings"
 import { SlidersHorizontalIcon } from "lucide-react"
 import { desktop } from "@/state/desktop"
@@ -102,7 +101,6 @@ import { RailSkeleton } from "@/components/rail/rail-activity"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import {
-  AppWindowIcon,
   ArchiveIcon,
   ArrowDownIcon,
   ArrowUpIcon,
@@ -1167,9 +1165,6 @@ function FolderMenuItems({ folder, closed, hidden, movable, onToggle, onNew, onP
       {routed ? null : <>
         <MenuItem data-folder-action="project-settings" onSelect={() => openProjectSettings(folder.cwd)}>
           <SlidersHorizontalIcon className="size-3.5" />Project settings
-        </MenuItem>
-        <MenuItem data-folder-action="app-setup" onSelect={() => openAppSetup(folder.cwd)}>
-          <AppWindowIcon className="size-3.5" />App setup
         </MenuItem>
         <MenuItem onSelect={() => { void desktop.openInEditor(folder.cwd, prefsStore.get().externalEditor) }}>
           <CodeIcon className="size-3.5" />Open in editor

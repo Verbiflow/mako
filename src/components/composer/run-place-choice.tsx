@@ -257,7 +257,7 @@ function OfferRow({ data, icon, title, detail, disabled, onClick }: { data: Reco
 
 /**
  * Asked once per project, the first time one of its Threads moves to the cloud: whether the files its recipe carries,
- * which Git leaves out, go too. Either answer moves the Thread; the answer is kept, and Settings › Apps changes it.
+ * which Git leaves out, go too. Either answer moves the Thread; the answer is kept, and Settings › Projects changes it.
  */
 function CarriedFilesQuestion({ view, busy, onAnswer }: { view: CarriedFilesView; busy: string | undefined; onAnswer: (allowed: boolean) => Promise<void> }) {
   const paths = view.files.map((file) => file.path)
@@ -267,7 +267,7 @@ function CarriedFilesQuestion({ view, busy, onAnswer }: { view: CarriedFilesView
     <div className="flex flex-col gap-2 px-2 pt-1.5 pb-2" data-carried-files-question>
       <p className="text-ui font-medium text-foreground">Copy {one ? "this file" : "these files"} to the cloud too?</p>
       <p className="text-label leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-        Git leaves out {named}, so {one ? "it doesn’t" : "they don’t"} go with the worktree. Mako can keep an encrypted copy in your account and give {one ? "it" : "them"} to this project’s cloud Threads. Agents never see the values. Asked once; change it in Settings › Apps.
+        Git leaves out {named}, so {one ? "it doesn’t" : "they don’t"} go with the worktree. Mako can keep an encrypted copy in your account and give {one ? "it" : "them"} to this project’s cloud Threads. Agents never see the values. Asked once; change it in Settings › Projects.
       </p>
       <div className="mt-1 flex justify-end gap-2">
         <Action tone="ghost" data-carried-files-answer="no" disabled={busy !== undefined} onClick={() => void onAnswer(false)}>

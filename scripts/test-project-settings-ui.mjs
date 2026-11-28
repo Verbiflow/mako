@@ -133,9 +133,8 @@ async function checkWindow() {
   const escape = () => key("Escape", "Escape", 27)
   const type = (text) => page.debugger.sendCommand("Input.insertText", { text })
   const menuItems = () => evaluate(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(item => item.textContent.trim())`)
-  // The page's words, and each script field's command, which innerText leaves out.
-  const mainText = () => evaluate(`document.querySelector('[role="dialog"] main').innerText + '\\n' + [...document.querySelectorAll('[data-project-script]')].map(field => field.value).join('\\n')`)
-  const scripts = `[...document.querySelectorAll('[data-project-script]')].map(field => field.value).join(' ')`
+  const mainText = () => evaluate(`document.querySelector('[role="dialog"] main').innerText`)
+  const appText = `(document.querySelector('[data-project-part="App"]')?.innerText ?? '')`
   const onProjects = `document.querySelector('[role="dialog"] main h2')?.textContent === 'Projects'`
   const settingsClosed = `!document.querySelector('[role="dialog"] main h2')`
 
@@ -161,14 +160,14 @@ async function checkWindow() {
   await rightClick(header)
   await until(`document.querySelector('[role="menu"] [data-folder-action="project-settings"]') !== null`, "the project's right-click menu")
   const folderMenu = await menuItems()
-  assert.equal(folderMenu.indexOf("Project settings") + 1, folderMenu.indexOf("App setup"), `Project settings leads the folder's group: ${folderMenu}`)
+  assert.ok(folderMenu.includes("Project settings") && !folderMenu.includes("App setup"), `one row opens the project's settings, its app included: ${folderMenu}`)
   await both("01-rail-project-menu", ['[role="menu"]', header])
   await click('[role="menu"] [data-folder-action="project-settings"]')
-  await until(`${onProjects} && document.querySelector('[data-project-page="api"] [data-project-cloud]') !== null && ${scripts}.includes('uv run uvicorn')`, "api's project page")
+  await until(`${onProjects} && document.querySelector('[data-project-page="api"] [data-project-cloud]') !== null && ${appText}.includes('uv run uvicorn')`, "api's project page")
 
-  // 2. Its page: the folder, where new Threads start, the scripts, the environment and the cloud repository.
+  // 2. Its page: the folder, where new Threads start, its app, what each place has, and the cloud repository.
   const apiPage = await mainText()
-  for (const text of ["All projects", "api", "~/api", "Copy path", "Start from", "Automatic", "Scripts", "Setup", "Run · api", "uv run uvicorn app.main:app --port $PORT", "Environment", "DATABASE_URL", "Files new worktrees get", "Cloud", "acme/api"])
+  for (const text of ["All projects", "api", "~/api", "Copy path", "Start from", "Automatic", "App", "Runs", "uv run uvicorn app.main:app --port $PORT", "Values", "DATABASE_URL", "New Threads also get", "Setup", "Cloud", "acme/api"])
     assert.ok(apiPage.includes(text), `api's page shows ${text}:\n${apiPage}`)
   await settingsPage("02-project-api")
 
@@ -183,19 +182,12 @@ async function checkWindow() {
   assert.equal(await evaluate(`window.mako.projectSettings('/Users/you/api').then(view => view.baseBranch)`), "release/2026.10")
   await both("04-base-branch-chosen", ['[data-project-part="New Threads"]'])
 
-  // 4. A run script edited: the change goes to a new Thread as its request, with the recipe attached.
-  const runField = '[data-project-script="run-api"]'
-  await click(runField)
-  await evaluate(`(() => { const field = document.querySelector(${JSON.stringify(runField)}); field.setSelectionRange(field.value.length, field.value.length); return true })()`)
-  await type(" --reload")
-  await until(`document.querySelector('[data-project-action="propose-run-api"]') !== null`, "the edited script's action")
-  await both("05-script-edited", ['[data-project-part="Scripts"]'])
-  await click('[data-project-action="propose-run-api"]')
+  // 4. Change with an agent: a new Thread with the recipe attached, for the person to say what to change.
+  await click('[data-project-page="api"] [data-app-setup-action="change"]')
   await until(settingsClosed, "Settings closed for the new Thread")
-  await until(`window.__attached.length === 1`, "the request attached to the new Thread")
+  await until(`window.__attached.length === 1`, "the recipe attached to the new Thread")
   const attached = await evaluate(`window.__attached[0]`)
-  assert.match(attached.text, /change the run · api command from `uv run uvicorn app\.main:app --port \$PORT` to `uv run uvicorn app\.main:app --port \$PORT --reload`/)
-  assert.match(attached.text, /committed with the project as \.mako\/recipe\.json/)
+  assert.equal(attached.text, "", "the person writes what to change")
   assert.equal(attached.files.length, 1, "the recipe goes with it")
   await both("06-script-request-thread")
 
@@ -240,7 +232,7 @@ async function checkWindow() {
   await type("Project settings: mako")
   await until(`(document.querySelector('[data-command-palette] [data-palette-row][data-index="0"]')?.textContent ?? '').includes('Project settings: mako')`, "mako's settings first")
   await key("Enter", "Enter", 13)
-  await until(`${onProjects} && document.querySelector('[data-project-page="mako"]') !== null && ${scripts}.includes('npm run web')`, "the palette opened mako's page")
+  await until(`${onProjects} && document.querySelector('[data-project-page="mako"]') !== null && ${appText}.includes('npm run web')`, "the palette opened mako's page")
   const makoPage = await mainText()
   for (const text of ["npm install", "npm run web", "MAKO_HOME", ".env.local", "fixtures/recordings", "acme/mako"])
     assert.ok(makoPage.includes(text), `mako's page shows ${text}:\n${makoPage}`)
@@ -256,9 +248,9 @@ async function checkWindow() {
   await key("Enter", "Enter", 13)
   await until(`window.__opened.length === 2`, "the palette opened the settings file")
 
-  // 8. A project not set up: its scripts offer the setup Thread.
+  // 8. A project not set up: its app offers the setup Thread.
   await evaluate(`import('/src/state/project-settings.ts').then(({openProjectSettings}) => { openProjectSettings('/Users/you/site'); return true })`)
-  await until(`${onProjects} && document.querySelector('[data-project-page="site"] [data-project-action="set-up"]') !== null`, "site's page")
+  await until(`${onProjects} && document.querySelector('[data-project-page="site"] [data-app-setup-action="set-up"]') !== null`, "site's page")
   // The fixture's site has a GitHub origin, so its cloud Threads clone it; a project not set up still has one.
   await until(`document.querySelector('[data-project-page="site"] [data-project-cloud]') !== null`, "site's GitHub repository")
   const sitePage = await mainText()

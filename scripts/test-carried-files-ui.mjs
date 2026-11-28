@@ -9,7 +9,7 @@ import { atSize, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A project's carried files in Mako Cloud, against the production components and the fixture desk signed in with
- * the cloud: Settings › Apps says whether the files the recipe carries are copied, copies them on the person's word,
+ * the cloud: Settings › Projects says, on the project's page, whether the files the recipe carries are copied, copies them on the person's word,
  * shows each with where it stands and removes one or all; a Thread's first move asks once whether they go too, and
  * either answer moves it. Screenshots of each, dark and light, stay in the printed directory.
  */
@@ -132,15 +132,15 @@ async function checkWindow() {
     await until(`document.querySelector('[data-run-place="local"]') !== null`, "the open Thread's Local chip")
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 300 })
   }
-  const settingsOpen = `document.querySelector('[role="dialog"] main h2')?.textContent === 'Apps'`
+  const settingsOpen = `document.querySelector('[role="dialog"] main h2')?.textContent === 'Projects' && Boolean(document.querySelector('[data-project-part="App"]'))`
   const inCloud = `[...document.querySelectorAll('[role="dialog"] main section')].find(section => section.firstElementChild?.textContent.startsWith('In Mako Cloud'))`
-  /** Settings › Apps on the mock's own project, scrolled to its part about the cloud. */
+  /** Settings › Projects on the mock's own project, at its app, scrolled to its part about the cloud. */
   const appsPage = async (query) => {
     await window.loadURL(`${base}?mock&app=stopped&cloud=signed-in&invited${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
-    await evaluate(`import('/src/state/app-setup.ts').then(({openAppSetup}) => { openAppSetup('/Users/you/mako'); return true })`)
-    await until(settingsOpen, "Settings opened on Apps")
+    await evaluate(`import('/src/state/project-settings.ts').then(({openProjectSettings}) => { openProjectSettings('/Users/you/mako', 'app'); return true })`)
+    await until(settingsOpen, "Settings opened on the project's app")
     await until(`Boolean(${inCloud})`, "the project's part about the cloud")
     await evaluate(`(() => { const section = ${inCloud}; section.dataset.check = 'cloud'; section.scrollIntoView({ block: 'center' }); return true })()`)
   }

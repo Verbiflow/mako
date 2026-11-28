@@ -14,7 +14,7 @@ import { currentHarnessOrder, useHarnessOrder } from "@/state/harness-order"
 import { prefsStore, usePrefs, type Prefs } from "@/state/prefs"
 import { providerStore, useProviders } from "@/state/providers"
 import { actions, store } from "@/state/session"
-import { openAppSetup } from "@/state/app-setup"
+import { openProjectSettings } from "@/state/project-settings"
 import { threadAppStore, useThreadApp } from "@/state/thread-app"
 import { threads } from "@/state/threads"
 import { threadsStore, useThreads } from "@/state/thread-store"
@@ -126,7 +126,7 @@ export function openProjectSetup(): void {
   const viewed = threadsStore.get().viewing?.ref
   const cwd = live?.cwd ?? store.get().meta?.cwd
   const root = live?.cwd ? threadFolderKey({ cwd: live.cwd }) : viewed ? threadFolderKey(viewed) : cwd ? threadFolderKey({ cwd }) : undefined
-  openAppSetup(root || undefined, "setup")
+  openProjectSettings(root || undefined, "setup")
 }
 
 /** The project whose app control was hidden, if it's the composer's. */

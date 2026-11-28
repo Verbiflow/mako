@@ -21,7 +21,7 @@ import { threadStatus } from "@/state/thread-status"
 import { threadsStore } from "@/state/thread-store"
 import { threadTitle } from "@/state/thread-titles"
 import { allAsks, setupAskWords, setupStore } from "@/state/setup"
-import { openAppSetup } from "@/state/app-setup"
+import { openProjectSettings } from "@/state/project-settings"
 import type { SetupAsk } from "@mako/host/contracts/setup"
 
 export { inboxView, inboxViewStore, useInboxView } from "@/state/inbox-view"
@@ -412,7 +412,7 @@ export function openInboxItem(item: InboxAsk | ReadInboxItem): void {
     else acp.open(key)
   }
   if (item.kind === "setup") {
-    openAppSetup(setupStore.get().byFolder[item.folder]?.root ?? item.folder, "setup")
+    openProjectSettings(setupStore.get().byFolder[item.folder]?.root ?? item.folder, "setup")
     return
   }
   if (item.kind === "fin") {
