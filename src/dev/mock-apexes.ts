@@ -1,5 +1,5 @@
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
-import { answeredLine, checkPlanItem, parsePlan, planQuestion, planText, ruleParts, RULES_BUDGET_CHARS, type ApexEntry, type ApexRulesReading, type Memory, type PersonLayers, type RuleLayer } from "@mako/host/contracts/apexes"
+import { describedAs, answeredLine, checkPlanItem, parsePlan, planQuestion, planText, ruleParts, RULES_BUDGET_CHARS, type ApexEntry, type ApexRulesReading, type Memory, type PersonLayers, type RuleLayer } from "@mako/host/contracts/apexes"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { APEX_CONVERSATION, APEX_CWD, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
@@ -113,7 +113,7 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
     createApex: async (input) => {
       const thread = crypto.randomUUID()
       const conversation = crypto.randomUUID()
-      apexes = [...apexes, { thread, name: input.name, ...(input.purpose && { purpose: input.purpose }), createdAt: Date.now(), from: "new", by: "person", handle: `mako-${thread.slice(0, 4)}`, conversation, folder: input.cwd, harness: input.harness }]
+      apexes = [...apexes, { thread, name: input.name, ...describedAs(input.description ?? input.purpose), createdAt: Date.now(), from: "new", by: "person", handle: `mako-${thread.slice(0, 4)}`, conversation, folder: input.cwd, harness: input.harness }]
       plans.set(thread, NEW_PLAN.replace(APEX_TITLE, input.name))
       tell()
       return { thread, conversation, name: input.name }

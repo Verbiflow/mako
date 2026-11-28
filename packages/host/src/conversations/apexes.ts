@@ -10,7 +10,6 @@ import {
   AFTER_APEX,
   APEX_NOTE_PREFIX,
   APEX_NAME_CHARS,
-  APEX_PURPOSE_CHARS,
   MEMORY_KEPT,
   MemorySchema,
   PLAN_CHARS,
@@ -18,8 +17,12 @@ import {
   RULE_LAYER_CHARS,
   RULES_BUDGET_CHARS,
   ApexStartSchema,
+  apexDescription,
   apexDigest,
   answeredLine,
+  describedAs,
+  descriptionParts,
+  descriptionRefusal,
   checkPlanItem,
   listedApex,
   parsePlan,
@@ -28,6 +31,7 @@ import {
   digestNote,
   gatherWords,
   needsChanged,
+  planIsEmpty,
   planNote,
   ruleLayerLines,
   ruleParts,
@@ -61,7 +65,6 @@ import {
   type RuleLayer,
   type RuleReading,
 } from "../contracts/apexes.js"
-import { fromAgent } from "../contracts/children.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveStartOptions, LiveSummary } from "../contracts/live-conversations.js"
 import type { LiveSessionState, PromptAttachment } from "../contracts/providers-acp.js"
@@ -176,6 +179,7 @@ export class Apexes {
     const folder = this.folderOf(conversation)
     return {
       ...profile,
+      ...describedAs(apexDescription(profile)),
       handle: threadHandle(profile.thread, folder, store.handleLength(profile.thread)),
       ...(conversation && { conversation }),
       ...(folder && { folder }),
@@ -242,42 +246,60 @@ export class Apexes {
     this.deps.emit({ type: "apexes", apexes: this.list() })
   }
 
+  /**
+   * Profiles from before descriptions take their line as their description, once, so every reader after reads one
+   * field. The line stays beside it for older builds (`purpose`). A repeat finds nothing to do.
+   */
+  migrate(): void {
+    const store = this.store()
+    if (!store) return
+    let described = 0
+    for (const profile of store.apexes()) {
+      if (profile.description !== undefined || !profile.purpose) continue
+      try {
+        store.keepApex({ ...profile, ...describedAs(profile.purpose) })
+        described += 1
+      } catch (error) {
+        hostLog("apexes", "not migrated", { thread: profile.thread, error: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    if (described) hostLog("apexes", "migrated", { described })
+  }
+
   // ── Making one ──
 
   /**
    * A new Apex: its Thread, started in `cwd` on its harness, with its profile written before its harness starts, so
-   * its first turn already reads as an Apex. With a first message it starts on it; without, it waits for the
-   * person's, which its note says is what it's for.
+   * its first turn already reads as an Apex. Making one runs no turn: its first is the first task it gets, from the
+   * person, routing or a peer.
    */
-  async create(input: ApexCreateInput, by: "person" | "agent", from?: { title?: string }): Promise<ApexCreateResult> {
+  async create(input: ApexCreateInput, by: "person" | "agent"): Promise<ApexCreateResult> {
     const op = `apex-create:${input.clientKey}`
     const kept = this.created.get(op)
     if (kept) return "refused" in kept ? kept : { ...kept, deduped: true }
     const name = input.name.trim().slice(0, APEX_NAME_CHARS)
     if (!name) return { refused: "invalid", why: `An ${APEX_WORD} needs a name.` }
-    const purpose = input.purpose?.trim()
-    if (purpose && purpose.length > APEX_PURPOSE_CHARS) return { refused: "invalid", why: `A purpose is at most ${APEX_PURPOSE_CHARS} characters; this one is ${purpose.length}.` }
+    const description = input.description ?? input.purpose
+    const refusal = descriptionRefusal(description)
+    if (refusal) return { refused: "invalid", why: refusal }
     if (!existsSync(input.cwd)) return { refused: "invalid", why: `${input.cwd} isn't a folder on this device.` }
     const conversationId = namedUuid(op)
     if (this.deps.live.session(conversationId)) {
       const thread = this.threadOf(conversationId)
       if (thread) return { thread, conversation: conversationId, name, deduped: true }
     }
-    const message = input.message?.trim()
     const apex: ApexStart = ApexStartSchema.parse({
       name,
-      ...(purpose && { purpose }),
+      ...describedAs(description),
       ...(input.fins && Object.keys(input.fins).length && { fins: input.fins }),
       from: "new",
       by,
     })
-    const text = message && by === "agent" ? `${fromAgent(`the Thread "${from?.title ?? "another Thread"}", which made this ${APEX_WORD} for the person`)}\n${message}` : message
     try {
       await this.deps.startLive(input.harness, input.cwd, {
         conversationId,
         title: name,
         apex,
-        ...(text && { initialRequest: { id: namedUuid(`${op}:first`), text, attachments: [] } }),
         ...((input.model || input.options) && { tuning: { ...(input.model && { model: input.model }), ...(input.options && { options: input.options }) } }),
         ...(input.modeId && { modeId: input.modeId }),
       })
@@ -288,7 +310,7 @@ export class Apexes {
     if (!thread) return { refused: "failed", why: `Its Thread didn't start.` }
     const result = { thread, conversation: conversationId, name }
     this.created.set(op, result)
-    hostLog("apexes", "created", { thread, by, first: message ? "message" : "none" })
+    hostLog("apexes", "created", { thread, by })
     return result
   }
 
@@ -296,7 +318,7 @@ export class Apexes {
   made(thread: string, start: ApexStart): void {
     const store = this.store()
     if (!store) return
-    const profile = store.keepApex({ ...ApexStartSchema.parse(start), thread, createdAt: this.now() })
+    const profile = store.keepApex({ ...ApexStartSchema.parse(start), thread, createdAt: this.now(), owner: { kind: "person", id: store.localPrincipal } })
     const title = store.keepThreadTitle(ThreadIdSchema.parse(thread), profile.name)
     if (title) this.deps.emit({ type: "thread-titles", titles: [title] })
     this.seedFiles(profile)
@@ -312,12 +334,13 @@ export class Apexes {
     const before = store.apex(thread)
     const record = store.thread(ThreadIdSchema.parse(thread))
     const name = (change.name?.trim() || before?.name || record?.title || this.deps.live.session(conversation)?.title || APEX_WORD).slice(0, APEX_NAME_CHARS)
-    const purpose = change.purpose === null ? undefined : change.purpose?.trim() || before?.purpose
-    if (purpose && purpose.length > APEX_PURPOSE_CHARS) return { refused: "invalid", why: `A purpose is at most ${APEX_PURPOSE_CHARS} characters; this one is ${purpose.length}.` }
-    const next: ApexProfile = { from: before?.from ?? "thread", by: before?.by ?? by, createdAt: before?.createdAt ?? this.now(), thread, name, changedAt: this.now() }
+    const description = changedDescription(before, change)
+    const refusal = descriptionRefusal(description)
+    if (refusal) return { refused: "invalid", why: refusal }
+    const next: ApexProfile = { from: before?.from ?? "thread", by: before?.by ?? by, createdAt: before?.createdAt ?? this.now(), thread, name, changedAt: this.now(), owner: before?.owner ?? { kind: "person", id: store.localPrincipal } }
     if (before?.seenAt !== undefined) next.seenAt = before.seenAt
     if (before?.needsSaid) next.needsSaid = before.needsSaid
-    if (purpose) next.purpose = purpose
+    Object.assign(next, describedAs(description))
     const fins = change.fins === null ? undefined : change.fins ?? before?.fins
     if (fins) next.fins = fins
     const profile = store.keepApex(next)
@@ -552,7 +575,7 @@ export class Apexes {
   }
 
   private seedFiles(profile: ApexProfile): void {
-    if (this.read(profile.thread, PLAN_FILE) === undefined) this.write(profile.thread, PLAN_FILE, seedPlan(profile.name, profile.purpose))
+    if (this.read(profile.thread, PLAN_FILE) === undefined) this.write(profile.thread, PLAN_FILE, seedPlan(profile.name, descriptionParts(apexDescription(profile))?.line))
   }
 
   plan(thread: string): ApexPlanReading {
@@ -671,7 +694,10 @@ export class Apexes {
   standing(conversation: string, read: ReadonlySet<string>): ApexStandingLines {
     const { reading } = this.reading(conversation)
     const lines: ApexStandingLines = ruleLayerLines(ruleParts(reading), read)
-    if (reading.as === "apex" && reading.apex) lines["apex-role"] = apexRole(reading.apex.name, this.profileOf(this.threadOf(conversation)!)?.purpose)
+    if (reading.as === "apex" && reading.apex) {
+      const profile = this.profileOf(this.threadOf(conversation)!)
+      lines["apex-role"] = apexRole(reading.apex.name, profile && apexDescription(profile))
+    }
     else if (reading.as === "fin" && reading.apex) lines["apex-fin-role"] = finRole(reading.apex.name)
     else if (read.has("apex-role")) lines["apex-role"] = `This Thread is no longer a deliberate ${APEX_WORD}: what you were told of being one no longer applies.`
     return lines
@@ -690,9 +716,12 @@ export class Apexes {
     const digest = this.digest(conversation, profile, plan)
     const changed = needsChanged(profile.needsSaid, digest)
     if (changed) store.keepApex({ ...profile, needsSaid: digest.needs.map((item) => item.key).slice(0, 64) })
-    const fresh = plan.trim() === seedPlan(profile.name, profile.purpose).trim() && !this.apexRules(thread).rules
+    const fresh = planIsEmpty(plan) && !this.apexRules(thread).rules
+    const described = apexDescription(profile) !== undefined
     return [
-      ...(fresh ? [`You're new: your plan and rules are empty. The person's message says what you're for: write that into your rules (apex rules_write, layer apex), the rules your ${FIN_WORD}s should follow (layer fins), and your plan (apex plan_write), then answer them.`] : []),
+      ...(fresh ? [described
+        ? `You're new: your plan and rules are empty. Your description says what you handle. Before the task, write the lasting parts of it into your rules (apex rules_write, layer apex), the rules your ${FIN_WORD}s should follow (layer fins) and your plan's Now (apex plan_write). Then do the task.`
+        : `You're new: your plan and rules are empty, and you have no description yet. Take what this task and the person say you're for into your rules (apex rules_write, layer apex), your ${FIN_WORD}s' rules (layer fins) and your plan's Now (apex plan_write), then do the task. If what you handle is clear from it, propose a description to the person in one line.`] : []),
       ...(planNote(profile.name, plan) ? [planNote(profile.name, plan)!] : []),
       digestNote(digest, changed),
     ]
@@ -798,24 +827,28 @@ export class Apexes {
         const session = this.deps.live.session(own.conversation)
         const cwd = input.folder ?? session?.cwd
         if (!cwd || !input.name) return { refused: "invalid", why: `create needs a name${cwd ? "" : " and a folder"}.` }
+        const description = input.description
         const created = await this.create({
           name: input.name,
-          ...(input.purpose && { purpose: input.purpose }),
+          ...(description && { description }),
           cwd,
           harness: input.harness ?? session?.harness ?? "claude",
           ...(input.model && { model: input.model }),
-          ...(input.message && { message: input.message }),
           ...(input.finsRun && { fins: { run: input.finsRun } }),
           ...(session?.launchMode && { modeId: session.launchMode }),
           clientKey: `${own.thread}:${input.clientKey}`,
-        }, by, { title: store.thread(ThreadIdSchema.parse(own.thread))?.title ?? session?.title })
+        }, by)
         if ("refused" in created) return created
         return { outcome: "created", apex: { thread: created.thread, name: created.name, conversation: created.conversation }, next: AFTER_APEX.created }
       }
       case "promote":
       case "update": {
         if (input.action === "update" && !store.apex(own.thread)) return { refused: "not-apex", why: `This Thread isn't an ${APEX_WORD}: promote makes it one.` }
-        const made = this.promote(own.conversation, { ...(input.name && { name: input.name }), ...(input.purpose !== undefined && { purpose: input.purpose }), ...(input.finsRun && { fins: { run: input.finsRun } }) }, by)
+        const made = this.promote(own.conversation, {
+          ...(input.name && { name: input.name }),
+          ...(input.description !== undefined && { description: input.description }),
+          ...(input.finsRun && { fins: { run: input.finsRun } }),
+        }, by)
         if ("refused" in made) return made
         return { outcome: input.action === "promote" ? "promoted" : "updated", apex: made.apex, next: input.action === "promote" ? AFTER_APEX.promoted : AFTER_APEX.updated }
       }
@@ -829,7 +862,7 @@ export class Apexes {
           apexes: this.list().map((apex) => ({
             handle: apex.handle,
             name: apex.name,
-            ...(apex.purpose && { purpose: apex.purpose }),
+            ...(apex.description && { description: apex.description }),
             ...(apex.folder && { folder: basename(apex.folder) }),
             fins: store.edges().children(apex.thread).filter((edge) => edge.closedAt === undefined).length,
             ...(apex.thread === own.thread && { you: true as const }),
@@ -941,6 +974,20 @@ export class Apexes {
 
 const SHIVER = "Shiver"
 
+/**
+ * The description a change leaves: a whole one replaces it; a line alone (`purpose`, from a build before descriptions)
+ * replaces the first line and keeps the rest; null clears it; nothing keeps what was.
+ */
+function changedDescription(before: ApexProfile | undefined, change: ApexChange): string | undefined {
+  const kept = before && apexDescription(before)
+  if (change.description !== undefined) return change.description ?? undefined
+  if (change.purpose === null) return undefined
+  const line = change.purpose?.trim()
+  if (!line) return kept
+  const more = descriptionParts(kept)?.more
+  return more ? `${line}\n${more}` : line
+}
+
 /** Words a Fin's name leaves out of its Thread's title. */
 const NAME_STOP = new Set(["a", "an", "the", "and", "of", "in", "on", "to", "for", "with", "me", "my", "this", "that", "it", "please"])
 
@@ -969,9 +1016,9 @@ function accessWords(tier: AccessTier): string {
 }
 
 /** What a deliberate Apex is to itself, said once and again only if it changes: how it works and when it speaks. */
-function apexRole(name: string, purpose: string | undefined): string {
+function apexRole(name: string, description: string | undefined): string {
   return [
-    `You're ${name}, an ${APEX_WORD} the person keeps${purpose ? ` for: ${purpose}` : ""}. You own this area: you break work into ${FIN_WORD}s (agents_start, in parallel where they don't depend on each other, with after for one that does), keep your plan true (apex plan_write, plan_edit), and keep the person's lasting instructions in your rules (apex rules_write) and lessons in memory_save, so they never repeat themselves.`,
+    `You're ${name}, an ${APEX_WORD} the person keeps${description ? `. What you handle, in the person's words:\n${description}\n` : ". It has no description yet. "}You own this area: you break work into ${FIN_WORD}s (agents_start, in parallel where they don't depend on each other, with after for one that does), keep your plan true (apex plan_write, plan_edit), and keep the person's lasting instructions in your rules (apex rules_write) and lessons in memory_save, so they never repeat themselves.`,
     `What only the person can give goes under Waiting on you in your plan: a question ends with ? and offers its answers as [A | B]; they answer it from your Overview, their Inbox or their phone, and their answer reaches you as their message. Anything else there is a to-do of theirs they tick.`,
     `Speak to the person only when what needs them changed; a report that changes nothing for them ends your turn with a line in your plan, or nothing. When you do speak, lead with the decision, then what you recommend.`,
     `Your ${FIN_WORD}s report to you; they may message each other directly. apex gather takes Threads the person points you to; apex hand gives one to another ${APEX_WORD}.`,

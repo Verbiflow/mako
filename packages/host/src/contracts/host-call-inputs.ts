@@ -872,11 +872,10 @@ const inputs = {
           z.literal("rules_write"),
         ]),
         name: z.string().optional(),
-        purpose: z.string().optional(),
+        description: z.string().optional(),
         folder: z.string().optional(),
         harness: z.string().optional(),
         model: z.string().optional(),
-        message: z.string().optional(),
         finsRun: z.string().optional(),
         threads: z.array(z.string()).optional(),
         to: z.string().optional(),
@@ -896,6 +895,7 @@ const inputs = {
     z.tuple([
       z.object({
         name: z.string(),
+        description: z.string().optional(),
         purpose: z.string().optional(),
         cwd: z.string(),
         harness: z.string(),
@@ -910,7 +910,6 @@ const inputs = {
             run: z.string().optional(),
           })
           .optional(),
-        message: z.string().optional(),
         modeId: z.string().optional(),
         clientKey: z.string(),
       }),
@@ -929,6 +928,7 @@ const inputs = {
       z.string(),
       z.object({
         name: z.string().optional(),
+        description: z.union([z.null(), z.string()]).optional(),
         purpose: z.union([z.null(), z.string()]).optional(),
         fins: z
           .union([
@@ -965,6 +965,7 @@ const inputs = {
       z.string(),
       z.object({
         name: z.string().optional(),
+        description: z.union([z.null(), z.string()]).optional(),
         purpose: z.union([z.null(), z.string()]).optional(),
         fins: z
           .union([
@@ -2162,7 +2163,7 @@ const inputs = {
             name: z.string(),
             from: z.union([z.literal("thread"), z.literal("new")]),
             by: z.union([z.literal("agent"), z.literal("person")]),
-            purpose: z.string().optional(),
+            description: z.string().optional(),
             fins: z
               .object({
                 harness: z.string().optional(),
@@ -2170,6 +2171,7 @@ const inputs = {
                 run: z.string().optional(),
               })
               .optional(),
+            purpose: z.string().optional(),
           })
           .optional(),
       }),

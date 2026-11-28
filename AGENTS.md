@@ -1304,11 +1304,16 @@ in `ORCHESTRATION_INSTRUCTIONS`; `test:orch-comms` covers it too.
 
 Deliberate Apexes (`contracts/apexes.ts`, `conversations/apexes.ts`): an Apex made on purpose rather than by
 starting a Fin. It's a top-level Thread with a profile in the Thread store (`apexes`, added without a number, kept
-whole as JSON over what a newer build added; `ApexProfile`: a name, a purpose of at most 140 characters, what its Fins
-start on and where they run, `from: new|thread`, `seenAt`, and `needsSaid`) and its files in
+whole as JSON over what a newer build added, a field this build knows and left out cleared; `ApexProfile`: a name, a
+description of what it handles (a first line of at most 140 characters, then at most 600 of what it covers and
+doesn't, `descriptionParts`), its first line again as `purpose` for builds before descriptions (one that changed it
+wins, `apexDescription`), `from: new|thread`, `seenAt`, and `needsSaid`) and its files in
 `<user root>/apexes/<thread>/` (`PLAN.md`, `RULES.md`, `FIN-RULES.md`), which every window and the phone read through
-this host (`mako:apex-*`). There are no kinds: what it's for is the person's first message, and its first turn is told
-it's new and to write that into its rules and plan. Made from the New Apex form or the palette (`mako:apex-create`,
+this host (`mako:apex-*`). A profile from before descriptions takes its line as its description once, as the host
+opens (`Apexes.migrate`). There are no kinds: what it's for is its description, read whole in its role line, and every
+device's list carries it (`ListedApex.description`, link version 34; before it, the line alone). Making one runs no
+turn: its first is the first task it gets, which is told it's new and to write the lasting parts of its description
+into its rules and plan first. Made from the New Apex form or the palette (`mako:apex-create`,
 its profile written with its Session before its harness starts, `LiveStartOptions.apex`), from any Thread's menu
 (Make this an Apex, `mako:apex-promote`, keeping history, branch and Fins), or by an agent when the person asks
 (`apex` tool, `create`). Back to a Thread (`demote`) drops the profile and keeps its files and the Fins it started;

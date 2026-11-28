@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { ThreadIdSchema } from "./ids.js"
 import { ContinueRepositorySchema, ListedContinueSchema } from "./continue-rows.js"
-import { APEX_LISTED_VERSION, ASKING_VERSION, CONTINUE_VERSION, FINS_VERSION, FIN_STATES_VERSION, FORKS_VERSION, MOVES_VERSION, NATIVE_SESSIONS_VERSION, NUMBERED_LIVE_VERSION, PROMPTED_VERSION, RAIL_VERSION, SESSION_ORDER_VERSION, THREAD_MARKS_VERSION, WAITING_FOR_VERSION } from "./version.js"
+import { APEX_DESCRIPTION_VERSION, APEX_LISTED_VERSION, ASKING_VERSION, CONTINUE_VERSION, FINS_VERSION, FIN_STATES_VERSION, FORKS_VERSION, MOVES_VERSION, NATIVE_SESSIONS_VERSION, NUMBERED_LIVE_VERSION, PROMPTED_VERSION, RAIL_VERSION, SESSION_ORDER_VERSION, THREAD_MARKS_VERSION, WAITING_FOR_VERSION } from "./version.js"
 import { WaitingMessageSchema } from "./waiting.js"
 import { WaitingForSchema } from "./attention.js"
 
@@ -206,7 +206,13 @@ export const LISTED_PLAN_CHARS = 8_000
 export const ListedApexSchema = z.lazy(() => z
   .object({
     name: z.string().min(1).max(60),
+    /** Its description's first line: who it is and what it owns. */
     purpose: z.string().max(140).optional(),
+    /**
+     * Its whole description (link version 34 on), when it says more than its line: what it covers, what it doesn't,
+     * whom to ask. Its first line is `purpose`'s.
+     */
+    description: z.string().max(741).optional(),
     /** When the person last read its digest, ms on the owner's clock: what came after is new. */
     seenAt: z.number().nonnegative().optional(),
     plan: z.string().max(LISTED_PLAN_CHARS).optional(),
@@ -462,12 +468,20 @@ function finStateOf19(state: ListedFinState): ListedFinState {
 }
 
 /**
- * The rows a link of `version` takes, each with only the fields that version knows: from link version 31, every one
- * whole; before 6 a gateway knows neither `capture` nor `nativeId`, so a Session Mako hasn't opened isn't listed there
+ * The rows a link of `version` takes, each with only the fields that version knows: from link version 34, every one
+ * whole; from 31, a listed Apex without the rest of its description; before 6 a gateway knows neither `capture` nor `nativeId`, so a Session Mako hasn't opened isn't listed there
  * and the rest go without their native IDs.
  */
 export function rowsForLink(rows: readonly ReportedSession[], version: number): ReportedSession[] {
-  if (version >= APEX_LISTED_VERSION) return [...rows]
+  if (version >= APEX_DESCRIPTION_VERSION) return [...rows]
+  if (version >= APEX_LISTED_VERSION) {
+    // Before version 34 a gateway knows a listed Apex's line alone: it goes without the rest of its description.
+    return rows.map((row) => {
+      if (row.apex?.description === undefined) return row
+      const { description: _description, ...apex } = row.apex
+      return { ...row, apex }
+    })
+  }
   const kept: ReportedSession[] = []
   for (const row of rows) {
     if (row.capture && version < NATIVE_SESSIONS_VERSION) continue

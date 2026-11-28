@@ -32,17 +32,20 @@ const world = new AgentsWorld({
 })
 try {
   await world.apex("claude")
-  const made = await world.apexes.create({ name: "Mobile", purpose: "The iOS and Android apps", cwd: world.root, harness: "claude", message: "You run the mobile work: TestFlight builds and crash fixes. Report PRs and blockers only.", clientKey: "mobile" }, "person")
+  const made = await world.apexes.create({ name: "Mobile", description: "The iOS and Android apps\nNot: the API (Backend).", cwd: world.root, harness: "claude", clientKey: "mobile" }, "person")
   if ("refused" in made) throw new Error(JSON.stringify(made))
   const apex = made
   apexes.add(apex.conversation)
+  await world.settle(300, 15_000, "ignore")
+  assert.ok(!world.prompts.some((prompt) => prompt.conversation === apex.conversation), "making an Apex runs no turn")
+  world.say(apex.conversation, "You run the mobile work: TestFlight builds and crash fixes. Report PRs and blockers only.")
   await until("its first turn", () => world.prompts.some((prompt) => prompt.conversation === apex.conversation))
   const first = world.prompts.find((prompt) => prompt.conversation === apex.conversation)!.text
-  assert.match(first, /You're Mobile, an Apex the person keeps for: The iOS and Android apps/, "its role, said once")
-  assert.match(first, /You're new: your plan and rules are empty/, "it's told to write its purpose into its rules and plan")
+  assert.match(first, /You're Mobile, an Apex the person keeps\. What you handle, in the person's words:\nThe iOS and Android apps\nNot: the API \(Backend\)\./, "its role, with its whole description, said once")
+  assert.match(first, /You're new: your plan and rules are empty\. Your description says what you handle/, "it's told to write the lasting parts of its description into its rules and plan")
   assert.match(first, /Your plan, Mobile's PLAN.md/, "its plan rides its turn")
   assert.match(first, /Nothing needs the person now/)
-  assert.match(first, /You run the mobile work/, "the person's first message is the turn")
+  assert.match(first, /You run the mobile work/, "the person's first task is the turn")
   const caller = world.caller(apex.conversation)
   await world.settle(300, 15_000, "ignore")
 
@@ -115,7 +118,7 @@ try {
     }
   }
   await world.settle(300, 20_000, "ignore")
-  console.log("apex shiver: a first message makes the Apex write its purpose; parallel and after; siblings message directly within limits; Needs you reaches its note")
+  console.log("apex shiver: making one runs no turn; its first task makes it write its description into its rules; parallel and after; siblings message directly within limits; Needs you reaches its note")
 } finally {
   await world.close()
   rmSync(root, { recursive: true, force: true })
