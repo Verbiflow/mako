@@ -49,9 +49,10 @@ export const PROTOCOL_VERSION = 1
  `TREE_NOTICES_LINK_VERSION`). 31 lets a `sessions` row say its deliberate Apex: its name, what it covers, when the
  person last read its digest and its plan (`apex`, `APEX_LISTED_VERSION`), so every device shows it while its owner is
  off. 32 lets a borrower be a Thread in no project, in a `source-ask` or `lent` frame
- (`PROJECTLESS_BORROWER_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
+ (`PROJECTLESS_BORROWER_LINK_VERSION`). 33 lets a `borrow` frame's push be `grants`: a grant reaching the Thread
+ changed (`GRANTS_PUSH_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 32
+export const LINK_VERSION = 33
 
 /** The first link version a runtime may send `activity` on; a gateway that agreed less never sees one. */
 export const ACTIVITY_VERSION = 2
@@ -227,6 +228,13 @@ export const APEX_LISTED_VERSION = 31
  * parser required a project, and a frame it can't read is no answer. Its reads over HTTP say it with `PROJECTLESS_READER`.
  */
 export const PROJECTLESS_BORROWER_LINK_VERSION = 32
+
+/**
+ * The first link version whose runtime reads a `borrow` frame pushing `grants` (`borrow.ts`): a grant reaching one of
+ * its Threads was given, changed or taken back. A gateway sends a runtime that agreed less no such frame, which its
+ * parser would refuse; that runtime's Thread finds the push among its pushes when it next asks for them.
+ */
+export const GRANTS_PUSH_LINK_VERSION = 33
 
 /**
  * The link versions this build can speak. A gateway keeps older versions working for runtimes that wake

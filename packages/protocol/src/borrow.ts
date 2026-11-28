@@ -403,19 +403,22 @@ export const LeaseEventSchema = z.lazy(() => z
   .strict())
 export type LeaseEvent = z.infer<typeof LeaseEventSchema>
 
-/**
- * What the broker pushes to a borrower on its link, as a `borrow` event: a lease decided after it waited on its source,
- * a lease ended (remove every materialization of it before acknowledging), or a newer version of a copy (refresh at the
- * next safe point: a turn's start, never mid-turn).
- */
 /** How a lease ends: revoked, lapsed, released by its borrower, cancelled (an operation stopped), or lost (its device stopped answering). */
 export const LEASE_ENDS = ["revoked", "expired", "released", "cancelled", "lost"] as const
 export type LeaseEnd = (typeof LEASE_ENDS)[number]
 
+/**
+ * What the broker pushes to a borrower on its link, as a `borrow` event: a lease decided after it waited on its source,
+ * a lease ended (remove every materialization of it before acknowledging), a newer version of a copy (refresh at the
+ * next safe point: a turn's start, never mid-turn), or that a grant reaching it was given, changed or taken back
+ * (`grants`, read its grants again: what it holds is renewed or dropped by its own pushes). A link agrees `grants`
+ * from `GRANTS_PUSH_LINK_VERSION`; a borrower on an older one reads it among its pushes when it next asks for them.
+ */
 export const BorrowPushSchema = z.lazy(() => z.discriminatedUnion("push", [
   z.object({ push: z.literal("decided"), correlationId: Id, answer: BorrowAnswerSchema }).strict(),
   z.object({ push: z.literal("ended"), lease: Id, why: z.enum(LEASE_ENDS) }).strict(),
   z.object({ push: z.literal("version"), lease: Id, version: z.string().max(80), grantVersion: z.number().int().positive() }).strict(),
+  z.object({ push: z.literal("grants") }).strict(),
 ]))
 export type BorrowPush = z.infer<typeof BorrowPushSchema>
 

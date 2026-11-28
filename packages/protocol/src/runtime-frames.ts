@@ -19,7 +19,7 @@ import type { LiveForm } from "./live-form.js"
 import { PortRequestSchema } from "./ports.js"
 import { SessionsReportSchema } from "./thread-listing.js"
 import type { Payload } from "./payload.js"
-import { PROJECTLESS_BORROWER_LINK_VERSION, VersionRangeSchema } from "./version.js"
+import { GRANTS_PUSH_LINK_VERSION, PROJECTLESS_BORROWER_LINK_VERSION, VersionRangeSchema } from "./version.js"
 
 /**
  * One runtime's connection to the gateway. A runtime proposes events with its own counter
@@ -356,4 +356,12 @@ export type GatewayFrame =
 export function lendableAt(version: number, frame: { type: "source-ask"; ask: { borrower: { repository?: string } } } | { type: "lent"; lease: { borrower: { repository?: string } } } | { type: "lent-ended" }): boolean {
   if (version >= PROJECTLESS_BORROWER_LINK_VERSION || frame.type === "lent-ended") return true
   return (frame.type === "source-ask" ? frame.ask.borrower : frame.lease.borrower).repository !== undefined
+}
+
+/**
+ * Whether a `borrow` frame's push can go on a link at `version`: `grants` only from `GRANTS_PUSH_LINK_VERSION`, since
+ * a runtime before it can't parse one. Its Thread reads it among its pushes when it next asks for them instead.
+ */
+export function pushableAt(version: number, push: { push: string }): boolean {
+  return push.push !== "grants" || version >= GRANTS_PUSH_LINK_VERSION
 }
