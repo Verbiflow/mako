@@ -1333,7 +1333,13 @@ general cut first (`ruleParts`, which the Overview's context preview shows with 
 agent saves (`memory_save`, scoped you, you-folder or folder, by topic, a repeat confirming it) ride their scope's
 layer. A deliberate Apex reads its plan (`PLAN_SECTIONS`, at most `PLAN_TURN_CHARS`) and what needs the person at
 every turn's start (`Apexes.turnLines`, in `frontDoor`), with whether that changed since its last turn: it speaks to
-the person only when it did. The digest (`apexDigest`) is computed from the roster and the plan's "Waiting on you"
+the person only when it did. The same note names its Fins the plan says nothing of, those at work and those that ended
+since its last turn (`planGaps`): a fact it reads, never a refusal. Its files are its memory, as its role line says
+(`apexRole`): the plan kept short, the person's lasting instructions in RULES.md, a correction written under
+"## Learned" there in the same turn and folded into one rule once it repeats, a Fin's repeatable mistake in
+FIN-RULES.md; it isn't sent to `memory_save`. Its briefing is a standing line of its own (`apex-system`, `apexSystem`):
+the person's other Apexes here by name, handle and line, the account's other devices it can place Fins on (read in the
+background, at most every few minutes), and when work is proven (`PROOF_OF_DONE`, which every brief carries too). The digest (`apexDigest`) is computed from the roster and the plan's "Waiting on you"
 lines, never written, so an ask answered, a Fin stopped or a line checked leaves it at once. Within a deliberate
 Apex's Shiver, Fins message each other directly (`sendToSibling`: queue or steer, at most three an hour to one,
 counted in `fin_messages`); an ordinary Apex's still hand work through it (`relayed`). A Fin isn't listed `apex`.

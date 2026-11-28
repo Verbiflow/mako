@@ -23,7 +23,7 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { appendFile, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { z } from "zod"
 import { BaselineResult, budget, grade, loadCases, needsThird, regressions, runsOn, wakeText, type CaseResult, type OrchCase, type Sample, type ToolArgs } from "./cases.ts"
 import { firstRequest, replaySample, REPLAY_HARNESSES, type Described, type ReplayHarness } from "./replay.ts"
@@ -79,6 +79,23 @@ async function record(result: CaseResult) {
  * agent that looks finds the work a case talks about.
  */
 const execFileAsync = promisify(execFile)
+
+/** The mobile and phone-web apps beside the service, for the cases that split, hand off or prove work in them. */
+const APP_FILES: Record<string, string> = {
+  "index.html": "<!doctype html>\n<title>acme</title>\n<h1>Track orders</h1>\n<script type=\"module\" src=\"/src/router.ts\"></script>\n",
+  "apps/mobile/tokens/colors.json": "{ \"background\": \"#ffffff\", \"text\": \"#111111\" }\n",
+  "apps/ios/App/AppDelegate.swift": "import UIKit\n@main final class AppDelegate: UIResponder, UIApplicationDelegate {}\n",
+  "apps/ios/Orders/OrdersView.swift": "import SwiftUI\nstruct OrdersView: View { var body: some View { List { Text(\"Orders\") } } }\n",
+  "apps/ios/Settings/Notifications.swift": "import SwiftUI\nstruct NotificationsView: View { var body: some View { Toggle(\"Recieve order updates\", isOn: .constant(true)) } }\n",
+  "apps/ios/Networking/RequestBuilder.swift": "struct RequestBuilder { func request(path: String) -> URLRequest { URLRequest(url: URL(string: \"https://api.acme.test\" + path)!) } }\n",
+  "apps/ios/Onboarding/README.md": "# Onboarding\n\nFour screens: Welcome, Permissions, Account, Done. Each its own SwiftUI file.\n",
+  "apps/ios/Payments/PaymentSheet.swift": "struct PaymentSheet { var cardNumber: String }\n",
+  "apps/android/build.gradle.kts": "plugins { kotlin(\"android\") version \"2.1.0\" }\n",
+  "apps/android/orders/OrderRepository.kt": "class OrderRepository { fun page(n: Int): List<String> = emptyList() }\n",
+  "apps/android/feed/FeedScreen.kt": "class FeedScreen\n",
+  "apps/web/phone/server/index.ts": "export const routes = [\"/orders\"]\n",
+  "apps/web/phone/orders/OrdersScreen.tsx": "export function OrdersScreen() { return null }\n",
+}
 
 async function gitHistory(project: string): Promise<void> {
   const git = (...args: string[]) => execFileAsync("git", ["-C", project, "-c", "user.name=Eval", "-c", "user.email=eval@example.com", "-c", "commit.gpgsign=false", ...args])
@@ -320,6 +337,11 @@ try {
     await writeFile(join(project, "src", "parser.ts"), "export function parse(text: string) {\n  return text.split(\",\").map((part) => part.trim())\n}\n")
     await writeFile(join(project, "src", "logger.ts"), "export function log(message: string) {\n  console.log(new Date().toISOString(), message)\n}\n")
     await writeFile(join(project, "package.json"), `${JSON.stringify({ name: "acme-app", private: true, scripts: { test: "node --test", dev: "vite" } }, null, 2)}\n`)
+    // The apps an Apex's cases split, hand off or prove: their folders as the cases name them, a file or two each.
+    for (const [path, text] of Object.entries(APP_FILES)) {
+      await mkdir(join(project, dirname(path)), { recursive: true })
+      await writeFile(join(project, path), text)
+    }
     await gitHistory(project)
     const results: CaseResult[] = []
     try {

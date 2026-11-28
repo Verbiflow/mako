@@ -549,6 +549,12 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         const policy = deps.finDefaults?.reading().policy
         return (as === "apex" ? policy?.forApexes : policy?.forFins) || undefined
       },
+      ...(away && {
+        devices: async () => {
+          const [devices, self] = await Promise.all([away.devices(), away.self()])
+          return devices.filter((device) => device.id !== self)
+        },
+      }),
     })
     agents.apexes = apexes
     apexes.migrate()

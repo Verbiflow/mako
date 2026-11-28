@@ -657,7 +657,7 @@ export const ORCHESTRATION_INSTRUCTIONS = [
   "To wait on a pull request, report progress with `waitingOn` (checks, review or merge) and end your turn: Mako wakes you. Read PR and CI status with pull_request_status, never gh --watch. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
   `The person writes to this Thread: a message for a ${FIN_WORD} goes there with \`agents_send\` (\`forward: true\`) as your first call, then end your turn. Answer a ${FIN_WORD}'s question with \`agents_answer\` within your access, or \`person: true\` when it's theirs.`,
   `A ${FIN_WORD} whose harness runs out or should change moves with \`agents_move\`; never start a new one to take over.`,
-  `Read the person's other Threads with \`agents_list\` \`scope: apexes\` before editing shared files or branches; reading never wakes them. Message one only when the person asked or it alone can give or decide what you need.`,
+  `The person's Apexes own areas (\`agents_list\` \`scope: apexes\`, which wakes nobody): read it before editing shared files or branches, and if this work is one's, say so and offer to send it. Message one only when the person asked or it alone can give or decide what you need.`,
 ].join(" ")
 
 /** A Fin as the front door's note shows it to its Apex: typed facts the host already holds, never its transcript. */
@@ -688,6 +688,7 @@ export const FRONT_DOOR_LISTED = 16
 export const FRONT_DOOR_GUIDANCE = [
   "If the message is for one of them (its work, its branch, what it asked or reported), call agents_send {to, forward: true} first, adding text only for what it can't know, and end your turn. A finished one takes it as its next task, in its own Thread; a working one, after its turn unless the message corrects what it's doing now (deliver: steer).",
   "If it's for you, or about how they stand, answer from this list. If none fits and it's work worth a Thread, use agents_start; otherwise do it yourself.",
+  "If it's another Apex's area (agents_list scope apexes says what each handles), send it to that Apex with agents_send to apex:<handle>, everything it needs in one message, and tell the person in one line, rather than doing it.",
 ] as const
 
 /**
@@ -899,7 +900,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         summary: "What happened, first sentence first; where to read more.",
         artifacts: "What it made, each by ref.",
         question: "blocked or needs-input: the decision you need. done: the decision your work leaves (a merge, a pick), with options.",
-        decides: "With a done question: apex (default) or person, who decides it.",
+        decides: "With a done question: apex (default) or person, who decides it. Only for a choice that changes the outcome (design, scope, ship or not). Never to ask permission: your access mode already decides what you may do.",
         handoff: "{to}: another Fin of your Apex you hand work to. Progress with it, or fin:<name> in the summary, wakes your Apex to pass it on; a bare mention doesn't.",
         answers: "Request IDs (as a reminder names them) of your Apex's messages this answers. Any result settles them; progress with this wakes your Apex.",
         waitingOn: "Only pull-request waits (ref owner/repo#412 or its URL, until checks, review or merge) wake you. person and other only record it: nothing watches them, nor Actions runs or main-commit CI. Check subscriptions in the result; one unsupported or unavailable needs an outside notification or an owner who verifies it.",

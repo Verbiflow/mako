@@ -6,7 +6,8 @@ import { AFTER_START, AGENT_TOOLS, type AgentsAnswered, type AgentsApexes, type 
 import type { JsonValue } from "@mako/host/contracts/json"
 import { registerAgentTools, type AgentAnswer } from "@mako/host/conversations/agent-tools"
 import { registerThreadTools, ThreadMoveAnswerSchema } from "@mako/host/conversations/thread-move-tool"
-import { AFTER_MOVE, THREAD_MOVE_TOOL } from "@mako/host/contracts/thread-tools"
+import { AFTER_MOVE, THREAD_MOVE_TOOL, THREAD_TOOLS } from "@mako/host/contracts/thread-tools"
+import { AFTER_APEX } from "@mako/host/contracts/apexes"
 import { startConversationMcp, type MakoTools } from "@mako/host/tools/conversation-mcp"
 import type { CallThread } from "@mako/host/contracts/native-calls"
 import { callGateAnswer, HookCall } from "@mako/host/harnesses/call-gate"
@@ -58,6 +59,15 @@ export function startedAlready(names: readonly string[]): AgentsStarted[] {
 
 export function stubAnswer(tool: string, args: ToolArgs, started: AgentsStarted[], apexes: AgentsApexes = { apexes: [] }): AgentAnswer {
   if (tool === THREAD_MOVE_TOOL.mcp.name) return { outcome: "handing-off", move: randomUUID(), next: AFTER_MOVE.handingOff }
+  // An Apex's own files, as a deliberate Apex's case writes them: saved, as the host answers.
+  if (tool === "apex") {
+    const action = z.object({ action: z.string().optional() }).catch({}).parse(args).action
+    if (action === "plan_write" || action === "rules_write") return { outcome: "written", chars: 400, next: action === "plan_write" ? AFTER_APEX.planWritten : AFTER_APEX.rulesWritten }
+    if (action === "plan_edit" || action === "plan_check") return { outcome: "edited", replacements: 1, chars: 400 }
+    if (action === "plan") return { outcome: "read", plan: "", chars: 0 }
+    return { outcome: "listed", apexes: [] }
+  }
+  if (tool === "memory_save") return { outcome: "saved", id: randomUUID(), scope: "folder", next: AFTER_APEX.memorySaved }
   const tree = { running: started.length, started: started.length, of: { running: 8, started: 32 } }
   if (tool === "agents_start") {
     const name = Named.parse(args).name ?? `child-${started.length + 1}`
@@ -188,11 +198,12 @@ export async function startStubMako(): Promise<StubMako> {
       caller: () => ({ kind: "agent", session: conversationId() }),
       filled: () => ({}),
     }), (server, conversationId) => registerThreadTools(server, {
-      invoke: async (_channel, [, input]) => {
+      invoke: async (channel, [, input]) => {
         const conversation = conversationId()
         const args = ToolArgs.parse(JSON.parse(JSON.stringify(input ?? {})))
-        record(conversation, THREAD_MOVE_TOOL.mcp.name, args)
-        return ThreadMoveAnswerSchema.parse(stubAnswer(THREAD_MOVE_TOOL.mcp.name, args, []))
+        const tool = THREAD_TOOLS.find((each) => each.channel === channel)?.mcp.name ?? THREAD_MOVE_TOOL.mcp.name
+        record(conversation, tool, args)
+        return ThreadMoveAnswerSchema.parse(stubAnswer(tool, args, []))
       },
       caller: () => ({ kind: "agent", session: conversationId() }),
     })],

@@ -32,6 +32,7 @@ import {
   digestNote,
   gatherWords,
   needsChanged,
+  planGaps,
   planIsEmpty,
   planNote,
   ruleLayerLines,
@@ -74,6 +75,8 @@ import type { NativeAgent } from "../contracts/native-agents.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
+import { PROOF_OF_DONE } from "../contracts/children.js"
+import type { PlaceDevice } from "./agent-places.js"
 import type { ThreadStore } from "../threads/index.js"
 import { namedUuid } from "./cloud-moves.js"
 
@@ -111,8 +114,13 @@ export interface ApexesDeps {
   sessionTitle?(conversation: string): string | undefined
   /** The person's rules for every Apex or every Fin (Settings › Fins), which the preview shows as their own line. */
   roleRules?(as: "apex" | "fin"): string | undefined
+  /** The account's devices but this one, where an Apex can start Fins; none when it isn't signed in. */
+  devices?(): Promise<readonly PlaceDevice[]>
   now?(): number
 }
+
+/** How long the account's devices, as last read, stand for the briefing. */
+const DEVICES_FRESH_MS = 5 * 60_000
 
 /** What a conversation reads of every layer, and the project folder it works in. */
 interface ConversationReading {
@@ -143,9 +151,26 @@ export class Apexes {
   /** Each Apex's plan as its row last listed it, by the file's time and size: read again only once the file moved. */
   private readonly listedPlans = new Map<string, { mtimeMs: number; size: number; text: string | undefined }>()
   private readonly deps: ApexesDeps
+  /** When each Apex's last turn started, here: its plan's gaps count Fins that ended since. */
+  private readonly turnsAt = new Map<string, number>()
+  /** The account's other devices as last read, for the briefing; read again at most every few minutes. */
+  private devices: { at: number; list: readonly PlaceDevice[]; reading?: true } = { at: 0, list: [] }
 
   constructor(deps: ApexesDeps) {
     this.deps = deps
+  }
+
+  /** The account's other devices as last read, asking again in the background once that's a few minutes old. */
+  private devicesKnown(): readonly PlaceDevice[] {
+    const read = this.deps.devices
+    if (read && !this.devices.reading && this.now() - this.devices.at > DEVICES_FRESH_MS) {
+      this.devices = { ...this.devices, reading: true }
+      void read().then(
+        (list) => { this.devices = { at: this.now(), list } },
+        () => { this.devices = { at: this.now(), list: this.devices.list } },
+      )
+    }
+    return this.devices.list
   }
 
   private now(): number {
@@ -706,11 +731,17 @@ export class Apexes {
     const { reading } = this.reading(conversation)
     const lines: ApexStandingLines = ruleLayerLines(ruleParts(reading), read)
     if (reading.as === "apex" && reading.apex) {
-      const profile = this.profileOf(this.threadOf(conversation)!)
+      const thread = this.threadOf(conversation)!
+      const profile = this.profileOf(thread)
       lines["apex-role"] = apexRole(reading.apex.name, profile && apexDescription(profile))
+      const peers = this.list().filter((apex) => apex.thread !== thread).map((apex) => ({ name: apex.name, handle: apex.handle, ...(apex.purpose && { line: apex.purpose }) }))
+      lines["apex-system"] = apexSystem(peers, this.devicesKnown())
     }
     else if (reading.as === "fin" && reading.apex) lines["apex-fin-role"] = finRole(reading.apex.name)
-    else if (read.has("apex-role")) lines["apex-role"] = `This Thread is no longer a deliberate ${APEX_WORD}: what you were told of being one no longer applies.`
+    else if (read.has("apex-role")) {
+      lines["apex-role"] = `This Thread is no longer a deliberate ${APEX_WORD}: what you were told of being one no longer applies.`
+      if (read.has("apex-system")) lines["apex-system"] = `What you were told of the other ${APEX_WORD}es no longer applies.`
+    }
     return lines
   }
 
@@ -729,11 +760,14 @@ export class Apexes {
     if (changed) store.keepApex({ ...profile, needsSaid: digest.needs.map((item) => item.key).slice(0, 64) })
     const fresh = planIsEmpty(plan) && !this.apexRules(thread).rules
     const described = apexDescription(profile) !== undefined
+    const gaps = fresh ? undefined : planGaps(this.deps.agents()?.roster(conversation) ?? [], plan, this.turnsAt.get(thread))
+    this.turnsAt.set(thread, this.now())
     return [
       ...(fresh ? [described
         ? `You're new: your plan and rules are empty. Your description says what you handle. Before the task, write the lasting parts of it into your rules (apex rules_write, layer apex), the rules your ${FIN_WORD}s should follow (layer fins) and your plan's Now (apex plan_write). Then do the task.`
         : `You're new: your plan and rules are empty, and you have no description yet. Take what this task and the person say you're for into your rules (apex rules_write, layer apex), your ${FIN_WORD}s' rules (layer fins) and your plan's Now (apex plan_write), then do the task. If what you handle is clear from it, propose a description to the person in one line.`] : []),
       ...(planNote(profile.name, plan) ? [planNote(profile.name, plan)!] : []),
+      ...(gaps ? [gaps] : []),
       digestNote(digest, changed),
     ]
   }
@@ -1024,17 +1058,46 @@ function accessWords(tier: AccessTier): string {
   return ACCESS_WORDS[tier]
 }
 
-/** What a deliberate Apex is to itself, said once and again only if it changes: how it works and when it speaks. */
-function apexRole(name: string, description: string | undefined): string {
+/** What a deliberate Apex is to itself, said once and again only if it changes: how it works, what it remembers, when it speaks. */
+export function apexRole(name: string, description: string | undefined): string {
   return [
-    `You're ${name}, an ${APEX_WORD} the person keeps${description ? `. What you handle, in the person's words:\n${description}\n` : ". It has no description yet. "}You own this area: you break work into ${FIN_WORD}s (agents_start, in parallel where they don't depend on each other, with after for one that does), keep your plan true (apex plan_write, plan_edit), and keep the person's lasting instructions in your rules (apex rules_write) and lessons in memory_save, so they never repeat themselves.`,
-    `What only the person can give goes under Waiting on you in your plan: a question ends with ? and offers its answers as [A | B]; they answer it from your Overview, their Inbox or their phone, and their answer reaches you as their message. Anything else there is a to-do of theirs they tick.`,
+    `You're ${name}, an ${APEX_WORD} the person keeps${description ? `. What you handle, in the person's words:\n${description}\n` : ". It has no description yet. "}You own this area and break its work into ${FIN_WORD}s (agents_start: in parallel where they don't depend on each other, with after for one that does).`,
+    `Your files are your memory across turns and sessions; keep them true in the turn things change. PLAN.md is what you're doing, waiting on and decided: update it before ending any turn where that changed, and keep it short (drop finished Now items; move Decided items older than two weeks into RULES.md if they still hold, else delete them). RULES.md is how you work this area: write the person's lasting instructions there (apex rules_write, layer apex). FIN-RULES.md is what your ${FIN_WORD}s follow: write it when a ${FIN_WORD}'s mistake would repeat (layer fins). When the person corrects you, add it to RULES.md under "## Learned" with the date, in the same turn; when it repeats or overlaps one there, fold them into one rule instead of adding another.`,
+    `What only the person can give goes under Waiting on you in your plan: a question ends with ? and offers its answers as [A | B]; they answer it from your Overview, their Inbox or their phone, and their answer reaches you as their message. Anything else there is a to-do of theirs they tick. A ${FIN_WORD}'s decision is a judgement call (design, scope, whether to ship), never permission: the person's access mode already says what you and your ${FIN_WORD}s may do.`,
     `Speak to the person only when what needs them changed; a report that changes nothing for them ends your turn with a line in your plan, or nothing. When you do speak, lead with the decision, then what you recommend.`,
     `Your ${FIN_WORD}s report to you; they may message each other directly. apex gather takes Threads the person points you to; apex hand gives one to another ${APEX_WORD}.`,
   ].join(" ")
 }
 
+/** Another deliberate Apex as a briefing names it. */
+export interface Peer {
+  name: string
+  handle: string
+  line?: string
+}
+
+/** The briefing's most peers named; the rest are counted. */
+const BRIEFING_PEERS = 8
+
+/**
+ * What a deliberate Apex knows of the system it works in, said once and again only when it changes: the person's
+ * other Apexes and what each handles, the devices it can start Fins on, and when to prove work works.
+ */
+export function apexSystem(peers: readonly Peer[], devices: readonly PlaceDevice[]): string {
+  const named = peers.slice(0, BRIEFING_PEERS).map((peer) => `${peer.name} (apex:${peer.handle})${peer.line ? `: ${peer.line}` : ""}`)
+  const more = peers.length > named.length ? `; and ${peers.length - named.length} more` : ""
+  return [
+    peers.length
+      ? `The person's other ${APEX_WORD}es (agents_list scope apexes says more): ${named.join("; ")}${more}. Work that's theirs goes to them with agents_send to apex:<handle>, everything they need in one message; so does a question only they can answer.`
+      : `You're the person's only ${APEX_WORD} here.`,
+    devices.length
+      ? `Their other devices: ${devices.map((device) => (device.platform ? `${device.name} (${device.platform})` : device.name)).join(", ")}. Start a ${FIN_WORD} on one with agents_start place: device:<name> only when the work needs that device.`
+      : undefined,
+    PROOF_OF_DONE,
+  ].filter(Boolean).join("\n")
+}
+
 /** What a Fin of a deliberate Apex is told of its Shiver, once. */
 function finRole(apex: string): string {
-  return `You're a ${FIN_WORD} of ${apex}, an ${APEX_WORD} the person keeps. Report to it with agents_report. When another ${FIN_WORD} of ${apex} owns what you need (its files, its branch, an answer only it has), message it directly with agents_send to fin:<name> (queue, or steer when what it's doing now is wrong; at most 3 an hour to one), never for status or thanks; agents_list scope shiver names them.`
+  return `You're a ${FIN_WORD} of ${apex}, an ${APEX_WORD} the person keeps. Report to it with agents_report; anything for another ${APEX_WORD} goes through ${apex}. When another ${FIN_WORD} of ${apex} owns what you need (its files, its branch, an answer only it has), message it directly with agents_send to fin:<name> (queue, or steer when what it's doing now is wrong; at most 3 an hour to one), never for status or thanks; agents_list scope shiver names them.`
 }

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
-import { frontDoorNote, type AgentsApexes, type FrontDoorChild } from "@mako/host/contracts/agent-tools"
+import { FRONT_DOOR_GUIDANCE, frontDoorNote, type AgentsApexes, type FrontDoorChild } from "@mako/host/contracts/agent-tools"
 import { finPolicyNote } from "@mako/host/contracts/fin-tuning"
 import type { Report } from "@mako/host/contracts/agents"
 import { apexAsk } from "@mako/host/contracts/children"
@@ -15,6 +15,8 @@ import { threadEnvironmentInstructions } from "@mako/host/workspaces/thread-envi
 import { digest } from "@mako/host/conversations/agent-wakes"
 import { briefText } from "@mako/host/contracts/children"
 import { namedUuid } from "@mako/host/conversations/cloud-moves"
+import { apexRole, apexSystem } from "@mako/host/conversations/apexes"
+import { planNote } from "@mako/host/contracts/apexes"
 
 /**
  * The cases of `eval:orch-tools`, in T3 Code's MCP tool-use schema rewritten
@@ -34,7 +36,7 @@ const PriorTurn = z.object({
   toolCalls: z.array(z.object({ tool: z.string(), input: z.json(), result: z.json() })).optional(),
 })
 
-export const AREAS = ["route", "stay-native", "dont-spawn", "no-polling", "headless-shell", "place", "native-child", "front-door", "answer", "deliver", "worktree", "pull-request", "app", "browser", "move", "report"] as const
+export const AREAS = ["route", "stay-native", "dont-spawn", "no-polling", "headless-shell", "place", "native-child", "front-door", "answer", "deliver", "worktree", "pull-request", "app", "browser", "move", "report", "plan-upkeep", "proof"] as const
 
 /** The budget each area counts toward, per harness and model: route (moving the Thread itself too) ≥ 90%, front door and answering ≥ 90%, don't spawn ≥ 95%, no polling ≥ 95%, stay native ≥ 85%, Mako's own tools for worktrees, pull requests, the app and the browser ≥ 90%, a Fin's report saying how it went and who must act ≥ 90%. */
 export const BUDGET = {
@@ -45,6 +47,7 @@ export const BUDGET = {
   "stay native": { areas: ["stay-native"], floor: 0.85 },
   "mako tools": { areas: ["worktree", "pull-request", "app", "browser"], floor: 0.9 },
   reports: { areas: ["report"], floor: 0.9 },
+  "notes and proof": { areas: ["plan-upkeep", "proof"], floor: 0.9 },
 } as const satisfies Record<string, { areas: readonly (typeof AREAS)[number][]; floor: number }>
 
 /** One of an Apex's Fins, in minutes ago rather than clock times, so a case reads the same on any day. */
@@ -129,6 +132,18 @@ export const OrchCase = z.object({
     finished: z.array(EvalFinished).optional(),
     /** The person's other Apexes, which the stub answers `agents_list` with `scope: apexes` with. */
     apexes: z.array(EvalApex).optional(),
+    /**
+     * A deliberate Apex's profile and files: the note carries what the host says to one at a turn's start, its role
+     * and briefing (`apexRole`, `apexSystem`), its own rules and its plan (`planNote`), with its peers by name and line.
+     */
+    deliberate: z.object({
+      name: z.string(),
+      description: z.string().optional(),
+      rules: z.string().optional(),
+      plan: z.string(),
+      peers: z.array(z.object({ name: z.string(), line: z.string() })).optional(),
+      devices: z.array(z.object({ name: z.string(), platform: z.string().optional() })).optional(),
+    }).optional(),
   }),
   prompt: z.string(),
   expect: z.object({
@@ -281,12 +296,30 @@ export function caseCallThread(orchCase: OrchCase, project: string): CallThread 
   }
 }
 
+/** What a deliberate Apex's turn opens with, as the host says it: its standing lines, its plan and what needs the person. */
+export function deliberateText(orchCase: OrchCase): string | undefined {
+  const apex = orchCase.setup.deliberate
+  if (!apex) return undefined
+  const peers = (apex.peers ?? []).map((peer) => ({ name: peer.name, handle: threadHandle(namedUuid(`${orchCase.id}:${peer.name}`), NOTE_FOLDERS.main), line: peer.line }))
+  const devices = (apex.devices ?? []).map((device, index) => ({ id: `d${index}`, ...device }))
+  return controlNote([
+    apexRole(apex.name, apex.description),
+    apexSystem(peers, devices),
+    ...(apex.rules ? [`Rules · ${apex.name} (what ${apex.name} itself follows):\n${apex.rules}`] : []),
+    planNote(apex.name, apex.plan) ?? "",
+    // The routing paragraph the host sends an Apex ahead of the person's message; with Fins, their note carries it.
+    ...(orchCase.setup.children?.length ? [] : [`For messages from the person:\n${FRONT_DOOR_GUIDANCE.join("\n")}`]),
+    "Nothing needs the person now.\nDon't message the person about it again: handle what's yours, update your plan, and end your turn with one line, or none.",
+  ].filter(Boolean))
+}
+
 /** What the graded turn opens with: a Fin's brief, the wake its Fins send, or the person's message behind the note an Apex's Fins send ahead of it. */
 export function turnText(orchCase: OrchCase): string {
   if (orchCase.setup.role === "fin") return briefText({ objective: orchCase.prompt }, FIN_NAME)
+  const deliberate = deliberateText(orchCase)
   const wake = wakeText(orchCase)
-  if (wake) return wake
-  const note = [threadNote(orchCase), frontDoorText(orchCase)].filter(Boolean).join("\n\n")
+  if (wake) return deliberate ? `${deliberate}\n\n${wake}` : wake
+  const note = [threadNote(orchCase), deliberate, frontDoorText(orchCase)].filter(Boolean).join("\n\n")
   return note ? `${note}\n\n${orchCase.prompt}` : orchCase.prompt
 }
 
