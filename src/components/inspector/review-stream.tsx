@@ -554,7 +554,7 @@ export function ScopePicker({ scope, workspace, onChoose, turnsOnly = false }: {
           <ChevronDownIcon className="size-3! text-faint/70" />
         </Action>
       </MenuTrigger>
-      <MenuContent align="start" className="max-h-96 w-72 overflow-y-auto">
+      <MenuContent align="start" className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-72">
         {turnsOnly ? null : <ScopeItem on={scope.kind === "uncommitted"} onSelect={() => onChoose(UNCOMMITTED)} title="Uncommitted" detail="What isn't committed yet, staged or not" />}
         {since ? <ScopeItem on={scope.kind === "since" && scope.ref === since.ref} onSelect={() => onChoose({ kind: "since", ...since })} title={since.label} detail="Every commit on this branch and what isn't committed" /> : null}
         {otherTurn ? <ScopeItem on onSelect={() => onChoose(otherTurn)} title="Turn" detail={otherTurn.prompt || "What the agent changed in that answer"} /> : null}
@@ -568,7 +568,7 @@ export function ScopePicker({ scope, workspace, onChoose, turnsOnly = false }: {
                 <span className="block truncate text-label text-faint">{`Any of ${turns.length} turns that changed files here`}</span>
               </span>
             </MenuSubTrigger>
-            <MenuSubContent className="max-h-96 w-80 overflow-y-auto">
+            <MenuSubContent className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-80">
               {turns.map((turn) => (
                 <MenuItem key={turn.scope.requestId} onSelect={() => onChoose(turn.scope)} aria-checked={scope.kind === "turn" && scope.requestId === turn.scope.requestId} role="menuitemradio" data-turn-choice={turn.number}>
                   <CheckIcon className={cn("size-3.5 shrink-0", scope.kind === "turn" && scope.requestId === turn.scope.requestId ? "text-foreground" : "invisible")} />

@@ -31,6 +31,7 @@ const SUITES = [
   "test:fin-pips-ui",
   "test:placed-fin-ui",
   "test:model-connections-ui",
+  "test:model-picker-ui",
   "test:provider-ui",
   "test:side-rail-ui",
   "test:lazy-pieces-ui",

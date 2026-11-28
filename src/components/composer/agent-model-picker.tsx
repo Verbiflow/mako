@@ -1,5 +1,5 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
-import { Fragment, useEffect, useMemo, useState } from "react"
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   AlertCircleIcon,
   ArrowRightIcon,
@@ -415,18 +415,28 @@ function HarnessModels({
 /**
  * A harness's models, searchable once there are many, each with its
  * description, context window and a pin for the loadout.
+ *
+ * Its list is the part of the menu that gives way: the panel is bounded by the
+ * window (`MenuContent`), and the list shrinks inside it and scrolls, so its
+ * end and whatever follows it (the model's options) stay in view. The chosen
+ * model is checked and scrolled into view as the list opens. A letter typed
+ * anywhere in the menu goes to the search, ArrowDown in the search moves to the
+ * first model and Enter there chooses it.
  */
 export function ModelList({
   harness,
   profile,
   failure: loadFailure,
   selected,
+  named = true,
   onChoose,
 }: {
   harness: string
   profile: HarnessProfile | undefined
   failure?: string
   selected: string | undefined
+  /** Heads a short list with the harness's name; off where the menu already says whose models these are. */
+  named?: boolean
   onChoose(model: string): void
 }) {
   useHarnessIdentity()
@@ -439,26 +449,89 @@ export function ModelList({
   )
   const searchable = (profile?.models.length ?? 0) > 8
   const failure = loadFailure ?? profile?.configurationError ?? profile?.error
+  const list = useRef<HTMLDivElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const listed = models.length > 0
+  // While a search narrows the list, it keeps the height it had: a panel placed above its button would otherwise
+  // move under a resting pointer as the list shrinks, and the row that lands beneath it would take focus from the field.
+  const [floor, setFloor] = useState<number | undefined>(undefined)
 
+  // The chosen model in view, within the list alone: scrollIntoView would scroll the panel and the page too. Again
+  // once the panel is placed, since the room Radix finds for it can shrink the list after the first layout.
+  useLayoutEffect(() => {
+    const reveal = () => {
+      const box = list.current
+      const row = box?.querySelector<HTMLElement>("[aria-checked=true]")
+      if (!box || !row) return
+      const top = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop
+      if (top < box.scrollTop || top + row.offsetHeight > box.scrollTop + box.clientHeight)
+        box.scrollTop = top - (box.clientHeight - row.offsetHeight) / 2
+    }
+    reveal()
+    let frame = requestAnimationFrame(() => (frame = requestAnimationFrame(reveal)))
+    return () => cancelAnimationFrame(frame)
+  }, [harness, selected, listed])
+
+  // Type to search: a letter typed on any row goes to the search, ahead of the menu's own typeahead.
+  useEffect(() => {
+    const menu = list.current?.closest<HTMLElement>("[role=menu]")
+    if (!searchable || !menu) return
+    const redirect = (event: KeyboardEvent) => {
+      const field = search.current
+      if (!field || event.target === field || event.metaKey || event.ctrlKey || event.altKey) return
+      const letter = event.key.length === 1 && event.key !== " "
+      if (!letter && !(event.key === "Backspace" && field.value)) return
+      event.stopPropagation()
+      // Focus moves before the key's default action, so the letter lands in the field.
+      field.focus()
+    }
+    // The pointer resting on the menu: Chromium repeats its last position as the rows move under it (a search
+    // narrowing the list, the panel placed again), and Radix would move focus to the row beneath, or to the panel as
+    // the pointer "leaves" a row, out of the field mid-word. Only a pointer that moved speaks for the person.
+    const still = (event: PointerEvent) => {
+      if (event.movementX === 0 && event.movementY === 0 && document.activeElement === search.current) event.stopPropagation()
+    }
+    menu.addEventListener("keydown", redirect, true)
+    menu.addEventListener("pointermove", still, true)
+    menu.addEventListener("pointerout", still, true)
+    return () => {
+      menu.removeEventListener("keydown", redirect, true)
+      menu.removeEventListener("pointermove", still, true)
+      menu.removeEventListener("pointerout", still, true)
+    }
+  }, [searchable])
+
+  const rows = () => [...(list.current?.querySelectorAll<HTMLElement>("[role=menuitemradio]:not([data-disabled])") ?? [])]
   return (
     <>
       {searchable ? (
-        <div className="px-1 pt-1 pb-1.5">
+        <div className="shrink-0 px-1 pt-1 pb-1.5">
           <input
+            ref={search}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            aria-label={`Search ${harnessLabel(harness)} models`}
+            onChange={(event) => {
+              setFloor(event.target.value ? (floor ?? list.current?.clientHeight) : undefined)
+              setQuery(event.target.value)
+            }}
             onKeyDown={(event) => {
-              if (event.key.length === 1 || event.key === "Backspace") event.stopPropagation()
+              if (event.key === "ArrowDown") {
+                event.preventDefault()
+                rows()[0]?.focus()
+              } else if (event.key === "Enter" && query) {
+                event.preventDefault()
+                rows()[0]?.click()
+              } else if (event.key.length === 1 || event.key === "Backspace") event.stopPropagation()
             }}
             placeholder={`Search ${harnessLabel(harness)} models`}
             className="h-7 w-full bg-raised px-2 text-ui placeholder:text-faint focus:outline-none"
           />
         </div>
-      ) : (
+      ) : named ? (
         <MenuLabel>{harnessLabel(harness)}</MenuLabel>
-      )}
+      ) : null}
       {failure ? <p className="px-2 pb-1.5 text-label text-caution">{failure}</p> : null}
-      <div className="max-h-[22rem] overflow-y-auto overscroll-contain">
+      <div ref={list} data-model-list="" style={floor ? { minHeight: floor } : undefined} className="max-h-[22rem] min-h-16 overflow-y-auto overscroll-contain">
         {models.map((model) => {
           const index = loadout.findIndex(
             (entry) => entry.harness === harness && entry.model === model.id
@@ -519,6 +592,8 @@ function ModelRow({
   const note = model.unavailable ?? model.description
   return (
     <MenuItem
+      role="menuitemradio"
+      aria-checked={selected}
       onSelect={onChoose}
       disabled={Boolean(model.unavailable)}
       data-model-unavailable={model.unavailable ? "" : undefined}
@@ -568,7 +643,6 @@ export function ModelOptionRows({ choice }: { choice: ModelChoice }) {
   if (ordered.length === 0 && issues.length === 0 && missing.length === 0) return null
   return (
     <>
-      <MenuSeparator />
       <MenuLabel>{choice.model?.label ?? "Model"} options</MenuLabel>
       {ordered.map((option) =>
         isSwitch(option) ? (

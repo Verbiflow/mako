@@ -1,11 +1,11 @@
-import { useState, type KeyboardEvent } from "react"
+import { useEffect, useRef, useState, type KeyboardEvent } from "react"
 import { notSaved } from "@/lib/quiet-retry"
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, PlusIcon, XIcon } from "lucide-react"
 import type { ResolvedSetting, SessionSettings } from "@mako/sessions/settings"
 import { FIN_RULE_CHARS, FIN_RULES_LIMIT, finPolicyNote, finTuningLine, finTuningWords, type FinPolicy, type FinRule, type FinTarget } from "@mako/host/contracts/fin-tuning"
 import { ModelList, ModelOptionRows, ModelSummary, type ModelChoice } from "@/components/composer/agent-model-picker"
 import { IconAction } from "@/components/ui/kit"
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { harnessLabel } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
@@ -214,9 +214,31 @@ function RuleRow({ index, rule, last, focus, profiles, signedIn, onChange, onMov
 }
 
 /**
+ * The keyboard starts on the chosen harness, where Radix would start on the first row: a frame after the menu
+ * opens, once Radix has placed focus, and only while focus is still the menu's.
+ */
+function StartOnChosen() {
+  const mark = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const menu = mark.current?.closest<HTMLElement>("[role=menu]")
+      const chosen = menu?.querySelector<HTMLElement>("[data-picker-harness][aria-checked=true]")
+      if (chosen && menu?.contains(document.activeElement)) chosen.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  return <span ref={mark} hidden />
+}
+
+/**
  * Where a rule sends a Fin: a harness from the row of marks, then what the person uses there or a model of its own,
  * with its reasoning and speed, from that harness's catalog through the composer's picker. `apexOwn` offers the
  * Apex's own harness, which is what work no rule fits gets until the person picks.
+ *
+ * The row of marks is a choice, not a set of tabs: the marked harness is always the button's, and choosing another
+ * makes it the target ("as you use it") with the menu left open for its models. Pointing at a mark only brightens
+ * it, and only the chosen one sits on a fill, so what the pointer is on never reads as what is chosen.
+ * The menu opens with focus on what's chosen, and fits the window as every menu does (`MenuContent`).
  */
 export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUsed = "The Apex's model there, or the one you last used", onChoose }: {
   target: FinTarget | undefined
@@ -227,7 +249,7 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUs
   asUsed?: string
   onChoose(target: FinTarget | undefined): void
 }) {
-  const [shown, setShown] = useState(target?.harness ?? signedIn[0])
+  const shown = target?.harness ?? signedIn[0]
   const profile = shown ? profiles[shown] : undefined
   const here = target && target.harness === shown ? target : undefined
   const { resolved, model, options } = harnessDefaults(shown ?? "", profile, here?.settings ? { source: "saved", settings: here.settings } : undefined)
@@ -250,7 +272,7 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUs
   const words = target?.settings && finTuningWords(profiles[target.harness]?.models ?? [], target.settings)
   const summary: ModelChoice | undefined = target?.settings ? { ...choice, ...harnessDefaults(target.harness, profiles[target.harness], { source: "saved", settings: target.settings }), harness: target.harness } : undefined
   return (
-    <Menu modal={false} onOpenChange={(open) => open && setShown(target?.harness ?? signedIn[0])}>
+    <Menu modal={false}>
       <MenuTrigger asChild>
         <button
           type="button"
@@ -270,41 +292,55 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUs
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
         </button>
       </MenuTrigger>
-      <MenuContent align="end" className="w-[22rem]">
-        <div role="group" aria-label="Harness" className="flex gap-0.5 px-1 pt-1 pb-1.5">
-          {signedIn.map((harness) => (
-            <MenuItem
-              key={harness}
-              aria-label={harnessLabel(harness)}
-              aria-current={harness === shown || undefined}
-              onSelect={(event) => {
-                event.preventDefault()
-                setShown(harness)
-              }}
-              className={cn("w-auto justify-center px-1.5", harness === shown && "bg-fill-selected")}
-            >
-              <HarnessIcon harness={harness} className="size-4" />
-            </MenuItem>
-          ))}
+      <MenuContent
+        align="end"
+        data-model-picker=""
+        className="w-[22rem]"
+      >
+        <StartOnChosen />
+        <div role="group" aria-label="Harness" className="flex shrink-0 gap-0.5 px-1 pt-1 pb-1.5">
+          {signedIn.map((harness) => {
+            const chosen = harness === target?.harness
+            return (
+              <MenuItem
+                key={harness}
+                role="menuitemradio"
+                aria-checked={chosen}
+                aria-label={harnessLabel(harness)}
+                title={harnessLabel(harness)}
+                data-picker-harness={harness}
+                onSelect={(event) => {
+                  event.preventDefault()
+                  if (!chosen) onChoose({ harness })
+                }}
+                className={cn(
+                  "w-auto justify-center px-1.5 transition-[background-color,opacity] duration-100",
+                  chosen ? "bg-fill-selected data-[highlighted]:bg-fill-selected" : "opacity-50 data-[highlighted]:bg-transparent data-[highlighted]:opacity-100"
+                )}
+              >
+                <HarnessIcon harness={harness} className="size-4" />
+              </MenuItem>
+            )
+          })}
         </div>
         {apexOwn ? (
-          <MenuItem onSelect={() => onChoose(undefined)}>
+          <MenuItem role="menuitemradio" aria-checked={!target} onSelect={() => onChoose(undefined)}>
             <span className="flex-1 truncate">The Apex's own harness</span>
             {target ? null : <CheckIcon className="size-3.5 shrink-0" />}
           </MenuItem>
         ) : null}
         {shown ? (
           <>
-            <MenuItem onSelect={() => choose(undefined)}>
+            <MenuItem role="menuitemradio" aria-checked={Boolean(here && !here.settings)} data-as-used="" onSelect={() => choose(undefined)}>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate">{harnessLabel(shown)}, as you use it</span>
                 <span className="truncate text-label text-faint">{asUsed}</span>
               </span>
               {here && !here.settings ? <CheckIcon className="size-3.5 shrink-0" /> : null}
             </MenuItem>
-            <MenuSeparator />
             <MenuLabel>A model of its own</MenuLabel>
-            <ModelList harness={shown} profile={profile} selected={here?.settings ? model?.id : undefined} onChoose={chooseModel} />
+            {/* Keyed by harness: a search left from another would filter this one's list. */}
+            <ModelList key={shown} harness={shown} named={false} profile={profile} selected={here?.settings ? model?.id : undefined} onChoose={chooseModel} />
             {here?.settings ? <ModelOptionRows choice={choice} /> : null}
           </>
         ) : (

@@ -125,7 +125,7 @@ function FolderPicker({ folders, folder, onChoose }: { folders: readonly { path:
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
         </button>
       </MenuTrigger>
-      <MenuContent align="start" className="max-h-80 w-[22rem] overflow-y-auto">
+      <MenuContent align="start" className="max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] w-[22rem]">
         <MenuLabel>Its Fins work here, and stay here</MenuLabel>
         {folders.slice(0, 20).map((each) => (
           <MenuItem key={each.path} data-apex-folder={each.path} onSelect={() => onChoose(each.path)}>

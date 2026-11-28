@@ -9,7 +9,7 @@ import type { ResolvedSetting, SessionSettings } from "@mako/sessions/settings"
 import { cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT, FIN_LIMIT_MAX, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningSource } from "@mako/host/contracts/fin-tuning"
 import { ModelList, ModelOptionRows, ModelSummary, type ModelChoice } from "@/components/composer/agent-model-picker"
 import { IconAction, Segmented } from "@/components/ui/kit"
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
@@ -238,16 +238,15 @@ function FinPicker({ harness, profile, chosen }: { harness: string; profile: Har
         </button>
       </MenuTrigger>
       <MenuContent align="end" className="w-[21rem]">
-        <MenuItem onSelect={() => save(null)}>
+        <MenuItem role="menuitemradio" aria-checked={!chosen} onSelect={() => save(null)}>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate">Same as you</span>
             <span className="truncate text-label text-faint">Your Apex's model, or the one you last used here</span>
           </span>
           {chosen ? null : <CheckIcon className="size-3.5 shrink-0" />}
         </MenuItem>
-        <MenuSeparator />
         <MenuLabel>A model of its own</MenuLabel>
-        <ModelList harness={harness} profile={profile} selected={chosen ? model?.id : undefined} onChoose={chooseModel} />
+        <ModelList harness={harness} named={false} profile={profile} selected={chosen ? model?.id : undefined} onChoose={chooseModel} />
         {chosen ? <ModelOptionRows choice={choice} /> : null}
         {chosen && resolved.issues.length ? (
           <p className="flex items-start gap-2 px-2 py-1.5 text-label text-caution">

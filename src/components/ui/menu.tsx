@@ -35,7 +35,7 @@ export function ContextMenuContent({
       <Flavor.Provider value="context">
         <ContextMenuPrimitive.Content
           collisionPadding={8}
-          className={cn(panel, "origin-(--radix-context-menu-content-transform-origin)", className)}
+          className={cn(panel, fits.context, "origin-(--radix-context-menu-content-transform-origin)", className)}
           {...props}
         />
       </Flavor.Provider>
@@ -56,12 +56,24 @@ export function MenuRadioGroup(props: ComponentProps<typeof DropdownMenu.RadioGr
   return <DropdownMenu.RadioGroup {...props} />
 }
 
+/**
+ * A panel is a column that never leaves the window: Radix places it on the side with room (flipping and shifting
+ * inside `collisionPadding`) and says how much room that side has, which bounds its height and width (`fits` below).
+ * What's taller scrolls inside it. Rows keep their height (a truncated label would otherwise shrink to nothing), and
+ * a model list (`ModelList`) is the one part that gives way, down to its own minimum, before the panel scrolls.
+ */
 const panel =
-  "overlay-panel z-50 min-w-48 p-1 text-ui text-popover-foreground outline-none " +
+  "overlay-panel z-50 flex min-w-48 flex-col overflow-y-auto overscroll-contain p-1 text-ui text-popover-foreground outline-none " +
+  "*:shrink-0 [&>[data-model-list]]:shrink " +
   "data-open:animate-in data-open:fade-in-0 data-open:zoom-in-98 data-open:duration-140 " +
   "data-[side=top]:data-open:slide-in-from-bottom-1 data-[side=bottom]:data-open:slide-in-from-top-1 " +
   "data-[side=right]:data-open:slide-in-from-left-1 data-[side=left]:data-open:slide-in-from-right-1 " +
   "data-closed:animate-out data-closed:fade-out-0 data-closed:duration-100"
+
+const fits = {
+  dropdown: "max-h-(--radix-dropdown-menu-content-available-height) max-w-(--radix-dropdown-menu-content-available-width)",
+  context: "max-h-(--radix-context-menu-content-available-height) max-w-(--radix-context-menu-content-available-width)",
+}
 
 const row =
   "relative flex min-h-8 cursor-default select-none items-center gap-2 px-2 outline-none " +
@@ -78,7 +90,7 @@ export function MenuContent({
       <DropdownMenu.Content
         sideOffset={sideOffset}
         collisionPadding={8}
-        className={cn(panel, "origin-(--radix-dropdown-menu-content-transform-origin)", className)}
+        className={cn(panel, fits.dropdown, "origin-(--radix-dropdown-menu-content-transform-origin)", className)}
         {...props}
       />
     </DropdownMenu.Portal>
@@ -95,7 +107,7 @@ export function MenuSubContent({
     return (
       <ContextMenuPrimitive.Portal>
         <Flavor.Provider value="context">
-          <ContextMenuPrimitive.SubContent sideOffset={6} alignOffset={-4} collisionPadding={8} className={cn(panel, className)} {...props} />
+          <ContextMenuPrimitive.SubContent sideOffset={6} alignOffset={-4} collisionPadding={8} className={cn(panel, fits.context, className)} {...props} />
         </Flavor.Provider>
       </ContextMenuPrimitive.Portal>
     )
@@ -105,7 +117,7 @@ export function MenuSubContent({
         sideOffset={6}
         alignOffset={-4}
         collisionPadding={8}
-        className={cn(panel, className)}
+        className={cn(panel, fits.dropdown, className)}
         {...props}
       />
     </DropdownMenu.Portal>
