@@ -75,7 +75,10 @@ const decode = (text: string) => text.replace(/&(?:lt|gt|quot|#x27|amp);/g, (ent
  * a tag and the next `>` closes it; the text between tags inside a button is
  * its label.
  */
-function buttons(html: string): string[] {
+function buttons(page: string): string[] {
+  // The update's own controls: About's links at the foot (`data-about-mako`) are read by `aboutButtons`.
+  const foot = page.indexOf("data-about-mako")
+  const html = foot === -1 ? page : page.slice(0, page.lastIndexOf("<", foot))
   const labels: string[] = []
   let label: string | null = null
   for (let at = 0; at < html.length; ) {
@@ -113,6 +116,13 @@ const current = draw({ build: { ...build, revision: UPSTREAM }, checkout: readin
 assert.match(current, /You're already on 079f9b31/)
 assert.match(current, /Your installed app was built from origin\/main at its newest commit\./)
 assert.deepEqual(buttons(current), ["Change…", "Check again"])
+// About folded in at the foot: its links, once, after the update's controls.
+{
+  const at = current.indexOf("data-about-mako")
+  assert.notEqual(at, -1, "Updates ends with what About said")
+  const foot = current.slice(current.lastIndexOf("<", at))
+  for (const link of ["GitHub", "Report an issue", "Elastic License 2.0"]) assert.ok(foot.includes(link), `the foot offers ${link}`)
+}
 
 // Behind with another session's uncommitted files, the day three updates built old code: Build takes the upstream
 // clean and leaves them out, naming each and who changed it; the checkout as it is, with them, stands beside it.

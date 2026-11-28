@@ -2,14 +2,14 @@ import { useCallback, useEffect, useState } from "react"
 import type { SnapshotBudgetSettings } from "@mako/host/contracts/snapshot-budget"
 import type { StorageBudgetSettings } from "@mako/host/contracts/storage"
 import type { ThreadScratchSettings } from "@mako/host/contracts/thread-scratch"
-import type { WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
+import type { WorktreeRetentionReport, WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
 import { Field, ListCard, Select, SettingRow, Toggle } from "@/components/ui/kit"
 import { formatBytes } from "@/lib/format"
 import { readSnapshotBudget, readThreadScratch, readWorktreeRetention, saveSnapshotBudget, saveThreadScratch, saveWorktreeRetention } from "@/state/worktrees"
 
 interface Settings {
   scratch: ThreadScratchSettings | null
-  worktrees: WorktreeRetentionSettings | null
+  worktrees: WorktreeRetentionReport | null
   rewind: SnapshotBudgetSettings | null
 }
 
@@ -23,12 +23,12 @@ export function StorageRetention({ budget, lowBytes, onBudget }: { budget: Stora
   const read = useCallback(() => {
     // Each store answers for itself: one unavailable here leaves the others' settings shown.
     void readThreadScratch().then((report) => setSettings((previous) => ({ ...previous, scratch: report.settings })), failed)
-    void readWorktreeRetention().then((report) => setSettings((previous) => ({ ...previous, worktrees: report.settings })), failed)
+    void readWorktreeRetention().then((report) => setSettings((previous) => ({ ...previous, worktrees: report })), failed)
     void readSnapshotBudget().then((report) => setSettings((previous) => ({ ...previous, rewind: report.settings })), failed)
   }, [])
   useEffect(read, [read])
   const saveScratch = (scratch: ThreadScratchSettings) => void saveThreadScratch(scratch).then((report) => setSettings((previous) => ({ ...previous, scratch: report.settings })), failed)
-  const saveWorktrees = (worktrees: WorktreeRetentionSettings) => void saveWorktreeRetention(worktrees).then((report) => setSettings((previous) => ({ ...previous, worktrees: report.settings })), failed)
+  const saveWorktrees = (worktrees: WorktreeRetentionSettings) => void saveWorktreeRetention(worktrees).then((report) => setSettings((previous) => ({ ...previous, worktrees: report })), failed)
   const saveRewind = (rewind: SnapshotBudgetSettings) => void saveSnapshotBudget(rewind).then((report) => setSettings((previous) => ({ ...previous, rewind: report.settings })), failed)
   const { scratch, worktrees, rewind } = settings
 
@@ -80,14 +80,7 @@ export function StorageRetention({ budget, lowBytes, onBudget }: { budget: Stora
             </Select>
           </SettingRow>
         ) : null}
-        {worktrees ? (
-          <SettingRow
-            title="Worktrees of finished Fins and archived Threads"
-            description={`Retired once clean, pushed and quiet for ${worktrees.days} days. A message to the Thread makes the worktree again on its branch.`}
-          >
-            <Toggle label="Retire the worktrees of finished Fins and archived Threads" on={worktrees.finishedFins !== false} onChange={() => saveWorktrees({ ...worktrees, finishedFins: worktrees.finishedFins === false })} />
-          </SettingRow>
-        ) : null}
+        {worktrees ? <WorktreeRetention report={worktrees} onSave={saveWorktrees} /> : null}
         {rewind ? (
           <SettingRow
             title="Rewind checkpoints"
@@ -112,5 +105,52 @@ export function StorageRetention({ budget, lowBytes, onBudget }: { budget: Stora
       </ListCard>
       {error ? <p className="pt-2 text-label text-removed">{error}</p> : null}
     </section>
+  )
+}
+
+const WORKTREE_MODES = {
+  preview: "Nothing is removed by itself; What can go lists what could be.",
+  packages: "A finished Thread's installed packages go once nothing has its folder open. They come back on the next app start or check.",
+  checkout: "A finished Thread's checkout goes once it's clean, its commits are pushed and it's been quiet these days. Its branch keeps every commit.",
+} satisfies Record<WorktreeRetentionSettings["mode"], string>
+
+/**
+ * What Mako does with the worktrees of finished Threads, and with finished Fins' and archived Threads' (on unless the
+ * person turns it off). While removal is on, each checkout it would take can be kept.
+ */
+function WorktreeRetention({ report, onSave }: { report: WorktreeRetentionReport; onSave: (next: WorktreeRetentionSettings) => void }) {
+  const { settings } = report
+  const keeping = (path: string) => settings.kept.includes(path)
+  return (
+    <>
+      <SettingRow title="Worktrees of finished Threads" description={WORKTREE_MODES[settings.mode]}>
+        <div className="flex items-center gap-2">
+          <Select aria-label="Worktrees of finished Threads" value={settings.mode} onChange={(event) => {
+            const mode = event.target.value
+            if (mode === "preview" || mode === "packages" || mode === "checkout") onSave({ ...settings, mode })
+          }}>
+            <option value="preview">Keep</option>
+            <option value="packages">Remove packages</option>
+            <option value="checkout">Remove the checkout</option>
+          </Select>
+          <Field aria-label="Quiet days before a checkout goes" className="w-14" type="number" min={0} max={3650} value={settings.days} onChange={(event) => {
+            const days = event.target.valueAsNumber
+            if (whole(days, 0, 3650)) onSave({ ...settings, days })
+          }} />
+          <span className="text-label text-faint">days</span>
+        </div>
+      </SettingRow>
+      <SettingRow
+        title="Worktrees of finished Fins and archived Threads"
+        description={`Retired once clean, pushed and quiet for ${settings.days} days, whatever is chosen above. A message to the Thread makes the worktree again on its branch. Off keeps them.`}
+      >
+        <Toggle label="Retire the worktrees of finished Fins and archived Threads" on={settings.finishedFins !== false} onChange={() => onSave({ ...settings, finishedFins: settings.finishedFins === false })} />
+      </SettingRow>
+      {settings.mode === "preview" ? null : report.checkouts.map((row) => (
+        <SettingRow key={row.path} title={`Keep ${row.branch}`} description={row.skip ?? row.checkoutSkip ?? row.packageSkip ?? "Goes at the next pass unless kept."}>
+          <Toggle label={`Keep ${row.branch}`} on={keeping(row.path)} onChange={() => onSave({ ...settings, kept: keeping(row.path) ? settings.kept.filter((path) => path !== row.path) : [...settings.kept, row.path] })} />
+        </SettingRow>
+      ))}
+    </>
   )
 }

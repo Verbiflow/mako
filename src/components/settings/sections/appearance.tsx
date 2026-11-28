@@ -1,12 +1,18 @@
-import { PaletteIcon } from "lucide-react"
-import { AppearanceSection } from "@/components/settings/appearance-section"
+import { SlidersHorizontalIcon } from "lucide-react"
+import { GeneralSection } from "@/components/settings/general-section"
 import type { SettingsSection } from "./manifest"
 
+/** General keeps Appearance's id, so every deep link to it lands here; Editor and Privacy were merged in. */
 export const section = {
   id: "appearance",
-  title: "Appearance",
+  aliases: ["editor", "privacy"],
+  title: "General",
   group: "Desk",
-  icon: PaletteIcon,
-  keywords: ["theme", "dark", "light", "auto", "system", "color"],
-  Component: AppearanceSection,
+  icon: SlidersHorizontalIcon,
+  keywords: [
+    "theme", "dark", "light", "auto", "system", "color", "appearance",
+    "editor", "zed", "cursor", "visual studio code", "vscode", "windsurf", "sublime", "xcode", "open file",
+    "privacy", "telemetry", "analytics", "usage", "error reports", "tracking", "data", "opt out",
+  ],
+  Component: GeneralSection,
 } as const satisfies SettingsSection

@@ -127,12 +127,12 @@ async function checkElectron() {
         }));
         return { images, masks };
       })()`)
-      assert.equal(result.images.length, 3, "Both ocean images and the About icon must mount")
+      assert.equal(result.images.length, 3, "Both ocean images and the app icon must mount")
       for (const image of result.images)
         assert.ok(image.width > 0 && image.height > 0, `${protocol}: asset failed to load: ${image.src}`)
       for (const mask of result.masks)
         assert.ok(mask.width > 0, `${protocol}: ${mask.selector} mask failed to load`)
-      console.log(`${protocol}: ocean artwork, reflection, About icon and all CSS animation masks load`)
+      console.log(`${protocol}: ocean artwork, reflection, app icon and all CSS animation masks load`)
       if (protocol === "http") {
         const blocked = await window.webContents.executeJavaScript(`fetch('mako-app://desk/__mako_file/asset/document.pdf?client=fixture').then(() => false, () => true)`)
         assert.equal(blocked, true, "An unrelated HTTP origin must not read authorized desk files")

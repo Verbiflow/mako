@@ -1,5 +1,6 @@
 import { useEffect } from "react"
-import { ListCard, SettingRow, Toggle } from "@/components/ui/kit"
+import { Action, ListCard, SettingRow, Toggle } from "@/components/ui/kit"
+import { nameThreads, refreshCommitModel, useCommitModelSettings } from "@/state/commit-model"
 import { conversationSettings, useConversationSettings } from "@/state/conversation-settings"
 import { togglePref, usePrefs } from "@/state/prefs"
 import { keepAwake, keepAwakeWarning, useKeepAwake } from "@/state/keep-awake"
@@ -68,6 +69,7 @@ export function ConversationSection() {
           onChange={() => void keepAwake.set({ lidClosed: !awakeLid })}
         />
       </SettingRow>
+      <ThreadTitlesRow />
       <SettingRow
         title="Show reasoning"
         description="Collapsed by default; this hides it entirely"
@@ -79,5 +81,35 @@ export function ConversationSection() {
         />
       </SettingRow>
     </ListCard>
+  )
+}
+
+/**
+ * Whether Threads are titled by the API key that writes commit messages. Off until the person turns it on: a title
+ * sends a Thread's first message to the key's provider, which need not be the one its agent talks to, so the row says
+ * where it goes. With no key, the row offers the place to add one.
+ */
+function ThreadTitlesRow() {
+  const { settings } = useCommitModelSettings()
+  useEffect(() => {
+    void refreshCommitModel()
+  }, [])
+  const key = settings?.work?.commit.resolved
+  const on = settings?.work?.titles === true
+  return (
+    <SettingRow
+      title="Title Threads"
+      description={key
+        ? `Sends a Thread's first message and the start of its answer to ${key.via}, once, for a short title. Only for a Thread its agent hasn't named. Your agents' subscriptions aren't used.`
+        : "Uses the API key that writes commit messages. Until there is one, a Thread keeps the title its agent gave it, or the start of your first message."}
+    >
+      {key ? (
+        <Toggle label="Title Threads" on={on} onChange={() => void nameThreads(!on)} />
+      ) : (
+        <Action tone="outline" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "git#commit-messages" }))}>
+          Add a key
+        </Action>
+      )}
+    </SettingRow>
   )
 }

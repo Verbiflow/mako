@@ -5,13 +5,15 @@ import type { ProjectSettingsView } from "@mako/host/contracts/project-settings"
 import type { ProjectAppSetup, RecipeView } from "@mako/host/contracts/project-app"
 import type { WorktreeBranch } from "@mako/host/contracts/thread-worktrees"
 import { Action, Blank, Chip, Eyebrow, Field, ListCard, ListCardRow, SettingRow } from "@/components/ui/kit"
-import { IfCanReveal } from "@/components/ui/machine-gate"
+import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
+import { tildePath } from "@/lib/project-query"
+import { chooseCloneInto, cloneDirectory, loadFound, useOpenProject, useRecentProjects } from "@/state/open-project"
 import { SearchSelect } from "@/components/ui/search-select"
 import { Shimmer } from "@/components/ui/shimmer"
 import { cn } from "@/lib/utils"
 import { openAppSetup } from "@/state/app-setup"
 import { desktop } from "@/state/desktop"
-import { prefsStore, setProjectHidden, usePrefs } from "@/state/prefs"
+import { prefsStore, setPref, setProjectHidden, usePrefs } from "@/state/prefs"
 import {
   projectSettingsStore,
   readProjectSettings,
@@ -49,6 +51,9 @@ function ProjectList({ onOpen }: { onOpen: (root: string) => void }) {
       <p className="text-ui leading-relaxed text-muted-foreground">
         Each project’s folder, where its new Threads start, how its app installs and runs, and the GitHub repository its cloud Threads use.
       </p>
+      <IfCanChooseFolder>
+        <CloneInto />
+      </IfCanChooseFolder>
       <section className="flex flex-col gap-2" data-projects="active">
         <Eyebrow>Active</Eyebrow>
         {active.length ? (
@@ -435,4 +440,34 @@ function Part({ title, hint, action, children }: { title: string; hint?: string;
 function list(entries: string[], joiner = "and"): string {
   if (entries.length <= 1) return entries.join("")
   return `${entries.slice(0, -1).join(", ")} ${joiner} ${entries.at(-1)}`
+}
+
+/** Where Open project clones and makes projects: a folder of the person's, or where most recent projects sit. */
+function CloneInto() {
+  const chosen = usePrefs((prefs) => prefs.cloneInto)
+  const home = useOpenProject((state) => state.home)
+  const recent = useRecentProjects()
+  useEffect(() => {
+    void loadFound()
+  }, [])
+  const folder = chosen ?? cloneDirectory(recent)
+  return (
+    <ListCard>
+        <SettingRow
+          title="Clone into"
+          description={`${folder ? tildePath(folder, home) : "Your home folder"}${chosen ? "" : ", where most of your recent projects are"}. Open project clones GitHub repositories and makes new projects here.`}
+        >
+          <div className="flex shrink-0 items-center gap-2">
+            {chosen ? (
+              <Action tone="ghost" size="sm" onClick={() => setPref("cloneInto", undefined)}>
+                Use recent projects' folder
+              </Action>
+            ) : null}
+            <Action tone="outline" size="sm" data-clone-into onClick={() => void chooseCloneInto()}>
+              Choose…
+            </Action>
+          </div>
+        </SettingRow>
+    </ListCard>
+  )
 }
