@@ -19,6 +19,7 @@ import {
   digestNote,
   needsChanged,
   parsePlan,
+  planGaps,
   planText,
   routeFor,
   ruleLayerLines,
@@ -143,6 +144,13 @@ try {
   assert.match(lines["rules:you"]!, /none now/, "a layer read before and now empty says so once")
   assert.equal(lines["rules:you-folder"], undefined, "a layer never read and empty adds nothing")
 
+  // ── Gaps in a plan: Fins it says nothing of ──
+  const gapFins = [fin("t1", "widget", { kind: "working" }), fin("t2", "api", { kind: "ended", outcome: "done" }, 5_000), fin("t3", "old", { kind: "ended", outcome: "done" }, 10)]
+  gapFins[1]!.settledAt = 5_000
+  gapFins[2]!.settledAt = 10
+  assert.equal(planGaps(gapFins, "## Now\n- [ ] fin:widget the widget\n- [x] api done\n", 1_000), undefined, "a plan that names them has no gaps")
+  assert.equal(planGaps(gapFins, "## Now\n", 1_000), "Your plan doesn't mention fin:widget (working), fin:api (finished): say where they stand in it before you end this turn.", "one at work and one that ended since its last turn; not one that ended before")
+
   // ── The description ──
   const described = "The iOS and Android apps: features, TestFlight builds and crash fixes.\r\nCovers: apps/mobile, the release lanes.  \n\n\n\nNot: the API (Backend)."
   assert.deepEqual(descriptionParts(described), { line: "The iOS and Android apps: features, TestFlight builds and crash fixes.", more: "Covers: apps/mobile, the release lanes.\n\nNot: the API (Backend)." }, "its line, and the rest tidied")
@@ -244,6 +252,11 @@ try {
   assert.match(first[0]!, /You're new: .*Your description says what you handle/)
   assert.match(first.at(-1)!, /Nothing needs the person now/)
   const standing = service.standing(mobile.conversation, new Set())
+  assert.match(standing["apex-role"]!, /Your files are your memory across turns and sessions/, "its files are its memory")
+  assert.match(standing["apex-role"]!, /add it to RULES\.md under "## Learned" with the date, in the same turn/, "a correction is written into its rules, not memory_save")
+  assert.ok(!standing["apex-role"]!.includes("memory_save"))
+  assert.match(standing["apex-role"]!, /never permission/)
+  assert.match(standing["apex-system"]!, /You're the person's only Apex here\.\nProve significant work works/, "alone, its briefing says so and when to prove work")
   assert.match(standing["apex-role"]!, /You're Mobile, an Apex the person keeps\. What you handle, in the person's words:\nThe iOS and Android apps\nCovers: apps\/mobile\.\nNot: the API \(Backend\)\.\nYou own this area/)
 
   // Its plan and rules, through the tools.
@@ -288,7 +301,10 @@ try {
   const far = thread("claude", elsewhere, "Other folder work")
   const gone = thread("claude", folder, "Old spike")
   archived.add(gone.conversation)
-  const docs = accepted(await service.create({ name: "Docs", cwd: folder, harness: "claude", clientKey: "d" }, "person"))
+  const docs = accepted(await service.create({ name: "Docs", description: "Public docs and the API reference\nNot: the apps (Mobile).", cwd: folder, harness: "claude", clientKey: "d" }, "person"))
+  const briefing = service.standing(mobile.conversation, new Set())["apex-system"]!
+  assert.match(briefing, /^The person's other Apexes \(agents_list scope apexes says more\): Docs \(apex:[\w-]+\): Public docs and the API reference\. Work that's theirs goes to them with agents_send to apex:<handle>/, "its peers by name, handle and line")
+  assert.match(service.standing(docs.conversation, new Set())["apex-system"]!, /Mobile \(apex:/, "each hears of the other")
   const gathered = await service.gather(mobile.thread, [plain.thread, wide.thread, far.thread, gone.thread, docs.thread, mobile.thread, "no such thread"], false, "person")
   const result = accepted(gathered)
   assert.deepEqual(result.moved.map((each) => each.thread), [plain.thread])

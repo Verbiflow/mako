@@ -585,7 +585,7 @@ function doors(): void {
   const advertised = JSON.stringify(z.toJSONSchema(agentToolSchema(list), { io: "input" }))
   assert.ok(advertised.includes('"shiver"') && !advertised.includes(`"${LEGACY_SHIVER_SCOPE}"`), `the schema advertises shiver alone: ${advertised}`)
   assert.match(list.mcp.fields.scope!, /shiver/)
-  assert.match(ORCHESTRATION_INSTRUCTIONS, /scope: apexes.*reading never wakes them/)
+  assert.match(ORCHESTRATION_INSTRUCTIONS, /scope: apexes`, which wakes nobody\): read it before editing shared files or branches, and if this work is one's, say so and offer to send it/)
 }
 
 function replyDigest(): void {

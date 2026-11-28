@@ -307,6 +307,7 @@ export interface RuleLayerLines {
 /** Every standing line a deliberate Apex's reader takes beside the person's: the layers, and what each is to the other. */
 export interface ApexStandingLines extends RuleLayerLines {
   "apex-role"?: string
+  "apex-system"?: string
   "apex-fin-role"?: string
 }
 
@@ -558,6 +559,26 @@ export function apexDigest(fins: readonly NativeAgent[], plan: string | undefine
   }
   digest.new.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
   return digest
+}
+
+/**
+ * The Fins an Apex's plan says nothing of, as one line of its turn's note: those at work, and those that ended since
+ * its last turn (`since`). A fact it reads, not a refusal: it keeps its plan true by its own judgement.
+ */
+export function planGaps(fins: readonly NativeAgent[], plan: string, since: number | undefined): string | undefined {
+  const text = plan.toLowerCase()
+  const said = (name: string) => text.includes(`fin:${name.toLowerCase()}`) || new RegExp(`\\b${name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(text)
+  const gaps: string[] = []
+  for (const agent of fins) {
+    const name = agent.child?.name
+    if (!name || said(name)) continue
+    const group = childGroup(childStateOf(agent))
+    if (group === "working" || group === "queued" || group === "needs") gaps.push(`fin:${name} (${group === "needs" ? "waiting on an answer" : group})`)
+    else if ((group === "done" || group === "failed") && since !== undefined && (agent.settledAt ?? agent.observedAt) > since) gaps.push(`fin:${name} (${group === "done" ? "finished" : "failed"})`)
+  }
+  if (!gaps.length) return undefined
+  const named = gaps.slice(0, 4).join(", ")
+  return `Your plan doesn't mention ${named}${gaps.length > 4 ? ` and ${gaps.length - 4} more` : ""}: say where ${gaps.length === 1 ? "it stands" : "they stand"} in it before you end this turn.`
 }
 
 /** Whether what needs the person is the same set as before: an Apex speaks to them only when it isn't. */

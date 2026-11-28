@@ -201,6 +201,11 @@ const EARLIER_APEX_BRIEFS: ReadonlySet<string> = new Set([
 ])
 /** What a Fin's last report holds when its brief names nothing else: what its Apex reads first. */
 export const FINAL_REPORT = "Your final report reads: Outcome / PR / Needs / Cost / Lesson."
+/**
+ * When work is shown working, said beneath every brief and in a deliberate Apex's briefing: by judgement, not on
+ * every turn. Its Apex reviews it through the finish report it already reads; there's no other review.
+ */
+export const PROOF_OF_DONE = "Prove significant work works: for a feature, UI or UX change, or an interaction bug, show it with Mako Control, a recording for anything interactive and a screenshot for a static result, and attach it to your report. Skip proof for questions, chat and small or non-visual changes; a greeting or a quick answer never gets a recording."
 
 /** What a Fin's first turn reads: who asked, as an agent's words, and everything it knows of the work; a lead's, how it splits its work. */
 export function briefText(brief: Brief, name: string, role?: ChildRole): string {
@@ -212,7 +217,7 @@ export function briefText(brief: Brief, name: string, role?: ChildRole): string 
   ]
   if (brief.doneWhen?.length) lines.push("", "Done when:", ...brief.doneWhen.map((item) => `- ${item}`))
   if (brief.boundaries?.length) lines.push("", "Boundaries:", ...brief.boundaries.map((item) => `- ${item}`))
-  lines.push("", brief.output ? `Your report carries: ${brief.output}` : FINAL_REPORT)
+  lines.push("", brief.output ? `Your report carries: ${brief.output}` : FINAL_REPORT, PROOF_OF_DONE)
   if (role === APEX_ROLE) lines.push("", APEX_BRIEF)
   lines.push("", BRIEF_CLOSE, REPORT_FOLLOW_UP_INSTRUCTIONS)
   return lines.join("\n")
@@ -254,7 +259,7 @@ export function agentWords(text: string): AgentWords | undefined {
   const body = words
     .slice(header[0].length)
     .split("\n")
-    .filter((line) => line !== BRIEF_CLOSE && line !== REPORT_FOLLOW_UP_INSTRUCTIONS && line !== LEGACY_BRIEF_CLOSE && line !== FINAL_REPORT && line !== APEX_BRIEF && !EARLIER_APEX_BRIEFS.has(line) && !briefIntroLine(line) && !(line.startsWith(APEX_NOTE_HEAD) && (line.endsWith(APEX_NOTE_TAIL) || line.endsWith(LEGACY_APEX_NOTE_TAIL))))
+    .filter((line) => line !== BRIEF_CLOSE && line !== REPORT_FOLLOW_UP_INSTRUCTIONS && line !== LEGACY_BRIEF_CLOSE && line !== FINAL_REPORT && line !== PROOF_OF_DONE && line !== APEX_BRIEF && !EARLIER_APEX_BRIEFS.has(line) && !briefIntroLine(line) && !(line.startsWith(APEX_NOTE_HEAD) && (line.endsWith(APEX_NOTE_TAIL) || line.endsWith(LEGACY_APEX_NOTE_TAIL))))
     .join("\n")
     .trim()
   return { from: spoken(header[1]!), body, ...(reports.length && { reports }) }
