@@ -1348,6 +1348,18 @@ Apex's Shiver, Fins message each other directly (`sendToSibling`: queue or steer
 counted in `fin_messages`); an ordinary Apex's still hand work through it (`relayed`). A Fin isn't listed `apex`.
 `npm run test:apexes` covers the contract, the store and the service, and the engine's Shiver.
 
+Which Apex a new Thread's draft belongs to is judged by the person's utility model, never by waking an Apex
+(`contracts/routing.ts`, `conversations/routing.ts`, `mako:apex-route`): one short call on the connection Settings ›
+Git's commit messages use, its spend under "Mako: Routing" in Settings › Usage. Code keeps the guards: a draft under
+six words, Apexes with no description or in another folder, none left (no call), an answer for the same words kept ten
+minutes, a slow answer (four seconds), a malformed one or a handle it wasn't offered read as no answer. The model reads
+each Apex's description, folder, whether it's working and its last three Fins' titles, and answers a level: `clear`
+addresses the draft to that Apex (its "To" chip with why beside it; × keeps it a Thread, not offered again for that
+draft), `likely` offers "Send to" with the second Apex it may be, `unsure` and `none` show nothing. The phone asks its
+Mac's router as it sends and offers the Apexes it names. `test-apex-routing.ts` (in `test:apexes`) holds the guards
+and the reading of answers, `test-apex-route-ui.mjs` the composer, and `eval-orch-tools/route-replay.ts` replays the
+prompt on recorded tasks, by hand.
+
 A Thread has a handle, `mako-7f3k`, to say and type where its title is too long or changes
 (`contracts/thread-handles.ts`). It's worked out from the Thread's ID and never kept, so every device, the cloud and
 a saved transcript say the same one with nothing to sync: twelve characters of a 31-letter alphabet (no 0/o or

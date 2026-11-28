@@ -121,6 +121,7 @@ import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
 import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexProfileResult, ApexRefused, ApexRulesReading, Memory, RuleLayer } from "./apexes.js"
+import type { RouteAnswer, RouteAsk } from "./routing.js"
 import type { SessionReaderHistory } from "./session-reader.js"
 import type { AccountHarness, AccountLogin, AccountLoginResult, AccountProvider, AccountRemovalOutcome, AccountRemovalPlan, AccountUsage, AccountCatalog, ResetCreditOutcome } from "./accounts.js"
 
@@ -314,6 +315,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     gatherIntoApex: (apex: string, threads: string[], confirm?: boolean) => invokeTrustedHost<ApexGatherResult>("mako:apex-gather", apex, threads, confirm),
     apexSeen: (thread: string) => invokeTrustedHost<void>("mako:apex-seen", thread),
     apexPlan: (thread: string) => invokeTrustedHost<ApexPlanReading>("mako:apex-plan-read", thread),
+    routeToApex: (ask: RouteAsk) => invokeTrustedHost<RouteAnswer>("mako:apex-route", ask),
+    draftApexDescription: (conversation: string) => invokeTrustedHost<string | null>("mako:apex-describe-draft", conversation),
     saveApexPlan: (thread: string, text: string) => invokeTrustedHost<ApexPlanReading | ApexRefused>("mako:apex-plan-save", thread, text),
     /** The person answers a question the Apex's plan asks them: their words go to the Apex, and the line leaves Needs you. */
     answerApexPlan: (thread: string, section: string, item: number, answer: string) => invokeTrustedHost<ApexPlanReading | ApexRefused>("mako:apex-plan-answer", thread, section, item, answer),

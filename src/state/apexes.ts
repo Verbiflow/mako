@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from "react"
 import {
   apexDigest,
   parsePlan,
-  routeFor,
   type ApexChange,
   type ApexCreateInput,
   type ApexDigest,
@@ -11,10 +10,10 @@ import {
   type ApexGathered,
   type ApexRulesReading,
   type PersonLayers,
-  type RouteCandidate,
   type RuleLayer,
 } from "@mako/host/contracts/apexes"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
+import type { RouteAnswer } from "@mako/host/contracts/routing"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { threadChildren } from "@/state/acp-state"
 import { useRailAcp } from "@/state/acp-state"
@@ -213,10 +212,32 @@ export function useSeenSince(thread: string | undefined, seenAt: number | undefi
 
 const NONE: readonly NativeAgent[] = []
 
-/** Where a message with no clear owner most likely goes: one Apex, two to choose from, or none. */
-export function routeSuggestion(text: string, folder: string | undefined, apexes: readonly ApexEntry[]) {
-  const candidates: RouteCandidate[] = apexes.map((apex) => ({ thread: apex.thread, name: apex.name, ...(apex.purpose && { purpose: apex.purpose }), ...(apex.folder && { folder: apex.folder }) }))
-  return routeFor(text, folder, candidates)
+/**
+ * Which Apex a new Thread's draft belongs to, asked of the host's router (`mako:apex-route`), which asks the person's
+ * utility model. Nothing to offer when the host can't say, as when no utility model is connected.
+ */
+export async function routeDraft(text: string, folder: string | undefined): Promise<RouteAnswer> {
+  return getMako().routeToApex({ text, ...(folder && { folder }) }).catch((error: Error) => ({ level: "unsure" as const, why: error.message }))
+}
+
+/** A description drafted for a Thread being made an Apex, by the person's utility model; none when it can't. */
+export async function draftApexDescription(conversation: string): Promise<string | undefined> {
+  return (await getMako().draftApexDescription(conversation).catch(() => null)) ?? undefined
+}
+
+/** Drafts whose routed Apex the person took off: not offered again for that draft until it's sent or cleared. */
+export const routeDismissedStore = createStore<{ drafts: Readonly<Record<string, string>> }>({ drafts: {} })
+export const useRouteDismissed = createHook(routeDismissedStore)
+
+/** The person took a routed Apex off this draft: keep it a new Thread. `routed` is the Thread it was routed to. */
+export function dismissRoute(draft: string, routed: string): void {
+  routeDismissedStore.set((state) => ({ drafts: { ...state.drafts, [draft]: routed } }))
+}
+
+/** A draft sent or cleared: what the person dismissed for it goes with it. */
+export function forgetRoute(draft: string): void {
+  if (routeDismissedStore.get().drafts[draft] === undefined) return
+  routeDismissedStore.set((state) => ({ drafts: Object.fromEntries(Object.entries(state.drafts).filter(([key]) => key !== draft)) }))
 }
 
 /** The New Apex form, or Make this an Apex for one conversation, while it's open. */
@@ -270,6 +291,8 @@ export interface ApexAddressee {
   thread: string
   name: string
   conversation: string
+  /** Why the router addressed it here, when it did rather than the person: what its chip's tooltip says. */
+  routed?: string
 }
 export const apexAddresseeStore = createStore<{ to: Readonly<Record<string, ApexAddressee>> }>({ to: {} })
 export const useApexAddressee = createHook(apexAddresseeStore)

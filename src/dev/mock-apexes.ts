@@ -62,7 +62,7 @@ const NEW_PLAN = `# ${APEX_TITLE}
 ## Revisit
 `
 
-export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "apexes" | "createApex" | "promoteApex" | "updateApex" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
+export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
   const now = Date.now()
   let apexes: ApexEntry[] = SCENE
     ? [{
@@ -110,6 +110,16 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
   }
   return {
     apexes: async () => apexes,
+    draftApexDescription: async () => "Release trains and the changelog.\nCovers: release branches, CHANGELOG.md, store submissions.",
+    // The router, as the mock scene answers it: TestFlight or crash work is the polish Apex's clearly, a sheet likely.
+    routeToApex: async ({ text }) => {
+      const words = text.toLowerCase()
+      const apex = apexes.find((each) => each.description)
+      if (!apex) return { level: "none", why: "no Apex says what it handles" }
+      if (/testflight|crash/.test(words)) return { level: "clear", to: apex.thread, why: "TestFlight crash fixes are its area" }
+      if (/sheet|chip/.test(words)) return { level: "likely", to: apex.thread, why: "phone sheets and chips" }
+      return { level: "none", why: "nothing fits" }
+    },
     createApex: async (input) => {
       const thread = crypto.randomUUID()
       const conversation = crypto.randomUUID()

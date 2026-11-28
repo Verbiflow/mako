@@ -162,6 +162,13 @@ async function shoot() {
   await until("!document.querySelector('[data-apex-dialog]')", "made")
   await until(`import('/src/state/apexes.ts').then(({ apexesStore }) => Object.values(apexesStore.get().byThread).some((apex) => apex.name === 'Backend' && apex.description === 'The API and its database.\\nNot: the apps (Mobile).'))`, "the Apex made with its whole description")
 
+  // Make this an Apex: its description drafted from what the Thread did, selected so the person types over it.
+  await evaluate(`import('/src/state/apexes.ts').then(({ openPromoteApex }) => { openPromoteApex('promote-me', 'Release notes'); return true })`)
+  await until("document.querySelector('[data-apex-dialog=promote] [data-apex-field=description]')?.value.startsWith('Release trains')", "the drafted description")
+  assert.match(await evaluate("document.querySelector('[data-apex-dialog=promote] [data-apex-field=description]').value"), /^Release trains and the changelog\.\nCovers: /, "a line, then Covers:")
+  await capture("promote-drafted-dark.png")
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true")
+
   // The Overview edits the whole description in place; Escape puts it back.
   await window.loadURL(`${base}?mock&app=apex&fins=overview&theme=dark`)
   await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")

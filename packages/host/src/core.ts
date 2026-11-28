@@ -264,6 +264,9 @@ interface LateParts {
   automations?: Automations
   /** A fast model's yes or no on an automation trigger's `runWhen`, once the utility models are open. */
   runWhen?: UtilityRunWhen
+  /** The person's utility models, which routing asks (`ApexRouter`); open once Git's methods are declared. */
+  utility?: Pick<ReturnType<typeof declareGitMethods>, "resolve">
+  recordHelperRun?: (run: import("./contracts/usage-ledger.js").HelperRun) => void
   /** Titles a Thread from its first exchange, once the utility models are open (`ThreadTitler`). */
   titles?: ThreadTitler
   updates?: Updates
@@ -1335,6 +1338,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   trace("catalog starting")
   const opened = await openConversations({
     history: () => late.history,
+    // Routing asks the person's utility model, which opens with Git's methods below: until then, nothing to offer.
+    routing: {
+      model: async (onUsage) => {
+        const resolved = await late.utility?.resolve("commit", undefined, onUsage).catch(() => undefined)
+        return resolved?.kind === "ready" ? resolved.model : undefined
+      },
+      record: (run) => late.recordHelperRun?.(run),
+    },
     elsewhere: (id) => late.cloudConversations?.has(id) ?? false,
     watchCheck: (conversation, tier, onEnd) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd) ?? Promise.resolve(false),
     ...(owner.start && { start: owner.start }),
@@ -2350,6 +2361,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
   })
   late.runWhen = new UtilityRunWhen(utilityWork)
+  late.utility = utilityWork
+  late.recordHelperRun = helperRuns.record
   // A fixture desk's store is read-only and its Threads aren't the person's, so it titles none.
   if (store && !fixtureDesk) {
     late.titles = new ThreadTitler({

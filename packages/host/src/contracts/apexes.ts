@@ -683,46 +683,6 @@ export function gatherWords(refused: GatherRefusal, facts: GatherFacts): string 
   }
 }
 
-// ── Routing a message with no clear owner ──
-
-export interface RouteCandidate {
-  thread: string
-  name: string
-  purpose?: string
-  folder?: string
-}
-
-const STOP = new Set("a an and are as at be but by for from has have i in is it its me my of on or our so that the their them this to us we what when where which who will with you your".split(" "))
-
-function words(text: string): Set<string> {
-  return new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2 && !STOP.has(word)).map((word) => word.replace(/(ing|ed|es|s)$/, "")))
-}
-
-/**
- * The Apex a message with no clear owner most likely is for: those in its folder first, then by how many words of the
- * message their name and purpose share (a name counts double). `one` when one fits clearly, `two` when two fit about
- * as well (ask which), or nothing.
- */
-export function routeFor(text: string, folder: string | undefined, apexes: readonly RouteCandidate[]): { kind: "one"; apex: RouteCandidate } | { kind: "two"; apexes: [RouteCandidate, RouteCandidate] } | undefined {
-  const said = words(text)
-  if (!said.size) return undefined
-  const scored = apexes
-    .filter((apex) => !folder || !apex.folder || apex.folder === folder)
-    .map((apex) => {
-      const named = words(apex.name)
-      const purpose = words(apex.purpose ?? "")
-      let score = 0
-      for (const word of said) score += named.has(word) ? 2 : purpose.has(word) ? 1 : 0
-      return { apex, score }
-    })
-    .filter((each) => each.score > 0)
-    .sort((a, b) => b.score - a.score)
-  const [first, second] = scored
-  if (!first) return undefined
-  if (second && second.score * 1.5 >= first.score) return { kind: "two", apexes: [first.apex, second.apex] }
-  return { kind: "one", apex: first.apex }
-}
-
 // ── What the host answers ──
 
 /** An Apex as every window and the phone list it: its profile, where it works, and the conversation that speaks for it. */

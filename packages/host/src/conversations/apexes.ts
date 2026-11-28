@@ -312,6 +312,18 @@ export class Apexes {
     if (described || ruled) hostLog("apexes", "migrated", { described, ruled })
   }
 
+  /** What a Thread has been doing, for a description drafted as it's made an Apex: its title and its Fins' titles. */
+  workOf(conversation: string): { title: string; recent: string[]; folder?: string } | undefined {
+    const store = this.store()
+    const thread = this.threadOf(conversation)
+    if (!store || !thread) return undefined
+    const title = store.thread(ThreadIdSchema.parse(thread))?.title ?? this.deps.live.session(conversation)?.title ?? ""
+    const recent = [...store.edges().children(thread)].sort((a, b) => b.createdAt - a.createdAt).slice(0, 8)
+      .flatMap((edge) => store.thread(edge.child)?.title ?? edge.asked.brief?.objective?.split(/[.\n]/, 1)[0] ?? [])
+    const folder = this.folderOf(conversation)
+    return { title, recent, ...(folder && { folder }) }
+  }
+
   // ── Making one ──
 
   /**

@@ -22,6 +22,8 @@ import {
 } from "../contracts/apexes.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import type { Apexes } from "./apexes.js"
+import { unrouted, type RouteAnswer, type RouteAsk } from "../contracts/routing.js"
+import type { ApexRouter } from "./routing.js"
 
 const UNAVAILABLE: ApexRefused = { refused: "unavailable", why: "Apexes need the Thread store, which didn't open on this host." }
 const MACHINE: ApexRefused = { refused: "not-yours", why: NOT_THE_PERSON }
@@ -35,9 +37,16 @@ const ReaderSchema = z.enum(["apex", "fin"])
  * Deliberate Apexes for every window and device (`mako:apex-*`), and the two tools an agent calls (`apex`,
  * `memory_save`), each the same operation of `Apexes`.
  */
-export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | undefined): void {
+export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | undefined, router: () => ApexRouter | undefined = () => undefined): void {
   const machineAsPerson = (caller: AgentCaller) => caller.kind === "person" && machineCall()
   methods.handle("mako:apexes", (): ApexEntry[] => apexes()?.list() ?? [])
+  // Which Apex a draft belongs to: nothing to offer where there's no router, as there's no utility model.
+  methods.handle("mako:apex-route", async (ask: RouteAsk): Promise<RouteAnswer> => router()?.route(ask) ?? unrouted("no router on this host"))
+  // A description drafted for a Thread being made an Apex; none where there's no utility model.
+  methods.handle("mako:apex-describe-draft", async (conversation: string): Promise<string | null> => {
+    const work = apexes()?.workOf(conversation)
+    return (work && (await router()?.draftDescription(work))) ?? null
+  })
   methods.handle("mako:apex-create", async (input: ApexCreateInput): Promise<ApexCreateResult> => apexes()?.create(input, "person") ?? UNAVAILABLE)
   methods.handle("mako:apex-promote", (conversation: string, change: ApexChange): ApexProfileResult => apexes()?.promote(conversation, change, "person") ?? UNAVAILABLE)
   methods.handle("mako:apex-update", (thread: string, change: ApexChange): ApexProfileResult => apexes()?.update(ThreadIdSchema.parse(thread), change) ?? UNAVAILABLE)

@@ -14,7 +14,7 @@ import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { acp } from "@/state/acp"
 import { acpStore } from "@/state/acp-state"
-import { closeApexDialog, createApex, promoteToApex, useApexDialog } from "@/state/apexes"
+import { closeApexDialog, createApex, draftApexDescription, promoteToApex, useApexDialog } from "@/state/apexes"
 import { useHarnessOrder } from "@/state/harness-order"
 import { useRecentProjects } from "@/state/open-project"
 import { useProviders } from "@/state/providers"
@@ -224,7 +224,26 @@ function PromoteApex({ conversation, name: was }: { conversation: string; name: 
   const [description, setDescription] = useState("")
   const [busy, setBusy] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
+  const describeRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => nameRef.current?.select(), [])
+  // A draft of what it handles, from what the Thread has done: put in while the field is still empty, selected so the
+  // person types over it. None when there's no utility model; the field stays as it was.
+  useEffect(() => {
+    let current = true
+    void draftApexDescription(conversation).then((drafted) => {
+      if (!current || !drafted) return
+      setDescription((typed) => {
+        if (typed) return typed
+        requestAnimationFrame(() => {
+          if (document.activeElement !== nameRef.current) describeRef.current?.select()
+        })
+        return drafted
+      })
+    })
+    return () => {
+      current = false
+    }
+  }, [conversation])
   const ready = Boolean(name.trim()) && fitsAsDescription(description)
   const submit = async () => {
     if (!ready || busy) return
@@ -241,7 +260,7 @@ function PromoteApex({ conversation, name: was }: { conversation: string; name: 
           <input ref={nameRef} data-apex-field="name" className={cn(FIELD, "h-9 text-title")} maxLength={APEX_NAME_CHARS} value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
         <Field label="What it handles" aside={<DescriptionCount value={description} />}>
-          <DescriptionField value={description} onChange={setDescription} placeholder={"Release trains, hotfixes and the changelog.\nCovers: the release branches, the changelog, store submissions.\nNot: feature work (the app's Apexes)."} />
+          <DescriptionField value={description} onChange={setDescription} textareaRef={describeRef} placeholder={"Release trains, hotfixes and the changelog.\nCovers: the release branches, the changelog, store submissions.\nNot: feature work (the app's Apexes)."} />
         </Field>
       </div>
       <Footer busy={busy} ready={ready} label="Make Apex" onSubmit={() => void submit()} />
