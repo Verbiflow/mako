@@ -2,7 +2,7 @@ import { ChevronDownIcon, RotateCcwIcon } from "lucide-react"
 import type { ResolvedSetting, SessionSettings } from "@mako/sessions/settings"
 import { workDefault } from "@mako/host/contracts/harness-defaults"
 import { ModelList, ModelOptionRows, ModelSummary, type ModelChoice } from "@/components/composer/agent-model-picker"
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
 import { harnessLabel } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import type { HarnessProfile } from "@/lib/types"
@@ -68,7 +68,6 @@ export function HarnessDefaultPicker({ harness, profile }: { harness: string; pr
       <MenuContent align="end" className="w-[21rem]">
         <ModelList harness={harness} profile={profile} selected={model?.id} onChoose={chooseModel} />
         <ModelOptionRows choice={choice} />
-        <MenuSeparator />
         {preference ? (
           <MenuItem onSelect={() => resetHarnessDefaults(harness)} className="text-muted-foreground">
             <RotateCcwIcon className="size-3.5 shrink-0" />
