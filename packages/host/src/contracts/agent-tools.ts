@@ -2,7 +2,7 @@ import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import type { ReportAction, ReportActionTarget, ReportActionsPage, ReportDisposition } from "./report-actions.js"
 import type { AccessTier } from "./access.js"
 import { type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
-import { APEX_QUIET, SPLIT_WORK, type Rollup } from "./children.js"
+import { APEX_QUIET, type Rollup } from "./children.js"
 import type { HostCallReplay } from "./host-call-policy.js"
 import { AFTER_LIMIT, type AskOption, type FinAsk } from "./native-agents.js"
 import { TOUCHES_LIMIT } from "./fin-overlap.js"
@@ -767,9 +767,11 @@ const START = [
   "The brief is all it knows; attach Threads it refers to with context, not paths.",
   `To replace a ${FIN_WORD} whose harness ran out or should change, use agents_move instead.`,
   "It returns at once and its reports wake you; don't wait or poll after. Use mode wait only when your next step can't go on without its result: you get it here within " + WAIT_WORDS + ", else your turn ends and the result starts your next.",
-  SPLIT_WORK,
+  `Split only what's independent and big: different files, no decision one needs from another, each worth 15+ minutes; start those in the same turn, with touches. after for a piece that needs another's output; same files: one ${FIN_WORD}, or stacked on its branch. One feature, bug or refactor is one ${FIN_WORD}. Merge results in after-order, check the whole, then tell the person.`,
+  `Split: "Add dark mode to web, iOS and Android" → three ${FIN_WORD}s (web/, ios/, android/) in one turn, then a verifier on the three branches. Serial: "A refunds API, then refunds in the dashboard" → api/ first, the dashboard with after, since it needs the API's shape. Don't split: "Refactor the auth middleware and its call sites" → one ${FIN_WORD}: one change. Yourself: "Bump lodash and fix what breaks" in one package. Another ${APEX_WORD}'s: agents_send to apex:<handle>. Same file: two fixes in invoice.ts → one ${FIN_WORD}, or the second stacked on the first's branch.`,
+  `Don't: start a ${FIN_WORD} for a one-file change; start independent pieces one per turn; split one bug; run two ${FIN_WORD}s on the same files at once; start a ${FIN_WORD} and then do its work; wait on one when you could start the others; merge in finish order when one built on another; say "done" before the combined result passed.`,
   APEX_QUIET,
-  "Pass model, reasoning or fast only as the person said them (\"Codex on high\", \"the fast one\").",
+  "Pass model, reasoning or fast only from a rule or the person's words (\"Codex on high\", \"the fast one\").",
   "Never run an agent CLI with nohup instead: it can't report or ask.",
 ].join(" ")
 
@@ -808,13 +810,13 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         brief: "objective (what and why, with all it needs), doneWhen (the checks that say it's done), boundaries (what not to touch), output (what its report carries; absent: Outcome / PR / Needs / Cost / Lesson).",
         name: `Short, unique among your ${FIN_WORD}s; made from the brief when absent.`,
         harness: "claude, codex, cursor, grok, opencode or devin; yours when absent. If that one's account is at its limit, the person's next harness with room, said in the answer; a named one at its limit is refused with its reset and what else they can use.",
-        model: "Only one the person named, by id or name (\"opus 5.5\"). Absent: their Fins default for the harness, else your model on your harness, else their last one there. One the harness doesn't list is refused with those it does.",
+        model: "A rule's choice or the person's words, by id or name (\"opus 5.5\"); otherwise the defaults: leave it out for their Fins default for the harness, else your model on your harness, else their last one there. One the harness doesn't list is refused with those it does.",
         reasoning: "Only a level the person said (\"on high\"): low, medium, high, xhigh or max, as the model takes. Absent: the model's choice.",
         rule: "The number of the person's rule (in Mako's note) that fits; its harness and model apply, so leave harness, model, reasoning and fast out unless the person named them. Absent: their choice for work no rule fits.",
         fast: "Only when the person asked: true for the fast lane (quicker, pricier), false for standard.",
         access: "plan, chat, ask, edits, auto, full or deny, at most yours (the default). A harness without it runs at its nearest level below; one with none at or below is refused.",
-        place: "Only where the person said: here, device:<name> or cloud. Absent: where you run. To move this Thread's own work to the cloud, use thread_move.",
-        workspace: "Its own worktree on branch (taken if it exists, else made from base), the same branch in every repository of a project folder. Absent: your folder and branch, shared with you: for reading, or one writer. A Fin that edits while you do, or on a branch of its own, needs it.",
+        place: "here, device:<name> or cloud. Absent: where you run. Name one only when the work needs that place: its hardware or apps (a simulator, Windows), the person's open session, or it must go on while this device sleeps; or the person said. Your rules may say where Fins run. To move this Thread's own work to the cloud, use thread_move.",
+        workspace: "Its own worktree on branch (taken if it exists, else made from base), the same branch in every repository of a project folder. Absent: your folder and branch, shared with you: for reading, or one writer. A Fin that edits while you do, or on a branch of its own, needs it; a verifier reads the branches it verifies.",
         title: "A few words the person sees for it.",
         role: `worker (default), reviewer, verifier, researcher, or lead: an ${APEX_WORD} that starts its own ${FIN_WORD}s.`,
         mode: "background (default): returns at once. wait: only when your next step needs its result. Never wait on work that can run while you do other things.",

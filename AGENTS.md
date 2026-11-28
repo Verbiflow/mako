@@ -412,12 +412,15 @@ brief, the Apex's words, not the person's) together
 (`LiveStartOptions.parent`), at an access tier no higher than its Apex's.
 A brief that names no `output` ends saying what its final report reads
 (`FINAL_REPORT`: Outcome / PR / Needs / Cost / Lesson), and a lead's carries
-how an Apex splits work (`APEX_BRIEF`), from the words `agents_start`'s
-description says too (`SPLIT_WORK`, `APEX_QUIET`): map the files each piece
-touches, start every independent piece in one turn, `after` for one that
-needs another's result, a piece on the same lines stacked on that Fin's
-branch and merged after it, and no word to the person on a report that
-changes nothing for them. In the 14 days to 2026-11-26 none of 23 Fins
+how an Apex splits work (`APEX_BRIEF`, `SPLIT_WORK`, `APEX_QUIET`): start every
+independent piece in one turn with its files in `touches`, `after` for one that
+needs another's output, a piece on the same files in the same Fin or stacked on
+its branch, one feature, bug or refactor as one Fin; then merge in after-order,
+check the whole and only then say it's done; and no word to the person on a
+report that changes nothing for them. A deliberate Apex's role line decides who
+does a task before that (`APEX_DECIDE`): another Apex's area goes to it, small
+work is its own turn. `agents_start`'s description says it short, with worked
+examples and what not to do. In the 14 days to 2026-11-26 none of 23 Fins
 started with `after`. The person's card of a brief leaves those lines out
 (`agentWords`, `test:orch-comms`).
 A harness with no mode at or below the tier asked (Cursor's one mode is
