@@ -23,6 +23,7 @@ import { loadUnopened } from "@/state/unopened-conversations"
 import { applyThreadTitles, loadThreadTitles } from "@/state/thread-titles"
 import { applyThreadMarks, loadThreadMarks } from "@/state/thread-marks"
 import { applyApexes, applyApexPlan, applyApexRules, loadApexes } from "@/state/apexes"
+import { applyPauseAll, loadPauseAll } from "@/state/pause-all"
 import { applyWorktreeSummaries, applyWorktreeSummaryChanges, refreshWorktrees, refreshWorktreeSummaries, worktreeSizesWereMeasured } from "@/state/worktrees"
 import { github, githubStore } from "@/state/github"
 import { applyWorkspaceMoves, loadWorkspaceMoves, moveReviews, workspaceMoved } from "@/state/workspace-moves"
@@ -401,6 +402,10 @@ function apply(event: HostEvent) {
   }
   if (event.type === "apexes") {
     applyApexes(event.apexes)
+    return
+  }
+  if (event.type === "pause-all") {
+    applyPauseAll(event.paused)
     return
   }
   if (event.type === "apex-plan") {
@@ -878,6 +883,7 @@ async function loadGroups() {
     quietly("Thread titles", loadThreadTitles).catch((error) => unread("Thread titles", { error })),
     quietly("Thread marks", loadThreadMarks).catch((error) => unread("Thread marks", { error })),
     quietly("Apexes", loadApexes).catch((error) => unread("Apexes", { error })),
+    quietly("Pause all", loadPauseAll).catch((error) => unread("Pause all", { error })),
   ])
 }
 

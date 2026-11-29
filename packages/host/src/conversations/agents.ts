@@ -999,6 +999,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly stopPullWatch: () => void
   /** Fins that read as working and do nothing, each tree on one deadline (`QuietWatch`). */
   readonly quiet: QuietWatch
+  /** Fins the person said to do first (`first`), by Thread, or by queued start's op: Now until their work ends. */
+  private readonly firsts = new Set<string>()
   /** What each quiet Fin's notice read of it: its last step then, and whether that ran. */
   private readonly quietSteps = new Map<string, { since: number; step?: string; running?: true }>()
   /** Threads of one Shiver that changed the same file in one folder, from the writes their calls state (`FinCollisions`). */
@@ -1553,7 +1555,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** Deliberate Apexes (`Apexes`), set once both are built: their rules, plans and digests ride this engine's note. */
-  apexes?: Pick<Apexes, "standing" | "turnLines" | "made">
+  apexes?: Pick<Apexes, "standing" | "turnLines" | "made" | "healthMoved">
 
   /** A start made its Thread a deliberate Apex (`LiveStartOptions.apex`). */
   apexMade(thread: string, apex: ApexStart): void {
@@ -1858,6 +1860,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const child = this.childOfConversation(conversation)
     const edge = child ? this.store()?.edges().of(child) : undefined
     if (child && !this.deps.live.atWork(conversation)) this.quiet.forget(child)
+    // A Fin the person put first is Now until its work ends.
+    if (child && !this.deps.live.atWork(conversation)) this.firsts.delete(child)
     // A stopped Fin's cut turn reports nothing; one closed as finished whose turn ran reports, and opens again (`keepReport`).
     if (edge && !edgeStopped(edge)) {
       this.turnEnded(edge, conversation, request)
@@ -1867,6 +1871,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!edge) this.apexLimit(conversation, request)
     this.backAtBoundary(conversation)
     this.shiverCheckIn(conversation, request)
+    // What an Apex holds, owes and queues moves at a turn's end: its rail row counts it.
+    this.apexes?.healthMoved()
     void this.drain()
     // Where the engine settles anyway: a Fin whose time came since the last pass closes without waiting for the job.
     if (this.finishedDemand.on) this.sweepFinished()
@@ -3384,6 +3390,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         const session = SessionIdSchema.parse(sender.session)
         // Kept before it's sent: a host that stops between the two has counted it, and its repeat sends it.
         const { existed } = store.keepApexMessage({ ...record, ...(input.reply === "none" && { notification: true as const }) })
+        queueMicrotask(() => this.apexes?.healthMoved())
         try {
           this.deps.live.submit(conversation, request, text, [], undefined, undefined, undefined, { kind: "agent", session }, input.reply === "none" ? { notification: true } : {})
         } catch (error) {
@@ -3561,6 +3568,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (ready === "gone") return { refused: "stale-owner", why: "That Apex's conversation isn't on this host." }
     const text = `${mailHeader(mail, now)}\n\n${mail.text}`
     const { existed } = store.keepApexMessage({ ...record, mail: { ...meta, kind: mail.kind } })
+    queueMicrotask(() => this.apexes?.healthMoved())
     if (existed) return { heard: true, deduped: true }
     try {
       this.deps.live.submit(front, request, text, [], undefined, undefined, undefined, { kind: "agent", session: from.session }, {})
@@ -5330,7 +5338,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     for (const spawn of spawns) {
       const queued = read.get(spawn.op)
       const conversation = queued ? this.conversationOf(queued.lead.thread) : undefined
-      classes.set(spawn.op, priorityOf({ personAt: conversation ? personWroteAt(this.deps.live.held(conversation)?.requests) : undefined }, now))
+      classes.set(spawn.op, priorityOf({ personAt: conversation ? personWroteAt(this.deps.live.held(conversation)?.requests) : undefined, first: this.firsts.has(spawn.op) }, now))
     }
     for (const spawn of spawns) {
       if (classes.get(spawn.op) !== "now") continue
@@ -5351,7 +5359,28 @@ export class Agents implements AgentOperations, ConversationChildren {
     const edge = store.edges().of(thread)
     const apex = edge ? this.conversationOf(edge.parent) : undefined
     const apexAt = apex ? personWroteAt(this.deps.live.held(apex)?.requests) : undefined
-    return { priority: priorityOf({ personAt: personWroteAt(this.deps.live.held(conversation)?.requests), lifted: apexAt !== undefined && now - apexAt <= NOW_MS }, now), group: this.rootOf(thread) }
+    return { priority: priorityOf({ personAt: personWroteAt(this.deps.live.held(conversation)?.requests), lifted: apexAt !== undefined && now - apexAt <= NOW_MS, first: this.firsts.has(thread) }, now), group: this.rootOf(thread) }
+  }
+
+  /**
+   * "Do this first", the person's alone (design §21): a Fin of `conversation`'s roster, queued or at work, is served
+   * as Now (its start before every other waiting one, and the next build slot or land) until its work ends. No agent
+   * reaches this: there's no tool for it. False when the row is no Fin of that Apex's here.
+   */
+  first(conversation: string, nativeId: string): boolean {
+    const store = this.store()
+    const agent = this.roster(conversation).find((each) => each.nativeId === nativeId)
+    const child = agent?.child
+    if (!store || !child) return false
+    const edge = store.edges().of(child.thread)
+    const apex = store.journalPlacement(conversation)?.thread
+    // A queued one is its start's op: its row's Thread is a placeholder until it starts.
+    const key = edge ? edge.child : apex ? this.heldFor(apex).find((held) => held.placeholder.child === child.thread)?.op : undefined
+    if (!key) return false
+    this.firsts.add(key)
+    hostLog("agents", "do this first", { conversation, key, queued: !edge })
+    void this.drain()
+    return true
   }
 
   private started(edge: ThreadParent, apex: Apex, deduped: boolean): AgentsStarted {

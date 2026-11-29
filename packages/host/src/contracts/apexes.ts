@@ -697,6 +697,27 @@ export interface ApexEntry extends ApexProfile {
   conversation?: string
   folder?: string
   harness?: string
+  /** What it holds and owes, and how deep its queue is, for its rail row (`ApexHealth`); absent while all are 0. */
+  health?: ApexHealth
+}
+
+/**
+ * An Apex's load at a glance, as its rail row counts it (design §33.4): messages from other Apexes waiting for its next
+ * turn (`waiting`), asks and handoffs it took and hasn't answered (`owes`), and its Fins waiting for room (`queued`).
+ */
+export interface ApexHealth {
+  waiting: number
+  owes: number
+  queued: number
+}
+
+/** "2 messages wait for it · it owes 1 answer · 3 Fins wait for room": an Apex's health in words, for its row's tip. */
+export function healthWords(health: ApexHealth): string[] {
+  return [
+    health.waiting ? `${health.waiting} ${health.waiting === 1 ? "message" : "messages"} from other Apexes wait for its next turn` : undefined,
+    health.owes ? `It owes ${health.owes} ${health.owes === 1 ? "answer" : "answers"}` : undefined,
+    health.queued ? `${health.queued} ${health.queued === 1 ? "Fin waits" : "Fins wait"} for room` : undefined,
+  ].filter((line): line is string => line !== undefined)
 }
 
 export interface ApexRefused {

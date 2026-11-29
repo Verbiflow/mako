@@ -124,6 +124,7 @@ const inputs = {
           .optional(),
       }),
     ]),
+  "mako:agents-first": () => z.tuple([z.string(), z.string()]),
   "mako:agents-go-back": () => z.tuple([z.string()]),
   "mako:agents-link": () =>
     z.tuple([
@@ -2877,6 +2878,9 @@ const inputs = {
         .optional(),
     ]),
   "mako:open-url": () => z.tuple([z.string()]),
+  "mako:pause-all": () => z.tuple([]),
+  "mako:pause-all-resume": () => z.tuple([z.array(z.string()).optional()]),
+  "mako:pause-all-state": () => z.tuple([]),
   "mako:pick-folder": () => z.tuple([z.string().optional()]),
   "mako:plan-build-claim": () =>
     z.tuple([
@@ -4061,6 +4065,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-continue-next", "conversations"],
   ["mako:agents-diagnostics", "conversations"],
   ["mako:agents-direct", "conversations"],
+  ["mako:agents-first", "conversations"],
   ["mako:agents-go-back", "conversations"],
   ["mako:agents-link", "conversations"],
   ["mako:agents-list", "conversations"],
@@ -4348,6 +4353,9 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:open-in-editor", "workspaces"],
   ["mako:open-session", "workspaces"],
   ["mako:open-tab", "workspaces"],
+  ["mako:pause-all", "conversations"],
+  ["mako:pause-all-resume", "conversations"],
+  ["mako:pause-all-state", "conversations"],
   ["mako:pick-folder", "workspaces"],
   ["mako:plan-build-claim", "workspaces"],
   ["mako:plan-build-record", "workspaces"],

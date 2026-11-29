@@ -457,6 +457,9 @@ export function installMockBridge() {
   const nativeRequests: NativeRequest[] = []
   const liveSnapshots = new Map<string, LiveSnapshot>()
   const directCalls: Array<AgentsDirectInput & { conversation: string }> = []
+  let mockPaused: { at: number } | null = null
+  /** The person's "Do this first" presses, as the host heard them. */
+  const firstCalls: { conversation: string; nativeId: string }[] = []
   /** `?app=apex&resting=1`: the Apex's session rests, as a hibernated one does, until the composer's first keys wake it. */
   let apexResting = false
   let apexPrewarms = 0
@@ -648,6 +651,7 @@ export function installMockBridge() {
       /** What the person asked the Apex itself, each a turn of its own; a message straight to a Fin is none. */
       asked: () => liveSnapshots.get(APEX_CONVERSATION)?.requests.length ?? 0,
       directs: () => [...directCalls],
+      firsts: () => [...firstCalls],
       /** The person's answers to Fins' asks, as the Apex's host heard them. */
       responds: () => [...respondCalls],
       agentAsks: () => [...agentAskAnswers],
@@ -3371,6 +3375,22 @@ export function installMockBridge() {
       }
       sideAnswers.set(id, timers)
       return updated
+    },
+    // Pause all, as the host holds it: since when, said to every window.
+    pauseAll: async () => {
+      mockPaused = mockPaused ?? { at: Date.now() }
+      emit({ type: "pause-all", paused: mockPaused })
+      return 1
+    },
+    resumeAll: async (conversations?: string[]) => {
+      if (!conversations) mockPaused = null
+      emit({ type: "pause-all", paused: mockPaused })
+      return 1
+    },
+    pauseAllState: async () => mockPaused,
+    agentsFirst: async (conversation: string, nativeId: string) => {
+      firstCalls.push({ conversation, nativeId })
+      return true
     },
     liveStopAgent: async (id: string, nativeId: string) => {
       const snapshot = liveSnapshots.get(id)

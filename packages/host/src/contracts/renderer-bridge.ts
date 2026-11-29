@@ -566,6 +566,13 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<void>("mako:live-mode", id, modeId),
     liveCancel: (id: string) => invokeTrustedHost<void>("mako:live-cancel", id),
     liveStopAgent: (id: string, nativeId: string) => invokeTrustedHost<boolean>("mako:live-stop-agent", id, nativeId),
+    /** Pause all: every turn on this host stops and every message waits, until Resume. How many conversations it touched. */
+    pauseAll: () => invokeTrustedHost<number>("mako:pause-all"),
+    /** Resume after Pause all: everything, or only `conversations` (an Apex and its Fins). */
+    resumeAll: (conversations?: string[]) => invokeTrustedHost<number>("mako:pause-all-resume", conversations),
+    pauseAllState: () => invokeTrustedHost<{ at: number } | null>("mako:pause-all-state"),
+    /** "Do this first" on a Fin's row: served as Now until its work ends. False when it's no Fin there. */
+    agentsFirst: (conversation: string, nativeId: string) => invokeTrustedHost<boolean>("mako:agents-first", conversation, nativeId),
     liveGoal: (id: string, command: GoalCommand, tuning?: SessionSettings) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-goal", id, command, tuning),
     liveSideQuestion: (id: string, command: SideQuestionCommand) =>

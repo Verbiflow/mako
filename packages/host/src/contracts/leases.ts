@@ -31,8 +31,9 @@ export function personWroteAt(requests: readonly Pick<LiveRequest, "actor" | "cr
  * A Thread's class from facts alone: Now while the person wrote to it within `NOW_MS`; Soon for work a Now Thread
  * waits on (`lifted`); else Background.
  */
-export function priorityOf(facts: { personAt?: number; lifted?: boolean }, now: number): PriorityClass {
-  if (facts.personAt !== undefined && now - facts.personAt <= NOW_MS) return "now"
+export function priorityOf(facts: { personAt?: number; lifted?: boolean; first?: boolean }, now: number): PriorityClass {
+  // The person's "Do this first" on a Fin, or their own message within `NOW_MS`.
+  if (facts.first || (facts.personAt !== undefined && now - facts.personAt <= NOW_MS)) return "now"
   return facts.lifted ? "soon" : "background"
 }
 

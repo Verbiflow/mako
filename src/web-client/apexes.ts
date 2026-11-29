@@ -321,3 +321,25 @@ export async function webRoute(client: WebClient, deviceId: string, text: string
   const ids = [route.to, route.also].filter((id): id is string => id !== undefined)
   return ids.flatMap((id) => apexes.find((apex) => apex.thread === id && apex.deviceId === deviceId && apex.conversation) ?? [])
 }
+
+/** Pause all on each Mac that runs an Apex of the person's, as the phone's header holds it: since when, by Mac. */
+export const webPausedStore = createStore<{ byDevice: Readonly<Record<string, { at: number } | null>> }>({ byDevice: {} })
+export const useWebPaused = createHook(webPausedStore)
+
+/** Whether each of `macs` stands paused, read once a screen shows the header. */
+export async function loadWebPaused(client: WebClient, macs: readonly string[]): Promise<void> {
+  const read = await Promise.all(macs.map(async (mac) => ({ mac, paused: await macCall<{ at: number } | null>(client.gateway, client.deviceId, mac, "mako:pause-all-state", [], { passive: true }).catch(() => undefined) })))
+  const heard: Record<string, { at: number } | null> = {}
+  // A Mac that didn't answer keeps what it said last.
+  for (const { mac, paused } of read) if (paused !== undefined) heard[mac] = paused
+  webPausedStore.set((state) => ({ byDevice: { ...state.byDevice, ...heard } }))
+}
+
+/**
+ * Pause all from the phone (design §21): every Mac that runs one of the person's Apexes stops its turns and holds its
+ * messages, or, `resume`, sends on what it held. The header reads each Mac's word again after.
+ */
+export async function pauseWebMacs(client: WebClient, macs: readonly string[], resume: boolean): Promise<void> {
+  await Promise.all(macs.map((mac) => macCall(client.gateway, client.deviceId, mac, resume ? "mako:pause-all-resume" : "mako:pause-all", []).catch(() => undefined)))
+  await loadWebPaused(client, macs)
+}

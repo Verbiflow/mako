@@ -5,7 +5,7 @@ import { readSnapshotSettlement } from "./live-journal.js"
 import { edgeStopped, FIN_WORD, type LimitNoticeChoice } from "../contracts/agents.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
-import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient, machineCall } from "../base/host-client.js"
 import type { Foreground } from "../base/foreground.js"
 import type { NativeRoutingReading } from "../contracts/native-routing.js"
 import { routeAccepted } from "../contracts/model-routes.js"
@@ -994,6 +994,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     conversations.agents?.threadStopped(id, "stop")
   })
   methods.handle("mako:live-stop-agent", (id: string, nativeId: string) => live.stopNativeAgent(id, nativeId))
+  // Pause all, the person's: every turn here stops and every message waits, until Resume (all, or an Apex's own).
+  methods.handle("mako:pause-all", async (): Promise<number> => (machineCall() ? 0 : live.pauseAll()))
+  methods.handle("mako:pause-all-resume", (conversations?: string[]): number => (machineCall() ? 0 : live.resumeAll(conversations)))
+  methods.handle("mako:pause-all-state", (): { at: number } | null => live.pauseAllState())
+  // "Do this first" on a Fin's row, the person's alone: it's served as Now until its work ends.
+  methods.handle("mako:agents-first", (conversation: string, nativeId: string): boolean => (machineCall() ? false : conversations.agents?.first(conversation, nativeId) ?? false))
   methods.handle("mako:live-goal", async (id: string, command: GoalCommand, tuning?: SessionSettings) => {
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")

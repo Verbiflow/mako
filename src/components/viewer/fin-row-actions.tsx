@@ -3,6 +3,7 @@ import { childStateOf, endedUnfinished } from "@mako/host/contracts/children"
 import { cn } from "@/lib/utils"
 import { acp } from "@/state/acp"
 import { address, addresseeOf } from "@/state/apex-fins"
+import { doThisFirst } from "@/state/pause-all"
 
 /**
  * What the person can do with one Fin, from any row that lists it (the Shiver card, the side rail): write to it, which
@@ -21,7 +22,9 @@ export function FinRowActions({ agent, conversation, always = false, className }
   const message = endedUnfinished(state) ? "Continue" : state.kind === "ended" && state.outcome === "failed" ? "Retry" : state.kind === "ended" && state.outcome === "stopped" ? "Resume" : "Message"
   const canMessage = Boolean(conversation && addressee)
   const canStop = Boolean(conversation && agent.stoppable)
-  if (!canMessage && !canStop) return null
+  // "Do this first": the person's alone, for a Fin that waits for room or works now (design §21).
+  const canFirst = Boolean(conversation && agent.child && (state.kind === "queued" || state.kind === "working"))
+  if (!canMessage && !canStop && !canFirst) return null
   const hint = message === "Message" ? `Write to ${agent.title} from this composer` : `Write to ${agent.title}: your message ${message === "Retry" ? "tries again from where it failed" : message === "Continue" ? "sends it on from where it ended" : "resumes it"}`
   return (
     <span
@@ -45,6 +48,19 @@ export function FinRowActions({ agent, conversation, always = false, className }
           className="pressable h-7 px-2 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground"
         >
           {message}
+        </button>
+      ) : null}
+      {canFirst ? (
+        <button
+          type="button"
+          data-fin-action="first"
+          title={`Do ${agent.title} first: ahead of everything waiting, for room, a build slot or a land, until its work ends`}
+          onClick={() => {
+            if (conversation) void doThisFirst(conversation, agent.nativeId)
+          }}
+          className="pressable h-7 px-2 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground"
+        >
+          Do this first
         </button>
       ) : null}
       {canStop ? (

@@ -3,7 +3,9 @@ import { ListChecksIcon } from "lucide-react"
 import { showSetupChecklist, useSetupLeft } from "@/state/setup-checklist"
 import { FaGithub } from "react-icons/fa"
 import { FcGoogle } from "react-icons/fc"
-import { ChevronRightIcon, CopyIcon, KeyRoundIcon, SettingsIcon } from "lucide-react"
+import { ChevronRightIcon, CopyIcon, KeyRoundIcon, PauseIcon, PlayIcon, SettingsIcon } from "lucide-react"
+import { pauseAll, resumeAll, usePauseAll } from "@/state/pause-all"
+import { formatRelative } from "@/lib/format"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "sonner"
 import { Avatar } from "@/components/ui/avatar"
@@ -55,6 +57,7 @@ export function IdentityMenu() {
       </div>
 
       <div className="border-t border-hairline pt-1.5">
+        <PauseAllRow />
         <FinishSetup />
         <button
           type="button"
@@ -67,6 +70,26 @@ export function IdentityMenu() {
         </button>
       </div>
     </div>
+  )
+}
+
+/**
+ * Pause all (design §21): every turn on this Mac stops and every message waits, the mailboxes holding, until Resume.
+ * One row; while it stands it says since when and offers Resume all.
+ */
+function PauseAllRow() {
+  const paused = usePauseAll((state) => state.paused)
+  return (
+    <button
+      type="button"
+      data-pause-all={paused ? "paused" : "running"}
+      onClick={() => void (paused ? resumeAll() : pauseAll())}
+      className="pressable flex w-full items-center gap-2 px-2 py-1.5 text-left text-ui text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground"
+    >
+      {paused ? <PlayIcon className="size-3.5" /> : <PauseIcon className="size-3.5" />}
+      <span className="flex-1">{paused ? "Resume all work" : "Pause all work"}</span>
+      {paused ? <span className="tabular text-label text-faint">paused {formatRelative(new Date(paused.at).toISOString())}</span> : null}
+    </button>
   )
 }
 
