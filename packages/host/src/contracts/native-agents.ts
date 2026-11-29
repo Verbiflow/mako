@@ -182,6 +182,8 @@ export const NativeAgentObservationSchema = z.object({
       proceed: z.string().max(300).optional(),
       /** Where it runs when that isn't its Apex's device (`place: device:<name>`): its row says the device. */
       place: z.string().max(220).optional(),
+      /** Why Mako put it there when its Apex named no place ("on Studio: here is full"): its row's tip says it. */
+      placedBecause: z.string().max(300).optional(),
       /** The one notice of a limit its tree hit, on the first Fin it touched, until the person has seen it (`limitNoticeLine`). */
       limitNotice: z.object({
         id: z.string().min(1).max(600), line: z.string().max(512), harness: z.string().min(1).max(100),

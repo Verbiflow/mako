@@ -5,7 +5,7 @@ import { DIGEST_HEADINGS } from "@mako/host/contracts/apexes"
 import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
 import { useApex, usePlanNeedsCount } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon } from "lucide-react"
-import { APEX_ROLE, APEX_WORD, FIN_WORD, finsWord } from "@mako/host/contracts/agents"
+import { APEX_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
 import { askWords, childGroup, childLine, childStateOf, childWord, openAsk, rollup, rollupLabel, rollupLine, sameRollup } from "@mako/host/contracts/children"
 import { finTuningLine } from "@mako/host/contracts/fin-tuning"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -242,6 +242,7 @@ const FinRow = memo(function FinRow({
   const said = needs ? askWords(ask) : ticking ? ticked : childLine(state)
   const lead = ask?.on === "lead"
   const line = (lead && said ? `Asking its ${APEX_WORD}: ${said}` : said) || childWord(state)
+  const where = agent.child?.place === "cloud" ? "cloud" : placeDevice(agent.child?.place)
   const tip = [
     childWord(state),
     harnessLabel(agent.provider),
@@ -250,6 +251,8 @@ const FinRow = memo(function FinRow({
     agent.usage?.toolUses !== undefined ? `${agent.usage.toolUses} ${agent.usage.toolUses === 1 ? "tool use" : "tool uses"}` : undefined,
     agent.runsOn?.rule ? `started by your rule: ${agent.runsOn.rule}` : undefined,
     agent.child?.proceed ? `started on files another ${FIN_WORD} edits: ${agent.child.proceed}` : undefined,
+    // Where it runs when that isn't here, and why Mako put it there when its Apex named no place.
+    where ? (agent.child?.placedBecause ? `ran ${agent.child.placedBecause}` : `on ${where}`) : undefined,
   ].filter(Boolean).join(" · ")
   const exit = useExit<HTMLDivElement>(`overview-fin:${group}:${agent.nativeId}`)
   return (
@@ -271,6 +274,7 @@ const FinRow = memo(function FinRow({
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex h-5 min-w-0 items-center gap-2">
             <span className={cn("min-w-0 flex-1 truncate text-ui", needs ? "font-medium text-foreground" : group === "done" ? "text-foreground/70" : "text-foreground")}>{agent.title}</span>
+            {where ? <span data-fin-place={where} className="shrink-0 text-label text-faint">{where}</span> : null}
             {ticking ? null : <ShiverElapsed agent={agent} className="text-label text-faint" />}
           </span>
           <span className={cn("truncate text-label", needs ? "text-foreground/90" : "text-muted-foreground")}>{line}</span>

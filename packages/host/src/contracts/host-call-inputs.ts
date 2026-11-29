@@ -778,6 +778,7 @@ const inputs = {
         context: z.array(z.object({ thread: z.string() })).optional(),
         clientKey: z.string(),
         cwd: z.string().optional(),
+        placedBecause: z.string().optional(),
       }),
     ]),
   "mako:agents-stop": () =>
@@ -2108,6 +2109,7 @@ const inputs = {
                 .optional(),
               touches: z.array(z.string()).optional(),
               proceed: z.string().optional(),
+              placedBecause: z.string().optional(),
             }),
             parentSession: z.string(),
             startedBy: z.union([

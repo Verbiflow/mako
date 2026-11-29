@@ -4489,7 +4489,11 @@ phone the Apexes come first, Needs you, Running and Done today, each group shown
 only when it has rows (`ApexGlance`), and its + opens New Apex: Name, What it
 handles and Folder, made on the Mac through `mako:apex-create`, with no device
 field (`NewApexSheet`). `test-between-apexes.ts` and `test-surfaces-ui.mjs` hold
-them.
+them. A description an Apex proposed (`ApexProfile.proposed`) is a card under its description in the Overview,
+"Proposed by Mobile", the words it adds and drops (`wordDiff`), why, then Use this, Edit (its words in the field) and
+×, and a row in the Inbox's Proposed with Use this (`DescriptionProposalRow`). A Fin Mako placed on another device
+names it on its row, and its tip says why (`ChildSpec.placedBecause`, kept from the start's answer; a caller's own is
+dropped). `test-apex-proposal-ui.mjs` holds them.
 
 ## The calm rail
 

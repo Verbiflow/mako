@@ -933,6 +933,10 @@ async function placedByFacts(): Promise<void> {
     const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: "sidebar", clientKey: "auto", cwd: mac.world.root }))
     assert.match(fin.placedBecause ?? "", /^on Studio: here is full \(.+\), and Studio had room for \d+ more$/, JSON.stringify(fin))
     assert.ok(fin.child && studio.world.store.edges().of(fin.child)?.remote, "it runs on the Studio, as a Fin of the MacBook's Apex")
+    // Its Apex's record keeps why, for its row's tip there; a caller can't write that reason itself.
+    assert.equal(mac.world.store.edges().of(fin.child)?.asked.placedBecause, fin.placedBecause, "the edge keeps why Mako placed it")
+    const said = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the header." }, harness: "codex", name: "header", clientKey: "named", cwd: mac.world.root, place: "device:Studio", placedBecause: "because I said so" }))
+    assert.equal(said.child ? mac.world.store.edges().of(said.child)?.asked.placedBecause : undefined, undefined, "a caller's own placedBecause is dropped")
     assert.deepEqual(started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: "sidebar", clientKey: "auto", cwd: mac.world.root })).child, fin.child, "a repeat is the same Fin")
     studio.offline()
     const refused = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "footer", clientKey: "auto-2", cwd: mac.world.root })

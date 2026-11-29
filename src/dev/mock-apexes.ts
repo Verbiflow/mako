@@ -65,6 +65,8 @@ const NEW_PLAN = `# ${APEX_TITLE}
 
 /** Routing's mock: records a scene adds (`window.apexScene.routed`), and with `&routing` a cluster of unowned work. */
 const ROUTING = SEARCH.has("routing")
+/** `&proposed`: the Apex proposed a new description, waiting for the person (`ApexProfile.proposed`). */
+const PROPOSED = SEARCH.has("proposed")
 /** The second Apex a routing scene has, which a routed task's line offers. */
 export const MOCK_BACKEND_THREAD = "1ead1ead-3000-4000-8000-00000000b4ck"
 export const mockRoutingRecords: RoutingRecord[] = []
@@ -84,6 +86,7 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
         conversation: APEX_CONVERSATION,
         folder: APEX_CWD,
         harness: "claude",
+        ...(PROPOSED && { proposed: { text: "Phone and iPad polish before 0.9: notices, sheets, chips, dictation and widgets.\nCovers: the web client's phone and iPad forms, sheets, chips, dictation and the home-screen widgets.\nNot: the desk (Desk), the host (Host).", why: "You've sent me the widget work twice and I did it.", at: now - 20 * 60_000 } }),
       }, ...(ROUTING ? [{
         thread: MOCK_BACKEND_THREAD,
         name: "Backend",
