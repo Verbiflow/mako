@@ -5,6 +5,8 @@ import { join } from "node:path"
 import { inServiceOrder, NOW_MS, personWroteAt, priorityOf, waitWords } from "@mako/host/contracts/leases"
 import { BuildSlots } from "@mako/host/workspaces/build-slots"
 import { AgentsWorld } from "./lib/agents-world.ts"
+import { randomUUID } from "node:crypto"
+import { PrincipalIdSchema, SessionIdSchema } from "@mako/host/contracts/thread-identity"
 
 /**
  * One lease vocabulary and priority classes (`contracts/leases.ts`): Now (the person wrote within ten minutes), Soon
@@ -30,7 +32,9 @@ try {
     assert.equal(priorityOf({ personAt: now - NOW_MS - 1 }, now), "background", "past ten minutes it's routine")
     assert.equal(priorityOf({ lifted: true }, now), "soon", "what Now waits on")
     assert.equal(priorityOf({ personAt: now, lifted: true }, now), "now")
-    assert.equal(personWroteAt([{ createdAt: 5 }, { actor: { kind: "agent", session: "s" }, createdAt: 9 }, { actor: { kind: "person" }, createdAt: 7 }]), 7, "only the person's own messages count, never an agent's")
+    const agent = { kind: "agent", session: SessionIdSchema.parse(randomUUID()) } as const
+    const person = { kind: "person", principal: PrincipalIdSchema.parse(randomUUID()) } as const
+    assert.equal(personWroteAt([{ createdAt: 5 }, { actor: agent, createdAt: 9 }, { actor: person, createdAt: 7 }]), 7, "only the person's own messages count, never an agent's")
     assert.equal(personWroteAt([{ actor: { kind: "service", name: "apex" }, createdAt: 9 }]), undefined, "nor Mako's")
   }
   console.log("classes: from what the person did, never an agent's word")
