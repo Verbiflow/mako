@@ -40,6 +40,8 @@ import {
   ruleLayerLines,
   ruleParts,
   seedPlan,
+  BETWEEN_APEXES_MS,
+  type BetweenRow,
   type ApexActInput,
   type ApexActResult,
   type ApexChange,
@@ -69,6 +71,7 @@ import {
   type RuleLayer,
   type RuleReading,
 } from "../contracts/apexes.js"
+import { ApexMailSchema } from "@mako/protocol/apex-mail"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveStartOptions, LiveSummary } from "../contracts/live-conversations.js"
 import type { LiveSessionState, PromptAttachment } from "../contracts/providers-acp.js"
@@ -127,6 +130,9 @@ export interface ApexesDeps {
   accountApexes?(): readonly AccountApex[]
   now?(): number
 }
+
+/** A message waiting to post, as the outbox keeps it (`apex-mail.ts`): its message, read here for the Overview. */
+const MailOutSchema = z.object({ mail: z.lazy(() => ApexMailSchema) })
 
 /** The account's other devices as the briefing last read them, and whether it's reading them again. */
 interface KnownDevices {
@@ -319,6 +325,40 @@ export class Apexes {
       }
     }
     if (described || ruled) hostLog("apexes", "migrated", { described, ruled })
+  }
+
+  /**
+   * The messages between this Apex and the others in the last week, newest first (`BetweenRow`): what it was sent and
+   * sent, here or through the account, and the mail the account hasn't taken yet, which waits as held.
+   */
+  between(thread: string): BetweenRow[] {
+    const store = this.store()
+    if (!store) return []
+    const now = this.now()
+    const nameOf = (other: string) => {
+      const conversation = this.deps.agents()?.conversationFor(other)
+      return store.apex(other)?.name ?? store.thread(ThreadIdSchema.parse(other))?.title ?? (conversation && this.deps.live.session(conversation)?.title) ?? "another Thread"
+    }
+    const rows: BetweenRow[] = store.apexMessagesOf(thread, now - BETWEEN_APEXES_MS).map((message) => {
+      const way = message.thread === thread ? "in" : "out"
+      const kind = message.mail?.kind ?? "ask"
+      const peer = way === "in" ? message.mail?.from.name ?? nameOf(message.sender.thread) : nameOf(message.thread)
+      const state: BetweenRow["state"] = message.reply ? "answered" : kind === "ask" || kind === "handoff" ? (message.notification ? "delivered" : "owed") : "delivered"
+      const text = message.mail?.text?.split("\n", 1)[0]?.slice(0, 200)
+      return {
+        key: message.request, at: message.at, way, peer, kind, state,
+        ...(text && { text }),
+        ...(message.mail?.task && { task: message.mail.task }),
+        ...(message.reply && { answeredAt: message.reply.at }),
+        conversation: way === "in" ? message.conversation : this.deps.agents()?.conversationFor(message.thread) ?? message.conversation,
+      }
+    })
+    for (const out of store.mailOut()) {
+      const mail = MailOutSchema.safeParse(JSON.parse(out.record)).data?.mail
+      if (!mail || mail.from.thread !== thread) continue
+      rows.push({ key: out.id, at: out.at, way: "out", peer: mail.to.name ?? "another Apex", kind: mail.kind, state: "held", text: mail.text.split("\n", 1)[0]!.slice(0, 200), ...(mail.task && { task: mail.task }) })
+    }
+    return rows.sort((a, b) => b.at - a.at).slice(0, 40)
   }
 
   /** What a Thread has been doing, for a description drafted as it's made an Apex: its title and its Fins' titles. */

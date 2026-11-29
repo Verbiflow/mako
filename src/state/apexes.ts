@@ -13,6 +13,7 @@ import {
   type RuleLayer,
 } from "@mako/host/contracts/apexes"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
+import type { BetweenRow } from "@mako/host/contracts/apexes"
 import type { RouteAnswer } from "@mako/host/contracts/routing"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { threadChildren } from "@/state/acp-state"
@@ -368,4 +369,16 @@ export async function answerPlan(thread: string, section: string, index: number,
   }
   applyApexPlan(thread, saved.text)
   return true
+}
+
+/** Each Apex's Between Apexes list as its host last said it (`mako:apex-between`), by Thread. */
+const betweenStore = createStore<{ rows: Readonly<Record<string, readonly BetweenRow[]>> }>({ rows: {} })
+export const useBetween = createHook(betweenStore)
+export const betweenApexesStore = betweenStore
+
+/** Reads an Apex's Between Apexes list again; a host that can't say leaves the last one. */
+export async function loadBetween(thread: string): Promise<void> {
+  if (!hasBridge()) return
+  const rows = await getMako().apexBetween(thread).catch(() => undefined)
+  if (rows) betweenStore.set({ rows: { ...betweenStore.get().rows, [thread]: rows } })
 }

@@ -2116,6 +2116,11 @@ export class ThreadStore {
     })
   }
 
+  /** The messages a Thread sent another or was sent, since `since`, newest first: its Between Apexes list. */
+  apexMessagesOf(thread: string, since: number): ApexMessage[] {
+    return this.sql("SELECT record FROM apex_messages WHERE (thread = ? OR sender_thread = ?) AND at > ? ORDER BY at DESC LIMIT 60").all(thread, thread, since).map(apexMessage)
+  }
+
   /** A message to another Apex by its request, while it's kept. */
   apexMessage(request: string): ApexMessage | undefined {
     this.syncVersion()

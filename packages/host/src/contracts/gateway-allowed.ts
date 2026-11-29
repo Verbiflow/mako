@@ -29,6 +29,9 @@ const ALLOWED: readonly string[] = [
   // An Apex's digest and plan on the phone and iPad: read, and a plan line checked off.
   "mako:apexes",
   "mako:apex-plan-read",
+  // An Apex's Between Apexes list and a New Apex, from the phone's and the browser's Overview and New Apex form.
+  "mako:apex-between",
+  "mako:apex-create",
   "mako:apex-plan-check",
   "mako:apex-plan-answer",
   "mako:apex-seen",

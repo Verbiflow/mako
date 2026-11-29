@@ -4477,6 +4477,20 @@ menu draft the recipe change in a new Thread for the person to send. No value
 is ever shown. `packages/protocol/test/setup.mjs` (in `test:protocol`) covers the
 rows and words; `npm run test:setup` the host's readings and brokers.
 
+An Apex's Overview lists its messages with the other Apexes for a week, below
+its Fins (`BetweenSection`, `Apexes.between`, `mako:apex-between`): when,
+which way and with whom, the kind, its first words or task, and where it stands
+(held, owed, answered), each row opening the Thread it's in, with no Retry since
+the account sends again by itself. Heard messages are kept that week
+(`BETWEEN_APEXES_MS`). A message from another Apex is one divider line in its
+recipient's transcript, "From Mobile · handoff" with its task, then its words,
+read back from the header its agent reads (`mailWords`, `ApexMailLine`). On the
+phone the Apexes come first, Needs you, Running and Done today, each group shown
+only when it has rows (`ApexGlance`), and its + opens New Apex: Name, What it
+handles and Folder, made on the Mac through `mako:apex-create`, with no device
+field (`NewApexSheet`). `test-between-apexes.ts` and `test-surfaces-ui.mjs` hold
+them.
+
 ## The calm rail
 
 The left rail at rest draws a row's fin, its title and its time, and nothing else; the rest is under the pointer, on

@@ -210,7 +210,7 @@ import { localWords } from "@mako/protocol/computer-words"
 import { PollAnswers, turnOf } from "../base/poll-answers.js"
 import { AFTER_LIST, AFTER_READ, AFTER_WAIT_TIMEOUT, FINS_WAKE, unchangedNext } from "../contracts/poll-words.js"
 import type { Apexes } from "./apexes.js"
-import { apexDescription, descriptionParts, type ApexStandingLines, type ApexStart } from "../contracts/apexes.js"
+import { apexDescription, BETWEEN_APEXES_MS, descriptionParts, type ApexStandingLines, type ApexStart } from "../contracts/apexes.js"
 
 const NONE: readonly NativeAgent[] = []
 /** How long `agents_move` holds its answer for the switch to settle: within the door's window, and a failure later reports. */
@@ -3353,7 +3353,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const guarded = chainGuard(kind, chain, targetSession, name, (session) => this.apexNameOfSession(session))
     if (guarded) return this.refuse(op, guarded.refused, guarded.why)
     const request = namedUuid(op)
-    store.pruneApexMessages(now - HOUR_MS, now - APEX_REPLY_KEPT_MS)
+    store.pruneApexMessages(now - BETWEEN_APEXES_MS, now - APEX_REPLY_KEPT_MS)
     // One kept already was counted as it was sent: a repeat of it past the limit still answers the first.
     const recent = store.apexMessage(request) ? [] : store.apexSends(sender.thread, target.thread, now - HOUR_MS)
     if (kind !== "answer" && recent.length >= APEX_SENDS_PER_HOUR) {
@@ -9402,7 +9402,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!store?.writable) return
     const now = this.now()
     store.settleApexMessage(request, now)
-    store.pruneApexMessages(now - HOUR_MS, now - APEX_REPLY_KEPT_MS)
+    store.pruneApexMessages(now - BETWEEN_APEXES_MS, now - APEX_REPLY_KEPT_MS)
   }
 
   /**
@@ -9413,7 +9413,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private resumeApexMessages(store: ThreadStore): void {
     if (!store.writable) return
     const now = this.now()
-    store.pruneApexMessages(now - HOUR_MS, now - APEX_REPLY_KEPT_MS)
+    store.pruneApexMessages(now - BETWEEN_APEXES_MS, now - APEX_REPLY_KEPT_MS)
     for (const ask of store.owedApexMessages()) {
       if (ask.reply) {
         this.apexReplyNotice(ask, "in-order")

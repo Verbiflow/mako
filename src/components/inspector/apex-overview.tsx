@@ -2,7 +2,7 @@ import { ExitScene } from "@/components/ui/exit"
 import { useExit } from "@/components/ui/exit-motion"
 import { Fragment, memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react"
 import { DIGEST_HEADINGS } from "@mako/host/contracts/apexes"
-import { ApexHeader, NewSection, PlanNeeds, PlanSection, RulesSection } from "@/components/apexes/apex-overview-parts"
+import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
 import { useApex, usePlanNeedsCount } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon } from "lucide-react"
 import { APEX_ROLE, APEX_WORD, FIN_WORD, finsWord } from "@mako/host/contracts/agents"
@@ -113,6 +113,7 @@ export function ApexOverview({
         </Fragment>
       ))}
       <PullsSection thread={thread} conversation={conversation} apexTitle={apexTitle} />
+      {deliberate ? <BetweenSection apex={deliberate} /> : null}
       {deliberate ? <PlanSection apex={deliberate} /> : null}
       {deliberate ? <RulesSection apex={deliberate} /> : null}
     </section>

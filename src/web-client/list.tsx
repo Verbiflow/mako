@@ -27,6 +27,8 @@ import { cn } from "@/lib/utils"
 import { useAccountList, type AccountListState } from "./account-list"
 import { useWebClient } from "./client"
 import { useWebApexesOf, useWebPlanAsks } from "./apexes"
+import { ApexGlance } from "./apex-glance"
+import { NewApexSheet } from "./new-apex"
 import { useDelayedStatus } from "./delayed-status"
 import { InstallCard } from "./install-card"
 import { usePullToRefresh } from "./pull"
@@ -141,6 +143,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
     }
   }
   const [showArchived, setShowArchived] = useState(false)
+  const [newApex, setNewApex] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const dock = useRef<HTMLDivElement>(null)
@@ -186,6 +189,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
             <EmptyList answered={list.phase === "live" || list.asOf !== undefined} onNew={onNew} />
           ) : groups.length ? (
             <>
+              <ApexGlance threads={threads} planAsks={planAsks} onOpen={onOpen} onNewApex={() => setNewApex(true)} now={now} />
               <h2 data-list-heading className="web-section-label pt-4">
                 Projects
               </h2>
@@ -224,6 +228,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
         )}
         <InstallCard />
       </div>
+      <NewApexSheet open={newApex} onDismiss={() => setNewApex(false)} />
       <RowMenu
         key={menu?.serial}
         thread={menu?.thread}
