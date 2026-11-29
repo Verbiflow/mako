@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { createInterface } from "node:readline"
 import { z } from "zod"
@@ -8,6 +8,8 @@ import { recordsOverHttp } from "@mako/protocol/records-http"
 import type { ThreadRef } from "./format.js"
 import { NativeStores } from "./read-only-sqlite.js"
 import { RecordStore } from "./record-store.js"
+import { statRecord } from "./record-files.js"
+import { placeCopy, writeCopy, type WrittenCopy } from "./copy-writes.js"
 import type { RecordRemote, RecordsLink } from "./record-sync.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { ScopedUploads, type SyncScope, type UploadsStatus } from "./scoped-uploads.js"
@@ -46,8 +48,8 @@ const BUSY_EVERY_MS = 1_000
 /** And one at rest since before today, after it last went. */
 const REST_EVERY_MS = 60_000
 /**
- * Any copy waits this long for each MiB its last one held, whatever its tier: each copy is written and captured whole,
- * about 4 ms of work a MiB, so a 146 MB Session at work goes about every 15 s at under a twentieth of a core. Writing
+ * Any copy waits this long for each MiB its last one held, whatever its tier: each copy was written and captured whole,
+ * about 4 ms of work a MiB (now about 1 ms, most of it digesting it, where it only grew: `writeCopy`), so a 146 MB Session at work goes about every 15 s at under a twentieth of a core. Writing
  * no longer holds the catalog's thread (`COPY_SLICE_ENTRIES`); this paces only the work. It was 2 s a MiB while a
  * copy was written in one go, which held the thread 1 to 7 s, timed out the sync status, and put a large Session's
  * copy five minutes behind.
@@ -77,8 +79,9 @@ const TIDIED = "tidied-at"
 /**
  * Where a Session's copy is written, under the copies' folder. Not `.jsonl`: the record store takes a `.jsonl` file
  * that grew as an append, checking only its old end (a harness's transcript is only ever appended to), while a copy's
- * header changes with every write and an entry can change in place, so each copy is taken whole, and content-defined
- * chunks still carry only what changed.
+ * header changes with every write and an entry can change in place, so each copy is taken as a whole version, and
+ * content-defined chunks still carry only what changed. Its writer says what of it it kept (`writeCopy`), so the
+ * capture cuts and hashes only the rest.
  */
 export function copyFile(folder: string, harness: string, nativeId: string): string {
   return join(folder, "files", copyName(harness, nativeId))
@@ -377,35 +380,37 @@ export class ReadingCopies {
     const temporary = `${file}.${process.pid}.tmp`
     // A slice of entries at a time, as the view keeps them, the thread free between slices: a 146 MB copy written in
     // one go held it 1 to 7 s. A view written again meanwhile is closed under the copy, which then waits for the next
-    // look, whose stamp is the new one's.
-    const handle = await open(temporary, "w")
-    let bytes = 0
-    try {
-      const write = async (parts: Uint8Array[]) => {
-        for (const part of parts) bytes += part.byteLength
-        await handle.writev(parts)
-      }
-      await write([Buffer.from(JSON.stringify(header)), NEWLINE])
+    // look, whose stamp is the new one's. What the copy before already holds isn't written again (`writeCopy`).
+    const frames = this.#frames
+    const stopped = () => this.#stopped
+    const slices = async function* () {
       for (let start = 0; start < view.total; start += COPY_SLICE_ENTRIES) {
-        const lines = await view.json(start, Math.min(view.total, start + COPY_SLICE_ENTRIES), this.#frames)
-        if (lines.length) await write(lines.flatMap((line) => [line, NEWLINE]))
-        if (this.#stopped) break
+        const lines = await view.json(start, Math.min(view.total, start + COPY_SLICE_ENTRIES), frames)
+        // Stopping ends the write before its head goes: one written in place keeps the head before, out of date.
+        if (stopped()) throw new Error("stopped")
+        if (lines.length) yield lines.flatMap((line) => [line, NEWLINE])
       }
+      if (stopped()) throw new Error("stopped")
+    }
+    let written: WrittenCopy
+    try {
+      written = await writeCopy(file, temporary, Buffer.from(`${JSON.stringify(header)}\n`), slices())
     } catch (error) {
-      await handle.close()
       await rm(temporary, { force: true })
+      if (this.#stopped) return
       this.#log("info", "a copy was left for the next look", { harness: session.harness, nativeId: session.nativeId, error: error instanceof Error ? error.message : String(error) })
       return
     }
-    await handle.close()
     if (this.#stopped) {
       await rm(temporary, { force: true })
       return
     }
-    await rename(temporary, file)
+    await placeCopy(file, temporary, written)
     const root = join(this.#folder, "files")
-    await this.#open().capture({ harness: session.harness, nativeId: session.nativeId, home: root, records: { roots: [{ name: "copy", path: root }], files: [file], databases: [] } })
-    this.#copied.set(key, { stamp, at: header.at, bytes })
+    const is = written.kept ? await statRecord(file) : null
+    const rewritten = written.kept && is ? { path: file, ...written.kept, is, digest: written.digest } : undefined
+    await this.#open().capture({ harness: session.harness, nativeId: session.nativeId, home: root, records: { roots: [{ name: "copy", path: root }], files: [file], databases: [] }, ...rewritten && { rewritten } })
+    this.#copied.set(key, { stamp, at: header.at, bytes: written.bytes })
     this.#uploads?.look()
   }
 }
