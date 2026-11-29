@@ -412,6 +412,10 @@ export function ownedSessions(sources: ReportSources): ReportedSession[] {
  * Every row with its Thread's name as every device shows it (`threadName`): the name the store keeps, else the title of
  * the Thread's first Session among the rows, else its agent's. Worked out over the whole list as it goes out, never
  * kept in it, so a few rows worked out again (`rowsOf`) are named by the same Sessions as the whole list.
+ *
+ * A Thread's Fins go on one of its rows, its newest Session's (the one every reader takes them from: `newestSaid`, a
+ * phone's first row that has them): each row of a Thread is made with the Thread's whole roster, and an Apex of 14
+ * Sessions and 65 Fins sent it 14 times in every list, and again on each row at every change to it.
  */
 export function withThreadNames<T extends ReportedSession>(rows: readonly T[], label: (harness: string) => string, kept?: WeakMap<T, T>): T[] {
   const byThread = new Map<string, T[]>()
@@ -421,21 +425,33 @@ export function withThreadNames<T extends ReportedSession>(rows: readonly T[], l
     else byThread.set(row.thread, [row])
   }
   const names = new Map<string, string>()
+  const finsOn = new Map<string, T>()
   for (const [thread, sessions] of byThread) {
     const stored = sessions.find((row) => row.threadTitle)?.threadTitle
     const lead = leadSession(sessions.map((row) => ({ title: row.title, harness: row.harness, order: row.order, createdAt: Date.parse(row.createdAt) })))
     names.set(thread, threadName(stored, lead, label))
+    let newest: T | undefined
+    for (const row of sessions) if (row.fins && (!newest || newerSession(row, newest))) newest = row
+    if (newest) finsOn.set(thread, newest)
   }
   // A row named as last time is the same object as last time, so the reporter sees it unchanged without comparing it.
   return rows.map((row) => {
     const name = names.get(row.thread)!
-    if (row.threadTitle === name) return row
+    const unfinned = row.fins !== undefined && finsOn.get(row.thread) !== row
+    if (row.threadTitle === name && !unfinned) return row
     const held = kept?.get(row)
-    if (held?.threadTitle === name) return held
+    if (held?.threadTitle === name && (unfinned ? held.fins === undefined : held.fins === row.fins)) return held
     const named: T = { ...row, threadTitle: name }
+    if (unfinned) delete named.fins
     kept?.set(row, named)
     return named
   })
+}
+
+/** Whether `left` is a later Session of its Thread than `right`: by its place among them, else by when it began. */
+function newerSession(left: ReportedSession, right: ReportedSession): boolean {
+  const place = (left.order ?? -1) - (right.order ?? -1)
+  return place ? place > 0 : left.createdAt > right.createdAt
 }
 
 /** The order Sessions go in: the ones at work first, then by their Thread's last activity, then their own, newest first. */
