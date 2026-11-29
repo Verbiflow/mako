@@ -42,6 +42,11 @@ export const CloudFinStatusSchema = z.lazy(() => z.object({
   dailySpendCents: Count.optional(),
   spentTodayCents: Count.optional(),
   reservedTodayCents: Count,
+  /**
+   * The account's count of changes to this reading, which its stream says as `fins-changed`: a device holding a reading
+   * at this revision reads it again only on a later one. Absent from a cloud that doesn't say them.
+   */
+  revision: Count.optional(),
 }).refine((status) => status.unavailable !== undefined || (status.planSandboxes !== undefined && status.sandboxCentsPerHour !== undefined && status.dailySpendCents !== undefined && status.spentTodayCents !== undefined), "An available reading includes plan, price and usage"))
 export type CloudFinStatus = z.infer<typeof CloudFinStatusSchema>
 

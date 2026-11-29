@@ -1919,6 +1919,37 @@ test("cloud Fin limits come from the signed-in account and clear on sign-out; an
 })
 
 
+test("cloud Fin limits are read per change the account says, not every 30 seconds; a cloud that says none is polled as before", async (t) => {
+  let now = Date.UTC(2026, 10, 29, 12)
+  t.mock.method(Date, "now", () => now)
+  const CHANGES = 3
+  /** An hour of the host's job (every `CLOUD_FIN_LIMITS_MS`), the account changing its limits `CHANGES` times. */
+  const hour = async (says: boolean): Promise<number> => {
+    let revision = 1
+    const limits = (): CloudFinStatus => ({ at: now, day: "2026-11-29", unavailable: "usage", runningSandboxes: 0, reservedTodayCents: 0, ...(says && { revision }) })
+    const cloud = await fakeCloud({ finLimits: limits })
+    const mac = await signedIn(cloud)
+    const before = cloud.calls.filter((call) => call === "GET /v1/cloud/fins").length
+    for (let tick = 0; tick < 120; tick += 1) {
+      if (tick && tick % 30 === 0) {
+        revision += 1
+        mac.accounts.heardFinLimits(revision)
+        // The same word again (a resend, this Mac's own change heard back) reads nothing more.
+        mac.accounts.heardFinLimits(revision)
+      }
+      await mac.accounts.cloudFinLimits(30_000)
+      now += 30_000
+    }
+    return cloud.calls.filter((call) => call === "GET /v1/cloud/fins").length - before
+  }
+  const polled = await hour(false)
+  const pushed = await hour(true)
+  console.log(`cloud Fin limits over an hour of 30-second ticks, ${CHANGES} changes: ${polled} reads polled, ${pushed} pushed`)
+  assert.equal(polled, 120, "a cloud that says nothing of its changes is read every 30 seconds, as before")
+  assert.equal(pushed, 1 + CHANGES, "one that says its changes is read at the start and once per change")
+})
+
+
 test("cloud Fin refresh is single-flight and publishes on completion", async () => {
   const pending = Promise.withResolvers<CloudFinStatus | null>()
   const cloud = await fakeCloud({ finLimits: () => pending.promise })

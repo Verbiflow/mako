@@ -877,7 +877,8 @@ async function mirrorPublished(file: string, record: RecipeVersion): Promise<voi
 const SyncedSchema = z.object({ authority: z.string(), change: z.number().int().nonnegative() }).strict()
 
 /** How a store took its project's versions from the authority: what changed, and what of its own it gave or set aside. */
-export type RecipeSync = { change: number; taken: number; adopted?: number; setAside?: string }
+/** `pushed`: the authority says each change to the project on the account's stream (`RecipeChanges.pushed`). */
+export type RecipeSync = { change: number; taken: number; adopted?: number; setAside?: string; pushed?: true }
 
 /** The store's mirror of `authority`, if it has ever taken one: the project is the account's from then on. */
 export async function syncedWith(file: string): Promise<z.infer<typeof SyncedSchema> | undefined> {
@@ -925,6 +926,7 @@ export async function syncRecipe(file: string, authority: RecipeAuthority, now =
     result.taken += changes.versions.length
     after = changes.change
     if (!changes.more) {
+      if (changes.pushed) result.pushed = true
       if (changes.published !== null) {
         const record = await readVersion(file, changes.published)
         if (record) await mirrorPublished(file, record)
@@ -947,6 +949,16 @@ async function allVersions(authority: RecipeAuthority): Promise<Map<number, Reci
   }
 }
 
+/** The repository a device's authority names its project by (`recipesOverHttp`'s id); none for a machine's. */
+function repositoryOf(authority: RecipeAuthority | undefined): string | undefined {
+  if (!authority) return undefined
+  try {
+    return new URL(authority.id).searchParams.get("repository") ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** A project the account keeps whose authority can't be reached now: a version saved or published here would be numbered apart from the others. */
 export class RecipeUnreachableError extends Error {}
 
@@ -959,17 +971,31 @@ export type RecipeAuthorityOf = (checkout: string) => Promise<RecipeAuthority | 
  * time per store, and never fails: a store that can't reach its authority reads what it took last. A write needs the
  * authority once the store has taken it, and says so when it can't be reached; a project the account doesn't keep
  * (no repository it knows, signed out, no cloud) is this store's alone, as before.
+ *
+ * An authority that says each change on the account's stream (`pushed`) is asked again only when it said one for the
+ * store's repository (`heard`), or might have unheard, or past `pushedSafetyMs`: a read meanwhile takes the mirror.
  */
 export class RecipeAccounts {
   readonly #of: RecipeAuthorityOf
   readonly #freshMs: number
-  readonly #stores = new Map<string, { at: number; authority?: RecipeAuthority; flight?: Promise<RecipeAuthority | undefined>; failed?: string }>()
+  readonly #pushedSafetyMs: number
+  readonly #stores = new Map<string, { at: number; authority?: RecipeAuthority; flight?: Promise<RecipeAuthority | undefined>; failed?: string; pushed?: boolean; heard: number; synced?: number }>()
   readonly #log: (message: string, fields: Record<string, string | number>) => void
 
-  constructor(of: RecipeAuthorityOf, options: { freshMs?: number; log?: (message: string, fields: Record<string, string | number>) => void } = {}) {
+  constructor(of: RecipeAuthorityOf, options: { freshMs?: number; pushedSafetyMs?: number; log?: (message: string, fields: Record<string, string | number>) => void } = {}) {
     this.#of = of
     this.#freshMs = options.freshMs ?? 3_000
+    this.#pushedSafetyMs = options.pushedSafetyMs ?? 60 * 60_000
     this.#log = options.log ?? (() => undefined)
+  }
+
+  /**
+   * The account said `repository`'s recipe versions changed (`recipes-changed`), or, with none, that any store's may
+   * have unheard (a gap, a new link, another account): each such store asks its authority at its next read.
+   */
+  heard(repository?: string): void {
+    for (const state of this.#stores.values())
+      if (repository === undefined || repositoryOf(state.authority)?.toLowerCase() === repository.toLowerCase()) state.heard += 1
   }
 
   /** The authority `file`'s store mirrors, kept fresh for a read; undefined for a project the account doesn't keep. */
@@ -988,12 +1014,15 @@ export class RecipeAccounts {
   }
 
   async #fresh(file: string, checkout: string, force: boolean): Promise<RecipeAuthority | undefined> {
-    const state = this.#stores.get(file) ?? { at: 0 }
+    const state = this.#stores.get(file) ?? { at: 0, heard: 0 }
     this.#stores.set(file, state)
     if (state.flight) return state.flight
-    // Within a few seconds of the last look, a read takes what it found then, the authority or that there's none.
-    if (!force && Date.now() - state.at < this.#freshMs && !state.failed) return state.authority
+    // Within a few seconds of the last look, a read takes what it found then, the authority or that there's none; from
+    // an authority that says its changes, until it says one.
+    const freshFor = state.pushed && state.synced === state.heard ? this.#pushedSafetyMs : this.#freshMs
+    if (!force && Date.now() - state.at < freshFor && !state.failed) return state.authority
     const authority = await this.#of(checkout)
+    if (authority?.id !== state.authority?.id) state.pushed = undefined
     state.authority = authority
     if (!authority) {
       state.at = Date.now()
@@ -1001,10 +1030,14 @@ export class RecipeAccounts {
     }
     const flight = (async () => {
       const started = performance.now()
+      // A word heard while this sync is on its way may be of a change after it was answered: it's asked again next read.
+      const heard = state.heard
       try {
         const synced = await syncRecipe(file, authority)
         state.at = Date.now()
         state.failed = undefined
+        state.pushed = synced.pushed === true
+        state.synced = heard
         if (synced.taken || synced.adopted || synced.setAside) this.#log("recipe versions taken", { file, taken: synced.taken, adopted: synced.adopted ?? 0, setAside: synced.setAside ?? "", ms: Math.round(performance.now() - started) })
         return authority
       } catch (error) {
