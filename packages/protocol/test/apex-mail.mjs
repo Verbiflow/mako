@@ -205,3 +205,101 @@ describe("Apex mail through the fake gateway", () => {
     mac.answer(back.operation, { heard: true })
   })
 })
+
+describe("An Apex in the cloud: its peers, its Fins on devices, and the account's land lease (link 37)", async () => {
+  const { APEX_CLOUD_CONTROL_LINK_VERSION } = await import("../dist/version.js")
+  const { APEX_FIN_CALL_OP, AccountApexesAnswerSchema, ApexFinCallAnswerSchema, apexFinCallReply, apexFinCallScoped, machineApexesPath, machineFinCallPath, machineTreeEdgesPath } = await import("../dist/apex-cloud.js")
+  const { LAND_HOLD_MS, LAND_LEASE_PATH, decideLandLease, landLeaseKey, machineLandLeasePath } = await import("../dist/land-lease.js")
+  const fin = "31111111-1111-4111-8111-111111111111"
+  const sibling = "32222222-2222-4222-8222-222222222222"
+  const record = (child, device = macB, apex = mobile) => ({ op: `start:${apex.session}:${child.slice(0, 4)}`, apex: { thread: apex.thread, session: apex.session }, child, place: { kind: "device", device } })
+  const callOf = (more = {}) => ({ device: macB, child: fin, channel: "mako:agents-send", caller: { kind: "apex", thread: mobile.thread, session: mobile.session, device: "", access: "auto" }, input: { to: fin, text: "Rebase on main.", clientKey: "k" }, ...more })
+
+  test("the version, the paths and the op", () => {
+    assert.equal(APEX_CLOUD_CONTROL_LINK_VERSION, 37)
+    assert.ok(LINK_VERSION >= 37)
+    assert.equal(machineApexesPath("m-0123456789abcdef"), "/v1/machines/m-0123456789abcdef/apexes")
+    assert.equal(machineFinCallPath("m-0123456789abcdef"), "/v1/machines/m-0123456789abcdef/fins")
+    assert.equal(machineTreeEdgesPath("m-0123456789abcdef"), "/v1/machines/m-0123456789abcdef/tree/edges")
+    assert.equal(machineLandLeasePath("m-0123456789abcdef"), "/v1/machines/m-0123456789abcdef/land")
+    assert.equal(LAND_LEASE_PATH, "/v1/land/lease")
+    assert.equal(APEX_FIN_CALL_OP, "host.apex-fin-call")
+    assert.equal(AccountApexesAnswerSchema.safeParse({ apexes: [{ session: backend.session, thread: backend.thread, name: "Backend", place: { kind: "device", device: macB, name: "Studio" }, quietSince: 1 }] }).success, true)
+  })
+
+  test("a call reaches only a Fin its Apex has on record, on that device, and names no other", () => {
+    const records = [record(fin)]
+    assert.equal(apexFinCallScoped(callOf(), records), true)
+    assert.equal(apexFinCallScoped(callOf({ channel: "mako:agents-list", input: {} }), records), true, "a list names no Fin")
+    assert.equal(apexFinCallScoped(callOf({ child: sibling, input: { to: sibling } }), records), false, "a Fin with no record")
+    assert.equal(apexFinCallScoped(callOf({ input: { to: sibling } }), records), false, "its input names another Fin")
+    assert.equal(apexFinCallScoped(callOf({ device: macA }), records), false, "the Fin on another device")
+    assert.equal(apexFinCallScoped(callOf({ caller: { kind: "apex", thread: backend.thread, session: mobile.session } }), records), false, "another Apex's Thread")
+    assert.equal(apexFinCallScoped(callOf(), [record(fin, macB, backend)]), false, "another Apex's record")
+  })
+
+  test("the Fin's host's reply, as the account answers it", () => {
+    assert.deepEqual(apexFinCallReply({ v: 1, id: "x", ok: true, value: Payload.of({ delivery: "queued" }) }), { ok: true, value: { delivery: "queued" } })
+    const failed = (type, outcome) => ({ v: 1, id: "x", ok: false, problem: { type: `urn:mako:problem:${type}`, title: "t", detail: "d", correlationId: "c", outcome } })
+    assert.equal(apexFinCallReply(failed("owner-unavailable", "not-applied")).reason, "offline")
+    assert.equal(apexFinCallReply(failed("not-found", "not-applied")).reason, "unsupported")
+    assert.equal(apexFinCallReply(failed("owner-unavailable", "unknown")).reason, "lost")
+    assert.equal(apexFinCallReply(undefined).reason, "lost")
+    assert.equal(ApexFinCallAnswerSchema.safeParse(apexFinCallReply(failed("failed", "not-applied"))).success, true)
+  })
+
+  test("the fake gateway relays a cloud Apex's call to its Fin's device as its own, and refuses the rest", async () => {
+    const gateway = createFakeGateway({ account: ACCOUNT })
+    const cloud = await gateway.connectRuntime()
+    cloud.send({ type: "enroll", runtimeId: "m-0000000000000001", versions: SUPPORTED_VERSIONS, build: "apex-cloud", threads: [] })
+    assert.equal((await cloud.next(1_000)).type, "enrolled")
+    cloud.send({ type: "sessions", report: { owned: [{ session: mobile.session, generation: 2 }], listed: [], gone: [] } })
+    const studio = await gateway.connectRuntime()
+    studio.send({ type: "enroll", runtimeId: `d-${macB}`, versions: SUPPORTED_VERSIONS, build: "apex-cloud", threads: [] })
+    assert.equal((await studio.next(1_000)).type, "enrolled")
+    await settle()
+    gateway.treeEdge(record(fin))
+    const poster = { thread: "t-00000000000000c1", runtimeId: "m-0000000000000001" }
+    const relayed = gateway.relayFinCall(poster, JSON.stringify(callOf()))
+    const frame = await studio.next(1_000)
+    assert.equal(frame.operation.op, APEX_FIN_CALL_OP)
+    assert.deepEqual(frame.operation.actor, { kind: "runtime", runtimeId: `gateway:${mobile.thread}` })
+    const [argument] = frame.operation.input.decode().args
+    assert.equal(argument.value.caller.device, poster.thread, "the account says where the caller is")
+    studio.send({ type: "reply", reply: { v: 1, id: frame.operation.id, ok: true, value: Payload.of({ delivery: "queued" }) } })
+    assert.deepEqual(await relayed, { ok: true, value: { delivery: "queued" } })
+    assert.deepEqual(await gateway.relayFinCall(poster, JSON.stringify(callOf({ child: sibling, input: { to: sibling } }))), { ok: false, reason: "forbidden" })
+    assert.deepEqual(await gateway.relayFinCall({ ...poster, runtimeId: "m-0000000000000002" }, JSON.stringify(callOf())), { ok: false, reason: "forbidden" }, "a machine that doesn't own the caller's Session")
+    // Its own records: the machine that owns the Session ends them, and no other.
+    const end = JSON.stringify({ ask: "end", op: record(fin).op, why: "stopped" })
+    assert.deepEqual(await gateway.askTreeEdgeAs("m-0000000000000002", end), { ok: false, reason: "forbidden" })
+    assert.deepEqual(await gateway.askTreeEdgeAs(poster.runtimeId, end), { ok: true })
+    assert.equal(gateway.treeEdges().length, 0, "nothing was held under it")
+    studio.close()
+    cloud.close()
+    await gateway.close()
+  })
+
+  test("one lander at a time on a base, across the account; a hold not taken again in time is taken back", () => {
+    const key = landLeaseKey("Acme/App", "main")
+    assert.equal(key, "acme/app#main")
+    const backendTakes = { ask: "take", key, holder: { id: "backend", label: "Backend", pull: 431 } }
+    const mobileTakes = { ask: "take", key, holder: { id: "mobile", label: "Mobile", pull: 88 } }
+    let kept
+    const ask = (body, now) => {
+      const decided = decideLandLease(kept, body, now)
+      kept = decided.kept
+      return decided.answer
+    }
+    assert.deepEqual(ask(backendTakes, 1_000), { held: true, since: 1_000, until: 1_000 + LAND_HOLD_MS })
+    assert.deepEqual(ask(mobileTakes, 2_000), { held: false, by: { id: "backend", label: "Backend", pull: 431, since: 1_000 } })
+    assert.deepEqual(ask(backendTakes, 3_000), { held: true, since: 1_000, until: 3_000 + LAND_HOLD_MS }, "taken again, it's renewed")
+    const commit = "a".repeat(40)
+    assert.deepEqual(ask({ ask: "release", key, id: "backend", landed: { label: "Backend", pull: 431, commit } }, 4_000), { released: true })
+    assert.deepEqual(ask(mobileTakes, 5_000), { held: true, since: 5_000, until: 5_000 + LAND_HOLD_MS, landed: { id: "backend", label: "Backend", pull: 431, commit, at: 4_000 } }, "the next lander reads the last land")
+    assert.deepEqual(ask({ ask: "release", key, id: "backend" }, 5_500), { released: true })
+    assert.equal(kept.holder.id, "mobile", "another's release changes nothing")
+    assert.equal(ask(backendTakes, 5_000 + LAND_HOLD_MS + 1).held, true, "past its hold, it's taken back")
+    assert.equal(ask(mobileTakes, 5_000 + LAND_HOLD_MS + 2).held, false, "and its holder hears so on its next take")
+  })
+})

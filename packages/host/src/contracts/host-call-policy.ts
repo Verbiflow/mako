@@ -355,6 +355,8 @@ const replays = [
   "mako:agents-notice",
   /** A message from another host's Apex is kept once by its ID: a repeat is heard as `deduped`. */
   "mako:apex-mail",
+  /** A relayed operation is the operation it carries, settled by that operation's own key. */
+  "mako:apex-fin-call",
   /** A stop of a placed start is kept by the start's op: a repeat stops nothing more and answers the same. */
   "mako:agents-cancel",
   /** The moved message's id names the one it becomes; a message already moved is withdrawn once. */

@@ -54,9 +54,13 @@ export const PROTOCOL_VERSION = 1
  * below its line (`description`, `APEX_DESCRIPTION_VERSION`). 35 lets a host post mail from one of its Apexes to another's
  * Session for the account to hold and deliver (`apex-mail.ts`, `APEX_MAIL_LINK_VERSION`). 36 lets an Apex move to the
  * cloud with its tree: its machine reads a carry's tree, and the account delivers its Fins' notices to that machine
- * (`APEX_TREE_MOVE_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
+ * (`APEX_TREE_MOVE_LINK_VERSION`). 37 lets an Apex in the cloud act as one on a device does: its machine reads the
+ * account's Apexes, and the account relays its calls to the Fins it placed on a device to that device's host, which takes
+ * them from the account for that Apex alone (`apex-cloud.ts`); and every host lands on a base one at a time across the
+ * account (`land-lease.ts`, `APEX_CLOUD_CONTROL_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link
+ * version.
  */
-export const LINK_VERSION = 36
+export const LINK_VERSION = 37
 
 /** The first link version a runtime may send `activity` on; a gateway that agreed less never sees one. */
 export const ACTIVITY_VERSION = 2
@@ -260,6 +264,16 @@ export const APEX_MAIL_LINK_VERSION = 35
  * The Thread's object holds a notice for a machine whose link agreed less, which can't read one.
  */
 export const APEX_TREE_MOVE_LINK_VERSION = 36
+
+/**
+ * The first link version whose account serves an Apex that runs in the cloud as a device serves one, and holds the land
+ * lease (`apex-cloud.ts`, `land-lease.ts`). The account relays a cloud Apex's call for a Fin it placed on a device only
+ * to a device whose link agreed this, which takes it (`APEX_FIN_CALL_OP`); a device whose link agreed less is never sent
+ * one, and its Fins answer that their Mako is too old. A device takes its turn at a base from the account only once its
+ * link agreed this, and keeps its own lease before. A machine reads both over HTTP, which an older gateway has no path
+ * for (404): it then does what it did before.
+ */
+export const APEX_CLOUD_CONTROL_LINK_VERSION = 37
 
 /**
  * The link versions this build can speak. A gateway keeps older versions working for runtimes that wake

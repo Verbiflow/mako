@@ -7,12 +7,16 @@ import { join } from "node:path"
 import { Git } from "@mako/git"
 import type { PullRequest } from "@mako/host/contracts/git-workspace-search"
 import { mergeQueueRequired } from "@mako/host/git/github"
-import { LAND_HOLD_MS, landing, LandLeases } from "@mako/host/git/land-lease"
+import { AccountLandLeases, LAND_HOLD_MS, landing, LandLeases, type LandAccount } from "@mako/host/git/land-lease"
+import { createFakeGateway } from "@mako/protocol/fake-gateway"
+import { LAND_RENEW_MS, LandLeaseAnswerSchema } from "@mako/protocol/land-lease"
 
 /**
- * Landing on a base one at a time on this host (`pull_request_merge`, `LandLeases`), raced by two landers on real Git:
- * the second waits while the first holds the base, then must bring the first's land in before it merges; a base with
- * GitHub's merge queue is the queue's, so the lease steps aside; a hold past `LAND_HOLD_MS` is taken back.
+ * Landing on a base one at a time (`pull_request_merge`), raced by two landers on real Git: the second waits while the
+ * first holds the base, then must bring the first's land in before it merges; a base with GitHub's merge queue is the
+ * queue's, so the lease steps aside; a hold past `LAND_HOLD_MS` is taken back. On one host (`LandLeases`), and across
+ * two devices through the account (`AccountLandLeases`, the protocol's fake gateway as the account): the same words,
+ * renewed while a merge is under way, taken back past its hold, and this host's own lease where the account holds none.
  */
 
 const root = mkdtempSync(join(tmpdir(), "mako-land-lease-"))
@@ -96,6 +100,82 @@ try {
   assert.equal(clocked.take("k", { conversation: "b", label: "B", pull: 2 }), undefined, "past its hold, it's taken back")
   assert.equal(clocked.holder("k")?.label, "B")
   console.log("a hold past its limit is taken back")
+
+  // Across the account: Backend lands from the Studio, Mobile from the MacBook; each device keeps its own lease too.
+  let clock = Date.parse("2026-11-28T10:04:00.000Z")
+  const gateway = createFakeGateway({ now: () => new Date(clock) })
+  const asks: string[] = []
+  let served: "up" | "none" | "down" = "up"
+  const account: LandAccount = {
+    open: () => true,
+    ask: async (ask) => {
+      asks.push(ask.ask)
+      if (served === "down") throw new Error("Mako's cloud didn't answer")
+      if (served === "none") return "unserved"
+      return LandLeaseAnswerSchema.parse(gateway.landLease(JSON.stringify(ask)))
+    },
+  }
+  const renewals: Array<() => void> = []
+  const deviceBook = () => new AccountLandLeases({ local: new LandLeases(() => clock), account: () => account, every: (_ms, run) => {
+    renewals.push(run)
+    return () => renewals.splice(renewals.indexOf(run), 1)
+  } })
+  const studio = deviceBook()
+  const macbook = deviceBook()
+  // Two fresh branches off main as it is now, one on each device.
+  git(backend, "fetch", "-q", "origin")
+  git(backend, "checkout", "-q", "-B", "fin/backend-2", "origin/main")
+  writeFileSync(join(backend, "orders.ts"), "cents\n")
+  git(backend, "add", ".")
+  git(backend, "commit", "-q", "-m", "orders")
+  git(mobile, "fetch", "-q", "origin")
+  git(mobile, "checkout", "-q", "-B", "fin/mobile-2", "origin/main")
+  writeFileSync(join(mobile, "widget.tsx"), "divide\n")
+  git(mobile, "add", ".")
+  git(mobile, "commit", "-q", "-m", "widget")
+  const backendHere = landing({ git: gitRunner, leases: studio, conversation: "backend-thread", label: "Backend", root: backend, queue: noQueue })
+  const mobileThere = landing({ git: gitRunner, leases: macbook, conversation: "mobile-thread", label: "Mobile", root: mobile, queue: noQueue })
+  assert.deepEqual(await backendHere.begin(pull(431), "acme/app"), { queue: false })
+  const waits = await refused(mobileThere.begin(pull(88), "acme/app"))
+  assert.equal(waits, "Waits to land: Backend is landing #431 into this base (since 10:04 UTC). Call pull_request_merge again once it has landed; then bring its change into this branch first.", "the same words, from another device")
+  // A merge that takes long: the holder takes the lease again before its hold runs out, so it isn't taken back.
+  assert.equal(renewals.length, 1, "one renewal while Backend's merge is under way")
+  clock += LAND_RENEW_MS
+  renewals[0]!()
+  await new Promise((resolve) => setImmediate(resolve))
+  clock += LAND_HOLD_MS - LAND_RENEW_MS + 1_000
+  assert.match(await refused(mobileThere.begin(pull(88), "acme/app")), /Waits to land: Backend is landing #431/, "renewed, it's still Backend's past the first hold")
+  git(backend, "push", "-q", "origin", "HEAD:main")
+  await backendHere.end(pull(431), "acme/app", true)
+  assert.equal(renewals.length, 0, "the merge ended: nothing takes it again")
+  // Mobile, on the other device, reads Backend's land from the account and must bring it in.
+  assert.match(await refused(mobileThere.begin(pull(88), "acme/app")), /#88 doesn't have #431, which Backend landed into main since/)
+  git(mobile, "fetch", "-q", "origin")
+  git(mobile, "merge", "-q", "--no-edit", "origin/main")
+  assert.deepEqual(await mobileThere.begin(pull(88), "acme/app"), { queue: false })
+  // Mobile's host stops mid-merge: nothing takes the lease again, and past its hold Backend takes it back.
+  renewals.splice(0)
+  clock += LAND_HOLD_MS + 1
+  const backendAgain = landing({ git: gitRunner, leases: studio, conversation: "backend-thread", label: "Backend", root: backend, queue: noQueue })
+  git(backend, "fetch", "-q", "origin")
+  git(backend, "merge", "-q", "--no-edit", "origin/main")
+  assert.deepEqual(await backendAgain.begin(pull(432), "acme/app"), { queue: false }, "taken back past its hold")
+  await backendAgain.end(pull(432), "acme/app", false)
+  console.log("across the account: another device's lander waits with the same words, renewal keeps a long merge's hold, one past its hold is taken back")
+
+  // An account without the lease, or one that can't be reached: each device lands by its own, as before.
+  for (const how of ["none", "down"] as const) {
+    served = how
+    const alone = deviceBook()
+    const first = landing({ git: gitRunner, leases: alone, conversation: "a", label: "A", root: backend, queue: noQueue })
+    const second = landing({ git: gitRunner, leases: alone, conversation: "b", label: "B", root: mobile, queue: noQueue })
+    assert.deepEqual(await first.begin(pull(500), "acme/app"), { queue: false })
+    assert.match(await refused(second.begin(pull(501), "acme/app")), /Waits to land: A is landing #500/, `this device's own lease (${how})`)
+    await first.end(pull(500), "acme/app", false)
+  }
+  assert.ok(asks.includes("release"))
+  await gateway.close()
+  console.log("an account without the lease, or out of reach: this device's own lease, as before")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

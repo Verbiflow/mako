@@ -5,7 +5,7 @@ import { z } from "zod"
 import { MERGE_METHODS, PULL_REQUEST_WRITING, type MergeMethod } from "../contracts/git-actions.js"
 import { mergePullRequest, namedLog, openedSentence, openPullRequest, pullRequestByNumber, pullRequestReport, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
 import { mergeQueueRequired } from "./github.js"
-import { landing, LandLeases } from "./land-lease.js"
+import { landing, LandLeases, type LandBook } from "./land-lease.js"
 import { authorWords, MAKO_GITHUB_APP } from "../contracts/github-person.js"
 import { PULL_REQUESTS_AS, PULL_REQUESTS_FALLBACK_SENTENCE, type PullRequestsAs } from "../contracts/github-authorship.js"
 import { MACHINE_IDENTITY_DIR } from "../contracts/machine-agent.js"
@@ -55,8 +55,8 @@ interface Deps {
   polls?: PollAnswers
   /** The person's name for a conversation's Thread, as a waiting lander reads who holds its base. */
   title?(conversationId: string): string | undefined
-  /** This host's turns at each base (`LandLeases`); the tools' own when absent. */
-  land?: LandLeases
+  /** The turns at each base (`AccountLandLeases`, the account's where it holds them); the tools' own when absent. */
+  land?: LandBook
   now?(): number
 }
 

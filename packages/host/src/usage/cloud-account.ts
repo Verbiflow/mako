@@ -1,3 +1,4 @@
+import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
 import { AUTOMATIONS_PATH, CloudClaimSchema, CloudHookSchema, CloudRunsSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
@@ -59,6 +60,7 @@ import {
   TREE_NOTICES_LINK_VERSION,
   APEX_MAIL_LINK_VERSION,
   APEX_TREE_MOVE_LINK_VERSION,
+  APEX_CLOUD_CONTROL_LINK_VERSION,
 } from "@mako/protocol"
 import {
   CloudBrowserSessionSchema,
@@ -1288,6 +1290,20 @@ export class CloudAccounts {
   async postApexMail(mail: JsonValue): Promise<ApexMailAnswer | "unserved"> {
     const response = await this.#call("apex.mail", "POST", APEX_MAIL_PATH, mail, false, [404])
     return response.status === 404 ? "unserved" : ApexMailAnswerSchema.parse(await response.json())
+  }
+
+  /** Whether the account holds the land lease, as far as this Mac knows: its runtime's link last agreed `APEX_CLOUD_CONTROL_LINK_VERSION`. */
+  holdsLandLeases(): boolean {
+    return (this.#agreed ?? 0) >= APEX_CLOUD_CONTROL_LINK_VERSION
+  }
+
+  /**
+   * This Mac's turn at a base across the account (`LAND_LEASE_PATH`), taken or let go on its own credential: answered at
+   * once. `unserved` from a gateway with no path for it.
+   */
+  async landLease(ask: LandLeaseAsk): Promise<LandLeaseAnswer | "unserved"> {
+    const response = await this.#call("land.lease", "POST", LAND_LEASE_PATH, LandLeaseAskSchema.parse(ask), false, [404])
+    return response.status === 404 ? "unserved" : LandLeaseAnswerSchema.parse(await response.json())
   }
 
   /** This Mac's account, while it's signed in: what its Apexes' mail says it's sent in. */
