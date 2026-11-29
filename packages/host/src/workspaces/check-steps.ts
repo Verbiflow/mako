@@ -15,12 +15,19 @@ const HEADER = "# mako check steps "
 
 const StepsSchema = z.array(z.object({ name: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/), command: z.string(), parallel: z.literal(true).optional() }).strict()).min(1)
 
-/** The steps in order, each run of consecutive `parallel` steps together. */
+/**
+ * The most steps of one check that run at once. A check holds one build slot (`BuildSlots`) however many of its steps
+ * run together, and suites run side by side have run a Mac out of memory, so a long run of `parallel` steps goes this
+ * many at a time, each group once the one before it has finished.
+ */
+export const PARALLEL_STEPS_MOST = 3
+
+/** The steps in order, each run of consecutive `parallel` steps together, `PARALLEL_STEPS_MOST` at a time. */
 export function stepGroups(steps: readonly CheckStep[]): CheckStep[][] {
   const groups: CheckStep[][] = []
   for (const step of steps) {
     const last = groups.at(-1)
-    if (step.parallel && last?.[0]?.parallel) last.push(step)
+    if (step.parallel && last?.[0]?.parallel && last.length < PARALLEL_STEPS_MOST) last.push(step)
     else groups.push([step])
   }
   return groups
