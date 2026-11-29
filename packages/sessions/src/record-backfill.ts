@@ -302,7 +302,20 @@ export class RecordBackfill {
     this.current = progress
     this.log("Session records backfill started", { reason, sessions: refs.length })
     let reported = started
+    // A session the catalog lists at two paths is taken once, at both (`RecordCapture.backfill`'s twins).
+    const twins = new Map<string, ThreadRef[]>()
     for (const ref of refs) {
+      const key = `${ref.harness}\n${ref.nativeId}`
+      const held = twins.get(key)
+      if (held) held.push(ref)
+      else twins.set(key, [ref])
+    }
+    for (const ref of refs) {
+      const group = twins.get(`${ref.harness}\n${ref.nativeId}`) ?? [ref]
+      if (group[0] !== ref) {
+        progress.done += 1
+        continue
+      }
       // A newer Mako raised the store's format: the pass ends, and an updated build's takes the rest.
       if (this.stopped || this.capture.declined()) break
       const yielded = Date.now()
@@ -310,7 +323,9 @@ export class RecordBackfill {
       progress.yieldedMs += Date.now() - yielded
       if (this.stopped) break
       const asked = Date.now()
-      const outcome = this.options.listed(ref) ? await this.capture.backfill(ref) : { kind: "gone" as const }
+      const listed = group.filter((each) => this.options.listed(each))
+      const [first, ...others] = listed
+      const outcome = first ? await this.capture.backfill(first, others) : { kind: "gone" as const }
       this.count(progress, ref, outcome, Date.now() - asked)
       progress.done += 1
       progress.ms = Date.now() - started - progress.yieldedMs

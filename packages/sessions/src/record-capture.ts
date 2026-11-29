@@ -204,9 +204,12 @@ export class RecordCapture {
    * mtime, so a stream that grew while no capture ran moves it too. Null
    * without a catalog stamp.
    */
-  async stamp(ref: ThreadRef): Promise<string | null> {
-    const native = this.options.stampOf?.(ref) ?? null
-    if (native === null) return null
+  async stamp(ref: ThreadRef, twins: readonly ThreadRef[] = []): Promise<string | null> {
+    // A session the catalog lists at more than one path (one harness's two stores of it) is held at all of them at once:
+    // each path's stamp alone, kept by its own capture, never matched the other's, and the pass took both every time.
+    const natives = [ref, ...twins].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0)).map((each) => this.options.stampOf?.(each) ?? null)
+    if (natives.some((each) => each === null)) return null
+    const native = natives.join("\u001d")
     const files = this.streams ? await this.streams.of(ref.harness, ref.nativeId) : []
     const carried = this.options.carried ? carriedStamp(await carriedFiles(this.options.carried, ref.harness, ref.nativeId)) : ""
     return `${native}${await streamsStamp(files)}${carried && `\n${carried}`}`
@@ -219,12 +222,14 @@ export class RecordCapture {
    * the capture takes turns with live ones in the store, and doesn't set the
    * session's pace: a first capture is long, the next live one is short.
    */
-  async backfill(ref: ThreadRef): Promise<BackfillOutcome> {
+  async backfill(ref: ThreadRef, twins: readonly ThreadRef[] = []): Promise<BackfillOutcome> {
     const key = sessionKey(ref)
     if (this.stopped || ref.archived || this.forgotten.has(key) || this.declined()) return { kind: "gone" }
-    const existing = this.sessions.get(ref.path)
-    if (existing && (existing.running || existing.timer)) return { kind: "live" }
-    const stamp = await this.stamp(ref)
+    for (const each of [ref, ...twins]) {
+      const existing = this.sessions.get(each.path)
+      if (existing && (existing.running || existing.timer)) return { kind: "live" }
+    }
+    const stamp = await this.stamp(ref, twins)
     if (stamp === null) return { kind: "gone" }
     if (stamp === this.store.heldStamp(ref.harness, ref.nativeId)) {
       // Held before captures kept the rail's row: the row is kept now, without a capture.
@@ -236,10 +241,16 @@ export class RecordCapture {
     if (tooFull) return { kind: "refused", ...tooFull }
     // The checks above awaited: the harness may have written, or the person deleted it, since.
     if (this.stopped || this.forgotten.has(key)) return { kind: "gone" }
-    const state = this.sessions.get(ref.path) ?? this.state(ref, true)
-    if (state.running || state.timer) return { kind: "live" }
-    const outcome = await this.run(state, { stamp, paced: false })
-    if (state.passing && !state.again && !state.timer && !state.running) this.sessions.delete(ref.path)
+    // Each of its paths taken, the last keeping the stamp of all of them: the session's held as a whole.
+    let outcome: BackfillOutcome = { kind: "held" }
+    for (const each of [...twins, ref]) {
+      const state = this.sessions.get(each.path) ?? this.state(each, true)
+      if (state.running || state.timer) return { kind: "live" }
+      const taken = await this.run(state, { stamp, paced: false })
+      if (state.passing && !state.again && !state.timer && !state.running) this.sessions.delete(each.path)
+      if (taken.kind !== "captured" && taken.kind !== "held") return taken
+      if (taken.kind === "captured" || outcome.kind === "held") outcome = taken
+    }
     return outcome
   }
 
