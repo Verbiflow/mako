@@ -1,4 +1,4 @@
-import { statSync } from "node:fs"
+import { statSync, utimesSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { parentPort, workerData } from "node:worker_threads"
 import { z } from "zod"
@@ -9,7 +9,10 @@ const { path, cancellation } = z.object({
 }).parse(workerData)
 const flag = new Int32Array(cancellation)
 const cancelled = () => Atomics.load(flag, 0) !== 0
-const before = statSync(path).size
+const { size: before, atime, mtime: written } = statSync(path)
+// The last write is the file's or its log's, which the checkpoint below folds into the file.
+const log = (() => { try { return statSync(`${path}-wal`) } catch { return undefined } })()
+const mtime = log?.size && log.mtime > written ? log.mtime : written
 const db = new DatabaseSync(path)
 let skipped: boolean
 try {
@@ -25,4 +28,8 @@ try {
 } finally {
   db.close()
 }
+// Compacting rewrites the file but adds nothing to the conversation: its time stays the last write's, which is when
+// the conversation last moved (`LiveConversations.lastMoved`). Stamped now, a closed journal compacted hours on was
+// listed on every device as worked in then.
+if (!skipped) utimesSync(path, atime, mtime)
 parentPort?.postMessage(skipped ? { skipped: true } : { before, after: statSync(path).size })

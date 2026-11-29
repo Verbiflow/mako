@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { z } from "zod"
-import { mkdtempSync, rmSync, statSync, existsSync } from "node:fs"
+import { mkdtempSync, rmSync, statSync, existsSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { test } from "node:test"
@@ -165,6 +165,25 @@ test("an abandoned close joins its checkpoint connection without scheduling a ne
     await item.journal.close()
     await primer.stop()
     rmSync(item.root, { recursive: true, force: true })
+  }
+})
+
+test("a compaction keeps the journal's time: it rewrites the file and adds nothing to the conversation", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mwc-compact-time-"))
+  const journal = new LiveJournal(root, auditSnapshot(0).session.id)
+  try {
+    journal.commit(auditSnapshot(0))
+    freePages(journal)
+    await journal.close()
+    const path = join(root, `${auditSnapshot(0).session.id}.sqlite`)
+    // Last written ten days ago, as a closed Thread's journal compacted at a later start is.
+    const written = new Date(Date.now() - 10 * 86_400_000)
+    utimesSync(path, written, written)
+    const result = await new JournalReclaims().reclaim(path)
+    assert.ok("after" in result && result.after < result.before, "compacted")
+    assert.equal(statSync(path).mtimeMs, written.getTime(), "its time is its last write's, not the compaction's")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
 
