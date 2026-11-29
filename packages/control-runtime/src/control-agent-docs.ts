@@ -29,6 +29,7 @@ Targets: discover, then use exact IDs only. Binding never observes; reads and im
 - let tab=await control.openTab({browser:id,url}) opens a task tab. control.tabs(id) prints open tabs ID first; await control.claimTab({browser:id,tab}) takes one.
 - Native: control.apps() prints running apps pid first, control.windows(pid) their windows window_id first, then let win=control.window({pid,window_id}).
 - In code these are objects: (await control.browsers()).browsers, (await control.tabs(id)).pages.
+- Other devices: control.devices() lists every device on the person's account: name, kind, online, lastSeen when it isn't. control.device(name) is the same control API on that device; refs and tokens are that device's. Use it to look at, record or briefly drive something that exists only there, plus d.shell({cmd,cwd}) and d.files.get(path) / d.files.put(local, path), which bring files into this Thread's data folder or send them there. For work that runs on its own, start a Fin with place: device:<name> instead. An offline device answers at once with when it was last seen; don't retry, choose another.
 
 Reading a page
 - await tab.observe() prints the title, URL and scroll position, then the accessible outline, one element per line, indented under its container: e12 button "Save" disabled. The leading e12 is its ref.

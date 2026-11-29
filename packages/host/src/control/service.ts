@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { createServer, type IncomingMessage } from "node:http"
 import { z } from "zod"
 import { configuredListenPort } from "../base/listen-port.js"
+import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { ControlPreviews } from "./previews.js"
 import {
   ComputerObservationSchema,
@@ -36,10 +37,19 @@ async function body(
   return Buffer.concat(chunks).toString("utf8")
 }
 
+/** The person's other devices, for a Thread's control session (`RemoteControl`). */
+export interface DeviceRoutes {
+  devices(): Promise<JsonValue>
+  device(conversationId: string, name: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue>
+}
+
+const DeviceBodySchema = z.object({ device: z.string().min(1).max(200), command: z.record(z.string(), z.json()) })
+
 export async function startControlService(
   browser: BrowserService,
   authorize: (conversationId: string, bindingId: string) => void,
-  previews?: ControlPreviews
+  previews?: ControlPreviews,
+  devices?: DeviceRoutes
 ) {
   const scopes = new Map<string, Scope>()
   const latestControlToken = new Map<string, string>()
@@ -73,6 +83,8 @@ export async function startControlService(
           "/browser",
           "/browser/release-owner",
           "/computer-observation",
+          "/devices",
+          "/device",
         ].includes(request.url ?? "") ||
         request.headers.origin
       ) {
@@ -101,6 +113,19 @@ export async function startControlService(
         response
           .writeHead(200, { "content-type": "application/json" })
           .end(JSON.stringify({ ok: true, value }))
+        return
+      }
+      if (request.url === "/devices" || request.url === "/device") {
+        if (!devices) throw new Error("Your other devices are reached once this device is signed in to your account.")
+        const text = await body(request, 24 * 1024 * 1024)
+        assertScope(token, scope)
+        const value = request.url === "/devices"
+          ? await devices.devices()
+          : await (async () => {
+            const asked = DeviceBodySchema.parse(JSON.parse(text))
+            return devices.device(scope.conversationId, asked.device, asked.command, abort.signal)
+          })()
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, value }))
         return
       }
       if (request.url === "/computer-observation") {

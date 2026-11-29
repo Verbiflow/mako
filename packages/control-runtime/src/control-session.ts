@@ -78,6 +78,7 @@ import { BROWSER_ACTIONS, type BrowserCall } from "./browser-tools-runtime.js"
 import { ProtocolReference } from "./browser-protocol-help.js"
 import { CONTROL_HELP_TOPICS } from "./control-session-protocol.js"
 import { browserControlClient } from "./browser-control-client.js"
+import { deviceControlClient, type DeviceCall } from "./device-control-client.js"
 import {
   BrowserCommandSchema,
   browserCommandEffect,
@@ -291,6 +292,8 @@ export interface ControlSessionOptions {
   previewEnvironment?: NodeJS.ProcessEnv
   surface?: "driver" | "control"
   browserCall?: BrowserCall
+  /** The person's other devices, through the host that lent this session its control (`deviceControlClient`). */
+  deviceCall?: DeviceCall
   /** A standalone job may end its private desktop when a tool request is cancelled. */
   onProgramCancelled?: () => void
   /**
@@ -1069,6 +1072,11 @@ export function createControlSession(
     options.browserCall ??
     (process.env.MAKO_CONTROL_URL && process.env.MAKO_CONTROL_TOKEN
       ? browserControlClient()
+      : undefined)
+  const deviceCall =
+    options.deviceCall ??
+    (process.env.MAKO_CONTROL_URL && process.env.MAKO_CONTROL_TOKEN
+      ? deviceControlClient()
       : undefined)
   // A driver's tokens die with its process: this voids native evidence, not
   // browser evidence or unresolved effects. A lost driver is not proof an
@@ -2898,6 +2906,8 @@ export function createControlSession(
     "capture",
     "appshot",
     "recording",
+    "devices",
+    "device",
     "native",
     "page",
   ] as const
@@ -3029,6 +3039,11 @@ export function createControlSession(
       if (action === "status") {
         controlInput(z.object({}).strict().safeParse(args), "status options", "Use control.status().")
         return status()
+      }
+      // Another of the person's devices: its host runs the call, this one forwards it (`control.device(name)`).
+      if (action === "devices" || action === "device") {
+        if (!deviceCall) throw new Error("Your other devices are reached only from a Mako task")
+        return deviceCall(action, args, signal)
       }
       if (action === "help") return z.json().parse(await controlHelp(controlInput(
         controlHelpInputSchema.safeParse(args), "help options", 'Use {topic:"actions"} or {domain:"Page",method:"navigate"}.'

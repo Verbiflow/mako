@@ -1265,6 +1265,23 @@ const inputs = {
     ]),
   "mako:control-preview-source": () => z.tuple([z.string()]),
   "mako:control-preview-viewers": () => z.tuple([z.string()]),
+  "mako:control-remote": () =>
+    z.tuple([
+      z.object({
+        thread: z.string(),
+        label: z.string(),
+        tier: z.union([
+          z.literal("ask"),
+          z.literal("auto"),
+          z.literal("full"),
+          z.literal("deny"),
+          z.literal("plan"),
+          z.literal("edits"),
+          z.literal("chat"),
+        ]),
+      }),
+      z.record(z.string(), z.json()),
+    ]),
   "mako:control-video": () =>
     z.tuple([
       z.string(),
@@ -4080,6 +4097,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:control-preview", "control"],
   ["mako:control-preview-source", "control"],
   ["mako:control-preview-viewers", "control"],
+  ["mako:control-remote", "control"],
   ["mako:control-video", "conversations"],
   ["mako:conversation-app", "workspaces"],
   ["mako:conversation-app-demand", "workspaces"],

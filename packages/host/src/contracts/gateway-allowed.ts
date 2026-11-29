@@ -135,6 +135,9 @@ const ALLOWED: readonly string[] = [
   "mako:simulators-record",
   "mako:simulators-release",
   "mako:simulators-watch",
+  // A Thread on another of the person's desktops controlling this one (`control.device(name)`, `RemoteControl`): the
+  // handler takes only a desktop's call, and acts only for a Thread the person gave full access.
+  "mako:control-remote",
 ]
 
 export const GATEWAY_ALLOWED: ReadonlySet<string> = new Set(ALLOWED)

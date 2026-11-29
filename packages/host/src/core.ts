@@ -68,7 +68,7 @@ import type { LifecycleWork } from "./contracts/app-lifecycle.js"
 import { conversationNamed, openThreads, declareThreadMethods, declareUnreadRecordMethods, ThreadTitler } from "./threads/index.js"
 import type { Control, ControlService } from "./control/index.js"
 import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
-import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, SimulatorTools, controlLine, controlLoad, controlVideoMedia } from "./control/load.js"
+import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, RemoteControl, SimulatorTools, controlLine, controlLoad, controlVideoMedia } from "./control/load.js"
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
@@ -2309,7 +2309,28 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return late.lending.artifact(lease, file, name)
       },
     }, borrowedSimulators)
-    late.controlService = await opened.startService((conversationId, bindingId) => live.authorizeAgent(conversationId, bindingId))
+    // The person's other devices, from a Thread's control session: listed from the account, each call to that
+    // device's host over the account's link (`RemoteControl`, `mako:control-remote`).
+    const deviceLink = config.machineAgentFd === undefined && !fixtureDesk ? placeLink(() => late.cloud) : undefined
+    const remoteControl = deviceLink && new RemoteControl({
+      devices: async () => {
+        const devices = late.cloud?.devices
+        if (!late.cloud || !devices) throw new Error(localWords("Sign this Mac in to your account to reach your other devices."))
+        return devices.call(late.cloud)
+      },
+      call: async (device, channel, args) => (await deviceLink.call({ kind: "device", device: device.id, name: device.name }, channel, args)) ?? null,
+      caller: (conversationId) => {
+        const thread = threads.store?.journalPlacement(conversationId)?.thread
+        const session = live.session(conversationId)
+        if (!thread || !session) return undefined
+        return { thread, label: threads.store?.apex(thread)?.name ?? threads.store?.thread(thread)?.title ?? session.title ?? "a Thread", tier: sessionAccessTier(session) ?? "ask" }
+      },
+      dataDir: (conversationId) => workspaces.environments?.launchedWith(conversationId)?.threadDataDir,
+    })
+    late.controlService = await opened.startService((conversationId, bindingId) => live.authorizeAgent(conversationId, bindingId), remoteControl && {
+      devices: () => remoteControl.list().then((devices) => devices.map((device) => ({ ...device }))),
+      device: (conversationId, name, command, signal) => remoteControl.call(conversationId, name, command, signal),
+    })
     declareControlMethods(methods, opened, environment.appRoot, config.executable)
     return opened
   }
