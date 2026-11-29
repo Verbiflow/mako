@@ -66,6 +66,8 @@ const WORDS = { apex: `ALPHA${tag}`, fin: `FOXTROT${tag}`, peer: `PAPA${tag}`, r
 const ONE_WORD = /Reply with the single word ([A-Za-z0-9-]+)\./g
 const mako = join(process.cwd(), "packages", "host", "dist", "mako-host.js")
 
+/** What the report keeps of a step's or a check's value: what JSON carries of it. */
+const DetailSchema = z.json()
 type Step = { name: string; at: string; ms: number; ok: boolean; detail?: JsonValue; problem?: string }
 const steps: Step[] = []
 async function step<T>(name: string, work: () => Promise<T>, describe?: (value: T) => JsonValue): Promise<T> {
@@ -75,7 +77,7 @@ async function step<T>(name: string, work: () => Promise<T>, describe?: (value: 
   try {
     const value = await work()
     record.ok = true
-    record.detail = z.json().parse(JSON.parse(JSON.stringify(describe ? describe(value) : value ?? null)))
+    record.detail = DetailSchema.parse(JSON.parse(JSON.stringify(describe ? describe(value) : value ?? null)))
     return value
   } catch (error) {
     record.problem = error instanceof Error ? error.message : String(error)
@@ -304,7 +306,7 @@ try {
       ? await check().then((detail): Checked => ({ name, ok: true, detail }), (error: Error): Checked => ({ name, ok: false, problem: error.message }))
       : { name, ok: false, problem: "no such check" }
     report.checks.push(result)
-    say("CHECKED", z.json().parse(JSON.parse(JSON.stringify(result))))
+    say("CHECKED", DetailSchema.parse(JSON.parse(JSON.stringify(result))))
   }
   ok = report.checks.length > 0 && report.checks.every((each) => each.ok)
 } catch (error) {
