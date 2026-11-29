@@ -165,6 +165,8 @@ try {
       assert.ok(!world.prompts.some((prompt) => prompt.conversation === backend.conversation && prompt.text.includes("Taking it")), "a task sent back owes no reply")
       const backendRow = world.apexes.between(backendThread).find((row) => row.key === sent.request)!
       assert.equal(backendRow.sentBack, back.at, "Backend's line says it went back, and when")
+      assert.equal(backendRow.state, "delivered", "it's owed nothing now")
+      assert.equal(world.apexes.list().find((apex) => apex.thread === backendThread)?.health?.owes ?? 0, 0, "Backend's rail row owes nothing for it")
       const mobileRows = world.apexes.between(mobileThread)
       assert.equal(mobileRows.find((row) => row.key === sent.request)?.sentBack, back.at, "Mobile's line says it came back")
       assert.deepEqual(mobileRows.filter((row) => row.back).map((row) => [row.way, row.peer, row.kind]), [["in", "Backend", "handoff"]])

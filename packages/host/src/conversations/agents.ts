@@ -3520,6 +3520,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (asked && (asked.status === "queued" || asked.status === "held")) this.deps.live.editQueued(handed.conversation, { requestId: asked.id, expectedText: asked.text, change: { kind: "remove" } })
     else this.apexes?.tell(handed.conversation, `send-back:${request}`, `The person sent ${to.name}'s handoff${mail.task ? ` (${mail.task})` : ""} back to ${to.name}: it isn't yours any more. Stop work on it, and take it out of your plan.`)
     const marked = store.markApexSentBack(request, { at: now, id })
+    // It's owed no more: the rail row's count drops.
+    queueMicrotask(() => this.apexes?.healthMoved())
     hostLog("agents", "send back", { request, id, to: to.session, remote: mail.remote === true, withdrawn: asked?.status === "queued" || asked?.status === "held" })
     return { to: to.name, at: marked?.sentBack?.at ?? now }
   }

@@ -385,7 +385,8 @@ export class Apexes {
       const way = message.thread === thread ? "in" : "out"
       const kind = message.mail?.kind ?? "ask"
       const peer = way === "in" ? message.mail?.from.name ?? nameOf(message.sender.thread) : nameOf(message.thread)
-      const state: BetweenRow["state"] = message.reply ? "answered" : kind === "ask" || kind === "handoff" ? (message.notification ? "delivered" : "owed") : "delivered"
+      // One the person sent back is owed nothing.
+      const state: BetweenRow["state"] = message.reply ? "answered" : (kind === "ask" || kind === "handoff") && !message.notification && !message.sentBack ? "owed" : "delivered"
       const text = message.mail?.text?.split("\n", 1)[0]?.slice(0, 200)
       return {
         key: message.request, at: message.at, way, peer, kind, state,
