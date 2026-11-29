@@ -448,7 +448,7 @@ export type FinTurn = z.infer<typeof FinTurnSchema>
  * back there (when the person chose continue) or is offered to (wait or ask). `to` is where the limit sent it
  * (`placeKey`): a Thread on any other place was moved since by the person, and stays.
  */
-export const FinBackSchema = z.object({
+export const FinBackSchema = z.lazy(() => z.object({
   harness: z.string().min(1).max(100),
   account: z.string().min(1).max(200).optional(),
   model: z.string().min(1).max(200).optional(),
@@ -456,7 +456,7 @@ export const FinBackSchema = z.object({
   words: z.string().min(1).max(300),
   to: z.string().min(1).max(400),
   until: z.number(),
-})
+}))
 export type FinBack = z.infer<typeof FinBackSchema>
 
 /** A limit's one notice for a tree (`limit_notices`, by its root Thread): said once, kept until seen or its reset passes. */

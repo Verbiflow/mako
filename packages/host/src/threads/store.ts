@@ -778,6 +778,7 @@ CREATE INDEX IF NOT EXISTS apex_messages_steered ON apex_messages(steered) WHERE
 `
 const RecordRowSchema = z.object({ record: z.string() })
 const LimitNoticeRowSchema = z.object({ root_thread: z.string(), record: z.string() })
+const FinMoveRowSchema = z.object({ child_thread: z.string(), record: z.string() })
 const ReportRowSchema = z.object({ record: z.string(), wake_request: z.string().nullable() })
 
 /**
@@ -1460,7 +1461,7 @@ export class ThreadStore {
   /** Every Thread with a way back at its reset: what a host arms its timers from as it opens. */
   finBacks(): { thread: string; back: FinBack }[] {
     return this.sql("SELECT child_thread, record FROM fin_moves").all().flatMap((row) => {
-      const { child_thread: thread, record } = z.object({ child_thread: z.string(), record: z.string() }).parse(row)
+      const { child_thread: thread, record } = FinMoveRowSchema.parse(row)
       const parsed = FinTurnSchema.safeParse(JSON.parse(record))
       return parsed.success && parsed.data.back ? [{ thread, back: parsed.data.back }] : []
     })

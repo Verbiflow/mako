@@ -73,7 +73,6 @@
   "packages/host/src/harnesses/devin/approval-observer.ts": 1,
   "packages/host/src/harnesses/devin/probe-workspace.ts": 1,
   "packages/host/src/harnesses/devin/session-mcp.ts": 2,
-  "packages/host/src/harnesses/fin-defaults.ts": 1,
   "packages/host/src/harnesses/grok/accounts.ts": 1,
   "packages/host/src/harnesses/grok/acp.ts": 1,
   "packages/host/src/harnesses/grok/connection.ts": 1,
