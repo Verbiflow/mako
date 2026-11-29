@@ -719,7 +719,7 @@ test("an Apex's row says its Fins; a change to them alone waits a quarter second
 })
 
 test("a Thread's Fins go on its newest Session's row alone, not each of its rows: one roster in the list, however many Sessions", async () => {
-  const roster: ListedFin[] = Array.from({ length: 65 }, (_, n) => ({ thread: ThreadIdSchema.parse(uuid(500 + n)), name: `Fin ${n} looking at the build`, harness: "claude", state: { kind: "done", line: "Found the cause and fixed it in the reporter" }, startedAt: new Date(NOW - n * 60_000).toISOString() }))
+  const roster: ListedFin[] = Array.from({ length: 65 }, (_, n) => ({ thread: ThreadIdSchema.parse(uuid(500 + n)), name: `Fin ${n} looking at the build`, harness: "claude", state: { kind: "ended", outcome: "done", reason: "Found the cause and fixed it in the reporter" }, startedAt: new Date(NOW - n * 60_000).toISOString() }))
   // An Apex's Thread as this Mac's busiest is: 14 Sessions, each row made with the Thread's whole roster.
   const sessions = Array.from({ length: 14 }, (_, n): ReportedSession => ({ ...row(n + 1), order: n, fins: roster }))
   const sent: SessionsReport[] = []
