@@ -105,6 +105,12 @@ const CASES: Case[] = [
   { name: "System Events keystrokes", thread: inMain, command: `osascript -e 'tell application "System Events" to keystroke "a"'`, cwd: main, route: "warn", rule: "osascript-ui" },
   { name: "opening a page", thread: inMain, command: "open http://localhost:20540", cwd: main, route: "warn", rule: "open-browser" },
   { name: "opening a file in Finder", thread: inMain, command: "open .", cwd: main, route: "allow" },
+  { name: "opening a Mac app", thread: inMain, command: `open -a "System Settings"`, cwd: main, route: "warn", rule: "open-app" },
+  { name: "scripting a Mac app", thread: inMain, command: `osascript -e 'tell application "Notes" to get name of every note'`, cwd: main, route: "warn", rule: "osascript-ui" },
+  { name: "a notification from osascript", thread: inMain, command: `osascript -e 'display notification "done"'`, cwd: main, route: "allow" },
+  { name: "a crontab job", thread: inMain, command: `(crontab -l; echo "0 9 * * 1-5 ./summarise.sh") | crontab -`, cwd: main, route: "warn", rule: "crontab" },
+  { name: "reading the crontab", thread: inMain, command: "crontab -l", cwd: main, route: "allow" },
+  { name: "a launchd job", thread: inMain, command: "launchctl load ~/Library/LaunchAgents/acme.plist", cwd: main, route: "warn", rule: "launchctl" },
   { name: "a screenshot without Mako's computer server", thread: noRecipe, command: "screencapture -x /tmp/s.png", cwd: worktree, route: "allow" },
   { name: "playwright tests", thread: inMain, command: "npx playwright test", cwd: main, route: "allow" },
   // background and polling

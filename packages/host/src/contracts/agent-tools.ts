@@ -635,6 +635,8 @@ export const LEGACY_SHIVER_SCOPE = "crew"
 export interface AgentToolFilled {
   /** The folder the caller works in: a start's, unless it names one. */
   cwd?: string
+  /** Mako's own reason for a place it chose (`DoorFilled.placedBecause`): no door knows one, so the model's schema leaves it out. */
+  placedBecause?: string
 }
 
 /** The environment variable naming the Session whose agent started a process (`applyThreadEnvironment`): discovery's key, and a command's caller. */
@@ -684,7 +686,7 @@ export const ORCHESTRATION_INSTRUCTIONS = [
   `If you're a ${FIN_WORD}, call \`agents_report\` when you finish, are blocked, or need a decision; finished work that leaves a decision is done with its question, options and \`decides\`. Ready for review, or waiting on your ${APEX_WORD} or the person, is done with an \`action\`, never progress: progress is for a turn that goes on; a turn ending on progress nothing will wake tells your ${APEX_WORD} it ended unfinished.`,
   "Parallel, background, cross-harness or remote work goes through `agents_start`, not your harness's own subagent tool (keep that for a quick look you wait for) nor an agent CLI with nohup, which can't report or ask; behind a tool search, search for it. Several independent reviews, modules or repos: one Fin each, this turn; nothing under 15 minutes, and one feature or bug is one Fin, or yours. A one-file change or a question is faster in your turn.",
   `After starting, end your turn: reports wake you. Don't poll \`agents_list\` or wait in a loop; when your next step needs a ${FIN_WORD}'s result, start it with \`mode: "wait"\`.`,
-  "To wait on a pull request, report progress with `waitingOn` (checks, review or merge) and end your turn: Mako wakes you. Read PR and CI status with pull_request_status, never gh --watch. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
+  "To wait on a pull request, call `wait` on it (a Fin may report progress with `waitingOn` instead) and end your turn: Mako wakes you. Read PR and CI status with pull_request_status, never gh --watch. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
   `The person writes to this Thread: a message for a ${FIN_WORD} goes there with \`agents_send\` (\`forward: true\`) as your first call, then end your turn. Answer a ${FIN_WORD}'s question with \`agents_answer\` within your access, or \`person: true\` when it's theirs.`,
   `A ${FIN_WORD} whose harness runs out or should change moves with \`agents_move\`; never start a new one to take over.`,
   `The person's Apexes own areas (\`agents_list\` \`scope: apexes\`, which wakes nobody): read it before editing shared files or branches, and if this work is one's, say so and offer to send it. Message one only when the person asked or it alone can give or decide what you need: one message with everything, never for status or thanks.`,
@@ -832,7 +834,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     verb: "start",
     channel: "mako:agents-start",
     replay: "replay",
-    filled: ["cwd"],
+    filled: ["cwd", "placedBecause"],
     mcp: {
       name: "agents_start",
       description: START,

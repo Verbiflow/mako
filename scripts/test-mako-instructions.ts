@@ -4,13 +4,14 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
 import { ALWAYS_LOADED_TOOLS, MAKO_THREAD_SERVER, withoutInstructions } from "@mako/host/contracts/mcp-reach"
-import { MAKO_SERVER_INSTRUCTIONS, primerBlocks, primerText } from "@mako/host/contracts/primer"
+import { MAKO_SERVER_INSTRUCTIONS, primerBlocks, primerText, serverTailBlock } from "@mako/host/contracts/primer"
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "@mako/host/contracts/report-actions"
 import { makoNote } from "@mako/host/conversations/mako-note"
 import { registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { registerThreadTools } from "@mako/host/conversations/thread-move-tool"
 import { codexLayer } from "@mako/host/harnesses/codex/layer"
 import { DEVIN_LAYER } from "@mako/host/harnesses/devin/layer"
+import { GROK_LAYER } from "@mako/host/harnesses/grok/layer"
 import { layerOf } from "@mako/host/harnesses/mako-layer"
 import { MAKO_INSTRUCTIONS, startConversationMcp } from "@mako/host/tools/conversation-mcp"
 
@@ -83,7 +84,7 @@ assert.deepEqual(Object.values(codex.instructions ?? {}), [...primerBlocks({ rol
 assert.deepEqual(layer.servers.map((server) => server.url), [tools.computerUrl, tools.makoUrl], "the layer every other harness reads keeps the plain URL")
 const off = codexLayer.apply(layerOf({ conversationTools: tools, primer: false }), "c")
 assert.equal(off.servers.find((server) => server.name === MAKO_THREAD_SERVER)?.url, tools.makoUrl, "with no primer Codex reads them from the server")
-// Devin never shows the model a server's instructions, so its note carries them; Cursor and Grok read the server.
+// Devin never shows the model a server's instructions, so its note carries them; Cursor reads the server, Grok its start.
 assert.equal(DEVIN_LAYER.serverInstructions?.kind, "unread")
 const standing = async (serverUnread: boolean) => {
   const note = await makoNote({ cloudMachine: false, launchedWith: () => undefined, controlLine: () => undefined, ownSlot: () => false, serverUnread: () => serverUnread, notices: () => [] })("b", "c", { role: "thread" })
@@ -91,6 +92,15 @@ const standing = async (serverUnread: boolean) => {
 }
 assert.equal((await standing(true))["server"], MAKO_SERVER_INSTRUCTIONS, "Devin's note carries the server's instructions")
 assert.equal((await standing(false))["server"], undefined, "a harness that reads the server hears them there only")
+// Grok shows only the start: its note carries every line past the cut, whole, and nothing it already read.
+assert.equal(GROK_LAYER.serverInstructions?.kind === "cut" && GROK_LAYER.serverInstructions.at, GROK_INSTRUCTIONS_CUT)
+const grokNote = (await makoNote({ cloudMachine: false, launchedWith: () => undefined, controlLine: () => undefined, ownSlot: () => false, serverCut: () => GROK_INSTRUCTIONS_CUT, notices: () => [] })("b", "c", { role: "thread" })).standing["server"]
+assert.ok(grokNote && grokNote.length < MAKO_SERVER_INSTRUCTIONS.length, "Grok hears the tail only")
+assert.ok(MAKO_SERVER_INSTRUCTIONS.slice(0, GROK_INSTRUCTIONS_CUT).includes(grokNote.slice(0, 40)), "the tail picks up from the sentence the cut falls in")
+assert.ok(MAKO_SERVER_INSTRUCTIONS.endsWith(grokNote), "and runs to the end")
+assert.ok(grokNote.length < MAKO_SERVER_INSTRUCTIONS.length - GROK_INSTRUCTIONS_CUT + 600, "without repeating what Grok read")
+for (const rule of ["thread_move: ", "Their words:", "MAKO_NATIVE=1"]) assert.ok(grokNote.includes(rule), `Grok's note keeps ${rule}`)
+assert.equal(serverTailBlock(CLAUDE_INSTRUCTIONS_CUT), undefined, "nothing is past a cut the text fits")
 
 // Over HTTP, as the harnesses connect: the plain URL serves the instructions, Codex's serves none.
 const door = { invoke: async () => ({}), caller: () => ({ kind: "person" as const }), filled: () => ({}) }
@@ -133,3 +143,23 @@ try {
   servers.close()
 }
 process.stdout.write(`mako instructions: ${MAKO_INSTRUCTIONS.length} of ${CLAUDE_INSTRUCTIONS_CUT} characters, the Fins' rules inside Grok's ${GROK_INSTRUCTIONS_CUT}; Codex served without them\n`)
+
+// OIR: every harness gets every layer, each by a carrier its adapter declares; a missing one is named here, on purpose.
+{
+  const { OIR_LAYERS, oirCarriers } = await import("@mako/host/contracts/oir")
+  const { claudeLayer } = await import("@mako/host/harnesses/claude/layer")
+  const { cursorLayer } = await import("@mako/host/harnesses/cursor/layer")
+  const { opencodeLayer } = await import("@mako/host/harnesses/opencode/layer")
+  const { antigravityAcp } = await import("@mako/host/harnesses/antigravity/acp")
+  const harnesses = { claude: claudeLayer.capabilities, codex: codexLayer.capabilities, cursor: cursorLayer.capabilities, opencode: opencodeLayer.capabilities, grok: GROK_LAYER, devin: DEVIN_LAYER, antigravity: antigravityAcp.layer }
+  const KNOWN_GAPS = new Set(["antigravity:calls"])
+  for (const [harness, capabilities] of Object.entries(harnesses)) {
+    const carriers = oirCarriers(capabilities)
+    for (const layer of OIR_LAYERS) {
+      const carrier = carriers[layer.id]
+      if (carrier.kind === "missing") assert.ok(KNOWN_GAPS.has(`${harness}:${layer.id}`), `${harness} has no carrier for OIR's ${layer.id}: ${carrier.reason}`)
+      else assert.ok(!KNOWN_GAPS.has(`${harness}:${layer.id}`), `${harness}:${layer.id} has a carrier now; take it off KNOWN_GAPS`)
+    }
+  }
+  console.log(`OIR: ${OIR_LAYERS.length} layers on ${Object.keys(harnesses).length} harnesses; gaps: ${[...KNOWN_GAPS].join(", ")}`)
+}

@@ -232,7 +232,7 @@ export async function openPullRequest(git: Git, cwd: string, draft: PullRequestD
   await push(git, cwd, branch, acting, status.repo)
   await writing(createPull(cwd, { title, body: draft.body?.trim() ?? "", base, draft: draft.draft }, acting?.env))
   const pull = await pullForBranch(cwd)
-  if (!pull) throw new Error("GitHub opened the pull request but didn't return it. Read it with gh pr view.")
+  if (!pull) throw new Error("GitHub opened the pull request but didn't return it. pull_request_status reads it.")
   return { pull, opened: true, pushed, edited: false, uncommitted: left, ...author }
 }
 
@@ -256,7 +256,7 @@ export async function mergePullRequest(cwd: string, method?: MergeMethod, person
   const status = await ready(cwd)
   const acting = await actingAs(personOf, asApp, status.repo)
   const pull = await openPull(cwd)
-  if (!pull) throw new Error("This branch has no open pull request.")
+  if (!pull) throw new Error("This branch has no open pull request. pull_request_open opens one.")
   const reason = pullMergeReason(pull)
   if (reason) throw new Error(`#${pull.number} can't merge yet. ${reason}.`)
   const allowed = (await mergeMethods(cwd)) ?? [...MERGE_METHODS]

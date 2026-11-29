@@ -104,6 +104,11 @@ function settingsWords(args: Fields): Said {
 function threadWords(args: Fields): Said {
   if (args.action === "archive") return { verb: verb("Archive", "Archiving", "Archived"), what: "this Thread" }
   if (args.action === "restore") return { verb: verb("Restore", "Restoring", "Restored"), what: "this Thread" }
+  if (args.action === "file") {
+    const apex = firstWords(text(args.apex))
+    return { verb: verb("File", "Filing", "Filed"), what: apex ? `this Thread under ${apex}` : "this Thread under an Apex" }
+  }
+  if (args.action === "unfile") return { verb: verb("Take out", "Taking out", "Took out"), what: "this Thread from its Apex" }
   const title = firstWords(text(args.title))
   return { verb: verb("Rename", "Renaming", "Renamed"), what: title ? `this Thread to ${title}` : "this Thread" }
 }

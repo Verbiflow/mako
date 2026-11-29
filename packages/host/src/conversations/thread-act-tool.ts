@@ -17,15 +17,19 @@ export interface ThreadActToolDeps {
   /** The Thread a conversation is in, as `mako:thread-rename` names it. */
   threadOf(conversationId: string): string | undefined
   tier(conversationId: string): AccessTier | undefined
-  /** A host call through the table every client calls: Rename and Archive as the app presses them. */
-  invoke(channel: "mako:thread-rename" | "mako:thread-archive", args: unknown[]): Promise<JsonValue | undefined>
+  /** An Apex here by its name, handle or Thread ID (`Apexes.named`). */
+  apexNamed?(ref: string): { thread: string; name: string } | undefined
+  /** A host call through the table every client calls: Rename, Archive and Part of an Apex as the app presses them. */
+  invoke(channel: "mako:thread-rename" | "mako:thread-archive" | "mako:apex-file" | "mako:apex-unfile", args: unknown[]): Promise<JsonValue | undefined>
   gate: AgentAskGate
 }
 
+const FiledAnswerSchema = z.object({ filed: z.literal(true).optional(), name: z.string().optional(), fin: z.string().optional(), refused: z.string().optional(), why: z.string().optional() }).loose()
+
 const ArchiveAnswerSchema = z.object({ cloud: z.object({ kind: z.string(), reason: z.string().optional().default("The cloud refused it.") }).loose().optional() }).loose()
 
-type Done = Extract<ThreadActResult, { outcome: "renamed" | "archived" | "restored" }>
-type Act = Extract<AgentAskWant, { kind: "rename" | "archive" | "restore" }>
+type Done = Extract<ThreadActResult, { outcome: "renamed" | "archived" | "restored" | "filed" | "unfiled" }>
+type Act = Extract<AgentAskWant, { kind: "rename" | "archive" | "restore" | "file" | "unfile" }>
 
 /**
  * An agent's or a shell's Rename, Archive and Restore of a Thread, through the host calls the app presses. An agent acts
@@ -49,16 +53,29 @@ export class ThreadActTool {
     if (!conversationId) return { refused: "no-thread", why: "Name the conversation (--conversation), or call it from a Thread's shell." }
     if (input.action === "rename" && !input.title?.trim()) return { refused: "no-title", why: "Rename needs a title." }
     const op = namedUuid(`thread act\0${caller.kind === "agent" ? caller.session : "person"}\0${input.clientKey}`)
-    const want: Act = input.action === "rename" ? { kind: "rename", op, title: input.title?.trim() ?? "" } : { kind: input.action, op }
+    let want: Act
+    if (input.action === "file") {
+      if (!input.apex?.trim()) return { refused: "no-apex", why: "file needs the Apex: apex with action list names them." }
+      const apex = this.#deps.apexNamed?.(input.apex)
+      if (!apex) return { refused: "no-apex", why: `No Apex here is called ${input.apex}: apex with action list names them.` }
+      want = { kind: "file", op, apex: apex.thread, name: apex.name }
+    } else want = input.action === "rename" ? { kind: "rename", op, title: input.title?.trim() ?? "" } : { kind: input.action, op }
     if (own && this.#deps.tier(conversationId) !== "full") {
-      const ask = this.#deps.gate.ask(conversationId, want, (open) => open.kind === want.kind && (want.kind !== "rename" || (open.kind === "rename" && open.title === want.title)))
+      const ask = this.#deps.gate.ask(conversationId, want, (open) => open.kind === want.kind && (want.kind !== "rename" || (open.kind === "rename" && open.title === want.title)) && (want.kind !== "file" || (open.kind === "file" && open.apex === want.apex)))
       return { outcome: "asked", ask: ask.id, next: AFTER_ACT.asked }
     }
     return this.run(conversationId, want).catch((error: Error) => ({ refused: "failed" as const, why: error.message }))
   }
 
-  /** Rename, Archive or Restore, as the app presses them; a repeat under one key is one operation. */
+  /** Rename, Archive, Restore or Part of an Apex, as the app presses them; a repeat under one key is one operation. */
   async run(conversationId: string, want: Act): Promise<Done> {
+    if (want.kind === "file" || want.kind === "unfile") {
+      const thread = this.#deps.threadOf(conversationId)
+      if (!thread) throw new Error("This conversation has no Thread to file.")
+      const answer = FiledAnswerSchema.parse(await this.#deps.invoke(want.kind === "file" ? "mako:apex-file" : "mako:apex-unfile", want.kind === "file" ? [thread, want.apex] : [thread]))
+      if (answer.refused !== undefined) throw new Error(answer.why ?? "Mako couldn't file it.")
+      return want.kind === "file" ? { outcome: "filed", apex: answer.name ?? want.name, fin: answer.fin ?? "", next: AFTER_ACT.filed } : { outcome: "unfiled" }
+    }
     if (want.kind === "rename") {
       const thread = this.#deps.threadOf(conversationId)
       if (!thread) throw new Error("This conversation has no Thread to rename.")

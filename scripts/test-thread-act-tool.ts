@@ -16,7 +16,7 @@ import { automationInput, harnessInput, settingsInput, threadActInput } from "..
 /** `thread`: Rename, Archive and Restore through the host calls the app's menu makes, asking below full access. */
 const agent = (session: string) => ({ kind: "agent" as const, session })
 const person = { kind: "person" as const }
-const ActSchema = z.object({ action: z.enum(["rename", "archive", "restore"]), title: z.string().optional(), clientKey: z.string() })
+const ActSchema = z.object({ action: z.enum(["rename", "archive", "restore", "file", "unfile"]), apex: z.string().optional(), title: z.string().optional(), clientKey: z.string() })
 const operationOf = (call: { args: unknown[] } | undefined) => z.object({ id: z.string() }).parse(call?.args[0]).id
 
 const ListedSchema = z.object({ automations: z.array(z.object({ id: z.string() }).loose()) }).loose()
@@ -38,16 +38,19 @@ function world(tier: "full" | "auto" = "full", fails = false, archiveAnswer: Jso
     conversationOf: (session) => (session === "s-mine" ? "mine" : undefined),
     named: (ref) => (ref === "mako-7f3k" ? { conversation: "mine" } : ref === "7f3" ? { why: "2 Threads share the handle 7f3: 7f3k, 7f3q. Name one with more of its characters." } : { conversation: ref }),
     threadOf: (id) => (id === "mine" ? "thread-mine" : undefined),
+    apexNamed: (ref) => (ref.toLowerCase() === "backend" ? { thread: "thread-backend", name: "Backend" } : undefined),
     tier: () => tier,
     invoke: async (channel, args) => {
       calls.push({ channel, args })
       if (fails) throw new Error("That Thread no longer exists")
+      if (channel === "mako:apex-file") return { filed: true, apex: "thread-backend", name: "Backend", thread: "thread-mine", fin: "importer" }
+      if (channel === "mako:apex-unfile") return { unfiled: true, thread: "thread-mine" }
       return channel === "mako:thread-archive" ? archiveAnswer : undefined
     },
     gate,
   })
   const run = async (_id: string, want: Parameters<ThreadActTool["run"]>[1]) => void (await tool.run("mine", want))
-  gate.runs = { rename: run, archive: run, restore: run }
+  gate.runs = { rename: run, archive: run, restore: run, file: run, unfile: run }
   return { tool, gate, calls, kept, asks, setFailure: (value: boolean) => { fails = value }, setArchiveAnswer: (value: JsonValue) => { archiveAnswer = value } }
 }
 
@@ -63,6 +66,33 @@ function world(tier: "full" | "auto" = "full", fails = false, archiveAnswer: Jso
   assert.deepEqual(calls.at(-1)?.args, [{ id: operationOf(calls.at(-1)), target: { kind: "live", id: "mine" }, archived: true }])
   assert.deepEqual(await tool.act(agent("s-mine"), { action: "restore", clientKey: "r" }), { outcome: "restored" })
   assert.deepEqual(calls.at(-1)?.args, [{ id: operationOf(calls.at(-1)), target: { kind: "live", id: "mine" }, archived: false }])
+}
+
+{
+  // File under an Apex: Part of an Apex's own call, by the Apex's name; unknown names and a missing one say how to find it.
+  const { tool, calls } = world()
+  const filed = await tool.act(agent("s-mine"), { action: "file", apex: "backend", clientKey: "f" })
+  assert.equal("outcome" in filed && filed.outcome, "filed")
+  assert.deepEqual(calls.at(-1), { channel: "mako:apex-file", args: ["thread-mine", "thread-backend"] })
+  assert.deepEqual(await tool.act(agent("s-mine"), { action: "unfile", clientKey: "u" }), { outcome: "unfiled" })
+  assert.deepEqual(calls.at(-1), { channel: "mako:apex-unfile", args: ["thread-mine"] })
+  const unknown = await tool.act(agent("s-mine"), { action: "file", apex: "Frontend", clientKey: "x" })
+  assert.equal("refused" in unknown && unknown.refused, "no-apex")
+  assert.match("why" in unknown ? unknown.why : "", /apex with action list/)
+  assert.equal("refused" in (await tool.act(agent("s-mine"), { action: "file", clientKey: "y" })) , true)
+  assert.equal(calls.length, 2, "a refused file calls nothing")
+  // Below full access it's the person's to allow, and the card names the Apex.
+  const asking = world("auto")
+  const asked = await asking.tool.act(agent("s-mine"), { action: "file", apex: "Backend", clientKey: "f" })
+  assert.equal("outcome" in asked && asked.outcome, "asked")
+  assert.equal(asking.calls.length, 0)
+  const ask = asking.kept.get("mine")?.[0]
+  assert.ok(ask && ask.want.kind === "file")
+  assert.equal(agentAskLine(ask.want), "Wants to file this Thread under Backend")
+  assert.equal(agentAskWords(ask.want, "Claude").allow, "File it")
+  await asking.gate.answer("mine", ask.id, true)
+  assert.equal(asking.calls.at(-1)?.channel, "mako:apex-file")
+  assert.deepEqual(threadActInput(["thread", "file", "Backend"]).apex, "Backend")
 }
 
 {
@@ -209,7 +239,7 @@ function world(tier: "full" | "auto" = "full", fails = false, archiveAnswer: Jso
   await client.connect(clientSide)
   const listed = (await client.listTools()).tools.find((each) => each.name === "thread")
   assert.ok(listed, "the server lists thread")
-  assert.deepEqual(Object.keys(listed.inputSchema.properties ?? {}).sort(), ["action", "clientKey", "title"], "never another conversation")
+  assert.deepEqual(Object.keys(listed.inputSchema.properties ?? {}).sort(), ["action", "apex", "clientKey", "title"], "never another conversation")
   assert.ok(THREAD_ACT_TOOL.mcp.description.length < 700, "its description stays short")
   const answer = await client.callTool({ name: "thread", arguments: { action: "rename", title: "From the door", clientKey: "d" } })
   assert.match(JSON.stringify(answer.content), /renamed/)
