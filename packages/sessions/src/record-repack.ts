@@ -81,7 +81,7 @@ export const VERSIONS_ADDED = "versions-added"
 const SETTLED = "repack-settled"
 const QUIET_MS = 60 * 60_000
 /** Rewriting a pack costs its live bytes: at four fifths, a fifth of it comes back for four times as much copied. */
-const LIVE_RATIO = 0.8
+export const LIVE_RATIO = 0.8
 /**
  * A session read in runs of this many chunks or more on average (about a
  * mebibyte) is laid out already, as is one in a few runs: chunks it shares
@@ -117,6 +117,11 @@ export interface RepackOptions {
    * a layout that barely moves. Every repack by default, as `records.ts repack` asks.
    */
   layoutEveryMs?: number
+  /**
+   * Lay quiet sessions out together (true by default). A store of reading copies holds each copy's newest version
+   * only, read whole by a push, never by a restore that walks its history: laying it out copies chunks for nothing.
+   */
+  group?: boolean
 }
 
 /** How often the backfill's pass lays the store out again and compacts its packs (`RepackOptions.layoutEveryMs`). */
@@ -263,7 +268,7 @@ class Repack {
     // Laid out lately and nothing dropped since: what was captured meanwhile waits for the next layout.
     const every = this.options.layoutEveryMs ?? 0
     const lately = same && last.laidOutAt !== undefined && Date.now() - last.laidOutAt < every
-    const grouped = lately || (same && last.units === now.units && (last.quietAt === null || Date.now() < last.quietAt))
+    const grouped = this.options.group === false || lately || (same && last.units === now.units && (last.quietAt === null || Date.now() < last.quietAt))
     this.report.skipped.group = grouped
     now.quietAt = grouped ? last?.quietAt ?? null : await this.group()
     const packs = this.parts.packs.numbers().join(",")
