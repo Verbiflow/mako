@@ -146,6 +146,7 @@ test("when a conversation moved is its journal's last write: an empty write-ahea
     utimesSync(join(root, "c-1.sqlite"), new Date(written), new Date(written))
     // A starting host's job opened it read-only just now: SQLite left an empty log beside it.
     writeFileSync(join(root, "c-1.sqlite-wal"), "")
+    // SAFETY: `lastMoved` reads only the cache it fills (`moved`) and the journals' folder (`dependencies.root`).
     const lastMoved = (id: string, revision: number) => LiveConversations.prototype.lastMoved.call({ moved: new Map(), dependencies: { root } } as never, id, revision)
     assert.equal(lastMoved("c-1", 1), written, "the journal's own write, ten days ago: out of the window")
     writeFileSync(join(root, "c-1.sqlite-wal"), "a write not yet checkpointed")
