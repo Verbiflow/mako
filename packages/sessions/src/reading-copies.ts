@@ -66,6 +66,13 @@ const NEWLINE = Buffer.from("\n")
 const LOOK_EVERY_MS = 5_000
 /** Catching up on copies goes at no more than this, so a first upload of a week never fills the connection. */
 const COPIES_BYTES_PER_SECOND = 1024 * 1024
+/**
+ * How often the copies' store drops the chunks only superseded versions named and compacts its packs (`#tidy`): each
+ * rewrite leaves the chunks it changed behind, tens of KB, and a repack reads every version's chunk list to find them.
+ */
+const TIDY_EVERY_MS = 24 * 60 * 60_000
+/** Where the last tidy's time is kept, in the copies' folder: a daemon restarted often still tidies daily. */
+const TIDIED = "tidied-at"
 
 /**
  * Where a Session's copy is written, under the copies' folder. Not `.jsonl`: the record store takes a `.jsonl` file
@@ -135,6 +142,8 @@ export class ReadingCopies {
   /** The bytes this process's uploads share, the originals' included (`UploadBudget`). */
   readonly #budget: UploadBudget | undefined
   #stopped = false
+  /** The repack under way (`#tidy`). */
+  #tidying: Promise<void> | undefined
 
   constructor(
     folder: string,
@@ -213,6 +222,7 @@ export class ReadingCopies {
   async settled(): Promise<void> {
     while (this.#looking) await this.#looking
     await this.#uploads?.settled()
+    await this.#tidying
   }
 
   stop(): void {
@@ -224,8 +234,28 @@ export class ReadingCopies {
   }
 
   #open(): RecordStore {
-    this.#store ??= new RecordStore(join(this.#folder, "store"), new NativeStores(true, join(this.#folder, "restored")))
+    // Each copy's newest version only, and the one the account holds: every write supersedes the one before.
+    this.#store ??= new RecordStore(join(this.#folder, "store"), new NativeStores(true, join(this.#folder, "restored")), { newestOnly: true })
     return this.#store
+  }
+
+  /**
+   * At most daily, the store's repack (`RecordStore.repack`): the chunks only superseded versions named dropped, and
+   * packs mostly dead rewritten. Not laid out by session, which a copy read whole never needs; no sweep of every chunk.
+   */
+  #tidy(): void {
+    if (this.#tidying || this.#stopped) return
+    const marker = join(this.#folder, TIDIED)
+    this.#tidying = (async () => {
+      const last = Number((await readFile(marker, "utf8").catch(() => "")) || 0)
+      if (this.#now() - last < TIDY_EVERY_MS || this.#stopped) return
+      await writeFile(marker, String(this.#now()))
+      const report = await this.#open().repack({ group: false, sweep: false })
+      if (report.ran && (report.dropped || report.packsRemoved || report.copied))
+        this.#log("info", "copies' store tidied", { dropped: report.dropped, droppedBytes: report.droppedBytes, copied: report.copied, packsRemoved: report.packsRemoved, packBytesBefore: report.packBytesBefore, packBytesAfter: report.packBytesAfter, ms: report.ms })
+    })()
+      .catch((error: Error) => this.#log("warn", "copies' store couldn't be tidied", { error: error.message }))
+      .finally(() => (this.#tidying = undefined))
   }
 
   /**
@@ -302,6 +332,7 @@ export class ReadingCopies {
       if (push) atWork.push(push)
     }
     this.#arm()
+    this.#tidy()
   }
 
   /** Wakes for the first of the Sessions waiting for their turn, and looks at every one whose turn came then. */
