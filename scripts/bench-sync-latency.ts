@@ -845,12 +845,12 @@ try {
   await until("both sends answered on A", () => saw("A", `t40w${WORDS}`) && saw("A", `t41w${WORDS}`), 120_000)
   await sleep(2_500)
 
-  /* -- 6b. messages sent one at a time from the phone and from B: send to the owner's showing, its harness's turn, the reply */
+  /* -- 6b. messages sent one at a time from A itself, the phone and B: send to the owner's showing, its harness's turn, the reply */
   phase = "sends"
   progress("sends")
-  const oneByOne: Array<{ from: "phone" | "B"; n: number; mark: string; at: number; acked: number }> = []
+  const oneByOne: Array<{ from: "A" | "phone" | "B"; n: number; mark: string; at: number; acked: number }> = []
   for (let index = 0; index < SENDS; index++)
-    for (const from of ["phone", "B"] as const) {
+    for (const from of ["A", "phone", "B"] as const) {
       const n = 60 + oneByOne.length
       const mark = `m${n}q`
       const at = now()
@@ -1101,7 +1101,7 @@ try {
 
   // A message sent from the phone or B, from the send: answered, shown on the owner (A) and the other device, heard by
   // the model (the harness's turn under way), and the reply's first word back on the sender.
-  const sent = Object.fromEntries((["phone", "B"] as const).map((from) => {
+  const sent = Object.fromEntries((["A", "phone", "B"] as const).map((from) => {
     const mine = oneByOne.filter((send) => send.from === from)
     const other = from === "phone" ? "B" : "phone"
     const after = (pick: (send: (typeof mine)[number]) => number | undefined) => stats(mine.flatMap((send) => { const t = pick(send); return t === undefined ? [] : [t - send.at] }))
