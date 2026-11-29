@@ -60,6 +60,8 @@ export interface OverlapMate {
   how: "editing" | "changed" | "will edit"
   /** Its branch, where it works on one of its own: the new Fin could start on it instead. */
   branch?: string
+  /** Another Apex's Fin on this device, in the same repository: who to ask, since its tree isn't the caller's. */
+  apex?: { name: string; handle: string }
 }
 
 function filesWords(files: readonly string[]): string {
@@ -69,7 +71,8 @@ function filesWords(files: readonly string[]): string {
 
 function mateWords(mate: OverlapMate): string {
   if (!mate.name) return `you changed ${filesWords(mate.files)}`
-  return `fin:${mate.name} ${mate.how === "editing" ? "is editing" : mate.how} ${filesWords(mate.files)}`
+  const who = mate.apex ? `${mate.apex.name}'s fin:${mate.name}` : `fin:${mate.name}`
+  return `${who} ${mate.how === "editing" ? "is editing" : mate.how} ${filesWords(mate.files)}`
 }
 
 /**
@@ -78,7 +81,8 @@ function mateWords(mate: OverlapMate): string {
  * folder.
  */
 export function overlapWhy(mates: readonly OverlapMate[], ownWorktree: boolean): string {
-  const fins = mates.filter((mate) => mate.name !== undefined)
+  const fins = mates.filter((mate) => mate.name !== undefined && !mate.apex)
+  const theirs = mates.find((mate) => mate.apex)
   const said = mates.map(mateWords).join("; ")
   // A Fin's handle stays as it's written, `fin:docs`; the caller's own words start a sentence.
   const head = `${said.startsWith("you ") ? `Y${said.slice(1)}` : said}, which this ${FIN_WORD} would touch.`
@@ -89,8 +93,11 @@ export function overlapWhy(mates: readonly OverlapMate[], ownWorktree: boolean):
       : "In your folder it would edit them under you."
   const anyway = `start it anyway with proceed: "<why these don't collide>"`
   const first = fins[0]
+  // Another Apex's work isn't the caller's to sequence: it asks that Apex, stacks on its branch, or goes ahead with a reason.
   const ways = first
     ? `Send this to fin:${first.name} with agents_send, start it after: ${JSON.stringify(fins.map((fin) => fin.name))}${ownWorktree && first.branch ? ` or on its branch (workspace base: ${JSON.stringify(first.branch)})` : ""}, or ${anyway}.`
-    : `Do it yourself, or ${anyway}.`
+    : theirs?.apex
+      ? `Ask ${theirs.apex.name} first (agents_send to apex:${theirs.apex.handle}: who goes first, or whether it should do this)${ownWorktree && theirs.branch ? `, start it on that branch (workspace base: ${JSON.stringify(theirs.branch)})` : ""}, or ${anyway}.`
+      : `Do it yourself, or ${anyway}.`
   return `${head} ${cost} ${ways} Keep this clientKey when you start it again.`
 }

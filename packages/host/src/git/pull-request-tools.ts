@@ -3,7 +3,9 @@ import { readFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { MERGE_METHODS, PULL_REQUEST_WRITING, type MergeMethod } from "../contracts/git-actions.js"
-import { mergePullRequest, namedLog, openedSentence, openPullRequest, pullRequestByNumber, pullRequestReport, rerunFailedChecks, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
+import { mergePullRequest, namedLog, openedSentence, openPullRequest, pullRequestByNumber, pullRequestReport, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
+import { mergeQueueRequired } from "./github.js"
+import { landing, LandLeases } from "./land-lease.js"
 import { authorWords, MAKO_GITHUB_APP } from "../contracts/github-person.js"
 import { PULL_REQUESTS_AS, PULL_REQUESTS_FALLBACK_SENTENCE, type PullRequestsAs } from "../contracts/github-authorship.js"
 import { MACHINE_IDENTITY_DIR } from "../contracts/machine-agent.js"
@@ -51,6 +53,10 @@ interface Deps {
   turnOf?(conversationId: string): string | undefined
   /** Which reads repeat the caller's last answer; one of the tools' own when absent. */
   polls?: PollAnswers
+  /** The person's name for a conversation's Thread, as a waiting lander reads who holds its base. */
+  title?(conversationId: string): string | undefined
+  /** This host's turns at each base (`LandLeases`); the tools' own when absent. */
+  land?: LandLeases
   now?(): number
 }
 
@@ -189,6 +195,9 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
       ? `Several of this project's repositories have an open pull request; nothing was merged. Pass repository to merge one at a time, the one the others depend on first:\n${lines}`
       : `None of this project's repositories has an open pull request:\n${lines}`)
   }
+  const leases = deps.land ?? new LandLeases(deps.now)
+  const landingFor = (conversationId: string, root: string): Landing =>
+    landing({ git: deps.git, leases, conversation: conversationId, label: deps.title?.(conversationId) ?? "another Thread", root, queue: mergeQueueRequired })
   return {
     async status(conversationId, options = {}) {
       const { logs = false, repository, checks, number, job, run } = options
@@ -226,9 +235,11 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
     async merge(conversationId, { method, repository, as } = {}) {
       const place = await deps.place(conversationId)
       const one = meant(place, repository) ?? await onlyOne(place, "pull")
-      const { pull, method: used, author } = await mergePullRequest(one.root, method, deps.person, as === "app")
+      const { pull, method: used, author, queued } = await mergePullRequest(one.root, method, deps.person, as === "app", landingFor(conversationId, one.root))
       deps.changed()
-      return `${place.repositories.length > 1 ? `${one.name}: ` : ""}${pull.state === "merged" ? "Merged" : "Asked GitHub to merge"} #${pull.number} into ${pull.base} (${used}${author ? `, ${authorWords(author)}` : ""}). The branch is kept.`
+      const named = place.repositories.length > 1 ? `${one.name}: ` : ""
+      if (queued) return `${named}Added #${pull.number} to ${pull.base}'s merge queue: GitHub lines it up with other landers, runs its checks against what lands first, and merges it. The branch is kept.`
+      return `${named}${pull.state === "merged" ? "Merged" : "Asked GitHub to merge"} #${pull.number} into ${pull.base} (${used}${author ? `, ${authorWords(author)}` : ""}). The branch is kept.`
     },
     async rerun(conversationId, { repository } = {}) {
       const place = await deps.place(conversationId)
@@ -324,7 +335,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_merge",
     {
       description:
-        `${mergeWhen} Merges it with the method given, or the first the repository allows of squash, merge and rebase. Refused while it conflicts, a check fails or is still running, or changes are requested; the reply says which. The branch is kept, since this Thread's worktree may still be on it. ${ONE_PER_REPOSITORY} in the project folder itself it merges the only open one, and when several are open it lists them and merges none. Merge a project's pull requests one at a time, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash: a squash or rebase puts different commits on its default branch, and the pinned one is left off it.`,
+        `${mergeWhen} Merges it with the method given, or the first the repository allows of squash, merge and rebase. Refused while it conflicts, a check fails or is still running, or changes are requested; the reply says which. The branch is kept, since this Thread's worktree may still be on it. On this device one Thread lands into a base at a time: while another lands it says who and to call again, and after another Thread's land it asks you to bring the base in first; a base that uses GitHub's merge queue gets it queued instead. ${ONE_PER_REPOSITORY} in the project folder itself it merges the only open one, and when several are open it lists them and merges none. Merge a project's pull requests one at a time, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash: a squash or rebase puts different commits on its default branch, and the pinned one is left off it.`,
       inputSchema: z.object({ method: z.enum(MERGE_METHODS).optional(), repository: REPOSITORY, as: AS_APP }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },

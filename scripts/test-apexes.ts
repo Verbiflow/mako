@@ -171,6 +171,7 @@ try {
   type Session = { cwd: string; harness: string; title?: string; modes: { id: string; access?: "auto" | "full" | "edits" }[]; launchMode?: string; currentMode?: string }
   const sessions = new Map<string, Session>()
   const submitted: { conversation: string; text: string; actor?: Actor }[] = []
+  const worktreeStarts: string[] = []
   const events: HostEvent[] = []
   const archived = new Set<string>()
   const conversationOf = new Map<string, string>()
@@ -208,9 +209,12 @@ try {
       sessions.set(options.conversationId, { cwd, harness, ...(options.title && { title: options.title }), modes: [{ id: "auto", access: "auto" }], launchMode: "auto", currentMode: "auto" })
       conversationOf.set(placed.thread, options.conversationId)
       if (options.apex) service.made(placed.thread, options.apex)
+      if (options.worktree) worktreeStarts.push(options.conversationId)
       if (options.initialRequest) submitted.push({ conversation: options.conversationId, text: options.initialRequest.text })
     },
     archived: (conversation: string) => archived.has(conversation),
+    // A checkout a worktree can be made of, unless the test says it isn't.
+    worktrees: async (_conversation: string, cwd: string) => !cwd.endsWith("not-a-checkout"),
     userRoot: join(root, "user"),
     emit: (event) => events.push(event),
     now,
@@ -224,12 +228,18 @@ try {
   assert.equal(store.thread(ThreadIdSchema.parse(mobile.thread))?.title, "Mobile", "its Thread is named for it")
   assert.equal(readFileSync(join(root, "user", "apexes", mobile.thread, "PLAN.md"), "utf8"), seedPlan("Mobile", "The iOS and Android apps"))
   assert.equal(submitted.length, 0, "making an Apex runs no turn")
+  assert.deepEqual(worktreeStarts, [mobile.conversation], "it starts in its own worktree: its integration branch, the person's checkout left theirs")
   assert.equal(store.apex(mobile.thread)?.owner?.kind, "person", "it is the person's, a seam for teams")
   assert.equal(store.apex(mobile.thread)?.purpose, "The iOS and Android apps", "its line is kept for older builds")
   assert.equal(store.apex(mobile.thread)?.description, "The iOS and Android apps\nCovers: apps/mobile.\nNot: the API (Backend).")
   const again = await service.create({ name: "Mobile", cwd: folder, harness: "claude", clientKey: "k1" }, "person")
   assert.equal(accepted(again).deduped, true)
   assert.equal(store.apexes().length, 1)
+  const notCheckout = join(root, "not-a-checkout")
+  mkdirSync(notCheckout, { recursive: true })
+  const inPlace = accepted(await service.create({ name: "Notes", cwd: notCheckout, harness: "claude", clientKey: "k-plain" }, "person"))
+  assert.ok(!worktreeStarts.includes(inPlace.conversation), "a folder that isn't a checkout runs in place")
+  service.demote(inPlace.thread)
   const long = await service.create({ name: "x".repeat(10), description: "y".repeat(141), cwd: folder, harness: "claude", clientKey: "k2" }, "person")
   assert.ok("refused" in long && /at most 140/.test(long.why))
   assert.ok(events.some((event) => event.type === "apexes"))

@@ -656,6 +656,10 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     pullRequestsAs,
     threadOf: (id) => store?.journalPlacement(id)?.thread,
     turnOf: (id) => turnOf(live.snapshot(id)?.requests),
+    title: (id) => {
+      const thread = store?.journalPlacement(id)?.thread
+      return (thread && store?.apex(thread)?.name) || live.session(id)?.title || undefined
+    },
   })
   return [
     (server, conversationId) => registerWorkspaceTools(server, workspace, conversationId),

@@ -14,6 +14,7 @@ import {
   listRemoteBranches,
   mergeMethods,
   mergePull,
+  queuePull,
   openReviewThreads,
   pullForBranch,
   rerunFailedJobs,
@@ -236,10 +237,21 @@ export async function openPullRequest(git: Git, cwd: string, draft: PullRequestD
 }
 
 /**
+ * A merge's turn at its base (`LandLeases`): taken once the pull request is read and may merge, let go once GitHub
+ * merged or queued it or refused. `begin` refuses (throws) while another lander holds the base or its land isn't in
+ * this branch; `queue`, the base lands through GitHub's merge queue, which lines landers up itself.
+ */
+export interface Landing {
+  begin(pull: PullRequest, repository: string): Promise<{ queue: boolean }>
+  end(pull: PullRequest, repository: string, merged: boolean): Promise<void>
+}
+
+/**
  * Merge the branch's open pull request on GitHub, only when the shared guard allows, with a method the repository
  * allows. On a cloud machine it goes as the person while they open pull requests as themselves, as opening does.
+ * With `landing`, it takes its turn at the base first, or joins the base's merge queue.
  */
-export async function mergePullRequest(cwd: string, method?: MergeMethod, personOf?: PersonOf, asApp = false): Promise<{ pull: PullRequest; method: MergeMethod; author?: PullRequestAuthor }> {
+export async function mergePullRequest(cwd: string, method?: MergeMethod, personOf?: PersonOf, asApp = false, landing?: Landing): Promise<{ pull: PullRequest; method: MergeMethod; author?: PullRequestAuthor; queued?: true }> {
   forgetGitHubReads()
   const status = await ready(cwd)
   const acting = await actingAs(personOf, asApp, status.repo)
@@ -251,8 +263,17 @@ export async function mergePullRequest(cwd: string, method?: MergeMethod, person
   const chosen = method ?? allowed[0]
   if (!chosen) throw new Error("This repository allows no merge method.")
   if (!allowed.includes(chosen)) throw new Error(`This repository doesn't allow ${chosen} merges. It allows: ${allowed.join(", ")}.`)
-  await mergePull(cwd, pull.number, chosen, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
-  return { pull: (await pullForBranch(cwd)) ?? pull, method: chosen, ...acting && { author: acting.author } }
+  const repository = status.repo
+  const turn = landing && repository ? await landing.begin(pull, repository) : { queue: false }
+  let merged = false
+  try {
+    if (turn.queue) await queuePull(cwd, pull.number, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
+    else await mergePull(cwd, pull.number, chosen, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
+    merged = !turn.queue
+  } finally {
+    if (landing && repository) await landing.end(pull, repository, merged)
+  }
+  return { pull: (await pullForBranch(cwd)) ?? pull, method: chosen, ...acting && { author: acting.author }, ...turn.queue && { queued: true as const } }
 }
 
 /** The commit GitHub has for the branch: its copy on origin's, else `HEAD`. */
