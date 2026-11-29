@@ -94,6 +94,8 @@ const CASES: Case[] = [
   { name: "codex exec in the background", thread: inMain, command: `nohup codex exec --full-auto "port the handlers" > /tmp/c.log 2>&1 &`, cwd: main, route: "deny", rule: "agent-cli-codex" },
   { name: "cursor-agent -p", thread: inMain, command: `cursor-agent -p "write tests"`, cwd: main, route: "deny", rule: "agent-cli-cursor-agent" },
   { name: "opencode run", thread: inMain, command: `opencode run "fix lint"`, cwd: main, route: "deny", rule: "agent-cli-opencode" },
+  { name: "agy -p", thread: inMain, command: `agy -p "summarise the logs"`, cwd: main, route: "deny", rule: "agent-cli-agy" },
+  { name: "agy interactive", thread: inMain, command: "agy --help", cwd: main, route: "allow" },
   { name: "an agent CLI inside bash -c, backgrounded", thread: inMain, command: `bash -lc 'claude -p "do it" > out.txt' &`, cwd: main, route: "deny", rule: "agent-cli-claude" },
   { name: "an agent CLI under the escape hatch", thread: inMain, command: `${NATIVE_OVERRIDE} claude -p "review this diff"`, cwd: main, route: "allow" },
   { name: "an agent CLI's own commands", thread: inMain, command: "claude mcp list && codex --version", cwd: main, route: "allow" },

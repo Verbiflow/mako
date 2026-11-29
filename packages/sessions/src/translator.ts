@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { readdirSync, readFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
+import { VOCABULARIES } from "./harnesses/index.js"
 
 /**
  * The code that turns a harness's native records into entries. A translation saved by other code is stale even when
@@ -19,15 +20,12 @@ import { fileURLToPath } from "node:url"
 /** Bumped by hand when what a decode makes changes without any of the code it hashes changing (a dependency's output). */
 const TRANSLATION_FORMAT = 1
 
-/** Each harness's readers in this package, relative to it: where its fingerprint starts. */
-const HARNESS_READERS = new Map<string, readonly string[]>([
-  ["claude", ["providers/claude"]],
-  ["codex", ["providers/codex"]],
-  ["cursor", ["providers/cursor"]],
-  ["devin", ["providers/devin-local", "providers/devin-cli"]],
-  ["grok", ["providers/grok"]],
-  ["opencode", ["providers/opencode"]],
-])
+/**
+ * Each harness's readers in this package, relative to it: where its fingerprint starts. Every declared harness has
+ * them, so a new one is fingerprinted by its own code and its vocabulary stays out of the others' (Antigravity was
+ * missing from a hand-kept list: every update decoded its Threads again, and its bumps decoded every harness's).
+ */
+const HARNESS_READERS = new Map<string, readonly string[]>(VOCABULARIES.map((vocabulary) => [vocabulary.harness, vocabulary.readers ?? [`providers/${vocabulary.harness}`]]))
 
 /**
  * Modules a decode imports whose words never reach an entry. `mako-tools.ts` words a call of Mako's own server for a

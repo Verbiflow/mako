@@ -34,6 +34,11 @@ export interface HarnessVocabulary<Tool extends string = string> {
    * Such a call's effects are reported `refused`.
    */
   refusals?: readonly RegExp[]
+  /**
+   * The modules under `providers/` that read this harness's saved records, where its translation's fingerprint
+   * starts (`translator.ts`); `providers/<harness>` unless it says otherwise.
+   */
+  readers?: readonly string[]
 }
 
 /**

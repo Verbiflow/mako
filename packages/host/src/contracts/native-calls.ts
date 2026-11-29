@@ -303,15 +303,21 @@ function ghCommand(argv: string[]): { group: string; command: string; args: stri
   return group && command ? { group, command, args } : undefined
 }
 
-const AGENT_CLIS = new Map<string, (args: string[]) => boolean>([
-  ["claude", (args) => args.some((word) => word === "-p" || word === "--print")],
-  ["codex", (args) => args[0] === "exec" || args[0] === "e" || args[0] === "review"],
-  ["cursor-agent", (args) => args.some((word) => word === "-p" || word === "--print")],
-  ["cursor", (args) => args[0] === "agent" && args.some((word) => word === "-p" || word === "--print")],
-  ["opencode", (args) => args[0] === "run"],
-  ["grok", (args) => args.some((word) => word === "-p" || word === "--print" || word === "--prompt")],
-  ["devin", (args) => args.some((word) => word === "-p" || word === "--print" || word === "--prompt")],
-  ["gemini", (args) => args.some((word) => word === "-p" || word === "--prompt")],
+/**
+ * Each harness's own CLI run headless from a shell, and the harness `agents_start` starts instead. Every registered
+ * harness has one (`test-harness-definitions`): a harness missing here (Antigravity's `agy -p` once was) let a Fin run
+ * an agent nobody could see, steer or stop. `gemini` is no harness of Mako's, so it names none to start.
+ */
+export const AGENT_CLIS = new Map<string, { harness?: string; headless: (args: string[]) => boolean }>([
+  ["claude", { harness: "claude", headless: (args) => args.some((word) => word === "-p" || word === "--print") }],
+  ["codex", { harness: "codex", headless: (args) => args[0] === "exec" || args[0] === "e" || args[0] === "review" }],
+  ["cursor-agent", { harness: "cursor", headless: (args) => args.some((word) => word === "-p" || word === "--print") }],
+  ["cursor", { harness: "cursor", headless: (args) => args[0] === "agent" && args.some((word) => word === "-p" || word === "--print") }],
+  ["opencode", { harness: "opencode", headless: (args) => args[0] === "run" }],
+  ["grok", { harness: "grok", headless: (args) => args.some((word) => word === "-p" || word === "--print" || word === "--prompt") }],
+  ["devin", { harness: "devin", headless: (args) => args.some((word) => word === "-p" || word === "--print" || word === "--prompt") }],
+  ["agy", { harness: "antigravity", headless: (args) => args.some((word) => word === "-p" || word === "--print" || word === "--prompt") }],
+  ["gemini", { headless: (args) => args.some((word) => word === "-p" || word === "--prompt") }],
 ])
 
 const RUNNERS = new Set(["npm", "pnpm", "yarn", "bun"])
@@ -597,8 +603,8 @@ function segmentFinding(thread: CallThread, segment: ShellSegment, line: ShellLi
     return undefined
   }
   const cli = AGENT_CLIS.get(program)
-  if (cli?.(argv.slice(1)))
-    return { kind: "deny", family: "agent-cli", rule: `agent-cli-${program}`, message: `An agent started from the shell isn't a Fin: it can't report or ask, the person can't open, steer or stop it, and nothing wakes you when it ends. Call ${exactCall(n, "agents_start", { brief: "<the task, all it needs>", harness: program === "cursor-agent" ? "cursor" : program })} instead: it returns at once and its report wakes you.` }
+  if (cli?.headless(argv.slice(1)))
+    return { kind: "deny", family: "agent-cli", rule: `agent-cli-${program}`, message: `An agent started from the shell isn't a Fin: it can't report or ask, the person can't open, steer or stop it, and nothing wakes you when it ends. Call ${exactCall(n, "agents_start", { brief: "<the task, all it needs>", ...cli.harness && { harness: cli.harness } })} instead: it returns at once and its report wakes you.` }
   if (serverStart(argv)) {
     if (placeOf(thread, segment.cwd) === "elsewhere") return undefined
     const recipe = thread.recipe
