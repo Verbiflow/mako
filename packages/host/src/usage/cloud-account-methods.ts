@@ -1,4 +1,3 @@
-import type { LandLeaseAnswer, LandLeaseAsk } from "@mako/protocol/land-lease"
 import { join } from "node:path"
 import type { AutomationCloudApi } from "../workspaces/index.js"
 import type { CloudFinAnswer, CloudFinPlace, CloudFinPlaced, CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
@@ -172,10 +171,6 @@ export interface CloudAccount {
   holdsApexMail?(): boolean
   /** A message from one of this Mac's Apexes to another's Session (`CloudAccounts.postApexMail`); `unserved` from a gateway with no path for it. */
   postApexMail?(mail: JsonValue): Promise<ApexMailAnswer | "unserved">
-  /** Whether the account holds the land lease, as this Mac's runtime link last agreed (`CloudAccounts.holdsLandLeases`). */
-  holdsLandLeases?(): boolean
-  /** This Mac's turn at a base across the account (`CloudAccounts.landLease`); `unserved` from a gateway with no path for it. */
-  landLease?(ask: LandLeaseAsk): Promise<LandLeaseAnswer | "unserved">
   /** This Mac's account, while it's signed in. */
   accountId?(): string | undefined
   /** The account's record of a Fin this Mac placed elsewhere, kept or ended (`CloudAccounts.treeEdge`); `unserved` from a gateway that keeps none. */
@@ -522,8 +517,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     holdsApexMail: () => cloud.holdsApexMail(),
     carriesTree: () => cloud.carriesTree(),
     postApexMail: (mail) => cloud.postApexMail(mail),
-    holdsLandLeases: () => cloud.holdsLandLeases(),
-    landLease: (ask) => cloud.landLease(ask),
     accountId: () => cloud.accountId(),
     accessChoices: () => cloud.accessChoices(),
     chooseAccess: (choices, fill) => cloud.chooseAccess(choices, fill),

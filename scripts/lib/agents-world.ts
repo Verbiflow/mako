@@ -266,8 +266,6 @@ export interface WorldOptions {
   mail?: AgentsDeps["mail"]
   /** The person's Apexes the account lists elsewhere (`AgentsDeps.accountApexes`). */
   accountApexes?: AgentsDeps["accountApexes"]
-  /** That list read again over the network, as a cloud machine reads it (`AgentsDeps.readAccountApexes`). */
-  readAccountApexes?: AgentsDeps["readAccountApexes"]
   /** The Git remote a folder is a checkout of (`AgentsDeps.remoteOf`). */
   remoteOf?: AgentsDeps["remoteOf"]
   /** This host's checkout of a remote, for a Fin placed here (`AgentsDeps.checkoutOf`). */
@@ -473,7 +471,6 @@ export class AgentsWorld {
       ...(this.options.tree && { tree: this.options.tree }),
       ...(this.options.mail && { mail: this.options.mail }),
       ...(this.options.accountApexes && { accountApexes: this.options.accountApexes }),
-      ...(this.options.readAccountApexes && { readAccountApexes: this.options.readAccountApexes }),
       ...(this.options.remoteOf && { remoteOf: this.options.remoteOf }),
       ...(this.options.checkoutOf && { checkoutOf: this.options.checkoutOf }),
       ...(this.options.cloudFins && { cloudFins: this.options.cloudFins }),

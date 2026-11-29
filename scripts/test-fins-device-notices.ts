@@ -25,8 +25,6 @@ import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import type { PlaceLink, TreeAccount } from "@mako/host/conversations/agent-places"
-import { machinePlaceLink, machineTree } from "@mako/host/conversations/apex-cloud"
-import { machineFinCallPath, machineTreeEdgesPath, type ApexFinCallAnswer } from "@mako/protocol/apex-cloud"
 import { declareAgentMethods } from "@mako/host/conversations/agent-tools"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { remoteKey } from "@mako/host/conversations/placed-checkouts"
@@ -920,91 +918,6 @@ async function stoppedNotBack(): Promise<void> {
 }
 
 /**
- * The Apex moves to the cloud with its tree (S9), and keeps full control of its Fin on the Studio: the machine it now
- * runs on has no device's sign-in, so each operation goes to the account on the machine's credential
- * (`machinePlaceLink`), which holds it to the Apex's own records and relays it to the Studio's host as its own call
- * (`mako:apex-fin-call`). A message reaches the Fin, the Fin's reports reach the Apex there, a stop stops it and ends
- * its record (`machineTree`); a call for a Fin off the records, from a machine that doesn't own the Session, or from
- * anyone but the account, is refused.
- */
-async function cloudApexControls(): Promise<void> {
-  const world = await placed()
-  const { account, mac, studio, session, thread, child, edge, report, conversationOf } = world
-  let cloud: AgentsWorld | undefined
-  let served: ServedRuntime | undefined
-  try {
-    await until("the Fin's record", () => recorded(mac, child))
-    studio.world.release(conversationOf(child))
-    await until("the Fin's first report on the MacBook", () => summaries(mac, child).length >= 1)
-    // The move: the MacBook goes, and the Apex's Thread and its tree run on a cloud machine that owns its Session now.
-    mac.offline()
-    await mac.world.close()
-    const machine = "m-00000000000000c1"
-    const poster = { thread: "t-00000000000000c1", runtimeId: `m-${randomUUID()}` }
-    const fetched: string[] = []
-    const fetching: typeof fetch = async (url, init) => {
-      const path = new URL(String(url)).pathname
-      fetched.push(path)
-      const body = String(init?.body ?? "")
-      const json = (value: ApexFinCallAnswer | TreeEdgeAnswer) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } })
-      if (path === machineFinCallPath(machine)) return json(await account.gateway.relayFinCall(poster, body))
-      if (path === machineTreeEdgesPath(machine)) return json(await account.gateway.askTreeEdgeAs(poster.runtimeId, body))
-      return new Response("not found", { status: 404 })
-    }
-    const link = () => ({ gatewayUrl: "http://gateway.test", machine, credential: "mmc_0123456789abcdef0123" })
-    cloud = new AgentsWorld({ root: mac.world.root, script: () => "Heard.", noRoomWatch: true, away: machinePlaceLink(link, fetching), tree: machineTree(link, fetching), remoteOf: async () => REMOTE })
-    const cloudMethods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-    declareAgentMethods(cloudMethods, () => cloud!.agents)
-    served = await serveHostThroughGateway(await account.gateway.connectRuntime(), {
-      runtimeId: poster.runtimeId,
-      build: "test",
-      invoke: (channel, args, client, history, correlationId) => cloudMethods.invoke(channel, args, client, history, correlationId),
-    })
-    served.sessions({ owned: [{ session, generation: 2 }], listed: [], gone: [] })
-    served.advertise(linkAdvertisement({ capabilities: [], slots: { used: 0, of: 4 }, at: Date.now() }))
-    await until("the cloud's Sessions to be listed", () => account.gateway.reports(poster.runtimeId).length > 0)
-    const caller = { kind: "agent" as const, session }
-    assert.equal(cloud.store.edges().of(child)?.placed?.target.kind, "device", "the Fin's record came with the Apex")
-
-    // A message: relayed by the account to the Studio, where the Fin takes it as its Apex's.
-    const sent = await cloud.agents.send(caller, { to: "fin:sidebar", text: "Rebase on main before you push.", clientKey: "rebase" })
-    assert.ok(!("refused" in sent), JSON.stringify(sent))
-    await until("the Fin to hear its Apex in the cloud", () => studio.world.prompts.some((prompt) => prompt.conversation === conversationOf(child) && prompt.text.includes("Rebase on main before you push.")))
-    assert.ok(fetched.includes(machineFinCallPath(machine)), "on the machine's credential, through the account")
-    // Its report reaches the Apex where it runs now.
-    await report("pushed", "Rebased and pushed.")
-    await until("the report on the cloud machine", () => cloud!.store.reportsOf(child).some((each) => each.summary === "Rebased and pushed."))
-    // A read, answered by the Fin's device.
-    const read = await cloud.agents.read(caller, { child: "fin:sidebar", view: "report" })
-    assert.ok(!("refused" in read), JSON.stringify(read))
-
-    // Refused: a Fin the account has no record of under this Apex, a machine that doesn't own the Session, and a call
-    // that didn't come from the account.
-    const stranger = randomUUID()
-    const call = (more: { child?: string; input?: { to: string; text: string; clientKey: string } } = {}) => JSON.stringify({ device: studio.id, child, channel: "mako:agents-send", caller: { kind: "apex", thread, session, device: "", access: "auto" }, input: { to: child, text: "x", clientKey: "x" }, ...more })
-    assert.deepEqual(await account.gateway.relayFinCall(poster, call({ child: stranger, input: { to: stranger, text: "x", clientKey: "x" } })), { ok: false, reason: "forbidden" })
-    assert.deepEqual(await account.gateway.relayFinCall({ ...poster, runtimeId: "m-other" }, call()), { ok: false, reason: "forbidden" })
-    const forged = await studio.methods.invoke("mako:apex-fin-call", [JSON.parse(call())], `gateway:desktop:${randomUUID()}`)
-    assert.match(String(forged), /Only the account relays/, "a device's own call is refused")
-    const otherThread = await studio.methods.invoke("mako:apex-fin-call", [JSON.parse(call())], `gateway:runtime:gateway:${randomUUID()}`)
-    assert.match(String(otherThread), /Only the account relays/, "the account acting for another Thread is refused")
-
-    // A stop: the Studio stops the Fin, and the machine ends its record, saying it was stopped.
-    const stopped = await cloud.agents.stop(caller, { child: "fin:sidebar", reason: "the cloud Apex has it" })
-    assert.ok(!("refused" in stopped) && stopped.stopped.length === 1, JSON.stringify(stopped))
-    await until("the Fin stopped on the Studio", () => studio.world.store.edges().of(child)?.closedAt !== undefined)
-    await until("its record's end", () => account.gateway.treeEdges().every((kept) => kept.edge.op !== edge.op || kept.ending))
-    assert.ok(fetched.includes(machineTreeEdgesPath(machine)), "asked on the machine's credential")
-    console.log("cloud apex: an Apex that moved to the cloud messages, reads and stops its Fin on the Studio and ends its record through the account; other Fins, other machines and other callers are refused")
-  } finally {
-    served?.close()
-    await cloud?.close()
-    await studio.close()
-    await account.close()
-  }
-}
-
-/**
  * A start that names no place, on a device with no room: it goes to the person's other device that has the harness and
  * room, and its answer says where and why; with that device off, it's refused with what each place is now.
  */
@@ -1059,7 +972,6 @@ const cases: Array<[string, () => Promise<void>]> = [
   ["closed-alone", closedReportsAlone],
   ["clocks", finClockAside],
   ["stopped", stoppedNotBack],
-  ["cloud-apex", cloudApexControls],
 ]
 
 const only = process.argv.slice(2)

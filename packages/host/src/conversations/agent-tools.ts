@@ -3,7 +3,7 @@ import { z } from "zod"
 import { accountCall, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { MethodTable } from "../base/methods.js"
 import { toolMeta } from "../contracts/mcp-reach.js"
-import type { AgentCaller, AgentRefused, AgentsCancelInput, AgentsNoticeCall, AgentsPlaceInput, ApexFinRelayed, ApexMailAcked, ApexMailCall } from "../contracts/agents.js"
+import type { AgentCaller, AgentRefused, AgentsCancelInput, AgentsNoticeCall, AgentsPlaceInput, ApexMailAcked, ApexMailCall } from "../contracts/agents.js"
 import {
   AGENT_TOOLS,
   ROLE_HIDES,
@@ -76,8 +76,6 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
   methods.handle("mako:agents-wait", (caller: AgentCaller, input: AgentsWaitInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.wait(caller, input) ?? UNAVAILABLE)
   methods.handle("mako:turn-wait", async (caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> =>
     machineAsPerson(caller) ? { refused: "not-yours", why: NOT_THE_PERSON } : (await agents()?.turnWait?.(caller, input)) ?? { refused: "unavailable", why: "This host keeps no waits." })
-  // An Apex in the cloud's operation on a Fin it placed here: only the account relays one, so who's calling is read the same way.
-  methods.handle("mako:apex-fin-call", (call: ApexFinRelayed) => agents()?.relayed(call, accountCall()) ?? UNAVAILABLE)
 }
 
 /** A turn's wait (`wait` on the `mako` server), which the agents engine keeps. */

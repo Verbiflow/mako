@@ -55,8 +55,6 @@ import {
   APEX_MAIL_KEPT_MS,
   takesApexMail,
 } from "./apex-mail.js"
-import { type ApexFinCallAnswer, ApexFinCallSchema, apexCloudCaller, apexFinCallFits, apexFinCallOperation, apexFinCallReply, apexFinCallScoped } from "./apex-cloud.js"
-import { type KeptLandLease, type LandLeaseAnswer, LandLeaseAskSchema, decideLandLease } from "./land-lease.js"
 import {
   type HeldTreeNotice,
   type KeptTreeEdge,
@@ -89,7 +87,7 @@ import {
   treeEdgeOfNotice,
   treeNoticeRateOpen,
 } from "./tree-notices.js"
-import { APEX_CLOUD_CONTROL_LINK_VERSION, COMPACT_LIVE_VERSION, LEND_LINK_VERSION, MEDIA_VERSION, NUMBERED_LIVE_VERSION, PROTOCOL_VERSION, SESSIONS_VERSION, SSH_VERSION, SUPPORTED_VERSIONS, negotiate, type VersionRange } from "./version.js"
+import { COMPACT_LIVE_VERSION, LEND_LINK_VERSION, MEDIA_VERSION, NUMBERED_LIVE_VERSION, PROTOCOL_VERSION, SESSIONS_VERSION, SSH_VERSION, SUPPORTED_VERSIONS, negotiate, type VersionRange } from "./version.js"
 import { LINGER_MS, LiveTail, frameFor, logFor, streamNoticeText } from "./live-tail.js"
 import { type LiveForm, WHOLE_LIVE_FORM, readersForm, readsLiveForm } from "./live-form.js"
 import {
@@ -309,20 +307,6 @@ export type FakeGateway = Omit<GatewayUnderTest, "connectClient"> & {
   postApexMail(sender: FakeMailSender, body: string): Promise<ApexMailAnswer>
   /** What's held for a Session, as it would be delivered, in order. */
   heldMail(session: string): ApexMailDelivery[]
-  /**
-   * An ask of the records posted by a cloud Thread's machine (`machineTreeEdgesPath`), as `askTreeEdge` a device's:
-   * only for the runtime that owns the record's Apex's Session as the runtimes' reports say.
-   */
-  askTreeEdgeAs(runtimeId: string, body: string): Promise<TreeEdgeAnswer>
-  /**
-   * A cloud Apex's operation on a Fin it placed on a device (`machineFinCallPath`; `body` its JSON text), posted by the
-   * machine of `thread`, which reports its Sessions as `runtimeId`: passed on to the Fin's device as the account's own
-   * call for the Apex's Thread (`APEX_FIN_CALL_OP`) only when that runtime owns the caller's Session and a record names
-   * the Fin, on that device, under that Apex (`apexFinCallScoped`), and the device's link agreed version 37.
-   */
-  relayFinCall(poster: { thread: string; runtimeId: string }, body: string): Promise<ApexFinCallAnswer>
-  /** An ask of the account's land lease (`LAND_LEASE_PATH`, `machineLandLeasePath`; `body` its JSON text), by `decideLandLease`. */
-  landLease(body: string): LandLeaseAnswer | { refused: "invalid" }
   /** Mail held past `APEX_MAIL_KEPT_MS` goes back to its senders, as the account's alarm does: how many went. */
   sweepApexMail(): number
 }
@@ -387,8 +371,6 @@ export function createFakeGateway(
   const mailSent = new Map<string, number[]>()
   /** By `sender>recipient>root`: how many asks the sender put to the recipient in that chain. */
   const mailAsks = new Map<string, number>()
-  /** By `landLeaseKey`: the account's turn at each base, and its last land. */
-  const landLeases = new Map<string, KeptLandLease>()
   const lingerMs = options.lingerMs ?? LINGER_MS
   /** A stream nobody watched for `LINGER_MS` goes, and its runtime is told; true if any went. */
   const sweepStreams = () => {
@@ -1535,62 +1517,6 @@ export function createFakeGateway(
       return answer({ admitted: true, seq: admitted.seq, owner: held })
     },
     heldMail: (session) => [...(mailBoxes.get(session)?.held ?? [])],
-    async askTreeEdgeAs(runtimeId, body) {
-      const answer = (said: TreeEdgeAnswer) => TreeEdgeAnswerSchema.parse(JSON.parse(JSON.stringify(said)))
-      const ask = readEdgeAsk(body)
-      if (!ask) return answer({ ok: false, reason: "invalid" })
-      const op = ask.ask === "keep" ? ask.edge.op : ask.op
-      const kept = treeEdges.get(op)
-      const decided = decideTreeEdge(ask, kept, (session) => sessionOwners.get(session)?.runtime === runtimeId)
-      if (!decided.ok) return answer(decided)
-      if (decided.does === "keep" && ask.ask === "keep") {
-        if (kept) kept.ending = false
-        else treeEdges.set(op, { edge: ask.edge, ending: false })
-        endedTreeEdges.delete(op)
-        stoppedTreeEdges.delete(op)
-      }
-      if (decided.does === "end" && kept) {
-        if (ask.ask === "end" && ask.why !== "finished") stoppedTreeEdges.add(op)
-        kept.ending = true
-        endTreeEdges()
-      }
-      return answer({ ok: true })
-    },
-    async relayFinCall(poster, body) {
-      if (!apexFinCallFits(body)) return { ok: false, reason: "too-large" }
-      let read: unknown
-      try {
-        read = JSON.parse(body)
-      } catch {
-        return { ok: false, reason: "invalid" }
-      }
-      const call = ApexFinCallSchema.safeParse(read).data
-      if (!call) return { ok: false, reason: "invalid" }
-      // Whose the caller's Session is, is the runtimes' reports' word; what it may reach, the account's records'.
-      if (sessionOwners.get(call.caller.session)?.runtime !== poster.runtimeId) return { ok: false, reason: "forbidden" }
-      const records = [...treeEdges.values()].filter((kept) => kept.edge.apex.session === call.caller.session).map((kept) => kept.edge)
-      if (!apexFinCallScoped(call, records)) return { ok: false, reason: "forbidden" }
-      const device = runtimes.get(`d-${call.device}`)
-      if (!device || device.closed) return { ok: false, reason: "offline" }
-      if ((device.version ?? 0) < APEX_CLOUD_CONTROL_LINK_VERSION) return { ok: false, reason: "unsupported" }
-      const relayed = { ...call, caller: apexCloudCaller(call, poster.thread) }
-      const operation = apexFinCallOperation(relayed, { id: crypto.randomUUID(), target: { kind: "runtime", runtimeId: `d-${call.device}` }, actor: { kind: "runtime", runtimeId: `gateway:${call.caller.thread}` }, correlationId: crypto.randomUUID() })
-      return apexFinCallReply(await route(operation))
-    },
-    landLease(body) {
-      let read: unknown
-      try {
-        read = JSON.parse(body)
-      } catch {
-        return { refused: "invalid" as const }
-      }
-      const ask = LandLeaseAskSchema.safeParse(read).data
-      if (!ask) return { refused: "invalid" as const }
-      const decided = decideLandLease(landLeases.get(ask.key), ask, nowMs())
-      if (decided.kept) landLeases.set(ask.key, decided.kept)
-      else landLeases.delete(ask.key)
-      return decided.answer
-    },
     sweepApexMail: () => {
       let went = 0
       for (const box of mailBoxes.values()) for (const each of box.held.slice()) {

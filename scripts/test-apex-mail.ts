@@ -18,7 +18,6 @@ import { unwatchedWork } from "@mako/host/base/event-loop"
 import type { AgentCaller } from "@mako/host/contracts/agents"
 import type { AgentsSendResult } from "@mako/host/contracts/agent-tools"
 import type { AccountApex, MailAccount } from "@mako/host/conversations/apex-mail"
-import { MachinePeers } from "@mako/host/conversations/apex-cloud"
 import { declareAgentMethods } from "@mako/host/conversations/agent-tools"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import { HostMethods } from "@mako/host/transport/methods"
@@ -205,55 +204,6 @@ async function main(): Promise<void> {
     const told = mobile.world.prompts.filter((prompt) => prompt.conversation === mobile.apex.conversation).at(-1)!.text
     assert.match(told, /Not delivered: Backend's device hasn't been on since you sent it, 7 days ago\. Your ask: "Are you there\?"/, told)
     console.log("apex mail: ask held and answered across devices, fyi, handoff chain, rate, outbox across a restart, dedupe, returned after 7 days")
-
-    // 8. An Apex in the cloud: its machine has no list of its own, so it reads the account's Apexes on its credential
-    // (`MachinePeers`), and lists them, names them and writes to them as a device's Apex does.
-    clock += 2 * HOUR
-    await backend.online()
-    const runtimeId = `m-${randomUUID()}`
-    const cloudThread = "t-00000000000000c2"
-    const reads: string[] = []
-    let answering: "up" | "none" = "up"
-    const peers = new MachinePeers(() => ({ gatewayUrl: "http://gateway.test", machine: "m-00000000000000c2", credential: "mmc_0123456789abcdef0123" }), async (url) => {
-      reads.push(new URL(String(url)).pathname)
-      if (answering === "none") return new Response("not found", { status: 404 })
-      // What the account answers: its listed deliberate Apexes, with each device's name.
-      return new Response(JSON.stringify({ apexes: devices.map((each) => ({ ...listed(each, `${each.name} things.\nNot: everything else.`), place: { kind: "device", device: each.id, name: `${each.name}'s Mac` } })) }), { status: 200 })
-    }, now)
-    const machineMail: MailAccount = { open: () => true, account: () => undefined, post: async (body) => ({ kind: "answered", answer: await gateway.postApexMail({ kind: "cloud", thread: cloudThread, runtimeId }, body) }) }
-    const ops = new AgentsWorld({ root: join(root, "cloud"), script: () => "ok", noRoomWatch: true, now, mail: machineMail, accountApexes: () => peers.list(), readAccountApexes: () => peers.read() })
-    try {
-      const opened = await ops.apex("claude", "full", undefined, "Ops")
-      const opsSession = ops.store.journalPlacement(opened.conversation)!.session
-      const served = await serveHostThroughGateway(await gateway.connectRuntime(), { runtimeId, build: "test", invoke: async () => undefined })
-      served.sessions({ owned: [{ session: opsSession, generation: 1 }], listed: [], gone: [] })
-      await until("the cloud's Session to be listed", () => gateway.reports(runtimeId).length > 0)
-      assert.deepEqual(peers.list(), [], "nothing read before the machine asks")
-      const listedThere = await ops.agents.list(opened.caller, { scope: "apexes" })
-      assert.ok("apexes" in listedThere, JSON.stringify(listedThere))
-      const away = listedThere.apexes.filter((each) => "place" in each && each.place)
-      assert.deepEqual(away.map((each) => each.name).sort(), ["Backend", "Mobile"], "the account's Apexes, read on the machine's credential")
-      assert.ok(away.every((each) => "line" in each && each.line?.endsWith("things.")), "with what each handles")
-      assert.equal(reads.length, 1, "read once")
-      await ops.agents.list(opened.caller, { scope: "apexes" })
-      assert.equal(reads.length, 1, "fresh: not read again")
-      const fromCloud = sent(await ops.agents.send(opened.caller, { to: "apex:Backend", kind: "ask", text: "Which region is /v2/orders deployed in?", clientKey: "region" }))
-      assert.match(fromCloud.hears, /Backend/, fromCloud.hears)
-      await until("Backend to take the cloud Apex's ask", () => turnsOf(backend).some((text) => text.includes("Which region is /v2/orders deployed in?")))
-      assert.match(turnsOf(backend).find((text) => text.includes("Which region"))!, /\[mako · Apex "Ops" \(apex:[^)]+\) asks you\]/, "from the Apex in the cloud, by name")
-      // An account without the path: the machine reads nothing and asks no more until it links again.
-      const before = reads.length
-      answering = "none"
-      clock += 60_000
-      peers.list()
-      await peers.read()
-      await peers.read()
-      assert.equal(reads.length, before + 1, "asked once, then not again")
-      served.close()
-      console.log("cloud apex peers: a machine's Apex lists the account's Apexes, writes to one by name, and an account without the path is asked once")
-    } finally {
-      await ops.close()
-    }
   } finally {
     for (const each of devices) await each.close()
     await gateway.close()

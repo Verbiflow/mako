@@ -72,10 +72,10 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { AgentAskGate, AutomationTool, HarnessTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand } from "./conversations/index.js"
+import { AgentAskGate, AutomationTool, HarnessTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
-import { AccountLandLeases, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
+import { declareGitMethods, hostGit, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
 import { terminalShell, type TerminalClients } from "./terminals/index.js"
 import { declareApplicationMethods, Updates, type Application } from "./application/index.js"
@@ -324,8 +324,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const late: LateParts = {}
   /** On a cloud machine, the gateway it's linked through; a laptop has none and reaches the account as itself. */
   let machineLink: MachineGatewayLink | null = null
-  /** On a cloud machine: the account's Apexes, read on its credential, since it has no list of its own. */
-  const machinePeers = config.machineAgentFd === undefined ? undefined : new MachinePeers(() => machineLink)
   /** On a cloud machine: the Thread's folder its agent makes, asked for again by a move or a start that finds it unmade. */
   const machineWorkspace = new MachineWorkspace(() => shell.retryMachineWorkspace?.() ?? false)
   /** On a cloud machine: the account's sign-ins as last installed here; undefined until the agent gave a set. */
@@ -1356,11 +1354,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     writeHolds,
     // A person's own device reaches their others through the account; a fixture desk reaches none.
     ...(!fixtureDesk && { account: () => late.cloud }),
-    // The person's Apexes on every device and in the cloud, as the account lists them, for mail between them. A cloud
-    // machine has no list: it reads them from the account on its credential (`MachinePeers`).
-    ...(!fixtureDesk && (machinePeers
-      ? { accountApexes: () => machinePeers.list(), readAccountApexes: () => machinePeers.read() }
-      : { accountApexes: () => accountApexesOf(late.cloudConversations) })),
+    // The person's Apexes on every device and in the cloud, as the account lists them, for mail between them.
+    ...(!fixtureDesk && { accountApexes: () => accountApexesOf(late.cloudConversations) }),
     // An Apex's own automations that stopped: its turn's note says which, and why.
     pausedAutomations: (apex) => late.automations?.pausedFor(apex) ?? [],
     // A cloud machine has no device's sign-in: a Fin on it posts its notices to the account on the machine's credential.
@@ -2245,17 +2240,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     jobs: shell.jobs,
     person: shell.machineGitHubPerson,
     pullRequestsAs: config.machineAgentFd === undefined ? undefined : () => machinePullRequestsAs(),
-    // One lander at a time on a base across the account, on a machine's credential or this device's sign-in; this
-    // host's own lease where the account holds none.
-    land: new AccountLandLeases({
-      local: new LandLeases(),
-      account: () => {
-        if (config.machineAgentFd !== undefined) return machineLand(() => machineLink)
-        const cloud = late.cloud
-        const ask = cloud?.landLease
-        return cloud && ask && { open: () => cloud.holdsLandLeases?.() === true, ask: (asked) => ask.call(cloud, asked) }
-      },
-    }),
     emit,
     warn: (message, facts) => hostWarn("workspace", message, facts),
   })
@@ -2911,7 +2895,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       machineLink = link
       // Linked, or its credential renewed: the notices a Fin here kept for its Apex go now, not at their next retry.
       if (link) late.conversations?.agents?.accountLinked()
-      if (link) machinePeers?.linked()
       await catalog.syncRecords(machineRecords(link) ?? null)
     },
     restoreMachineSave: async (link, generation) => machineTracker?.restore(link, generation),

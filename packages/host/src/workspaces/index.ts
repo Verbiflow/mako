@@ -61,7 +61,7 @@ import { declareProjectMethods, ProjectFolders } from "./project-folders.js"
 import { makeChatProject, type ChatProjectRequest } from "./chat-projects.js"
 import { declareThreadAppMethods } from "./app-methods.js"
 import { declareProjectSettingsMethods, ProjectSettingsStore, type ProjectSettingsDeps } from "./project-settings.js"
-import { forgetGitHubReads, listBranchPulls, listPullHeads, pullRequestTools, registerPullRequestTools, type LandBook } from "../git/index.js"
+import { forgetGitHubReads, listBranchPulls, listPullHeads, pullRequestTools, registerPullRequestTools } from "../git/index.js"
 import type { MakoTools } from "../tools/index.js"
 import type { WorkspaceConversations } from "./conversations.js"
 import type { AgentHost } from "./agent-host.js"
@@ -508,8 +508,6 @@ export interface WorkspaceMoversDeps {
   person?(): Promise<GitHubPerson | undefined>
   /** On a cloud machine: who its pull requests go as, as its agent last wrote it; undefined elsewhere. */
   pullRequestsAs?(): Promise<PullRequestsAs | undefined>
-  /** The turns at each base, the account's where it holds them (`AccountLandLeases`); this host's own when absent. */
-  land?: LandBook
 }
 
 export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers {
@@ -641,7 +639,7 @@ function worktreesChanged(worktrees: Workspaces["worktrees"], emit: (event: Host
   emit({ type: "github-changed" })
 }
 
-function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined): MakoTools[] {
+function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined): MakoTools[] {
   const { worktrees } = workspaces
   const cwd = (id: string) => live.session(id)?.cwd
   const changed = () => worktreesChanged(worktrees, emit)
@@ -660,7 +658,6 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     changed,
     person,
     pullRequestsAs,
-    ...(land && { land }),
     threadOf: (id) => store?.journalPlacement(id)?.thread,
     turnOf: (id) => turnOf(live.snapshot(id)?.requests),
     title: (id) => {

@@ -924,40 +924,6 @@ const inputs = {
   "mako:apex-describe-dismiss": () => z.tuple([z.string()]),
   "mako:apex-describe-draft": () => z.tuple([z.string()]),
   "mako:apex-describe-use": () => z.tuple([z.string()]),
-  "mako:apex-fin-call": () =>
-    z.tuple([
-      z.object({
-        device: z.string(),
-        child: z.string(),
-        channel: z.union([
-          z.literal("mako:agents-answer"),
-          z.literal("mako:agents-list"),
-          z.literal("mako:agents-read"),
-          z.literal("mako:agents-send"),
-          z.literal("mako:agents-stop"),
-        ]),
-        caller: z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-        input: z.record(z.string(), z.json()),
-      }),
-    ]),
   "mako:apex-gather": () =>
     z.tuple([z.string(), z.array(z.string()), z.boolean().optional()]),
   "mako:apex-mail": () =>
@@ -4123,7 +4089,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-describe-dismiss", "conversations"],
   ["mako:apex-describe-draft", "conversations"],
   ["mako:apex-describe-use", "conversations"],
-  ["mako:apex-fin-call", "conversations"],
   ["mako:apex-gather", "conversations"],
   ["mako:apex-mail", "conversations"],
   ["mako:apex-plan-answer", "conversations"],

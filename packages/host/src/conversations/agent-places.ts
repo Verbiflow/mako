@@ -45,15 +45,9 @@ export interface PlaceLink {
   /**
    * One host call answered by a place's host, its value decoded: a device's runtime (`d-<device>`), or a cloud
    * Thread's machine. Throws as a gateway call does: `OwnerUnavailableError` at once for a device that isn't connected.
-   * `passive`: a look that never wakes a cloud Thread's machine asleep; it answers at once that it sleeps. `child`: the
-   * Fin an Apex's operation is about, which a relayed call is held to (`relays`).
+   * `passive`: a look that never wakes a cloud Thread's machine asleep; it answers at once that it sleeps.
    */
-  call(target: PlaceTarget, channel: string, args: readonly Json[], how?: { passive?: boolean; child?: string }): Promise<Json | undefined>
-  /**
-   * A cloud machine's way (`machinePlaceLink`): it has no device, and the account relays its Apex's calls for the Fins
-   * it placed on devices, naming the caller's place itself.
-   */
-  relays?: true
+  call(target: PlaceTarget, channel: string, args: readonly Json[], how?: { passive?: boolean }): Promise<Json | undefined>
 }
 
 /** What an Apex asks of a Fin it placed, each the input of the operation it names (`AgentPlaces.ask`). */
@@ -244,11 +238,6 @@ export class AgentPlaces {
     this.stopJob()
   }
 
-  /** Whether the account relays this host's calls for its Fins elsewhere (`PlaceLink.relays`): a cloud machine's. */
-  relays(): boolean {
-    return this.deps.link.relays === true
-  }
-
   /** This device in its account. */
   self(): Promise<string | undefined> {
     return this.deps.link.self().catch(() => undefined)
@@ -358,9 +347,9 @@ export class AgentPlaces {
    * its own Apexes, with this Apex as the caller. A refusal comes back as one; a place that can't be reached is one too.
    * `passive`: a look that leaves a cloud Thread's machine asleep (`PlaceLink.call`).
    */
-  async ask<Answer extends object>(target: PlaceTarget, channel: string, caller: ApexCaller, input: PlacedAsk, what: string, passive = false, child?: string): Promise<Answer | AwayRefused> {
+  async ask<Answer extends object>(target: PlaceTarget, channel: string, caller: ApexCaller, input: PlacedAsk, what: string, passive = false): Promise<Answer | AwayRefused> {
     try {
-      const answer = await this.deps.link.call(target, channel, [wire(caller), wire(input)], passive || child !== undefined ? { ...(passive && { passive }), ...(child !== undefined && { child }) } : undefined)
+      const answer = await this.deps.link.call(target, channel, [wire(caller), wire(input)], passive ? { passive } : undefined)
       const refused = RefusedSchema.safeParse(answer)
       if (refused.success) return asRefused(refused.data)
       // SAFETY: the place's host answers each `mako:agents-<verb>` with that verb's result, as it does on its own socket.
