@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto"
+import { randomInt } from "node:crypto"
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -25,9 +25,8 @@ const GROW = Number(values.grow)
 const VOCABULARY = "the a schema column table export row read write port new old type null default index key value field check test pass fail drop keep move rename cast date time string number billing invoice account ledger amount currency total tax line item customer plan period refund credit debit batch job queue retry".split(" ")
 /** `length` characters of words picked at random: text that compresses as a transcript's does, and never repeats. */
 function prose(length) {
-  const picks = randomBytes(length)
   let text = ""
-  for (let at = 0; text.length < length; at++) text += `${VOCABULARY[picks[at] % VOCABULARY.length]}${picks[at] % 5 === 0 ? `_${picks[at + 1] ?? 0}` : ""} `
+  while (text.length < length) text += `${VOCABULARY[randomInt(VOCABULARY.length)]}${randomInt(5) === 0 ? `_${randomInt(256)}` : ""} `
   return text.slice(0, length)
 }
 
