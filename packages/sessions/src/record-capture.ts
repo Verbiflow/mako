@@ -241,12 +241,13 @@ export class RecordCapture {
     if (tooFull) return { kind: "refused", ...tooFull }
     // The checks above awaited: the harness may have written, or the person deleted it, since.
     if (this.stopped || this.forgotten.has(key)) return { kind: "gone" }
-    // Each of its paths taken, the last keeping the stamp of all of them: the session's held as a whole.
+    // Each of its paths taken, only the last keeping the stamp of all of them: the session's held as a whole once every
+    // path is. Kept by an earlier one, a later path that failed or went was held at that stamp, and no pass took it again.
     let outcome: BackfillOutcome = { kind: "held" }
     for (const each of [...twins, ref]) {
       const state = this.sessions.get(each.path) ?? this.state(each, true)
       if (state.running || state.timer) return { kind: "live" }
-      const taken = await this.run(state, { stamp, paced: false })
+      const taken = await this.run(state, { stamp: each === ref ? stamp : null, paced: false })
       if (state.passing && !state.again && !state.timer && !state.running) this.sessions.delete(each.path)
       if (taken.kind !== "captured" && taken.kind !== "held") return taken
       if (taken.kind === "captured" || outcome.kind === "held") outcome = taken
