@@ -1950,6 +1950,33 @@ test("cloud Fin limits are read per change the account says, not every 30 second
 })
 
 
+test("a Fin's placement reads the cloud Fin limits again once they're due, with no client watching to run the job", async (t) => {
+  // An Apex places Fins overnight with no window open: the job that reads ahead waits on a client, and midnight UTC passes.
+  let now = Date.UTC(2026, 10, 29, 23, 30)
+  t.mock.method(Date, "now", () => now)
+  const day = () => new Date(now).toISOString().slice(0, 10)
+  const limits = (): CloudFinStatus => ({ at: now, day: day(), planSandboxes: 3, sandboxCentsPerHour: 20, runningSandboxes: 0, dailySpendCents: 100, spentTodayCents: day() === "2026-11-29" ? 100 : 0, reservedTodayCents: 0, revision: 1 })
+  const cloud = await fakeCloud({ finLimits: limits })
+  let pushed = 0
+  const mac = await signedIn(cloud, { onFinLimitsChanged: () => { pushed += 1 } })
+  const reads = () => cloud.calls.filter((call) => call === "GET /v1/cloud/fins").length
+  await mac.accounts.cloudFinLimits()
+  const first = reads()
+  for (let look = 0; look < 50; look += 1) assert.equal(mac.accounts.currentCloudFinLimits()?.spentTodayCents, 100)
+  await sleep(20)
+  assert.equal(reads(), first, "a fresh reading answers every look without a request")
+  now = Date.UTC(2026, 10, 30, 0, 0, 1)
+  const before = pushed
+  assert.equal(mac.accounts.currentCloudFinLimits()?.day, "2026-11-29", "the look past its refresh answers with what's held, at once")
+  for (let look = 0; look < 50; look += 1) mac.accounts.currentCloudFinLimits()
+  for (const deadline = performance.now() + 5_000; pushed === before; await sleep(10)) assert.ok(performance.now() < deadline, "the reading behind it arrived")
+  assert.equal(reads(), first + 1, "one read for every look past the refresh")
+  assert.deepEqual(mac.accounts.currentCloudFinLimits(), limits(), "the new day's reading, with its spend started over")
+  await sleep(20)
+  assert.equal(reads(), first + 1)
+})
+
+
 test("cloud Fin refresh is single-flight and publishes on completion", async () => {
   const pending = Promise.withResolvers<CloudFinStatus | null>()
   const cloud = await fakeCloud({ finLimits: () => pending.promise })

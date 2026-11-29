@@ -316,11 +316,19 @@ console.log("fin capacity: each machine's number from its hardware and its Fins'
 // Account readings include held spend; unknown policy/usage cannot become unlimited local admission.
 {
   const base = { at: 1, day: "2026-11-16", planSandboxes: 5, sandboxCentsPerHour: 20, runningSandboxes: 1, dailySpendCents: 100, spentTodayCents: 20, reservedTodayCents: 40 }
-  assert.equal(cloudFinLimits(CloudFinStatusSchema.parse(base)).spentTodayCents, 20)
-  assert.equal(cloudFinLimits(base).reservedTodayCents, 40)
-  assert.equal(cloudFinLimits(base).atOnce, 2)
-  assert.equal(cloudFinLimits(undefined).atOnce, 0)
-  assert.equal(cloudFinLimits({ ...base, unavailable: "usage" }).atOnce, 0)
+  const noon = Date.UTC(2026, 10, 16, 12)
+  assert.equal(cloudFinLimits(CloudFinStatusSchema.parse(base), noon).spentTodayCents, 20)
+  assert.equal(cloudFinLimits(base, noon).reservedTodayCents, 40)
+  assert.equal(cloudFinLimits(base, noon).atOnce, 2)
+  assert.equal(cloudFinLimits(undefined, noon).atOnce, 0)
+  assert.equal(cloudFinLimits({ ...base, unavailable: "usage" }, noon).atOnce, 0)
+  // Past midnight UTC the day's spend starts over, before the next reading arrives: yesterday's full ceiling holds no Fin back.
+  const spent = { ...base, spentTodayCents: 90, reservedTodayCents: 10 }
+  assert.equal(cloudFinLimits(spent, Date.UTC(2026, 10, 16, 23, 59)).atOnce, 1, "today, the ceiling is spent: only the running sandbox")
+  const after = cloudFinLimits(spent, Date.UTC(2026, 10, 17, 0, 0, 1))
+  assert.equal(after.atOnce, 5, "a new day: the plan's sandboxes, which the ceiling pays an hour of each")
+  assert.equal(after.spentTodayCents, 0)
+  assert.equal(after.reservedTodayCents, 0)
   assert.equal(CloudFinStatusSchema.safeParse({ at: 1, day: base.day, runningSandboxes: 0, reservedTodayCents: 0 }).success, false)
   assert.equal(CloudFinStartSchema.safeParse({ op: "start:a:b", inputSha256: "a".repeat(64), thread: "t-" + "a".repeat(16), dailySpendCents: 9999 }).success, false, "no client policy overrides")
 }

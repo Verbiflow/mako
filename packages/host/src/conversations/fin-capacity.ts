@@ -189,14 +189,20 @@ export function cloudCapacity(input: CloudCapacityInput): number | undefined {
   return sandboxes === undefined || !Number.isFinite(sandboxes) ? undefined : sandboxes * per
 }
 
-/** A visible estimate only: account reserve/claim, never this reading, authorizes paid allocation. */
-export function cloudFinLimits(status: CloudFinStatus | null | undefined): CloudFinLimits {
+/**
+ * A visible estimate only: account reserve/claim, never this reading, authorizes paid allocation. A reading from an
+ * earlier day (UTC, as the account counts them) holds none of today's spend: the ceiling starts over at midnight UTC,
+ * whether or not the reading after it has arrived.
+ */
+export function cloudFinLimits(status: CloudFinStatus | null | undefined, now = Date.now()): CloudFinLimits {
   if (!status || status.unavailable) return { atOnce: 0, unavailable: status?.unavailable ?? "unavailable" }
-  const spentTodayCents = (status.spentTodayCents ?? 0) + status.reservedTodayCents
+  const today = status.day >= new Date(now).toISOString().slice(0, 10)
+  const spent = today ? status.spentTodayCents : 0
+  const reserved = today ? status.reservedTodayCents : 0
   return {
-    atOnce: cloudCapacity({ ...status, spentTodayCents }),
+    atOnce: cloudCapacity({ ...status, spentTodayCents: (spent ?? 0) + reserved }),
     dailySpendCents: status.dailySpendCents,
-    spentTodayCents: status.spentTodayCents,
-    reservedTodayCents: status.reservedTodayCents,
+    spentTodayCents: spent,
+    reservedTodayCents: reserved,
   }
 }

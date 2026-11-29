@@ -543,7 +543,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     devices: () => cloud.devices(),
     cloudHarnesses: () => cloud.cloudHarnesses(),
     cloudFinLimits: () => cloud.cloudFinLimits(),
-    heldCloudFinLimits: () => cloud.heldCloudFinLimits(),
+    heldCloudFinLimits: () => cloud.currentCloudFinLimits(),
     reserveCloudFin: (input) => cloud.reserveCloudFin(input),
     cancelCloudFin: (input) => cloud.cancelCloudFin(input),
     startCloudFin: (input) => cloud.startCloudFin(input),
