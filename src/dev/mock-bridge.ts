@@ -467,6 +467,9 @@ export function installMockBridge() {
   const continueCalls: string[] = []
   const shiverContinueCalls: { conversation: string; request: string; choice: LimitNoticeChoice }[] = []
   let shiverLimitRoom = true
+  /** A Thread a limit moved, offered back at its reset (`agentsBackPlace`), as a test sets it. */
+  const mockBacks = new Map<string, { label: string; at: number }>()
+  const backCalls: string[] = []
   let shiverNextCalls = 0
   const shiverWait = crypto.randomUUID()
   /** Sessions whose work is paused because the account signed out mid-turn, as the host pauses them. */
@@ -661,6 +664,15 @@ export function installMockBridge() {
         emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: APEX_CONVERSATION, revision: next.revision, updates: [], control })) })
       },
       continues: () => [...continueCalls],
+      /** A limit moved `conversation`; its plan resets at `at`, and the person chose wait or ask. */
+      limitBack(conversation: string, label: string, at: number) {
+        mockBacks.set(conversation, { label, at })
+      },
+      backs: () => [...backCalls],
+      /** A line of Mako's in a transcript, as `recordNote` writes one: a move for a limit, say. */
+      note(conversation: string, label: string, detail: string) {
+        pushLive(conversation, [{ kind: "event", label, detail }])
+      },
       shiverContinues: () => [...shiverContinueCalls],
       shiverReads: () => shiverNextCalls,
       shiverLimitRoom(value: boolean) {
@@ -1177,7 +1189,8 @@ export function installMockBridge() {
     },
     capacity: { atOnce: 17, auto: 17, why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false },
     ceiling: 64,
-    moveOnLimit: true,
+    onRunOut: "continue",
+    onRunOutChosen: true,
   }
   let mockTelemetry = { usage: true, errors: true }
   const projects = mockProjects(emit)
@@ -1437,8 +1450,8 @@ export function installMockBridge() {
       finChoices = { ...finChoices, ceiling }
       return finChoices
     },
-    chooseFinMoveOnLimit: async (on) => {
-      finChoices = { ...finChoices, moveOnLimit: on }
+    chooseRunOut: async (choice) => {
+      finChoices = { ...finChoices, onRunOut: choice, onRunOutChosen: true }
       return finChoices
     },
     planBuilds: async () => planBuilds,
@@ -3856,6 +3869,14 @@ export function installMockBridge() {
       shiverNextCalls++
       const agent = liveSnapshots.get(conversation)?.nativeAgents?.agents.find(agent => agent.child?.limitNotice?.id === notice && agent.child.limitNotice.waiting)
       return shiverLimitRoom && agent?.child ? { label: "Codex", harness: "codex", choice: { notice, place: "codex", waits: [{ thread: agent.child.thread, request: agent.child.limitNotice!.waiting!.version ?? shiverWait }] } } : null
+    },
+    agentsBackPlace: async (conversation: string) => mockBacks.get(conversation) ?? null,
+    agentsGoBack: async (conversation: string) => {
+      const back = mockBacks.get(conversation)
+      if (!back || back.at > Date.now()) return false
+      backCalls.push(conversation)
+      mockBacks.delete(conversation)
+      return true
     },
     agentsContinueNext: async (conversation: string, request: string, choice?: LimitNoticeChoice) => {
       if (!choice) { continueCalls.push(conversation); return true }

@@ -205,6 +205,8 @@ export interface LimitFacts {
   /** Where each Fin went, as the person reads it ("Claude Code"), and what stopped with nowhere to go. */
   moved: readonly string[]
   stopped: number
+  /** Fins held for the reset because the person chose to be asked (`RunOut`). */
+  paused?: number
   /** Fins' reports waiting for an Apex that can't run yet. */
   waiting: number
 }
@@ -238,6 +240,7 @@ export function limitNoticeWords(facts: LimitFacts, label: (harness: string) => 
       ...(facts.apex ? [`This Thread ${by.has(facts.apex) ? `and ${count(by.get(facts.apex)!, "Fin", "Fins")} ` : ""}moved to ${facts.apex}.`] : []),
       ...[...by].filter(([to]) => to !== facts.apex).map(([to, n]) => `${count(n, "Fin", "Fins")} moved to ${to}.`),
       ...(facts.stopped ? [`${count(facts.stopped, "Fin has", "Fins have")} nowhere to go.`] : []),
+      ...(facts.paused ? [`${count(facts.paused, "Fin waits", "Fins wait")} for you or the reset.`] : []),
       ...(facts.waiting ? [`${count(facts.waiting, "report is waiting for its Apex", "reports are waiting for their Apex")}.`] : []),
     ].join(" "),
   }

@@ -58,6 +58,7 @@ const inputs = {
         clientKey: z.string(),
       }),
     ]),
+  "mako:agents-back-place": () => z.tuple([z.string()]),
   "mako:agents-cancel": () =>
     z.tuple([
       z.object({
@@ -123,6 +124,7 @@ const inputs = {
           .optional(),
       }),
     ]),
+  "mako:agents-go-back": () => z.tuple([z.string()]),
   "mako:agents-link": () =>
     z.tuple([
       z.union([
@@ -1366,7 +1368,10 @@ const inputs = {
     ]),
   "mako:fin-defaults": () => z.tuple([]),
   "mako:fin-limit-set": () => z.tuple([z.union([z.null(), z.number()])]),
-  "mako:fin-move-on-limit": () => z.tuple([z.boolean()]),
+  "mako:fin-on-run-out": () =>
+    z.tuple([
+      z.union([z.literal("ask"), z.literal("wait"), z.literal("continue")]),
+    ]),
   "mako:fin-policy-save": () =>
     z.tuple([
       z.object({
@@ -1455,9 +1460,9 @@ const inputs = {
         action: z.union([
           z.literal("abort"),
           z.literal("merge"),
+          z.literal("continue"),
           z.literal("fetch"),
           z.literal("pull"),
-          z.literal("continue"),
           z.literal("merge_autostash"),
         ]),
         cwd: z.string(),
@@ -3969,11 +3974,13 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:activate-tab", "workspaces"],
   ["mako:agent-ask-answer", "conversations"],
   ["mako:agents-answer", "conversations"],
+  ["mako:agents-back-place", "conversations"],
   ["mako:agents-cancel", "conversations"],
   ["mako:agents-capabilities", "conversations"],
   ["mako:agents-continue-next", "conversations"],
   ["mako:agents-diagnostics", "conversations"],
   ["mako:agents-direct", "conversations"],
+  ["mako:agents-go-back", "conversations"],
   ["mako:agents-link", "conversations"],
   ["mako:agents-list", "conversations"],
   ["mako:agents-move", "conversations"],
@@ -4102,7 +4109,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:fin-default-choose", "harnesses"],
   ["mako:fin-defaults", "harnesses"],
   ["mako:fin-limit-set", "harnesses"],
-  ["mako:fin-move-on-limit", "harnesses"],
+  ["mako:fin-on-run-out", "harnesses"],
   ["mako:fin-policy-save", "harnesses"],
   ["mako:fin-role-rules-save", "harnesses"],
   ["mako:folders-browse", "workspaces"],

@@ -571,7 +571,7 @@ function startPorts(policy: FinPolicy = { rules: [] }): AutomationStartPorts {
     harnesses: () => ["claude", "cursor", "codex"],
     modes: (harness) => ladders.get(harness),
     profile: async (harness) => ({ id: harness, label: harness, available: harness !== "codex", transport: "sdk", models: [model("opus"), model("sonnet")] }),
-    reading: () => ({ chosen: {}, used: {}, policy, moveOnLimit: true }),
+    reading: () => ({ chosen: {}, used: {}, policy, onRunOut: "continue" }),
     label: (harness) => harness,
   }
 }

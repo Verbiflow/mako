@@ -37,7 +37,7 @@ async function run(root: string, harness: string, stops: boolean): Promise<void>
     finLimit: () => 1,
     accounts: { [harness]: [{ name: "default" }] },
     selected: { [harness]: "default" },
-    moveOnLimit: () => false,
+    runOut: () => "wait",
     script: async (turn) => {
       if (turn.text.includes(ALPHA) || turn.conversation === alpha.conversation) {
         attempts += 1

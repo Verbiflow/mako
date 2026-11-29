@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT } from "./fin-tuning.js"
+import { FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema } from "./fin-tuning.js"
 import type { JsonValue } from "./json.js"
 
 /**
@@ -22,7 +22,12 @@ export const PREFERENCE_SCHEMAS = {
   "fins.forApexes": z.string().trim().max(ROLE_RULES_CHARS),
   /** Fins at once across every place. */
   "fins.ceiling": FinCeilingSchema,
-  /** "When an account runs out, continue on the next one". */
+  /** When a plan runs out mid-work: continue on the next tool, wait for the reset, or ask (`RunOut`). */
+  "limits.onRunOut": RunOutSchema,
+  /**
+   * The switch builds before `limits.onRunOut` read: false for wait and ask, none for continue. Written beside it so an
+   * older build on another Mac does the same; read with it (`runOutOf`), so that build's own switch still counts.
+   */
   "fins.moveOnLimit": z.boolean(),
   /** The person's harness order, most preferred first. */
   harnessOrder: z.array(z.string().min(1).max(64)).max(32),

@@ -191,6 +191,36 @@ test("Fin settings follow the account: read from it, written to it, mirrored int
   assert.equal(fins.reading().ceiling, 40)
 })
 
+test("when a plan runs out: one choice on the account, with the switch older builds read written beside it", async () => {
+  const cloud = account()
+  const root = scratch()
+  const file = join(root, "fin-defaults.json")
+  // An older build had the switch off in this Mac's file: the person chose that, so it's offered and reads as ask.
+  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, moveOnLimit: false })}\n`)
+  const preferences = store(root, cloud)
+  const fins = new FinDefaultsStore(file, preferences)
+  fins.offerFromFile()
+  await preferences.sync()
+  assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false)
+  assert.deepEqual([fins.reading().onRunOut, fins.reading().onRunOutChosen], ["ask", true], "off before the choice existed: ask, and the question isn't asked")
+
+  fins.chooseRunOut("wait")
+  await preferences.sync()
+  assert.equal(cloud.held()["limits.onRunOut"]?.value, "wait")
+  assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false, "an older build on another Mac holds its Fins too")
+  fins.chooseRunOut("continue")
+  await preferences.sync()
+  assert.equal(cloud.held()["limits.onRunOut"]?.value, "continue")
+  assert.equal(cloud.held()["fins.moveOnLimit"]?.value ?? undefined, undefined, "continue is the older build's switch on")
+  fins.mirror()
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).onRunOut, "continue", "mirrored for a host sharing the file")
+  assert.equal("moveOnLimit" in JSON.parse(readFileSync(file, "utf8")), false)
+
+  // An older build on another Mac turns its switch off: that holds work here too, as ask.
+  preferences.heard(cloud.elsewhere("fins.moveOnLimit", false, Date.now()), false)
+  assert.equal(fins.reading().onRunOut, "ask")
+})
+
 test("two hosts of one user (the app and a profile) sharing the files: each reads the other's mirror as a mirror, never as an edit", async () => {
   const cloud = account()
   const root = scratch()

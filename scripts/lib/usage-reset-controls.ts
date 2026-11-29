@@ -21,7 +21,7 @@ export async function usageResetControls(root: string): Promise<void> {
       const reset = Date.now() + 3_600_000
       let held = false
       const accounts: WorldAccount[] = [{ name: "default" }, ...moving === "none" ? [] : [{ name: "other", spentUntil: reset }]]
-      const world = new AgentsWorld({ root: join(root, `reset-${moving}-${ending}-${outcome}`), moveOnLimit: () => moving !== "off",
+      const world = new AgentsWorld({ root: join(root, `reset-${moving}-${ending}-${outcome}`), runOut: () => moving !== "off" ? "continue" : "wait",
         accounts: { claude: accounts },
         ...(moving !== "off" && { catalogs: { claude: [{ id: "fixture-model", label: "Fixture model", options: [] }] }, order: ["claude"] }),
         script: async turn => {
@@ -101,7 +101,7 @@ export async function usageGoalResetControls(root: string): Promise<void> {
   for (const ending of ["failed", "ready"] as const) {
     let held = false
     const reset = Date.now() + 3_600_000
-    const world = new AgentsWorld({ root: join(root, `goal-reset-${ending}`), moveOnLimit: () => false,
+    const world = new AgentsWorld({ root: join(root, `goal-reset-${ending}`), runOut: () => "wait",
       script: async turn => {
         if (!held && turn.text.includes("Limited goal")) { held = true; await turn.world.hold(turn.conversation); return "Goal: working" }
         return "Goal: complete — fixture work finished"

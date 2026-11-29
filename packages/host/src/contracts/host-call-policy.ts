@@ -359,6 +359,8 @@ const replays = [
   "mako:agents-respond",
   /** A move is settled by its id: a repeat is the same move. */
   "mako:agents-continue-next",
+  /** The way back is one move named by its reset: once back, a repeat finds nothing to do. */
+  "mako:agents-go-back",
   /** Cancelling a turn that has already stopped stops nothing. */
   "mako:live-cancel",
   /** Stop waiting names the wait: one that already ended, or a newer one, is left as it is. */
@@ -472,8 +474,8 @@ const replays = [
   "mako:fin-limit-set",
   /** `FinDefaultsStore.setCeiling`: the same number saved twice is one choice. */
   "mako:fin-ceiling-set",
-  /** `FinDefaultsStore.chooseMoveOnLimit`: the same switch set twice is set once. */
-  "mako:fin-move-on-limit",
+  /** `FinDefaultsStore.chooseRunOut`: the same choice made twice is made once. */
+  "mako:fin-on-run-out",
   /** `Telemetry.choose`: the same choice saved twice is one choice. */
   "mako:telemetry-choose",
   /** `ThreadWorktreeService.want`: stamps the project wanted and tops its spares up to a fixed count. */

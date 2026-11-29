@@ -3,10 +3,12 @@ import { HarnessIcon } from "@/components/ui/provider-icon"
 import { accountReading, stopSwitches, waitText, type AccountReading } from "@/lib/account-switch"
 import type { LiveSessionState, UsageWindow } from "@/lib/types"
 import type { AccountLimitOffer } from "@mako/host/contracts/account-usage"
+import type { RunOut } from "@mako/host/contracts/fin-tuning"
 import { usageWindowName } from "@/lib/usage-window"
 import { accounts, useAccounts, type ProviderAccount } from "@/state/accounts"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
 import { useLimitContinue, type LimitContinue } from "@/state/limit-continue"
+import { useLimitBack, type LimitBack } from "@/state/limit-back"
 import { loadFinDefaults, useFinDefaults } from "@/state/fin-defaults"
 import { usageLimitWait } from "@/state/usage-limit-wait"
 import { clockText } from "@/state/request-recovery"
@@ -75,6 +77,23 @@ export function useLimitContinueNotice(): ComposerNotice | null {
   return offer && limitContinueNotice(offer)
 }
 
+/** A Thread a limit moved, its plan reset: one line between turns with the way back (`useLimitBack`). */
+export function limitBackNotice(back: LimitBack): ComposerNotice {
+  return {
+    id: "limit-back",
+    tone: "info",
+    title: `${back.label}'s limit reset`,
+    actions: [{ label: `Back to ${back.label}`, primary: true, disabled: back.busy, title: "This Thread goes back with its whole conversation", onClick: back.go }],
+    data: { "data-limit-back": back.label },
+  }
+}
+
+/** A notice producer (`registerNotice`). */
+export function useLimitBackNotice(): ComposerNotice | null {
+  const back = useLimitBack()
+  return back && limitBackNotice(back)
+}
+
 /** A notice's words: what holds, then what follows from it. */
 interface NoticeWords {
   title: string
@@ -114,7 +133,7 @@ export function useAccountLimitNotice(): ComposerNotice | null {
   const label = useAccounts((state) => state.providers.find((provider) => provider.provider === harness)?.label)
   const busy = useAccounts((state) => Boolean(state.busy))
   // Settings › Fins' switch, read here since nothing else loads it before Settings opens: unread, the notice says neither.
-  const onward = useFinDefaults((state) => state.reading?.moveOnLimit)
+  const onward = useFinDefaults((state) => state.reading?.onRunOut)
   const unread = Boolean(offer) && onward === undefined
   useEffect(() => { if (unread) void loadFinDefaults() }, [unread])
   if (waiting || !harness || !offer || !label || (active !== undefined && active !== offer.from.name)) return null
@@ -134,10 +153,10 @@ export function useAccountLimitNotice(): ComposerNotice | null {
   }
 }
 
-function limitText(offer: AccountLimitOffer, label: string, onward: boolean | undefined): NoticeWords {
+function limitText(offer: AccountLimitOffer, label: string, onward: RunOut | undefined): NoticeWords {
   const from = offer.from.email ?? offer.from.name
   const to = offer.to && (offer.to.email ?? offer.to.name)
-  const nextHarness = onward === undefined ? undefined : onward ? "When it runs out, Fins go on with your next harness" : "When it runs out, Fins wait until it resets"
+  const nextHarness = onward === undefined ? undefined : onward === "continue" ? "When it runs out, work goes on with your next harness" : onward === "wait" ? "When it runs out, work waits until it resets" : "When it runs out, Mako asks you"
   const room = !offer.to ? nextHarness : offer.to.window ? `${to} is at ${Math.round(offer.to.window.usedPercent)}%` : `${to} has room`
   if (offer.because === "refused") return { title: `${label} stopped the last turn on ${from}'s limits`, description: room }
   const window = offer.from.window

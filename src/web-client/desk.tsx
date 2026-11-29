@@ -1,4 +1,4 @@
-import { useLimitContinueNotice } from "@/components/composer/account-notice"
+import { useLimitBackNotice, useLimitContinueNotice } from "@/components/composer/account-notice"
 import { BOARD_MAX_FOLDERS } from "@mako/host/contracts/project-pulls"
 import { PullsPageView } from "@/components/pulls/pulls-page"
 import { revealFolder } from "@/state/rail-ranks"
@@ -172,6 +172,7 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
   // what an agent asked is answered here as on the desk.
   useEffect(() => registerNotice("stale-send", useStaleSendNotice, -11), [])
   useEffect(() => registerNotice("limit-continue", useLimitContinueNotice, -4), [])
+  useEffect(() => registerNotice("limit-back", useLimitBackNotice, -4), [])
   useEffect(() => registerNotice("agent-ask", useWebAskNotice), [])
 
   return (

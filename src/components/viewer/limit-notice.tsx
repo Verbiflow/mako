@@ -50,7 +50,7 @@ export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: Pers
       {(!waiting || next?.choice) ? <button type="button" data-limit-seen={!waiting || undefined} data-limit-use={waiting ? next?.harness : undefined}
         disabled={busy} onClick={() => { void go() }}
         className={cn("pressable mt-2 flex items-center bg-foreground px-2.5 text-label font-medium text-background hover:bg-foreground/90 disabled:opacity-50", compact ? "h-9" : "h-7")}>
-        {waiting ? `Use ${next!.label} now` : ask.ask.options?.[0]?.label ?? "Got it"}
+        {waiting ? `Continue on ${next!.label}` : ask.ask.options?.[0]?.label ?? "Got it"}
       </button> : null}
     </div>
   )

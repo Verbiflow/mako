@@ -37,7 +37,7 @@ import type { AccessChoices } from "./access-choices.js"
 import type { JsonValue } from "./json.js"
 import type { PreferenceName, PreferenceValues } from "./preferences.js"
 import type { ProjectSettingsChange, ProjectSettingsView } from "./project-settings.js"
-import type { FinChoicesReading, FinPolicy, RoleRules } from "./fin-tuning.js"
+import type { FinChoicesReading, FinPolicy, RoleRules, RunOut } from "./fin-tuning.js"
 import type { CheckoutHeads } from "./checkout-heads.js"
 import type { CloneAccepted, CloneRequest, CreateProjectRequest, FolderBrowse, FolderBrowseRequest, FoundCheckouts, FoundCheckoutsRequest } from "./projects.js"
 import type { AppActionOutcome, AppMark, AppOutputChunk, AppOutputCursor, AppOutputKey, AppProbeView, AppSamplingDemand, AppSamplingReply, RoomView, ThreadAppView } from "./thread-app.js"
@@ -338,8 +338,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     setFinLimit: (limit: number | null) => invokeTrustedHost<FinChoicesReading>("mako:fin-limit-set", limit),
     /** The person's Fins at once across every place, 1 to `FIN_CEILING_MAX`. */
     setFinCeiling: (ceiling: number) => invokeTrustedHost<FinChoicesReading>("mako:fin-ceiling-set", ceiling),
-    /** Settings › Fins: whether a Fin whose account runs out goes on to the next one. */
-    chooseFinMoveOnLimit: (on: boolean) => invokeTrustedHost<FinChoicesReading>("mako:fin-move-on-limit", on),
+    /** When a plan runs out mid-work, for every Thread, Apex and Fin: the onboarding question's answer or Settings › Fins'. */
+    chooseRunOut: (choice: RunOut) => invokeTrustedHost<FinChoicesReading>("mako:fin-on-run-out", choice),
     planBuilds: () => invokeTrustedHost<PlanBuilds>("mako:plan-builds"),
     recordPlanBuild: (planId: string, build: PlanBuild) => invokeTrustedHost<void>("mako:plan-build-record", planId, build),
     claimPlanBuild: (claimId: string, planId: string, target: PlanBuildTarget, seen: number | null) =>
@@ -1159,6 +1159,10 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<{ label: string; harness: string; choice?: LimitNoticeChoice } | null>("mako:agents-next-place", conversation, ...notice === undefined ? [] : [notice]),
     agentsContinueNext: (conversation: string, id: string, choice?: LimitNoticeChoice) =>
       invokeTrustedHost<boolean>("mako:agents-continue-next", conversation, id, ...choice === undefined ? [] : [choice]),
+    /** Where a Thread a limit moved can go back to (wait or ask), and when its plan resets. */
+    agentsBackPlace: (conversation: string) => invokeTrustedHost<{ label: string; at: number } | null>("mako:agents-back-place", conversation),
+    /** The person's "Back to Claude" once the plan reset. */
+    agentsGoBack: (conversation: string) => invokeTrustedHost<boolean>("mako:agents-go-back", conversation),
     /** The person's Stop waiting: the conversation's wait it names ends, waking no one. */
     liveWaitStop: (conversation: string, wait: string) =>
       invokeTrustedHost<boolean>("mako:live-wait-stop", conversation, wait),

@@ -509,7 +509,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         }))
       },
       accountContinuation: (harness) => host.liveDrivers.get(harness)?.accountContinuation,
-      moveOnLimit: () => deps.finDefaults?.reading().moveOnLimit ?? true,
+      runOut: () => deps.finDefaults?.reading().onRunOut ?? "continue",
       harnessOrder: async () => {
         const saved = await deps.invoke("mako:harness-order-saved", [])
         return harnessOrder(z.array(z.string()).catch([]).parse(decodeRuntimeValue(saved)), host.profiles.list().map((loader) => loader.provider))
@@ -1076,6 +1076,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return next ? { label: next.label, harness: next.harness, ...(next.choice && { choice: next.choice }) } : null
   })
   methods.handle("mako:agents-continue-next", async (conversation: string, id: string, choice?: LimitNoticeChoice) => await conversations.agents?.continueNext(conversation, id, choice) ?? false)
+  /** Where a Thread a limit moved goes back to at the reset, when the person chose wait or ask (`Agents.backPlace`). */
+  methods.handle("mako:agents-back-place", async (conversation: string) => await conversations.agents?.backPlace(conversation) ?? null)
+  methods.handle("mako:agents-go-back", async (conversation: string) => await conversations.agents?.goBackNow(conversation) ?? false)
   methods.handle("mako:agents-respond", (conversation: string, input: AgentsRespondInput) =>
     conversations.agents?.respond(conversation, input) ?? FINS_UNAVAILABLE)
   methods.handle("mako:native-routing", () => conversations.nativeRouting())
