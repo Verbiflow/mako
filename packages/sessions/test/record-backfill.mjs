@@ -218,6 +218,40 @@ function rig(folder, threads, options = {}) {
   }
 }
 
+// A session the catalog lists at two paths (one harness's two stores of it) is held at both: the next pass takes
+// neither. Each path's stamp alone, kept by its own capture, never matched the other's: both went every pass.
+{
+  const folder = await mkdtemp(join(tmpdir(), "mako-record-backfill-twins-"))
+  try {
+    const threads = await codexHome(folder, 3)
+    const twinned = (rigged) => {
+      rigged.refs[1].nativeId = rigged.refs[0].nativeId
+      return rigged
+    }
+    const first = twinned(rig(folder, threads))
+    await first.stamp()
+    await first.backfill.wake("start")
+    assert.equal(first.backfill.progress.done, 3)
+    assert.equal(first.backfill.progress.failed, 0)
+    await first.close()
+    const second = twinned(rig(folder, threads))
+    await second.stamp()
+    await second.backfill.wake("start")
+    assert.equal(second.backfill.progress.captured, 0, "nothing taken again")
+    assert.equal(second.backfill.progress.held, 2, "the session at two paths, and the other")
+    await second.close()
+    // One of its paths written: both are read again, once.
+    await appendFile(threads[0].path, "\n")
+    const third = twinned(rig(folder, threads))
+    await third.stamp()
+    await third.backfill.wake("start")
+    assert.equal(third.backfill.progress.captured, 1)
+    await third.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+}
+
 // Stopped mid-pass, the next pass continues where it left off without taking anything again.
 {
   const folder = await mkdtemp(join(tmpdir(), "mako-record-backfill-resume-"))
