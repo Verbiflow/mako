@@ -1,6 +1,6 @@
 import crypto, { randomInt } from "node:crypto"
 import { syncBuiltinESMExports } from "node:module"
-import { mkdtemp, open, rm } from "node:fs/promises"
+import promises, { mkdtemp, open, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
@@ -10,7 +10,8 @@ import { MemoryRemote } from "./memory-remote.mjs"
  * A large reading copy written again and again as `ReadingCopies` writes one: about `--mb` MB of entries, a turn of
  * about `--grow` bytes added before each of `--writes` writes, its last entry changed in place every `--edit` writes.
  * Per write: the bytes written to disk, the bytes the capture read and hashed, and the time the write and its capture
- * took. The writes outside the capture are the copy's; inside it, the store's packs.
+ * took. The writes outside the capture are the copy's; inside it, the store's packs. And how many writes wrote the copy
+ * whole and moved it over the one before, rather than in place from its first changed byte.
  *
  *   npm run bench:copy-writes -- [--mb 35] [--writes 40] [--grow 1300] [--edit 4]
  */
@@ -59,6 +60,13 @@ crypto.createHash = (...args) => {
   }
   return hash
 }
+// A copy written whole lands by a rename over the one before (`placeCopy`); one written in place doesn't.
+let whole = 0
+const rename = promises.rename
+promises.rename = function (from, to, ...rest) {
+  if (String(to).endsWith(".copy")) whole += 1
+  return rename.call(this, from, to, ...rest)
+}
 syncBuiltinESMExports()
 const { copyFile, ReadingCopies } = await import("../dist/reading-copies.js")
 const { RecordStore } = await import("../dist/record-store.js")
@@ -79,9 +87,10 @@ const folder = await mkdtemp(join(tmpdir(), "mako-bench-copy-writes-"))
 try {
   const entries = []
   for (let size = 0; size < MB * 1024 * 1024; size += 4096) entries.push(Buffer.from(JSON.stringify({ id: `e-${entries.length}`, type: "text", text: prose(4000) })))
-  // The catalog's stamp: the records' size and time, whose digits after the point come and go as a file's do.
+  // The catalog's stamp: the records' size and time (`mtimeMs`, seconds and nanoseconds as Node makes it), whose
+  // digits after the point come and go as a file's do: "1795867090785.7002", "1795900613161.224".
   let stamp = "n:0:0:"
-  const restamp = () => (stamp = `n:${20_000_000 + entries.length * 1300}:${(now * 1e6 + randomInt(1e6)) / 1e6}:`)
+  const restamp = () => (stamp = `n:${20_000_000 + entries.length * 1300}:${Math.floor(now / 1000) * 1e3 + randomInt(1e9) / 1e6}:`)
   const views = {
     view: async () => ({
       view: { total: entries.length, translator: "t-1", json: async (start, end) => entries.slice(start, end) },
@@ -96,6 +105,7 @@ try {
   copies.scope({ sessions: [{ harness: "claude", nativeId: "big", path: "/rail/big.jsonl", thread: "t-big", busy: true, tier: "now" }], paused: false })
   copies.link({ id: "d-1", base: "https://cloud.test/v1/devices/d-1/records", authorization: "Bearer a" })
   await copies.settled()
+  whole = 0
   const rows = []
   for (let write = 1; write <= WRITES; write++) {
     if (EDIT && write % EDIT === 0) entries[entries.length - 1] = Buffer.from(JSON.stringify({ id: `e-${entries.length - 1}`, type: "text", text: prose(GROW) }))
@@ -121,6 +131,7 @@ try {
   const mean = Object.fromEntries(Object.keys(rows[0]).filter((name) => name !== "write").map((name) => [name, rows.reduce((sum, row) => sum + row[name], 0) / rows.length]))
   console.log("Mean a write, and the account's chunk bytes:")
   console.table([{ ...fixed(mean), "account chunk MB": (remote.bytes / 1e6).toFixed(2) }])
+  console.log(`Written whole: ${whole} of ${WRITES} writes (${((100 * whole) / WRITES).toFixed(0)}%); in place: ${WRITES - whole}`)
 } finally {
   await rm(folder, { recursive: true, force: true })
 }

@@ -14,6 +14,9 @@ import { EntrySchema, type Entry } from "./entries.js"
  * a gateway from before it is pulled from instead), fetches only the chunks the store lacks, each checked against its
  * hash, and opens at the newest page: the header's chunk and enough chunks from the end for it, never the whole copy,
  * so a copy of 150 MB opens as fast as one of 50 KB. The rest fills in after, for paging back and for reading offline.
+ *
+ * A header line may end in spaces before its newline (`copyHead` pads it, so its length holds still and the copy is
+ * written in place): JSON's own whitespace, which every reader's `JSON.parse` of the line skips, so it is format 1 still.
  */
 export const COPY_FORMAT = 1
 
