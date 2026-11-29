@@ -96,6 +96,8 @@ export type StartWaited =
 export interface AgentsStarted {
   /** Its Thread; absent while it's queued, when its name addresses it. */
   child?: string
+  /** No place was named and this device had no room: where Mako put it instead, and why ("on studio: here is full, 9 of 9"). */
+  placedBecause?: string
   name: string
   /** The Fin's conversation on this host, which `mako watch` and the window open. */
   conversation?: string
@@ -839,7 +841,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         rule: "The number of the person's rule (in Mako's note) that fits; its harness and model apply, so leave harness, model, reasoning and fast out unless the person named them. Absent: their choice for work no rule fits.",
         fast: "Only when the person asked: true for the fast lane (quicker, pricier), false for standard.",
         access: "plan, chat, ask, edits, auto, full or deny, at most yours (the default). A harness without it runs at its nearest level below; one with none at or below is refused.",
-        place: "here, device:<name> or cloud. Absent: where you run. Name one only when the work needs that place: its hardware or apps (a simulator, Windows), the person's open session, or it must go on while this device sleeps; or the person said. Your rules may say where Fins run. To move this Thread's own work to the cloud, use thread_move.",
+        place: "here, device:<name> or cloud. Absent: here while this device has room; when it has none, another of the person's online devices that has the harness and room, the most room first, else the cloud once it's open to you; the answer says where and why (placedBecause). Name one only when the work needs that place: its hardware or apps (a simulator, Windows), the person's open session, or it must keep running while this device sleeps (cloud); or the person or your Fin rules said. To move this Thread's own work to the cloud, use thread_move.",
         workspace: "Its own worktree on branch (taken if it exists, else made from base), the same branch in every repository of a project folder. Absent: your folder and branch, shared with you: for reading, or one writer. A Fin that edits while you do, or on a branch of its own, needs it; a verifier reads the branches it verifies.",
         title: "A few words the person sees for it.",
         role: `worker (default), reviewer, verifier, researcher, or lead: an ${APEX_WORD} that starts its own ${FIN_WORD}s.`,

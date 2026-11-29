@@ -243,7 +243,7 @@ export interface ConversationsDeps {
    * The Mako account this host is signed in to, through which it reaches the person's other devices: with it a Fin can
    * be placed on one, and one placed here reports to its Apex's device. Without it Fins start here only.
    */
-  account?(): Pick<CloudAccount, "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "holdsApexMail" | "postApexMail" | "accountId"> | undefined
+  account?(): Pick<CloudAccount, "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
   /** The person's Apexes the account lists, every device's and the cloud's, as an Apex reaches them by mail (`AccountApex`). */
   accountApexes?(): readonly AccountApex[]
   /**
@@ -262,8 +262,11 @@ export interface ConversationsDeps {
 /** What a proof host's cloud Fins ask of its account. */
 type CloudFinAccount = Pick<CloudAccount, "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin">
 
-/** A proof host's cloud Fins, through its account: each call says why when the host isn't signed in. */
-function proofCloudFins(git: Git, account: () => CloudFinAccount | undefined): CloudFins {
+/**
+ * A host's cloud Fins, through the account it's signed in to: each call says why when it isn't. Whether the account
+ * starts one is its own word (its plan, its spend ceiling, a cloud that keeps them closed), said in each refusal.
+ */
+function accountCloudFins(git: Git, account: () => CloudFinAccount | undefined): CloudFins {
   const call = <Name extends keyof CloudFinAccount>(name: Name): NonNullable<CloudFinAccount[Name]> => {
     const method = account()?.[name]
     if (!method) throw new Error("this host isn't signed in to an account that starts cloud Fins")
@@ -539,7 +542,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       remoteOf: (cwd) => deps.git.output(cwd, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
       checkoutOf: (remote) => checkouts.find(remote),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),
-      ...(deps.cloudFinProof && { cloudFins: proofCloudFins(deps.git, () => deps.cloudFinProof?.()) }),
+      // Cloud Fins, through the account a device is signed in to (a proof host's own account first); a machine starts none.
+      ...((deps.cloudFinProof || (deps.account && !deps.machineNotices)) && { cloudFins: accountCloudFins(deps.git, () => deps.cloudFinProof?.() ?? deps.account?.()) }),
     })
     deps.finCapacity?.subscribe(() => agents?.capacityChanged())
     const engine = agents
