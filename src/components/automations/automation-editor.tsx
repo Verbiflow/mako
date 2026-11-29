@@ -5,6 +5,7 @@ import { ArrowLeftIcon, GitBranchIcon, ShareIcon, LaptopIcon } from "lucide-reac
 import { ACCESS_TIERS, type AccessTier } from "@mako/host/contracts/access"
 import {
   AutomationDefinitionSchema,
+  apexNamedBy,
   branchFor,
   type AutomationDefinitionInput,
   type AutomationResult,
@@ -32,6 +33,7 @@ import {
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { automations, automationsStore, automationView, useAutomations } from "@/state/automations"
+import { useApexList } from "@/state/apexes"
 import { automationsBack, goAutomations, type AutomationsRoute } from "@/state/automations-view"
 import { confirmAction } from "@/state/confirm"
 import { useHarnessOrder } from "@/state/harness-order"
@@ -69,6 +71,8 @@ interface Draft {
   base: string
   branch: string
   thread: "new" | "standing"
+  /** Where its runs go: `new`, `route` or `apex:<handle>` (`AutomationToSchema`). */
+  to: string
   gate: boolean
   gateCommand: string
   gateTimeout: string
@@ -111,6 +115,7 @@ function draftOf(project: string, seed: Partial<AutomationDefinitionInput>, id: 
     base: start.workspace?.base ?? "",
     branch: start.workspace?.branch ?? "",
     thread: seed.thread ?? "new",
+    to: seed.to ?? "new",
     gate: seed.gate !== undefined,
     gateCommand: seed.gate?.command ?? "",
     gateTimeout: String(seed.gate?.timeoutS ?? 60),
@@ -154,6 +159,7 @@ function definitionOf(draft: Draft) {
       ...(draft.worktree && { workspace: { ...(draft.base.trim() && { base: draft.base.trim() }), ...(draft.branch.trim() && { branch: draft.branch.trim() }) } }),
     },
     thread: draft.thread,
+    ...(draft.to !== "new" && { to: draft.to }),
     triggers: draft.triggers,
     ...(draft.gate && { gate: { command: draft.gateCommand, timeoutS: numberOr(draft.gateTimeout) ?? 60 } }),
     limits: {
@@ -225,6 +231,10 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
   const problems = useMemo(() => problemsOf(draft, taken), [draft, taken])
   const shownProblem = (key: string) => (tried || touched[key] ? problems.get(key) : undefined)
   const dirty = JSON.stringify(draft) !== baseline
+  // The project's Apexes, which an automation can go to; and the one it goes to, by name, for the Thread choice's words.
+  const everyApex = useApexList()
+  const apexes = useMemo(() => everyApex.filter((apex) => apex.folder === draft.project).sort((a, b) => a.name.localeCompare(b.name)), [everyApex, draft.project])
+  const owner = draft.to.startsWith("apex:") ? apexes.find((apex) => apexNamedBy(apex, draft.to))?.name ?? draft.to.slice(5) : undefined
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((current) => {
@@ -400,12 +410,29 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
             <StartFields now={now} draft={draft} set={set} problem={shownProblem("device")} />
           </Block>
 
+          <Block title="Goes to" help="Who owns its runs. An Apex hears each run's outcome; a failure wakes it.">
+            <Choice
+              name="to"
+              value={draft.to}
+              onChange={(value) => set("to", value)}
+              options={[
+                { value: "new", label: "A Thread of its own", detail: "No Apex: each run is its own work." },
+                ...apexes.map((apex) => ({ value: `apex:${apex.handle}`, label: apex.name, detail: apex.purpose ?? "An Apex of this project." })),
+                { value: "route", label: "The Apex that handles each run", detail: "For events that vary, like an issue anywhere in a repository: each goes where the router says, or to a Thread of its own when it isn't sure." },
+                ...(draft.to.startsWith("apex:") && !apexes.some((apex) => `apex:${apex.handle}` === draft.to) ? [{ value: draft.to, label: draft.to.slice(5), detail: "An Apex that isn't here now: its runs are Threads of their own until it's back." }] : []),
+              ]}
+            />
+          </Block>
+
           <Block title="Thread">
             <Choice
               name="thread"
               value={draft.thread}
               onChange={(value) => set("thread", value)}
-              options={[
+              options={owner ? [
+                { value: "new", label: `A Fin of ${owner} each run`, detail: `${owner} hears its report as any Fin's.` },
+                { value: "standing", label: `${owner}'s own Thread`, detail: `Every run is a task in ${owner}'s Thread, which keeps its plan and memory.` },
+              ] : [
                 { value: "new", label: "A new Thread each run", detail: "Each run starts clean, its Thread named for the run." },
                 { value: "standing", label: "One standing Thread", detail: "Every run is the next message in the same Thread, so it remembers the last." },
               ]}

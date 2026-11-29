@@ -26,6 +26,9 @@ import { RoutedLine } from "@/components/transcript/routed-line"
 import { agentWords } from "@mako/host/contracts/children"
 import { mailWords } from "@mako/host/contracts/apex-mail-words"
 import { ApexMailLine } from "./apex-mail-line"
+import { automationTaskWords } from "@mako/host/contracts/automation-task-words"
+import { AutomationTaskLine, RoutedHereLine } from "./routing-lines"
+import { openAsThread, useRoutedRecord } from "@/state/routing"
 import { resumeAccountLine } from "@mako/host/contracts/resume-account"
 import { Shimmer } from "@/components/ui/shimmer"
 import { AgentMark, LeadSlot, ToolRow } from "@/components/transcript/tool-row"
@@ -192,6 +195,11 @@ function TurnExchange({
   const promptText = exchange.prompt ? textOf(exchange.prompt.blocks) : undefined
   const fromAgent = useMemo(() => (promptText === undefined ? undefined : agentWords(promptText)), [promptText])
   const fromApex = useMemo(() => (promptText === undefined ? undefined : mailWords(promptText)), [promptText])
+  const fromAutomation = useMemo(() => (promptText === undefined ? undefined : automationTaskWords(promptText)), [promptText])
+  // A message the router placed (here or out of here): its record says why, and what the person can do instead.
+  const routingScope = useConversationScope()
+  const routingConversation = useAcp((state) => scopedLiveAcp(state, routingScope)?.key)
+  const routed = useRoutedRecord(routingConversation, fromAutomation ? undefined : exchange.prompt?.requestId, exchange.prompt?.timestamp)
   // A message several went as (`LiveRequest.joined`), split back into its parts, live and saved alike.
   const folded = useMemo(() => (promptText === undefined ? undefined : foldedPromptParts(promptText)), [promptText])
   // `toExchanges` never opens a turn on a continuation; one handed in that way is still never drawn as the person's words.
@@ -370,12 +378,15 @@ function TurnExchange({
             <ReviewRequest target={mako.target} timestamp={exchange.prompt.timestamp} />
           ) : promptLine || wakes ? null : fromApex ? (
             <ApexMailLine words={fromApex} timestamp={exchange.prompt.timestamp} />
+          ) : fromAutomation ? (
+            <AutomationTaskLine words={fromAutomation} {...(exchange.prompt.timestamp && { timestamp: exchange.prompt.timestamp })} {...(routingConversation && { conversation: routingConversation })} {...(exchange.prompt.requestId && { request: exchange.prompt.requestId })} />
           ) : fromAgent && promptText ? (
             <AgentWordsCard words={fromAgent} raw={promptText} timestamp={exchange.prompt.timestamp} />
           ) : (
             <>
               {carried ? <CarriedLine carried={carried} time={exchange.prompt.timestamp} /> : null}
               {woke && !carried ? <WokeLine woke={woke} provider={provider} time={exchange.prompt.timestamp} /> : null}
+              {routed ? <RoutedHereLine record={routed} {...(routingConversation && { conversation: routingConversation })} {...(promptText && { text: promptText })} onOwnThread={(text) => openAsThread(text, routed.folder)} /> : null}
               <Prompt message={exchange.prompt} />
             </>
           )

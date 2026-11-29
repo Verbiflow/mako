@@ -6,6 +6,7 @@ import { knownTimezone, parseCron } from "./automation-cron.js"
 import { automationClientKey, scheduleOccurrence } from "@mako/protocol/automations-cloud"
 import type { JsonValue } from "./json.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { ROUTE_LEVELS } from "./routing.js"
 
 /**
  * Automations: a stored `agents_start` and what starts it.
@@ -215,6 +216,28 @@ export type AutomationResult = z.infer<typeof AutomationResultSchema>
 /** `new`: a Thread a run. `standing`: one Thread every run writes to, each run its next message. */
 export const AutomationThreadSchema = z.enum(["new", "standing"])
 
+/**
+ * Where its work goes, decided once when the person approves it (design §25). `new`: a Thread of its own each run, as
+ * before. `apex:<handle>`: that Apex owns it: with `thread: standing` each run is a task in the Apex's own Thread, with
+ * `thread: new` a Fin Mako starts for it, whose report the Apex hears as any Fin's. `route`: each run goes to the Apex
+ * the router says handles it (`clear` or `likely`), else a Thread of its own; for triggers whose events vary (an issue
+ * anywhere in a repository, a Sentry project), never for a schedule that does the same work each run.
+ */
+export const AutomationToSchema = z.string().regex(/^(new|route|apex:[A-Za-z0-9][A-Za-z0-9._-]{0,119})$/, "to is new, route, or apex:<handle>.")
+export type AutomationTo = z.infer<typeof AutomationToSchema>
+
+/** The Apex an automation names as its owner (`to: apex:<handle>`): its handle, or undefined. */
+export function automationOwner(definition: Pick<AutomationDefinition, "to">): string | undefined {
+  return definition.to.startsWith("apex:") ? definition.to.slice(5) : undefined
+}
+
+/** Whether `apex` is the one `ref` names, as `apex:<ref>` does: its handle (or the code after its word), name or Thread. */
+export function apexNamedBy(apex: { thread: string; handle: string; name: string }, ref: string): boolean {
+  const words = ref.trim().replace(/^apex:/, "").toLowerCase()
+  const handle = apex.handle.toLowerCase()
+  return words.length > 0 && (words === apex.thread || words === handle || handle.endsWith(`-${words}`) || words === apex.name.toLowerCase())
+}
+
 /** One automation as the project's file keeps it. */
 export const AutomationDefinitionSchema = z.object({
   id: AutomationIdSchema,
@@ -223,6 +246,7 @@ export const AutomationDefinitionSchema = z.object({
   prompt: BriefSchema,
   start: AutomationStartSchema.default({ access: "edits", place: "here", whenAway: "queue" }),
   thread: AutomationThreadSchema.default("new"),
+  to: AutomationToSchema.default("new"),
   triggers: z.array(AutomationTriggerSchema).max(8).default([{ kind: "manual" }]),
   gate: AutomationGateSchema.optional(),
   limits: AutomationLimitsSchema.default({ overlap: "skip", timeoutMin: 60 }),
@@ -238,6 +262,7 @@ export const AUTOMATION_DEFINITION_GUIDE = [
   "id: lowercase letters, digits, . _ -, at most 80; name: up to 120 characters; prompt: {objective, doneWhen?: [..], boundaries?: [..], output?: what its report carries}",
   "start?: {harness?: claude|codex|cursor|grok|opencode|devin, model?, reasoning?, rule?: n, access = edits (plan|chat|ask|edits|auto|full|deny), place = here (here|cloud|device:<name>), whenAway = queue (queue|cloud|skip), workspace?: {base?, branch?, may hold {date} {time} {automation} {run}}}",
   "thread = new (new|standing)",
+  "to = new (new: a Thread of its own each run | apex:<handle>: that Apex owns it; standing, each run is a task in its Thread; new, a Fin of it | route: each run goes to the Apex that handles it, for events that vary)",
   "triggers = [{kind: manual}], up to 8: {kind: schedule, cron: five fields, timezone = UTC} | {kind: commit, branch?} | {kind: manual} | {kind: github, event: release|push|pull_request|check_failed|issue_comment|issues|workflow_run, repo: owner/name} | {kind: slack, event: message|mention|reaction, channels?} | {kind: linear, event: issue_created|issue_updated|comment, team?} | {kind: sentry, event: issue_created|issue_regressed|alert, project?} | {kind: webhook, secret: its name, coalesce?: {windowS}}; all but manual take runWhen?: one sentence an event must meet, and the cloud's (github on) filters?: {field: value or [values]}",
   "gate?: {command: exit 0 runs, 1 skips; timeoutS = 60}",
   "limits?: {overlap = skip (skip|queue), maxRunsPerDay?, timeoutMin = 60, tokenBudget?}",
@@ -384,6 +409,19 @@ export const AutomationRunSchema = z.lazy(() => z.object({
   runWhen: z.object({ verdict: z.enum(["run", "skip"]), reason: z.string().max(400), model: z.string().max(80).optional() }).optional(),
   /** What its gate said: its dedupe key and the JSON object it printed. */
   gate: z.object({ key: z.string().max(400).optional(), context: z.json().optional() }).optional(),
+  /**
+   * Where `to` sent it: the Apex that took it and how (`named` by its definition, or `routed`, with the router's level
+   * and why), `fin` when it runs as a Fin of that Apex; or `missed`, why it ran as a Thread of its own instead.
+   */
+  to: z.object({
+    apex: z.string().max(200).optional(),
+    name: z.string().max(120).optional(),
+    via: z.enum(["named", "routed"]),
+    level: z.enum(ROUTE_LEVELS).optional(),
+    why: z.string().max(200).optional(),
+    fin: z.literal(true).optional(),
+    missed: z.string().max(400).optional(),
+  }).optional(),
   /** Its Thread: the conversation on this host, its Thread id once known, and the message this run sent. */
   thread: z.object({ conversation: z.string().max(200), thread: z.string().max(200).optional(), request: z.string().max(200), place: z.string().max(200).optional(), branch: z.string().max(200).optional() }).optional(),
   /** How its Thread's turn ended, in a Fin report's words: done, failed, blocked or needs-input, and its last reply. */
@@ -481,7 +519,7 @@ export const ForwardedOutcomeSchema = z.lazy(() => z.object({ status: z.enum(["a
 export type ForwardedOutcome = z.infer<typeof ForwardedOutcomeSchema>
 
 /** The parts of a definition a proposal's diff names, in the order a card shows them. */
-export const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "result"] as const
+export const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "result"] as const
 export type AutomationDiffField = (typeof AUTOMATION_DIFF_FIELDS)[number]
 
 /** One part that changes, before and after; absent on a side that doesn't have it. */
@@ -499,9 +537,11 @@ export function automationDiff(before: JsonValue | undefined, after: JsonValue |
   const record = (value: JsonValue | undefined): Record<string, JsonValue> => JsonRecordSchema.safeParse(value).data ?? {}
   const was = record(before)
   const now = record(after)
+  // `to` at its default says nothing: a definition from before it reads the same as one that writes it out.
+  const side = (record: Record<string, JsonValue>, field: AutomationDiffField) => (field === "to" && record.to === "new" ? undefined : record[field])
   return AUTOMATION_DIFF_FIELDS.flatMap((field) => {
-    const a = was[field]
-    const b = now[field]
+    const a = side(was, field)
+    const b = side(now, field)
     if (JSON.stringify(a) === JSON.stringify(b)) return []
     return [{ field, ...(a !== undefined && { before: a }), ...(b !== undefined && { after: b }) }]
   })
@@ -655,7 +695,9 @@ export type AutomationEvent = { type: "automations-changed"; reading: Automation
  * unchanged fingerprint, and no edit to the file can keep it: the person's approval rests on it.
  */
 export function automationFingerprint(definition: AutomationDefinition): string {
-  return sha256Hex(stableJson(JsonSchema.parse(JSON.parse(JSON.stringify(definition)))))
+  // `to` came later: at its default it isn't part of what was approved, so a definition from before it keeps its print.
+  const { to, ...rest } = definition
+  return sha256Hex(stableJson(JsonSchema.parse(JSON.parse(JSON.stringify(to === "new" ? rest : definition)))))
 }
 
 /**

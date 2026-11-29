@@ -423,7 +423,7 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
   let runStatus: AutomationRun["status"] = "fired"
   // An automation the person approved: its kept definition matches the file, so an agent's run_now may ask.
   const view = (id: string, enabled: boolean) => {
-    const definition: AutomationDefinition = { id, name: id, prompt: { objective: "x" }, start: { access: "edits", place: "here", whenAway: "queue" }, thread: "new", triggers: [{ kind: "manual" }], limits: { overlap: "skip", timeoutMin: 60 }, result: "report" }
+    const definition: AutomationDefinition = { id, name: id, prompt: { objective: "x" }, start: { access: "edits", place: "here", whenAway: "queue" }, thread: "new", to: "new", triggers: [{ kind: "manual" }], limits: { overlap: "skip", timeoutMin: 60 }, result: "report" }
     const fingerprint = automationFingerprint(definition)
     return { project: "/fixture/workspace", definition, local: { enabled, failures: 0, approved: fingerprint, approvedDefinition: definition }, standing: enabled ? "on" as const : "off" as const, fingerprint, issues: [] }
   }

@@ -1,6 +1,7 @@
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { describedAs, answeredLine, checkPlanItem, parsePlan, planQuestion, planText, ruleParts, RULES_BUDGET_CHARS, type ApexEntry, type ApexRulesReading, type Memory, type PersonLayers, type RuleLayer } from "@mako/host/contracts/apexes"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { routedAt, type ClusterProposal, type RoutingRecord } from "@mako/host/contracts/routing"
 import { APEX_CONVERSATION, APEX_CWD, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /**
@@ -62,7 +63,13 @@ const NEW_PLAN = `# ${APEX_TITLE}
 ## Revisit
 `
 
-export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "apexBetween" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
+/** Routing's mock: records a scene adds (`window.apexScene.routed`), and with `&routing` a cluster of unowned work. */
+const ROUTING = SEARCH.has("routing")
+/** The second Apex a routing scene has, which a routed task's line offers. */
+export const MOCK_BACKEND_THREAD = "1ead1ead-3000-4000-8000-00000000b4ck"
+export const mockRoutingRecords: RoutingRecord[] = []
+
+export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "routingOf" | "routingSent" | "routingMove" | "routingClusters" | "routingMute" | "routingClusterDraft" | "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "apexBetween" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
   const now = Date.now()
   let apexes: ApexEntry[] = SCENE
     ? [{
@@ -77,7 +84,18 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
         conversation: APEX_CONVERSATION,
         folder: APEX_CWD,
         harness: "claude",
-      }]
+      }, ...(ROUTING ? [{
+        thread: MOCK_BACKEND_THREAD,
+        name: "Backend",
+        ...describedAs("The API, its database and the billing webhooks' server side.\nCovers: api/, migrations, the orders and refunds endpoints.\nNot: the apps (Mobile polish)."),
+        createdAt: now - 9 * 86_400_000,
+        from: "new" as const,
+        by: "person" as const,
+        handle: "mako-b4ck",
+        conversation: "1ead1ead-2000-4000-8000-0000000b4ck",
+        folder: APEX_CWD,
+        harness: "codex",
+      }] : [])]
     : []
   const plans = new Map<string, string>(SCENE ? [[APEX_THREAD, NEW ? NEW_PLAN : PLAN]] : [])
   const own = new Map<string, { apex?: string; "apex-fins"?: string }>(SCENE && !NEW ? [[APEX_THREAD, {
@@ -108,7 +126,35 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
     })
     return { as, parts, budget: RULES_BUDGET_CHARS, texts: { you: layers.you, "you-folder": layers.youFolder, folder: layers.folder, apex: kept.apex ?? "", "apex-fins": kept["apex-fins"] ?? "" }, folder: APEX_CWD, folderName: "mako", memories: layers.memories }
   }
+  let clusters: ClusterProposal[] = ROUTING ? [{
+    key: "billing alerts",
+    cluster: "billing alerts",
+    count: 4,
+    since: now - 5 * 86_400_000,
+    titles: ["Stripe hooks: invoice.payment_failed for acct 3", "Stripe hooks: charge.dispute.created", "Stripe hooks: invoice.payment_failed for acct 9", "Stripe hooks: customer.subscription.deleted"],
+    folder: APEX_CWD,
+  }] : []
   return {
+    routingOf: async (conversation) => mockRoutingRecords.filter((record) => routedAt(record, conversation)),
+    routingSent: async (send) => {
+      const record: RoutingRecord = { key: `compose:${send.request ?? crypto.randomUUID()}`, at: Date.now(), source: "composer", sourceKey: `composer:${send.folder ?? ""}`, title: send.text.slice(0, 200), level: send.level, why: send.why, owners: [{ to: send.to ?? "thread", at: Date.now(), by: "router" }], ...(send.conversation && { conversation: send.conversation }), ...(send.request && { request: send.request }), ...(send.folder && { folder: send.folder }) }
+      mockRoutingRecords.push(record)
+      return record
+    },
+    routingMove: async (key, move) => {
+      const at = mockRoutingRecords.findIndex((record) => record.key === key)
+      const record = mockRoutingRecords[at]
+      if (!record) return { refused: "Mako has no record of that task here." }
+      const target = apexes.find((apex) => apex.thread === move.to)
+      const next: RoutingRecord = { ...record, ...(record.conversation && { was: [...(record.was ?? []), { conversation: record.conversation, ...(record.request && { request: record.request }) }] }), owners: [...record.owners, { to: move.to, ...(target && { name: target.name }), at: Date.now(), by: "person" }], ...(target?.conversation && { conversation: target.conversation }), ...(move.to === "thread" && { conversation: crypto.randomUUID() }) }
+      mockRoutingRecords[at] = next
+      return { record: next }
+    },
+    routingClusters: async () => clusters,
+    routingMute: async (key) => {
+      clusters = clusters.filter((cluster) => cluster.key !== key)
+    },
+    routingClusterDraft: async () => "Billing alerts: failed payments, disputes and cancelled subscriptions from Stripe.\nCovers: the Stripe webhooks, dunning emails, the billing dashboard.\nNot: pricing pages (Web).",
     apexes: async () => apexes,
     draftApexDescription: async () => "Release trains and the changelog.\nCovers: release branches, CHANGELOG.md, store submissions.",
     // The router, as the mock scene answers it: TestFlight or crash work is the polish Apex's clearly, a sheet likely.

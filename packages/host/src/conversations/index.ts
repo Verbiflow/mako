@@ -38,8 +38,11 @@ import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
 import { NativeRuns } from "./native-runs.js"
 import { declareAgentMethods } from "./agent-tools.js"
-import { declareApexMethods } from "./apex-methods.js"
+import { declareApexMethods, declareRoutingMethods } from "./apex-methods.js"
 import { ApexRouter, type ApexRouterDeps } from "./routing.js"
+import { RoutingRecords } from "./routing-records.js"
+import { ThreadIdSchema } from "../contracts/thread-identity.js"
+import { AutomationRoutes } from "./automation-routes.js"
 import { Apexes } from "./apexes.js"
 import { placeLink } from "./place-link.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
@@ -147,6 +150,10 @@ export interface Conversations {
   apexes?: Apexes
   /** Which Apex a draft belongs to, by the person's utility model (`contracts/routing.ts`); with the Apexes. */
   router?: ApexRouter
+  /** Where each routed task went and who moved it since (`RoutingRecords`); with the Apexes. */
+  routing?: RoutingRecords
+  /** An automation's `to`, applied as a run starts (`AutomationRoutes`); with the Apexes. */
+  automationRoutes?: AutomationRoutes
   native: NativeRequests
   continuation: ContinuationPlanner<unknown>
   /** Replies with their history as pages, for clients that page it. */
@@ -246,6 +253,8 @@ export interface ConversationsDeps {
   account?(): Pick<CloudAccount, "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
   /** The person's Apexes the account lists, every device's and the cloud's, as an Apex reaches them by mail (`AccountApex`). */
   accountApexes?(): readonly AccountApex[]
+  /** The automations an Apex owns that are paused, and why (`Automations`, once it's open). */
+  pausedAutomations?(apex: { thread: string; handle: string; name: string }): readonly { name: string; why: string }[]
   /**
    * On a cloud machine: its link to the account, null until its agent gave one. With it a Fin here posts its notices
    * to the account on the machine's credential (`accountNotices`): a machine has no device's sign-in to reach its
@@ -303,6 +312,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   let agents: Agents | undefined
   let apexes: Apexes | undefined
   let router: ApexRouter | undefined
+  let routing: RoutingRecords | undefined
+  let automationRoutes: AutomationRoutes | undefined
   /**
    * Makes again the worktree Mako retired from under a finished Fin, for conversation `id` about to run in `cwd`, and
    * says in its transcript how that went, once: the person reading the Fin's Thread sees where it works now, or why it
@@ -568,6 +579,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         return (as === "apex" ? policy?.forApexes : policy?.forFins) || undefined
       },
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
+      ...(deps.pausedAutomations && { pausedAutomations: deps.pausedAutomations }),
       ...(away && {
         devices: async () => {
           const [devices, self] = await Promise.all([away.devices(), away.self()])
@@ -577,10 +589,13 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     })
     agents.apexes = apexes
     apexes.migrate()
+    const records = new RoutingRecords(join(dataRoot, "routing", "records.json"))
+    routing = records
     if (deps.routing) {
       const made = apexes
       const store = () => threads.store ?? undefined
       router = new ApexRouter({
+        records: () => records,
         apexes: () => made.list(),
         // Its Fins' titles, newest first: the work it took lately, which says more of its area than an old description.
         recent: (thread) => {
@@ -591,6 +606,19 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         },
         working: (conversation) => live.session(conversation)?.status === "running",
         ...deps.routing,
+      })
+    }
+    {
+      const made = apexes
+      const fins = agents
+      const kept = threads.store
+      automationRoutes = new AutomationRoutes({
+        apexes: () => made,
+        router: () => router,
+        records: () => records,
+        live,
+        startFin: (caller, input) => fins.start(caller, input),
+        sessionOf: (thread) => kept?.thread(ThreadIdSchema.parse(thread))?.sessions[0],
       })
     }
     await agents.resumeInSlices()
@@ -645,6 +673,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...(agents && { agents }),
     ...(apexes && { apexes }),
     ...(router && { router }),
+    ...(routing && { routing }),
+    ...(automationRoutes && { automationRoutes }),
     native,
     continuation,
     history,
@@ -733,6 +763,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   declareAgentMethods(methods, () => conversations.agents)
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router)
+  declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))
   methods.handle("mako:conversation-settings", () => live.conversationSettings())
   methods.handle("mako:conversation-settings-set", (settings: ConversationSettings) => live.setConversationSettings(settings))

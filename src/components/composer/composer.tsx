@@ -2,6 +2,7 @@ import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
 import { addressApex, apexAddresseeStore, apexesStore, pickedApex, unaddressApex, useApexAddressee, useApexes } from "@/state/apexes"
 import { ApexAddresseeNote, ApexRouteNote } from "@/components/apexes/apex-addressee"
 import { sendTo } from "@/state/acp-queue"
+import { keepRoutedSend } from "@/state/routing"
 import { ChildComposerNote } from "@/components/stage/child-view"
 import { useApexStop } from "@/components/composer/stop-apex"
 import { address, addressableFins, addresseeOf, addresseeStore, pickedFin, sendDirect, threadChildren, unaddress, useAddressee, useThreadChildren, type Addressee } from "@/state/apex-fins"
@@ -876,8 +877,11 @@ export function Composer() {
       const apex = apexAddresseeStore.get().to[draftKey]
       if (apex) {
         await submitDraft(mode, async (message, files) => {
-          const sent = await sendTo(apex.conversation, message, files)
+          const request = crypto.randomUUID()
+          const sent = await sendTo(apex.conversation, message, files, request)
           if (sent) {
+            // Placed by the router: kept with why, for the line above it in the Apex's Thread and the router's recent.
+            if (apex.route) keepRoutedSend({ request, conversation: apex.conversation, to: apex.thread, level: apex.route.level, why: apex.route.why, ...(apex.route.also && { also: apex.route.also }), ...(apex.route.cluster && { cluster: apex.route.cluster }), text: message, ...(cwd && { folder: cwd }) })
             unaddressApex(draftKey)
             acp.open(apex.conversation)
           }
@@ -906,7 +910,7 @@ export function Composer() {
     } finally {
       preparingSends.current.delete(draftKey)
     }
-  }, [draftKey, submitDraft, planDecision, draft, attachments.items.length])
+  }, [draftKey, submitDraft, planDecision, draft, attachments.items.length, cwd])
   // A chip that asked to be sent (`ContextInput.send`) sends the draft it joined.
   useEffect(() => {
     const send = () => void submit()
@@ -1332,7 +1336,7 @@ export function Composer() {
            * trade all four for the same visual result.
            */}
           <ChildComposerNote />
-          <ApexAddresseeNote draft={draftKey} />
+          <ApexAddresseeNote draft={draftKey} text={draft} folder={cwd} />
           <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!liveDraftKey && !viewingPath} />
           <ComposerSendsTo />
           <PlanContextChips

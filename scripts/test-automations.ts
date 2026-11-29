@@ -780,7 +780,8 @@ await test("3/4. fingerprints are SHA-256, and only a kept approved definition i
   const folder = await project([plain, other])
   const parsed = AutomationDefinitionSchema.parse(plain)
   assert.match(automationFingerprint(parsed), /^[0-9a-f]{64}$/)
-  assert.equal(automationFingerprint(parsed), createHash("sha256").update(JSON.stringify(sortedKeys(JsonValueSchema.parse(JSON.parse(JSON.stringify(parsed)))))).digest("hex"))
+  // `to` at its default (`new`) stays out of the print, so every definition from before `to` keeps its approval.
+  assert.equal(automationFingerprint(parsed), createHash("sha256").update(JSON.stringify(sortedKeys(JsonValueSchema.parse(JSON.parse(JSON.stringify({ ...parsed, to: undefined })))))).digest("hex"))
   await mkdir(state, { recursive: true })
   await writeFile(join(state, "state.json"), JSON.stringify({ version: 1, proposals: [], projects: { [folder]: { automations: {
     // An older build's short fingerprint, and the current one kept without the definition it approved.

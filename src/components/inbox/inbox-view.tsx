@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { AskRow, AutomationFailRow, PlanRow, ReadRow } from "@/components/inbox/inbox-rows"
+import { AskRow, AutomationFailRow, ClusterRow, PlanRow, ReadRow } from "@/components/inbox/inbox-rows"
 import { ListPage, ListSection } from "@/components/ui/list"
 import { useListKeys, walkedRows } from "@/components/ui/use-list-keys"
 import { workspaceName } from "@/lib/format"
@@ -13,6 +13,7 @@ import { showAutomation } from "@/state/automations-view"
 import { forgetRead, readToday, useInboxRead, type ReadEntry } from "@/state/inbox-read"
 import { inboxListStore, useInboxList } from "@/state/inbox-view"
 import { usePrefs } from "@/state/prefs"
+import { loadClusters, useRouting } from "@/state/routing"
 import { markThreadReviewed, setThreadAttention } from "@/state/threads"
 import { useThreads } from "@/state/thread-store"
 import { threadTitle } from "@/state/thread-titles"
@@ -106,6 +107,12 @@ function InboxPane() {
   const now = useMinute()
   const planAsks = useApexPlanAsks()
   const failedAutomations = useFailedAutomations()
+  const clusters = useRouting((state) => state.clusters)
+  // Unowned work that proposes a new Apex: counted on the host, read as the Inbox shows and every few minutes after.
+  useEffect(() => {
+    void loadClusters()
+    return everyWhileShown(5 * 60_000, () => void loadClusters())
+  }, [])
   const today = useReadToday(model.toRead, now)
   const selected = useInboxList((state) => state.selected)
   const readFolded = useInboxList((state) => state.readFolded)
@@ -182,7 +189,7 @@ function InboxPane() {
 
   const needs = inboxCount(model, planAsks)
   const toRead = model.toRead.length + failedAutomations.length
-  const empty = !needs && !toRead && !today.length
+  const empty = !needs && !toRead && !today.length && !clusters.length
   return (
     <section data-inbox aria-label="Inbox" className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
       <ListPage scrollRef={root} title="Inbox" summary={<span data-inbox-summary>{summary(needs, toRead)}</span>} summaryTone={needs ? "attention" : "faint"}>
@@ -198,6 +205,13 @@ function InboxPane() {
             ))}
             {planAsks.map((ask) => (
               <PlanRow key={planKey(ask)} ask={ask} selected={selected === planKey(ask)} onSelect={select} onOpen={() => openPlan(ask)} />
+            ))}
+          </ListSection>
+        ) : null}
+        {clusters.length ? (
+          <ListSection label="Proposed" count={clusters.length} data-inbox-section="proposed">
+            {clusters.map((proposal) => (
+              <ClusterRow key={proposal.key} proposal={proposal} now={now} selected={selected === `cluster:${proposal.key}`} onSelect={select} />
             ))}
           </ListSection>
         ) : null}

@@ -15,6 +15,7 @@ import {
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import type { BetweenRow } from "@mako/host/contracts/apexes"
 import type { RouteAnswer } from "@mako/host/contracts/routing"
+import { apexNamedBy } from "@mako/host/contracts/automations"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { threadChildren } from "@/state/acp-state"
 import { useRailAcp } from "@/state/acp-state"
@@ -242,12 +243,13 @@ export function forgetRoute(draft: string): void {
 }
 
 /** The New Apex form, or Make this an Apex for one conversation, while it's open. */
-export type ApexDialog = { mode: "new"; folder?: string } | { mode: "promote"; conversation: string; name: string } | null
+/** `cluster`: made from a cluster of unowned work (`ClusterProposal`): its name, and its key for the drafted description. */
+export type ApexDialog = { mode: "new"; folder?: string; cluster?: { key: string; name: string } } | { mode: "promote"; conversation: string; name: string } | null
 export const apexDialogStore = createStore<{ open: ApexDialog }>({ open: null })
 export const useApexDialog = createHook(apexDialogStore)
 
-export function openNewApex(folder?: string): void {
-  apexDialogStore.set({ open: { mode: "new", ...(folder && { folder }) } })
+export function openNewApex(folder?: string, cluster?: { key: string; name: string }): void {
+  apexDialogStore.set({ open: { mode: "new", ...(folder && { folder }), ...(cluster && { cluster }) } })
 }
 
 export function openPromoteApex(conversation: string, name: string): void {
@@ -294,6 +296,8 @@ export interface ApexAddressee {
   conversation: string
   /** Why the router addressed it here, when it did rather than the person: what its chip's tooltip says. */
   routed?: string
+  /** What the router said of the draft, when it placed it (`clear`) or offered it (`likely`): kept with the send. */
+  route?: { level: "clear" | "likely"; why: string; also?: string; cluster?: string }
 }
 export const apexAddresseeStore = createStore<{ to: Readonly<Record<string, ApexAddressee>> }>({ to: {} })
 export const useApexAddressee = createHook(apexAddresseeStore)
@@ -381,4 +385,11 @@ export async function loadBetween(thread: string): Promise<void> {
   if (!hasBridge()) return
   const rows = await getMako().apexBetween(thread).catch(() => undefined)
   if (rows) betweenStore.set({ rows: { ...betweenStore.get().rows, [thread]: rows } })
+}
+
+/** The name of the Apex `ref` names (`apex:<ref>`: a handle, name or Thread), or `ref` itself while it isn't here. */
+export function useApexNamed(ref: string | undefined): string | undefined {
+  const apexes = useApexList()
+  if (!ref) return undefined
+  return apexes.find((apex) => apexNamedBy(apex, ref))?.name ?? ref
 }

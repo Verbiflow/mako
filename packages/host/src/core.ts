@@ -40,7 +40,7 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, projectKey, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, readProjectRecipe, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, projectKey, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, readProjectRecipe, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
 import { hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
@@ -1356,6 +1356,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...(!fixtureDesk && { account: () => late.cloud }),
     // The person's Apexes on every device and in the cloud, as the account lists them, for mail between them.
     ...(!fixtureDesk && { accountApexes: () => accountApexesOf(late.cloudConversations) }),
+    // An Apex's own automations that stopped: its turn's note says which, and why.
+    pausedAutomations: (apex) => late.automations?.pausedFor(apex) ?? [],
     // A cloud machine has no device's sign-in: a Fin on it posts its notices to the account on the machine's credential.
     ...(config.machineAgentFd !== undefined && { machineNotices: () => machineLink }),
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.
@@ -1802,6 +1804,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     frontFolder: () => workspaceClients.everyTab()[0]?.workspace,
     automations: () => late.automations,
     gate: late.agentAsks,
+    apexOf: (id) => {
+      const thread = threads.store?.journalPlacement(id)?.thread
+      return thread ? late.conversations?.apexes?.list().find((apex) => apex.thread === thread) : undefined
+    },
   })
   // A proposal the person declines from its card is recorded as declined, and its agent hears so.
   late.agentAsks.declined = async (_id, want) => {
@@ -2081,10 +2087,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     label: (harness) => harnessLabel(providerHost, harness),
   }
   /** A run's Thread, started as `agents_start` starts a Fin's, but at the top: no Apex, the person's own. */
-  const startAutomationThread = async (launch: AutomationLaunch): Promise<{ thread?: string; place?: string; conversation?: string }> => {
+  const startAutomationThread = async (launch: AutomationLaunch): ReturnType<AutomationsDeps["startThread"]> => {
     if (fixtureDesk) throw new AutomationNotStartedError("The fixture desk runs no automations.")
     const { definition, project } = launch
     const { start } = definition
+    // Its `to` first: an Apex here that takes it, by its definition or the router's word, or a Thread of its own.
+    const routed = await late.conversations?.automationRoutes?.route({ project, definition, run: launch.run, conversationId: launch.conversationId, requestId: launch.requestId, text: launch.text, ...(launch.branch && { branch: launch.branch }) })
+    if (routed?.kind === "apex") return { conversation: routed.conversation, to: routed.to }
+    const to = routed?.to
     const plan = (conversationId: string) => planAutomationStart(automationStartPorts, {
       cwd: project,
       start,
@@ -2103,7 +2113,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       }, (signature) => automationUuid(`${launch.conversationId}\0${signature}`))
       if (target.submit) {
         live.submit(target.conversationId, launch.requestId, launch.text)
-        return target.conversationId === launch.conversationId ? {} : { conversation: target.conversationId }
+        return { ...(target.conversationId !== launch.conversationId && { conversation: target.conversationId }), ...(to && { to }) }
       }
       conversationId = target.conversationId
     }
@@ -2128,7 +2138,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     }
     telemetry.feature("automation.ran", planned.harness)
     await methods.invoke("mako:live-start", [planned.harness, project, options])
-    return { ...(start.place === "cloud" && { place: "cloud" }), ...(conversationId !== launch.conversationId && { conversation: conversationId }) }
+    return { ...(start.place === "cloud" && { place: "cloud" }), ...(conversationId !== launch.conversationId && { conversation: conversationId }), ...(to && { to }) }
   }
   /** A cloud run's start on this machine's host (`mako:automations-cloud-start`): the same mapping as a run on the person's Mac. */
   const startCloudRun = async (asked: CloudRunStart): Promise<{ harness: string; modeId: string }> => {
@@ -2148,6 +2158,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     return { harness: planned.harness, modeId: planned.options.modeId ?? "" }
   }
   late.automations = workspaceAutomations
+  // A routed run the person moves follows its new message, or starts as a Thread of its own.
+  if (late.conversations?.automationRoutes) late.conversations.automationRoutes.runs = workspaceAutomations
   if (!fixtureDesk && config.machineAgentFd === undefined) {
     const automationsLinked = shell.jobs.demand("an automation is registered with the cloud account")
     const threads = placeLink(() => late.cloud)

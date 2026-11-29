@@ -5,13 +5,14 @@ import {
   AutomationResultSchema,
   AutomationStartSchema,
   AutomationThreadSchema,
+  AutomationToSchema,
   AutomationTriggerSchema,
   type AutomationDiffEntry,
   type AutomationDiffField,
 } from "@mako/host/contracts/automations"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { z } from "zod"
-import { briefText, limitFacts, RESULT_WORDS, startFacts, triggerWaits, triggerWithCondition } from "@/lib/automation-words"
+import { briefText, limitFacts, RESULT_WORDS, startFacts, toWords, triggerWaits, triggerWithCondition } from "@/lib/automation-words"
 
 /**
  * A proposal's diff (`automationDiff`) as a person reads it: the prompt line by line, each trigger as its sentence
@@ -45,6 +46,7 @@ export const DIFF_FIELD_WORDS = {
   limits: "Limits",
   gate: "Gate",
   thread: "Thread",
+  to: "Goes to",
   result: "Result",
 } satisfies Record<AutomationDiffField, string>
 
@@ -116,6 +118,10 @@ function factsOf(field: Exclude<AutomationDiffField, "name" | "prompt" | "trigge
     case "result": {
       const parsed = AutomationResultSchema.safeParse(value)
       return [["Result", parsed.success ? RESULT_WORDS[parsed.data].label : (shown(value) ?? "")]]
+    }
+    case "to": {
+      const parsed = AutomationToSchema.safeParse(value)
+      return [["Goes to", parsed.success ? toWords(parsed.data) : (shown(value) ?? "")]]
     }
   }
 }

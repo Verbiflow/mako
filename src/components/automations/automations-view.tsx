@@ -14,6 +14,8 @@ import { automationFix } from "@/lib/automation-fix"
 import { everyWhileShown } from "@/lib/window-shown"
 import { hasSchedule, lowerFirst, needsYou, nextRunOf, projectName, readTriggers, shortTriggers, triggersLine } from "@/lib/automation-words"
 import { cn } from "@/lib/utils"
+import { apexNamedBy, automationOwner } from "@mako/host/contracts/automations"
+import { useApexList } from "@/state/apexes"
 import { automations, automationsStore, automationView, useAutomations } from "@/state/automations"
 import { automationsBack, automationsViewStore, closeAutomations, editAutomation, goAutomations, rowKey, showAutomation, useAutomationsView, type AutomationsFilter } from "@/state/automations-view"
 import { desktop } from "@/state/desktop"
@@ -62,7 +64,9 @@ function AutomationsPane() {
   )
 }
 
-const FILTERS: Array<ListView<AutomationsFilter>> = [
+/** The views every list has; each Apex that owns an automation adds its own after them. */
+type FixedFilter = Exclude<AutomationsFilter, `apex:${string}`>
+const FILTERS: Array<ListView<FixedFilter>> = [
   { value: "all", label: "All" },
   { value: "scheduled", label: "Scheduled" },
   { value: "needs", label: "Needs you" },
@@ -72,7 +76,8 @@ const FILTERS: Array<ListView<AutomationsFilter>> = [
 function matches(reading: AutomationProjectReading, filter: AutomationsFilter, query: string) {
   const words = query.trim().toLowerCase()
   return reading.automations.filter((view) => {
-    if (words && !`${view.definition.name} ${view.definition.id} ${triggersLine(view.definition)} ${view.definition.prompt.objective}`.toLowerCase().includes(words)) return false
+    if (words && !`${view.definition.name} ${view.definition.id} ${triggersLine(view.definition)} ${view.definition.prompt.objective} ${automationOwner(view.definition) ?? ""}`.toLowerCase().includes(words)) return false
+    if (filter.startsWith("apex:")) return automationOwner(view.definition) === filter.slice(5)
     switch (filter) {
       case "all":
         return true
@@ -82,6 +87,8 @@ function matches(reading: AutomationProjectReading, filter: AutomationsFilter, q
         return needsYou(view, reading.proposals)
       case "paused":
         return view.standing === "paused"
+      default:
+        return true
     }
   })
 }
@@ -138,6 +145,15 @@ function AutomationsList() {
     return { all: count("all"), scheduled: count("scheduled"), needs: count("needs"), paused: count("paused") }
   }, [projects])
   const total = counts.all
+  const apexes = useApexList()
+  const owners = useMemo(() => {
+    const counted = new Map<string, number>()
+    for (const reading of projects) for (const view of reading.automations) {
+      const owner = automationOwner(view.definition)
+      if (owner) counted.set(owner, (counted.get(owner) ?? 0) + 1)
+    }
+    return [...counted.entries()].map(([handle, count]) => ({ handle, count, name: apexes.find((apex) => apexNamedBy(apex, handle))?.name ?? handle }))
+  }, [projects, apexes])
   const on = projects.reduce((sum, reading) => sum + reading.automations.filter((view) => view.local.enabled).length, 0)
   const proposed = projects.reduce((sum, reading) => sum + reading.proposals.filter((proposal) => proposal.status === "pending").length, 0)
   const creates = filter === "all" || filter === "needs" ? (query ? [] : projects.flatMap((reading) => reading.proposals.filter((proposal) => proposal.status === "pending" && proposal.change === "create"))) : []
@@ -174,7 +190,7 @@ function AutomationsList() {
     onBack: automationsBack,
     onOpen: (key) => (key.startsWith("proposed:") ? review(key) : void each(key, showAutomation)),
     search,
-    views: { count: FILTERS.length, pick: (index) => automationsViewStore.set({ filter: FILTERS[index]!.value }) },
+    views: { count: FILTERS.length + owners.length, pick: (index) => automationsViewStore.set({ filter: FILTERS[index]?.value ?? `apex:${owners[index - FILTERS.length]?.handle ?? ""}` }) },
     onCheck: (key) => {
       if (!splitKey(key)) return
       const held = automationsViewStore.get().checked
@@ -202,7 +218,11 @@ function AutomationsList() {
   })
 
   const summary = [total ? `${total} ${total === 1 ? "automation" : "automations"}` : undefined, on ? `${on} on` : undefined, proposed ? `${proposed} ${proposed === 1 ? "proposal" : "proposals"} to decide` : undefined].filter(Boolean).join(" · ")
-  const views = FILTERS.map((view) => ({ ...view, count: counts[view.value], attention: view.value === "needs" }))
+  const views = [
+    ...FILTERS.map((view) => ({ ...view, count: counts[view.value], attention: view.value === "needs" })),
+    // One view an Apex that owns any, by its name: what goes to it.
+    ...owners.map((owner) => ({ value: `apex:${owner.handle}` as const, label: owner.name, count: owner.count })),
+  ]
   const row = ({ view, proposals }: Entry) => {
     const key = rowKey(view.project, view.definition.id)
     return <AutomationRow key={key} view={view} proposals={proposals} now={now} selected={selected === key} reviewing={reviewing === key} checked={checked.includes(key)} showProject={showProject} onSelect={select} onReview={review} />

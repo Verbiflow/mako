@@ -37,6 +37,8 @@ export interface AutomationToolDeps {
   frontFolder?(): string | undefined
   automations(): AutomationToolApi | undefined
   gate: AgentAskGate
+  /** The deliberate Apex a conversation speaks for, by its handle: what it proposes is its own (`to: apex:<handle>`). */
+  apexOf?(conversationId: string): { handle: string } | undefined
 }
 
 const PROPOSED_NEXT = "Go on with your work: the person decides from the Inbox or Automations, and you hear the decision as Mako's note. Don't wait or ask again."
@@ -113,9 +115,13 @@ export class AutomationTool {
       }
       return { outcome: "done", action: change, id: id ?? "" }
     }
+    // An Apex's new automation is its own unless it says where else: approving it makes the Apex its owner (design §25).
+    const apex = change === "create" ? this.#deps.apexOf?.(own) : undefined
+    const given = objectOf(input.definition)
+    const definition = apex && input.definition !== undefined && given.to === undefined ? json({ ...given, to: `apex:${apex.handle}` }) : input.definition
     const made = await automations.propose(
       { conversation: own, ...(this.#deps.titleOf?.(own) && { title: this.#deps.titleOf(own)!.slice(0, 200) }), ...(this.#deps.harnessOf?.(own) && { harness: this.#deps.harnessOf(own)! }) },
-      { project, change, ...(input.id && { id: input.id }), ...(input.definition !== undefined && { definition: input.definition }), ...(input.why && { why: input.why }), clientKey: input.clientKey }
+      { project, change, ...(input.id && { id: input.id }), ...(definition !== undefined && { definition }), ...(input.why && { why: input.why }), clientKey: input.clientKey }
     )
     if ("refused" in made) return made
     if (made.status !== "pending") return { outcome: "proposal", proposal: proposalJson(made) }

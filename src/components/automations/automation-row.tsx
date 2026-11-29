@@ -1,7 +1,7 @@
 import { memo } from "react"
 import { z } from "zod"
 import { CheckIcon, CopyIcon, MoreHorizontalIcon, PencilLineIcon, PlayIcon, PowerIcon, Trash2Icon } from "lucide-react"
-import type { AutomationProposal, AutomationView } from "@mako/host/contracts/automations"
+import { automationOwner, type AutomationProposal, type AutomationView } from "@mako/host/contracts/automations"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
 import { Action, IconAction, Keys } from "@/components/ui/kit"
@@ -10,6 +10,8 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/compo
 import { automationFix, type AutomationFix } from "@/lib/automation-fix"
 import { nextRunOf, nextRunTitle, projectName, runAt, runStatus, shortTriggers, standingNote, triggersLine, whenAgo, whenAheadIn, PROPOSAL_CHANGE_WORDS, type RunTone } from "@/lib/automation-words"
 import { cn } from "@/lib/utils"
+import { ApexMark } from "@/components/ui/apex-mark"
+import { useApexNamed } from "@/state/apexes"
 import { automations } from "@/state/automations"
 import { duplicateAutomation, editAutomation, rowKey, showAutomation } from "@/state/automations-view"
 import { localWords } from "@mako/protocol/computer-words"
@@ -82,6 +84,7 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
   const fix = automationFix(view, proposals, () => onReview(key))
   const next = nextWords(view, now)
   const note = standingNote(view)
+  const owner = useApexNamed(automationOwner(definition))
   return (
     <div data-automation-key={key} data-automation-standing={running ? "running" : standing} className="flex flex-col">
       <ListRow
@@ -99,6 +102,12 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
           {checked ? <CheckIcon aria-label="Checked" className="size-3" strokeWidth={3} /> : <Icon aria-hidden className="size-3.5" />}
         </span>
         <span className={cn("min-w-0 flex-1 truncate text-ui font-medium", off ? "text-foreground/60" : "text-foreground")}>{definition.name}</span>
+        {owner ? (
+          <span data-automation-owner={owner} className={cn(ROW_META, "hidden max-w-32 shrink-0 items-center gap-1 @md/list:flex")} title={`Its runs go to ${owner}`}>
+            <ApexMark className="size-3 shrink-0" />
+            <span className="truncate">{owner}</span>
+          </span>
+        ) : null}
         {showProject ? (
           <span className={cn(ROW_META, "hidden max-w-32 shrink-0 @xl/list:block")} title={project}>
             {projectName(project)}

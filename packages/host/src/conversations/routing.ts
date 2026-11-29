@@ -19,6 +19,7 @@ import {
   type RouteAsk,
 } from "../contracts/routing.js"
 import type { HelperRun } from "../contracts/usage-ledger.js"
+import type { RoutingRecords } from "./routing-records.js"
 
 /** The person's utility model, as the router asks it: one short, structured completion (`UtilityWork.resolve`). */
 export interface RouterModel {
@@ -38,6 +39,8 @@ export interface ApexRouterDeps {
   model(onUsage: (tokens: TokenCounts | undefined) => void): Promise<RouterModel | undefined>
   /** Where a routing call's spend goes: Settings › Usage, as "Mako: Routing". */
   record?(run: HelperRun): void
+  /** How similar tasks went lately (`RoutingRecords.recent`): the router reads them as `recent`. */
+  records?(): Pick<RoutingRecords, "recent"> | undefined
   now?(): number
 }
 
@@ -72,7 +75,9 @@ export class ApexRouter {
     if (task.split(/\s+/).filter(Boolean).length < ROUTE_MIN_WORDS) return unrouted("too few words to place")
     const candidates = this.#deps.apexes().filter((apex) => apex.conversation && apex.description && (!ask.folder || !apex.folder || apex.folder === ask.folder))
     if (!candidates.length) return { level: "none", why: "no Apex in this folder says what it handles" }
-    const key = `${ask.folder ?? ""}\n${task.toLowerCase().replace(/\s+/g, " ")}`
+    const source = ask.source ?? "composer"
+    const sourceKey = ask.sourceKey ?? `composer:${ask.folder ?? ""}`
+    const key = `${source}\n${ask.folder ?? ""}\n${task.toLowerCase().replace(/\s+/g, " ")}`
     const kept = this.#answers.get(key)
     if (kept && this.#now() - kept.at < CACHE_MS) return kept.answer
     const started = this.#now()
@@ -92,12 +97,14 @@ export class ApexRouter {
       working: apex.conversation ? this.#deps.working(apex.conversation) : false,
       recent: this.#deps.recent(apex.thread).slice(0, 3),
     }))
+    // How tasks from the same source went: where each is now, a correction by the person included.
+    const recent = this.#deps.records?.()?.recent(sourceKey, (thread) => candidates.find((apex) => apex.thread === thread)?.handle) ?? []
     let answer: RouteAnswer
     let outcome: HelperRun["outcome"] = "completed"
     try {
       const reply = await model.complete({
         instructions: ROUTER_INSTRUCTIONS,
-        prompt: routePrompt({ task, source: "composer", ...(ask.folder && { folder: basename(ask.folder) }), apexes }),
+        prompt: routePrompt({ task, source, ...(ask.folder && { folder: basename(ask.folder) }), apexes, ...(recent.length && { recent }) }),
         schema: ROUTE_VERDICT_JSON_SCHEMA,
         maxOutputTokens: 200,
         reasoning: "low",
@@ -107,8 +114,8 @@ export class ApexRouter {
       outcome = "failed"
       answer = unrouted(error instanceof Error && error.name === "TimeoutError" ? "the model took too long" : "the model didn't answer")
     }
-    this.#deps.record?.({ id: crypto.randomUUID(), at: started, durationMs: this.#now() - started, calls: Math.max(calls, 1), purpose: "routing", trigger: "A new Thread's draft", connection: model.id, ...(ask.folder && { cwd: ask.folder }), outcome, ...(tokens && { tokens }) })
-    hostLog("routing", "routed", { level: answer.level, ...("to" in answer && { to: answer.to }), why: answer.why, apexes: candidates.length, ms: this.#now() - started })
+    this.#deps.record?.({ id: crypto.randomUUID(), at: started, durationMs: this.#now() - started, calls: Math.max(calls, 1), purpose: "routing", trigger: source === "composer" ? "A new Thread's draft" : "An automation's run", connection: model.id, ...(ask.folder && { cwd: ask.folder }), outcome, ...(tokens && { tokens }) })
+    hostLog("routing", "routed", { source, level: answer.level, ...("to" in answer && { to: answer.to }), why: answer.why, apexes: candidates.length, recent: recent.length, ms: this.#now() - started })
     if (outcome === "completed") this.#keep(key, answer)
     return answer
   }
@@ -125,7 +132,11 @@ export class ApexRouter {
     if (!verdict) return unrouted("the model didn't answer in the shape asked")
     const why = verdict.why.trim().slice(0, 120)
     const cluster = verdict.cluster.trim().slice(0, 60) || undefined
-    if (verdict.level === "unsure" || verdict.level === "none") return { level: verdict.level, why, ...(cluster && { cluster }) }
+    if (verdict.level === "none") return { level: "none", why, ...(cluster && { cluster }) }
+    if (verdict.level === "unsure") {
+      const could = [verdict.to, verdict.also].flatMap((handle) => (handle ? byHandle.get(handle.trim().replace(/^apex:/, "").toLowerCase())?.thread ?? [] : []))
+      return { level: "unsure", why, ...(cluster && { cluster }), ...(new Set(could).size === 2 && { could: [...new Set(could)] }) }
+    }
     const to = verdict.to ? byHandle.get(verdict.to.trim().replace(/^apex:/, "").toLowerCase()) : undefined
     if (!to) return { level: "none", why: "the model named no Apex it was offered", ...(cluster && { cluster }) }
     const also = verdict.also ? byHandle.get(verdict.also.trim().replace(/^apex:/, "").toLowerCase()) : undefined

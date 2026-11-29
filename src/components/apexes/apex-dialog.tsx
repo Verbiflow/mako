@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils"
 import { acp } from "@/state/acp"
 import { acpStore } from "@/state/acp-state"
 import { closeApexDialog, createApex, draftApexDescription, promoteToApex, useApexDialog } from "@/state/apexes"
+import { draftForCluster, muteCluster } from "@/state/routing"
 import { useHarnessOrder } from "@/state/harness-order"
 import { useRecentProjects } from "@/state/open-project"
 import { useProviders } from "@/state/providers"
@@ -33,7 +34,7 @@ export function ApexDialog() {
   return (
     <Dialog open={open !== null} onOpenChange={(next) => (next ? undefined : closeApexDialog())}>
       <DialogContent data-apex-dialog={open?.mode} className="flex max-h-[min(44rem,calc(100vh-4rem))] flex-col gap-0 p-0">
-        {open?.mode === "new" ? <NewApex folder={open.folder} /> : open?.mode === "promote" ? <PromoteApex conversation={open.conversation} name={open.name} /> : null}
+        {open?.mode === "new" ? <NewApex {...(open.folder && { folder: open.folder })} {...(open.cluster && { cluster: open.cluster })} /> : open?.mode === "promote" ? <PromoteApex conversation={open.conversation} name={open.name} /> : null}
       </DialogContent>
     </Dialog>
   )
@@ -139,7 +140,7 @@ function FolderPicker({ folders, folder, onChoose }: { folders: readonly { path:
   )
 }
 
-function NewApex({ folder: asked }: { folder?: string }) {
+function NewApex({ folder: asked, cluster }: { folder?: string; cluster?: { key: string; name: string } }) {
   useHarnessIdentity()
   const recent = useRecentProjects()
   // The project the window works in: a worktree's main checkout, never the worktree.
@@ -154,9 +155,27 @@ function NewApex({ folder: asked }: { folder?: string }) {
     const paths = [...new Set([asked, project, ...recent.map((each) => each.path)].filter((path): path is string => path !== undefined && path !== "" && !/\/\.mako\/worktrees\//.test(path) && !HOME.test(path)))]
     return paths.map((path) => ({ path, name: recent.find((each) => each.path === path)?.name ?? path.split("/").filter(Boolean).at(-1) ?? path }))
   }, [asked, project, recent])
-  const [name, setName] = useState("")
+  const [name, setName] = useState(cluster?.name ?? "")
   const [description, setDescription] = useState("")
   const [folder, setFolder] = useState(asked ?? folders[0]?.path ?? "")
+  const describeRef = useRef<HTMLTextAreaElement>(null)
+  // Made from a cluster of unowned work: what it handles is drafted from those tasks, put in while the field is
+  // still empty and selected so the person types over it. None without a utility model; the field stays empty.
+  useEffect(() => {
+    if (!cluster) return
+    let current = true
+    void draftForCluster(cluster.key).then((drafted) => {
+      if (!current || !drafted) return
+      setDescription((typed) => {
+        if (typed) return typed
+        requestAnimationFrame(() => describeRef.current?.select())
+        return drafted
+      })
+    })
+    return () => {
+      current = false
+    }
+  }, [cluster])
   const profiles = useProviders((state) => state.profiles)
   const signedIn = useMemo(() => order.filter((each) => profiles[each]?.available), [order, profiles])
   const [target, setTarget] = useState<FinTarget | undefined>(undefined)
@@ -179,6 +198,8 @@ function NewApex({ folder: asked }: { folder?: string }) {
     })
     setBusy(false)
     if (!created) return
+    // Its cluster has an Apex now: the proposal goes.
+    if (cluster) muteCluster(cluster.key)
     closeApexDialog()
     void openWhenHeard(created.conversation)
   }
@@ -190,7 +211,7 @@ function NewApex({ folder: asked }: { folder?: string }) {
           <input ref={nameRef} data-apex-field="name" className={cn(FIELD, "h-9 text-title")} placeholder="Mobile" maxLength={APEX_NAME_CHARS} value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
         <Field label="What it handles" aside={<DescriptionCount value={description} />}>
-          <DescriptionField value={description} onChange={setDescription} />
+          <DescriptionField value={description} onChange={setDescription} textareaRef={describeRef} />
         </Field>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Folder" as="div">

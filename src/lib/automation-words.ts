@@ -769,3 +769,13 @@ export const PROPOSAL_STATUS_WORDS = {
 } satisfies Record<AutomationProposal["status"], string>
 
 export { scheduleOccurrence as scheduleOccurrenceOf } from "@mako/host/contracts/automations"
+
+/** Where an automation's runs go (`to`), in words: an Apex by its name when `nameOf` knows its handle. */
+export function toWords(to: string, nameOf: (handle: string) => string | undefined = () => undefined): string {
+  if (to === "route") return "The Apex that handles each run"
+  if (to.startsWith("apex:")) {
+    const handle = to.slice(5)
+    return nameOf(handle) ?? handle
+  }
+  return "A Thread of its own each run"
+}

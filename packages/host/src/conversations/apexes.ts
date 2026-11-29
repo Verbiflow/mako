@@ -128,6 +128,8 @@ export interface ApexesDeps {
   worktrees?(conversation: string, cwd: string, name: string): Promise<boolean>
   /** The person's Apexes the account lists on other devices and in the cloud, which an Apex's briefing names too. */
   accountApexes?(): readonly AccountApex[]
+  /** The automations an Apex owns (`to: apex:<its handle>`) that are paused, and why: its turn's note says so. */
+  pausedAutomations?(apex: Pick<ApexEntry, "thread" | "handle" | "name">): readonly { name: string; why: string }[]
   now?(): number
 }
 
@@ -690,12 +692,40 @@ export class Apexes {
     }
   }
 
+  /** An Apex here by its handle, name or Thread ID, as `apex:<ref>` names one (an automation's `to`, `hand`'s target). */
+  named(ref: string): ApexEntry | undefined {
+    return this.findApex(ref)
+  }
+
+  /**
+   * A task from Mako for an Apex here (an automation's run): its next message, under Mako's actor, once by `request`.
+   * Its conversation, or why it can't take one now.
+   */
+  deliver(thread: string, request: string, text: string): { conversation: string } | { refused: string } {
+    const apex = this.list().find((each) => each.thread === thread)
+    const conversation = apex?.conversation
+    if (!apex || !conversation) return { refused: "it isn't an Apex on this device" }
+    if (this.deps.archived?.(conversation)) return { refused: `${apex.name} is archived` }
+    if (this.deps.live.held(conversation)?.requests.some((asked) => asked.id === request)) return { conversation }
+    try {
+      this.deps.live.submit(conversation, request, text, [], undefined, undefined, undefined, APEX_ACTOR)
+    } catch (error) {
+      return { refused: error instanceof Error ? error.message : String(error) }
+    }
+    return { conversation }
+  }
+
   private findApex(ref: string): ApexEntry | undefined {
     const words = ref.trim().replace(/^apex:/, "").toLowerCase()
     const apexes = this.list()
     return apexes.find((apex) => apex.thread === words || apex.handle.toLowerCase() === words || apex.handle.toLowerCase().endsWith(`-${words}`))
       ?? apexes.find((apex) => apex.name.toLowerCase() === words)
       ?? (apexes.filter((apex) => apex.name.toLowerCase().startsWith(words)).length === 1 ? apexes.find((apex) => apex.name.toLowerCase().startsWith(words)) : undefined)
+  }
+
+  /** Mako's note to an Apex's conversation, after its turn: once by its key, never the person's words. */
+  tell(conversation: string, key: string, text: string): void {
+    this.tellApex(conversation, key, text)
   }
 
   /** Mako's note to an Apex, after its turn: once by its key, never the person's words. */
@@ -892,8 +922,17 @@ export class Apexes {
         : `You're new: your plan and rules are empty, and you have no description yet. Take what this task and the person say you're for into your rules (apex rules_write, layer apex), your ${FIN_WORD}s' rules (layer fins) and your plan's Now (apex plan_write), then do the task. If what you handle is clear from it, propose a description to the person in one line.`] : []),
       ...(planNote(profile.name, plan) ? [planNote(profile.name, plan)!] : []),
       ...(gaps ? [gaps] : []),
+      ...this.pausedLines(thread),
       digestNote(digest, changed),
     ]
+  }
+
+  /** One line per automation this Apex owns that's paused: a fact for its plan's Blocked, which only the person clears. */
+  private pausedLines(thread: string): string[] {
+    const apex = this.deps.pausedAutomations && this.list().find((each) => each.thread === thread)
+    if (!apex) return []
+    return (this.deps.pausedAutomations?.(apex) ?? []).slice(0, 4).map((paused) =>
+      `Your automation "${paused.name}" is paused: ${paused.why.replace(/\s+/g, " ").slice(0, 300)} Keep it under Blocked in your plan until it runs again; turning it back on is the person's, in Automations, so say what would fix it if you know.`)
   }
 
   digest(conversation: string, profile: ApexProfile, plan?: string): ApexDigest {
@@ -1201,6 +1240,7 @@ export function apexRole(name: string, description: string | undefined): string 
     `What only the person can give goes under Waiting on you in your plan: a question ends with ? and offers its answers as [A | B]; they answer it from your Overview, their Inbox or their phone, and their answer reaches you as their message. Anything else there is a to-do of theirs they tick. A ${FIN_WORD}'s decision is a judgement call (design, scope, whether to ship), never permission: the person's access mode already says what you and your ${FIN_WORD}s may do.`,
     `Speak to the person only when what needs them changed; a report that changes nothing for them ends your turn with a line in your plan, or nothing. When you do speak, lead with the decision, then what you recommend.`,
     `Your ${FIN_WORD}s report to you; they may message each other directly. apex gather takes Threads the person points you to; apex hand gives one to another ${APEX_WORD}. A ${FIN_WORD} waiting for its plan's reset is fine: the person chose that, so don't restart it elsewhere unless they ask.`,
+    `When the person asks for the same check twice, or you run the same routine three times, propose an automation for it (automation create): it's yours, its runs come to you, and nothing runs until the person approves it.`,
   ].join(" ")
 }
 

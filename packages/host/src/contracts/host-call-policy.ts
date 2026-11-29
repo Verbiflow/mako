@@ -115,6 +115,10 @@ const reads = [
   "mako:apex-route",
   /** A description drafted for a Thread being made an Apex: one utility-model call; it keeps nothing. */
   "mako:apex-describe-draft",
+  /** Routing records and clusters as they are, and a description drafted for one: they keep nothing. */
+  "mako:routing-of",
+  "mako:routing-clusters",
+  "mako:routing-cluster-draft",
   "mako:rule-layers",
   /** A GitHub owner's avatar, kept on disk once fetched: asking again reaches the same picture. */
   "mako:repo-avatar",
@@ -450,6 +454,10 @@ const replays = [
   "mako:apex-update",
   "mako:apex-describe-use",
   "mako:apex-describe-dismiss",
+  /** A routed send is kept by its key; a move to where the task is already changes nothing; a mute sets its time. */
+  "mako:routing-sent",
+  "mako:routing-move",
+  "mako:routing-mute",
   "mako:apex-demote",
   "mako:apex-gather",
   "mako:apex-seen",

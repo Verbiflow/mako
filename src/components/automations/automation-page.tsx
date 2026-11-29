@@ -6,7 +6,9 @@ import { NextRuns } from "@/components/automations/trigger-fields"
 import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { Action, Keys, Toggle } from "@/components/ui/kit"
-import { limitFacts, nextRunOf, nextRunTitle, zoneDate, projectName, RESULT_WORDS, standingNote, startFacts, triggerWaits, triggerWithCondition } from "@/lib/automation-words"
+import { limitFacts, nextRunOf, nextRunTitle, zoneDate, projectName, RESULT_WORDS, standingNote, startFacts, toWords, triggerWaits, triggerWithCondition } from "@/lib/automation-words"
+import { useApexNamed } from "@/state/apexes"
+import { automationOwner } from "@mako/host/contracts/automations"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { approvedNow, automations, automationView, useAutomations } from "@/state/automations"
@@ -43,6 +45,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [project, id, view])
+  const owner = useApexNamed(view ? automationOwner(view.definition) : undefined)
   if (!view) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 text-ui text-faint">
@@ -138,7 +141,12 @@ export function AutomationPage({ project, id }: { project: string; id: string })
               </ul>
             </Part>
             <Part title="What it starts">
-              <Facts facts={[...startFacts(definition.start, harnessLabel), ["Thread", definition.thread === "standing" ? "One standing Thread" : "A new Thread each run"], ["Leaves", RESULT_WORDS[definition.result].label]]} />
+              <Facts facts={[
+                ...startFacts(definition.start, harnessLabel),
+                ...goesTo(definition.to, owner),
+                ["Thread", owner ? (definition.thread === "standing" ? `${owner}'s own Thread` : `A Fin of ${owner} each run`) : definition.thread === "standing" ? "One standing Thread" : "A new Thread each run"],
+                ["Leaves", RESULT_WORDS[definition.result].label],
+              ]} />
             </Part>
             <Part title="What each run does" wide>
               <div className="flex flex-col gap-2 text-ui">
@@ -240,4 +248,9 @@ function List({ label, items }: { label: string; items: string[] }) {
       </ul>
     </div>
   )
+}
+
+/** Where its runs go, as a fact: nothing for a Thread of its own each run, the default. */
+function goesTo(to: string, owner: string | undefined): Array<[string, string]> {
+  return to === "new" ? [] : [["Goes to", owner ?? toWords(to)]]
 }
