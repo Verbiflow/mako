@@ -5,6 +5,7 @@ import { test } from "node:test"
 import { z } from "zod"
 import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import { LastMovedStamps } from "@mako/host/conversations/last-moved"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -138,7 +139,7 @@ test("a Thread worked in within the week is listed whole, its older Sessions too
   assert.equal(rows.find((row) => row.conversation === "c-3")?.activityAt, new Date(NOW - 60_000).toISOString())
 })
 
-test("when a conversation moved is its journal's last write: an empty write-ahead log, which a reader's open leaves, isn't one", () => {
+test("when a conversation moved is its journal's last write at a new revision: an empty write-ahead log isn't one, nor a read of it after a restart", () => {
   const root = mkdtempSync(join(tmpdir(), "mako-last-moved-"))
   try {
     const written = NOW - 10 * 86_400_000
@@ -146,12 +147,20 @@ test("when a conversation moved is its journal's last write: an empty write-ahea
     utimesSync(join(root, "c-1.sqlite"), new Date(written), new Date(written))
     // A starting host's job opened it read-only just now: SQLite left an empty log beside it.
     writeFileSync(join(root, "c-1.sqlite-wal"), "")
-    // SAFETY: `lastMoved` reads only the cache it fills (`moved`) and the journals' folder (`dependencies.root`).
-    const lastMoved = (id: string, revision: number) => LiveConversations.prototype.lastMoved.call({ moved: new Map(), dependencies: { root } } as never, id, revision)
-    assert.equal(lastMoved("c-1", 1), written, "the journal's own write, ten days ago: out of the window")
-    writeFileSync(join(root, "c-1.sqlite-wal"), "a write not yet checkpointed")
+    // A host, as far as `lastMoved` reads one: the journals' folder, and the stamps it keeps (`moved`).
+    const host = () => ({ dependencies: { root }, moved: new LastMovedStamps(root) })
+    // SAFETY: `lastMoved` reads only the stamps it keeps (`moved`) and the journals' folder (`dependencies.root`).
+    const lastMoved = (on: ReturnType<typeof host>, id: string, revision: number) => LiveConversations.prototype.lastMoved.call(on as never, id, revision)
+    const first = host()
+    assert.equal(lastMoved(first, "c-1", 1), written, "the journal's own write, ten days ago: out of the window")
+    first.moved.save()
+    // The host starts again, and a job of its reads the journal in: rows written ahead, a checkpoint at its close.
+    utimesSync(join(root, "c-1.sqlite"), new Date(NOW), new Date(NOW))
+    writeFileSync(join(root, "c-1.sqlite-wal"), "rows written ahead of a turn")
     utimesSync(join(root, "c-1.sqlite-wal"), new Date(NOW), new Date(NOW))
-    assert.equal(lastMoved("c-1", 2), NOW, "a log holding a write is the last write")
+    const restarted = host()
+    assert.equal(lastMoved(restarted, "c-1", 1), written, "at the revision it was read at, a load isn't a move, after a restart too")
+    assert.equal(lastMoved(restarted, "c-1", 2), NOW, "the conversation moved: its journal's last write")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

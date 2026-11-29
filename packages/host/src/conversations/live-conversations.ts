@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import type { UnopenedConversation } from "../contracts/unopened-conversations.js"
 import { existsSync, statSync } from "node:fs"
 import { join } from "node:path"
+import { LastMovedStamps } from "./last-moved.js"
 import { Admission } from "../base/admission.js"
 import { NativeVerificationPendingError } from "../contracts/native-verification.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
@@ -164,8 +165,8 @@ export class LiveConversations {
   private readonly stops = new Map<string, { requestId: string; result: Promise<boolean> }>()
   /** The steers whose words `steerByRestart` is sending as a message of their own, under their receipt's ID. */
   private readonly restarting = new Set<string>()
-  /** Each conversation's last write as `lastMoved` read it, at the revision it read it. */
-  private readonly moved = new Map<string, { revision: number; at: number | undefined }>()
+  /** Each conversation's last write as `lastMoved` read it, at the revision it read it, kept across restarts. */
+  private moved?: LastMovedStamps
   /** By conversation: when the last message that arrived for it is admitted or refused (`admitInOrder`). */
   private readonly arrivals = new Map<string, Promise<void>>()
   private settleTimer?: ReturnType<typeof setTimeout>
@@ -826,6 +827,7 @@ export class LiveConversations {
    * Threads quiet for weeks came back into every device's list as worked in that minute.
    */
   lastMoved(id: string, revision: number): number | undefined {
+    this.moved ??= new LastMovedStamps(this.dependencies.root)
     const known = this.moved.get(id)
     if (known?.revision === revision) return known.at
     const times = [`${id}.sqlite`, `${id}.sqlite-wal`].flatMap((name) => {
@@ -837,7 +839,7 @@ export class LiveConversations {
       }
     })
     const at = times.length ? Math.max(...times) : undefined
-    this.moved.set(id, { revision, at })
+    this.moved.set(id, revision, at)
     return at
   }
 
