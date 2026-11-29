@@ -80,14 +80,17 @@ export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, 
  * Every harness's turn ends here, live or headless; its limits moved. So
  * does any write to its session store, from Mako or a terminal elsewhere.
  * Returns the event to send when a harness's limits are worth reading again:
- * `spent` drops its readings and says whether, at most once per `throttle` ms.
+ * `spent` drops its readings and says whether, at most once per `throttle` ms;
+ * one inside the throttle calls its `later` as the throttle ends, and the
+ * event goes to `emitLater` then.
  * `turnEnded` hears every live turn's end, with whether the harness refused
  * it on a limit or the plan, so another account can be offered.
  */
 export function spendWatch(
   harnessOf: (conversationId: string) => string | undefined,
-  spent: (harness: string, throttle?: number) => boolean,
+  spent: (harness: string, throttle?: number, later?: () => void) => boolean,
   turnEnded?: (harness: string, refused: boolean) => void,
+  emitLater?: (event: HostEvent) => void,
 ): (event: HostEvent) => HostEvent | undefined {
   /** Live sessions mid-turn, by id, with the harness that is spending. */
   const spending = new Map<string, string>()
@@ -110,7 +113,10 @@ export function spendWatch(
       ended = event.ref.harness
       throttle = STORE_SPEND_THROTTLE_MS
     }
-    return ended !== undefined && spent(ended, throttle) ? { type: "account-usage-spent", harness: ended } : undefined
+    if (ended === undefined) return undefined
+    const harness = ended
+    const later = emitLater && (() => emitLater({ type: "account-usage-spent", harness }))
+    return spent(harness, throttle, later) ? { type: "account-usage-spent", harness } : undefined
   }
 }
 
