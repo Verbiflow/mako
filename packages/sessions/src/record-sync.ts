@@ -325,7 +325,7 @@ export class RecordSync {
       // A turn's worth, reserved as one: it never waits behind packs for room (`UploadBudget.take`).
       const reservation = await this.#budget.take(RECORD_PUSH_WITH_BYTES, { turn: true })
       try {
-        small = await this.#small(hashes)
+        small = await this.#small(withoutHeld(hashes, this.#heldBefore(part)))
         reservation.trim(small?.bytes ?? 0)
         const carried = small
         if (carried)
@@ -351,6 +351,23 @@ export class RecordSync {
       }
     }
     return this.#pushAsking(part, hashes, report, heldBack)
+  }
+
+  /**
+   * The chunks the remote holds already of the part's units: those each unit's version before the part's first names,
+   * which the remote took (a part goes on from what it holds). A push carries the rest: a file rewritten whole (a
+   * reading copy, every write) names every chunk of it at each version, and carried them all, 94 bytes in 100 of a
+   * week's copies already in the account. One the remote turns out not to hold is answered missing, and sent then.
+   */
+  #heldBefore(part: RecordBundle): Set<string> {
+    const held = new Set<string>()
+    for (const unit of part.units) {
+      const first = unit.versions[0]
+      if (!first || first.seq === 0) continue
+      const before = this.#store.versionFor(this.#remote.id, part.harness, part.nativeId, unit.key, first.seq - 1)
+      for (let at = 0; before && at < before.chunks.length; at += 64) held.add(before.chunks.slice(at, at + 64))
+    }
+    return held
   }
 
   /** The chunks named, read, if they come to no more than one push carries; undefined past that. */
@@ -593,6 +610,10 @@ export class RecordSync {
 
 function packed(hash: string, stored: StoredChunk): PackedChunk {
   return { hash, codec: stored.codec, size: stored.size, body: new Uint8Array(stored.body.buffer, stored.body.byteOffset, stored.body.byteLength) }
+}
+
+function withoutHeld(hashes: readonly string[], held: ReadonlySet<string>): readonly string[] {
+  return held.size ? hashes.filter((hash) => !held.has(hash)) : hashes
 }
 
 /** The bundle without the units named, or undefined when none is left. */

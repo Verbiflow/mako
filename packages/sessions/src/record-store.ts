@@ -1621,14 +1621,19 @@ export class RecordStore {
    * `readChunk`). `db` sees the writes of the transaction under way, a capture's between two of its awaits.
    */
   private committedRead(sql: string): StatementSync {
+    const committed = this.committedConnection()
+    let statement = committed.statements.get(sql)
+    if (!statement) committed.statements.set(sql, statement = committed.db.prepare(sql))
+    return statement
+  }
+
+  private committedConnection(): { db: DatabaseSync; statements: Map<string, StatementSync> } {
     if (this.closed) throw new Error(`The record store at ${this.folder} is closed`)
     if (!this.committed) {
       const { DatabaseSync } = process.getBuiltinModule("node:sqlite")
       this.committed = { db: new DatabaseSync(join(this.folder, "records.sqlite"), { readOnly: true, timeout: STORE_WRITE_WAIT_MS }), statements: new Map() }
     }
-    let statement = this.committed.statements.get(sql)
-    if (!statement) this.committed.statements.set(sql, statement = this.committed.db.prepare(sql))
-    return statement
+    return this.committed
   }
 
   /**
@@ -1931,12 +1936,22 @@ export class RecordStore {
   captureHeads(after = 0): CaptureHeads {
     const heads = new Map<string, number>()
     const rows = z.object({ harness: z.string(), nativeId: z.string(), capture: z.number() }).array()
-    const found = after > 0
-      ? this.prepared("SELECT s.harness, s.native_id AS nativeId, max(c.id) AS capture FROM captures c JOIN sessions s ON s.id = c.session WHERE c.id > ? GROUP BY c.session").all(after)
-      : this.prepared("SELECT s.harness, s.native_id AS nativeId, coalesce(max(c.id), 0) AS capture FROM sessions s LEFT JOIN captures c ON c.session = s.id WHERE s.layout IS NOT NULL GROUP BY s.id").all()
-    for (const row of rows.parse(found)) heads.set(`${row.harness}\n${row.nativeId}`, row.capture)
-    const through = z.object({ id: z.number().nullable() }).parse(this.prepared("SELECT max(id) AS id FROM captures").get()).id ?? 0
-    return { heads, through }
+    // Only what's committed, in one snapshot: a push exports only that (`exportSteps`), so a capture still awaiting its
+    // commit, read here, was marked pushed with none of its versions sent, and its Session counted in the account
+    // without its last turn. Its number, freed by a rollback, would have been passed over when taken again. A commit
+    // between the two reads would have been passed over too.
+    const read = this.committedConnection().db
+    read.exec("BEGIN")
+    try {
+      const through = z.object({ id: z.number().nullable() }).parse(this.committedRead("SELECT max(id) AS id FROM captures").get()).id ?? 0
+      const found = after > 0
+        ? this.committedRead("SELECT s.harness, s.native_id AS nativeId, max(c.id) AS capture FROM captures c JOIN sessions s ON s.id = c.session WHERE c.id > ? AND c.id <= ? GROUP BY c.session").all(after, through)
+        : this.committedRead("SELECT s.harness, s.native_id AS nativeId, coalesce(max(c.id), 0) AS capture FROM sessions s LEFT JOIN captures c ON c.session = s.id AND c.id <= ? WHERE s.layout IS NOT NULL GROUP BY s.id").all(through)
+      for (const row of rows.parse(found)) heads.set(`${row.harness}\n${row.nativeId}`, row.capture)
+      return { heads, through }
+    } finally {
+      read.exec("COMMIT")
+    }
   }
 
   /** What `remote` holds whole of each session, by the capture its last whole push took (`notePushed`), and when. */
