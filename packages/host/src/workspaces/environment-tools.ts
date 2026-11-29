@@ -81,6 +81,13 @@ import { localWords } from "@mako/protocol/computer-words"
 
 /** Under the minute most harnesses' MCP clients give a tool call; longer waits come back as "still starting". */
 const SETTLE_MS = 25_000
+/**
+ * How long a check run's first app_check holds the call before it says how each step stands; the caller's next call
+ * waits the harness's whole window for the result. A harness that runs tool calls not marked read-only one at a time
+ * (Claude Code does) keeps every call after it in the same turn waiting while this one holds: a quick check behind a
+ * full one waited the full check's whole run, about 2.5 minutes, for its own 2 seconds.
+ */
+const FIRST_HOLD_MS = 10_000
 /** While the Room is open its memory figures are this fresh: a look reads the process table (about 35 ms) and the footprint of each process whose size moved (about 30 ms of CPU each). */
 const ROOM_MEMORY_MS = 15_000
 /** Under memory pressure, or for a start that won't fit in free memory, another Thread's app unused this long is stopped to make room. */
@@ -165,6 +172,8 @@ interface Deps {
   history?: FileHistory
   freeMemory?: () => Promise<{ freeBytes: number; totalBytes: number } | undefined>
   settleMs?: number
+  /** `FIRST_HOLD_MS`, for a test; it's never longer than the call's window. */
+  firstHoldMs?: number
   /**
    * How long app_status waits for the file system's history before it says nothing of writes through links
    * (`LINK_WRITES_WAIT_MS`). A test that asserts on what the history says gives it room, so a loaded machine's slow
@@ -976,9 +985,11 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   }
   const checkWait = (conversation?: string) =>
     deps.settleMs ?? (conversation === undefined ? undefined : deps.conversation?.(conversation)?.checkWaitMs) ?? SETTLE_MS
-  /** Waits for the check under way, and returns its result or says it's still running. */
-  const awaitCheck = async (app: AppKey, tier: CheckTier, plan: CheckPlan, conversation: string | undefined, joined: boolean): Promise<string> => {
-    const [status] = await deps.processes.settle(app, [runKey("check", tier)], checkWait(conversation))
+  /** A run's first call: until when it holds before saying how the run stands (`FIRST_HOLD_MS`), by the wall clock its waits keep. */
+  const firstHold = (conversation?: string) => Date.now() + Math.min(deps.firstHoldMs ?? FIRST_HOLD_MS, checkWait(conversation))
+  /** Waits for the check under way, until `until` at the latest, and returns its result or says it's still running. */
+  const awaitCheck = async (app: AppKey, tier: CheckTier, plan: CheckPlan, conversation: string | undefined, joined: boolean, until: number): Promise<string> => {
+    const [status] = await deps.processes.settle(app, [runKey("check", tier)], Math.max(0, until - Date.now()))
     const now = (deps.now ?? Date.now)()
     const joinedNote = joined && status?.startedAt ? ` This call joined a run already under way, started ${when(status.startedAt, now)}.` : ""
     if (status?.state.kind === "running" || status?.state.kind === "starting") {
@@ -1014,7 +1025,8 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     if (mine !== undefined && waiting) {
       const status = await checkRun(app, tier)
       const up = status?.state.kind === "running" || status?.state.kind === "starting"
-      if (waiting.result === undefined && up && status?.startedAt === waiting.startedAt) return awaitCheck(app, tier, plan, conversation, false)
+      // A call again for the run it was told is still going: this one waits the call's whole window for its result.
+      if (waiting.result === undefined && up && status?.startedAt === waiting.startedAt) return awaitCheck(app, tier, plan, conversation, false, Date.now() + checkWait(conversation))
       owed.delete(mine)
       const earlier = "This is the run your last app_check left running. If you've changed files since it started, call app_check again for a new run."
       if (waiting.result !== undefined) return `${waiting.result}\n${earlier}`
@@ -1039,9 +1051,11 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const slot = slotKey(app, tier)
     // One run per app and tier from here until it has started, in place before anything is awaited: a repeat joins it.
     const { record: pending, joined } = pendingChecks.open(slot, () => pendingCheck(slot))
+    // This conversation asked for this run before, and was told it waits for a slot: this call waits the whole window.
+    const askedBefore = mine !== undefined && pending.callers.has(mine)
     if (mine !== undefined) pending.callers.add(mine)
     if (!joined) pending.started = startCheck(current, tier, plan, conversation, pending).finally(() => pendingChecks.retire(pending))
-    return waitForSlot(app, tier, plan, conversation, pending, joined)
+    return waitForSlot(app, tier, plan, conversation, pending, joined, askedBefore ? Date.now() + checkWait(conversation) : firstHold(conversation))
   }
   const pendingCheck = (slot: string): PendingCheck => {
     let grant!: () => void
@@ -1132,13 +1146,12 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     }
   }
   if (deps.buildSlots) void recoverSlots(deps.buildSlots)
-  /** Waits for a check's build slot within the call's window: its result once it ran, else where it stands in line. */
-  const waitForSlot = async (app: AppKey, tier: CheckTier, plan: CheckPlan, conversation: string | undefined, pending: PendingCheck, joined: boolean): Promise<string> => {
-    if (!deps.buildSlots) return awaitCheck(app, tier, plan, conversation, (await pending.started) && !joined)
-    const window = checkWait(conversation)
+  /** Waits for a check's build slot until `until` at the latest: its result once it ran, else where it stands in line. */
+  const waitForSlot = async (app: AppKey, tier: CheckTier, plan: CheckPlan, conversation: string | undefined, pending: PendingCheck, joined: boolean, until: number): Promise<string> => {
+    if (!deps.buildSlots) return awaitCheck(app, tier, plan, conversation, (await pending.started) && !joined, until)
     let timer: ReturnType<typeof setTimeout> | undefined
-    const came = await Promise.race([Promise.race([pending.granted, pending.started]).then(() => true), new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), window) })]).finally(() => clearTimeout(timer))
-    if (came) return awaitCheck(app, tier, plan, conversation, (await pending.started) && !joined)
+    const came = await Promise.race([Promise.race([pending.granted, pending.started]).then(() => true), new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), Math.max(0, until - Date.now())) })]).finally(() => clearTimeout(timer))
+    if (came) return awaitCheck(app, tier, plan, conversation, (await pending.started) && !joined, until)
     return `The ${tier} check ${slotWait(app, tier)}. It starts on its own the moment one frees; your next app_check with tier "${tier}" waits for this same run and returns its result.`
   }
   /** Where a check waiting for a build slot stands: "waits for a build slot: 1 of 1 in use (…), and it's next". */
@@ -2577,7 +2590,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_check",
     {
       description:
-        "Run one of the recipe's checks in this Thread's checkout, with this Thread's values, when it covers what you changed. \"quick\" needs no running app (such as typecheck and lint); \"full\" starts the app (or a target's processes) first, then checks it while it runs. Returns the result and how long it took, and for a failure the run's whole output; a check of named steps says how each step went and how long it took, and gives each failed step's own output. A check that outlasts the call keeps going, and your next app_check with that tier returns that same run's result instead of starting another. Checks on this machine take turns for its few build slots: one that waits says where it stands and starts the moment one frees. Long one-off runs, such as a package build or a whole test suite, belong in your own shell, not here.",
+        "Run one of the recipe's checks in this Thread's checkout, with this Thread's values, when it covers what you changed. \"quick\" needs no running app (such as typecheck and lint); \"full\" starts the app (or a target's processes) first, then checks it while it runs. Returns the result and how long it took, and for a failure the run's whole output; a check of named steps says how each step went and how long it took, and gives each failed step's own output. A check still going after about 10 seconds keeps going while the call returns how each step stands, so your other calls aren't held behind it; your next app_check with that tier waits for that same run and returns its result instead of starting another. Checks on this machine take turns for its few build slots: one that waits says where it stands and starts the moment one frees. Long one-off runs, such as a package build or a whole test suite, belong in your own shell, not here.",
       inputSchema: z.object({
         tier: z.enum(["quick", "full"]),
         target: z.string().min(1).max(32).optional().describe("For a recipe with targets: whose full check, and whose processes it starts; the first target's when left out."),

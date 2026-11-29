@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parse as parseYaml } from "yaml"
-import { stepsCommand, stepsOf } from "@mako/host/workspaces/check-steps"
+import { PARALLEL_STEPS_MOST, stepGroups, stepsCommand, stepsOf } from "@mako/host/workspaces/check-steps"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/thread-environments"
 import { environmentTools } from "@mako/host/workspaces/environment-tools"
@@ -36,7 +36,7 @@ const dataDir = join(root, "data")
 mkdirSync(dataDir)
 // No process listens here; quick checks start nothing.
 const environment: ThreadEnvironment = { thread: id, app: AppKeySchema.parse(id), host: "steps.thread.localhost", port: 20025, ports: 1, dataDir }
-const toolsFor = (settleMs = 10_000) => environmentTools({ git: gitRunner,
+const toolsFor = (settleMs = 10_000, firstHoldMs?: number) => environmentTools({ git: gitRunner,
   cwd: () => project,
   environment: async () => environment,
   launchedWith: () => undefined,
@@ -45,6 +45,7 @@ const toolsFor = (settleMs = 10_000) => environmentTools({ git: gitRunner,
   traces,
   recipesRoot,
   settleMs,
+  ...(firstHoldMs !== undefined && { firstHoldMs }),
 })
 const tools = toolsFor()
 const conversation = "conversation"
@@ -143,6 +144,40 @@ try {
   for (let tries = 0; tries < 20 && joined.includes("still running"); tries++) joined = await quickly.check(conversation, "quick")
   assert.match(joined, new RegExp(`^The quick check passed in ${seconds}: fast passed in ${seconds}; slow passed in ${seconds}\\.(\\nThis is the run your last app_check left running\\.|$)`))
 
+  // Parallel steps go PARALLEL_STEPS_MOST at a time: five one-second steps take two rounds, not one.
+  const five = ["p1", "p2", "p3", "p4", "p5"].map((name) => ({ name, command: `sleep 1; echo ${name}`, parallel: true as const }))
+  assert.deepEqual(stepGroups(five).map((group) => group.length), [PARALLEL_STEPS_MOST, five.length - PARALLEL_STEPS_MOST])
+  await tools.save(conversation, recipe({ quick: five }), "Five at once")
+  const capped = Date.now()
+  assert.match(await tools.check(conversation, "quick"), /^The quick check passed in /)
+  const cappedMs = Date.now() - capped
+  assert.ok(cappedMs >= 1_900, `the fourth step waited for a place (${cappedMs} ms)`)
+  const rounds = await tools.desk!.view(project)
+  assert.ok(rounds.kind === "ready")
+  const starts = rounds.checks.find((check) => check.tier === "quick")?.steps?.map((step) => step.at! - step.ms!) ?? []
+  assert.equal(starts.length, 5)
+  assert.ok(Math.min(starts[3]!, starts[4]!) >= Math.max(starts[0]!, starts[1]!, starts[2]!) + 500, "the last two began once the first three had ended")
+
+  // A full check's first call doesn't hold the whole run. A harness that runs calls not marked read-only one at a
+  // time sends the quick check only once the full one's call returns: the quick result comes in seconds, not after the
+  // whole full run, and the full call says which step is running. The next full call waits for that same run.
+  const serial = toolsFor(60_000, 1_000)
+  await serial.save(conversation, recipe({
+    quick: [{ name: "lint", command: "echo lint fine" }],
+    full: [{ name: "tests", command: "sleep 5; echo tests fine" }, { name: "payload", command: "echo payload fine" }],
+  }), "Full behind quick")
+  const sent = Date.now()
+  const fullFirst = await serial.check(conversation, "full")
+  const fullFirstMs = Date.now() - sent
+  assert.ok(fullFirstMs < 3_000, `the full check's first call held ${fullFirstMs} ms`)
+  assert.match(fullFirst, new RegExp(`^The full check is still running, ${seconds} in, and keeps going: tests running, ${seconds} in; payload waiting for the steps before it\\. Your next app_check with tier "full" waits for this same run`))
+  assert.match(await serial.check(conversation, "quick"), new RegExp(`^The quick check passed in ${seconds}: lint passed in ${seconds}\\.$`))
+  const quickMs = Date.now() - sent
+  assert.ok(quickMs < 4_000, `the quick result came ${quickMs} ms after both were asked for, behind a 5 s full check`)
+  const fullAfter = await serial.check(conversation, "full")
+  assert.match(fullAfter, new RegExp(`^The full check passed in ${seconds}: tests passed in ${seconds}; payload passed in ${seconds}\\.$`))
+  console.log(`a quick check asked for beside a 5 s full one: its result in ${quickMs} ms; the full call said how its steps stood after ${fullFirstMs} ms; five parallel one-second steps in ${cappedMs} ms`)
+
   // A verify of steps proves a draft step by step, and the proof keeps each.
   await tools.save(conversation, recipe({ quick: "true" }, { verify: { run: [{ name: "smoke", command: "echo smoke" }, { name: "api", command: "echo api" }] } }), "Verify in steps")
   const published = await tools.publish(conversation)
@@ -156,7 +191,7 @@ try {
   assert.match(refused, new RegExp(`^Draft \\d+ wasn't published: verify failed in ${seconds}: smoke passed in ${seconds}; api failed \\(exit 7\\) in ${seconds}\\.\\n\\napi failed \\(exit 7\\) in ${seconds}\\. It ran: echo api down; exit 7\\n\\napi down\\n\\nIt stays this Thread's draft`))
   assert.ok(recipeVersions(await recipePath(gitRunner, recipesRoot, project)))
 
-  console.log("check steps: each step timed and named; a failure gives its step's own output and skips the rest; parallel steps run at once; a rerun of some keeps the others' results; a changed step isn't passed by its old result; waiting joins the run under way; verify steps prove a draft step by step")
+  console.log("check steps: each step timed and named; a failure gives its step's own output and skips the rest; parallel steps run at once, a few at a time; a full check's first call returns how its steps stand so a quick check behind it isn't held; a rerun of some keeps the others' results; a changed step isn't passed by its old result; waiting joins the run under way; verify steps prove a draft step by step")
 } finally {
   await processes.stop(environment.app).catch(() => {})
   rmSync(root, { recursive: true, force: true })
