@@ -12,6 +12,7 @@ import {
   type ApexEntry,
   type ApexGatherResult,
   type ApexPlanReading,
+  type BetweenRow,
   type ApexProfileResult,
   type ApexRefused,
   type ApexRulesReading,
@@ -58,6 +59,8 @@ export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | 
     apexes()?.gather(ThreadIdSchema.parse(apex), ThreadsSchema.parse(threads), confirm === true, "person") ?? UNAVAILABLE)
   methods.handle("mako:apex-seen", (thread: string): void => apexes()?.seen(ThreadIdSchema.parse(thread)))
   methods.handle("mako:apex-plan-read", (thread: string): ApexPlanReading => apexes()?.plan(ThreadIdSchema.parse(thread)) ?? { text: "", chars: 0 })
+  /** An Apex's Between Apexes list, for its Overview here or on the phone (`Apexes.between`). */
+  methods.handle("mako:apex-between", (thread: string): BetweenRow[] => apexes()?.between(ThreadIdSchema.parse(thread)) ?? [])
   methods.handle("mako:apex-plan-save", (thread: string, text: string): ApexPlanReading | ApexRefused => apexes()?.savePlan(ThreadIdSchema.parse(thread), TextSchema.parse(text)) ?? UNAVAILABLE)
   methods.handle("mako:apex-plan-answer", (thread: string, section: string, item: number, answer: string): ApexPlanReading | ApexRefused =>
     apexes()?.answerPlan(ThreadIdSchema.parse(thread), section, ItemSchema.parse(item), TextSchema.parse(answer)) ?? UNAVAILABLE)

@@ -871,3 +871,43 @@ export const AFTER_APEX = {
   rulesWritten: "Saved: it's in your note from your next message on.",
   memorySaved: "Saved: every Thread in its scope reads it from its next message on.",
 } as const
+
+// ── Between Apexes ──
+
+/** How long an Apex's Overview lists the messages between it and the other Apexes: a week. */
+export const BETWEEN_APEXES_MS = 7 * 24 * 60 * 60_000
+
+/**
+ * One message between an Apex and another, as its Overview's Between Apexes list shows it: when, which way, with
+ * whom, what kind, its first words, and where it stands. `held`: the account keeps it for a device that's off; `owed`:
+ * an ask or a handoff that wasn't answered yet; `answered` carries when.
+ */
+export interface BetweenRow {
+  key: string
+  at: number
+  way: "in" | "out"
+  peer: string
+  kind: "ask" | "answer" | "handoff" | "fyi"
+  text?: string
+  task?: string
+  state: "held" | "delivered" | "owed" | "answered"
+  answeredAt?: number
+  /** The conversation it's in here, which the row opens. */
+  conversation?: string
+}
+
+/** "10:12", or "Yest." and the weekday further back: a Between Apexes row's time. */
+export function betweenTime(at: number, now: number): string {
+  const day = (time: number) => new Date(time).toDateString()
+  if (day(at) === day(now)) return new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+  if (day(at) === day(now - 86_400_000)) return "Yest."
+  return new Date(at).toLocaleDateString(undefined, { weekday: "short" })
+}
+
+/** A row's state in words: "held · its device is off", "answered 09:58", "owed". */
+export function betweenStateWords(row: Pick<BetweenRow, "state" | "answeredAt" | "way">, now: number): string {
+  if (row.state === "held") return row.way === "out" ? "held · their device is off" : "held"
+  if (row.state === "answered") return `answered${row.answeredAt ? ` ${betweenTime(row.answeredAt, now)}` : ""}`
+  if (row.state === "owed") return row.way === "in" ? "you owe an answer" : "waiting for an answer"
+  return ""
+}

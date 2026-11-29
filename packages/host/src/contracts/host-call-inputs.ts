@@ -901,6 +901,7 @@ const inputs = {
         clientKey: z.string(),
       }),
     ]),
+  "mako:apex-between": () => z.tuple([z.string()]),
   "mako:apex-create": () =>
     z.tuple([
       z.object({
@@ -4026,6 +4027,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-stop", "conversations"],
   ["mako:agents-wait", "conversations"],
   ["mako:apex-act", "conversations"],
+  ["mako:apex-between", "conversations"],
   ["mako:apex-create", "conversations"],
   ["mako:apex-demote", "conversations"],
   ["mako:apex-describe-dismiss", "conversations"],

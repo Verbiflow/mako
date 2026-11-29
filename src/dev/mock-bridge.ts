@@ -669,6 +669,11 @@ export function installMockBridge() {
         mockBacks.set(conversation, { label, at })
       },
       backs: () => [...backCalls],
+      /** A message arrives in a conversation as its harness took it (another Apex's mail, say), and its turn ends. */
+      prompt(conversation: string, text: string) {
+        pushLive(conversation, [{ kind: "user", requestId: crypto.randomUUID(), text }, { kind: "text", id: crypto.randomUUID(), text: "On it." }], true)
+        return true
+      },
       /** A line of Mako's in a transcript, as `recordNote` writes one: a move for a limit, say. */
       note(conversation: string, label: string, detail: string) {
         pushLive(conversation, [{ kind: "event", label, detail }])

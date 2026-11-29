@@ -24,6 +24,8 @@ import { Prose, type AnswerMedia } from "@/components/transcript/markdown"
 import { AgentWordsCard } from "@/components/transcript/agent-words"
 import { RoutedLine } from "@/components/transcript/routed-line"
 import { agentWords } from "@mako/host/contracts/children"
+import { mailWords } from "@mako/host/contracts/apex-mail-words"
+import { ApexMailLine } from "./apex-mail-line"
 import { resumeAccountLine } from "@mako/host/contracts/resume-account"
 import { Shimmer } from "@/components/ui/shimmer"
 import { AgentMark, LeadSlot, ToolRow } from "@/components/transcript/tool-row"
@@ -189,6 +191,7 @@ function TurnExchange({
   const mako = sentByMako ?? savedByMako
   const promptText = exchange.prompt ? textOf(exchange.prompt.blocks) : undefined
   const fromAgent = useMemo(() => (promptText === undefined ? undefined : agentWords(promptText)), [promptText])
+  const fromApex = useMemo(() => (promptText === undefined ? undefined : mailWords(promptText)), [promptText])
   // A message several went as (`LiveRequest.joined`), split back into its parts, live and saved alike.
   const folded = useMemo(() => (promptText === undefined ? undefined : foldedPromptParts(promptText)), [promptText])
   // `toExchanges` never opens a turn on a continuation; one handed in that way is still never drawn as the person's words.
@@ -365,7 +368,9 @@ function TurnExchange({
             </>
           ) : mako?.kind === "review" ? (
             <ReviewRequest target={mako.target} timestamp={exchange.prompt.timestamp} />
-          ) : promptLine || wakes ? null : fromAgent && promptText ? (
+          ) : promptLine || wakes ? null : fromApex ? (
+            <ApexMailLine words={fromApex} timestamp={exchange.prompt.timestamp} />
+          ) : fromAgent && promptText ? (
             <AgentWordsCard words={fromAgent} raw={promptText} timestamp={exchange.prompt.timestamp} />
           ) : (
             <>

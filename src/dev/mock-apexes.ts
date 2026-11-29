@@ -62,7 +62,7 @@ const NEW_PLAN = `# ${APEX_TITLE}
 ## Revisit
 `
 
-export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
+export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "apexBetween" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
   const now = Date.now()
   let apexes: ApexEntry[] = SCENE
     ? [{
@@ -177,6 +177,14 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
     apexSeen: async (thread) => {
       apexes = apexes.map((apex) => (apex.thread === thread ? { ...apex, seenAt: Date.now() } : apex))
       tell()
+    },
+    apexBetween: async (thread) => {
+      const now = Date.now()
+      return thread !== apexes[0]?.thread ? [] : [
+        { key: "m1", at: now - 25 * 60_000, way: "out" as const, peer: "Backend", kind: "handoff" as const, text: "/v2/orders returns 100× prices since #412", task: "github:acme/app#431", state: "held" as const },
+        { key: "m2", at: now - 2 * 3_600_000, way: "in" as const, peer: "Web", kind: "ask" as const, text: "Which token for the widget's accent?", state: "answered" as const, answeredAt: now - 100 * 60_000 },
+        { key: "m3", at: now - 26 * 3_600_000, way: "in" as const, peer: "Backend", kind: "fyi" as const, text: "Merged /v2/orders", state: "delivered" as const },
+      ]
     },
     apexPlan: async (thread) => {
       const text = plans.get(thread) ?? ""

@@ -3,7 +3,7 @@ import { CheckIcon, ChevronRightIcon, MessageCircleQuestionIcon, PencilLineIcon,
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { DescriptionCount, DescriptionField } from "@/components/apexes/description-field"
 import { FIN_WORD } from "@mako/host/contracts/agents"
-import { DIGEST_HEADINGS, descriptionRefusal, RULE_LAYER_CHARS, parsePlan, planQuestion, type ApexEntry, type Plan, type ApexRulesReading, type DigestItem, type Memory, type RuleLayer, type RulePart } from "@mako/host/contracts/apexes"
+import { betweenStateWords, betweenTime, DIGEST_HEADINGS, descriptionRefusal, RULE_LAYER_CHARS, parsePlan, planQuestion, type ApexEntry, type Plan, type ApexRulesReading, type DigestItem, type Memory, type RuleLayer, type RulePart } from "@mako/host/contracts/apexes"
 import { stoodFor } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { OverviewHeading } from "@/components/inspector/apex-overview"
@@ -12,7 +12,9 @@ import { FIELD, Segmented } from "@/components/ui/kit"
 import { roughTokens } from "@/lib/role-rules"
 import { cn } from "@/lib/utils"
 import { useRailAcp, threadChildren } from "@/state/acp-state"
-import { checkPlan, forgetMemory, markSeen, readPlan, readRules, savePlan, saveRule, updateApex, useApexDigest, useApexElsewhere, useApexes, useSeenSince, type ApexElsewhere } from "@/state/apexes"
+import { checkPlan, forgetMemory, loadBetween, markSeen, readPlan, readRules, savePlan, saveRule, updateApex, useApexDigest, useApexElsewhere, useApexes, useBetween, useSeenSince, type ApexElsewhere } from "@/state/apexes"
+import { acp } from "@/state/acp"
+import { useAcpConversation } from "@/state/acp-state"
 import { toggleOverviewFold, toggleOverviewOpened, useOverviewFolds, foldKey } from "@/state/apex-overview"
 
 /** Escape puts back what's saved; ⌘↩ saves. */
@@ -463,4 +465,57 @@ const PLACEHOLDERS = {
 /** Whether a description as typed fits its room: its line and what's below it each within theirs. */
 function fitsAsDescription(value: string): boolean {
   return descriptionRefusal(value) === undefined
+}
+
+/**
+ * Between Apexes: this Apex's messages with the others in the last week, newest first, below its Fins. Each row says
+ * when, which way and with whom, the kind, its first words or task, and where it stands; it opens the Thread it's in.
+ * No Retry: the account sends again by itself.
+ */
+export function BetweenSection({ apex }: { apex: ApexEntry }) {
+  const rows = useBetween((state) => state.rows[apex.thread])
+  // Read again whenever its conversation takes a message: mail in and out goes through it.
+  const heard = useAcpConversation(apex.conversation, (conversation) => conversation?.requests?.length ?? 0)
+  // The time its rows read against, taken as they're read: "Yest." is said of the day they were read on.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    void loadBetween(apex.thread).then(() => setNow(Date.now()))
+  }, [apex.thread, heard])
+  const key = foldKey(apex.thread, "between")
+  const folded = useOverviewFolds((state) => Boolean(state.folded[key]))
+  if (!rows?.length) return null
+  return (
+    <div data-overview-section="between">
+      <OverviewHeading id="between" label="Between Apexes" count={rows.length} folded={folded} onToggle={() => toggleOverviewFold(key)} />
+      {folded ? null : (
+        <ul role="list" className="flex flex-col pb-1">
+          {rows.slice(0, 12).map((row) => {
+            const state = betweenStateWords(row, now).replace(" · their device is off", "")
+            return (
+              <li key={row.key}>
+                <button
+                  type="button"
+                  data-between-row={row.kind}
+                  data-between-state={row.state}
+                  disabled={!row.conversation}
+                  onClick={() => row.conversation && acp.open(row.conversation)}
+                  className="pressable grid w-full grid-cols-[3.25rem_minmax(0,auto)_minmax(0,1fr)_auto] items-baseline gap-x-2 px-2 py-1 text-left text-label hover:bg-fill-hover disabled:hover:bg-transparent"
+                >
+                  <span className="tabular text-faint">{betweenTime(row.at, now)}</span>
+                  <span className="truncate text-muted-foreground">
+                    <span aria-label={row.way === "in" ? "from" : "to"} className="text-faint">{row.way === "in" ? "← " : "→ "}</span>
+                    {row.peer} <span className="text-faint">{row.kind}</span>
+                  </span>
+                  <span className="min-w-0 truncate text-faint">
+                    {row.task ?? (row.text ? `“${row.text}”` : "")}
+                  </span>
+                  <span className={cn("shrink-0 text-faint", row.state === "owed" && row.way === "in" && "text-attention")}>{state}</span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
 }
