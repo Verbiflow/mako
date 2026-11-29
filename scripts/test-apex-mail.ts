@@ -1,7 +1,7 @@
 // Mail between Apexes on two of the person's devices, through the account (`npm run test:apex-mail`): one Apex asks
 // another whose Mac is off, the account (the protocol's fake gateway) holds it, the other Mac takes it once it's back
 // and its reply goes back the same way and wakes the asker once. An fyi wakes nobody and rides its recipient's next turn;
-// a handoff's chain refuses a handback; the fourth to one Apex in an hour is refused with when it frees; a message
+// a handoff's chain refuses a handback, and the person's Send it back passes it once, owed no reply; the fourth to one Apex in an hour is refused with when it frees; a message
 // posted while the account can't be reached is kept and goes after a restart; a delivery twice is heard once; and mail
 // nobody takes for seven days goes back to its sender. Real Thread stores, engines and host method tables on both
 // ends; no network beyond this process, and no provider or account.
@@ -131,6 +131,8 @@ async function main(): Promise<void> {
     assert.equal(asked.request, apexMailIdOf(mobile.apex.session, "cents"))
     assert.deepEqual(await mobile.world.agents.send(mobile.apex.caller, { to: "apex:Backend", kind: "ask", text: "Does /v2/orders still return cents? The widget shows 100x prices.", clientKey: "cents" }), { ...asked, deduped: true }, "the same key is the same message")
     assert.equal(gateway.heldMail(backend.apex.session).length, 1)
+    const heldRow = mobile.world.apexes.between(mobile.apex.thread).find((row) => row.key === asked.request)
+    assert.deepEqual([heldRow?.state, heldRow?.held?.by], ["held", "account"], `the sender's line: the account holds it while Backend's device is off: ${JSON.stringify(heldRow)}`)
     await backend.online()
     await until("Backend to take the ask", () => turnsOf(backend).some((text) => text.includes("Does /v2/orders still return cents?")))
     const ask = turnsOf(backend).find((text) => text.includes("Does /v2/orders still return cents?"))!
@@ -169,6 +171,28 @@ async function main(): Promise<void> {
     assert.ok(!("refused" in fresh), "a handoff with no cause has a chain of its own")
     await until("Mobile's reply to the handoff to go", () => backend.world.store.unreadFyis(backend.apex.conversation).some((fyi) => fyi.mail?.text?.includes("Thanks, noted.")))
 
+    // 3b. The person sends the handoff back from Backend's device: past the handback rule, through the account, once.
+    const handoffId = apexMailIdOf(mobile.apex.session, "orders-500")
+    const answeredRow = mobile.world.apexes.between(mobile.apex.thread).find((row) => row.key === handoffId)
+    assert.equal(answeredRow?.state, "answered", `Mobile's line: Backend's result came back: ${JSON.stringify(answeredRow)}`)
+    const handed = backend.world.store.apexMessagesOf(backend.apex.thread, 0).find((message) => message.mail?.id === handoffId)!
+    const sentBack = await backend.world.agents.sendBack(backend.apex.conversation, handed.request)
+    assert.ok(!("refused" in sentBack), JSON.stringify(sentBack))
+    assert.deepEqual(await backend.world.agents.sendBack(backend.apex.conversation, handed.request), { ...sentBack, deduped: true }, "a repeat is the same send")
+    await until("Mobile to take it back", () => turnsOf(mobile).some((text) => text.includes("sent back by the person")))
+    const back = turnsOf(mobile).filter((text) => text.includes("sent back by the person"))
+    assert.equal(back.length, 1, "once")
+    assert.match(back[0]!, /\[mako · Apex "Backend" \(apex:[^)]+\) hands you a task · task github:acme\/app#431 · sent back by the person\]/, back[0]!)
+    assert.match(back[0]!, /returns 500s since #412/, "its own words go back with it")
+    await mobile.world.settle()
+    await backend.world.settle()
+    assert.equal(mobile.world.apexes.between(mobile.apex.thread).find((row) => row.key === handoffId)?.sentBack !== undefined, true, "Mobile's line says it came back")
+    assert.equal(backend.world.apexes.between(backend.apex.thread).find((row) => row.key === handed.request)?.sentBack, sentBack.at, "Backend's line says it went back")
+    const backRow = backend.world.apexes.between(backend.apex.thread).find((row) => row.way === "out" && row.back)
+    assert.equal(backRow?.kind, "handoff", "Backend's list has the send-back")
+    const replied = backend.world.store.apexMessagesOf(backend.apex.thread, 0).filter((message) => message.mail?.re === backRow!.key)
+    assert.equal(replied.length, 0, `a task sent back owes no reply: ${JSON.stringify(replied)}`)
+
     // 4. The fourth message to one Apex in an hour is refused, with when the next can go.
     clock += 2 * HOUR
     for (const key of ["r1", "r2", "r3"]) sent(await mobile.world.agents.send(mobile.apex.caller, { to: "apex:Backend", kind: "fyi", text: `Note ${key}.`, clientKey: key }))
@@ -204,7 +228,7 @@ async function main(): Promise<void> {
     await mobile.world.settle()
     const told = mobile.world.prompts.filter((prompt) => prompt.conversation === mobile.apex.conversation).at(-1)!.text
     assert.match(told, /Not delivered: Backend's device hasn't been on since you sent it, 7 days ago\. Your ask: "Are you there\?"/, told)
-    console.log("apex mail: ask held and answered across devices, fyi, handoff chain, rate, outbox across a restart, dedupe, returned after 7 days")
+    console.log("apex mail: ask held and answered across devices, fyi, handoff chain and the person's send-back, rate, outbox across a restart, dedupe, returned after 7 days")
 
     // 8. An Apex in the cloud: its machine has no list of its own, so it reads the account's Apexes on its credential
     // (`MachinePeers`), and lists them, names them and writes to them as a device's Apex does.

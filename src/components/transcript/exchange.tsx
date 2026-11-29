@@ -25,7 +25,7 @@ import { AgentWordsCard } from "@/components/transcript/agent-words"
 import { RoutedLine } from "@/components/transcript/routed-line"
 import { agentWords } from "@mako/host/contracts/children"
 import { mailWords } from "@mako/host/contracts/apex-mail-words"
-import { ApexMailLine } from "./apex-mail-line"
+import { ApexMailLine, ApexSentLine } from "./apex-mail-line"
 import { automationTaskWords } from "@mako/host/contracts/automation-task-words"
 import { AutomationTaskLine, RoutedHereLine } from "./routing-lines"
 import { openAsThread, useRoutedRecord } from "@/state/routing"
@@ -279,6 +279,8 @@ function TurnExchange({
       <SteerSection key={section.id} message={section.message} />
     ) : section.kind === "routed" ? (
       <RoutedLine key={section.id} routed={section.routed} landed={section.landed} />
+    ) : section.kind === "apex-sent" ? (
+      <ApexSentLine key={section.id} sent={section.sent} {...(section.request && { request: section.request })} {...(section.message.timestamp && { timestamp: section.message.timestamp })} />
     ) : section.kind === "continued" ? (
       <TurnWentOn key={section.id} continued={section.continued} message={section.message} provider={provider} />
     ) : section.kind === "resumed" ? (
@@ -377,7 +379,7 @@ function TurnExchange({
           ) : mako?.kind === "review" ? (
             <ReviewRequest target={mako.target} timestamp={exchange.prompt.timestamp} />
           ) : promptLine || wakes ? null : fromApex ? (
-            <ApexMailLine words={fromApex} timestamp={exchange.prompt.timestamp} />
+            <ApexMailLine words={fromApex} timestamp={exchange.prompt.timestamp} {...(exchange.prompt.requestId && { request: exchange.prompt.requestId })} />
           ) : fromAutomation ? (
             <AutomationTaskLine words={fromAutomation} {...(exchange.prompt.timestamp && { timestamp: exchange.prompt.timestamp })} {...(routingConversation && { conversation: routingConversation })} {...(exchange.prompt.requestId && { request: exchange.prompt.requestId })} />
           ) : fromAgent && promptText ? (

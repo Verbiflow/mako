@@ -1138,6 +1138,14 @@ export interface AgentsRedirectInput {
   to: string
 }
 
+/** The person sent a handed task back to the Apex it came from (`mako:apex-send-back`): to whom, and when. */
+export interface ApexSentBack {
+  to: string
+  at: number
+  /** It had gone back already: this is that send. */
+  deduped?: true
+}
+
 export interface AgentsRedirected {
   to: string
   /** Whether it left the first Fin before that Fin began on it. */

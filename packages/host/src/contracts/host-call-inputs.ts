@@ -1059,6 +1059,7 @@ const inputs = {
   "mako:apex-rules-read": () =>
     z.tuple([z.string(), z.union([z.literal("apex"), z.literal("fin")])]),
   "mako:apex-seen": () => z.tuple([z.string()]),
+  "mako:apex-send-back": () => z.tuple([z.string(), z.string()]),
   "mako:apex-update": () =>
     z.tuple([
       z.string(),
@@ -4135,6 +4136,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-rule-save", "conversations"],
   ["mako:apex-rules-read", "conversations"],
   ["mako:apex-seen", "conversations"],
+  ["mako:apex-send-back", "conversations"],
   ["mako:apex-update", "conversations"],
   ["mako:apexes", "conversations"],
   ["mako:appshot-capture", "control"],

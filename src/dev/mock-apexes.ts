@@ -1,4 +1,5 @@
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import type { BetweenRow } from "@mako/host/contracts/apexes"
 import { describedAs, answeredLine, checkPlanItem, parsePlan, planQuestion, planText, ruleParts, RULES_BUDGET_CHARS, type ApexEntry, type ApexRulesReading, type Memory, type PersonLayers, type RuleLayer } from "@mako/host/contracts/apexes"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { routedAt, type ClusterProposal, type RoutingRecord } from "@mako/host/contracts/routing"
@@ -69,11 +70,22 @@ const ROUTING = SEARCH.has("routing")
 const PROPOSED = SEARCH.has("proposed")
 /** `&health`: the Apexes hold, owe and queue some work, as their rail rows count it. */
 const HEALTH = SEARCH.has("health")
+
+/** Between Apexes rows a scene adds (`window.apexScene.between`), above the Overview's three, and the person's send-backs. */
+let mockBetween: BetweenRow[] = []
+const sentBackCalls: Array<{ conversation: string; request: string }> = []
+export function addMockBetween(rows: BetweenRow[]): void {
+  mockBetween = [...rows, ...mockBetween.filter((row) => !rows.some((each) => each.key === row.key))]
+}
+export function mockSentBack(): ReadonlyArray<{ conversation: string; request: string }> {
+  return sentBackCalls
+}
+
 /** The second Apex a routing scene has, which a routed task's line offers. */
 export const MOCK_BACKEND_THREAD = "1ead1ead-3000-4000-8000-00000000b4ck"
 export const mockRoutingRecords: RoutingRecord[] = []
 
-export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "routingOf" | "routingSent" | "routingMove" | "routingClusters" | "routingMute" | "routingClusterDraft" | "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "apexBetween" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
+export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "routingOf" | "routingSent" | "routingMove" | "routingClusters" | "routingMute" | "routingClusterDraft" | "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "apexBetween" | "apexSendBack" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
   const now = Date.now()
   let apexes: ApexEntry[] = SCENE
     ? [{
@@ -233,10 +245,21 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
     apexBetween: async (thread) => {
       const now = Date.now()
       return thread !== apexes[0]?.thread ? [] : [
+        ...mockBetween,
         { key: "m1", at: now - 25 * 60_000, way: "out" as const, peer: "Backend", kind: "handoff" as const, text: "/v2/orders returns 100× prices since #412", task: "github:acme/app#431", state: "held" as const },
         { key: "m2", at: now - 2 * 3_600_000, way: "in" as const, peer: "Web", kind: "ask" as const, text: "Which token for the widget's accent?", state: "answered" as const, answeredAt: now - 100 * 60_000 },
         { key: "m3", at: now - 26 * 3_600_000, way: "in" as const, peer: "Backend", kind: "fyi" as const, text: "Merged /v2/orders", state: "delivered" as const },
       ]
+    },
+    // The person sends a handoff back: its row says when, as the host's `markApexSentBack` would.
+    apexSendBack: async (conversation, request) => {
+      const row = mockBetween.find((each) => each.key === request && each.way === "in" && each.kind === "handoff")
+      if (!row) return { refused: "conflict", why: "That isn't a task another Apex handed this one." }
+      sentBackCalls.push({ conversation, request })
+      if (row.sentBack !== undefined) return { to: row.peer, at: row.sentBack, deduped: true }
+      const at = Date.now()
+      mockBetween = mockBetween.map((each) => (each === row ? { ...each, sentBack: at } : each))
+      return { to: row.peer, at }
     },
     apexPlan: async (thread) => {
       const text = plans.get(thread) ?? ""

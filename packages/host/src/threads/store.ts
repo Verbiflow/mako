@@ -853,6 +853,8 @@ export const ApexMessageSchema = z.lazy(() => z.object({
   fin: z.object({ name: z.string(), harness: z.string().optional() }),
   at: z.number(),
   reply: z.object({ status: z.enum(["done", "failed"]), summary: z.string().max(16_000), from: SessionIdSchema, at: z.number() }).optional(),
+  /** A handoff the person sent back to the Apex it came from (`Agents.sendBack`): when, and the message it went back as. */
+  sentBack: z.object({ at: z.number(), id: z.string().min(1).max(200) }).optional(),
   /**
    * What it is when it isn't a plain message between this host's Threads: mail from another host's Apex, held and
    * delivered by the account (`@mako/protocol/apex-mail`), or a kind this host's own sender gave it. `id` is the
@@ -870,10 +872,15 @@ export const ApexMessageSchema = z.lazy(() => z.object({
     by: z.number().optional(),
     re: z.string().max(200).optional(),
     text: z.string().max(4_000).optional(),
+    /** The person sent this task back to the Apex it came from: their decision, past the handback rule. */
+    back: z.literal("person").optional(),
   }).optional(),
 }))
 export type ApexMessage = z.infer<typeof ApexMessageSchema>
 const ApexSentRowSchema = z.object({ at: z.number() })
+const MailSentRowSchema = z.object({ id: z.string(), record: z.string(), at: z.number() })
+/** How long mail the account took stays kept: a week, as long as Between Apexes lists it. */
+const MAIL_SENT_KEPT_MS = 7 * 24 * 60 * 60_000
 const MailOutRowSchema = z.object({ id: z.string(), to_session: z.string(), record: z.string(), at: z.number(), next_at: z.number(), tries: z.number() })
 function apexMessage(row: Record<string, SQLOutputValue>): ApexMessage {
   return ApexMessageSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
@@ -2108,12 +2115,24 @@ export class ThreadStore {
     this.write(() => this.sql("UPDATE apex_mail_out SET tries = tries + 1, next_at = ? WHERE id = ? AND settled_at IS NULL").run(nextAt, id))
   }
 
-  /** The account admitted it, or refused it for good: it's posted no more, and goes once it's a day old. */
-  settleMailOut(id: string, at: number): void {
+  /**
+   * The account admitted it (`admitted`: how its recipient stood then), or refused it for good: it's posted no more. It
+   * stays a week, as long as its sender's Between Apexes lists it, then goes.
+   */
+  settleMailOut(id: string, at: number, admitted?: { owner?: { online: boolean; since?: number; place: "device" | "cloud" } }): void {
     this.write(() => {
+      const held = admitted && this.sql("SELECT record FROM apex_mail_out WHERE id = ? AND settled_at IS NULL").get(id)
+      if (held) this.sql("UPDATE apex_mail_out SET record = ? WHERE id = ?").run(JSON.stringify({ ...JSON.parse(RecordRowSchema.parse(held).record), admitted: { at, ...admitted } }), id)
       this.sql("UPDATE apex_mail_out SET settled_at = ? WHERE id = ? AND settled_at IS NULL").run(at, id)
-      this.sql("DELETE FROM apex_mail_out WHERE settled_at IS NOT NULL AND settled_at <= ?").run(at - 24 * 60 * 60_000)
+      this.sql("DELETE FROM apex_mail_out WHERE settled_at IS NOT NULL AND settled_at <= ?").run(at - MAIL_SENT_KEPT_MS)
     })
+  }
+
+  /** Mail the account admitted since `since`, newest first: what its senders' Between Apexes lists read. */
+  mailSent(since: number): Array<{ id: string; record: string; at: number }> {
+    this.syncVersion()
+    return this.sql("SELECT id, record, at FROM apex_mail_out WHERE settled_at IS NOT NULL AND at > ? ORDER BY at DESC LIMIT 60").all(since)
+      .map((row) => MailSentRowSchema.parse(row))
   }
 
   /** The messages a Thread sent another or was sent, since `since`, newest first: its Between Apexes list. */
@@ -2172,6 +2191,19 @@ export class ThreadStore {
   /** Its reply reached its sender's queue, or it's owed none: it stays only as one the hour's limit counts. */
   settleApexMessage(request: string, at: number): void {
     this.write(() => this.sql("UPDATE apex_messages SET heard_at = ? WHERE request = ? AND heard_at IS NULL").run(at, request))
+  }
+
+  /** The person sent a handoff back (`ApexMessage.sentBack`), in one write: it's owed no reply now. The first one stays. */
+  markApexSentBack(request: string, sentBack: NonNullable<ApexMessage["sentBack"]>): ApexMessage | undefined {
+    return this.write(() => {
+      const held = this.sql("SELECT record FROM apex_messages WHERE request = ?").get(request)
+      if (!held) return undefined
+      const message = apexMessage(held)
+      if (message.sentBack) return message
+      const marked = ApexMessageSchema.parse({ ...message, sentBack })
+      this.sql("UPDATE apex_messages SET record = ?, heard_at = coalesce(heard_at, ?) WHERE request = ?").run(JSON.stringify(marked), sentBack.at, request)
+      return marked
+    })
   }
 
   /** A message that was never sent: it's owed nothing and counts for nothing. */

@@ -913,7 +913,13 @@ export interface BetweenRow {
   task?: string
   state: "held" | "delivered" | "owed" | "answered"
   answeredAt?: number
-  /** The conversation it's in here, which the row opens. */
+  /** Who holds one `held`: this device, which couldn't reach the account yet, or the account, for a device that's off since `since` (a cloud machine's: `cloud`). */
+  held?: { by: "here" | "account"; cloud?: true; since?: number }
+  /** The person sent this message back to the Apex it came from (`Agents.sendBack`). */
+  back?: true
+  /** The person sent this handoff back to the Apex it came from, at this time. */
+  sentBack?: number
+  /** The conversation it's in here, which the row opens: the recipient's for one sent, when it's on this device. */
   conversation?: string
 }
 
