@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import { open, rename, type FileHandle } from "node:fs/promises"
 import { statRecord } from "./record-files.js"
 import type { RewrittenFile } from "./record-store.js"
@@ -16,16 +15,21 @@ const HEAD_BLOCK = 64
 const HEAD_MOST_SPACES = 1024
 
 /**
- * A copy written: its bytes, the whole file's digest, what of the copy before it the writer kept, where there was one,
- * and whether it was written in place or is at `temporary`, for `placeCopy`.
+ * A copy written: its bytes, what of the copy before it the writer kept, where there was one, and whether it was
+ * written in place or is at `temporary`, for `placeCopy`.
  */
-export type WrittenCopy = { bytes: number; digest: Buffer; kept: Pick<RewrittenFile, "was" | "kept"> | null; inPlace: boolean }
+export type WrittenCopy = { bytes: number; kept: Pick<RewrittenFile, "was" | "kept"> | null; inPlace: boolean }
 
 /**
  * Writes a reading copy's next version at `file`, its first line (`header`, JSON, padded: `copyHead`) and then each
  * slice of `body`, byte for byte what writing it from the start with that head writes, and finds what of the copy
  * before it it kept: the body's bytes up to the first that differs. The capture after it takes the chunks of those
- * from the version it holds (`RewrittenFile`), so a copy that only grew hashes only what's new.
+ * from the version it holds (`RewrittenFile`), so a copy that only grew hashes only what's new. Nothing here hashes
+ * the copy: its head changes every write, so a digest of the whole file hashed every byte of it again each time, and
+ * the copies' store keeps none (`RecordStoreOptions.fileDigests`). The first byte that differs is found by reading the
+ * copy before back and comparing: a copy just written is in the page cache, where that costs about a quarter of
+ * hashing as many bytes. Digests kept of the copy before would only move the work: the new bytes are hashed to compare
+ * them with those, and a cheap checksum can say two slices differ but not that they're the same.
  *
  * Where the head is as long as the one before, as a padded one nearly always is, the copy is written in place: the
  * body from its first byte that differs on, then the head, last. A write cut short leaves the head before, whose stamp is out of date, so the copy is written
@@ -42,17 +46,13 @@ export async function writeCopy(file: string, temporary: string, header: string,
     const inPlace = before !== null && beforeHead !== null && shift === 0
     const out = inPlace ? before : await open(temporary, "w")
     try {
-      const digest = createHash("sha256").update(head)
       let at = head.length
       // The first byte of the body that isn't the copy before's; null while every one so far is.
       let differs: number | null = beforeHead === null ? at : null
       if (!inPlace) await out.write(head, 0, head.length, 0)
       for await (const parts of body) {
         let length = 0
-        for (const part of parts) {
-          digest.update(part)
-          length += part.byteLength
-        }
+        for (const part of parts) length += part.byteLength
         if (differs === null && before) {
           const first = await firstDiffering(before, at - shift, parts, length)
           if (first === null) {
@@ -76,7 +76,7 @@ export async function writeCopy(file: string, temporary: string, header: string,
         await out.truncate(at)
         await out.write(head, 0, head.length, 0)
       }
-      return { bytes: at, digest: digest.digest(), kept: was && beforeHead !== null ? { was, kept: { from: head.length, to: differs, shift } } : null, inPlace }
+      return { bytes: at, kept: was && beforeHead !== null ? { was, kept: { from: head.length, to: differs, shift } } : null, inPlace }
     } finally {
       if (!inPlace) await out.close()
     }

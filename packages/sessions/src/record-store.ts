@@ -218,10 +218,10 @@ export interface CaptureInput {
 export type FileSeen = { identity: string; mtimeMs: number; bytes: number }
 
 /**
- * What a file's own writer knows of a rewrite of it: the file as it found it and as it left it, which bytes it kept,
- * and the whole new file's digest, which it took as it wrote. Taken only where the store's version of the file is the
- * file as the writer found it (`was`, the store's own sight of it), and the file is still as the writer left it (`is`);
- * the file is read whole otherwise.
+ * What a file's own writer knows of a rewrite of it: the file as it found it and as it left it, and which bytes it
+ * kept. Taken only by a store that keeps no digest of a whole file (`RecordStoreOptions.fileDigests`), whose version
+ * of the file is the file as the writer found it (`was`, the store's own sight of it), and only while the file is
+ * still as the writer left it (`is`); the file is read whole otherwise.
  */
 export interface RewrittenFile {
   path: string
@@ -229,8 +229,6 @@ export interface RewrittenFile {
   is: FileSeen
   /** Bytes `from` up to `to` of the file now are the bytes `shift` before them in the file as it was. */
   kept: { from: number; to: number; shift: number }
-  /** SHA-256 of the whole file now. */
-  digest: Buffer
 }
 
 export interface CaptureReport {
@@ -944,6 +942,15 @@ export interface RecordStoreOptions {
    * superseded before (by a build that kept them) stay until `supersede` drops them.
    */
   newestOnly?: boolean
+  /**
+   * False: a file's whole versions carry no digest of the whole file (`RecordVersion.digest` null), and a capture
+   * finds one unchanged by its size and chunk list, which names its bytes as surely. A device's reading copies
+   * (`ReadingCopies`): no reader, push or account reads a copy's digest (a reader checks each chunk against its hash),
+   * and the store never restores one; while a copy's head, its first line, changes every write, so its digest hashed
+   * the whole copy again each time, most of a large copy's write (`writeCopy`). Only such a store takes a writer's
+   * word on what it kept (`RewrittenFile`). A restore finds no file such a store holds captured whole by its digest.
+   */
+  fileDigests?: boolean
 }
 
 /** The units a newest-only store's export numbered past a gap, by `<remote>\n<session>\n<unit key>`: the remote's number for the first version it sent, and the shift from this store's numbers. */
@@ -978,6 +985,8 @@ export class RecordStore {
   private readonly step: RecordStoreOptions["step"]
   /** `RecordStoreOptions.newestOnly`. */
   private readonly newestOnly: boolean
+  /** `RecordStoreOptions.fileDigests`. */
+  private readonly fileDigests: boolean
   /** What `exportSteps` numbered past a gap, for `remoteHolds` to note once the remote took it. */
   private readonly renumbered = new Map<string, Renumbered>()
 
@@ -1010,6 +1019,7 @@ export class RecordStore {
     this.formatWriter = options.writer
     this.step = options.step
     this.newestOnly = options.newestOnly ?? false
+    this.fileDigests = options.fileDigests ?? true
     this.writer = stores
     this.folder = folder
     this.owner = new IntentOwner(folder)
@@ -1729,6 +1739,13 @@ export class RecordStore {
       digest: row.digest ? Buffer.from(row.digest) : null,
       tail: row.tail ? Buffer.from(row.tail) : null,
     }
+  }
+
+  /** Whether `head`, a whole version, lists `chunks`: the same bytes, where its store keeps no digest to say so (`fileDigests`). */
+  private sameChunks(head: Head, chunks: Buffer): boolean {
+    if (head.kind !== "replace") return false
+    const found = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND seq = ?").get(head.unit, head.seq))
+    return Boolean(found && Buffer.from(found.chunks).equals(chunks))
   }
 
   private sessionId(harness: string, nativeId: string, create: boolean): number | null {
@@ -2458,18 +2475,18 @@ export class RecordStore {
     const scan = stream ? STREAM_RUNTIME_SCAN() : records.writer?.file?.(unit.key) ?? null
     if (head && tail && (await tailHash(path, head.size)).equals(tail)) {
       if (info.bytes > head.size) {
-        const { chunks } = await this.storeStream(recordChunks(path, head.size, info.bytes), report, true, scan)
+        const { chunks } = await this.storeStream(recordChunks(path, head.size, info.bytes), report, true, false, scan)
         this.addVersion(unit, "append", head.size, info.bytes, null, await tailHash(path, info.bytes), chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
         countVersion(report, { unit: unit.key, kind: "append", bytes: info.bytes - head.size })
         if (this.step) await this.step("versioned")
       } else report.unchanged += 1
     } else {
       // The writer's word on what it kept is taken only for the version the store holds of the file as the writer found it.
-      const kept = rewritten && !scan && head?.kind === "replace" && head.size === rewritten.was.bytes && unit.seen_path === seenPath && sameSeen(rewritten.was, unit.seen_identity, unit.seen_mtime, unit.seen_bytes) && sameSeen(rewritten.is, info.identity, info.mtimeMs, info.bytes)
+      const kept = rewritten && !this.fileDigests && !scan && head?.kind === "replace" && head.size === rewritten.was.bytes && unit.seen_path === seenPath && sameSeen(rewritten.was, unit.seen_identity, unit.seen_mtime, unit.seen_bytes) && sameSeen(rewritten.is, info.identity, info.mtimeMs, info.bytes)
         ? await this.storeRewritten(path, info.bytes, head, rewritten, report)
         : null
-      const { chunks, digest, tail } = kept ?? (await this.storeStream(recordChunks(path, 0, info.bytes), report, true, scan))
-      if (head && head.kind !== "delete" && head.digest?.equals(digest) && head.size === info.bytes) report.unchanged += 1
+      const { chunks, digest, tail } = kept ?? (await this.storeStream(recordChunks(path, 0, info.bytes), report, true, this.fileDigests, scan))
+      if (head && head.kind !== "delete" && head.size === info.bytes && (digest ? head.digest?.equals(digest) : this.sameChunks(head, chunks))) report.unchanged += 1
       else {
         this.addVersion(unit, "replace", 0, info.bytes, digest, tail, chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
         countVersion(report, { unit: unit.key, kind: "replace", bytes: info.bytes })
@@ -2886,24 +2903,25 @@ export class RecordStore {
 
   /**
    * Chunks a stream of bytes, storing each chunk not yet stored; the chunk
-   * list, the whole digest and the tail hash. A long stream is `sliced`: what
-   * it stored so far commits, and waiting work runs, between its chunks.
+   * list, the whole digest where it's `digested`, and the tail hash. A long
+   * stream is `sliced`: what it stored so far commits, and waiting work runs,
+   * between its chunks.
    */
-  private async storeStream(source: AsyncIterable<{ bytes: Buffer }> | Iterable<{ bytes: Buffer }>, report: CaptureReport, sliced: boolean, scan: WriterScan | null = null): Promise<{ chunks: Buffer; digest: Buffer; tail: Buffer }> {
+  private async storeStream(source: AsyncIterable<{ bytes: Buffer }> | Iterable<{ bytes: Buffer }>, report: CaptureReport, sliced: boolean, digested: boolean, scan: WriterScan | null = null): Promise<{ chunks: Buffer; digest: Buffer | null; tail: Buffer }> {
     const chunker = new Chunker()
-    const digest = createHash("sha256")
+    const digest = digested ? createHash("sha256") : null
     const hashes: Buffer[] = []
     let size = 0
     let window: Buffer = Buffer.alloc(0)
     for await (const { bytes } of source) {
-      digest.update(bytes)
+      digest?.update(bytes)
       scan?.push(bytes)
       size += bytes.length
       window = keepTail(window, bytes)
       for (const chunk of chunker.push(bytes)) await this.storeChunk(chunk, hashes, report, sliced)
     }
     for (const chunk of chunker.end()) await this.storeChunk(chunk, hashes, report, sliced)
-    return { chunks: Buffer.concat(hashes), digest: digest.digest(), tail: windowHash(window, size) }
+    return { chunks: Buffer.concat(hashes), digest: digest?.digest() ?? null, tail: windowHash(window, size) }
   }
 
   /**
@@ -2913,7 +2931,7 @@ export class RecordStore {
    * the kept bytes is taken as it was (its last, cut by the file's end, never), and cutting goes on after the last.
    * Null when the version's chunks can't be measured.
    */
-  private async storeRewritten(path: string, size: number, head: Head, rewritten: RewrittenFile, report: CaptureReport): Promise<{ chunks: Buffer; digest: Buffer; tail: Buffer } | null> {
+  private async storeRewritten(path: string, size: number, head: Head, rewritten: RewrittenFile, report: CaptureReport): Promise<{ chunks: Buffer; digest: null; tail: Buffer } | null> {
     const { from, to, shift } = rewritten.kept
     const list = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND seq = ?").get(head.unit, head.seq))
     if (!list) return null
@@ -2971,7 +2989,7 @@ export class RecordStore {
       cutAt = resumeAt
     }
     if (cutAt !== size) return null
-    return { chunks: Buffer.concat(hashes), digest: rewritten.digest, tail: await tailHash(path, size) }
+    return { chunks: Buffer.concat(hashes), digest: null, tail: await tailHash(path, size) }
   }
 
   /** A row, schema or lines version, whose digest the caller took: only its chunk list. */
@@ -3672,7 +3690,8 @@ export class RecordStore {
   /**
    * Whether the destination's file is, whole, a version Mako captured of the unit: an earlier state of the session,
    * which the newest descends from (a unit's versions are one line, `planRecordImport`). Only a version taken whole
-   * (`replace`) has its digest; a file that only appends is compared by its prefix instead.
+   * (`replace`) has its digest, in a store that keeps them (`fileDigests`); a file that only appends is compared by its
+   * prefix instead.
    */
   private async capturedWhole(unit: number, path: string, length: number): Promise<boolean> {
     if (!this.prepared("SELECT 1 FROM versions WHERE unit = ? AND kind = 'replace' AND size = ? LIMIT 1").get(unit, length)) return false

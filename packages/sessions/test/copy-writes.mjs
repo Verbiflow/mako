@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash, randomBytes } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -12,8 +12,9 @@ import { RecordStore } from "../dist/record-store.js"
 /**
  * A reading copy written again only from its first changed byte (`writeCopy`), and captured hashing only what changed
  * (`RewrittenFile`): whatever changed, at its head, in its middle or at its end, the file is byte for byte the copy
- * written whole, and the version captured is the one a capture reading the whole file takes: its size, digest, tail
- * and chunk list, and its bytes read back.
+ * written whole, and the version captured is the one a capture reading the whole file takes: its size, tail and chunk
+ * list, and its bytes read back. The copies' store keeps no digest of a whole copy (`fileDigests`); a store that
+ * does takes the same chunks, and the digest of the file.
  */
 
 /** Seeded, so a failure can be run again. */
@@ -60,10 +61,12 @@ test("a copy written from its first changed byte, and captured hashing only what
     const file = join(root, "claude", "a.copy")
     const temporary = `${file}.tmp`
     await mkdir(join(root, "claude"), { recursive: true })
-    const options = { newestOnly: true }
+    const options = { newestOnly: true, fileDigests: false }
     const store = new RecordStore(join(folder, "store"), new NativeStores(true, join(folder, "restored")), options)
-    // The same file captured whole each time, into a store of its own: what the account held before.
+    // The same file captured whole each time, into a store of its own: a capture that can't take the writer's word.
     const whole = new RecordStore(join(folder, "whole"), new NativeStores(true, join(folder, "restored-whole")), options)
+    // And into a store that keeps digests, as every store did before: it reads the file whole, writer's word or not.
+    const digested = new RecordStore(join(folder, "digested"), new NativeStores(true, join(folder, "restored-digested")), { newestOnly: true })
     const records = { roots: [{ name: "copy", path: root }], files: [file], databases: [] }
     const capture = (target, rewritten) => target.capture({ harness: "claude", nativeId: "a", home: root, records, ...rewritten && { rewritten } })
 
@@ -116,14 +119,13 @@ test("a copy written from its first changed byte, and captured hashing only what
       const bytes = await readFile(file)
       assert.ok(bytes.equals(expected), `the copy written is the copy written whole: ${where}`)
       assert.equal(written.bytes, expected.length, where)
-      assert.equal(written.digest.toString("hex"), sha(expected), where)
       if (written.inPlace) inPlace += 1
       // Padded, the head keeps its width while its header fits: a stamp, count or title a few bytes longer or shorter
       // is still written in place.
       assert.equal(written.inPlace, was !== null && Buffer.byteLength(header) < was, `written in place unless the header outgrew its head: ${where}`)
       assert.equal(JSON.parse(bytes.subarray(0, bytes.indexOf(0x0a)).toString()).stamp, `n:${stamp}`, where)
       const is = written.kept ? await statRecord(file) : null
-      const rewritten = written.kept && is ? { path: file, ...written.kept, is, digest: written.digest } : undefined
+      const rewritten = written.kept && is ? { path: file, ...written.kept, is } : undefined
       if (rewritten) {
         // What it says it kept is what the copy before held.
         assert.ok(rewritten.kept.from <= rewritten.kept.to && rewritten.kept.to <= expected.length, where)
@@ -131,9 +133,14 @@ test("a copy written from its first changed byte, and captured hashing only what
       }
       const report = await capture(store, rewritten)
       await capture(whole)
+      const takenBefore = taken.length
+      await capture(digested, rewritten)
+      assert.equal(taken.length, takenBefore, `a store that keeps digests reads the file whole: ${where}`)
       wholeBytes += expected.length
       assert.deepEqual(head(store, "claude", "a"), head(whole, "claude", "a"), `the version is the one captured whole: ${where}`)
-      assert.equal(head(store, "claude", "a").digest, sha(expected), where)
+      assert.equal(head(store, "claude", "a").digest, null, where)
+      assert.deepEqual({ ...head(digested, "claude", "a"), digest: null }, head(store, "claude", "a"), `the chunks a store with digests takes: ${where}`)
+      assert.equal(head(digested, "claude", "a").digest, sha(expected), where)
       assert.ok((await stored(store, "claude", "a")).equals(expected), `the version reads back as the file: ${where}`)
       assert.ok(report.versions.length <= 1, where)
     }
@@ -144,6 +151,7 @@ test("a copy written from its first changed byte, and captured hashing only what
     assert.deepEqual(await store.verify(), [])
     await store.close()
     await whole.close()
+    await digested.close()
     assert.ok(wholeBytes > 0)
   } finally {
     await rm(folder, { recursive: true, force: true })
@@ -157,7 +165,7 @@ test("a capture takes a writer's word on what it kept only for the file it last 
     const file = join(root, "claude", "b.copy")
     const temporary = `${file}.tmp`
     await mkdir(join(root, "claude"), { recursive: true })
-    const store = new RecordStore(join(folder, "store"), new NativeStores(true, join(folder, "restored")), { newestOnly: true })
+    const store = new RecordStore(join(folder, "store"), new NativeStores(true, join(folder, "restored")), { newestOnly: true, fileDigests: false })
     const records = { roots: [{ name: "copy", path: root }], files: [file], databases: [] }
     const entries = Array.from({ length: 300 }, (_, n) => Buffer.from(JSON.stringify({ n, text: randomBytes(1500).toString("hex") })))
     const header = (n) => JSON.stringify({ copy: 1, stamp: `n:${n}` })
@@ -167,13 +175,13 @@ test("a capture takes a writer's word on what it kept only for the file it last 
     const write = async (n) => {
       const written = await writeCopy(file, temporary, header(n), body())
       await placeCopy(file, temporary, written)
-      return { path: file, ...written.kept, is: await statRecord(file), digest: written.digest }
+      return { path: file, ...written.kept, is: await statRecord(file) }
     }
     const capture = (rewritten) => store.capture({ harness: "claude", nativeId: "b", home: root, records, ...rewritten && { rewritten } })
     const check = async () => {
       const bytes = await readFile(file)
       assert.ok((await stored(store, "claude", "b")).equals(bytes))
-      assert.equal(head(store, "claude", "b").digest, sha(bytes))
+      assert.equal(head(store, "claude", "b").digest, null)
     }
     await write(1)
     await capture()
@@ -199,6 +207,14 @@ test("a capture takes a writer's word on what it kept only for the file it last 
     await capture(changed)
     await check()
     assert.equal(taken.length, before, "read whole")
+
+    // Touched and not changed: read whole, and found unchanged by its chunks, without a digest to say so.
+    const versions = store.exportSession("claude", "b").units[0].versions.length
+    await utimes(file, new Date(), new Date(Date.now() + 5_000))
+    const report = await capture()
+    assert.equal(report.versions.length, 0, "no version for the same bytes")
+    assert.equal(store.exportSession("claude", "b").units[0].versions.length, versions)
+    await check()
     await store.close()
   } finally {
     await rm(folder, { recursive: true, force: true })
