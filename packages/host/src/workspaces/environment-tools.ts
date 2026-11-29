@@ -1,3 +1,4 @@
+import { waitWords, type PriorityClass } from "../contracts/leases.js"
 import type { Git } from "@mako/git"
 import { lstat, readlink, stat } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -141,6 +142,8 @@ interface Deps {
   processes: ThreadProcesses
   /** The host's build slots: each check run holds one while it runs, and the rest wait their turn. Without it, checks run at once. */
   buildSlots?: BuildSlots
+  /** A conversation's class and the Apex it serves (`contracts/leases.ts`), for its place in the build slots' line. */
+  leaseOf?(conversationId: string): { priority: PriorityClass; group: string } | undefined
   /** Refreshes the traces of the apps in `processes`' records. */
   traces: TraceRefresh
   /** Where Mako keeps projects' recipes, one file per repository. */
@@ -1053,7 +1056,9 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const slots = deps.buildSlots
     // A run already under way holds its own slot; one that didn't start holds none.
     const fresh = slots !== undefined && !slots.has(pending.slot)
-    const ticket = slots?.take({ key: pending.slot, label: `the ${tier} check of ${(conversation && deps.conversation?.(conversation)?.title) || current.checkout}` })
+    const lease = conversation ? deps.leaseOf?.(conversation) : undefined
+    const exclusive = current.recipe.exclusiveChecks?.includes(tier) === true
+    const ticket = slots?.take({ key: pending.slot, label: `the ${tier} check of ${(conversation && deps.conversation?.(conversation)?.title) || current.checkout}`, ...lease, ...(exclusive && { exclusive }) })
     await ticket?.granted
     pending.grant()
     // Whether the ticket is this call's to give back: one recovery adopted while it waited is the surviving run's.
@@ -1142,7 +1147,8 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const reading = deps.buildSlots!.reading()
     const ahead = deps.buildSlots!.ahead(slotKey(app, tier))
     const stuck = deps.processes.unending()
-    return `waits for a build slot: ${reading.holders.length} of ${reading.slots} in use (${[...reading.holders, ...stuck].join("; ")})${ahead ? `, ${ahead} ahead of it` : ", and it's next"}`
+    const holders = waitWords("a build slot", reading.held).replace(/^Waits for a build slot/, "")
+    return `waits for a build slot${holders}, ${reading.holders.length} of ${reading.slots} in use${stuck.length ? ` (${stuck.join("; ")})` : ""}${ahead ? `, ${ahead} ahead of it` : ", and it's next"}`
   }
   /** Why the install step runs now: the first step due, in words. */
   const prepareReason = async (recipe: Recipe, checkout: string): Promise<string> => {
@@ -2375,7 +2381,7 @@ function recipeFields(recipe: Recipe): Map<string, string> {
     for (const [key, value] of Object.entries(own ?? {})) put(`${path}.values.${key}`, value)
   }
   // A field added to the recipe fails to compile here until it's listed below.
-  const { $schema, values, processes, targets, checks, prepare, carry, leave, oneAtATime, verify, cleanup, secretNames, places, ...unlisted } = recipe
+  const { $schema, values, processes, targets, checks, exclusiveChecks, prepare, carry, leave, oneAtATime, verify, cleanup, secretNames, places, ...unlisted } = recipe
   const none: Record<string, never> = unlisted
   void none
   put("$schema", $schema)
@@ -2391,6 +2397,7 @@ function recipeFields(recipe: Recipe): Map<string, string> {
     for (const [name, patch] of Object.entries(patches ?? {})) putProcess(`places.${place}.processes.${name}`, patch)
   }
   put("secretNames", secretNames)
+  put("exclusiveChecks", exclusiveChecks)
   const putCheck = (path: string, given: RecipeCheck | undefined) => {
     if (!Array.isArray(given)) return put(path, given)
     put(path, given.map((step) => step.name))

@@ -195,6 +195,8 @@ export const RecipeSchema = z.lazy(() => z.object({
     /** With the app running: end-to-end and integration tests. */
     full: checkSchema.optional(),
   }).strict().default({}),
+  /** Checks that must run alone on this device, such as a suite that needs the machine's memory: each waits for every build slot and holds them all. */
+  exclusiveChecks: z.array(z.enum(["quick", "full"])).max(2).optional(),
   /** Install in a fresh copy, and catch up after the branch moves: each step only when its inputs changed. */
   prepare: z.array(prepareSchema).max(10).default([]),
   /**
