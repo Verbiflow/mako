@@ -1,7 +1,7 @@
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import type { ReportAction, ReportActionTarget, ReportActionsPage, ReportDisposition } from "./report-actions.js"
 import type { AccessTier } from "./access.js"
-import { type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
+import { type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
 import { APEX_QUIET, type Rollup } from "./children.js"
 import type { HostCallReplay } from "./host-call-policy.js"
 import { AFTER_LIMIT, type AskOption, type FinAsk } from "./native-agents.js"
@@ -434,6 +434,16 @@ export interface AgentsSendInput {
   text?: string
   /** For a working Fin; `queue` when absent. */
   deliver?: FinDeliver
+  /** To another Apex: what this message is. `ask` (the default) wants an answer; `handoff` gives it work that's its own; `fyi` wakes nobody. */
+  kind?: "ask" | "handoff" | "fyi"
+  /** The message ID this answers, from its header: an answer, sent after the turn that should have carried it. */
+  re?: string
+  /** A handoff's task reference, as it was given (`github:org/app#412`, `automation:<id>:<occurrence>`). */
+  task?: string
+  /** An ask's deadline: an ISO time, or a span from now like `2h` or `30m`. */
+  by?: string
+  /** Why another Apex's running turn must hear this now (`deliver: steer`). */
+  why?: string
   /** An informational message: no automatic completion reply; explicit reports, questions and failures still report. */
   reply?: "none"
   /** A question it owes an answer to, not only a result: progress settles it only when it names it in `answers`. */
@@ -572,6 +582,8 @@ export interface PlacementOperations {
   place(input: AgentsPlaceInput): Promise<AgentsPlaced | AgentRefused>
   /** `account`: the Thread the account itself acts on in this call, when the call is its own delivery (`accountCall`). */
   notice(input: AgentsNoticeCall, account?: string): Promise<AgentsNoticed>
+  /** A message from another host's Apex the account delivers (`mako:apex-mail`); `account` as `notice`'s. */
+  mail(input: ApexMailCall, account?: string): Promise<ApexMailAcked>
   cancel(input: AgentsCancelInput): Promise<AgentsCancelled>
 }
 
@@ -969,7 +981,12 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         to: `The ${FIN_WORD}'s name (fin:<name> as your note lists it) or Thread ID; a top-level Thread: apex:<handle>.`,
         forward: "true: pass on the person's message this turn answers, as their words.",
         text: "Your own words: beneath the person's with forward, else the whole message.",
-        deliver: `For a working ${FIN_WORD}: queue (default), steer or interrupt.`,
+        deliver: `For a working ${FIN_WORD}: queue (default), steer or interrupt. For another ${APEX_WORD}: queue, or steer with why.`,
+        kind: `Only for another ${APEX_WORD}: ask (default) wants its answer; handoff gives it work its description covers; fyi tells it something that changes its work and wakes nobody.`,
+        re: "The message ID you're answering or following, from its header (m:…). With no kind, an answer.",
+        task: "A handoff's task reference as you were given it (github:org/app#412, automation:…), so it goes with the work.",
+        by: "An ask's deadline when it blocks you: an ISO time, or a span like 2h. Default 4h.",
+        why: `With steer to another ${APEX_WORD}: what in its current work breaks yours.`,
         reply: "none: information that needs no reply; failures, questions and explicit reports still reach you.",
         expects: "answer: a question you need answered, not only a result. A report of its own settles it, or progress that names it in answers; else it is reminded once, then you hear it went unanswered.",
         context: `Threads this message refers to, as [{ thread }], each a thread:<harness>:<id> ref, a Thread ID or a ${FIN_WORD}'s name: attached as the person's @ chip attaches one.`,

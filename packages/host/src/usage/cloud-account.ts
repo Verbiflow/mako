@@ -1,5 +1,6 @@
 import { AUTOMATIONS_PATH, CloudClaimSchema, CloudHookSchema, CloudRunsSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
+import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
 import { stoppingSignal } from "../base/host-stopping.js"
@@ -56,6 +57,7 @@ import {
   QUIET_OTHERS_LINK_VERSION,
   QUIET_PROJECT_FROM_LINK_VERSION,
   TREE_NOTICES_LINK_VERSION,
+  APEX_MAIL_LINK_VERSION,
 } from "@mako/protocol"
 import {
   CloudBrowserSessionSchema,
@@ -1266,6 +1268,25 @@ export class CloudAccounts {
     if (response.status === 404) return "unserved"
     const seconds = Number(response.headers.get("retry-after"))
     return { answer: TreeNoticeAnswerSchema.parse(await response.json()), ...(Number.isFinite(seconds) && seconds > 0 && { retryAfterMs: Math.ceil(seconds * 1_000) }) }
+  }
+
+  /** Whether the account holds mail between Apexes, as far as this Mac knows: its runtime's link last agreed `APEX_MAIL_LINK_VERSION`. */
+  holdsApexMail(): boolean {
+    return (this.#agreed ?? 0) >= APEX_MAIL_LINK_VERSION
+  }
+
+  /**
+   * A message from one of this Mac's Apexes to another's Session, posted to the account on this Mac's own credential
+   * (`APEX_MAIL_PATH`): admitted or refused at once. `unserved` from a gateway with no path for it.
+   */
+  async postApexMail(mail: JsonValue): Promise<ApexMailAnswer | "unserved"> {
+    const response = await this.#call("apex.mail", "POST", APEX_MAIL_PATH, mail, false, [404])
+    return response.status === 404 ? "unserved" : ApexMailAnswerSchema.parse(await response.json())
+  }
+
+  /** This Mac's account, while it's signed in: what its Apexes' mail says it's sent in. */
+  accountId(): string | undefined {
+    return this.#stored?.account.id
   }
 
   /**

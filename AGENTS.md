@@ -1305,6 +1305,30 @@ as its continuation ends. That turn goes on even when the person turned off cont
 archived Thread, or after a week unanswered. The rule for when to message is
 in `ORCHESTRATION_INSTRUCTIONS`; `test:orch-comms` covers it too.
 
+A message has a kind (`AgentsSendInput.kind`): `ask` (the default) is owed its reply as above; `handoff` gives the
+other Apex work its description covers, with the `task` reference it was given, and its reply is what it did; `fyi`
+wakes nobody: it's kept (`apex_messages`, `ApexMessage.mail.kind`) and rides the recipient's next turn's note once,
+whoever starts that turn (`fyiNote`, `unreadFyis`). Each carries a chain (`ApexMailChain`: the message that started
+it, how many Apexes the task has passed through, and their Sessions): what an Apex sends while its turn answers a
+message, or with `re` naming one, follows that message's chain. A task past three Apexes is refused (`loop`), and a
+handoff to one it already passed through needs the person (`handback`); an answer can't be answered (`answered`).
+An Apex on another host is mail through the account (`@mako/protocol/apex-mail`, `conversations/apex-mail.ts`):
+`agents_send to: apex:<name or handle>` finds it on the account's list (`AgentsDeps.accountApexes`, the listed rows'
+`apex`) when no Thread here has the name, keeps the message (`apex_mail_out`) and posts it on this device's sign-in
+(`APEX_MAIL_PATH`, `deviceMail`) or a machine's credential (`machineMailPath`, `machineMail`) once its link agreed
+version 35. The account holds the sender to the Session it writes from, numbers each message among the recipient's,
+refuses what the guardrails do (a pair's three an hour and twelve a day, replies uncounted; twenty an hour from one
+sender; three asks a pair a chain; the hop and handback rules; a fair share of the recipient's 200), and delivers it
+as `mako:apex-mail` (`APEX_MAIL_OP`), from its own actor only (`accountCall`), to whoever owns that Session, one at a
+time and in order, to a host that advertises `APEX_MAIL_CAPABILITY`. The sender's answer says where it waits ("its
+device is off or asleep (2h). The account holds it"), never "delivered". The recipient keeps it by its ID before it
+acknowledges, so a second delivery is `deduped`; an ask or a handoff is its next message under Mako's header
+(`mailHeader`), and its reply goes back the same way (`mailReply`, an `answer` or a handoff's `fyi`) and wakes the
+asker once (`Notice.reply`). A post with no answer stays kept and goes again, 5 s doubling to 5 minutes, and at once
+when the link opens (`ApexMailOutbox.flush`); `rate` refuses the send itself, with when it frees, and `full` waits.
+Mail nobody takes for seven days goes back to its sender, which reads "Not delivered" in its next turn
+(`returned`). `test:apex-mail` holds it on two hosts through the protocol's gateway.
+
 Deliberate Apexes (`contracts/apexes.ts`, `conversations/apexes.ts`): an Apex made on purpose rather than by
 starting a Fin. It's a top-level Thread with a profile in the Thread store (`apexes`, added without a number, kept
 whole as JSON over what a newer build added, a field this build knows and left out cleared; `ApexProfile`: a name, a

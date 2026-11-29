@@ -43,6 +43,7 @@ import { ApexRouter, type ApexRouterDeps } from "./routing.js"
 import { Apexes } from "./apexes.js"
 import { placeLink } from "./place-link.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
+import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
 import { captureFinSource, verifyFinSource } from "./fin-source.js"
 import type { AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
@@ -121,6 +122,7 @@ export { threadHistoryTools, registerThreadHistoryTools, type ThreadHistoryTools
 import type { ThreadHistoryTools } from "./thread-history.js"
 import { stagedWait } from "../base/live-steps.js"
 export { Agents } from "./agents.js"
+export type { AccountApex } from "./apex-mail.js"
 export { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "./agent-tools.js"
 export { AgentAskGate, declareAgentAskMethods } from "./agent-ask-gate.js"
 export { ThreadActTool, declareThreadActMethods } from "./thread-act-tool.js"
@@ -241,7 +243,9 @@ export interface ConversationsDeps {
    * The Mako account this host is signed in to, through which it reaches the person's other devices: with it a Fin can
    * be placed on one, and one placed here reports to its Apex's device. Without it Fins start here only.
    */
-  account?(): Pick<CloudAccount, "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge"> | undefined
+  account?(): Pick<CloudAccount, "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "holdsApexMail" | "postApexMail" | "accountId"> | undefined
+  /** The person's Apexes the account lists, every device's and the cloud's, as an Apex reaches them by mail (`AccountApex`). */
+  accountApexes?(): readonly AccountApex[]
   /**
    * On a cloud machine: its link to the account, null until its agent gave one. With it a Fin here posts its notices
    * to the account on the machine's credential (`accountNotices`): a machine has no device's sign-in to reach its
@@ -529,6 +533,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),
       // A device's own sign-in to the account, for its trees; a cloud machine has none, and posts on its machine's credential.
       ...(deps.account && !deps.machineNotices && { tree: deviceTree(deps.account) }),
+      // Mail between Apexes on different hosts: a device's on its own sign-in, a machine's on its machine's credential.
+      ...(deps.machineNotices ? { mail: machineMail(deps.machineNotices) } : deps.account ? { mail: deviceMail(deps.account) } : {}),
+      ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       remoteOf: (cwd) => deps.git.output(cwd, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
       checkoutOf: (remote) => checkouts.find(remote),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),

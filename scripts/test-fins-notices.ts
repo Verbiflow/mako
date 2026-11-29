@@ -16,6 +16,7 @@ import {
   TREE_NOTICES_CAPABILITY, TREE_NOTICE_BYTES, TREE_NOTICE_OP, TreeNoticeSchema, machineNoticesPath, noticeIdOf, takesTreeNotices, treeNoticeAck, treeNoticeAckWord, treeNoticeBytes, treeNoticeOperation,
   type TreeNoticeAnswer, type TreeNoticeRefusal,
 } from "@mako/protocol/tree-notices"
+import { APEX_MAIL_CAPABILITY } from "@mako/protocol/apex-mail"
 import { linkAdvertisement } from "@mako/host/base/advertiser"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { ReportSchema, type AgentsNoticeCall, type AgentsNoticeFrom, type AgentsNoticeInput, type Report, type ThreadParent } from "@mako/host/contracts/agents"
@@ -777,8 +778,9 @@ function fullestReportFits(): void {
 /** A device's link says it takes notices in every advertisement, whatever is lent. */
 function linkSaysItTakesNotices(): void {
   const lent = { capabilities: [{ capability: "macos", version: "26.1" }], slots: { used: 1, of: 4 }, load: "busy", at: 5 }
-  assert.deepEqual(linkAdvertisement(lent), { ...lent, capabilities: [{ capability: "macos", version: "26.1" }, TREE_NOTICES_CAPABILITY] }, "what's lent, and the notices")
-  assert.deepEqual(linkAdvertisement({ ...lent, capabilities: [] }).capabilities, [TREE_NOTICES_CAPABILITY], "with nothing lent too")
+  assert.deepEqual(linkAdvertisement(lent), { ...lent, capabilities: [{ capability: "macos", version: "26.1" }, TREE_NOTICES_CAPABILITY, APEX_MAIL_CAPABILITY] }, "what's lent, the notices and the Apex mail")
+  assert.deepEqual(linkAdvertisement({ ...lent, capabilities: [] }).capabilities, [TREE_NOTICES_CAPABILITY, APEX_MAIL_CAPABILITY], "with nothing lent too")
+  assert.deepEqual(linkAdvertisement(linkAdvertisement(lent)).capabilities.filter((each) => each.capability === APEX_MAIL_CAPABILITY.capability).length, 1, "the mail once too")
   assert.deepEqual(linkAdvertisement(linkAdvertisement(lent)).capabilities.filter((each) => each.capability === TREE_NOTICES_CAPABILITY.capability).length, 1, "once")
   const full = linkAdvertisement({ ...lent, capabilities: Array.from({ length: 64 }, (_, index) => ({ capability: "cli", attributes: { command: `tool-${index}` } })) })
   assert.equal(full.capabilities.length, 64, "within what one frame carries")

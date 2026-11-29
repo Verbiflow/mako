@@ -51,6 +51,8 @@ import {
   type AgentsCapabilities,
   type AgentsNoticed,
   type AgentsNoticeCall,
+  type ApexMailAcked,
+  type ApexMailCall,
   type AgentsNoticeFrom,
   type AgentsNoticeInput,
   type AgentsPlaced,
@@ -196,6 +198,9 @@ import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/
 import { CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
 import { TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
+import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAddressee, apexMailChainAfter, apexMailIdOf, type ApexMail, type ApexMailAnswer, type ApexMailChain, type ApexMailKind, type ApexMailRefusal } from "@mako/protocol/apex-mail"
+import { ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, type AccountApex, type MailAccount } from "./apex-mail.js"
+import { handleCode, threadCode } from "../contracts/thread-handles.js"
 import type { PullOutcome, PullReading, PullWaitUntil } from "../contracts/pull-waits.js"
 import type { PullTarget as ReadTarget } from "../git/index.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -478,6 +483,14 @@ export interface AgentsDeps {
    * reaches its Apex with the two devices never on at once. Without it every notice goes from device to device.
    */
   tree?: TreeAccount
+  /**
+   * Mail to the person's Apexes on other hosts, through the account (`MailAccount`): with it, `agents_send` reaches an
+   * Apex on another device or in the cloud, and this host answers what they send its Apexes. Without it, `apex:`
+   * reaches this host's Threads alone.
+   */
+  mail?: MailAccount
+  /** The person's Apexes the account lists on other devices and in the cloud (`AccountApex`); none without it. */
+  accountApexes?(): readonly AccountApex[]
   /** The Git remote `cwd`'s repository is a checkout of (its `origin`), which a Fin placed elsewhere works in a checkout of; undefined for a folder with none. */
   remoteOf?(cwd: string): Promise<string | undefined>
   /** A checkout of `remote` on this device for a Fin placed here: one it has, or a clone it makes; refused with why. */
@@ -917,6 +930,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private answersHeld = new Map<string, KeptAnswer>()
   /** What each `agents_send` key delivered, so a retry answers the same. */
   private readonly sent = new Map<string, AgentsSent>()
+  /** Mail this host's Apexes send other hosts' Apexes, kept until the account answers each (`ApexMailOutbox`). */
+  private readonly mailbox: ApexMailOutbox | undefined
   /** The digests being steered into a running turn, by the steer's ID: Mako's own input, known by where it came from, never its words. */
   private readonly digestSteers = new Set<string>()
   /** Each move by its op: a repeat joins it, or answers what it became. */
@@ -1018,6 +1033,13 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   constructor(deps: AgentsDeps) {
     this.deps = deps
+    this.mailbox = deps.mail && new ApexMailOutbox({
+      store: () => this.store(),
+      account: () => this.deps.mail,
+      now: () => this.now(),
+      later: (ms, run) => this.later(ms, run),
+      settled: (mail, answer, request) => this.mailSettled(mail, answer, request),
+    })
     this.polls = deps.polls ?? new PollAnswers()
     this.budget = { ...TREE_BUDGET, ...deps.budget }
     this.generation = Math.max(1, Math.floor(this.now()))
@@ -1617,7 +1639,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (roster && open.length) this.doorSaid.set(conversation, this.changes.tick(now))
     // A deliberate Apex reads its plan and what needs the person at every turn's start, whoever's message starts it.
     const apex = this.apexes?.turnLines(conversation) ?? []
-    const lines = [...rules, ...apex, ...door, ...note, ...followUps, ...this.owedReminder(conversation)]
+    const lines = [...rules, ...apex, ...door, ...note, ...followUps, ...this.owedReminder(conversation), ...this.fyiNote(conversation)]
     hostLog("agents", "front door", { conversation, children: open.length, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) })
     return lines
   }
@@ -3213,58 +3235,308 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (above) return this.refuse(op, "access", `Only a Thread at the top of a tree messages another, and this Thread is a ${FIN_WORD} of ${above.parent}. Report what you need from ${input.to} to your ${APEX_WORD} with agents_report: whether to ask is its call. Nothing was sent.`)
     const kept = this.sent.get(op)
     if (kept) return { ...kept, deduped: true }
-    const target = this.otherApexNamed(sender, input.to.slice(APEX_PREFIX.length))
-    if ("refused" in target) return target
-    const name = `${APEX_PREFIX}${target.title ?? target.thread}`
+    const ref = input.to.slice(APEX_PREFIX.length)
     const own = input.text?.trim()
-    if (input.forward) return this.refuse(op, "conflict", `forward passes the person's message on to a ${FIN_WORD}: to another Thread, write everything it needs as text.`)
-    if (!own) return this.refuse(op, "conflict", "A message needs text.")
-    if (input.deliver === "interrupt") return this.refuse(op, "conflict", `Another Thread's turn is its own to end: queue (the default), or steer when what it's doing now is wrong.`)
+    if (input.forward) return this.refuse(op, "conflict", `forward passes the person's message on to a ${FIN_WORD}: to another Apex, write everything it needs as text.`)
+    if (!own) return this.refuse(op, "conflict", "A message needs text: everything the other Apex needs, in one message.")
+    if (input.deliver === "interrupt") return this.refuse(op, "conflict", `Another Apex's turn is its own to end: queue (the default), or steer with why when its current work will break yours.`)
     const now = this.now()
+    const by = askBy(input.by, now)
+    if (by === "invalid") return this.refuse(op, "conflict", `by is an ISO time or a span from now like 2h or 30m, at most 7 days. Nothing was sent.`)
+    const cause = this.mailCause(sender, input.re)
+    if (cause === "unknown") return this.refuse(op, "conflict", `re names no message this Thread was sent: copy the ID from the message's header, or leave re out. Nothing was sent.`)
+    // `re` names what this follows: an answer to it unless a kind says otherwise, and never an answer to an answer.
+    const kind: ApexMailKind = input.kind ?? (input.re !== undefined ? "answer" : "ask")
+    if (cause?.mail?.kind === "answer" && kind === "answer") return this.refuse(op, "answered", `That was an answer, which is owed nothing. Send a new ask, without re, only if you need something new. Nothing was sent.`)
+    const target = this.otherApexNamed(sender, ref)
+    if ("refused" in target) {
+      const remote = this.remoteApexNamed(sender, ref)
+      if (remote && "refused" in remote) return remote
+      if (remote) return this.sendRemote(sender, remote, input, { op, text: own, kind, cause, now, began, ...(by !== undefined && { by }) })
+      return this.withRemoteNames(sender, target)
+    }
+    const name = `${APEX_PREFIX}${target.title ?? target.thread}`
+    const targetSession = store.thread(ThreadIdSchema.parse(target.thread))?.sessions[0]
+    const id = apexMailIdOf(sender.session, input.clientKey)
+    const chain = apexMailChainAfter(id, kind, cause && causeOf(cause))
+    const guarded = chainGuard(kind, chain, targetSession, name, (session) => this.apexNameOfSession(session))
+    if (guarded) return this.refuse(op, guarded.refused, guarded.why)
     const request = namedUuid(op)
     store.pruneApexMessages(now - HOUR_MS, now - APEX_REPLY_KEPT_MS)
     // One kept already was counted as it was sent: a repeat of it past the limit still answers the first.
     const recent = store.apexMessage(request) ? [] : store.apexSends(sender.thread, target.thread, now - HOUR_MS)
-    if (recent.length >= APEX_SENDS_PER_HOUR) {
+    if (kind !== "answer" && recent.length >= APEX_SENDS_PER_HOUR) {
       const minutes = Math.max(1, Math.ceil((recent[0]! + HOUR_MS - now) / 60_000))
-      return this.refuse(op, "rate-limited", `${name} had ${APEX_SENDS_PER_HOUR} messages from this Thread in the last hour; the next can go in ${minutes} min. agents_list with scope apexes says how it stands.`)
+      return this.refuse(op, "rate-limited", `${name} had ${APEX_SENDS_PER_HOUR} messages from you in the last hour; the next can go in ${minutes} min. Put everything into one message then, or decide it yourself. Nothing was sent.`)
     }
     const conversation = target.conversation
     // Read in, not only listed: a repeat of the key is found among its requests, and its harness is known.
     if (!this.deps.live.held(conversation) && !(await this.deps.live.readIn([conversation], "read in a Thread another messages"))) return this.refuse(op, "unavailable", "Mako is stopping on this device.")
     const ready = this.ready(conversation)
     if (ready === "gone") return this.refuse(op, "unavailable", `${name}'s conversation isn't on this device.`)
-    const senderTitle = store.thread(ThreadIdSchema.parse(sender.thread))?.title ?? (sender.conversation && this.deps.live.session(sender.conversation)?.title) ?? `Thread ${sender.thread}`
-    const text = `${fromApex(senderTitle)}\n${apexNote(sender.thread)}\n\n${own}`
+    const senderName = this.apexNameOf(sender)
+    const mail = { id, kind, from: { session: SessionIdSchema.parse(sender.session), thread: ThreadIdSchema.parse(sender.thread), name: senderName, handle: this.handleOf(sender.thread) }, chain, ...(input.task && { task: input.task.slice(0, 200) }), ...(by !== undefined && { by }), ...(input.re !== undefined && { re: input.re }) }
+    const harness = this.deps.live.session(conversation)?.harness
+    const record = { request, sender: { thread: ThreadIdSchema.parse(sender.thread), session: SessionIdSchema.parse(sender.session) }, thread: ThreadIdSchema.parse(target.thread), conversation, label: `"${target.title ?? target.thread}" (${harness ? this.deps.harnessLabel(harness) : "Thread"})`, fin: { name: target.title ?? target.thread, ...(harness && { harness }) }, at: now, mail }
     let sent: Delivered
-    if (this.deps.live.held(conversation)?.requests.some((asked) => asked.id === request)) sent = { delivery: "queued", hears: `${name} already has it.`, deduped: true }
-    else {
-      const session = SessionIdSchema.parse(sender.session)
-      const harness = this.deps.live.session(conversation)?.harness
-      // Kept before it's sent: a host that stops between the two has counted it, and its repeat sends it.
-      const { existed } = store.keepApexMessage({ request, sender: { thread: ThreadIdSchema.parse(sender.thread), session }, thread: ThreadIdSchema.parse(target.thread), conversation, ...(input.reply === "none" && { notification: true as const }), label: `"${target.title ?? target.thread}" (${harness ? this.deps.harnessLabel(harness) : "Thread"})`, fin: { name: target.title ?? target.thread, ...(harness && { harness }) }, at: now })
-      try {
-        this.deps.live.submit(conversation, request, text, [], undefined, undefined, undefined, { kind: "agent", session }, input.reply === "none" ? { notification: true } : {})
-      } catch (error) {
-        if (!existed) store.dropApexMessage(request)
-        throw error
-      }
-      const queued = this.queuedDelivery(conversation, name, ready)
-      sent = queued
-      if (ready !== "idle" && input.deliver === "steer") {
-        const running = this.deps.live.held(conversation)?.requests.find((asked) => asked.status === "dispatching")?.id
-        const steered = await this.steerInto(conversation, name, request, text, [])
-        if ("why" in steered) sent = { ...queued, hears: `${name} hears it when its current turn ends, as its next message: ${steered.why}` }
-        else {
-          sent = steered
-          if (running) store.steerApexMessage(request, running)
+    if (kind === "fyi") {
+      // An fyi wakes nobody: it's kept for its recipient's next turn to read, whoever starts that turn.
+      const { existed } = store.keepApexMessage({ ...record, notification: true, mail: { ...mail, text: own.slice(0, 4_000) } })
+      sent = { delivery: "queued", hears: `${name} reads it at the start of its next turn; nothing wakes it for this.`, ...(existed && { deduped: true as const }) }
+    } else {
+      const text = `${fromApex(senderTitleOf(store, this.deps.live, sender))}\n${apexNote(sender.thread)}${kindNote(kind, input.task, by, now)}\n\n${own}`
+      if (this.deps.live.held(conversation)?.requests.some((asked) => asked.id === request)) sent = { delivery: "queued", hears: `${name} already has it.`, deduped: true }
+      else {
+        const session = SessionIdSchema.parse(sender.session)
+        // Kept before it's sent: a host that stops between the two has counted it, and its repeat sends it.
+        const { existed } = store.keepApexMessage({ ...record, ...(input.reply === "none" && { notification: true as const }) })
+        try {
+          this.deps.live.submit(conversation, request, text, [], undefined, undefined, undefined, { kind: "agent", session }, input.reply === "none" ? { notification: true } : {})
+        } catch (error) {
+          if (!existed) store.dropApexMessage(request)
+          throw error
+        }
+        const queued = this.queuedDelivery(conversation, name, ready)
+        sent = queued
+        if (ready !== "idle" && input.deliver === "steer") {
+          const running = this.deps.live.held(conversation)?.requests.find((asked) => asked.status === "dispatching")?.id
+          const steered = await this.steerInto(conversation, name, request, text, [])
+          if ("why" in steered) sent = { ...queued, hears: `${name} hears it when its current turn ends, as its next message: ${steered.why}` }
+          else {
+            sent = steered
+            if (running) store.steerApexMessage(request, running)
+          }
         }
       }
     }
     const answer: AgentsSent = { child: target.thread, name, request, delivery: sent.delivery, hears: sent.hears, ...(sent.deduped && { deduped: true as const }) }
     this.sent.set(op, answer)
-    hostLog("agents", "send apex", { op, to: target.thread, request, deliver: input.deliver ?? "queue", delivery: sent.delivery, ms: Math.round(performance.now() - began) })
+    hostLog("agents", "send apex", { op, to: target.thread, request, kind, deliver: input.deliver ?? "queue", delivery: sent.delivery, hop: chain.hop, ms: Math.round(performance.now() - began) })
     return answer
+  }
+
+  /**
+   * A message to an Apex on another host, through the account (`ApexMailOutbox`): kept here, posted, and answered with
+   * where it waits. The account refuses what the guardrails do (a pair's hour, a task's hops, a handback) as this host
+   * would, with when the limit frees; a post with no answer stays kept and goes on its own once the account answers.
+   */
+  private async sendRemote(sender: Apex, target: AccountApex, input: AgentsSendInput, sending: { op: string; text: string; kind: ApexMailKind; cause: ApexMessage | undefined; now: number; began: number; by?: number }): Promise<AgentsSendResult> {
+    const { op, text, kind, cause, now, began, by } = sending
+    const name = `${APEX_PREFIX}${target.name}`
+    const where = placeWords(target)
+    if (!this.mailbox || !this.deps.mail?.open()) return this.refuse(op, "unavailable", `${target.name} runs on ${where}, and this host can't reach Mako's cloud to send it mail right now (signed out, or a cloud without Apex mail yet). Nothing was sent: decide it yourself, or put it under Waiting on you for the person.`)
+    const id = apexMailIdOf(sender.session, input.clientKey)
+    const chain = apexMailChainAfter(id, kind, cause && causeOf(cause))
+    const guarded = chainGuard(kind, chain, target.session, name, (session) => this.apexNameOfSession(session))
+    if (guarded) return this.refuse(op, guarded.refused, guarded.why)
+    const steer = input.deliver === "steer"
+    const mail: ApexMail = {
+      id,
+      from: { session: sender.session, thread: sender.thread, name: this.apexNameOf(sender), handle: this.handleOf(sender.thread) },
+      to: { session: target.session, name: target.name.slice(0, 60) },
+      kind,
+      chain,
+      text: text.slice(0, 4_000),
+      ...(input.re !== undefined && { re: input.re }),
+      ...(input.task && { task: input.task.slice(0, 200) }),
+      ...(by !== undefined && { by }),
+      ...(steer && { deliver: "steer" as const, why: (input.why?.trim() || "its current work must hear this now").slice(0, 400) }),
+    }
+    const sent = await this.mailbox.send(mail)
+    let answer: AgentsSent
+    if ("held" in sent) answer = { child: target.thread, name, request: id, delivery: "queued", hears: `Kept on this device (${sent.held}). It goes to ${target.name} through the account on its own as soon as it can; don't send it again.` }
+    else if (!sent.answer.admitted && sent.answer.reason !== "full") return this.refuse(op, mailRefusal(sent.answer.reason), mailRefusedWords(sent.answer.reason, target.name, sent.answer.retryAt, this.chainNames(chain)))
+    else answer = { child: target.thread, name, request: id, delivery: "queued", hears: sent.answer.admitted ? heldWords(target.name, sent.answer.owner, now) : mailRefusedWords("full", target.name, undefined, []) }
+    this.sent.set(op, answer)
+    hostLog("agents", "send apex away", { op, to: target.session, id, kind, place: target.place.kind, hop: chain.hop, posted: "held" in sent ? "kept" : sent.answer.admitted ? "admitted" : sent.answer.reason, ms: Math.round(performance.now() - began) })
+    return answer
+  }
+
+  /**
+   * The message a send answers or follows: the one `re` names, or else the one this Thread's running turn answers (a
+   * handoff or an ask it was sent), so what it sends because of it carries that message's chain. `unknown` when `re`
+   * names none this Thread was sent.
+   */
+  private mailCause(sender: Apex, re: string | undefined): ApexMessage | "unknown" | undefined {
+    const store = this.store()!
+    if (re !== undefined) {
+      const session = /^m:([^:]+):(.+)$/.exec(re)
+      const found = store.apexMessage(namedUuid(`mail:${re}`)) ?? (session ? store.apexMessage(namedUuid(`send:${session[1]}:${session[2]}`)) : undefined)
+      return found && found.thread === sender.thread ? found : "unknown"
+    }
+    const running = sender.conversation ? this.deps.live.held(sender.conversation)?.requests.find((asked) => asked.status === "dispatching")?.id : undefined
+    return running ? store.apexMessagesAnsweredBy(running).find((message) => message.thread === sender.thread) : undefined
+  }
+
+  /** An Apex's own name as other Apexes read it: its profile's, else its Thread's title. */
+  private apexNameOf(apex: Pick<Apex, "thread" | "session" | "conversation">): string {
+    const store = this.store()
+    const named = store?.apex(apex.thread)?.name ?? store?.thread(ThreadIdSchema.parse(apex.thread))?.title ?? (apex.conversation && this.deps.live.session(apex.conversation)?.title)
+    return (named || `Thread ${this.handleOf(apex.thread)}`).slice(0, 60)
+  }
+
+  /** The name of the Apex a Session is, here or on the account's list; its Session's start otherwise. */
+  private apexNameOfSession(session: string): string {
+    const here = this.store()?.sessionPlacement(SessionIdSchema.parse(session))?.thread
+    if (here) return this.apexNameOf({ thread: here, session })
+    return this.deps.accountApexes?.().find((apex) => apex.session === session)?.name ?? `Session ${session.slice(0, 8)}`
+  }
+
+  private chainNames(chain: ApexMailChain): string[] {
+    return chain.path.map((session) => this.apexNameOfSession(session))
+  }
+
+  /**
+   * One of the person's Apexes on another host, by its name, its Thread or its handle, as the account lists it: never
+   * this Thread's own. A name two share is refused with their handles.
+   */
+  private remoteApexNamed(caller: Apex, ref: string): AccountApex | AgentRefused | undefined {
+    const listed = this.elsewhereApexes(caller)
+    const words = ref.trim().toLowerCase()
+    const byName = listed.filter((apex) => apex.thread === ref.trim() || apex.session === ref.trim() || apex.name.trim().toLowerCase() === words)
+    if (byName.length === 1) return byName[0]!
+    if (byName.length > 1) return { refused: "unknown-apex", why: `${byName.length} Apexes are named ${ref}: name one by its handle: ${byName.map((apex) => `${APEX_PREFIX}${threadHandle(apex.thread, apex.folder)}`).join(", ")}. Nothing was sent.` }
+    const code = handleCode(ref)
+    if (code === undefined) return undefined
+    const coded = listed.filter((apex) => threadCode(apex.thread).startsWith(code))
+    return coded.length === 1 ? coded[0] : undefined
+  }
+
+  /** The person's Apexes the account lists that run on other hosts: none of this host's own, nor the caller's. */
+  private elsewhereApexes(caller: Pick<Apex, "thread" | "session">): AccountApex[] {
+    const store = this.store()
+    return (this.deps.accountApexes?.() ?? []).filter((apex) => apex.thread !== caller.thread && apex.session !== caller.session && !store?.conversationsOf(apex.session).length)
+  }
+
+  /** A refusal naming no Thread here, with the Apexes on the person's other devices added to what it lists. */
+  private withRemoteNames(caller: Apex, refused: AgentRefused): AgentRefused {
+    const listed = this.elsewhereApexes(caller).slice(0, 8)
+    if (!listed.length || refused.refused !== "unknown-apex") return refused
+    return { ...refused, why: `${refused.why} On the person's other devices and in the cloud: ${listed.map((apex) => `${APEX_PREFIX}${apex.name} (${placeWords(apex)})`).join(", ")}.` }
+  }
+
+  /**
+   * `mako:apex-mail`: a message the account delivers from another host's Apex to one of this host's, or one of this
+   * host's own given back. Only the account delivers one (`account`, read from how the call came), and it's read
+   * again as a delivery before anything is kept. Kept once by its ID before it's acknowledged, so a second delivery is
+   * `deduped`. An ask or a handoff is its recipient's next message, owed one reply that goes back through the account
+   * when its turn ends; an answer wakes the Apex that asked, once; an fyi wakes nobody and rides its next turn.
+   */
+  async mail(input: ApexMailCall, account?: string): Promise<ApexMailAcked> {
+    if (account === undefined) return { refused: "unknown-recipient", why: "Mail between Apexes on different hosts comes from the account alone." }
+    const parsed = ApexMailDeliverySchema.safeParse(input)
+    if (!parsed.success) return { refused: "unknown-recipient", why: "That isn't a message between Apexes." }
+    const delivery = parsed.data
+    const { mail } = delivery
+    const store = this.store()
+    // No store: nothing could be kept, so nothing is acknowledged and the account tries again.
+    if (!store?.writable) return { refused: "unknown-recipient", why: "This host's Thread store isn't open." }
+    const addressee = apexMailAddressee(delivery)
+    const conversation = this.conversationOfSession(addressee)
+    const thread = conversation ? store.journalPlacement(conversation)?.thread : undefined
+    if (!conversation || !thread) return { refused: "stale-owner", why: "That Session doesn't run on this host now." }
+    if (this.deps.archived?.(conversation)) return { refused: "archived", why: "The person archived that Apex." }
+    const request = namedUuid(`mail:${mail.id}${delivery.returned ? ":returned" : ""}`)
+    if (store.apexMessage(request)) return { heard: true, deduped: true }
+    const front = this.frontOf(thread, addressee) ?? conversation
+    const now = this.now()
+    const from = { session: SessionIdSchema.parse(mail.from.session), thread: ThreadIdSchema.parse(mail.from.thread), name: mail.from.name, ...(mail.from.handle && { handle: mail.from.handle }) }
+    const meta = { id: mail.id, remote: true as const, from, chain: mail.chain, ...(mail.task && { task: mail.task }), ...(mail.by !== undefined && { by: mail.by }), ...(mail.re && { re: mail.re }) }
+    const record = { request, sender: { thread: from.thread, session: from.session }, thread: ThreadIdSchema.parse(thread), conversation: front, label: `Apex "${mail.from.name}"`, fin: { name: mail.from.name }, at: now }
+    if (delivery.returned) {
+      const to = mail.to.name ?? "the other Apex"
+      const why = delivery.returned.why === "archived" ? `${to} was archived before it read it` : `${to}'s device hasn't been on since you sent it, 7 days ago`
+      store.keepApexMessage({ ...record, notification: true, mail: { ...meta, kind: "fyi", text: `Not delivered: ${why}. Your ${mail.kind}: "${noteLine(mail.text, 200)}". Decide it yourself, or put it under Waiting on you.` } })
+      hostLog("apex-mail", "returned", { id: mail.id, why: delivery.returned.why, conversation: front })
+      return { heard: true }
+    }
+    if (mail.kind === "fyi") {
+      store.keepApexMessage({ ...record, notification: true, mail: { ...meta, kind: "fyi", text: mail.text } })
+      hostLog("apex-mail", "fyi kept", { id: mail.id, conversation: front, seq: delivery.seq })
+      return { heard: true }
+    }
+    if (mail.kind === "answer") {
+      const kept = store.keepApexMessage({ ...record, notification: true, mail: { ...meta, kind: "answer" }, reply: { status: "done", summary: mail.text, from: from.session, at: now } })
+      this.wakes.notice(front, this.rootOf(thread), { id: `notice:${REPLY_PREFIX}mail:${mail.id}`, report: { id: `${REPLY_PREFIX}mail:${mail.id}`, child: from.thread, status: "done", summary: mail.text, ownerGeneration: this.generation, at: now }, label: kept.message.label, fin: { name: mail.from.name }, from: from.session, reply: true })
+      store.settleApexMessage(request, now)
+      hostLog("apex-mail", "answer heard", { id: mail.id, re: mail.re, conversation: front })
+      return { heard: true }
+    }
+    if (!this.deps.live.held(front) && !(await this.deps.live.readIn([front], "read in an Apex another host's Apex wrote to"))) return { refused: "unknown-recipient", why: "Mako is stopping on this host." }
+    const ready = this.ready(front)
+    if (ready === "gone") return { refused: "stale-owner", why: "That Apex's conversation isn't on this host." }
+    const text = `${mailHeader(mail, now)}\n\n${mail.text}`
+    const { existed } = store.keepApexMessage({ ...record, mail: { ...meta, kind: mail.kind } })
+    if (existed) return { heard: true, deduped: true }
+    try {
+      this.deps.live.submit(front, request, text, [], undefined, undefined, undefined, { kind: "agent", session: from.session }, {})
+    } catch (error) {
+      store.dropApexMessage(request)
+      hostWarn("apex-mail", "couldn't queue", { id: mail.id, conversation: front, error: errorMessage({ error }) })
+      return { refused: "unknown-recipient", why: "It couldn't be queued in that Apex's conversation; the account tries again." }
+    }
+    if (ready !== "idle" && mail.deliver === "steer") {
+      const running = this.deps.live.held(front)?.requests.find((asked) => asked.status === "dispatching")?.id
+      const steered = await this.steerInto(front, `Apex "${mail.from.name}"`, request, text, [])
+      if (!("why" in steered) && running) store.steerApexMessage(request, running)
+    }
+    hostLog("apex-mail", "delivered", { id: mail.id, kind: mail.kind, conversation: front, seq: delivery.seq, hop: mail.chain.hop, ready })
+    return { heard: true }
+  }
+
+  /**
+   * The reply a turn gave mail from another host's Apex, sent back through the account: an ask's as its answer, a
+   * handoff's as an fyi with what was done. Settled once the account admits it, so a host that stops first sends it
+   * again from its outbox.
+   */
+  private async mailReply(ask: ApexMessage): Promise<void> {
+    const { reply, mail } = ask
+    if (!reply || !mail || !this.mailbox) return
+    const kind: ApexMailKind = mail.kind === "ask" ? "answer" : "fyi"
+    const id = apexMailIdOf(reply.from, `re-${namedUuid(mail.id)}`)
+    const name = this.apexNameOf({ thread: ask.thread, session: reply.from })
+    const said = kind === "answer" ? reply.summary : `What I did with the task you handed me${mail.task ? ` (${mail.task})` : ""}: ${reply.summary}`
+    const out: ApexMail = {
+      id,
+      from: { session: reply.from, thread: ask.thread, name, handle: this.handleOf(ask.thread) },
+      to: { session: mail.from.session, name: mail.from.name },
+      kind,
+      re: mail.id,
+      chain: apexMailChainAfter(id, kind, { chain: mail.chain, from: mail.from }),
+      ...(mail.task && { task: mail.task }),
+      text: (reply.status === "failed" ? `(Its turn ended without finishing.) ${said}` : said).slice(0, 4_000),
+    }
+    const sent = await this.mailbox.send(out, ask.request)
+    if ("answer" in sent) this.mailSettled(out, sent.answer, ask.request)
+  }
+
+  /**
+   * The account admitted mail, or refused it for good. An answer this host owed is settled either way; a message an
+   * Apex sent that was refused after its send had answered (it was kept, then posted later) is told to that Apex,
+   * once, in its next turn, since it believed it went.
+   */
+  private mailSettled(mail: ApexMail, answer: ApexMailAnswer, request: string | undefined): void {
+    if (request) this.apexHeard(request)
+    if (answer.admitted || request) {
+      if (!answer.admitted) hostWarn("apex-mail", "reply refused", { id: mail.id, reason: answer.reason })
+      return
+    }
+    const store = this.store()
+    const conversation = this.conversationOfSession(mail.from.session)
+    if (!store?.writable || !conversation) return
+    const now = this.now()
+    store.keepApexMessage({ request: namedUuid(`mail:${mail.id}:refused`), sender: { thread: ThreadIdSchema.parse(mail.from.thread), session: SessionIdSchema.parse(mail.from.session) }, thread: ThreadIdSchema.parse(mail.from.thread), conversation, label: "Mako", fin: { name: "Mako" }, at: now, notification: true, mail: { id: mail.id, kind: "fyi", from: { session: SessionIdSchema.parse(mail.from.session), thread: ThreadIdSchema.parse(mail.from.thread), name: "Mako" }, chain: mail.chain, text: `Your ${mail.kind} to ${mail.to.name ?? "another Apex"} wasn't delivered after all: ${mailRefusedWords(answer.reason, mail.to.name ?? "it", answer.retryAt, this.chainNames(mail.chain))}` } })
+  }
+
+  /** The fyis this conversation was sent since its last turn, read once by the turn that starts now. */
+  private fyiNote(conversation: string): string[] {
+    const store = this.store()
+    if (!store?.writable) return []
+    const fyis = store.unreadFyis(conversation)
+    if (!fyis.length) return []
+    const now = this.now()
+    for (const fyi of fyis) store.settleApexMessage(fyi.request, now)
+    return fyiLines(fyis.map((fyi) => ({ from: fyi.mail?.from.name ?? fyi.label, text: fyi.mail?.text ?? "", at: fyi.at, ...(fyi.mail?.task && { task: fyi.mail.task }) })))
   }
 
   /**
@@ -4214,6 +4486,7 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   dispose(): void {
     this.places?.dispose()
+    this.mailbox?.dispose()
     for (const episode of this.limits.values()) clearTimeout(episode.timer)
     this.limits.clear()
     for (const timer of this.noticeEnds.values()) clearTimeout(timer)
@@ -4452,6 +4725,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   knock(): void {
     const store = this.store()
+    this.mailbox?.flush()
     if (!store || !this.places || this.stopped) return
     this.places.linked()
     this.retryStops()
@@ -6114,6 +6388,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** This machine's link to the account is up, or its credential renewed: the notices it kept go now (`AgentPlaces.renewed`). */
   accountLinked(): void {
     this.places?.renewed()
+    this.mailbox?.flush()
   }
 
   /**
@@ -8699,6 +8974,8 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   private apexReplyNotice(ask: ApexMessage, read: "in-order" | "off-the-call" = "off-the-call"): void {
     const reply = ask.reply
+    // Mail from another host's Apex: its reply goes back through the account, settled once the account has it.
+    if (ask.mail?.remote) return void this.mailReply(ask).catch((error) => hostWarn("apex-mail", "reply not sent; the outbox keeps it", { request: ask.request, error: errorMessage({ error }) }))
     const front = this.frontOf(ask.sender.thread, ask.sender.session)
     if (!reply || !front) return
     const notice: Notice = {
@@ -9319,4 +9596,68 @@ function entryLine(entry: Entry): string {
   if (entry.type === "text") return `agent: ${entry.text}`
   if (entry.type === "tool") return `tool: ${entry.title ?? entry.name}`
   return ""
+}
+
+/** The title a message from `sender` is headed with: its Thread's, its conversation's, or its ID. */
+function senderTitleOf(store: ThreadStore, live: Live, sender: Apex): string {
+  return store.thread(ThreadIdSchema.parse(sender.thread))?.title ?? (sender.conversation && live.session(sender.conversation)?.title) ?? `Thread ${sender.thread}`
+}
+
+/**
+ * An ask's deadline from what the sender wrote: an ISO time, or a span from now (`2h`, `30m`, `1d`). Undefined when it
+ * named none (the recipient reads the default, `APEX_ASK_BY_MS`); `invalid` for one that isn't either, is past, or is
+ * further than `APEX_ASK_BY_MAX_MS`.
+ */
+function askBy(by: string | undefined, now: number): number | undefined | "invalid" {
+  if (by === undefined || !by.trim()) return undefined
+  const span = /^\s*(\d+(?:\.\d+)?)\s*(m|min|h|d)\s*$/i.exec(by)
+  const unit = span ? SPAN_MS.get(span[2]!.toLowerCase()) : undefined
+  const at = span && unit !== undefined ? now + Number(span[1]) * unit : Date.parse(by)
+  if (!Number.isFinite(at) || at <= now || at - now > APEX_ASK_BY_MAX_MS) return "invalid"
+  return Math.round(at)
+}
+
+/** A span's unit, as an ask's `by` writes it. */
+const SPAN_MS = new Map([["m", 60_000], ["min", 60_000], ["h", 3_600_000], ["d", 86_400_000]])
+
+/** The message a send follows, as the chain reads it: its sender and its chain (a chain of its own for one from before kinds). */
+function causeOf(cause: ApexMessage): Pick<ApexMail, "chain" | "from"> {
+  return { chain: cause.mail?.chain ?? { root: cause.mail?.id ?? cause.request, hop: 0, path: [] }, from: { session: cause.sender.session, thread: cause.sender.thread, name: cause.mail?.from.name ?? cause.label.slice(0, 60) } }
+}
+
+/**
+ * The guardrails a send meets before it goes, here or through the account: a task past `APEX_MAIL_HOPS` Apexes, and a
+ * handoff back to one it came from. The account holds the same rules (`admitApexMail`); saying them here first means
+ * a message kept for a later post is never refused after its sender was told it went.
+ */
+function chainGuard(kind: ApexMailKind, chain: ApexMailChain, target: string | undefined, name: string, nameOf: (session: string) => string): AgentRefused | undefined {
+  if ((kind === "ask" || kind === "handoff") && chain.hop >= APEX_MAIL_HOPS)
+    return { refused: "loop", why: mailRefusedWords("loop", name, undefined, chain.path.map(nameOf)) }
+  if (kind === "handoff" && target !== undefined && chain.path.includes(target)) return { refused: "handback", why: mailRefusedWords("handback", name, undefined, []) }
+  return undefined
+}
+
+/** The line under a local message's header saying its kind, when it's more than an ask. */
+function kindNote(kind: ApexMailKind, task: string | undefined, by: number | undefined, now: number): string {
+  const due = by !== undefined ? ` It's needed within ${Math.max(1, Math.round((by - now) / 60_000))} min.` : ""
+  if (kind === "handoff") return `\n[mako · It hands you a task${task ? ` (${task})` : ""}: it's yours if your description covers it; do it or start a Fin for it, and say in your reply what you'll do. If it isn't yours, say so and why: handing it back is the person's call.]`
+  if (kind === "answer") return "\n[mako · This answers what you asked. Don't reply to it.]"
+  return due ? `\n[mako ·${due}]` : ""
+}
+
+/** The refusal kind an agent reads for the account's reason. */
+function mailRefusal(reason: ApexMailRefusal): AgentRefused["refused"] {
+  switch (reason) {
+    case "rate":
+    case "asks":
+    case "full": return "rate-limited"
+    case "loop": return "loop"
+    case "handback": return "handback"
+    case "gone": return "unknown-apex"
+    case "forbidden": return "access"
+    case "team": return "unsupported"
+    case "conflict":
+    case "invalid":
+    case "too-large": return "conflict"
+  }
 }

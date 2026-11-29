@@ -262,6 +262,10 @@ export interface WorldOptions {
   post?: AgentsDeps["post"]
   /** On a device: the account, for its trees (`AgentsDeps.tree`); without it every notice goes from device to device. */
   tree?: AgentsDeps["tree"]
+  /** Mail to Apexes on other hosts, through the account (`AgentsDeps.mail`). */
+  mail?: AgentsDeps["mail"]
+  /** The person's Apexes the account lists elsewhere (`AgentsDeps.accountApexes`). */
+  accountApexes?: AgentsDeps["accountApexes"]
   /** The Git remote a folder is a checkout of (`AgentsDeps.remoteOf`). */
   remoteOf?: AgentsDeps["remoteOf"]
   /** This host's checkout of a remote, for a Fin placed here (`AgentsDeps.checkoutOf`). */
@@ -465,6 +469,8 @@ export class AgentsWorld {
       ...(this.options.away && { away: this.options.away }),
       ...(this.options.post && { post: this.options.post }),
       ...(this.options.tree && { tree: this.options.tree }),
+      ...(this.options.mail && { mail: this.options.mail }),
+      ...(this.options.accountApexes && { accountApexes: this.options.accountApexes }),
       ...(this.options.remoteOf && { remoteOf: this.options.remoteOf }),
       ...(this.options.checkoutOf && { checkoutOf: this.options.checkoutOf }),
       ...(this.options.cloudFins && { cloudFins: this.options.cloudFins }),

@@ -3,7 +3,7 @@ import { z } from "zod"
 import { accountCall, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { MethodTable } from "../base/methods.js"
 import { toolMeta } from "../contracts/mcp-reach.js"
-import type { AgentCaller, AgentRefused, AgentsCancelInput, AgentsNoticeCall, AgentsPlaceInput } from "../contracts/agents.js"
+import type { AgentCaller, AgentRefused, AgentsCancelInput, AgentsNoticeCall, AgentsPlaceInput, ApexMailAcked, ApexMailCall } from "../contracts/agents.js"
 import {
   AGENT_TOOLS,
   ROLE_HIDES,
@@ -47,6 +47,8 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
   // Who sent a notice is read from how the call came (`accountCall`), never from the notice: only the account's own
   // delivery may say `from`.
   methods.handle("mako:agents-notice", (input: AgentsNoticeCall) => agents()?.notice(input, accountCall()) ?? UNAVAILABLE)
+  // Mail from another host's Apex: only the account delivers it, so who's calling is read the same way.
+  methods.handle("mako:apex-mail", (input: ApexMailCall): Promise<ApexMailAcked> | ApexMailAcked => agents()?.mail(input, accountCall()) ?? { refused: "unknown-recipient", why: "This host keeps no Threads." })
   methods.handle("mako:agents-cancel", (input: AgentsCancelInput) => agents()?.cancel(input) ?? UNAVAILABLE)
   methods.handle("mako:agents-start", (caller: AgentCaller, input: AgentsStartInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.start(caller, input) ?? UNAVAILABLE)
   methods.handle("mako:agents-move", (caller: AgentCaller, input: AgentsMoveInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.move(caller, input) ?? UNAVAILABLE)

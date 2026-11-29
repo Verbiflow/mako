@@ -42,6 +42,7 @@
     "./map-limit": "./dist/map-limit.js",
     "./cloud-fins": "./dist/cloud-fins.js",
     "./tree-notices": "./dist/tree-notices.js",
+    "./apex-mail": "./dist/apex-mail.js",
     "./automations-cloud": "./dist/automations-cloud.js",
     "./automations-cron": "./dist/automations-cron.js"
   },
