@@ -157,6 +157,21 @@ test("when a conversation moved is its journal's last write: an empty write-ahea
   }
 })
 
+test("a Thread that started Fins stays listed past the window while one is at work or started within it; ended long ago, it ages out as any Thread", () => {
+  const old = NOW - SYNC_WINDOW_MS - 1
+  const threads = { "c-1": 101, "c-2": 102, "c-3": 103 }
+  const fin = (state: ListedFin["state"], startedAt: number): ListedFin => ({ thread: ThreadIdSchema.parse(randomUUID()), name: "a Fin", harness: "claude", state, startedAt: new Date(startedAt).toISOString() })
+  const fins: Record<string, ListedFin[]> = {
+    "c-1": [fin({ kind: "ended", outcome: "done" }, old - 86_400_000)],
+    "c-2": [fin({ kind: "ended", outcome: "done" }, old - 86_400_000), fin({ kind: "working" }, old)],
+    "c-3": [fin({ kind: "ended", outcome: "done" }, NOW - 86_400_000)],
+  }
+  const rows = ownedSessions({ ...host([summary("c-1", old), summary("c-2", old), summary("c-3", old)], { moved: { "c-1": old, "c-2": old, "c-3": old }, threads }), fins: (id) => fins[id] })
+  assert.deepEqual(rows.map((row) => row.conversation).sort(), ["c-2", "c-3"], "a Fin at work, or started this week, keeps it; Fins that ended weeks ago don't")
+  const apex = ownedSessions({ ...host([summary("c-1", old)], { moved: { "c-1": old }, threads }), fins: (id) => fins[id], apex: () => ({ name: "Release", at: old }) })
+  assert.deepEqual(apex.map((row) => row.conversation), ["c-1"], "an Apex the person made stays however quiet")
+})
+
 /** A session a harness keeps on this Mac, as the rail lists it, placed in Session uuid(n) of Thread uuid(200 + n). */
 const nativeRow = (n: number, updatedAt: number, fields: Partial<NativeRow> = {}): NativeRow => ({
   harness: "claude",

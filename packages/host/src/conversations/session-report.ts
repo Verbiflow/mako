@@ -402,10 +402,17 @@ export function ownedSessions(sources: ReportSources): ReportedSession[] {
   const rows = [...bySession.values()]
   const threads = threadActivity(rows)
   // An Apex is long-lived: quiet past the window, it stays on every device's list with its Fins, as it stays on this
-  // Mac's rail, never gone from the phone a week after its last turn.
-  const apexes = new Set(rows.flatMap((row) => (row.apex || row.fins ? [row.thread] : [])))
+  // Mac's rail, never gone from the phone a week after its last turn. A Thread that only started Fins stays while one
+  // of them is at work or started within the window: ended weeks ago, they kept it listed, and uploaded, for good.
+  const apexes = new Set(rows.flatMap((row) => (row.apex || row.fins?.some((fin) => finKeeps(fin, now)) ? [row.thread] : [])))
   const tiered = rows.filter((row) => apexes.has(row.thread) || syncTier(Date.parse(threads.get(row.thread) ?? row.activityAt), busyRow(row), now) !== undefined)
   return tiered.sort((left, right) => syncOrder(left, right, threads)).slice(0, LISTED_PER_OWNER)
+}
+
+/** Whether a Fin keeps its Apex's Thread listed past the window: it's at work, or it started within the window. */
+function finKeeps(fin: NonNullable<ReportedSession["fins"]>[number], now: number): boolean {
+  if (fin.state.kind === "queued" || fin.state.kind === "starting" || fin.state.kind === "working" || fin.state.kind === "blocked") return true
+  return syncTier(Date.parse(fin.startedAt), false, now) !== undefined
 }
 
 /**
