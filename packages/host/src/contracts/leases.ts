@@ -72,6 +72,11 @@ export interface LeaseHolder {
   since: number
 }
 
+/** "the full check of Backend, since 10:04 UTC": one holder as a wait names it. */
+export function holdWords(holder: LeaseHolder): string {
+  return `${holder.label}, since ${new Date(holder.since).toISOString().slice(11, 16)} UTC`
+}
+
 /** "Waits for a build slot: the full check of Backend has it (since 10:04 UTC)". */
 export function waitWords(resource: string, holders: readonly LeaseHolder[]): string {
   if (!holders.length) return `Waits for ${resource}`

@@ -1,4 +1,4 @@
-import { waitWords, type PriorityClass } from "../contracts/leases.js"
+import { holdWords, type PriorityClass } from "../contracts/leases.js"
 import type { Git } from "@mako/git"
 import { lstat, readlink, stat } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -1147,8 +1147,9 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const reading = deps.buildSlots!.reading()
     const ahead = deps.buildSlots!.ahead(slotKey(app, tier))
     const stuck = deps.processes.unending()
-    const holders = waitWords("a build slot", reading.held).replace(/^Waits for a build slot/, "")
-    return `waits for a build slot${holders}, ${reading.holders.length} of ${reading.slots} in use${stuck.length ? ` (${stuck.join("; ")})` : ""}${ahead ? `, ${ahead} ahead of it` : ", and it's next"}`
+    // Who holds each, since when (`holdWords`): a wait names its holder.
+    const holders = reading.held.map(holdWords)
+    return `waits for a build slot: ${reading.holders.length} of ${reading.slots} in use (${[...holders, ...stuck].join("; ")})${ahead ? `, ${ahead} ahead of it` : ", and it's next"}`
   }
   /** Why the install step runs now: the first step due, in words. */
   const prepareReason = async (recipe: Recipe, checkout: string): Promise<string> => {
