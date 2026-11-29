@@ -210,7 +210,10 @@ test("an Apex quiet past the sync window stays on every device's list, as it sta
     executions: () => new Map(),
     titles: () => new Map(),
     fins: (id) => (id === "apex" ? [{ thread: uuid(399), name: "rail-order", harness: "claude", state: { kind: "ended", outcome: "done" }, startedAt: iso(old) }] : undefined),
+    apex: (_thread, id) => (id === "apex" ? { name: "Rail", at: old } : undefined),
     now: () => NOW,
   }
   assert.deepEqual(ownedSessions(sources).map((row) => row.conversation), ["apex"], "the Apex, ten days quiet; the plain Thread is past the window")
+  // A Thread that only started Fins, all ended ten days ago, ages out as any Thread: they don't keep it listed for good.
+  assert.deepEqual(ownedSessions({ ...sources, apex: () => undefined }).map((row) => row.conversation), [], "its Fins ended ten days ago")
 })
