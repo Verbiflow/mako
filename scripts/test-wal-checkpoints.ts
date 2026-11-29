@@ -72,6 +72,8 @@ function heldRelease(primer: WalPrimer) {
 }
 
 /** A genuinely mostly-free SQLite file makes the old close eligible for compaction. */
+const CountRow = z.object({ n: z.number() })
+
 function freePages(journal: LiveJournal): void {
   journal["db"].exec("CREATE TABLE release_fixture(value BLOB); INSERT INTO release_fixture VALUES (zeroblob(16777216)); DELETE FROM release_fixture")
   assert.equal(journal["mostlyFree"](), true)
@@ -182,6 +184,29 @@ test("a compaction keeps the journal's time: it rewrites the file and adds nothi
     const result = await new JournalReclaims().reclaim(path)
     assert.ok("after" in result && result.after < result.before, "compacted")
     assert.equal(statSync(path).mtimeMs, written.getTime(), "its time is its last write's, not the compaction's")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a small journal's rows written ahead are dropped at its close without rewriting the file", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mwc-small-ahead-"))
+  const id = auditSnapshot(0).session.id
+  const journal = new LiveJournal(root, id)
+  try {
+    journal.commit(auditSnapshot(0))
+    // As a reader's open writes them ahead of a turn: rows the base row doesn't name.
+    for (let row = 0; row < 40; row++) journal["db"].prepare("INSERT OR REPLACE INTO base_entries(id,value) VALUES(?,?)").run(row, JSON.stringify({ type: "text", text: "history ".repeat(200) }))
+    await journal.close()
+    const path = join(root, `${id}.sqlite`)
+    const result = await new JournalReclaims().reclaim(path)
+    assert.ok("after" in result && result.after >= result.before, `not rewritten for what it frees: ${JSON.stringify(result)}`)
+    const db = new DatabaseSync(path, { readOnly: true })
+    try {
+      assert.equal(CountRow.parse(db.prepare("SELECT count(*) AS n FROM base_entries").get()).n, 0, "the rows are dropped")
+    } finally {
+      db.close()
+    }
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

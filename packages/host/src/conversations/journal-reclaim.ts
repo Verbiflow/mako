@@ -113,7 +113,7 @@ function reclaimNow(path: string, cancellation: SharedArrayBuffer): Promise<Recl
           return
         }
         const ms = Math.round(performance.now() - started)
-        hostLog("journal", "journal compacted", { path, before: outcome.before, after: outcome.after, ms })
+        if (outcome.after < outcome.before) hostLog("journal", "journal compacted", { path, before: outcome.before, after: outcome.after, ms })
         resolve({ ...outcome, ms })
       }, reject)
     }
