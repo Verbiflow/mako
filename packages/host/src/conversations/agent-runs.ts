@@ -905,12 +905,16 @@ export class AgentRuns {
       followed.counted = Math.max(followed.counted, page.start + page.entries.length)
       const step = lastStep(page.entries, followed.edge.run?.harness ?? page.ref.harness)
       const updatedAt = Date.parse(page.ref.updatedAt ?? "")
+      const before = followed.reading
       followed.reading = {
         ...followed.reading,
         session: { path, ...(Number.isFinite(updatedAt) && { updatedAt }), ...(page.ref.title && { title: page.ref.title }) },
         ...(step && { step }),
         ...(toolUses && { toolUses }),
       }
+      // A read that found what was read before moves nothing: said anyway, it read its Apex's conversation back into
+      // memory each time one had let it go, one closed journal 34 times a day for a Fin that ended ten days before.
+      if (sameReading(before, followed.reading)) return
       this.deps.changed(followed.edge, true)
     } catch (error) {
       if (!this.stopped) hostWarn("agents", "a followed run's session could not be read", { child: followed.edge.child, error: errorMessage({ error }) })
@@ -935,6 +939,12 @@ export class AgentRuns {
     }
     return count
   }
+}
+
+/** Whether two readings of a run show the same: its step, its calls, and its Session's time and title. */
+function sameReading(left: RunReading, right: RunReading): boolean {
+  return left.step === right.step && left.toolUses === right.toolUses && left.session?.path === right.session?.path &&
+    left.session?.updatedAt === right.session?.updatedAt && left.session?.title === right.session?.title
 }
 
 function nativeKey(harness: string, nativeId: string): string {

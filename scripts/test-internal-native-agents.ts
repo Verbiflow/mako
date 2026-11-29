@@ -15,6 +15,7 @@ import { SessionIdSchema } from "@mako/host/contracts/thread-identity"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { AgentRuns } from "@mako/host/conversations/agent-runs"
 import { AgentsWorld, fakeCatalog } from "./lib/agents-world.ts"
+import type { Entry } from "@mako/sessions/entries"
 
 // Captured origin metadata; fixture IDs, paths and discovery timestamps are isolated.
 // Encrypted review contents and unavailable approval action IDs are not reconstructed.
@@ -261,6 +262,29 @@ async function successor(root: string, change: "internal" | "relink" | "store" |
     assert.deepEqual(ended, [], "no stale end was reported")
   } finally { gate.resolve(); runs.dispose(); jobs.stop(); await w.close() }
 }
+/** A tail read that finds what the last one did says nothing: it would read its Apex's conversation back in for nothing. */
+async function quietReads(root: string) {
+  const w = world(root), fake = fakeCatalog(), jobs = new ManualJobs()
+  const progress: string[] = []
+  const runs = new AgentRuns({ store: () => w.store, catalog: fake.catalog, jobs, runs: () => true, conversationOwns: () => false, changed: (edge, progressOnly) => { if (progressOnly) progress.push(edge.child) }, ended: () => {}, now: () => Date.now(), processes: {
+    marked: async () => [], holding: async () => new Set(), folders: async () => new Map(), startedAt: async () => 1,
+  } })
+  try {
+    const apex = await w.apex("codex", "full"); await w.settle()
+    const ref = await fixture(root); const worker = { ...stale(ref), nativeAgent: { kind: "unknown" as const } }
+    const entries: Entry[] = [{ type: "text", text: "Reading the reporter" }]
+    fake.write(worker, entries)
+    const adopted = await runs.adopt({ parentSession: agentSession(apex.caller), ref: worker, origin: "discovered", process: { pid: process.pid, startedAt: 1 }, startedBy: { kind: "agent", session: SessionIdSchema.parse(agentSession(apex.caller)) } })
+    assert.ok(!("refused" in adopted))
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 2_500))
+    await settle()
+    const first = progress.length
+    for (let again = 0; again < 3; again++) { fake.write(worker, entries); await settle() }
+    assert.equal(progress.length, first, "the same tail read again moves nothing")
+    fake.write(worker, [...entries, { type: "text", text: "Fixing the reporter" }]); await settle()
+    assert.equal(progress.length, first + 1, "a new step is said")
+  } finally { runs.dispose(); jobs.stop(); await w.close() }
+}
 async function successorInternal(root: string) { await successor(root, "internal") }
 async function successorRelink(root: string) { await successor(root, "relink") }
 async function successorWorker(root: string) { await successor(root, "none") }
@@ -312,7 +336,7 @@ if (process.argv[2] === "--guardian-crash") {
   const root = mkdtempSync(join(tmpdir(), "mako-internal-native-agents-"))
   const selected = process.argv[2] === "--guardian-case" ? process.argv[3] : undefined
   try {
-    for (const test of [discovery, admission, ending, restart, realWorkers, queued, stopping, successorInternal, successorRelink, successorWorker, successorStore, lateTail, rediscovery]) {
+    for (const test of [discovery, admission, ending, restart, realWorkers, queued, stopping, quietReads, successorInternal, successorRelink, successorWorker, successorStore, lateTail, rediscovery]) {
       if (selected && selected !== test.name) continue
       const folder = join(root, test.name); mkdirSync(folder); await test(folder); console.log(`internal native agents: ${test.name} passed`)
     }
