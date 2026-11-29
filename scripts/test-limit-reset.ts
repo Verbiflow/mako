@@ -58,6 +58,20 @@ for (const [words, kind, at] of forms) {
   assert.deepEqual([shown.getHours(), shown.getMinutes()], [18, 26])
   assert.ok(at > NOW && at - NOW <= 24 * HOUR)
 }
+// Codex names the day past today with its year, after an ordinal: the time on that day, not its midnight.
+assert.equal(
+  limitReset("You've hit your usage limit. Visit the usage page to purchase more credits or try again at Nov 8th, 2026 7:44 PM.", NOW),
+  new Date(2026, 10, 8, 19, 44).getTime(),
+  "Codex's date, year and clock"
+)
+assert.equal(limitReset("You've hit your usage limit or try again at Nov 1st, 2026 7:44 PM.", NOW), undefined, "a year gone by names no reset")
+// "Retry after" a clock is that time, never its hour in seconds; a bare count is still seconds.
+{
+  const at = limitReset("Usage limit reached. Retry after 3:40 PM.", NOW)!
+  assert.deepEqual([new Date(at).getHours(), new Date(at).getMinutes()], [15, 40], "a clock after retry after")
+  assert.equal(limitReset("Retry after 7pm", NOW), new Date(2026, 10, 5, 19, 0).getTime() > NOW ? new Date(2026, 10, 5, 19, 0).getTime() : new Date(2026, 10, 6, 19, 0).getTime())
+  assert.equal(limitReset("retry-after: 30", NOW), NOW + 30_000)
+}
 // Capacity isn't a limit with a reset, a date gone by or a misread far off names none, and a stray zone isn't fatal.
 for (const words of ["[unavailable] Server at capacity", "resets 1/1/2020", "return on 3/1/2031 when your usage resets"])
   assert.equal(limitReset(words, NOW), undefined, words)

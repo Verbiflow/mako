@@ -15,12 +15,13 @@ const LONGEST_MS = 45 * DAY_MS
 const UNIT_MS = new Map([["d", DAY_MS], ["h", 60 * 60_000], ["m", 60_000], ["s", 1_000]])
 const SPAN = /(\d+)\s*(d|h|m|s)[a-z]*/gi
 const RELATIVE = /(?:try again|resets?|retry|available(?: again)?)\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)/i
-const RETRY_AFTER = /retry[- ]after:?\s*(\d+)\s*(s|sec|secs|seconds)?\b/i
+/** A count of seconds, never a clock's hour: "Retry after 3:40 PM" is a time of day (`CLOCK`). */
+const RETRY_AFTER = /retry[- ]after:?\s*(\d+)(?![\d:])\s*(s|sec|secs|seconds)?\b(?!\s*(?:am|pm)\b)/i
 const SLASH_DATE = /(?:return|back|resets?|renews?|until)\s+(?:on\s+)?(\d{1,2})\/(\d{1,2})\/(\d{4})/i
 const ISO_TIME = /(?:resets?|until|try again|available)[^.|]*?\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)/i
 /** Claude's CLI's older line: `Claude AI usage limit reached|1790000000`. */
 const EPOCH = /limit reached\|(\d{10})\b/i
-const CLOCK = /(?:resets?|try again|available(?: again)?|until)(?:\s+(?:at|on))?\s+(?:([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?(?:\s+(?:at\s+)?)?)?(?:(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|(\d{1,2}):(\d{2})\b)?\s*(?:\(([\w/+-]+)\))?/i
+const CLOCK = /(?:resets?|try again|retry after|available(?: again)?|until)(?:\s+(?:at|on))?\s+(?:([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?(?:\s+(\d{4}),?)?(?:\s+(?:at\s+)?)?)?(?:(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|(\d{1,2}):(\d{2})\b)?\s*(?:\(([\w/+-]+)\))?/i
 
 /** The epoch ms a limit's words say it resets, or undefined when they name no time that's still to come. */
 export function limitReset(message: string | undefined, now: number): number | undefined {
@@ -46,21 +47,25 @@ function reading(text: string, now: number): number | undefined {
   return clockReading(text, now)
 }
 
-/** "resets 1pm (America/Los_Angeles)", "Try again at 6:26 PM", "resets Nov 8, 1pm": a time of day, on a date if it names one, in its zone if it names one. */
+/**
+ * "resets 1pm (America/Los_Angeles)", "Try again at 6:26 PM", "resets Nov 8, 1pm", Codex's "try again at Dec 2nd, 2026
+ * 7:44 PM": a time of day, on a date (and year) if it names one, in its zone if it names one.
+ */
 function clockReading(text: string, now: number): number | undefined {
   const clock = CLOCK.exec(text)
   if (!clock) return undefined
-  const [, monthWord, dayWord, hour12, minute12, meridiem, hour24, minute24] = clock
+  const [, monthWord, dayWord, yearWord, hour12, minute12, meridiem, hour24, minute24] = clock
   const month = monthWord ? MONTHS.indexOf(monthWord.slice(0, 3).toLowerCase()) : -1
   const hasDate = month >= 0 && dayWord !== undefined
   const hasClock = hour12 !== undefined || hour24 !== undefined
   if (!hasDate && !hasClock) return undefined
   const hour = hour12 !== undefined ? (Number(hour12) % 12) + (meridiem!.toLowerCase() === "pm" ? 12 : 0) : Number(hour24 ?? 0)
   const minute = Number(minute12 ?? minute24 ?? 0)
-  const zone = usableZone(clock[8])
+  const zone = usableZone(clock[9])
   const today = dateIn(now, zone)
   if (hasDate) {
     const on = (year: number) => wallClock({ year, month, day: Number(dayWord), hour, minute }, zone)
+    if (yearWord !== undefined) return on(Number(yearWord))
     const at = on(today.year)
     return at > now ? at : on(today.year + 1)
   }
