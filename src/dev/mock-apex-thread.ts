@@ -550,8 +550,8 @@ export function apexSnapshot(): LiveSnapshot {
   const idle = search.get("idle") === "1" || endsOnWake
   const first = { id: "1ead1ead-7000-4000-8000-000000000001", createdAt: STARTED, text: "Split the phone polish list into Threads and see them through. Ask me only for what you can't decide.", attachments: [], status: "completed" as const }
   const routed = { id: "1ead1ead-7000-4000-8000-000000000002", createdAt: ROUTED_AT, text: ROUTED_WORDS, attachments: [], status: "completed" as const }
-  // A wake is Mako's, never the person's: it doesn't make the Apex worked in.
-  const wake = { id: "1ead1ead-7000-4000-8000-000000000004", createdAt: WAKE_AT, text: WAKE_TEXT, attachments: [], status: "completed" as const, actor: { kind: "service" as const, name: "apex" as const } }
+  // `&apex=quiet`: the wake is Mako's, never the person's, so it doesn't make the Apex worked in.
+  const wake = { id: "1ead1ead-7000-4000-8000-000000000004", createdAt: WAKE_AT, text: WAKE_TEXT, attachments: [], status: "completed" as const, ...(QUIET_APEX && { actor: { kind: "service" as const, name: "apex" as const } }) }
   const request = { id: "1ead1ead-7000-4000-8000-000000000003", createdAt: Date.now() - 60_000, text: "How are the queued ones doing?", attachments: [], status: idle ? ("completed" as const) : ("dispatching" as const) }
   const afternoon = (AFTERNOON_WAKE ? AFTERNOON : []).map((wake, index) => {
     const id = `1ead1ead-7000-4000-8000-0000000000${String(index + 10)}`
