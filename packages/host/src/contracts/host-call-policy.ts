@@ -448,6 +448,8 @@ const replays = [
   "mako:apex-create",
   "mako:apex-promote",
   "mako:apex-update",
+  "mako:apex-describe-use",
+  "mako:apex-describe-dismiss",
   "mako:apex-demote",
   "mako:apex-gather",
   "mako:apex-seen",

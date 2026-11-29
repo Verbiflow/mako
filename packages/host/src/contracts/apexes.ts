@@ -48,6 +48,12 @@ export const ApexProfileSchema = z.object({
   needsSaid: z.array(z.string().max(300)).max(64).optional(),
   /** When its name or description last changed: what its row's `apex.at` counts from (`listedApex`). */
   changedAt: z.number().optional(),
+  /**
+   * A description the Apex proposed for itself (`apex describe`), waiting for the person: the whole new text, why, when,
+   * and the description it was proposed against. It never takes effect by itself, since the description decides what
+   * work finds the Apex; the person uses it or dismisses it, and one proposed against a description since changed goes.
+   */
+  proposed: z.object({ text: z.string().max(APEX_DESCRIPTION_CHARS), why: z.string().max(400), at: z.number(), base: z.string().max(APEX_DESCRIPTION_CHARS).optional() }).optional(),
 })
 export type ApexProfile = z.infer<typeof ApexProfileSchema>
 
@@ -134,12 +140,11 @@ export type RuleLayer = (typeof RULE_LAYERS)[number]
  * Apexes, plans and rules, and an Apex writing its own plan, rules and lessons. Making, promoting, demoting an Apex and
  * moving Threads ask as any act for the person does.
  */
-export const APEX_BOOKKEEPING = new Set(["list", "get", "plan", "plan_write", "plan_edit", "plan_check", "rules", "rules_write"])
+export const APEX_BOOKKEEPING = new Set(["list", "get", "plan", "plan_write", "plan_edit", "plan_check", "rules", "rules_write", "describe"])
 
 /**
- * What a tree says inside itself through Mako's tools, which nobody approves either: a Fin's report to its Apex, a
- * message within the tree (never to another top-level Thread, `apex:`), and reading how the Fins stand. Starting,
- * moving, stopping and answering Fins ask as before.
+ * What a tree says inside itself through Mako's tools, which nobody approves either: a Fin's report to its Apex, and
+ * reading how the Fins stand. Starting, moving, stopping and answering Fins ask as before.
  */
 const WITHIN_THE_TREE = new Set(["agents_report", "agents_list", "agents_read", "agents_wait"])
 
@@ -154,7 +159,8 @@ export type AskedCall = z.infer<typeof AskedCallSchema>
 export function asksNobody(tool: string, call: AskedCall, retries?: readonly string[]): boolean {
   if (tool === "memory_save" || WITHIN_THE_TREE.has(tool)) return true
   if (tool === "agents_start") return call.clientKey !== undefined && retries?.includes(call.clientKey) === true
-  if (tool === "agents_send") return call.to !== undefined && !call.to.startsWith("apex:")
+  // A message is agents talking, to a Fin or another Apex alike, bounded by its own limits: no access mode asks for it.
+  if (tool === "agents_send") return call.to !== undefined
   return tool === "apex" && call.action !== undefined && APEX_BOOKKEEPING.has(call.action)
 }
 
@@ -758,7 +764,7 @@ export interface ApexPlanReading {
 
 // ── The tools an agent calls ──
 
-export type ApexAction = "create" | "promote" | "demote" | "update" | "list" | "get" | "plan" | "plan_write" | "plan_edit" | "plan_check" | "rules" | "rules_write" | "gather" | "hand"
+export type ApexAction = "create" | "promote" | "demote" | "update" | "list" | "get" | "plan" | "plan_write" | "plan_edit" | "plan_check" | "rules" | "rules_write" | "describe" | "gather" | "hand"
 
 export interface ApexActInput {
   action: ApexAction
@@ -788,6 +794,8 @@ export interface ApexActInput {
   done?: boolean
   /** rules_write: apex (yours) or fins (every Fin's). */
   layer?: "apex" | "fins"
+  /** describe: why the description should change, in a sentence the person reads beside it. */
+  why?: string
   /** The person's own call only: the conversation whose Thread it is. An agent acts on its own. */
   conversation?: string
   clientKey: string
@@ -797,7 +805,8 @@ export type ApexActResult =
   | { outcome: "created"; apex: { thread: string; name: string; conversation: string }; next: string }
   | { outcome: "promoted" | "updated"; apex: ApexEntry; next: string }
   | { outcome: "demoted"; released: string[]; next: string }
-  | { outcome: "listed"; apexes: { handle: string; name: string; description?: string; folder?: string; fins: number; you?: true }[] }
+  | { outcome: "listed"; apexes: { handle: string; name: string; description?: string; folder?: string; fins: number; you?: true; proposed?: true }[] }
+  | { outcome: "proposed"; description: string; next: string }
   | { outcome: "got"; apex: ApexEntry; digest: ApexDigest; plan?: string }
   | { outcome: "gathered"; moved: ApexGathered["moved"]; stayed: GatherRefused[]; next: string }
   | { outcome: "handed"; thread: string; to: string; next: string }
@@ -857,6 +866,7 @@ export const AFTER_APEX = {
   demoted: "This Thread is a Thread again: its history, branch and Fins it started stay; Threads moved in went back to being their own.",
   gathered: `Read each with agents_read and fold it into your plan under Now.`,
   handed: `It's the other ${APEX_WORD}'s now: take it out of your plan.`,
+  proposed: "Proposed: the person sees it beside your description, with Use this and Edit, and decides. It changes nothing until then; carry on with the description you have. Don't propose again unless the work changes again.",
   planWritten: "Saved: you read it at the start of every turn.",
   rulesWritten: "Saved: it's in your note from your next message on.",
   memorySaved: "Saved: every Thread in its scope reads it from its next message on.",

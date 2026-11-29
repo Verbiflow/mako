@@ -1361,6 +1361,18 @@ when the link opens (`ApexMailOutbox.flush`); `rate` refuses the send itself, wi
 Mail nobody takes for seven days goes back to its sender, which reads "Not delivered" in its next turn
 (`returned`). `test:apex-mail` holds it on two hosts through the protocol's gateway.
 
+`scope: apexes` lists every deliberate Apex the person has, here and on the account's list for their other devices
+and the cloud (`AgentsDeps.accountApexes`), before the Threads here that lead Fins: each with its name, what it
+handles split as its peers read it (`line`, `covers`, `not`, from the description's first line and its `Covers:` and
+`Not:` lines, `peerLines`), where it runs (`place`, and `quiet` while its device is), and what of the caller's it holds
+unread (`held`: fyis, or mail not yet posted) or hasn't answered (`owes`). One elsewhere has no Fins or digest here;
+its own row there says them. The briefing (`apexSystem`) names those elsewhere too, with where each runs. A message
+asks nobody whoever it's to (`asksNobody`): it's agents talking, bounded by its own limits, and no access mode is
+about it. An Apex never rewrites its own description: `apex describe` (and an agent's `apex update` with a
+description) keeps a proposal on its profile (`ApexProfile.proposed`, with why and the description it was made
+against), which the person uses or dismisses (`mako:apex-describe-use`, `mako:apex-describe-dismiss`); a dismissal is
+told to the Apex once, as an fyi of Mako's own (`tellApex`), and a proposal goes stale when the description changes.
+
 Deliberate Apexes (`contracts/apexes.ts`, `conversations/apexes.ts`): an Apex made on purpose rather than by
 starting a Fin. It's a top-level Thread with a profile in the Thread store (`apexes`, added without a number, kept
 whole as JSON over what a newer build added, a field this build knows and left out cleared; `ApexProfile`: a name, a
