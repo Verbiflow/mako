@@ -409,9 +409,13 @@ export function ownedSessions(sources: ReportSources): ReportedSession[] {
   return tiered.sort((left, right) => syncOrder(left, right, threads)).slice(0, LISTED_PER_OWNER)
 }
 
-/** Whether a Fin keeps its Apex's Thread listed past the window: it's at work, or it started within the window. */
+/**
+ * Whether a Fin keeps its Apex's Thread listed past the window: it's at work, it waits on an answer (a question, or the
+ * decision its finished work leaves the person, which every Inbox reads off this row), or it started within the window.
+ */
 function finKeeps(fin: NonNullable<ReportedSession["fins"]>[number], now: number): boolean {
   if (fin.state.kind === "queued" || fin.state.kind === "starting" || fin.state.kind === "working" || fin.state.kind === "blocked") return true
+  if (fin.state.kind === "ended" && fin.state.decision?.on === "person") return true
   return syncTier(Date.parse(fin.startedAt), false, now) !== undefined
 }
 

@@ -139,7 +139,7 @@ test("a Thread worked in within the week is listed whole, its older Sessions too
   assert.equal(rows.find((row) => row.conversation === "c-3")?.activityAt, new Date(NOW - 60_000).toISOString())
 })
 
-test("when a conversation moved is its journal's last write at a new revision: an empty write-ahead log isn't one, nor a read of it after a restart", () => {
+test("when a conversation moved is its journal's last write at a new revision: an empty write-ahead log isn't one, nor a read of it after a restart", async () => {
   const root = mkdtempSync(join(tmpdir(), "mako-last-moved-"))
   try {
     const written = NOW - 10 * 86_400_000
@@ -161,6 +161,12 @@ test("when a conversation moved is its journal's last write at a new revision: a
     const restarted = host()
     assert.equal(lastMoved(restarted, "c-1", 1), written, "at the revision it was read at, a load isn't a move, after a restart too")
     assert.equal(lastMoved(restarted, "c-1", 2), NOW, "the conversation moved: its journal's last write")
+    // The host stops within the moments a burst of reports waits to write the stamps: they're written as it stops, or
+    // the next start reads the journal its own jobs just opened as worked in then.
+    // SAFETY: `stop` reads only what it stops; the stand-ins have nothing to stop.
+    await LiveConversations.prototype.stop.call({ ...restarted, accounts: { stop() {} }, closing: { stop: async () => {} } } as never)
+    for (const name of ["c-1.sqlite", "c-1.sqlite-wal"]) utimesSync(join(root, name), new Date(NOW + 3_600_000), new Date(NOW + 3_600_000))
+    assert.equal(lastMoved(host(), "c-1", 2), NOW, "a stamp kept moments before the host stopped is there at its next start")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -180,6 +186,10 @@ test("a Thread that started Fins stays listed past the window while one is at wo
   assert.deepEqual(rows.map((row) => row.conversation).sort(), ["c-2", "c-3"], "a Fin at work, or started this week, keeps it; Fins that ended weeks ago don't")
   const apex = ownedSessions({ ...host([summary("c-1", old)], { moved: { "c-1": old }, threads }), fins: (id) => finsOf.get(id), apex: () => ({ name: "Release", at: old }) })
   assert.deepEqual(apex.map((row) => row.conversation), ["c-1"], "an Apex the person made stays however quiet")
+  // A Fin that finished weeks ago leaving the person a decision: its ask is read off this row by every Inbox.
+  const decided = new Map([["c-1", [fin({ kind: "ended", outcome: "done", decision: { question: "Merge #371?", on: "person" } }, old - 86_400_000)]], ["c-2", [fin({ kind: "ended", outcome: "done", decision: { question: "Merge #372?", on: "lead" } }, old - 86_400_000)]]])
+  const owed = ownedSessions({ ...host([summary("c-1", old), summary("c-2", old)], { moved: { "c-1": old, "c-2": old }, threads }), fins: (id) => decided.get(id) })
+  assert.deepEqual(owed.map((row) => row.conversation), ["c-1"], "a decision the person owes keeps its Thread listed; its lead's doesn't")
 })
 
 /** A session a harness keeps on this Mac, as the rail lists it, placed in Session uuid(n) of Thread uuid(200 + n). */
