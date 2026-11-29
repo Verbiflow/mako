@@ -252,6 +252,39 @@ function rig(folder, threads, options = {}) {
   }
 }
 
+// A session at two paths whose last path can't be read isn't held: the stamp of both is kept only once both are taken,
+// so the next pass takes it again. Kept by the first path's capture, it said the one unread was held, and no pass read it.
+{
+  const folder = await mkdtemp(join(tmpdir(), "mako-record-backfill-twin-fails-"))
+  try {
+    const threads = await codexHome(folder, 2)
+    const provider = new CodexProvider(nativeStores, folder)
+    let failing = null
+    const recordsOf = (ref) => {
+      if (ref.path === failing) return null
+      return provider.records(ref.path)
+    }
+    const twinned = (rigged) => {
+      rigged.refs[1].nativeId = rigged.refs[0].nativeId
+      return rigged
+    }
+    const first = twinned(rig(folder, threads, { recordsOf }))
+    failing = first.refs[0].path
+    await first.stamp()
+    await first.backfill.wake("start")
+    assert.equal(first.backfill.progress.gone, 1, "its path that couldn't be read")
+    await first.close()
+    failing = null
+    const second = twinned(rig(folder, threads, { recordsOf }))
+    await second.stamp()
+    await second.backfill.wake("start")
+    assert.equal(second.backfill.progress.captured, 1, "taken again, at both its paths")
+    await second.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+}
+
 // Stopped mid-pass, the next pass continues where it left off without taking anything again.
 {
   const folder = await mkdtemp(join(tmpdir(), "mako-record-backfill-resume-"))
