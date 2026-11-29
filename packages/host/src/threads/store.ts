@@ -131,7 +131,7 @@ export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "nei
   memberships: "both", threads: "both", sessions: "both",
   journals: "threads",
   agent_answers: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
-  agent_report_actions: "neither", agent_spawns: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
+  agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
   retired_worktrees: "neither", store_meta: "neither", store_migrations: "neither", thread_environments: "neither", thread_places: "neither",
   thread_marks: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
@@ -775,6 +775,10 @@ CREATE INDEX IF NOT EXISTS apex_messages_pair ON apex_messages(sender_thread, th
 CREATE INDEX IF NOT EXISTS apex_messages_at ON apex_messages(at);
 CREATE INDEX IF NOT EXISTS apex_messages_owed ON apex_messages(at) WHERE heard_at IS NULL;
 CREATE INDEX IF NOT EXISTS apex_messages_steered ON apex_messages(steered) WHERE steered IS NOT NULL AND heard_at IS NULL;
+CREATE TABLE IF NOT EXISTS apex_mail_out (
+  id TEXT PRIMARY KEY, to_session TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL, next_at INTEGER NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 0, settled_at INTEGER);
+CREATE INDEX IF NOT EXISTS apex_mail_out_due ON apex_mail_out(next_at) WHERE settled_at IS NULL;
 `
 const RecordRowSchema = z.object({ record: z.string() })
 const LimitNoticeRowSchema = z.object({ root_thread: z.string(), record: z.string() })
@@ -848,9 +852,28 @@ export const ApexMessageSchema = z.lazy(() => z.object({
   fin: z.object({ name: z.string(), harness: z.string().optional() }),
   at: z.number(),
   reply: z.object({ status: z.enum(["done", "failed"]), summary: z.string().max(16_000), from: SessionIdSchema, at: z.number() }).optional(),
+  /**
+   * What it is when it isn't a plain message between this host's Threads: mail from another host's Apex, held and
+   * delivered by the account (`@mako/protocol/apex-mail`), or a kind this host's own sender gave it. `id` is the
+   * message's own; `kind` is ask, answer, handoff or fyi (an fyi wakes nobody and rides the recipient's next turn);
+   * `from` names the sender as the recipient replies to it; `chain` and `task` go with what the reply sends on.
+   * Absent on a row from before kinds: a local ask.
+   */
+  mail: z.object({
+    id: z.string().min(1).max(200),
+    kind: z.enum(["ask", "answer", "handoff", "fyi"]),
+    remote: z.literal(true).optional(),
+    from: z.object({ session: SessionIdSchema, thread: ThreadIdSchema, name: z.string().max(60), handle: z.string().max(128).optional() }),
+    chain: z.object({ root: z.string().min(1).max(200), hop: z.number().int().nonnegative(), path: z.array(z.string()).max(8) }),
+    task: z.string().max(200).optional(),
+    by: z.number().optional(),
+    re: z.string().max(200).optional(),
+    text: z.string().max(4_000).optional(),
+  }).optional(),
 }))
 export type ApexMessage = z.infer<typeof ApexMessageSchema>
 const ApexSentRowSchema = z.object({ at: z.number() })
+const MailOutRowSchema = z.object({ id: z.string(), to_session: z.string(), record: z.string(), at: z.number(), next_at: z.number(), tries: z.number() })
 function apexMessage(row: Record<string, SQLOutputValue>): ApexMessage {
   return ApexMessageSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
 }
@@ -2022,6 +2045,45 @@ export class ThreadStore {
       this.sql("INSERT INTO apex_messages (request, sender_thread, thread, steered, record, at, heard_at) VALUES (?, ?, ?, NULL, ?, ?, NULL)")
         .run(message.request, message.sender.thread, message.thread, JSON.stringify(message), message.at)
       return { message, existed: false }
+    })
+  }
+
+  /** The fyis kept for `conversation` that it hasn't read yet, oldest first: what its next turn's note carries. */
+  unreadFyis(conversation: string): ApexMessage[] {
+    this.syncVersion()
+    return this.sql("SELECT record FROM apex_messages WHERE heard_at IS NULL ORDER BY at, request").all().map(apexMessage)
+      .filter((message) => message.conversation === conversation && message.mail?.kind === "fyi")
+  }
+
+  /**
+   * Mail from one of this host's Apexes to another host's, kept before it's posted, under its message ID: the account's
+   * answer settles it, and one unsettled is posted again from `next_at`. The same ID again finds the one kept first.
+   */
+  keepMailOut(id: string, to: string, record: string, at: number): { existed: boolean } {
+    return this.write(() => {
+      if (this.sql("SELECT id FROM apex_mail_out WHERE id = ?").get(id)) return { existed: true }
+      this.sql("INSERT INTO apex_mail_out (id, to_session, record, at, next_at, tries, settled_at) VALUES (?, ?, ?, ?, ?, 0, NULL)").run(id, to, record, at, at)
+      return { existed: false }
+    })
+  }
+
+  /** Mail not yet admitted by the account, by when it's due, oldest first. */
+  mailOut(): Array<{ id: string; to: string; record: string; at: number; nextAt: number; tries: number }> {
+    this.syncVersion()
+    return this.sql("SELECT id, to_session, record, at, next_at, tries FROM apex_mail_out WHERE settled_at IS NULL ORDER BY next_at, at, id").all()
+      .map((row) => MailOutRowSchema.parse(row)).map((row) => ({ id: row.id, to: row.to_session, record: row.record, at: row.at, nextAt: row.next_at, tries: row.tries }))
+  }
+
+  /** Mail posted and not admitted yet: tried once more, next due at `nextAt`. */
+  mailOutTried(id: string, nextAt: number): void {
+    this.write(() => this.sql("UPDATE apex_mail_out SET tries = tries + 1, next_at = ? WHERE id = ? AND settled_at IS NULL").run(nextAt, id))
+  }
+
+  /** The account admitted it, or refused it for good: it's posted no more, and goes once it's a day old. */
+  settleMailOut(id: string, at: number): void {
+    this.write(() => {
+      this.sql("UPDATE apex_mail_out SET settled_at = ? WHERE id = ? AND settled_at IS NULL").run(at, id)
+      this.sql("DELETE FROM apex_mail_out WHERE settled_at IS NOT NULL AND settled_at <= ?").run(at - 24 * 60 * 60_000)
     })
   }
 

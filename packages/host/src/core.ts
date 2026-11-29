@@ -1,4 +1,4 @@
-import { cloudFinLimits } from "./conversations/index.js"
+import { cloudFinLimits, type AccountApex } from "./conversations/index.js"
 import type { HostStopping } from "./base/host-stopping.js"
 import { randomBytes } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
@@ -28,7 +28,7 @@ import { Admission } from "./base/admission.js"
 import { readPower } from "./base/power.js"
 import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "./contracts/thread-identity.js"
 import { threadArchiveKey, type ArchiveAnswer, type ArchiveCommand, type CloudArchiveOutcome } from "./contracts/thread-lifecycle.js"
-import type { ArchivedThread, ReportedSession } from "@mako/protocol/thread-listing"
+import type { ArchivedThread, ListedSession, ReportedSession } from "@mako/protocol/thread-listing"
 import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
@@ -1354,6 +1354,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     writeHolds,
     // A person's own device reaches their others through the account; a fixture desk reaches none.
     ...(!fixtureDesk && { account: () => late.cloud }),
+    // The person's Apexes on every device and in the cloud, as the account lists them, for mail between them.
+    ...(!fixtureDesk && { accountApexes: () => accountApexesOf(late.cloudConversations) }),
     // A cloud machine has no device's sign-in: a Fin on it posts its notices to the account on the machine's credential.
     ...(config.machineAgentFd !== undefined && { machineNotices: () => machineLink }),
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.
@@ -2967,3 +2969,26 @@ function watchOwnBuild(directories: readonly string[], emit: (event: HostEvent) 
   })
 }
 
+/**
+ * The deliberate Apexes the account lists (`ListedSession.apex`), each with where it runs as the list says it: a
+ * device by its name where this host knows it, or the cloud, and since when its device has been quiet.
+ */
+function accountApexesOf(cloud: { listedRows(): Iterable<ListedSession>; summaries(): LiveSummary[] } | undefined): AccountApex[] {
+  if (!cloud) return []
+  const summaries = new Map(cloud.summaries().map((summary) => [summary.session.id, summary]))
+  return [...cloud.listedRows()].flatMap((row): AccountApex[] => {
+    if (!row.apex) return []
+    const summary = summaries.get(row.session)
+    const description = row.apex.description ?? row.apex.purpose
+    return [{
+      session: row.session,
+      thread: row.thread,
+      name: row.apex.name,
+      ...(description && { description }),
+      place: row.runsOn.kind === "cloud" ? { kind: "cloud" } : { kind: "device", device: row.runsOn.deviceId, ...(summary?.elsewhere && { name: summary.elsewhere }) },
+      ...(summary?.quietSince !== undefined && { quietSince: summary.quietSince }),
+      working: row.state === "working",
+      ...(row.project?.folder && { folder: row.project.folder }),
+    }]
+  })
+}

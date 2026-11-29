@@ -51,9 +51,11 @@ export const PROTOCOL_VERSION = 1
  off. 32 lets a borrower be a Thread in no project, in a `source-ask` or `lent` frame
  (`PROJECTLESS_BORROWER_LINK_VERSION`). 33 lets a `borrow` frame's push be `grants`: a grant reaching the Thread
  changed (`GRANTS_PUSH_LINK_VERSION`). 34 lets a listed Apex say its whole description, what it covers and doesn't
- * below its line (`description`, `APEX_DESCRIPTION_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
+ * below its line (`description`, `APEX_DESCRIPTION_VERSION`). 35 lets a host post mail from one of its Apexes to another's
+ * Session for the account to hold and deliver (`apex-mail.ts`, `APEX_MAIL_LINK_VERSION`). Every envelope stays at
+ * `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 34
+export const LINK_VERSION = 35
 
 /** The first link version a runtime may send `activity` on; a gateway that agreed less never sees one. */
 export const ACTIVITY_VERSION = 2
@@ -242,6 +244,13 @@ export const GRANTS_PUSH_LINK_VERSION = 33
  * gateway that agreed less gets the Apex with its first line alone (`purpose`), as before.
  */
 export const APEX_DESCRIPTION_VERSION = 34
+
+/**
+ * The first link version whose gateway holds mail between Apexes (`apex-mail.ts`). Nothing on the link itself changes:
+ * mail is posted over HTTP, which a gateway before this has no path for, so a host posts it only once its link agreed
+ * this. Whether a host takes mail from the account is its own word, in what it advertises (`APEX_MAIL_CAPABILITY`).
+ */
+export const APEX_MAIL_LINK_VERSION = 35
 
 /**
  * The link versions this build can speak. A gateway keeps older versions working for runtimes that wake

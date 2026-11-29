@@ -97,6 +97,8 @@ const ALLOWED: readonly string[] = [
   "mako:agents-capabilities",
   "mako:agents-place",
   "mako:agents-notice",
+  // Mail from another host's Apex, which the account alone delivers (`APEX_MAIL_OP`).
+  "mako:apex-mail",
   "mako:agents-cancel",
   "mako:agents-start",
   "mako:agents-list",
@@ -164,6 +166,8 @@ export const MACHINE_REFUSED = "A machine runs no Thread here, so it calls neith
  * actor, so this is no proof on its own: what it opens is only what the gateway sends a host as itself. To a machine
  * (the gateway's `#callMachine`) that is reading a conversation's state and a Thread's departure or stay. To a device
  * it is a Fin's notice the account held for its Apex's Session (`mako:agents-notice` as `TREE_NOTICE_OP` delivers it),
+ * or mail another host's Apex sent one of its Sessions (`mako:apex-mail` as `APEX_MAIL_OP` delivers it), held to the
+ * same rule,
  * and nothing else of an agent's door, never a start. A host can't tell an operation the gateway made from one a
  * borrower wrote, so the notice rests on the account's own rule that a lease's calls reach a device only as the
  * operations of what it lent (a simulator's): under it a notice with this id is the account's alone. `Agents.notice`
@@ -178,7 +182,7 @@ export const GATEWAY_RUNTIME = "gateway:"
  */
 export const GATEWAY_RUNTIME_ALLOWED: ReadonlySet<string> = new Set([
   "mako:live-state", "mako:move-depart", "mako:move-stay", "mako:move-stage", "mako:move-arrive", "mako:move-ready", "mako:move-follow",
-  "mako:agents-notice",
+  "mako:agents-notice", "mako:apex-mail",
 ])
 
 /** Whether a runtime caller (`runtimeId`) may make `channel`: a borrower its simulator, the gateway also its moves and its notices. */

@@ -623,6 +623,13 @@ const inputs = {
             z.literal("interrupt"),
           ])
           .optional(),
+        kind: z
+          .union([z.literal("ask"), z.literal("handoff"), z.literal("fyi")])
+          .optional(),
+        re: z.string().optional(),
+        task: z.string().optional(),
+        by: z.string().optional(),
+        why: z.string().optional(),
         reply: z.literal("none").optional(),
         expects: z.literal("answer").optional(),
         context: z.array(z.object({ thread: z.string() })).optional(),
@@ -910,6 +917,53 @@ const inputs = {
   "mako:apex-describe-draft": () => z.tuple([z.string()]),
   "mako:apex-gather": () =>
     z.tuple([z.string(), z.array(z.string()), z.boolean().optional()]),
+  "mako:apex-mail": () =>
+    z.tuple([
+      z.object({
+        mail: z.object({
+          id: z.string(),
+          account: z.string().optional(),
+          team: z.string().optional(),
+          from: z.object({
+            session: z.string(),
+            thread: z.string(),
+            name: z.string(),
+            handle: z.string().optional(),
+          }),
+          to: z.object({ session: z.string(), name: z.string().optional() }),
+          kind: z.union([
+            z.literal("ask"),
+            z.literal("answer"),
+            z.literal("handoff"),
+            z.literal("fyi"),
+          ]),
+          re: z.string().optional(),
+          chain: z.object({
+            root: z.string(),
+            hop: z.number(),
+            path: z.array(z.string()),
+          }),
+          task: z.string().optional(),
+          text: z.string(),
+          by: z.number().optional(),
+          deliver: z.union([z.literal("queue"), z.literal("steer")]).optional(),
+          why: z.string().optional(),
+        }),
+        account: z.string(),
+        seq: z.number(),
+        at: z.number(),
+        place: z.union([
+          z.object({ kind: z.literal("device"), device: z.string() }),
+          z.object({ kind: z.literal("cloud"), thread: z.string() }),
+        ]),
+        returned: z
+          .object({
+            why: z.union([z.literal("archived"), z.literal("undelivered")]),
+            at: z.number(),
+          })
+          .optional(),
+      }),
+    ]),
   "mako:apex-plan-answer": () =>
     z.tuple([z.string(), z.string(), z.number(), z.string()]),
   "mako:apex-plan-check": () =>
@@ -3940,6 +3994,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-demote", "conversations"],
   ["mako:apex-describe-draft", "conversations"],
   ["mako:apex-gather", "conversations"],
+  ["mako:apex-mail", "conversations"],
   ["mako:apex-plan-answer", "conversations"],
   ["mako:apex-plan-check", "conversations"],
   ["mako:apex-plan-read", "conversations"],

@@ -3,6 +3,7 @@ import type { AutomationCloudApi } from "../workspaces/index.js"
 import type { CloudFinAnswer, CloudFinPlace, CloudFinPlaced, CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
 import type { SourceProjectCommand, SourceProjectReceipt } from "@mako/protocol/source-project"
 import type { TreeEdgeAnswer, TreeEdgeAsk, TreeNoticeAnswer } from "@mako/protocol/tree-notices"
+import type { ApexMailAnswer } from "@mako/protocol/apex-mail"
 import type { JsonValue } from "../contracts/json.js"
 import type { Advertisement, ClientSessionOverSockets } from "@mako/protocol"
 import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
@@ -164,6 +165,12 @@ export interface CloudAccount {
   holdsTreeNotices?(): boolean
   /** A notice of a Fin this Mac runs, posted to the account for its Apex's Session (`CloudAccounts.postTreeNotice`); `unserved` from a gateway with no path for it. */
   postTreeNotice?(notice: JsonValue): Promise<{ answer: TreeNoticeAnswer; retryAfterMs?: number } | "unserved">
+  /** Whether the account holds mail between Apexes, as this Mac's runtime link last agreed (`CloudAccounts.holdsApexMail`). */
+  holdsApexMail?(): boolean
+  /** A message from one of this Mac's Apexes to another's Session (`CloudAccounts.postApexMail`); `unserved` from a gateway with no path for it. */
+  postApexMail?(mail: JsonValue): Promise<ApexMailAnswer | "unserved">
+  /** This Mac's account, while it's signed in. */
+  accountId?(): string | undefined
   /** The account's record of a Fin this Mac placed elsewhere, kept or ended (`CloudAccounts.treeEdge`); `unserved` from a gateway that keeps none. */
   treeEdge?(ask: TreeEdgeAsk): Promise<TreeEdgeAnswer | "unserved">
   /** The person's access choices as the account keeps them, or null from a cloud that doesn't keep them yet. */
@@ -505,6 +512,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     holdsTreeNotices: () => cloud.holdsTreeNotices(),
     postTreeNotice: (notice) => cloud.postTreeNotice(notice),
     treeEdge: (ask) => cloud.treeEdge(ask),
+    holdsApexMail: () => cloud.holdsApexMail(),
+    postApexMail: (mail) => cloud.postApexMail(mail),
+    accountId: () => cloud.accountId(),
     accessChoices: () => cloud.accessChoices(),
     chooseAccess: (choices, fill) => cloud.chooseAccess(choices, fill),
     preferences: () => cloud.preferences(),

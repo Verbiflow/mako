@@ -40,6 +40,22 @@ import { lendableAt } from "./runtime-frames.js"
 import { type SshClient, SshIncoming, SshOutgoing, SshRefusedError, type SshStream } from "./ssh.js"
 import type { SessionsReport } from "./thread-listing.js"
 import {
+  type ApexMail,
+  type ApexMailAnswer,
+  ApexMailAnswerSchema,
+  type ApexMailDelivery,
+  ApexMailDeliverySchema,
+  ApexMailSchema,
+  admitApexMail,
+  apexMailAck,
+  apexMailCounts,
+  apexMailDisposal,
+  apexMailFits,
+  apexMailOperation,
+  APEX_MAIL_KEPT_MS,
+  takesApexMail,
+} from "./apex-mail.js"
+import {
   type HeldTreeNotice,
   type KeptTreeEdge,
   type LastTreeNotice,
@@ -128,7 +144,21 @@ export type FakeGatewayOptions = {
   lingerMs?: number
   /** The link versions this gateway speaks (`SUPPORTED_VERSIONS` unless given): an older gateway's, to hold a runtime to it. */
   versions?: VersionRange
+  /** The account this gateway is: mail naming another is `forbidden`. Any, unless given. */
+  account?: string
 }
+
+/**
+ * Who posts a message between Apexes, as its credential says: one of the account's devices, or the machine of a cloud
+ * Thread, by the runtime that reports its Sessions (`runtimeId`) and its cloud Thread.
+ */
+export type FakeMailSender = { kind: "device"; device: string } | { kind: "cloud"; thread: string; runtimeId: string }
+
+/** The account a fake gateway made with none stamps on mail. */
+const ACCOUNTLESS = "00000000-0000-4000-8000-000000000000"
+
+/** What the account holds for one Session of Apex mail (`apex-mail.ts`). */
+type MailBox = { head: number; held: ApexMailDelivery[]; run: number; delivering: boolean; again: boolean }
 
 type Thread = {
   stream: StreamId
@@ -192,6 +222,8 @@ type Connection = {
   version: number | undefined
   /** Whether this link's last `advertise` said it takes notices from the account (`TREE_NOTICES_CAPABILITY`). */
   takesNotices: boolean
+  /** Whether it said it takes mail between Apexes (`APEX_MAIL_CAPABILITY`). */
+  takesMail?: boolean
   correlationId: string
   closed: boolean
   inbox: Inbox<GatewayFrame>
@@ -266,6 +298,17 @@ export type FakeGateway = Omit<GatewayUnderTest, "connectClient"> & {
   heldNotices(session: string): TreeNoticeDelivery[]
   /** What was put aside for an Apex's Session (its owner answered `conflict`, or `unknown-child` for an hour), oldest first. */
   deadNotices(session: string): FakeDeadNotice[]
+  /**
+   * A message from one Apex to another posted (a device to `APEX_MAIL_PATH`, a machine to `machineMailPath`), by a
+   * sender as its credential names it: admitted under the rules (`admitApexMail`) or refused at once, and delivered to
+   * whoever owns the addressee's Session when there is one that takes mail. The sender must own the Session it says it's
+   * from, as the runtimes' reports say.
+   */
+  postApexMail(sender: FakeMailSender, body: string): Promise<ApexMailAnswer>
+  /** What's held for a Session, as it would be delivered, in order. */
+  heldMail(session: string): ApexMailDelivery[]
+  /** Mail held past `APEX_MAIL_KEPT_MS` goes back to its senders, as the account's alarm does: how many went. */
+  sweepApexMail(): number
 }
 
 export function createFakeGateway(
@@ -319,6 +362,15 @@ export function createFakeGateway(
   /** The highest number any session stream gave: a new stream's numbers start above it, and above the clock. */
   let liveHead = 0
   const nowMs = () => now().getTime()
+  /** By addressee Session: the Apex mail held for it. */
+  const mailBoxes = new Map<string, MailBox>()
+  /** By `sender>recipient`: the last message admitted, and when its non-answers went (a day of them). */
+  const mailLast = new Map<string, { id: string; seq: number }>()
+  const mailPair = new Map<string, number[]>()
+  /** By sender Session: when its last hour of messages went. */
+  const mailSent = new Map<string, number[]>()
+  /** By `sender>recipient>root`: how many asks the sender put to the recipient in that chain. */
+  const mailAsks = new Map<string, number>()
   const lingerMs = options.lingerMs ?? LINGER_MS
   /** A stream nobody watched for `LINGER_MS` goes, and its runtime is told; true if any went. */
   const sweepStreams = () => {
@@ -581,10 +633,57 @@ export function createFakeGateway(
   /** A Session has another owner now: what's held for it goes to that one, whatever was under way to the one before. */
   const noticesMoved = (session: string) => {
     const box = mailboxes.get(session)
+    const mail = mailBoxes.get(session)
+    if (mail) {
+      mail.run += 1
+      mail.delivering = false
+      deliverMail(session)
+    }
     if (!box) return
     box.run += 1
     box.delivering = false
     deliverNotices(session)
+  }
+  const mailBox = (session: string): MailBox => {
+    let found = mailBoxes.get(session)
+    if (!found) mailBoxes.set(session, (found = { head: 0, held: [], run: 0, delivering: false, again: false }))
+    return found
+  }
+  /** A held message goes back to its sender's own Session as returned, once: one already returned is dropped. */
+  const returnMail = (delivery: ApexMailDelivery, why: "undelivered" | "archived") => {
+    if (delivery.returned) return
+    const back = mailBox(delivery.mail.from.session)
+    back.head += 1
+    back.held.push(ApexMailDeliverySchema.parse({ ...delivery, seq: back.head, returned: { why, at: nowMs() } }))
+    deliverMail(delivery.mail.from.session)
+  }
+  /** Sends what's held for a Session to its owner, one at a time and in order, each waiting for the last one's answer. */
+  const deliverMail = (session: string) => {
+    const box = mailBoxes.get(session)
+    if (!box?.held.length) return
+    if (box.delivering) return void (box.again = true)
+    box.delivering = true
+    void (async (run: number) => {
+      do {
+        box.again = false
+        let after = 0
+        for (;;) {
+          const next = box.held.find((held) => held.seq > after)
+          const owner = runtimes.get(sessionOwners.get(session)?.runtime ?? "")
+          if (!next || !owner?.runtimeId || !owner.takesMail) break
+          after = next.seq
+          const reply = await route(apexMailOperation(next, { id: crypto.randomUUID(), target: { kind: "runtime", runtimeId: owner.runtimeId }, actor: { kind: "runtime", runtimeId: `gateway:${next.mail.from.thread}` }, correlationId: crypto.randomUUID() }))
+          if (box.run !== run) return
+          const ack = apexMailAck(reply)
+          if (!ack) break
+          const disposal = apexMailDisposal(ack, nowMs() - (next.returned?.at ?? next.at), next.returned !== undefined)
+          if (disposal === "keep") break
+          box.held.splice(box.held.indexOf(next), 1)
+          if (disposal === "return") returnMail(next, "archived")
+        }
+      } while (box.again)
+      box.delivering = false
+    })(box.run)
   }
   /** A runtime's report of its Sessions, read for who owns each (`sessionOwners`). */
   const ownSessions = (runtimeId: string, report: SessionsReport) => {
@@ -811,6 +910,9 @@ export function createFakeGateway(
       connection.takesNotices = takesTreeNotices(advertisement.capabilities)
       if (connection.takesNotices)
         for (const [session, owner] of sessionOwners) if (owner.runtime === connection.runtimeId) deliverNotices(session)
+      connection.takesMail = takesApexMail(advertisement.capabilities)
+      if (connection.takesMail)
+        for (const [session, owner] of sessionOwners) if (owner.runtime === connection.runtimeId) deliverMail(session)
       return
     }
     if (frame.type === "live") {
@@ -1256,6 +1358,13 @@ export function createFakeGateway(
     },
     archiveTree: (session) => {
       archivedTrees.add(session)
+      const mail = mailBoxes.get(session)
+      if (mail) {
+        const held = mail.held.splice(0)
+        mail.run += 1
+        mail.delivering = false
+        for (const each of held) returnMail(each, "archived")
+      }
       const box = mailboxes.get(session)
       if (!box) return
       box.held = []
@@ -1376,6 +1485,59 @@ export function createFakeGateway(
     },
     heldNotices: (session) => (mailboxes.get(session)?.held ?? []).map(deliveryOf),
     deadNotices: (session) => [...(mailboxes.get(session)?.dead ?? [])],
+    async postApexMail(sender, body) {
+      const answer = (said: ApexMailAnswer) => ApexMailAnswerSchema.parse(JSON.parse(JSON.stringify(said)))
+      if (!apexMailFits(body)) return answer({ admitted: false, reason: "too-large" })
+      const mail = readMail(body)
+      if (!mail) return answer({ admitted: false, reason: "invalid" })
+      if (mail.team !== undefined) return answer({ admitted: false, reason: "team" })
+      // Who it's from is the credential's word: the Session it says it's from must be the poster's, as the reports say.
+      const poster = sender.kind === "device" ? `d-${sender.device}` : sender.runtimeId
+      if ((options.account !== undefined && mail.account !== undefined && mail.account !== options.account) || sessionOwners.get(mail.from.session)?.runtime !== poster) return answer({ admitted: false, reason: "forbidden" })
+      if (archivedTrees.has(mail.to.session)) return answer({ admitted: false, reason: "gone" })
+      const at = nowMs()
+      const pairKey = `${mail.from.session}>${mail.to.session}`
+      const box = mailBox(mail.to.session)
+      const own = box.held.filter((each) => !each.returned && each.mail.from.session === mail.from.session).map((each) => ({ id: each.mail.id, seq: each.seq, mail: each.mail }))
+      const others = new Set(box.held.flatMap((each) => (each.mail.from.session === mail.from.session ? [] : [each.mail.from.session]))).size
+      const asksKey = `${pairKey}>${mail.chain.root}`
+      const last = mailLast.get(pairKey)
+      const admitted = admitApexMail({ own, others, head: box.head, pair: mailPair.get(pairKey) ?? [], sender: mailSent.get(mail.from.session) ?? [], chainAsks: mailAsks.get(asksKey) ?? 0, ...(last && { last }) }, mail, at)
+      if (!admitted.admitted) return answer({ admitted: false, reason: admitted.reason, ...(admitted.retryAt !== undefined && { retryAt: admitted.retryAt }) })
+      const ownerOf = runtimes.get(sessionOwners.get(mail.to.session)?.runtime ?? "")
+      const held = { online: Boolean(ownerOf?.takesMail && !ownerOf.closed), place: (sessionOwners.get(mail.to.session)?.runtime ?? "d-").startsWith("d-") ? "device" as const : "cloud" as const }
+      if (admitted.does === "nothing") return answer({ admitted: true, seq: admitted.seq, owner: held })
+      box.head = admitted.seq
+      box.held.push(ApexMailDeliverySchema.parse({ mail, account: options.account ?? ACCOUNTLESS, seq: admitted.seq, at, place: sender.kind === "device" ? { kind: "device", device: sender.device } : { kind: "cloud", thread: sender.thread } }))
+      mailLast.set(pairKey, { id: mail.id, seq: admitted.seq })
+      if (apexMailCounts(mail)) mailPair.set(pairKey, [...(mailPair.get(pairKey) ?? []).filter((each) => each > at - 24 * 60 * 60_000), at])
+      mailSent.set(mail.from.session, [...(mailSent.get(mail.from.session) ?? []).filter((each) => each > at - 60 * 60_000), at])
+      if (mail.kind === "ask") mailAsks.set(asksKey, (mailAsks.get(asksKey) ?? 0) + 1)
+      deliverMail(mail.to.session)
+      return answer({ admitted: true, seq: admitted.seq, owner: held })
+    },
+    heldMail: (session) => [...(mailBoxes.get(session)?.held ?? [])],
+    sweepApexMail: () => {
+      let went = 0
+      for (const box of mailBoxes.values()) for (const each of box.held.slice()) {
+        // A returned message waits its own seven days from when it came back.
+        if (nowMs() - (each.returned?.at ?? each.at) < APEX_MAIL_KEPT_MS) continue
+        box.held.splice(box.held.indexOf(each), 1)
+        returnMail(each, "undelivered")
+        went += 1
+      }
+      return went
+    },
+  }
+}
+
+/** A posted body as the message between Apexes it is, or undefined when it isn't JSON or isn't one. */
+function readMail(body: string): ApexMail | undefined {
+  try {
+    return ApexMailSchema.safeParse(JSON.parse(body)).data
+  } catch {
+    // Not JSON: no message.
+    return undefined
   }
 }
 

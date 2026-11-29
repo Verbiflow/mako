@@ -1315,6 +1315,37 @@ export type AgentsCancelled = { cancelled: true; fin?: AgentsPlaced } | AgentRef
 /** Heard, once: a refusal that isn't `stale-owner` leaves it in the Fin's device's outbox, to be sent again. */
 export type AgentsNoticed = { heard: true; deduped?: true } | AgentRefused
 
+/**
+ * `mako:apex-mail`: a message from another host's Apex, held by the account for a Session this host owns and delivered
+ * by the account alone (`@mako/protocol/apex-mail`'s `ApexMailDeliverySchema`, read again there before anything is
+ * kept). `returned`: one of this host's own, given back because its recipient never took it.
+ */
+export interface ApexMailCall {
+  mail: {
+    id: string
+    account?: string
+    team?: string
+    from: { session: string; thread: string; name: string; handle?: string }
+    to: { session: string; name?: string }
+    kind: "ask" | "answer" | "handoff" | "fyi"
+    re?: string
+    chain: { root: string; hop: number; path: string[] }
+    task?: string
+    text: string
+    by?: number
+    deliver?: "queue" | "steer"
+    why?: string
+  }
+  account: string
+  seq: number
+  at: number
+  place: { kind: "device"; device: string } | { kind: "cloud"; thread: string }
+  returned?: { why: "undelivered" | "archived"; at: number }
+}
+
+/** What this host answers the account's delivery of a message (`ApexMailAckSchema`). */
+export type ApexMailAcked = { heard: true; deduped?: true } | { refused: "stale-owner" | "unknown-recipient" | "archived"; why: string }
+
 /** A refusal is an answer, not an error, so every door says it the same way. */
 export type AgentRefusalReason =
   | "place-unavailable"
@@ -1332,6 +1363,12 @@ export type AgentRefusalReason =
   | "conflict"
   | "stale-owner"
   | "rate-limited"
+  /** A task passed through as many Apexes as one may (`APEX_MAIL_HOPS`): it's the sender's or the person's now. */
+  | "loop"
+  /** Handing a task back to the Apex it came from: the person's call. */
+  | "handback"
+  /** Replying to an answer, which is owed nothing. */
+  | "answered"
   | "unavailable"
   | "unsupported"
   /** It would edit files another of the caller's Fins at work edits, or the caller changed (`AgentsStartInput.touches`). */
