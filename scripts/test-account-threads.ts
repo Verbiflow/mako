@@ -718,6 +718,22 @@ test("an Apex's row says its Fins; a change to them alone waits a quarter second
   assert.equal(conversationShown({ session: { id: "apex", status: "running" }, working: "running", waitingOn: () => undefined, fins: () => undefined }).fins, undefined)
 })
 
+test("a Thread's Fins go on its newest Session's row alone, not each of its rows: one roster in the list, however many Sessions", async () => {
+  const roster: ListedFin[] = Array.from({ length: 65 }, (_, n) => ({ thread: ThreadIdSchema.parse(uuid(500 + n)), name: `Fin ${n} looking at the build`, harness: "claude", state: { kind: "done", line: "Found the cause and fixed it in the reporter" }, startedAt: new Date(NOW - n * 60_000).toISOString() }))
+  // An Apex's Thread as this Mac's busiest is: 14 Sessions, each row made with the Thread's whole roster.
+  const sessions = Array.from({ length: 14 }, (_, n): ReportedSession => ({ ...row(n + 1), order: n, fins: roster }))
+  const sent: SessionsReport[] = []
+  const publisher = new SessionPublisher({ rows: () => sessions, now: () => NOW, reportNow: () => {}, schedule: () => {} })
+  publisher.report({ link: await newLink(), served: { version: 19, sessions: (report: SessionsReport) => (sent.push(report), true), ephemeral: () => false, live: () => true } })
+  const listed = sent.flatMap((report) => report.listed)
+  assert.deepEqual(listed.filter((each) => each.fins).map((each) => each.session), [uuid(14)], "on the newest Session's row")
+  assert.deepEqual(listed.find((each) => each.fins)?.fins, roster, "whole")
+  const bytes = (rows: readonly ReportedSession[]) => Buffer.byteLength(JSON.stringify(rows))
+  console.log(`a Thread of 14 Sessions and 65 Fins: ${bytes(sessions)} bytes listed before, ${bytes(listed)} now`)
+  assert.ok(bytes(listed) * 5 < bytes(sessions))
+  assert.deepEqual(publisher.named()?.filter((each) => each.fins).length, 1, "and so in the list this host's other readers take")
+})
+
 test("a row's Fins read on another device count, order and say each Fin as its owner's roster does, for any roster", () => {
   const cut = (line: string | undefined) => line?.slice(0, 100)
   // SAFETY: a blocked Fin's ask, filled only as far as `listedFinState` reads it (it drops the ask whole).
