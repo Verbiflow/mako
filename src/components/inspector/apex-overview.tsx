@@ -3,7 +3,7 @@ import { useExit } from "@/components/ui/exit-motion"
 import { Fragment, memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react"
 import { DIGEST_HEADINGS } from "@mako/host/contracts/apexes"
 import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
-import { useApex, usePlanNeedsCount } from "@/state/apexes"
+import { openPromoteApex, useApex, usePlanNeedsCount } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon } from "lucide-react"
 import { APEX_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
 import { askWords, childGroup, childLine, childStateOf, childWord, openAsk, rollup, rollupLabel, rollupLine, sameRollup } from "@mako/host/contracts/children"
@@ -121,7 +121,27 @@ export function ApexOverview({
       {deliberate ? <BetweenSection apex={deliberate} /> : null}
       {deliberate ? <PlanSection apex={deliberate} /> : null}
       {deliberate ? <RulesSection apex={deliberate} /> : null}
+      {!deliberate && conversation && counts.total >= KEEPS_NOTES_AT ? <KeepNotes conversation={conversation} title={apexTitle} /> : null}
     </section>
+  )
+}
+
+/** How many Fins a Thread leads before its Overview offers it a plan and rules of its own. */
+const KEEPS_NOTES_AT = 3
+
+/**
+ * A Thread that leads Fins but isn't a deliberate Apex keeps no plan or rules: each new session of it starts from its
+ * history alone, and what the person corrected is gone after a compaction. One quiet line where a deliberate Apex's
+ * Plan and Rules sit, and the one action that gives it them (Make this an Apex, which keeps its history and Fins).
+ */
+function KeepNotes({ conversation, title }: { conversation: string; title: string }) {
+  return (
+    <div data-apex-keep-notes className="flex min-h-7 items-center gap-1.5 px-2 text-label text-faint">
+      <span className="min-w-0 truncate">No plan or rules kept between sessions</span>
+      <button type="button" data-apex-keep-notes-promote onClick={() => openPromoteApex(conversation, title)} className="pressable -mr-1.5 ml-auto shrink-0 px-1.5 py-0.5 text-faint hover:bg-fill-hover hover:text-foreground">
+        Make it an {APEX_WORD}
+      </button>
+    </div>
   )
 }
 
