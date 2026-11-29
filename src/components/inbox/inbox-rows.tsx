@@ -16,7 +16,8 @@ import { ASK_TOUCH, runChoice, type AskCard as AskWords } from "@/lib/ask-card"
 import { formatRelative, workspaceName } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { agentAskCard } from "@/state/agent-asks"
-import { checkPlan, openNewApex, planKey, type PlanAsk } from "@/state/apexes"
+import { checkPlan, openNewApex, planKey, takeProposedDescription, type PlanAsk } from "@/state/apexes"
+import type { ApexEntry } from "@mako/host/contracts/apexes"
 import { inboxView } from "@/state/inbox-view"
 import { muteCluster } from "@/state/routing"
 import { clusterWords, type ClusterProposal } from "@mako/host/contracts/routing"
@@ -378,6 +379,34 @@ export function ClusterRow({ proposal, now, selected, onSelect }: { proposal: Cl
         </span>
       </div>
       <p className={cn("pl-7 text-ui", selected ? "line-clamp-5 text-foreground" : "line-clamp-1 text-muted-foreground")}>{proposal.titles.join(" · ")}</p>
+    </ListRow>
+  )
+}
+
+/**
+ * An Apex's proposed description (`ApexProfile.proposed`), in the Inbox's Proposed: who proposes it and why, with Use
+ * this; Open shows it in the Apex's Overview, word by word, to edit there.
+ */
+export function DescriptionProposalRow({ apex, selected, onSelect, onOpen }: { apex: ApexEntry; selected: boolean; onSelect: (key: string) => void; onOpen: () => void }) {
+  const key = `described:${apex.thread}`
+  const proposed = apex.proposed
+  if (!proposed) return null
+  return (
+    <ListRow rowKey={key} selected={selected} data-inbox-described={apex.name} onClick={() => onSelect(key)} className="h-auto flex-col items-stretch gap-1 py-2">
+      <div className="flex h-5 min-w-0 items-center gap-2">
+        <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+          <ApexMark className="size-3.5" />
+        </span>
+        <span className="min-w-0 shrink truncate text-ui font-medium text-foreground">{apex.name} proposes what it handles</span>
+        {proposed.why ? <span className={cn(ROW_META, "min-w-0 shrink-[4] truncate")}>{proposed.why}</span> : null}
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          <Choice n={1} answer="use" primary disabled={false} onClick={() => void takeProposedDescription(apex.thread)}>
+            Use this
+          </Choice>
+          <OpenHint onOpen={onOpen} />
+        </span>
+      </div>
+      <p className={cn("pl-7 text-ui whitespace-pre-wrap", selected ? "line-clamp-6 text-foreground" : "line-clamp-1 text-muted-foreground")}>{proposed.text}</p>
     </ListRow>
   )
 }

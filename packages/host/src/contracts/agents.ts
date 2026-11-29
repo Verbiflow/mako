@@ -174,6 +174,8 @@ export const ChildSpecSchema = z.lazy(() => z.object({
   touches: z.array(z.string().min(1).max(300)).max(50).optional(),
   /** Why it started though it overlapped another Fin's files, as its Apex said (`AgentsStartInput.proceed`). */
   proceed: z.string().min(1).max(300).optional(),
+  /** Why Mako put it where it runs when its Apex named no place (`AgentsStarted.placedBecause`): its row's tip says it. */
+  placedBecause: z.string().min(1).max(300).optional(),
 }))
 export type ChildSpec = z.infer<typeof ChildSpecSchema>
 
@@ -942,7 +944,7 @@ export function childEntry(edge: ThreadParent, thread: ChildThread, journal: Chi
     provider: thread.harness ?? edge.asked.harness ?? edge.run?.harness ?? "unknown",
     observedAt: thread.updatedAt ?? edge.createdAt,
     startedAt: thread.startedAt ?? edge.createdAt,
-    child: { thread: edge.child, name: edge.name, origin: edge.origin, ...(edge.placed && edge.asked.place && { place: edge.asked.place }), ...(thread.session && { session: thread.session }), ...(thread.nativeId && { nativeId: thread.nativeId }), ...(thread.path && { path: thread.path }), ...(thread.conversation && { conversation: thread.conversation }), state: carried(state), ...(edge.tuned?.rerouted?.line && { moved: edge.tuned.rerouted.line }), ...(thread.sharing && { sharing: thread.sharing }), ...(edge.asked.proceed && { proceed: edge.asked.proceed }) },
+    child: { thread: edge.child, name: edge.name, origin: edge.origin, ...(edge.placed && edge.asked.place && { place: edge.asked.place }), ...(thread.session && { session: thread.session }), ...(thread.nativeId && { nativeId: thread.nativeId }), ...(thread.path && { path: thread.path }), ...(thread.conversation && { conversation: thread.conversation }), state: carried(state), ...(edge.tuned?.rerouted?.line && { moved: edge.tuned.rerouted.line }), ...(thread.sharing && { sharing: thread.sharing }), ...(edge.asked.proceed && { proceed: edge.asked.proceed }), ...(edge.asked.placedBecause && { placedBecause: edge.asked.placedBecause }) },
   }
   entry.detail = edge.asked.brief.objective.slice(0, 8192)
   const model = thread.model ?? edge.asked.model

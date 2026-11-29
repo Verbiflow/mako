@@ -1952,7 +1952,9 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   // ── AgentOperations ──
 
-  start(caller: AgentCaller, input: AgentsStartInput): Promise<AgentsStartResult> {
+  start(caller: AgentCaller, given: AgentsStartInput): Promise<AgentsStartResult> {
+    // Why Mako placed a Fin is Mako's own word, never a caller's.
+    const input = withoutPlacedBecause(given)
     return input.mode === "wait" ? this.startWaiting(caller, input) : this.admitOnce(caller, input)
   }
 
@@ -2161,7 +2163,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const fresh = !store.edges().byOp(op) && !store.queuedSpawns().some((spawn) => spawn.op === op)
     const chosen = input.place === undefined && input.queue !== true && !input.after?.length && fresh ? await this.placeByFacts(apex, input) : undefined
     if (chosen && "place" in chosen) {
-      const placed = await this.admitAway(apex, { ...input, place: chosen.place }, start, chosen.place)
+      const placed = await this.admitAway(apex, { ...input, place: chosen.place, placedBecause: chosen.because.slice(0, 300) }, start, chosen.place)
       return "refused" in placed ? placed : { ...placed, placedBecause: chosen.because }
     }
     if (chosen) start.facts = chosen.facts
@@ -2494,6 +2496,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         ...(input.wake && { wake: input.wake }),
         ...(input.touches?.length && { touches: input.touches }),
         ...(input.proceed && { proceed: input.proceed }),
+        ...(input.placedBecause && { placedBecause: input.placedBecause }),
       },
       op,
       startedBy: { kind: "agent", session },
@@ -10097,3 +10100,11 @@ const CLOUD_CLOSED = {
   unresolved: "its room couldn't be read",
   unavailable: "its room couldn't be read",
 } as const
+
+/** A start as its caller asked it, without the reason only Mako fills in. */
+function withoutPlacedBecause(input: AgentsStartInput): AgentsStartInput {
+  if (input.placedBecause === undefined) return input
+  const asked = { ...input }
+  delete asked.placedBecause
+  return asked
+}

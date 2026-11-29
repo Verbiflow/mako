@@ -393,3 +393,19 @@ export function useApexNamed(ref: string | undefined): string | undefined {
   if (!ref) return undefined
   return apexes.find((apex) => apexNamedBy(apex, ref))?.name ?? ref
 }
+
+/** The person takes the description their Apex proposed: it's its description now, and the proposal goes. */
+export async function takeProposedDescription(thread: string): Promise<boolean> {
+  const answer = await getMako().useApexProposal(thread).catch((error: Error) => ({ refused: "failed" as const, why: error.message }))
+  if ("refused" in answer) {
+    toast(answer.why)
+    return false
+  }
+  return true
+}
+
+/** × on a proposed description: it goes, and the Apex hears once that it was dismissed. */
+export async function dismissProposedDescription(thread: string): Promise<void> {
+  const answer = await getMako().dismissApexProposal(thread).catch((error: Error) => ({ refused: "failed" as const, why: error.message }))
+  if ("refused" in answer) toast(answer.why)
+}

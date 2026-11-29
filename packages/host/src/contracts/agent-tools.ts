@@ -20,6 +20,8 @@ import { TOUCHES_LIMIT } from "./fin-overlap.js"
 /** Filled by a door, never by the model: the folder a Fin starts in when none is named. */
 interface DoorFilled {
   cwd?: string
+  /** Filled by Mako when it chose the place itself (`placeByFacts`), never by the model: kept on the Fin's edge for its row. */
+  placedBecause?: string
 }
 
 export interface AgentsStartInput extends DoorFilled {

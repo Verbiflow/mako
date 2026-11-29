@@ -12,6 +12,8 @@ import { FIELD, Segmented } from "@/components/ui/kit"
 import { roughTokens } from "@/lib/role-rules"
 import { cn } from "@/lib/utils"
 import { useRailAcp, threadChildren } from "@/state/acp-state"
+import { dismissProposedDescription, takeProposedDescription } from "@/state/apexes"
+import { wordDiff, wordChange } from "@/lib/word-diff"
 import { checkPlan, forgetMemory, loadBetween, markSeen, readPlan, readRules, savePlan, saveRule, updateApex, useApexDigest, useApexElsewhere, useApexes, useBetween, useSeenSince, type ApexElsewhere } from "@/state/apexes"
 import { acp } from "@/state/acp"
 import { useAcpConversation } from "@/state/acp-state"
@@ -74,6 +76,7 @@ function ApexFields({ apex }: { apex: ApexEntry }) {
     if (next !== saved) void updateApex(apex.thread, { description: next || null })
   }
   const folder = apex.folder?.split("/").filter(Boolean).at(-1)
+  const describeRef = useRef<HTMLTextAreaElement>(null)
   return (
     <div data-apex-header className="flex flex-col gap-0.5 px-2 pt-2 pb-3">
       <input
@@ -96,12 +99,59 @@ function ApexFields({ apex }: { apex: ApexEntry }) {
           })}
           placeholder="Add what it handles so work finds it"
           rows={1}
+          textareaRef={describeRef}
           className=" bg-transparent hover:bg-fill-hover focus-within:bg-raised"
         />
         <span className="flex items-baseline gap-2 px-2.5 text-label text-faint">
           {folder}
           <span className="ml-auto"><DescriptionCount value={description} /></span>
         </span>
+      </div>
+      {apex.proposed ? (
+        <ProposedDescription
+          apex={apex}
+          proposed={apex.proposed}
+          onEdit={(text) => {
+            setDescription(text)
+            requestAnimationFrame(() => describeRef.current?.focus())
+          }}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * What the Apex proposes it handles (`ApexProfile.proposed`, design §6, §33.6): a quiet line under the description,
+ * "Proposed by Mobile", what changes and why, the words it adds and takes away, then Use this, Edit (its words in the
+ * field above, to change before saving) and ×. Nothing changes until the person says; a dismissal is told to the Apex.
+ */
+function ProposedDescription({ apex, proposed, onEdit }: { apex: ApexEntry; proposed: NonNullable<ApexEntry["proposed"]>; onEdit: (text: string) => void }) {
+  const runs = useMemo(() => wordDiff(apex.description ?? apex.purpose ?? "", proposed.text), [apex.description, apex.purpose, proposed.text])
+  const [busy, setBusy] = useState(false)
+  return (
+    <div data-apex-proposed className="mt-2 flex flex-col gap-1.5 bg-fill-hover px-2.5 py-2">
+      <div className="flex min-w-0 items-baseline gap-2 text-label">
+        <span className="shrink-0 font-medium text-foreground">Proposed by {apex.name}</span>
+        <span className="min-w-0 truncate text-faint">{wordChange(runs)}</span>
+      </div>
+      <p data-apex-proposed-diff className="text-ui leading-snug whitespace-pre-wrap text-muted-foreground">
+        {runs.map((run, index) =>
+          run.mark === "add" ? <ins key={index} className="font-medium text-foreground no-underline">{run.text}</ins>
+            : run.mark === "remove" ? <del key={index} className="text-faint">{run.text}</del>
+            : <span key={index}>{run.text}</span>)}
+      </p>
+      {proposed.why ? <p data-apex-proposed-why className="text-label text-faint">{proposed.why}</p> : null}
+      <div className="flex items-center gap-1 pt-0.5">
+        <button type="button" data-apex-proposed-use disabled={busy} onClick={() => { setBusy(true); void takeProposedDescription(apex.thread).finally(() => setBusy(false)) }} className="pressable flex h-7 items-center bg-foreground px-2.5 text-label font-medium text-background disabled:opacity-50">
+          Use this
+        </button>
+        <button type="button" data-apex-proposed-edit onClick={() => onEdit(proposed.text)} className="pressable flex h-7 items-center px-2 text-label text-muted-foreground hover:bg-fill-selected hover:text-foreground">
+          Edit
+        </button>
+        <button type="button" data-apex-proposed-dismiss aria-label="Dismiss: it keeps its description" title="Dismiss: it keeps its description" onClick={() => void dismissProposedDescription(apex.thread)} className="pressable ml-auto flex size-7 items-center justify-center text-faint hover:bg-fill-selected hover:text-foreground">
+          <XIcon className="size-3.5" />
+        </button>
       </div>
     </div>
   )

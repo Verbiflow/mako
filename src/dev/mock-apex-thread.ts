@@ -253,7 +253,7 @@ export function apexFin(index: number, state: ChildState = CHILDREN[index]!.stat
     name: fixture.name,
     role: "worker",
     origin: "started",
-    asked: { brief: { objective: fixture.objective }, harness: fixture.harness, model: fixture.model, ...(fixture.placed && { place: `device:${PLACED_WHERE}` }) },
+    asked: { brief: { objective: fixture.objective }, harness: fixture.harness, model: fixture.model, ...(fixture.placed && { place: `device:${PLACED_WHERE}`, placedBecause: `on ${PLACED_WHERE}: here is full (9 of 9), and ${PLACED_WHERE} had room for 3 more` }) },
     op: `start:${APEX_SESSION}:${fixture.name}`,
     ...(fixture.placed && { placed: { target: { kind: "device" as const, device: PLACED_DEVICE, name: PLACED_WHERE }, session: PLACED_SESSION, working: false, epoch: 1 } }),
     startedBy: { kind: "agent", session: apex },

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { AskRow, AutomationFailRow, ClusterRow, PlanRow, ReadRow } from "@/components/inbox/inbox-rows"
+import { AskRow, AutomationFailRow, ClusterRow, DescriptionProposalRow, PlanRow, ReadRow } from "@/components/inbox/inbox-rows"
 import { ListPage, ListSection } from "@/components/ui/list"
 import { useListKeys, walkedRows } from "@/components/ui/use-list-keys"
 import { workspaceName } from "@/lib/format"
@@ -7,7 +7,8 @@ import { useHarnessIdentity } from "@/lib/harness-label"
 import type { ThreadRef } from "@/lib/types"
 import { everyWhileShown } from "@/lib/window-shown"
 import { acp } from "@/state/acp"
-import { planKey, useApexPlanAsks, type PlanAsk } from "@/state/apexes"
+import { planKey, useApexList, useApexPlanAsks, type PlanAsk } from "@/state/apexes"
+import type { ApexEntry } from "@mako/host/contracts/apexes"
 import { useAutomations } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
 import { forgetRead, readToday, useInboxRead, type ReadEntry } from "@/state/inbox-read"
@@ -108,6 +109,7 @@ function InboxPane() {
   const planAsks = useApexPlanAsks()
   const failedAutomations = useFailedAutomations()
   const clusters = useRouting((state) => state.clusters)
+  const proposing = useApexList().filter((apex) => apex.proposed)
   // Unowned work that proposes a new Apex: counted on the host, read as the Inbox shows and every few minutes after.
   useEffect(() => {
     void loadClusters()
@@ -128,6 +130,11 @@ function InboxPane() {
     if (!ask.apex.conversation) return
     inboxView.close()
     acp.open(ask.apex.conversation)
+  }
+  const openApexOverview = (apex: ApexEntry) => {
+    if (!apex.conversation) return
+    inboxView.close()
+    acp.open(apex.conversation)
   }
   const openAutomation = (each: FailedAutomation) => {
     inboxView.close()
@@ -189,7 +196,8 @@ function InboxPane() {
 
   const needs = inboxCount(model, planAsks)
   const toRead = model.toRead.length + failedAutomations.length
-  const empty = !needs && !toRead && !today.length && !clusters.length
+  const proposed = clusters.length + proposing.length
+  const empty = !needs && !toRead && !today.length && !proposed
   return (
     <section data-inbox aria-label="Inbox" className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
       <ListPage scrollRef={root} title="Inbox" summary={<span data-inbox-summary>{summary(needs, toRead)}</span>} summaryTone={needs ? "attention" : "faint"}>
@@ -208,8 +216,11 @@ function InboxPane() {
             ))}
           </ListSection>
         ) : null}
-        {clusters.length ? (
-          <ListSection label="Proposed" count={clusters.length} data-inbox-section="proposed">
+        {proposed ? (
+          <ListSection label="Proposed" count={proposed} data-inbox-section="proposed">
+            {proposing.map((apex) => (
+              <DescriptionProposalRow key={apex.thread} apex={apex} selected={selected === `described:${apex.thread}`} onSelect={select} onOpen={() => openApexOverview(apex)} />
+            ))}
             {clusters.map((proposal) => (
               <ClusterRow key={proposal.key} proposal={proposal} now={now} selected={selected === `cluster:${proposal.key}`} onSelect={select} />
             ))}

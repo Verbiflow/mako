@@ -64,7 +64,7 @@ const FinRow = memo(function FinRow({ apex, apexTitle, agent, needs, last }: { a
       data-openable={openable}
       aria-disabled={openable ? undefined : true}
       aria-label={[agent.title, needs ? "needs you" : undefined, line, where ? `on ${where}` : undefined].filter(Boolean).join(", ")}
-      data-tip={[agent.title, needs ? `Needs you${line ? `: ${line}` : ""}` : line, where ? `On ${where}` : undefined, openable ? undefined : NOT_OPENABLE].filter(Boolean).join("\n")}
+      data-tip={[agent.title, needs ? `Needs you${line ? `: ${line}` : ""}` : line, where ? (agent.child?.placedBecause ? `Ran ${agent.child.placedBecause}` : `On ${where}`) : undefined, openable ? undefined : NOT_OPENABLE].filter(Boolean).join("\n")}
       onClick={() => openFinInApex(apex, apexTitle, agent)}
       className={cn(
         "rail-calm group relative flex h-7 w-full items-center gap-2 pr-1.5 pl-[30px] text-left transition-colors duration-100 hover:bg-fill-hover data-active:bg-raised data-active:hover:bg-raised",
