@@ -863,6 +863,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     rowsSent: () => late.uploadsLook?.(),
     work: shell.work,
     foreground: shell.foreground,
+    label: (harness) => harnessLabel(providerHost, harness),
   })
   catalog.subscribe((event) => {
     catalogMoves += 1

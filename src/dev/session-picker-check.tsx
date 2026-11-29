@@ -24,7 +24,7 @@ import "../web-client/style.css"
  * continue" meant for its newest Session: a Cursor fork started 22 days ago and last sent a message 20 days ago, two
  * Claude Code Sessions after it, and the Cursor Session worked in four hours ago, idle between turns. Through the web
  * app's production pieces on the mock bridge, under a finger (`?form=phone`, `?form=tablet`: `ThreadScreen`) or in a
- * laptop's browser (`?form=desk`: `Desk`). Unnamed, the Thread opens on its own pick, its first: the fork. `?session=fork`
+ * laptop's browser (`?form=desk`: `Desk`). Unnamed, the Thread opens where the person last worked (`openingChoice`). `?session=fork`
  * names the fork in the address, as the person's pick; `?woke` gives it the message that woke it.
  * `?theme=light` draws it light. `test-session-picker-ui.mjs` drives it.
  */

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
+import { threadName } from "@mako/host/contracts/thread-names"
 import { formatChord, keysFor, useCommands, type DeskCommand } from "@/extend/commands"
 import { workspaceName } from "@/lib/format"
 import { harnessLabel } from "@/lib/harness-label"
@@ -180,7 +181,7 @@ export function catalogItems(refs: readonly ThreadRef[], archives: ReadonlySet<s
     let item: PaletteItem
     if (held && held.archived === archived && held.apexTitle === apexTitle) item = held.item
     else {
-      const title = ref.title?.trim() || "Untitled Thread"
+      const title = threadName(undefined, ref, harnessLabel)
       const project = ref.workspace ?? ref.cwd
       const projectName = project ? workspaceName(project) : undefined
       const agent = harnessLabel(ref.harness)

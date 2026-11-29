@@ -1,4 +1,6 @@
 import { memo } from "react"
+import { threadName } from "@mako/host/contracts/thread-names"
+import { harnessLabel } from "@/lib/harness-label"
 import { XIcon } from "lucide-react"
 import { activeAcp, useAcp } from "@/state/acp"
 import { threads, useThreads } from "@/state/threads"
@@ -48,7 +50,7 @@ const ThreadTab = memo(function ThreadTab({
     sameThreadStatus
   )
   if (!ref) return null
-  const title = ref.title ?? "Untitled session"
+  const title = threadName(undefined, ref, harnessLabel)
   const close = () => {
     closeThreadTab(path)
     if (active) threads.closeViewer()

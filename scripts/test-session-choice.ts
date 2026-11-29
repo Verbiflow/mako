@@ -2,7 +2,10 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { ASLEEP_AFTER_MS, byLastWorked, lastWorked, sessionStanding, staleTarget, type SessionFacts } from "@mako/host/contracts/session-choice"
-import { foldThreads, newerThan, openingSession, sessionsByLastWorked } from "../src/web-client/threads"
+import { foldThreads, newerThan, openingSession, sessionsByLastWorked, threadTitleOf } from "../src/web-client/threads"
+import { ownedSessions, withThreadNames, type ReportSources } from "@mako/host/conversations/session-report"
+import type { LiveSummary } from "@mako/host/contracts/live-conversations"
+import { threadName } from "@mako/host/contracts/thread-names"
 import { forkedFrom, sendsToWords, sessionBrief, sessionCalled, sessionDetail, sessionName, staleSendWords, wokeWords } from "../src/lib/session-words"
 import { wokeAfterRest } from "../src/lib/woke-after-rest"
 import type { Exchange } from "../src/lib/exchanges"
@@ -54,11 +57,16 @@ function incidentThread() {
   return foldThreads({ rows: incident(), devices: new Map(), quiet: new Map(), waiting: new Map(), archived: [] }).threads[0]!
 }
 
-test("nothing picks a Session for the person by how recent it is: a Thread opens as it always did, on its first unless one waits or works", () => {
+test("a Thread opens where the person last worked, by their last message and never a journal's write, unless one waits or works", () => {
   const thread = incidentThread()
   // The tabs keep their places, oldest first, as a Mac's do.
   assert.deepEqual(thread.sessions.map((session) => session.row.conversation), ["c9", "c11", "c12", "c14"])
-  assert.equal(openingSession(thread).row.conversation, "c9", "the Session worked in this afternoon isn't chosen for them")
+  // The fork and the first Claude Code Session were read on another device this evening, so their journals are the
+  // newest written: the Thread still opens on the Session last sent a message, never on the old fork it opened on before.
+  assert.equal(openingSession(thread).row.conversation, "c14", "the Session the person worked in this afternoon")
+  // Its owner's tab order goes first where the rows say one.
+  const ordered = foldThreads({ rows: incident().map((row, index) => ({ ...row, order: 3 - index })), devices: new Map(), quiet: new Map(), waiting: new Map(), archived: [] }).threads[0]!
+  assert.deepEqual(ordered.sessions.map((session) => session.row.conversation), ["c14", "c12", "c11", "c9"])
   const rows = incident()
   rows[1]!.state = "working"
   rows[2]!.state = "waiting"
@@ -154,4 +162,55 @@ test("a message that reaches a session after a day's rest says so above it, from
   assert.equal(wokeAfterRest([live("a"), live("b")]).size, 0, "with no time at all, nothing is said")
   // What follows a released turn isn't judged: its times aren't held.
   assert.equal(wokeAfterRest([{ id: "x", unloaded: "Earlier", response: [], system: [] }, exchange("y", NOW)]).size, 0)
+})
+
+test("a Thread's name is said once, by its owner, and every device reads it: never a blank or a word one screen makes up", () => {
+  const reported = (n: number, fields: Partial<ListedSession>): ListedSession => listed(n, { thread: uuid(200), ...fields })
+  const label = (harness: string) => ({ claude: "Claude Code", cursor: "Cursor" })[harness] ?? harness
+  // A terminal's Claude Code session Mako captured, its Thread unnamed in the store: its harness's own title names it.
+  const captured = reported(1, { capture: { path: "/x.jsonl" }, title: "Mako performance and memory usage" })
+  assert.equal(withThreadNames([captured], label)[0]!.threadTitle, "Mako performance and memory usage")
+  // Nothing at all to go on: its agent's name, never "Untitled session" here and "New thread" there.
+  assert.equal(withThreadNames([reported(2, { harness: "cursor" })], label)[0]!.threadTitle, "Cursor session")
+  // A name the person gave wins, on every row of the Thread.
+  const named = withThreadNames([reported(3, { threadTitle: "Thread Environments and Cloud", title: "Fix the rail" }), reported(4, { title: "Other" })], label)
+  assert.deepEqual(named.map((row) => row.threadTitle), ["Thread Environments and Cloud", "Thread Environments and Cloud"])
+  // Unnamed, it's called after its first Session in its owner's store, whichever started first, on all of its rows.
+  const two = [reported(5, { title: "Started first, added second", order: 1, createdAt: iso(NOW - 9 * day) }), reported(6, { title: "The Thread's first Session", order: 0, createdAt: iso(NOW - day) })]
+  assert.deepEqual(withThreadNames(two, label).map((row) => row.threadTitle), ["The Thread's first Session", "The Thread's first Session"])
+  // The browser and the phone read the owner's word; a list from an owner before it is named by the same rule.
+  const folded = (rows: ListedSession[]) => foldThreads({ rows, devices: new Map(), quiet: new Map(), waiting: new Map(), archived: [] }).threads[0]!.title
+  assert.equal(folded(withThreadNames(two, label)), "The Thread's first Session")
+  assert.equal(folded(two), "The Thread's first Session")
+  assert.equal(threadTitleOf([reported(7, { harness: "claude" })]), "Claude Code session")
+  // The same row named twice is the same object: the reporter sees nothing changed.
+  const kept = new WeakMap<ListedSession, ListedSession>()
+  assert.equal(withThreadNames([captured], label, kept)[0], withThreadNames([captured], label, kept)[0])
+  assert.equal(threadName("  ", { title: "  ", harness: "codex" }, () => "Codex"), "Codex session")
+})
+
+test("an Apex quiet past the sync window stays on every device's list, as it stays on its Mac's rail", () => {
+  const summary = (id: string, createdAt: number): LiveSummary => ({
+    session: { id, harness: "claude", cwd: "/work/api", status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [], title: id },
+    revision: 1,
+    createdAt,
+  })
+  const old = NOW - 10 * day
+  const placed = new Map([["apex", 1], ["plain", 2]])
+  const sources: ReportSources = {
+    summaries: () => [summary("apex", old), summary("plain", old)],
+    native: () => [],
+    activity: () => undefined,
+    work: () => [],
+    waitingOn: () => undefined,
+    hidden: () => new Set(),
+    lastMoved: () => old,
+    // SAFETY: test IDs in the Thread store's shapes, which brand plain UUIDs.
+    placement: (id) => ({ thread: uuid(300 + placed.get(id)!), session: uuid(310 + placed.get(id)!) }) as never,
+    executions: () => new Map(),
+    titles: () => new Map(),
+    fins: (id) => (id === "apex" ? [{ thread: uuid(399), name: "rail-order", harness: "claude", state: { kind: "ended", outcome: "done" }, startedAt: iso(old) }] : undefined),
+    now: () => NOW,
+  }
+  assert.deepEqual(ownedSessions(sources).map((row) => row.conversation), ["apex"], "the Apex, ten days quiet; the plain Thread is past the window")
 })

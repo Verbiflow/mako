@@ -4305,7 +4305,14 @@ list; horizontal tabs inside the central workbench hold that thread's
 sessions, then its files and diffs. The rail never nests sessions: a Thread
 with several is one row wearing the live mark of the Session its most
 demanding status comes from (`src/lib/thread-fold.ts`), and clicking it
-opens the Session you last had open there. `+` and Cmd+T open the Thread's
+opens the Session you last had open there; with none remembered, the one with
+news, else the one every client opens a Thread on (`openingChoice` in
+`contracts/session-choice.ts`: one waiting on the person, then the newest at
+work, then the one they last sent a message to), the same rule a phone and a
+browser open it by. It was the Thread's first Session once, which on
+2026-11-01 was a fork untouched for twenty days; when the person last worked
+is their last message, never a journal's write, so a Session read on another
+device never looks newest. `+` and Cmd+T open the Thread's
 new tab; nothing is created until its first message is sent, an empty new
 tab disappears when you leave it, and one holding unsent text stays as a
 Draft tab, its text kept per Thread (`src/state/thread-sessions.ts`). An
@@ -5374,6 +5381,23 @@ started, and no source for a title an older build wrote, which counts as the
 user's. It names the whole Thread in the rail; each Session's tab keeps its
 own title, and a Thread without a name shows its first Session's.
 `scripts/test-thread-names.ts` covers it.
+
+What a Thread is called is one rule on every device (`contracts/thread-names.ts`,
+`threadName`): its own name, else the own title of its first Session in the
+owner's store (its harness's name for it, such as Claude Code's `ai-title`,
+or the start of the person's first message there), else its agent's name and
+"session" ("Claude Code session"). Never blank, and no screen has a word of
+its own ("Untitled session", "New thread"). The owner says it: every row it
+sends the account carries the name worked out over its whole list as it goes
+(`withThreadNames`, never kept in the list, so a few rows worked out again are
+named by the same Sessions), and the web, the phone and another Mac read that
+word; a row from a host before it is named by the same rule where it's read
+(`threadTitleOf`). A captured or terminal session is named as any other: the
+generated title is for a Thread whose harness gave none, and with no API key
+or Title Threads off, the harness's title or the first message's stands.
+The account's list holds the Threads of the sync window (`SYNC_WINDOW_MS`, a
+week) and every Apex's, however quiet (`ownedSessions`): an Apex stays on the
+phone as it stays on its Mac's rail. `test-session-choice.ts` covers it.
 
 A Thread nobody named can get a generated title: `title` with source `auto`,
 written by `ThreadTitler` (`threads/thread-titler.ts`), the one place that

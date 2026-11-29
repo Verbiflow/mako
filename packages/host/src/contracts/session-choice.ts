@@ -60,6 +60,21 @@ export function byLastWorked<T extends SessionFacts>(sessions: readonly T[]): T[
 }
 
 /**
+ * The Session a Thread opens on when nothing of the person's says which (a row with no Session remembered on this
+ * screen, an address naming none), the same on every client: one waiting on them, then the newest at work, then the
+ * one they last worked in (`byLastWorked`). Quiet Sessions neither wait nor work. It used to be the Thread's first
+ * Session, which on 2026-11-01 was a fork not worked in for twenty days; when they last worked is their last message
+ * (`lastWorked`), never a journal's write, so a Session read on another device never looks newest.
+ */
+export function openingChoice<T extends SessionFacts>(sessions: readonly T[]): T | undefined {
+  const awake = sessions.filter((session) => !session.quiet)
+  const waiting = awake.find((session) => session.state === "waiting")
+  if (waiting) return waiting
+  const working = byLastWorked(awake.filter((session) => session.state === "working"))[0]
+  return working ?? byLastWorked(sessions)[0]
+}
+
+/**
  * How the Session on screen got there: the person picked it here (its tab, its row, a link naming it, "Send here"),
  * or the screen opened on it by itself (a Thread's row with nothing of theirs to go on, an address naming none).
  */

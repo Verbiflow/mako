@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo } from "react"
+import { threadName } from "@mako/host/contracts/thread-names"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
 import { railThreadRowKeys } from "@/components/rail/rail-keys"
 import { WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
@@ -123,7 +124,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const named = useThreadTitles((titles) => (thread ? titles.byThread[thread]?.title : undefined))
   // A Thread's name titles its row, this Mac's from its store, another device's from the account's list.
   const title =
-    named ?? presence.threadTitle ?? presence.title ?? `New ${harnessLabel(presence.harness)} conversation`
+    named ?? threadName(presence.threadTitle, presence, harnessLabel)
   const open = () => {
     if (folded) openFoldedThread(folded.thread, folded.members)
     else openConversation(presence)
