@@ -162,6 +162,9 @@ export const FAILURES_SAID = 50
  */
 const RECONCILE_MS = 30 * 60_000
 
+/** How long the comparison reads what's believed before it lets other work run. */
+const RECONCILE_SLICE_MS = 10
+
 type Wanted = SyncScope["sessions"][number]
 /**
  * A Session's pushes failing in a row: how many, when the next may go, when the first of them failed (`failingSince`,
@@ -312,11 +315,18 @@ export class ScopedUploads {
       return
     }
     this.#pump()
-    const believed = this.#store.remoteVersionCounts(this.#remote.id)
     let short = 0
+    let since = performance.now()
     for (const session of this.#scope.sessions) {
+      // What's believed, read a session at a time between other work: read for every session at once it held the
+      // daemon's loop 1.4 to 2.2 s every half hour on a Mac with 2.4 million units held, past what the host waits for it.
+      if (performance.now() - since >= RECONCILE_SLICE_MS) {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        since = performance.now()
+      }
+      if (this.#stopped) return
       const key = keyOf(session)
-      const thought = believed.get(key) ?? 0
+      const thought = this.#store.remoteVersionCount(this.#remote.id, session.harness, session.nativeId)
       const holds = listed.get(key) ?? 0
       if (this.#stopped || thought === 0 || holds >= thought || this.#flights.has(key)) continue
       try {

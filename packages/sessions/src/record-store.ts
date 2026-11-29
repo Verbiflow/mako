@@ -1972,13 +1972,12 @@ export class RecordStore {
   }
 
   /**
-   * How many versions of each session `remote` is known to hold (`remoteHolds`), by `<harness>\n<native id>`: each
-   * unit's held head and those before it. What the remote says it holds is set against this to find what it lost.
+   * How many versions of the session `remote` is known to hold (`remoteHolds`): each unit's held head and those before
+   * it. What the remote says it holds is set against this to find what it lost; one session's units read, so a
+   * comparison goes a session at a time between other work.
    */
-  remoteVersionCounts(remote: string): Map<string, number> {
-    const rows = z.object({ harness: z.string(), nativeId: z.string(), versions: z.number() }).array()
-      .parse(this.prepared("SELECT s.harness, s.native_id AS nativeId, sum(r.head + 1 + r.shift) AS versions FROM remote_session_units r JOIN sessions s ON s.id = r.session WHERE r.remote = ? GROUP BY r.session").all(remote))
-    return new Map(rows.map((row) => [`${row.harness}\n${row.nativeId}`, row.versions]))
+  remoteVersionCount(remote: string, harness: string, nativeId: string): number {
+    return z.object({ versions: z.number().nullable() }).parse(this.prepared("SELECT sum(r.head + 1 + r.shift) AS versions FROM remote_session_units r JOIN sessions s ON s.id = r.session WHERE r.remote = ? AND s.harness = ? AND s.native_id = ?").get(remote, harness, nativeId)).versions ?? 0
   }
 
   /** `remote` no longer holds the session whole as of any capture: its next push goes through to its newest. */
