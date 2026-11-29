@@ -78,6 +78,7 @@ import {
   type AgentsDirectInput,
   type AgentsRedirected,
   type AgentsRedirectInput,
+  type ApexSentBack,
   type AgentsRespondInput,
   type ChildJournal,
   type ChildStart,
@@ -203,8 +204,9 @@ import { CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFin
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
 import { TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import { ApexFinCallSchema } from "@mako/protocol/apex-cloud"
-import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAddressee, apexMailChainAfter, apexMailIdOf, type ApexMail, type ApexMailAnswer, type ApexMailChain, type ApexMailKind, type ApexMailRefusal } from "@mako/protocol/apex-mail"
-import { agoWords, ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, type AccountApex, type MailAccount } from "./apex-mail.js"
+import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAddressee, apexMailRefusalText, apexMailChainAfter, apexMailIdOf, type ApexMail, type ApexMailAnswer, type ApexMailChain, type ApexMailKind, type ApexMailRefusal } from "@mako/protocol/apex-mail"
+import { agoWords, ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, sentBackMail, type AccountApex, type MailAccount } from "./apex-mail.js"
+import { mailWords } from "../contracts/apex-mail-words.js"
 import { handleCode, threadCode } from "../contracts/thread-handles.js"
 import type { PullOutcome, PullReading, PullWaitUntil } from "../contracts/pull-waits.js"
 import type { PullTarget as ReadTarget } from "../git/index.js"
@@ -1564,7 +1566,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** Deliberate Apexes (`Apexes`), set once both are built: their rules, plans and digests ride this engine's note. */
-  apexes?: Pick<Apexes, "standing" | "turnLines" | "made" | "healthMoved">
+  apexes?: Pick<Apexes, "standing" | "turnLines" | "made" | "healthMoved" | "tell">
 
   /** A start made its Thread a deliberate Apex (`LiveStartOptions.apex`). */
   apexMade(thread: string, apex: ApexStart): void {
@@ -3467,6 +3469,64 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
+   * The person sends a task another Apex handed this one back to it (`mako:apex-send-back`, design §33.3). It's their
+   * decision, so the handback rule, which stops an Apex doing it, doesn't stop them. It goes as a handoff from this Apex
+   * answering the one it came as (`re`), here or through the account, and its header says the person sent it back; it
+   * owes no reply. Its chain keeps its root and hop, less the Apex it goes back to, so that Apex can't hand it here again
+   * without the person. The handoff it came as is owed nothing now: it leaves this Apex's queue if it hasn't started,
+   * and an Apex that took it is told once. Its key is the handoff's own, so a repeat is the same message.
+   */
+  async sendBack(conversation: string, request: string): Promise<ApexSentBack | AgentRefused> {
+    const store = this.store()
+    const placed = store?.journalPlacement(conversation)
+    if (!store?.writable || !placed) return { refused: "unavailable", why: "That conversation isn't a Thread here." }
+    const handed = store.apexMessage(request)
+    const mail = handed?.mail
+    if (!handed || !mail || handed.thread !== placed.thread || mail.kind !== "handoff" || mail.back) return { refused: "conflict", why: "That isn't a task another Apex handed this one." }
+    const to = mail.from
+    if (handed.sentBack) return { to: to.name, at: handed.sentBack.at, deduped: true }
+    const now = this.now()
+    const sender: Apex = { session: placed.session, thread: placed.thread, conversation }
+    const clientKey = `back-${namedUuid(request)}`
+    const id = apexMailIdOf(placed.session, clientKey)
+    const chain = { root: mail.chain.root, hop: mail.chain.hop, path: mail.chain.path.filter((session) => session !== to.session) }
+    const asked = this.deps.live.held(handed.conversation)?.requests.find((each) => each.id === request)
+    const text = ((asked && mailWords(asked.text)?.body) || mail.text || `The task${mail.task ? ` ${mail.task}` : ""} you handed ${this.apexNameOf(sender)}.`).slice(0, 4_000)
+    const from = { session: SessionIdSchema.parse(placed.session), thread: ThreadIdSchema.parse(placed.thread), name: this.apexNameOf(sender), handle: this.handleOf(placed.thread) }
+    if (mail.remote) {
+      if (!this.mailbox) return { refused: "unavailable", why: `${to.name} runs on another device, and this host can't send it mail through Mako's cloud.` }
+      const out: ApexMail = { id, from, to: { session: to.session, name: to.name.slice(0, 60) }, kind: "handoff", re: mail.id, chain, ...(mail.task && { task: mail.task }), text }
+      // Kept under the handoff it answers, which settles it: one the account holds back for a while goes on its own.
+      const sent = await this.mailbox.send(out, request)
+      if ("answer" in sent && !sent.answer.admitted && sent.answer.reason !== "rate" && sent.answer.reason !== "full") return { refused: mailRefusal(sent.answer.reason), why: `It didn't go back to ${to.name}: ${apexMailRefusalText(sent.answer.reason)}` }
+    } else {
+      const there = this.conversationFor(to.thread)
+      if (!there || this.deps.archived?.(there)) return { refused: "unavailable", why: `${to.name} isn't on this device any more.` }
+      if (!this.deps.live.held(there) && !(await this.deps.live.readIn([there], "read in an Apex the person sent a task back to"))) return { refused: "unavailable", why: "Mako is stopping on this device." }
+      if (this.ready(there) === "gone") return { refused: "unavailable", why: `${to.name}'s conversation isn't on this device.` }
+      const back = namedUuid(`send:${placed.session}:${clientKey}`)
+      if (!this.deps.live.held(there)?.requests.some((each) => each.id === back)) {
+        const header = mailHeader({ id, kind: "handoff", from, chain, ...(mail.task && { task: mail.task }) }, now, true)
+        const { existed } = store.keepApexMessage({ request: back, sender: { thread: from.thread, session: from.session }, thread: to.thread, conversation: there, label: `Apex "${from.name}"`, fin: { name: from.name }, at: now, notification: true, mail: { id, kind: "handoff", from, chain, re: mail.id, back: "person", text, ...(mail.task && { task: mail.task }) } })
+        try {
+          this.deps.live.submit(there, back, `${header}\n\n${text}`, [], undefined, undefined, undefined, { kind: "agent", session: from.session }, { notification: true })
+        } catch (error) {
+          if (!existed) store.dropApexMessage(back)
+          throw error
+        }
+      }
+    }
+    // It's this Apex's no more: out of its queue if it hasn't started on it, else told once after its turn.
+    if (asked && (asked.status === "queued" || asked.status === "held")) this.deps.live.editQueued(handed.conversation, { requestId: asked.id, expectedText: asked.text, change: { kind: "remove" } })
+    else this.apexes?.tell(handed.conversation, `send-back:${request}`, `The person sent ${to.name}'s handoff${mail.task ? ` (${mail.task})` : ""} back to ${to.name}: it isn't yours any more. Stop work on it, and take it out of your plan.`)
+    const marked = store.markApexSentBack(request, { at: now, id })
+    // It's owed no more: the rail row's count drops.
+    queueMicrotask(() => this.apexes?.healthMoved())
+    hostLog("agents", "send back", { request, id, to: to.session, remote: mail.remote === true, withdrawn: asked?.status === "queued" || asked?.status === "held" })
+    return { to: to.name, at: marked?.sentBack?.at ?? now }
+  }
+
+  /**
    * The message a send answers or follows: the one `re` names, or else the one this Thread's running turn answers (a
    * handoff or an ask it was sent), so what it sends because of it carries that message's chain. `unknown` when `re`
    * names none this Thread was sent.
@@ -3620,12 +3680,14 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!this.deps.live.held(front) && !(await this.deps.live.readIn([front], "read in an Apex another host's Apex wrote to"))) return { refused: "unknown-recipient", why: "Mako is stopping on this host." }
     const ready = this.ready(front)
     if (ready === "gone") return { refused: "stale-owner", why: "That Apex's conversation isn't on this host." }
-    const text = `${mailHeader(mail, now)}\n\n${mail.text}`
-    const { existed } = store.keepApexMessage({ ...record, mail: { ...meta, kind: mail.kind } })
+    // A task the person sent back here: its header says so, and it owes its sender no reply.
+    const back = sentBackMail(mail)
+    const text = `${mailHeader(mail, now, back)}\n\n${mail.text}`
+    const { existed } = store.keepApexMessage({ ...record, ...(back && { notification: true as const }), mail: { ...meta, kind: mail.kind, ...(back && { back: "person" as const }) } })
     queueMicrotask(() => this.apexes?.healthMoved())
     if (existed) return { heard: true, deduped: true }
     try {
-      this.deps.live.submit(front, request, text, [], undefined, undefined, undefined, { kind: "agent", session: from.session }, {})
+      this.deps.live.submit(front, request, text, [], undefined, undefined, undefined, { kind: "agent", session: from.session }, back ? { notification: true } : {})
     } catch (error) {
       store.dropApexMessage(request)
       hostWarn("apex-mail", "couldn't queue", { id: mail.id, conversation: front, error: errorMessage({ error }) })

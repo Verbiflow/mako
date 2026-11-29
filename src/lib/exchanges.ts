@@ -6,7 +6,7 @@ import { causeWords, eventLabel, foldLimitMoves, limitFailure } from "@/lib/tran
 import { foldUsageLimits } from "@/lib/usage-limit-folds"
 import { opensContinuation, savedContinuation, type SavedContinuation } from "@mako/host/contracts/turn-continuation"
 import { savedResumeAccount } from "@mako/host/contracts/resume-account"
-import { routedAnswer, routedCall, type Routed, type RoutedAnswer } from "@mako/host/contracts/children"
+import { apexSentCall, routedAnswer, routedCall, type ApexSent, type Routed, type RoutedAnswer } from "@mako/host/contracts/children"
 import type { FinReportCard } from "@mako/host/contracts/fin-reports"
 
 /**
@@ -117,6 +117,11 @@ export type ResponseSection =
    * where its answer says it went, when the result kept it.
    */
   | { kind: "routed"; id: string; message: ChatMessage; routed: Routed; landed?: RoutedAnswer }
+  /**
+   * Where an Apex sent another Apex a message (`agents_send` to `apex:`), drawn where the call returned as one line:
+   * the call's row stays in the work. `request` is the key its Between Apexes row goes by, when the answer kept it.
+   */
+  | { kind: "apex-sent"; id: string; message: ChatMessage; sent: ApexSent; request?: string }
 
 /**
  * An answer's sections as the exchange draws them: its own, and what the
@@ -289,6 +294,7 @@ export function responseSections(
 
     let attachmentProse: ChatMessage | undefined
     const routes = new Map<string, Routed>()
+    const apexSends = new Map<string, ApexSent>()
     for (const block of message.blocks) {
       if (block.type === "attachment" && attachmentProse) {
         attachmentProse.blocks.push(block)
@@ -311,6 +317,15 @@ export function responseSections(
         workBlocks.push(block)
         const routed = block.type === "toolCall" ? routedCall(block) : undefined
         if (routed && block.type === "toolCall" && block.id) routes.set(block.id, routed)
+        const toApex = block.type === "toolCall" && !routed ? apexSentCall(block) : undefined
+        if (toApex && block.type === "toolCall" && block.id) apexSends.set(block.id, toApex)
+        const sentApex = block.type === "toolResult" && block.id && !block.isError && !block.isCanceled && !block.streaming ? apexSends.get(block.id) : undefined
+        if (sentApex && block.type === "toolResult" && !block.text.startsWith("refused:")) {
+          flushMessageWork()
+          flushWork()
+          const request = routedAnswer(block.text)?.request
+          sections.push({ kind: "apex-sent", id: `apex-sent-${block.id}`, message: splitMessage(message, []), sent: sentApex, ...(request && { request }) })
+        }
         const route = block.type === "toolResult" && block.id && !block.isError && !block.isCanceled && !block.streaming ? routes.get(block.id) : undefined
         if (route && block.type === "toolResult" && !block.text.startsWith("refused:")) {
           flushMessageWork()

@@ -1,4 +1,5 @@
 import type { FinReportCard } from "@mako/host/contracts/fin-reports"
+import { sentTitle } from "@mako/host/contracts/apex-mail-words"
 import type { EventTone } from "@mako/sessions/events"
 import type { ChatMessage } from "@/lib/types"
 import type { PlacedSection } from "@/lib/exchanges"
@@ -91,6 +92,8 @@ export function stillDrawn(section: PlacedSection): boolean {
   // What the person is told of a turn that went on past a dropped connection stays said, so its next steps read right.
   if (section.kind === "shown" || section.kind === "made" || section.kind === "resumed") return true
   if (section.kind === "routed") return Boolean(section.routed.forward || section.routed.direct)
+  // A task handed to another Apex is the person's to follow; an Apex's ask or note to another folds, as its message to a Fin does.
+  if (section.kind === "apex-sent") return section.sent.kind === "handoff"
   // A step the loss of a machine undid changes the person's files; where the turn picked it up again stays said.
   if (section.kind === "continued") return section.continued.reason === "machine-lost"
   if (section.kind !== "note") return false
@@ -102,7 +105,7 @@ export function stillDrawn(section: PlacedSection): boolean {
 }
 
 function messagesOf(section: PlacedSection): ChatMessage[] {
-  return section.kind === "work" ? section.messages : section.kind === "shown" || section.kind === "made" || section.kind === "routed" || section.kind === "continued" || section.kind === "resumed" ? [] : [section.message]
+  return section.kind === "work" ? section.messages : section.kind === "shown" || section.kind === "made" || section.kind === "routed" || section.kind === "apex-sent" || section.kind === "continued" || section.kind === "resumed" ? [] : [section.message]
 }
 
 /** The time `sections` worked from `from`: each part's start to its last message, a continuation starting the next part. */
@@ -127,7 +130,7 @@ function workedFor(sections: readonly PlacedSection[], from: number | undefined)
 }
 
 /** A section that answers: the agent's words, what it showed the person or made for them, or where it sent their message. */
-const answers = (section: PlacedSection) => section.kind === "prose" || section.kind === "shown" || section.kind === "made" || section.kind === "routed"
+const answers = (section: PlacedSection) => section.kind === "prose" || section.kind === "shown" || section.kind === "made" || section.kind === "routed" || section.kind === "apex-sent"
 
 /** The most phrases a line says before its time. */
 const PHRASES = 3
@@ -149,6 +152,8 @@ function partsOf(hidden: readonly TurnEntry[]): FoldPart[] {
   for (const entry of hidden) if (entry.kind === "line") parts.push({ kind: "line", text: entry.title })
   const sent = hidden.flatMap((entry) => (entry.kind === "section" && entry.section.kind === "routed" ? [entry.section.routed.to] : []))
   if (sent.length) parts.push({ kind: "sent", text: sent.length === 1 ? `Sent a message to ${sent[0]}` : `Sent ${sent.length} messages` })
+  const toApexes = hidden.flatMap((entry) => (entry.kind === "section" && entry.section.kind === "apex-sent" ? [entry.section.sent] : []))
+  if (toApexes.length) parts.push({ kind: "sent", text: toApexes.length === 1 ? sentTitle(toApexes[0]!.kind, toApexes[0]!.to) : `Wrote to ${toApexes.length} Apexes` })
   const notices = hidden.flatMap((entry) => {
     const note = entry.kind === "section" && entry.section.kind === "note" ? entry.section.message.note : undefined
     return note ? [eventWords(note).title] : []

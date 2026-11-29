@@ -72,14 +72,14 @@ import {
   type RuleLayer,
   type RuleReading,
 } from "../contracts/apexes.js"
-import { ApexMailSchema } from "@mako/protocol/apex-mail"
+import { ApexMailHeldSchema, ApexMailSchema } from "@mako/protocol/apex-mail"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveStartOptions, LiveSummary } from "../contracts/live-conversations.js"
 import type { LiveSessionState, PromptAttachment } from "../contracts/providers-acp.js"
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { NativeAgent } from "../contracts/native-agents.js"
 import { threadHandle } from "../contracts/thread-handles.js"
-import { placeWords, type AccountApex } from "./apex-mail.js"
+import { placeWords, sentBackMail, type AccountApex } from "./apex-mail.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
 import { APEX_DECIDE, PROOF_OF_DONE } from "../contracts/children.js"
@@ -135,7 +135,11 @@ export interface ApexesDeps {
 }
 
 /** A message waiting to post, as the outbox keeps it (`apex-mail.ts`): its message, read here for the Overview. */
-const MailOutSchema = z.object({ mail: z.lazy(() => ApexMailSchema) })
+const MailOutSchema = z.object({
+  mail: z.lazy(() => ApexMailSchema),
+  /** The account took it, and how its recipient stood then (`ThreadStore.settleMailOut`). */
+  admitted: z.object({ at: z.number(), owner: z.lazy(() => ApexMailHeldSchema).optional() }).optional(),
+})
 
 /** The account's other devices as the briefing last read them, and whether it's reading them again. */
 interface KnownDevices {
@@ -371,24 +375,52 @@ export class Apexes {
       const conversation = this.deps.agents()?.conversationFor(other)
       return store.apex(other)?.name ?? store.thread(ThreadIdSchema.parse(other))?.title ?? (conversation && this.deps.live.session(conversation)?.title) ?? "another Thread"
     }
-    const rows: BetweenRow[] = store.apexMessagesOf(thread, now - BETWEEN_APEXES_MS).map((message) => {
+    const messages = store.apexMessagesOf(thread, now - BETWEEN_APEXES_MS)
+    // Mail this Apex sent through the account is answered by a message back that names it (`re`).
+    // One the person sent back here names it the same way, and isn't its answer.
+    const named = (back: boolean) => new Map(messages.flatMap((message) => (message.thread === thread && message.mail?.remote && message.mail.re && (message.mail.back === "person") === back ? [[message.mail.re, message.at] as const] : [])))
+    const replies = named(false)
+    const backs = named(true)
+    const rows: BetweenRow[] = messages.map((message) => {
       const way = message.thread === thread ? "in" : "out"
       const kind = message.mail?.kind ?? "ask"
       const peer = way === "in" ? message.mail?.from.name ?? nameOf(message.sender.thread) : nameOf(message.thread)
-      const state: BetweenRow["state"] = message.reply ? "answered" : kind === "ask" || kind === "handoff" ? (message.notification ? "delivered" : "owed") : "delivered"
+      // One the person sent back is owed nothing.
+      const state: BetweenRow["state"] = message.reply ? "answered" : (kind === "ask" || kind === "handoff") && !message.notification && !message.sentBack ? "owed" : "delivered"
       const text = message.mail?.text?.split("\n", 1)[0]?.slice(0, 200)
       return {
         key: message.request, at: message.at, way, peer, kind, state,
         ...(text && { text }),
         ...(message.mail?.task && { task: message.mail.task }),
         ...(message.reply && { answeredAt: message.reply.at }),
+        ...(message.mail?.back && { back: true as const }),
+        ...(message.sentBack && { sentBack: message.sentBack.at }),
         conversation: way === "in" ? message.conversation : this.deps.agents()?.conversationFor(message.thread) ?? message.conversation,
       }
     })
+    const first = (text: string) => text.split("\n", 1)[0]!.slice(0, 200)
     for (const out of store.mailOut()) {
       const mail = MailOutSchema.safeParse(JSON.parse(out.record)).data?.mail
       if (!mail || mail.from.thread !== thread) continue
-      rows.push({ key: out.id, at: out.at, way: "out", peer: mail.to.name ?? "another Apex", kind: mail.kind, state: "held", text: mail.text.split("\n", 1)[0]!.slice(0, 200), ...(mail.task && { task: mail.task }) })
+      rows.push({ key: out.id, at: out.at, way: "out", peer: mail.to.name ?? "another Apex", kind: mail.kind, state: "held", held: { by: "here" }, text: first(mail.text), ...(mail.task && { task: mail.task }), ...(sentBackMail(mail) && { back: true as const }) })
+    }
+    // Mail the account took: held there while the other's device was off as it took it, until a reply names it.
+    for (const sent of store.mailSent(now - BETWEEN_APEXES_MS)) {
+      const record = MailOutSchema.safeParse(JSON.parse(sent.record)).data
+      if (!record?.admitted || record.mail.from.thread !== thread) continue
+      const { mail, admitted } = record
+      const answeredAt = replies.get(mail.id)
+      const sentBack = backs.get(mail.id)
+      const off = admitted.owner && !admitted.owner.online ? admitted.owner : undefined
+      const state: BetweenRow["state"] = answeredAt !== undefined ? "answered" : off ? "held" : mail.kind === "ask" || (mail.kind === "handoff" && !sentBackMail(mail)) ? "owed" : "delivered"
+      rows.push({
+        key: sent.id, at: sent.at, way: "out", peer: mail.to.name ?? "another Apex", kind: mail.kind, state, text: first(mail.text),
+        ...(mail.task && { task: mail.task }),
+        ...(answeredAt !== undefined && { answeredAt }),
+        ...(state === "held" && off && { held: { by: "account" as const, ...(off.place === "cloud" && { cloud: true as const }), ...(off.since !== undefined && { since: off.since }) } }),
+        ...(sentBackMail(mail) && { back: true as const }),
+        ...(sentBack !== undefined && { sentBack }),
+      })
     }
     return rows.sort((a, b) => b.at - a.at).slice(0, 40)
   }

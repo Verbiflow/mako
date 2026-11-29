@@ -5,7 +5,7 @@ import { readSnapshotSettlement } from "./live-journal.js"
 import { edgeStopped, FIN_WORD, type LimitNoticeChoice } from "../contracts/agents.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
-import { GATEWAY_CLIENT, hostClient, machineCall } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { Foreground } from "../base/foreground.js"
 import type { NativeRoutingReading } from "../contracts/native-routing.js"
 import { routeAccepted } from "../contracts/model-routes.js"
@@ -1118,6 +1118,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   /** The person moving a message their Apex passed on to another of its Fins (`Agents.redirect`). */
   methods.handle("mako:agents-redirect", (conversation: string, input: AgentsRedirectInput) =>
     conversations.agents?.redirect(conversation, input) ?? FINS_UNAVAILABLE)
+  /** The person sending a task another Apex handed this one back to it, past the handback rule (`Agents.sendBack`). */
+  methods.handle("mako:apex-send-back", async (conversation: string, request: string) =>
+    machineCall() ? { refused: "access", why: NOT_THE_PERSON } satisfies AgentRefused : (await conversations.agents?.sendBack(conversation, request)) ?? FINS_UNAVAILABLE)
   /** The person writing to one of an Apex's Fins from the Apex's conversation, with no Apex turn (`Agents.direct`). */
   methods.handle("mako:agents-direct", (conversation: string, input: AgentsDirectInput) =>
     conversations.agents?.direct(conversation, input) ?? FINS_UNAVAILABLE)

@@ -20,6 +20,8 @@ export const conversationCalls: ReadonlySet<string> = new Set([
   "mako:live-action-acknowledge", "mako:live-fork", "mako:live-transfer",
   // An Apex's host holds its Fins: the person's messages to them go there.
   "mako:agents-redirect", "mako:agents-direct", "mako:agents-respond",
+  // A task handed to an Apex is sent back from the host that holds it.
+  "mako:apex-send-back",
   // What its agent asked the person is its host's to answer.
   "mako:agent-ask-answer",
   "mako:agents-next-place", "mako:agents-continue-next", "mako:agents-back-place", "mako:agents-go-back",

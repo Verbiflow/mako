@@ -18,7 +18,7 @@ import type { RouteAnswer } from "@mako/host/contracts/routing"
 import { apexNamedBy } from "@mako/host/contracts/automations"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { threadChildren } from "@/state/acp-state"
-import { useRailAcp } from "@/state/acp-state"
+import { acpStore, useAcpConversation, useRailAcp } from "@/state/acp-state"
 import { confirmAction } from "@/state/confirm"
 import { createHook, createStore } from "@/state/store"
 
@@ -380,11 +380,45 @@ const betweenStore = createStore<{ rows: Readonly<Record<string, readonly Betwee
 export const useBetween = createHook(betweenStore)
 export const betweenApexesStore = betweenStore
 
+/** The reads under way, by Thread: the lines of one transcript that ask at once share one. */
+const betweenReads = new Map<string, Promise<void>>()
+
 /** Reads an Apex's Between Apexes list again; a host that can't say leaves the last one. */
-export async function loadBetween(thread: string): Promise<void> {
-  if (!hasBridge()) return
-  const rows = await getMako().apexBetween(thread).catch(() => undefined)
-  if (rows) betweenStore.set({ rows: { ...betweenStore.get().rows, [thread]: rows } })
+export function loadBetween(thread: string): Promise<void> {
+  if (!hasBridge()) return Promise.resolve()
+  const reading = betweenReads.get(thread)
+  if (reading) return reading
+  const read = getMako().apexBetween(thread).catch(() => undefined).then((rows) => {
+    if (rows) betweenStore.set({ rows: { ...betweenStore.get().rows, [thread]: rows } })
+  }).finally(() => betweenReads.delete(thread))
+  betweenReads.set(thread, read)
+  return read
+}
+
+/**
+ * One message of an Apex's Between Apexes list, by its key (a send's `request`, or the request a message came as):
+ * what a transcript's line between Apexes says of where it stands. Read again whenever the Apex's conversation takes a
+ * message, as the Overview's list is.
+ */
+export function useBetweenRow(conversation: string | undefined, key: string | undefined): BetweenRow | undefined {
+  const thread = useAcpConversation(conversation, (state) => state?.threadId)
+  const heard = useAcpConversation(conversation, (state) => state?.requests?.length ?? 0)
+  useEffect(() => {
+    if (thread && key) void loadBetween(thread)
+  }, [thread, key, heard])
+  return useBetween((state) => (thread && key ? state.rows[thread]?.find((row) => row.key === key) : undefined))
+}
+
+/**
+ * The person sends a task another Apex handed this one back to it (`mako:apex-send-back`): their decision, past the
+ * handback rule. Undefined once it went, else why it didn't.
+ */
+export async function sendBack(conversation: string, request: string): Promise<string | undefined> {
+  const answer = await getMako().apexSendBack(conversation, request).catch((error: Error) => ({ refused: "unavailable" as const, why: error.message }))
+  if ("refused" in answer) return answer.why
+  const thread = acpStore.get().conversations[conversation]?.threadId
+  if (thread) await loadBetween(thread)
+  return undefined
 }
 
 /** The name of the Apex `ref` names (`apex:<ref>`: a handle, name or Thread), or `ref` itself while it isn't here. */
