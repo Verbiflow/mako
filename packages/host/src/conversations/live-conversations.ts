@@ -2511,6 +2511,9 @@ export class LiveConversations {
     this.wakesStopped = true
     clearTimeout(this.wakeTimer?.timer)
     this.wakeTimer = undefined
+    // The stamps kept since the last write of them go now: lost, the next start reads those journals, which its own jobs
+    // open, as worked in then.
+    this.moved?.save()
     return this.closing.stop()
   }
 
