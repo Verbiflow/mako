@@ -116,6 +116,8 @@ export interface ApexesDeps {
   roleRules?(as: "apex" | "fin"): string | undefined
   /** The account's devices but this one, where an Apex can start Fins; none when it isn't signed in. */
   devices?(): Promise<readonly PlaceDevice[]>
+  /** Whether `cwd` is a Git checkout (or a project folder of several) a Thread's own worktree can be made of. */
+  worktrees?(conversation: string, cwd: string, name: string): Promise<boolean>
   now?(): number
 }
 
@@ -352,10 +354,14 @@ export class Apexes {
       from: "new",
       by,
     })
+    // Its own integration worktree, from a spare when one is ready: its Fins branch from it and merge into it, it lands
+    // by pull request, and the person's checkout stays theirs. A folder that isn't a checkout runs in place.
+    const worktree = await this.deps.worktrees?.(conversationId, input.cwd, `apex ${name}`).catch(() => false)
     try {
       await this.deps.startLive(input.harness, input.cwd, {
         conversationId,
         title: name,
+        ...(worktree && { worktree: true }),
         apex,
         ...((input.model || input.options) && { tuning: { ...(input.model && { model: input.model }), ...(input.options && { options: input.options }) } }),
         ...(input.modeId && { modeId: input.modeId }),

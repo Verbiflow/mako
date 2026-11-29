@@ -6,7 +6,7 @@ import { writeMessage } from "@mako/sessions/context-wire"
 import { findThreadReference, parseThreadToken, referenceItems, threadReferenceId, threadToken } from "@mako/sessions/thread-references"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { branchSince, checkoutSince } from "../base/checkout-since.js"
+import { baseStanding, branchSince, checkoutSince } from "../base/checkout-since.js"
 import { cutAccount } from "./cut-account.js"
 import { personWaiting } from "./session-report.js"
 import { agentMessageOrder } from "./agent-message-order.js"
@@ -240,6 +240,8 @@ function unfinishedSummary(words: string): string {
 const SWITCH_WAIT_MS = WAIT_LIMIT_MS / 2
 /** Who a pull request's outcome reaches its Fin as: Mako, never the person. */
 const PULL_WATCH_ACTOR: Actor = { kind: "service", name: "pull-watch" }
+/** Who tells a stacked Fin its base branch moved (`Agents.baseMoved`): Mako, as it tells an Apex of its Shiver, drawn as its line. */
+const BASE_WATCH_ACTOR: Actor = { kind: "service", name: "apex" }
 /** Whether a message is Mako's note of a pull request's outcome. */
 /** What a turn took: the request that began it and those steered into it, unless they were refused. */
 function inputsOf(request: string, actions: readonly LiveAction[] | undefined): string[] {
@@ -1012,6 +1014,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly noticeEnds = new Map<string, NodeJS.Timeout>()
   /** Threads a limit moved, by Thread: the timer to their plan's reset, or "due" once it passed while a turn ran. */
   private readonly backs = new Map<string, NodeJS.Timeout | "due">()
+  /** Each stacked Fin's base tip it was last told of (`baseMoved`): told once a tip. */
+  private readonly baseTold = new Map<string, string>()
   /** Fins whose wait the person was asked about this episode (`askLimit`): asked once, however often their snapshot moves. */
   private readonly limitAsked = new Set<string>()
   /** The waits for a limit a move of this host is taking now (`limitMove`). */
@@ -1811,6 +1815,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       this.turnEnded(edge, conversation, request)
       this.owedAfterTurn(edge, conversation)
     }
+    if (edge) void this.baseMoved(edge)
     if (!edge) this.apexLimit(conversation, request)
     this.backAtBoundary(conversation)
     this.shiverCheckIn(conversation, request)
@@ -2042,8 +2047,29 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const own = this.collisions.writtenBy(apex.thread, earliest).flatMap((file) => relative(file) ?? [])
     meet({ how: "changed" }, own)
+    // Another Apex's Fins at work on this device in the same repository: what they said they'd touch, read in their own
+    // folder, and what they changed since they started. Their trees don't share a plan with this one, so the refusal
+    // names that Apex to ask rather than a Fin to send it to.
+    const ownRoot = this.rootOf(apex.thread)
+    for (const edge of store.edges().all) {
+      if (edge.closedAt !== undefined || edge.placed || this.rootOf(edge.parent) === ownRoot) continue
+      const state = this.stateOf(edge)
+      if (state.kind !== "starting" && state.kind !== "working" && state.kind !== "blocked" && state.kind !== "queued") continue
+      const theirFolder = this.conversationOf(edge.child) ? this.deps.live.session(this.conversationOf(edge.child)!)?.cwd : undefined
+      if (!theirFolder || relative(theirFolder) === undefined) continue
+      const base = relative(theirFolder)!
+      const said = (edge.asked.touches ?? []).flatMap((touch) => {
+        const path = touch.startsWith("/") ? relative(touch) : touchPath(touch)
+        return path === undefined ? [] : [base && !touch.startsWith("/") ? `${base}/${path}` : path]
+      })
+      const changed = this.collisions.writtenBy(edge.child, edge.createdAt).flatMap((file) => relative(file) ?? [])
+      const root = this.rootOf(edge.parent)
+      const branch = worktrees.find((worktree) => worktree.thread === edge.child)?.branch
+      const how = meetings(mine, said).length || !changed.length ? "editing" : "changed"
+      meet({ name: edge.name, how, apex: { name: store.apex(root)?.name ?? store.thread(ThreadIdSchema.parse(root))?.title ?? (this.conversationOf(root) && this.deps.live.session(this.conversationOf(root)!)?.title) ?? "another Thread", handle: this.handleOf(root) }, ...(branch !== undefined && { branch }) }, [...said, ...changed])
+    }
     if (!mates.length) return undefined
-    return { why: overlapWhy(mates, input.workspace !== undefined), files: [...new Set(mates.flatMap((mate) => mate.files))], with: mates.map((mate) => (mate.name ? `fin:${mate.name}` : "self")) }
+    return { why: overlapWhy(mates, input.workspace !== undefined), files: [...new Set(mates.flatMap((mate) => mate.files))], with: mates.map((mate) => (mate.apex ? `apex:${mate.apex.handle}/fin:${mate.name}` : mate.name ? `fin:${mate.name}` : "self")) }
   }
 
   /** Whether the start `op` is under way: deciding, launching, or taken from its queue row and coming up. */
@@ -4113,6 +4139,32 @@ export class Agents implements AgentOperations, ConversationChildren {
   private retirePullWake(kept: KeptPullWake): void {
     this.store()?.retirePullWake(kept.wait, this.now())
     hostLog("agents", "pull request wake retired", { child: kept.child, wait: kept.wait, outcome: kept.outcome })
+  }
+
+  /**
+   * A Fin's turn ended, and with it maybe its branch moved: each open Fin stacked on that branch (`workspace.base`) whose
+   * branch no longer holds the branch's tip hears it once a tip, queued after its turn, with what moved and whether the
+   * base was rewritten. Read from Git's refs alone: a worktree's branches are every checkout's, so nothing is fetched.
+   */
+  private async baseMoved(edge: ThreadParent): Promise<void> {
+    const store = this.store()
+    if (!store) return
+    const worktrees = store.worktrees()
+    const tree = worktrees.find((worktree) => worktree.thread === edge.child)
+    const branch = tree?.branch ?? edge.asked.workspace?.branch
+    if (!tree || !branch) return
+    for (const other of store.edges().all) {
+      if (other.child === edge.child || other.closedAt !== undefined || other.placed || other.asked.workspace?.base !== branch) continue
+      const head = worktrees.find((worktree) => worktree.thread === other.child)?.branch ?? other.asked.workspace?.branch
+      if (!head) continue
+      const standing = await baseStanding(tree.path, branch, head)
+      if (!standing || this.baseTold.get(other.child) === standing.tip) continue
+      this.baseTold.set(other.child, standing.tip)
+      const moved = standing.rewritten ? `was rewritten (rebased or force-pushed)${standing.ahead ? ` and has ${standing.ahead} commit${standing.ahead === 1 ? "" : "s"} yours doesn't` : ""}` : `has ${standing.ahead} new commit${standing.ahead === 1 ? "" : "s"}`
+      const text = `[mako · your base moved] ${branch}, the branch fin:${edge.name} works on and you started from, ${moved}. Bring it into yours with worktree_update before you go on or report, and check your work still holds on it.`
+      const sent = await this.deliver(other, namedUuid(`base:${other.child}:${standing.tip}`), text, [], BASE_WATCH_ACTOR, "queue", true).catch((error: Error) => ({ refused: "unavailable" as const, why: error.message }))
+      hostLog("agents", "base moved", { op: other.op, base: branch, ahead: standing.ahead, rewritten: standing.rewritten, ...("refused" in sent ? { refused: sent.refused } : { delivery: sent.delivery }) })
+    }
   }
 
   /** At a request's handoff: a pull request's note goes only while its wait holds, and is retired once it doesn't. */

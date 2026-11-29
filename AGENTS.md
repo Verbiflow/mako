@@ -423,6 +423,25 @@ work is its own turn. `agents_start`'s description says it short, with worked
 examples and what not to do. In the 14 days to 2026-11-26 none of 23 Fins
 started with `after`. The person's card of a brief leaves those lines out
 (`agentWords`, `test:orch-comms`).
+Several Apexes in one repository: a new deliberate Apex starts in its own
+worktree (its integration branch, from a spare when one is ready), so its Fins
+branch from it and merge into it (`homeOf`) and the person's checkout stays
+theirs; a folder that isn't a checkout runs in place (`ApexesDeps.worktrees`,
+`plannedCheckout`). A start's `touches` meet what another Apex's open Fins on
+this device said they'd touch and what they changed, in the same repository,
+and the refusal names that Apex to ask (`agents_send to apex:<handle>`), its
+branch to stack on, or `proceed` (`startOverlap`, `OverlapMate.apex`). A Fin
+stacked on another's branch (`workspace.base`) is told once a tip, queued
+after its turn, when that branch moved under it: new commits, or a rebase or
+force-push (`baseStanding`, `Agents.baseMoved`, read from Git's refs when the
+base Fin's turn ends). `pull_request_merge` lands one Thread at a time into a
+base on this device (`LandLeases`, `landing`, held at most `LAND_HOLD_MS`):
+another lander waits ("Waits to land: Backend is landing #431"), and after
+another Thread's land a branch that doesn't hold it is sent to bring the base
+in first; a base whose rules use GitHub's merge queue gets it queued instead
+(`mergeQueueRequired`, `queuePull`). The lease is this device's; across
+devices the account's comes later. `test:fin-collisions` holds all three
+(`test-stacked-base.ts`, `test-land-lease.ts` on real Git).
 A harness with no mode at or below the tier asked (Cursor's one mode is
 full) sends a Fin that named no harness, model or rule to the person's next
 harness that offers it, and otherwise runs it on the harness's nearest mode

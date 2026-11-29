@@ -1002,6 +1002,24 @@ export async function mergePull(cwd: string, number: number, method: MergeMethod
   await gh(cwd, ["pr", "merge", String(number), `--${method}`], env).catch((cause) => { throw ghFailure(cause) })
 }
 
+/**
+ * Whether `branch` of `repository` lands through GitHub's merge queue (a ruleset's `merge_queue` rule): then a pull
+ * request is queued, and the queue lines up landers itself. False when the rules can't be read: the land lease holds.
+ */
+export async function mergeQueueRequired(cwd: string, repository: string, branch: string, runner: GitHubRunner = gh): Promise<boolean> {
+  try {
+    const rules: JsonValue = JSON.parse(await runner(cwd, ["api", `repos/${repository}/rules/branches/${encodeURIComponent(branch)}`]))
+    return Array.isArray(rules) && rules.some((rule) => isJsonObject(rule) && rule.type === "merge_queue")
+  } catch {
+    return false
+  }
+}
+
+/** Adds the pull request to its base's merge queue: no method, which the queue's own setting decides. */
+export async function queuePull(cwd: string, number: number, env?: Readonly<Record<string, string>>): Promise<void> {
+  await gh(cwd, ["pr", "merge", String(number)], env).catch((cause) => { throw ghFailure(cause) })
+}
+
 /** The ways the repository lets a pull request merge, in the order Mako offers them. */
 export async function mergeMethods(cwd: string): Promise<MergeMethod[] | null> {
   return ghJson(cwd, ["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"], (value) => {

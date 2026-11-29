@@ -550,6 +550,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       startLive: async (harness, cwd, options) => {
         await deps.invoke("mako:live-start", [harness, cwd, options])
       },
+      worktrees: async (conversation, cwd, name) => (await workspaces.worktrees?.plannedCheckout(conversation, cwd, name)) !== undefined,
       ...(deps.archived && { archived: deps.archived }),
       userRoot: environment.userRoot,
       emit,

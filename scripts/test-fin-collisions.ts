@@ -399,6 +399,43 @@ test("through the engine: starting on a sibling's branch, or after it, isn't an 
 })
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+test("through the engine: another Apex's Fin at work in the same repository meets a start, naming that Apex to ask", async () => {
+  const script: Script = async (turn) => {
+    if (turn.text.includes("You're fin:")) {
+      await turn.world.hold(turn.conversation)
+      return "Done."
+    }
+    return "ok"
+  }
+  const world = new AgentsWorld({ root: join(root, "overlap-apexes"), script })
+  try {
+    const backend = await world.apex("claude", "full", undefined, "Backend")
+    const mobile = await world.apex("claude", "full", undefined, "Mobile")
+    const orders = await world.agents.start(backend.caller, { brief: { objective: "Orders API" }, harness: "codex", name: "orders", clientKey: "orders", cwd: world.root, touches: ["api/orders.ts"] })
+    assert.ok(!("refused" in orders) && orders.conversation, JSON.stringify(orders))
+    const start = (name: string, more: Partial<AgentsStartInput> = {}) =>
+      world.agents.start(mobile.caller, { brief: { objective: `Work on ${name}` }, harness: "codex", name, clientKey: name, cwd: world.root, ...more })
+    const widget = await start("widget", { touches: ["api/orders.ts", "app/widget.tsx"] })
+    assert.ok("refused" in widget && widget.refused === "overlap", JSON.stringify(widget))
+    assert.match(widget.why, /^Backend's fin:orders is editing api\/orders\.ts, which this Fin would touch\./, widget.why)
+    assert.match(widget.why, /Ask Backend first \(agents_send to apex:[a-z0-9]+/, "it names the Apex to ask, not a Fin it can't send to")
+    assert.doesNotMatch(widget.why, /after: \[/, "another Apex's Fin can't be waited on with after")
+    // What that Fin changed counts too, though it declared nothing of it.
+    world.agents.wrote(orders.conversation!, edit("x1", join(world.root, "api", "money.ts")))
+    const money = await start("money", { touches: ["api/money.ts"] })
+    assert.ok("refused" in money && money.why.startsWith("Backend's fin:orders changed api/money.ts"), JSON.stringify(money))
+    // Different files, or a reason, go ahead.
+    const apart = await start("screens", { touches: ["app/screens"] })
+    assert.ok(!("refused" in apart), JSON.stringify(apart))
+    const anyway = await start("widget", { touches: ["api/orders.ts", "app/widget.tsx"], proceed: "reads the orders type only" })
+    assert.ok(!("refused" in anyway), JSON.stringify(anyway))
+    await world.agents.stop(backend.caller, { child: "all", reason: "done" })
+    await world.agents.stop(mobile.caller, { child: "all", reason: "done" })
+  } finally {
+    await world.close()
+  }
+})
+
 async function until(check: () => boolean, what: string, timeoutMs = 15_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (!check()) {

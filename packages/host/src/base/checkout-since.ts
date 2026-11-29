@@ -201,3 +201,30 @@ async function baseRef(repository: string): Promise<string | undefined> {
   if (head) return head
   return (await git(repository, ["rev-parse", "-q", "--verify", "refs/remotes/origin/main"])) ? "refs/remotes/origin/main" : undefined
 }
+
+/** Where branch `base` stands against `head`, a branch made from it, in the repository at `cwd`. */
+export interface BaseStanding {
+  /** `base`'s tip now. */
+  tip: string
+  /** Commits on `base` that `head` doesn't have. */
+  ahead: number
+  /** `base` no longer holds the commit `head` was last made from: it was rebased or force-pushed. */
+  rewritten: boolean
+}
+
+/**
+ * Whether `base` moved past what `head` last took from it, read from the refs Git keeps (a worktree's branches are
+ * every checkout's): undefined when `head` holds `base`'s tip, or either can't be read. Nothing is fetched.
+ */
+export async function baseStanding(cwd: string, base: string, head: string): Promise<BaseStanding | undefined> {
+  const [tip, from] = await Promise.all([git(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${base}`]), git(cwd, ["merge-base", `refs/heads/${base}`, `refs/heads/${head}`])])
+  const tipSha = tip?.trim()
+  const fromSha = from?.trim()
+  if (!tipSha || !fromSha || tipSha === fromSha) return undefined
+  // A commit `head` holds that `base` now has as another commit of the same change (`-` in git cherry): `base` was
+  // rebased or force-pushed under it.
+  const [count, cherry] = await Promise.all([git(cwd, ["rev-list", "--count", `${fromSha}..${tipSha}`]), git(cwd, ["cherry", `refs/heads/${base}`, `refs/heads/${head}`, fromSha])])
+  const ahead = Number(count?.trim() ?? "0")
+  const rewritten = (cherry ?? "").split("\n").some((line) => line.startsWith("- "))
+  return ahead > 0 || rewritten ? { tip: tipSha, ahead, rewritten } : undefined
+}
