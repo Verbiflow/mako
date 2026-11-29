@@ -125,9 +125,12 @@ export function machinePlaceLink(link: () => NoticeLink | null, fetching: typeof
     devices: async () => [],
     call: async (target, channel, args, how) => {
       const [caller, input] = args
-      if (target.kind !== "device") throw new Error("This host has no such call: a cloud machine reaches a Fin on a device through the account, for a list, a read, a message, an answer or a stop.")
+      // From the cloud the account relays a list, a read, a message, an answer or a stop of a Fin on a device; anything
+      // else is said as what to do instead.
+      const relayed = "From the cloud, a Fin elsewhere can be listed, read, messaged, answered or stopped: to run it somewhere else, stop it and start it again there."
+      if (target.kind !== "device") throw new Error(relayed)
       const call = ApexFinCallSchema.safeParse({ device: target.device, child: how?.child, channel, caller, input }).data
-      if (!call) throw new Error("This host has no such call: a cloud machine reaches a Fin on a device through the account, for a list, a read, a message, an answer or a stop.")
+      if (!call) throw new Error(relayed)
       const called = await callAccount(link, machineFinCallPath, "POST", JSON.stringify(call), fetching)
       if ("failed" in called) throw new RuntimeDisconnectedError(true, undefined, `Mako's cloud didn't answer (${called.failed}).`)
       if (called.status === 404) throw new Error(`Mako's cloud doesn't relay an Apex's calls from the cloud to its Fins on devices yet, so this can't reach ${target.name}. Its reports still reach you here.`)
