@@ -99,12 +99,23 @@ function problemOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
+export type CloudSignInsListed = { signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number }
+
+/**
+ * A list from a cloud that says its changes is read again on that word (`heard`), at a wake, after this Mac changed
+ * something there, or when the person asks; past those, this often, should a word be lost without a gap to say so.
+ */
+const LISTED_SAFETY_MS = 60 * 60_000
+
 /** Where this Mac's sign-ins go: the account's store in Mako Cloud, through this Mac's device sign-in. */
 export interface CloudSignInStore {
   /** Why nothing can be sent now, or undefined when it can. */
   blocked(): Promise<CloudSignInsState["blocked"]>
-  /** What devices shared, and the sign-ins the cloud keeps and refreshes. */
-  list(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[] }>
+  /**
+   * What devices shared, and the sign-ins the cloud keeps and refreshes; `revision` from a cloud that says each change
+   * to them on the account's stream (`sign-ins-changed`).
+   */
+  list(): Promise<CloudSignInsListed>
   put(signIn: CloudSignIn): Promise<void>
   remove(harness: CloudSignInHarness): Promise<void>
   /** Hands the cloud this Mac's whole sign-in, for it to refresh for both: it takes it, has it, or has a newer one. */
@@ -190,6 +201,10 @@ export class CloudSignInSync {
   readonly #held = new Set<CloudSignInHarness>()
   /** Pairs taken from the cloud, counted for what a wake reports. */
   #taken = 0
+  /** The cloud's list as last read, when its cloud says its changes; `stale` once something may have changed it. */
+  #listedHeld: { listed: CloudSignInsListed; at: number; stale: boolean } | undefined
+  /** Counts what made the list stale, so a word heard during a read isn't lost to it. */
+  #listedAsked = 0
 
   constructor(options: {
     accounts: HarnessAccounts
@@ -210,7 +225,25 @@ export class CloudSignInSync {
     this.#wakeHoldMs = options.wakeHoldMs ?? WAKE_HOLD_MS
     this.#accounts = options.accounts
     this.#capabilities = options.capabilities
-    this.#store = options.store
+    // What this Mac changes in the cloud's list is read back at the next check, as its word would have it read.
+    const changing = <Args extends unknown[], Result>(call: (...args: Args) => Promise<Result>) => async (...args: Args): Promise<Result> => {
+      try {
+        return await call(...args)
+      } finally {
+        this.#listedStale()
+      }
+    }
+    const store = options.store
+    this.#store = {
+      blocked: () => store.blocked(),
+      list: () => store.list(),
+      put: changing(store.put.bind(store)),
+      remove: changing(store.remove.bind(store)),
+      share: changing(store.share.bind(store)),
+      pull: (harness) => store.pull(harness),
+      refresh: changing(store.refresh.bind(store)),
+      disconnect: changing(store.disconnect.bind(store)),
+    }
     this.#choicePath = join(options.dataRoot, "cloud", "sign-ins.json")
     this.#onChange = options.onChange
     this.#loaded = readFile(this.#choicePath, "utf8").then(
@@ -260,6 +293,7 @@ export class CloudSignInSync {
    * and lets go: a harness waiting on the lock reads the store again and runs on that pair.
    */
   wake(): void {
+    this.#listedStale()
     const woke = performance.now()
     const taken = this.#taken
     const waking = (async () => {
@@ -391,7 +425,25 @@ export class CloudSignInSync {
    */
   check(): Promise<CloudSignInsState> {
     this.#asked = true
+    this.#listedStale()
     return this.#look()
+  }
+
+  /**
+   * The account's stream said its sign-ins changed (`sign-ins-changed`), or may have said so unheard (a gap, a new
+   * link): a check reads them again now, unless the list held is already at `revision`. A refresh the cloud waits for
+   * this Mac to ask for is heard this way, as it was by the minute's read.
+   */
+  heard(revision?: number): void {
+    const held = this.#listedHeld?.listed.revision
+    if (held !== undefined && revision !== undefined && revision <= held) return
+    this.#listedStale()
+    void this.#look()
+  }
+
+  #listedStale(): void {
+    this.#listedAsked += 1
+    if (this.#listedHeld) this.#listedHeld.stale = true
   }
 
   /** A check nobody asked for (the timer's, a start's, a wake's): with nowhere to send, it reads no harness's store. */
@@ -469,7 +521,10 @@ export class CloudSignInSync {
       }
     if (this.#behind && this.#hurried < HURRY_TRIES) {
       this.#hurried += 1
-      setTimeout(() => void this.#look(), HURRY_MS).unref()
+      setTimeout(() => {
+        this.#listedStale()
+        void this.#look()
+      }, HURRY_MS).unref()
     } else if (!this.#behind) this.#hurried = 0
     const state: CloudSignInsState = { sharing: this.#shares, checkedAt: new Date().toISOString(), harnesses }
     if (blocked) state.blocked = blocked
@@ -478,10 +533,20 @@ export class CloudSignInSync {
     return this.#state
   }
 
-  /** What the cloud holds; a read that fails leaves the rows without it rather than failing them. */
-  async #listed(): Promise<Awaited<ReturnType<CloudSignInStore["list"]>> | undefined> {
+  /**
+   * What the cloud holds; a read that fails leaves the rows without it rather than failing them. A cloud that says each
+   * change to it is read again only once one may have come (`heard`, `#listedStale`) or past `LISTED_SAFETY_MS`; any
+   * other is read at every check, as it always was.
+   */
+  async #listed(): Promise<CloudSignInsListed | undefined> {
+    const held = this.#listedHeld
+    if (held && !held.stale && Date.now() - held.at < LISTED_SAFETY_MS) return held.listed
+    const asked = this.#listedAsked
     try {
-      return await this.#store.list()
+      const listed = await this.#store.list()
+      // A word heard while the read was on its way may be of a change after it was answered: read again next time.
+      this.#listedHeld = listed.revision === undefined ? undefined : { listed, at: Date.now(), stale: this.#listedAsked !== asked }
+      return listed
     } catch (error) {
       hostWarn("cloud", "Mako Cloud's sign-ins weren't read", { problem: problemOf(error) })
       return undefined

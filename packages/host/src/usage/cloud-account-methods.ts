@@ -217,6 +217,11 @@ export interface CloudAccount {
   automations?: AutomationCloudApi
   /** Hears the account say its automations' runs changed (`automations-changed`), and its link open; returns how to stop. */
   onAutomationsChanged?(listener: () => void): () => void
+  /**
+   * Hears the account say a project's recipe versions changed (`recipes-changed`, its repository), or that it may have
+   * unheard (none: a gap, a new link, another account); returns how to stop.
+   */
+  onRecipesChanged?(listener: (repository?: string) => void): () => void
   /** Whether the account's link is open and heard from within a ping: what the account says reaches this Mac now. */
   accountHeard?(): boolean
   /** The account's link tried now if it isn't heard, rather than at its next backoff step: whether it opened (`CloudLink.reach`). */
@@ -235,7 +240,7 @@ export interface CloudAccount {
 export interface HarnessSignInStore {
   /** Why nothing can be sent now, or undefined when it can. */
   blocked(): Promise<CloudSignInsState["blocked"]>
-  list(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[] }>
+  list(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number }>
   put(signIn: CloudSignIn): Promise<void>
   remove(harness: CloudSignInHarness): Promise<void>
   share(harness: CloudSignInHarness, chain: CloudSignInChain): Promise<CloudShareOutcome>
@@ -255,6 +260,8 @@ export interface HarnessSignInSharing {
   share(sharing: boolean): Promise<CloudSignInsState>
   /** The machine woke: take what the cloud refreshed meanwhile, before anything runs on the old. */
   wake(): void
+  /** The account's stream said the sign-ins changed at `revision`, or may have unheard (none): read them again. */
+  heard?(revision?: number): void
 }
 
 /**
@@ -342,6 +349,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const threadListeners = new Set<(heard: AccountListNotice) => void>()
   const automationListeners = new Set<() => void>()
   const runtimeListeners = new Set<() => void>()
+  const recipeListeners = new Set<(repository?: string) => void>()
   const cloud = new CloudAccounts({
     url: cloudUrl(environment),
     secrets: secrets.secrets,
@@ -365,6 +373,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       if (standing !== undefined && next !== standing) {
         void sync?.check()
         for (const listener of threadListeners) listener("account-changed")
+        for (const listener of recipeListeners) listener()
+        // A grant or a revoke of the cloud changes the Fin limits with no word on the stream (a reading without the
+        // cloud says nothing more until then): read them again.
+        void Promise.resolve().then(() => cloud.heardFinLimits())
         accessChoices?.again()
         preferences?.again()
       }
@@ -392,6 +404,19 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         for (const listener of automationListeners) listener()
         return
       }
+      // What this Mac read of the cloud's Fin limits, sign-ins and recipes is read again on the account's word, not on a timer.
+      if (event.type === "fins-changed") {
+        cloud.heardFinLimits(event.revision)
+        return
+      }
+      if (event.type === "sign-ins-changed") {
+        sync?.heard?.(event.revision)
+        return
+      }
+      if (event.type === "recipes-changed") {
+        for (const listener of recipeListeners) listener(event.repository)
+        return
+      }
       hostLog("cloud", "account event", { seq: heard.seq, type: event.type, mine: heard.mine })
       emit({ type: "cloud-account-event", seq: heard.seq, at: heard.at, event, mine: heard.mine })
     },
@@ -401,9 +426,15 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       for (const listener of threadListeners) listener({ gap })
       accessChoices?.again()
       preferences?.again()
+      cloud.heardFinLimits()
+      sync?.heard?.()
+      for (const listener of recipeListeners) listener()
     },
     onAccountLinked: () => {
-      void cloud.cloudFinLimits().catch(() => {})
+      // Read once as the link opens; after that, on the account's word (`fins-changed`, `sign-ins-changed`, `recipes-changed`).
+      cloud.heardFinLimits()
+      sync?.heard?.()
+      for (const listener of recipeListeners) listener()
       for (const listener of threadListeners) listener("linked")
       // What the account fired or offered while its link was down is read now, not at the next poll.
       for (const listener of automationListeners) listener()
@@ -564,6 +595,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onAutomationsChanged: (listener) => {
       automationListeners.add(listener)
       return () => automationListeners.delete(listener)
+    },
+    onRecipesChanged: (listener) => {
+      recipeListeners.add(listener)
+      return () => recipeListeners.delete(listener)
     },
     leaving: (why) => cloud.leaving(why),
     accountHeard: () => cloud.accountHeard(),

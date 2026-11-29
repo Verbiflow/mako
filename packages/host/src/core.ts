@@ -1489,6 +1489,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // Reachable again (its runtime's link is back), this device asks the places holding its Fins how they stand, which
   // tells them it hears: the notices they kept for it come now, not at their next retry.
   late.cloud?.onRuntimeLinked?.(() => opened.agents?.knock())
+  // A project's recipe mirror is brought up to date on the account's word that it changed, not every few seconds a read asks.
+  late.cloud?.onRecipesChanged?.((repository) => recipes.heard(repository))
   const { live, runs, native } = opened
   // What this Mac can serve another place (its OS, Xcode, simulators, emulators, GPU, CLIs) and its room, said to the
   // account's broker on its runtime link and to its own: on a change, as the link enrols, and hourly. Only what the

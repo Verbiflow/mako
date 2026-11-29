@@ -106,6 +106,20 @@ const SIGN_IN_MS = 10 * 60_000
 const REQUEST_MS = 15_000
 /** Freshness for background refreshes; the last account reading survives this deadline. */
 export const CLOUD_FIN_LIMITS_MS = 30_000
+/**
+ * A reading from a cloud that says `fins-changed` is read again on that word; past it only this often, since its cents
+ * move with time and no word: those of what runs every ten minutes while something runs, the rest every hour, and a
+ * new day's at its start.
+ */
+const FIN_LIMITS_RUNNING_MS = 10 * 60_000
+const FIN_LIMITS_IDLE_MS = 60 * 60_000
+
+/** When a reading is read again: soon from a cloud that doesn't say its changes, otherwise as `FIN_LIMITS_*_MS` say. */
+export function finLimitsRefreshAt(status: CloudFinStatus, now: number): number {
+  if (status.revision === undefined) return now + CLOUD_FIN_LIMITS_MS
+  const nextDay = (Math.floor(now / 86_400_000) + 1) * 86_400_000
+  return Math.min(now + (status.runningSandboxes > 0 ? FIN_LIMITS_RUNNING_MS : FIN_LIMITS_IDLE_MS), nextDay)
+}
 /** The slowest upload a move waits for before giving up: 100 KB a second. */
 const UPLOAD_BYTES_PER_MS = 100
 /** A call to the cloud: JSON in and out, never redirected, bounded in time. */
@@ -403,6 +417,8 @@ export class CloudAccounts {
   readonly #unavailable: string | undefined
   #finLimitsEpoch = 0
   #finLimitsAttempt: { epoch: number; at: number } | undefined
+  /** The revision the account said last, and the epoch of the read asked for it. */
+  #finLimitsAsked: { epoch: number; revision: number } | undefined
   #finLimitsPending: { epoch: number; task: Promise<CloudFinStatus | null> } | undefined
   #finLimits: { account: string; refreshAt: number; status: CloudFinStatus } | undefined
   #state: CloudAccountState = { status: "signed-out" }
@@ -798,7 +814,7 @@ export class CloudAccounts {
         const response = await this.#call("cloud.fins.read", "GET", CLOUD_FINS_PATH, undefined, false, [404])
         const status = response.status === 404 ? null : CloudFinStatusSchema.parse(await response.json())
         if (epoch !== this.#finLimitsEpoch || this.#state.status !== "signed-in" || this.#state.account.id !== account) return null
-        this.#finLimits = status ? { account, refreshAt: Date.now() + CLOUD_FIN_LIMITS_MS, status } : undefined
+        this.#finLimits = status ? { account, refreshAt: finLimitsRefreshAt(status, Date.now()), status } : undefined
         if (status) this.#finLimitsAttempt = undefined
         this.#options.onFinLimitsChanged?.()
         return status
@@ -813,6 +829,23 @@ export class CloudAccounts {
     })
     this.#finLimitsPending = { epoch, task }
     return task
+  }
+
+  /**
+   * The account's stream said its Fin limits changed (`fins-changed`), or may have said so unheard (a gap, a new link):
+   * read again now unless the reading held is already at `revision`.
+   */
+  heardFinLimits(revision?: number): void {
+    const held = this.heldCloudFinLimits()
+    if (held?.revision !== undefined && revision !== undefined && revision <= held.revision) return
+    // A read already asked for after this revision was said reads it: the same word twice reads once.
+    if (revision !== undefined && this.#finLimitsAsked?.epoch === this.#finLimitsEpoch && revision <= this.#finLimitsAsked.revision) return
+    // A read already on its way may have been answered before the change: it's left behind, as a reserve leaves it.
+    this.#finLimitsEpoch += 1
+    if (revision !== undefined) this.#finLimitsAsked = { epoch: this.#finLimitsEpoch, revision }
+    if (this.#finLimits) this.#finLimits.refreshAt = 0
+    this.#finLimitsAttempt = undefined
+    void this.cloudFinLimits().catch(() => {})
   }
 
   heldCloudFinLimits(): CloudFinStatus | undefined {
@@ -911,8 +944,9 @@ export class CloudAccounts {
   }
 
   /** The sign-ins the account's store holds, and those the cloud keeps by itself, without their values. */
-  async signIns(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[] }> {
-    const ListedSchema = z.object({ signIns: z.array(CloudSignInListingSchema), kept: z.array(CloudKeptSignInSchema).default([]) })
+  async signIns(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number }> {
+    // `revision`: from a cloud that says each change to them on the account's stream (`sign-ins-changed`).
+    const ListedSchema = z.object({ signIns: z.array(CloudSignInListingSchema), kept: z.array(CloudKeptSignInSchema).default([]), revision: z.number().int().nonnegative().optional() })
     return ListedSchema.parse(await (await this.#call("sign-ins.list", "GET", `${this.#signInsPath()}`)).json())
   }
 

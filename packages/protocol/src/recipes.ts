@@ -66,6 +66,11 @@ export const RecipeChangesSchema = z.lazy(() => z.object({
   versions: z.array(RecipeVersionRecordSchema),
   /** More changed than one answer carries: ask again past `change`. */
   more: z.boolean(),
+  /**
+   * The account says each change to this project on its stream (`recipes-changed`), so a device following it asks again
+   * only then. Absent from a machine's answer and from a cloud that doesn't say them.
+   */
+  pushed: z.literal(true).optional(),
 }))
 export type RecipeChanges = z.infer<typeof RecipeChangesSchema>
 

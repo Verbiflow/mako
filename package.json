@@ -181,7 +181,7 @@
     "harness:authoring": "tsx scripts/harness-authoring.ts",
     "harness:descriptors": "tsx scripts/harness-descriptors.ts",
     "harness:catalogs": "tsx scripts/record-model-catalogs.ts",
-    "test:cloud-account": "tsx scripts/test-cloud-account.ts",
+    "test:cloud-account": "tsx scripts/test-cloud-account.ts && tsx scripts/test-cloud-pushed-reads.ts",
     "test:device-join": "tsx scripts/test-device-join.ts",
     "test:notifications": "tsx --tsconfig tsconfig.app.json scripts/test-notifications.ts && tsx --tsconfig tsconfig.app.json scripts/test-ask-notices.ts && tsx --tsconfig tsconfig.app.json scripts/test-live-door.ts",
     "test:account-devices-ui": "node scripts/test-account-devices-ui.mjs && node scripts/test-web-devices-ui.mjs",

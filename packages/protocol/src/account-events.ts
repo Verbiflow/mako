@@ -69,6 +69,24 @@ export const AccountEventSchema = z.lazy(() => z.discriminatedUnion("type", [
    * `GET /v1/automations/runs` on from the last it took, its poll kept as the fallback.
    */
   AutomationsChangedEventSchema,
+  /**
+   * What the account's cloud Fin limits say changed (`cloud-fins.ts`): Fins reserved, started, ended or settled, the
+   * plan, or the account's other machines. A device reads `GET /v1/cloud/fins` again when `revision` is past the one
+   * it holds (`CloudFinStatus.revision`); a cloud whose reading carries no revision says none of these, and is polled.
+   */
+  z.object({ type: z.literal("fins-changed"), revision: z.number().int().positive() }),
+  /**
+   * The account's harness sign-ins changed as a device lists them (`/v1/accounts/<id>/sign-ins`): one saved, shared,
+   * refreshed, removed or waiting on its device. A device reads them again when `revision` is past the one its last
+   * list carried; a cloud whose list carries none says none of these, and is polled.
+   */
+  z.object({ type: z.literal("sign-ins-changed"), revision: z.number().int().positive() }),
+  /**
+   * A project's recipe versions changed at the account's authority (`recipes.ts`): saved, published, proved or adopted,
+   * by a device or a machine. A device whose store mirrors `repository` asks for its changes again; the answer of a
+   * cloud that says these carries `pushed` (`RecipeChanges.pushed`).
+   */
+  z.object({ type: z.literal("recipes-changed"), repository: z.string().max(400) }),
 ]))
 export type AccountEvent = z.infer<typeof AccountEventSchema>
 /** An event about the account's devices, as against its Threads. */
