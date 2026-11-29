@@ -1,4 +1,6 @@
 import { ExitScene } from "@/components/ui/exit"
+import { apexWorkedAt } from "@mako/host/contracts/apex-belonging"
+import { listedPromptedAt } from "@mako/host/contracts/listed-conversations"
 import { useExit } from "@/components/ui/exit-motion"
 import { observeVisibleAnimation } from "@/lib/visible-animation"
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
@@ -337,10 +339,12 @@ function ListedThread({ placed = NO_THREADS, onOpenThread, ...row }: RowProps & 
   const hung = useMemo(() => hungFins(roster, placed, open), [roster, placed, open])
   if (!roster.length && !placed.length) return <ThreadRow {...row} />
   const counts = rollup(roster)
+  const prompted = Math.max(-Infinity, ...row.thread.sessions.flatMap((session) => listedPromptedAt(session.row) ?? []))
+  const workedAt = apexWorkedAt(Number.isFinite(prompted) ? prompted : undefined, roster)
   const hangs = hung.placed.length + hung.fins.length + hung.finished > 0
   return (
     <>
-      <ThreadRow {...row} apex={{ open, hangs, finsWorking: counts.working > 0, counts: rollupLabel(counts), onToggle: () => toggleFold("openApexes", row.thread.id) }} />
+      <ThreadRow {...row} apex={{ open, hangs, finsWorking: counts.working > 0, counts: rollupLabel(counts), ...(workedAt !== undefined && { workedAt }), onToggle: () => toggleFold("openApexes", row.thread.id) }} />
       {hangs ? <ApexFins apex={row.thread} hung={hung} open={open} onOpen={onOpenThread} /> : null}
     </>
   )
@@ -608,6 +612,8 @@ export interface ApexFold {
   hangs: boolean
   finsWorking: boolean
   counts: string
+  /** When the person last worked it (`apexWorkedAt`), the time its row says, never a Fin's report waking it. */
+  workedAt?: number
   onToggle: () => void
 }
 
@@ -732,7 +738,7 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
               Failed
             </span>
           ) : (
-            <span className="tabular text-label text-faint">{formatRelative(thread.activityAt)}</span>
+            <span className="tabular text-label text-faint">{formatRelative(apex?.workedAt ?? thread.activityAt)}</span>
           )}
         </span>
       </div>

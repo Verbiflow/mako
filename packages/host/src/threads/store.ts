@@ -2746,15 +2746,16 @@ export class ThreadStore {
   }
 
   /**
-   * A Thread the person moved into an Apex goes back to being a Thread of its own (`origin: attached` only), or a Fin
-   * is handed to another Apex (`handed`, which a started one may be too): its edge goes, its reports stay. Nothing
-   * else removes an edge.
+   * A Thread the person moved into an Apex goes back to being a Thread of its own (`origin: attached`, or a terminal's
+   * session they filed there, `linked` by the person), or a Fin is handed to another Apex (`handed`, which a started
+   * one may be too): its edge goes, its reports stay. Nothing else removes an edge.
    */
   releaseEdge(child: string, handed = false): ThreadParent | undefined {
     return this.write(() => {
       const kept = this.sql("SELECT record FROM thread_parents WHERE child_thread = ?").get(child)
       const edge = kept ? ThreadParentSchema.safeParse(JSON.parse(RecordRowSchema.parse(kept).record)).data : undefined
-      if (!edge || (edge.origin !== "attached" && !(handed && edge.origin === "started"))) return undefined
+      const filed = edge?.origin === "linked" && edge.startedBy.kind === "person"
+      if (!edge || (edge.origin !== "attached" && !filed && !(handed && edge.origin === "started"))) return undefined
       this.sql("DELETE FROM thread_parents WHERE child_thread = ?").run(child)
       return edge
     })

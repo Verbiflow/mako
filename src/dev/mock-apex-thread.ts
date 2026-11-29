@@ -23,7 +23,14 @@ export const APEX_SESSION = "1ead1ead-1000-4000-8000-000000001ead"
 export const APEX_CONVERSATION = "1ead1ead-2000-4000-8000-000000001ead"
 export const APEX_TITLE = "Mobile polish"
 export const APEX_CWD = "/Users/you/mako"
-const STARTED = Date.now() - 52 * 60_000
+/**
+ * `&apex=quiet`: the Apex of 2026-11-28 as its phone showed it. The person last wrote to it ten days ago, a Fin's
+ * report woke it two days after that, and every Fin has finished; their work on it since went to a terminal's Claude
+ * Code session, a Thread of its own the router places under it (`MOCK_ELSEWHERE`).
+ */
+export const QUIET_APEX = new URLSearchParams(globalThis.location?.search).get("apex") === "quiet"
+const AGO = QUIET_APEX ? 10 * 24 * 60 * 60_000 : 0
+const STARTED = Date.now() - AGO - 52 * 60_000
 
 interface ChildFixture {
   name: string
@@ -123,7 +130,7 @@ const CHILDREN: ChildFixture[] = ([
   { name: "swipe", title: "Thread list swipe", harness: "codex", model: "gpt-5.6-sol", state: { kind: "ended", outcome: "done", reason: "Swipe to archive now springs back below the threshold; PR on your branch." }, minutes: 31, toolUses: 52, objective: "Make the list's swipe to archive spring back below its threshold." },
   { name: "deep-links", title: "Settings deep links", harness: "claude", model: "claude-opus-5-5", state: { kind: "idle" }, minutes: 27, toolUses: 19, objective: "Open each settings page from a link." },
   { name: "pull-refresh", title: "Pull to refresh", harness: "grok", model: "grok-4.7", state: { kind: "ended", outcome: "done", reason: "Pull to refresh reads the account list again and keeps its place." }, minutes: 40, toolUses: 33, objective: "Pull to refresh reads the account list again." },
-] satisfies ChildFixture[]).map((fixture): ChildFixture => (DECISIONS_SCENE && DECIDED.has(fixture.name) ? { ...fixture, state: DECIDED.get(fixture.name)! } : QUIET_SCENE && fixture.name === "outbox" ? { ...fixture, state: QUIET_STATE } : OVERVIEW_STATES.has(fixture.name) ? { ...fixture, state: OVERVIEW_STATES.get(fixture.name)! } : fixture)).concat(PLACED_SCENE ? [PLACED_FIXTURE] : [])
+] satisfies ChildFixture[]).map((fixture): ChildFixture => (QUIET_APEX ? { ...fixture, state: { kind: "ended", outcome: "done", reason: "Finished, with its PR on your branch." } } : DECISIONS_SCENE && DECIDED.has(fixture.name) ? { ...fixture, state: DECIDED.get(fixture.name)! } : QUIET_SCENE && fixture.name === "outbox" ? { ...fixture, state: QUIET_STATE } : OVERVIEW_STATES.has(fixture.name) ? { ...fixture, state: OVERVIEW_STATES.get(fixture.name)! } : fixture)).concat(PLACED_SCENE ? [PLACED_FIXTURE] : [])
 
 /**
  * `&fins=limit`: the tree on 2026-11-05, as the host says it. Cursor ran out: three of its Fins moved to Claude Code,
@@ -242,7 +249,7 @@ export function apexFin(index: number, state: ChildState = CHILDREN[index]!.stat
   const fixture = CHILDREN[index]!
   const now = Date.now()
   // Spawned days ago, each at work or standing as it does for its own `minutes`: a row's time is the second, never the first.
-  const stoodSince = now - fixture.minutes * 60_000
+  const stoodSince = now - AGO - fixture.minutes * 60_000
   const createdAt = stoodSince - SPAWNED_BEFORE_MS
   const child = childThread(index)
   const apex = SessionIdSchema.parse(APEX_SESSION)
@@ -392,16 +399,16 @@ function brief(fixture: ChildFixture): string {
 
 /** What the person wrote to the Apex that its Sheet motion Fin was for, and the Apex passed on. */
 export const ROUTED_WORDS = "The sheet still jumps when the keyboard opens in split view."
-const ROUTED_AT = Date.now() - 4 * 60_000
+const ROUTED_AT = Date.now() - AGO - 4 * 60_000
 const ROUTED_REQUEST = "1ead1ead-8100-4000-8000-000000000002"
 const DIRECT_REQUEST = "1ead1ead-8200-4000-8000-000000000001"
 const DIRECT_RECEIVED = "1ead1ead-8300-4000-8000-000000000001"
 const SHEET_MOTION = 1
 /** What the person wrote from the Apex straight to Dictation: no turn of the Apex's ran for it. */
 export const DIRECT_WORDS = "Keep the keyboard's own mic as the fallback, and say nothing when it takes over."
-const DIRECT_AT = Date.now() - 2 * 60_000
+const DIRECT_AT = Date.now() - AGO - 2 * 60_000
 const DICTATION = 3
-const WAKE_AT = Date.now() - 90_000
+const WAKE_AT = QUIET_APEX ? Date.now() - AGO + 2 * 24 * 60 * 60_000 : Date.now() - 90_000
 /** A wake as the host writes one (`digest`): the Apex's words, then the same reports as data, which the person reads as each Fin's message. */
 /**
  * `&wake=shiver`: the wake carries four more reports, finished or left to the Apex, so the person reads one Shiver update:
@@ -538,12 +545,13 @@ export function apexSnapshot(): LiveSnapshot {
   // Where a bench's cold open starts: the scene is built, the window not yet drawn.
   performance.mark("mock-apex-scene")
   // `last=wake`: the person hasn't written since the wake, so the transcript ends on what its Fins reported.
-  const endsOnWake = search.get("last") === "wake"
+  const endsOnWake = search.get("last") === "wake" || QUIET_APEX
   // `idle=1`: its turn over, as between the person's messages.
   const idle = search.get("idle") === "1" || endsOnWake
   const first = { id: "1ead1ead-7000-4000-8000-000000000001", createdAt: STARTED, text: "Split the phone polish list into Threads and see them through. Ask me only for what you can't decide.", attachments: [], status: "completed" as const }
   const routed = { id: "1ead1ead-7000-4000-8000-000000000002", createdAt: ROUTED_AT, text: ROUTED_WORDS, attachments: [], status: "completed" as const }
-  const wake = { id: "1ead1ead-7000-4000-8000-000000000004", createdAt: WAKE_AT, text: WAKE_TEXT, attachments: [], status: "completed" as const }
+  // `&apex=quiet`: the wake is Mako's, never the person's, so it doesn't make the Apex worked in.
+  const wake = { id: "1ead1ead-7000-4000-8000-000000000004", createdAt: WAKE_AT, text: WAKE_TEXT, attachments: [], status: "completed" as const, ...(QUIET_APEX && { actor: { kind: "service" as const, name: "apex" as const } }) }
   const request = { id: "1ead1ead-7000-4000-8000-000000000003", createdAt: Date.now() - 60_000, text: "How are the queued ones doing?", attachments: [], status: idle ? ("completed" as const) : ("dispatching" as const) }
   const afternoon = (AFTERNOON_WAKE ? AFTERNOON : []).map((wake, index) => {
     const id = `1ead1ead-7000-4000-8000-0000000000${String(index + 10)}`
@@ -650,7 +658,7 @@ export function apexCopySnapshot(where: string, at: number): LiveSnapshot {
 /** A started Fin's own conversation: its brief from the Apex, its work, and for one an approval waiting. */
 export function finSnapshot(index: number): LiveSnapshot {
   const fixture = CHILDREN[index]!
-  const createdAt = Date.now() - fixture.minutes * 60_000
+  const createdAt = Date.now() - AGO - fixture.minutes * 60_000
   const request = { id: `1ead1ead-8000-4000-8000-${String(index + 1).padStart(12, "0")}`, createdAt, text: brief(fixture), attachments: [], status: fixture.state.kind === "working" || fixture.state.kind === "blocked" ? ("dispatching" as const) : ("completed" as const) }
   const waits = fixture.state.kind === "blocked" && fixture.state.on === "approval"
   return {
@@ -774,5 +782,26 @@ export function apexRefs(): ThreadRef[] {
     started(fixture)
       ? [{ harness: fixture.harness, nativeId: `apex-fin-${index}`, path: `/mock/apex-fin-${index}.jsonl`, cwd: `${APEX_CWD}/.mako/worktrees/${fixture.name}`, title: fixture.title, updatedAt: new Date().toISOString(), threadId: childThread(index), sessionId: childSession(index), parent: { thread: APEX_THREAD, session: APEX_SESSION } }]
       : [])
-  return [apex, ...children]
+  return [apex, ...children, ...(QUIET_APEX ? [MOCK_ELSEWHERE_REF] : [])]
+}
+
+/**
+ * `&apex=quiet`'s other Thread: a Claude Code session a terminal runs in the Apex's folder, which the person worked in
+ * two hours ago and the router places under the Apex. A Thread of its own until it's filed there.
+ */
+export const MOCK_ELSEWHERE_THREAD = "1ead1ead-6000-4000-8000-0000000e15e1"
+export const MOCK_ELSEWHERE_TITLE = "Phone sheets and chips, the follow-up"
+export const MOCK_ELSEWHERE_PATH = "/mock/terminal-sheets.jsonl"
+const MOCK_ELSEWHERE_REF: ThreadRef = {
+  harness: "claude",
+  nativeId: "terminal-sheets",
+  path: MOCK_ELSEWHERE_PATH,
+  cwd: APEX_CWD,
+  workspace: APEX_CWD,
+  title: MOCK_ELSEWHERE_TITLE,
+  startedAt: new Date(Date.now() - 6 * 24 * 60 * 60_000).toISOString(),
+  updatedAt: new Date(Date.now() - 2 * 60 * 60_000).toISOString(),
+  threadId: MOCK_ELSEWHERE_THREAD,
+  sessionId: "1ead1ead-6100-4000-8000-0000000e15e1",
+  bytes: 40_000,
 }

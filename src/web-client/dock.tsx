@@ -1,4 +1,7 @@
 import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { useAccountList } from "./account-list"
+import { PartOfApexLine } from "@/components/apexes/part-of-apex"
+import { useApexOffer } from "@/state/apex-belonging"
 import { FinOfApexNote } from "./apex-fins"
 import { FinAskCard, LimitContinueCard } from "./fin-ask"
 import { FinsNeedYou } from "@/components/composer/fin-asks"
@@ -122,6 +125,10 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   const asksFirst = elsewhere && !sure ? elsewhere : undefined
   const addressee = useAddressee((state) => state.to[conversation])
   const isApex = useThreadRollup(threadId).total > 0
+  // "Part of <Apex>": the Thread's Mac's word on where it belongs, one tap to file it there.
+  // A terminal's session this page hasn't read yet names its Thread only on its row.
+  const listedThread = useAccountList((state) => state.rows.find((row) => row.conversation === conversation)?.thread)
+  const partOf = useApexOffer(isApex ? undefined : (threadId ?? listedThread))
   const send = async (text: string, attachments: PromptAttachment[], id: string): Promise<boolean> => {
     // A question waiting: the words are its answer, not a message.
     if ((ask?.kind === "question" || typedFin) && attachments.length === 0 && typed.current?.(text)) return true
@@ -215,7 +222,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             tools={said.chip}
             status={said.access}
             foldStatus
-            header={sendsTo && harnessId ? <SendsTo harness={harnessId} words={sendsTo} /> : undefined}
+            header={partOf && (threadId ?? listedThread) ? <PartOfApexLine thread={(threadId ?? listedThread)!} offer={partOf} className="web-part-of" /> : sendsTo && harnessId ? <SendsTo harness={harnessId} words={sendsTo} /> : undefined}
             hold={asksFirst && ask?.kind !== "question" && !running ? <StaleSend words={asksFirst} onSure={() => setSure(true)} /> : undefined}
           />
         )}

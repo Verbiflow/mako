@@ -28,9 +28,17 @@ export interface RouterModel {
   complete(request: { instructions: string; prompt: string; schema: JsonSchema; maxOutputTokens: number; reasoning: "low" }, signal: AbortSignal): Promise<string>
 }
 
+/** An Apex as the router reads it: a deliberate one (`ApexEntry`), or a Thread that leads Fins, named by its title. */
+export type RoutableApex = Pick<ApexEntry, "thread" | "handle" | "name" | "description" | "folder" | "conversation">
+
 export interface ApexRouterDeps {
   /** The person's deliberate Apexes here, with their descriptions and folders (`Apexes.list`). */
-  apexes(): readonly ApexEntry[]
+  apexes(): readonly RoutableApex[]
+  /**
+   * The Threads here that lead Fins without a profile, which the work their Fins took describes: offered to the router
+   * only where a Thread of its own is placed (`ApexBelonging`), never a draft, whose composer addresses deliberate ones.
+   */
+  ledApexes?(): readonly RoutableApex[]
   /** The titles of the last few pieces of work an Apex took: its Fins, newest first. */
   recent(thread: string): string[]
   /** Whether an Apex's conversation has a turn running now. */
@@ -70,14 +78,20 @@ export class ApexRouter {
     return this.#deps.now?.() ?? Date.now()
   }
 
-  async route(ask: RouteAsk): Promise<RouteAnswer> {
+  /**
+   * `minWords`: fewer for a Thread's name, which says in a few words what a draft takes six to; `led`: the Apexes that
+   * lead Fins without a profile too (`ApexBelonging`).
+   */
+  async route(ask: RouteAsk, options: { minWords?: number; led?: boolean } = {}): Promise<RouteAnswer> {
     const task = ask.text.trim()
-    if (task.split(/\s+/).filter(Boolean).length < ROUTE_MIN_WORDS) return unrouted("too few words to place")
-    const candidates = this.#deps.apexes().filter((apex) => apex.conversation && apex.description && (!ask.folder || !apex.folder || apex.folder === ask.folder))
+    if (task.split(/\s+/).filter(Boolean).length < (options.minWords ?? ROUTE_MIN_WORDS)) return unrouted("too few words to place")
+    const offered = options.led ? [...this.#deps.apexes(), ...(this.#deps.ledApexes?.() ?? [])] : this.#deps.apexes()
+    // An Apex says what it handles in its description, or in the work its Fins took; one that says neither is no fit.
+    const candidates = offered.filter((apex) => apex.conversation && (apex.description || this.#deps.recent(apex.thread).length) && (!ask.folder || !apex.folder || apex.folder === ask.folder))
     if (!candidates.length) return { level: "none", why: "no Apex in this folder says what it handles" }
     const source = ask.source ?? "composer"
     const sourceKey = ask.sourceKey ?? `composer:${ask.folder ?? ""}`
-    const key = `${source}\n${ask.folder ?? ""}\n${task.toLowerCase().replace(/\s+/g, " ")}`
+    const key = `${options.led ? "led\n" : ""}${source}\n${ask.folder ?? ""}\n${task.toLowerCase().replace(/\s+/g, " ")}`
     const kept = this.#answers.get(key)
     if (kept && this.#now() - kept.at < CACHE_MS) return kept.answer
     const started = this.#now()
@@ -88,7 +102,7 @@ export class ApexRouter {
       if (counted) tokens = counted
     }).catch(() => undefined)
     if (!model) return unrouted("no utility model connected")
-    const byHandle = new Map(candidates.map((apex) => [apex.handle.toLowerCase(), apex]))
+    const byHandle = new Map<string, RoutableApex>(candidates.map((apex) => [apex.handle.toLowerCase(), apex]))
     const apexes: RouteApex[] = candidates.map((apex) => ({
       handle: apex.handle,
       name: apex.name,
@@ -114,14 +128,14 @@ export class ApexRouter {
       outcome = "failed"
       answer = unrouted(error instanceof Error && error.name === "TimeoutError" ? "the model took too long" : "the model didn't answer")
     }
-    this.#deps.record?.({ id: crypto.randomUUID(), at: started, durationMs: this.#now() - started, calls: Math.max(calls, 1), purpose: "routing", trigger: source === "composer" ? "A new Thread's draft" : "An automation's run", connection: model.id, ...(ask.folder && { cwd: ask.folder }), outcome, ...(tokens && { tokens }) })
+    this.#deps.record?.({ id: crypto.randomUUID(), at: started, durationMs: this.#now() - started, calls: Math.max(calls, 1), purpose: "routing", trigger: sourceKey.startsWith("belongs:") ? "A Thread's Apex" : source === "composer" ? "A new Thread's draft" : "An automation's run", connection: model.id, ...(ask.folder && { cwd: ask.folder }), outcome, ...(tokens && { tokens }) })
     hostLog("routing", "routed", { source, level: answer.level, ...("to" in answer && { to: answer.to }), why: answer.why, apexes: candidates.length, recent: recent.length, ms: this.#now() - started })
     if (outcome === "completed") this.#keep(key, answer)
     return answer
   }
 
   /** The model's reply as an answer: its handles back to Threads, one it wasn't offered read as none. */
-  #answerOf(reply: string, byHandle: ReadonlyMap<string, ApexEntry>): RouteAnswer {
+  #answerOf(reply: string, byHandle: ReadonlyMap<string, RoutableApex>): RouteAnswer {
     let parsed: unknown
     try {
       parsed = JSON.parse(reply)

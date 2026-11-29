@@ -3,7 +3,8 @@ import type { BetweenRow } from "@mako/host/contracts/apexes"
 import { describedAs, answeredLine, checkPlanItem, parsePlan, planQuestion, planText, ruleParts, RULES_BUDGET_CHARS, type ApexEntry, type ApexRulesReading, type Memory, type PersonLayers, type RuleLayer } from "@mako/host/contracts/apexes"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { routedAt, type ClusterProposal, type RoutingRecord } from "@mako/host/contracts/routing"
-import { APEX_CONVERSATION, APEX_CWD, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
+import { APEX_CONVERSATION, APEX_CWD, APEX_THREAD, APEX_TITLE, MOCK_ELSEWHERE_PATH, MOCK_ELSEWHERE_THREAD, MOCK_ELSEWHERE_TITLE, QUIET_APEX } from "./mock-apex-thread"
+import type { ApexElsewhere } from "@mako/host/contracts/apex-belonging"
 
 /**
  * The deliberate Apexes of the mock desk (`?mock&app=apex`): the scene's Apex made one on purpose, with a purpose, a
@@ -303,6 +304,34 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
       layers = { ...layers, memories: layers.memories.filter((memory) => memory.id !== id) }
       emit({ type: "apex-rules" })
       return true
+    },
+  }
+}
+
+/**
+ * Where `&apex=quiet`'s terminal session belongs, as its host's router judged it: under the Apex, until the person files
+ * it there or says it isn't. Each call answers as the host does, from what was done since.
+ */
+export function mockBelonging(): Pick<MakoBridge, "apexBelongs" | "apexElsewhere" | "fileUnderApex" | "unfileFromApex" | "dismissApexBelongs"> {
+  let filed = false
+  let dismissed = false
+  const open = () => QUIET_APEX && !filed && !dismissed
+  const row = (): ApexElsewhere => ({ thread: MOCK_ELSEWHERE_THREAD, title: MOCK_ELSEWHERE_TITLE, harness: "claude", workedAt: Date.now() - 2 * 60 * 60_000, capture: MOCK_ELSEWHERE_PATH })
+  return {
+    apexBelongs: async (thread) => (open() && thread === MOCK_ELSEWHERE_THREAD ? { apex: APEX_THREAD, name: APEX_TITLE, why: "Phone sheets and chips are Mobile polish's" } : null),
+    apexElsewhere: async (apex) => (open() && apex === APEX_THREAD ? [row()] : []),
+    fileUnderApex: async (thread, apex) => {
+      if (thread !== MOCK_ELSEWHERE_THREAD || apex !== APEX_THREAD) return { refused: "not-own", why: "That Thread isn't on this device." }
+      filed = true
+      return { filed: true, apex, name: APEX_TITLE, thread, fin: "sheets-follow-up" }
+    },
+    unfileFromApex: async (thread) => {
+      if (!filed) return { refused: "not-filed", why: "Only a Thread you filed under an Apex goes back." }
+      filed = false
+      return { unfiled: true, thread }
+    },
+    dismissApexBelongs: async () => {
+      dismissed = true
     },
   }
 }

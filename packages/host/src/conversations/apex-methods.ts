@@ -25,6 +25,8 @@ import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import type { Apexes } from "./apexes.js"
 import { ROUTED_TO_THREAD, unrouted, type ClusterProposal, type RouteAnswer, type RouteAsk, type RouteMove, type RouteMoved, type RoutedSend, type RoutingRecord } from "../contracts/routing.js"
 import type { ApexRouter } from "./routing.js"
+import type { ApexBelonging } from "./apex-belonging.js"
+import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "../contracts/apex-belonging.js"
 import type { AutomationRoutes } from "./automation-routes.js"
 import type { RoutingRecords } from "./routing-records.js"
 
@@ -40,7 +42,7 @@ const ReaderSchema = z.enum(["apex", "fin"])
  * Deliberate Apexes for every window and device (`mako:apex-*`), and the two tools an agent calls (`apex`,
  * `memory_save`), each the same operation of `Apexes`.
  */
-export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | undefined, router: () => ApexRouter | undefined = () => undefined): void {
+export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | undefined, router: () => ApexRouter | undefined = () => undefined, belonging: () => ApexBelonging | undefined = () => undefined): void {
   const machineAsPerson = (caller: AgentCaller) => caller.kind === "person" && machineCall()
   methods.handle("mako:apexes", (): ApexEntry[] => apexes()?.list() ?? [])
   // Which Apex a draft belongs to: nothing to offer where there's no router, as there's no utility model.
@@ -50,6 +52,13 @@ export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | 
     const work = apexes()?.workOf(conversation)
     return (work && (await router()?.draftDescription(work))) ?? null
   })
+  // Which Apex a Thread of its own belongs to, and an Apex's latest work elsewhere: the router's word, kept per Thread.
+  methods.handle("mako:apex-belongs", async (thread: string): Promise<ApexBelongs | null> => (await belonging()?.belongs(thread)) ?? null)
+  methods.handle("mako:apex-elsewhere", async (apex: string): Promise<ApexElsewhere[]> => (await belonging()?.elsewhere(apex)) ?? [])
+  // The person files a Thread of its own under an Apex, takes it back out (Undo), or says it isn't the Apex's.
+  methods.handle("mako:apex-file", async (thread: string, apex: string): Promise<ApexFiled> => (await belonging()?.file(thread, apex)) ?? UNAVAILABLE)
+  methods.handle("mako:apex-unfile", (thread: string): ApexUnfiled => belonging()?.unfile(thread) ?? UNAVAILABLE)
+  methods.handle("mako:apex-belongs-dismiss", (thread: string): void => belonging()?.dismiss(thread))
   methods.handle("mako:apex-create", async (input: ApexCreateInput): Promise<ApexCreateResult> => apexes()?.create(input, "person") ?? UNAVAILABLE)
   methods.handle("mako:apex-promote", (conversation: string, change: ApexChange): ApexProfileResult => apexes()?.promote(conversation, change, "person") ?? UNAVAILABLE)
   methods.handle("mako:apex-update", (thread: string, change: ApexChange): ApexProfileResult => apexes()?.update(ThreadIdSchema.parse(thread), change) ?? UNAVAILABLE)

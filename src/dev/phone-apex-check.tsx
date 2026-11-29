@@ -15,7 +15,7 @@ import { webApexesStore } from "@/web-client/apexes"
 import { applyTheme } from "@/web-client/theme"
 import { fixtureHarnesses } from "./harness-fixtures"
 import { installMockBridge } from "./mock-bridge"
-import { apexCopySnapshot, apexFins, apexSnapshot, apexSnapshots, placedSnapshot, APEX_CONVERSATION, APEX_CWD, APEX_SESSION, APEX_THREAD, APEX_TITLE, PLACED_ASKS, PLACED_CONVERSATION, PLACED_DEVICE, PLACED_SCENE, PLACED_SESSION, PLACED_THREAD, PLACED_TITLE, PLACED_WHERE } from "./mock-apex-thread"
+import { apexCopySnapshot, apexFins, apexSnapshot, apexSnapshots, placedSnapshot, APEX_CONVERSATION, APEX_CWD, APEX_SESSION, APEX_THREAD, APEX_TITLE, MOCK_ELSEWHERE_PATH, MOCK_ELSEWHERE_THREAD, MOCK_ELSEWHERE_TITLE, QUIET_APEX, PLACED_ASKS, PLACED_CONVERSATION, PLACED_DEVICE, PLACED_SCENE, PLACED_SESSION, PLACED_THREAD, PLACED_TITLE, PLACED_WHERE } from "./mock-apex-thread"
 import { listedFins } from "@mako/host/contracts/children"
 import { checkPlanItem, listedApex } from "@mako/host/contracts/apexes"
 import { PhoneApexScreen } from "./phone-apex-screen"
@@ -51,8 +51,16 @@ function row(session: string, thread: string, conversation: string, title: strin
   return { session, thread, threadTitle: title, conversation, harness, title, state, folder: APEX_CWD, createdAt: at, activityAt: at, generation: 1, runsOn: { kind: "device", deviceId: DEVICE }, listedAt: now }
 }
 
-const apexRow = row(APEX_SESSION, APEX_THREAD, APEX_CONVERSATION, APEX_TITLE, "claude", "working", 1)
+const apexRow = row(APEX_SESSION, APEX_THREAD, APEX_CONVERSATION, APEX_TITLE, "claude", QUIET_APEX ? "idle" : "working", 1)
 if (PLACED_SCENE) apexRow.fins = listedFins(apexFins())
+// `?apex=quiet`: the person last wrote to the Apex ten days ago and a Fin's report woke it two days after; their work
+// on it since went to a terminal's session, listed by its Mac as a Thread of its own (`MOCK_ELSEWHERE`).
+const quietRows: ListedSession[] = []
+if (QUIET_APEX) {
+  const day = 24 * 60 * 60_000
+  Object.assign(apexRow, { promptedAt: new Date(Date.now() - 10 * day).toISOString(), activityAt: new Date(Date.now() - 8 * day).toISOString(), createdAt: new Date(Date.now() - 10 * day - 52 * 60_000).toISOString(), fins: listedFins(apexFins()) })
+  quietRows.push({ ...row("1ead1ead-6100-4000-8000-0000000e15e1", MOCK_ELSEWHERE_THREAD, "native:1ead1ead-6100-4000-8000-0000000e15e1", MOCK_ELSEWHERE_TITLE, "claude", "idle", 120), createdAt: new Date(Date.now() - 6 * day).toISOString(), nativeId: "terminal-sheets", capture: { path: MOCK_ELSEWHERE_PATH } })
+}
 // `?listed=off`: a page opened while the Apex's Mac is off, which has read nothing from it: its digest is the one the
 // account lists on its row (`apex`, with its Fins), as last known; `phoneApex.back()` brings the Mac back, its row
 // saying the plan a line on.
@@ -71,6 +79,7 @@ accountListStore.set({
   ...((PLACED_SCENE === "off" || LISTED === "off") && { quiet: new Map([[DEVICE, new Date(Date.now() - 25 * 60_000).toISOString()]]) }),
   rows: [
     apexRow,
+    ...quietRows,
     ...(placed ? [placedRow] : []),
     row("00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b1", "00000000-0000-4000-8000-0000000000c1", "Release 3 checks", "codex", "idle", 12),
     row("00000000-0000-4000-8000-0000000000a2", "00000000-0000-4000-8000-0000000000b2", "00000000-0000-4000-8000-0000000000c2", "Fix the flaky login test", "cursor", "idle", 20),

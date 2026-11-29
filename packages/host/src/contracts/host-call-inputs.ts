@@ -903,6 +903,8 @@ const inputs = {
         clientKey: z.string(),
       }),
     ]),
+  "mako:apex-belongs": () => z.tuple([z.string()]),
+  "mako:apex-belongs-dismiss": () => z.tuple([z.string()]),
   "mako:apex-between": () => z.tuple([z.string()]),
   "mako:apex-create": () =>
     z.tuple([
@@ -924,6 +926,8 @@ const inputs = {
   "mako:apex-describe-dismiss": () => z.tuple([z.string()]),
   "mako:apex-describe-draft": () => z.tuple([z.string()]),
   "mako:apex-describe-use": () => z.tuple([z.string()]),
+  "mako:apex-elsewhere": () => z.tuple([z.string()]),
+  "mako:apex-file": () => z.tuple([z.string(), z.string()]),
   "mako:apex-fin-call": () =>
     z.tuple([
       z.object({
@@ -1060,6 +1064,7 @@ const inputs = {
     z.tuple([z.string(), z.union([z.literal("apex"), z.literal("fin")])]),
   "mako:apex-seen": () => z.tuple([z.string()]),
   "mako:apex-send-back": () => z.tuple([z.string(), z.string()]),
+  "mako:apex-unfile": () => z.tuple([z.string()]),
   "mako:apex-update": () =>
     z.tuple([
       z.string(),
@@ -4118,12 +4123,16 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-stop", "conversations"],
   ["mako:agents-wait", "conversations"],
   ["mako:apex-act", "conversations"],
+  ["mako:apex-belongs", "conversations"],
+  ["mako:apex-belongs-dismiss", "conversations"],
   ["mako:apex-between", "conversations"],
   ["mako:apex-create", "conversations"],
   ["mako:apex-demote", "conversations"],
   ["mako:apex-describe-dismiss", "conversations"],
   ["mako:apex-describe-draft", "conversations"],
   ["mako:apex-describe-use", "conversations"],
+  ["mako:apex-elsewhere", "conversations"],
+  ["mako:apex-file", "conversations"],
   ["mako:apex-fin-call", "conversations"],
   ["mako:apex-gather", "conversations"],
   ["mako:apex-mail", "conversations"],
@@ -4137,6 +4146,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-rules-read", "conversations"],
   ["mako:apex-seen", "conversations"],
   ["mako:apex-send-back", "conversations"],
+  ["mako:apex-unfile", "conversations"],
   ["mako:apex-update", "conversations"],
   ["mako:apexes", "conversations"],
   ["mako:appshot-capture", "control"],

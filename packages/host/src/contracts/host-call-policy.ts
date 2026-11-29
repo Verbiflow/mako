@@ -113,6 +113,9 @@ const reads = [
   "mako:apex-rules-read",
   /** Which Apex a draft belongs to: one utility-model call, kept ten minutes; it changes nothing. */
   "mako:apex-route",
+  /** Which Apex a Thread belongs to and an Apex's latest work elsewhere: a utility-model call a Thread, kept; it moves nothing. */
+  "mako:apex-belongs",
+  "mako:apex-elsewhere",
   /** A description drafted for a Thread being made an Apex: one utility-model call; it keeps nothing. */
   "mako:apex-describe-draft",
   /** Whether Pause all stands. */
@@ -470,6 +473,10 @@ const replays = [
   "mako:routing-mute",
   "mako:apex-demote",
   "mako:apex-gather",
+  /** Filing a Thread under an Apex twice keeps the one edge; taking it out twice finds none; a dismissal sets its mark. */
+  "mako:apex-file",
+  "mako:apex-unfile",
+  "mako:apex-belongs-dismiss",
   "mako:apex-seen",
   "mako:apex-plan-save",
   "mako:apex-plan-check",

@@ -1,4 +1,5 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
+import { useApexWorkedAt } from "@/state/apex-belonging"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { useApexes } from "@/state/apexes"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
@@ -28,7 +29,7 @@ import { threadStatusLabel } from "@/lib/live-mark-state"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
 import { renameThreadTitle, useThreadTitles } from "@/state/thread-titles"
-import { openFoldedThread } from "@/state/thread-sessions"
+import { openFoldedThread, sessionPromptedAt } from "@/state/thread-sessions"
 import { onScreenSession } from "@/state/session-panes"
 import { pressTab, useTabDrag } from "@/state/tab-drag"
 import { followCheckouts } from "@/state/checkout-heads"
@@ -203,6 +204,9 @@ export const ThreadRow = memo(function ThreadRow({
   const draftOpen = useThreadGroups((state) => state.open !== null && state.open === thread)
   const apex = useIsApex(thread)
   const fins = useApexFins(thread, apex)
+  // An Apex's row says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
+  const promptedAt = useRailAcp((state) => (apex && ref.sessionId ? sessionPromptedAt(state, ref.sessionId) : undefined))
+  const workedAt = useApexWorkedAt(apex ? thread : undefined, promptedAt)
   // A deliberate Apex takes a Thread dragged onto it (Move into Apex), lit while one is over it.
   const deliberate = useApexes((state) => (thread ? state.byThread[thread] !== undefined : false))
   // What a deliberate Apex holds, owes and queues: a few faint marks on its row, and its tip in words (design §33.4).
@@ -417,7 +421,7 @@ export const ThreadRow = memo(function ThreadRow({
           </span>
         ) : null}
         {health ? <HealthMarks health={health} /> : null}
-        <RowEnd status={status} updatedAt={ref.updatedAt} finsWorking={fins.working} work={work} />
+        <RowEnd status={status} updatedAt={apex && workedAt !== undefined ? new Date(workedAt).toISOString() : ref.updatedAt} finsWorking={fins.working} work={work} />
         {/* The row's controls float over its trailing edge on hover or focus
             (`.rail-row-actions`), so the title keeps its width. They also stay
             while a menu inside is open: the menu is portaled, so focus leaves
