@@ -35,6 +35,10 @@ const ALLOWED: readonly string[] = [
   "mako:apex-plan-check",
   "mako:apex-plan-answer",
   "mako:apex-seen",
+  // Pause all, from the phone's header: every Mac that runs an Apex stops its turns and holds its messages, or resumes.
+  "mako:pause-all",
+  "mako:pause-all-resume",
+  "mako:pause-all-state",
   "mako:thread-move",
   "mako:thread-return",
   "mako:worktrees",

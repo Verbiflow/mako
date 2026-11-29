@@ -1,10 +1,11 @@
-import { useMemo } from "react"
-import { PlusIcon } from "lucide-react"
+import { useEffect, useMemo } from "react"
+import { PauseIcon, PlayIcon, PlusIcon } from "lucide-react"
 import { childStateOf, finsAsChildren, rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { cn } from "@/lib/utils"
-import { useEveryWebApex, type WebPlanAsk } from "./apexes"
+import { loadWebPaused, pauseWebMacs, useEveryWebApex, useWebPaused, type WebPlanAsk } from "./apexes"
+import { useWebClient } from "./client"
 import type { WebThread } from "./threads"
 
 /** One row of the glance: an Apex, a line under it, and what it opens. */
@@ -55,6 +56,7 @@ export function ApexGlance({ threads, planAsks, onOpen, onNewApex, now }: { thre
     <section data-apex-glance className="pt-4">
       <div className="flex items-center pr-2">
         <h2 data-list-heading className="web-section-label min-w-0 flex-1">Apexes</h2>
+        <PauseAllButton macs={[...new Set(apexes.map((apex) => apex.deviceId))].sort()} />
         {onNewApex ? (
           <button type="button" aria-label="New Apex" data-new-apex onClick={onNewApex} className="web-icon-button text-faint">
             <PlusIcon className="size-[18px]" />
@@ -83,5 +85,24 @@ export function ApexGlance({ threads, planAsks, onOpen, onNewApex, now }: { thre
         </div>
       )) : <p className="px-4 pt-1 pb-2 text-label text-faint">Nothing needs you, and nothing is running.</p>}
     </section>
+  )
+}
+
+/**
+ * Pause all, in the phone's header (design §21): every Mac that runs one of the person's Apexes stops its turns and
+ * holds its messages; pressed again while any stands paused, Resume all.
+ */
+function PauseAllButton({ macs }: { macs: readonly string[] }) {
+  const client = useWebClient()
+  const key = macs.join("\n")
+  useEffect(() => {
+    if (key) void loadWebPaused(client, key.split("\n"))
+  }, [client, key])
+  const paused = useWebPaused((state) => macs.some((mac) => state.byDevice[mac]))
+  if (!macs.length) return null
+  return (
+    <button type="button" aria-label={paused ? "Resume all work" : "Pause all work"} data-pause-all={paused ? "paused" : "running"} onClick={() => void pauseWebMacs(client, macs, paused)} className="web-icon-button text-faint">
+      {paused ? <PlayIcon className="size-[18px]" /> : <PauseIcon className="size-[18px]" />}
+    </button>
   )
 }

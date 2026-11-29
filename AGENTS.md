@@ -4493,7 +4493,16 @@ them. A description an Apex proposed (`ApexProfile.proposed`) is a card under it
 "Proposed by Mobile", the words it adds and drops (`wordDiff`), why, then Use this, Edit (its words in the field) and
 ×, and a row in the Inbox's Proposed with Use this (`DescriptionProposalRow`). A Fin Mako placed on another device
 names it on its row, and its tip says why (`ChildSpec.placedBecause`, kept from the start's answer; a caller's own is
-dropped). `test-apex-proposal-ui.mjs` holds them.
+dropped). `test-apex-proposal-ui.mjs` holds them. An Apex's rail row counts what it holds, owes and queues
+(`ApexEntry.health`, `Apexes.healthOf`: messages from other Apexes queued for its next turn ↘, asks and handoffs it
+took and hasn't answered ↗, its Fins waiting for room), only what isn't 0, faint, its tip in words (`healthWords`);
+the host lists the Apexes again when a count moves (`Apexes.healthMoved`, at each turn's end and each message kept).
+Pause all (`LiveConversations.pauseAll`, `mako:pause-all`) is one row in the rail footer's menu and one button in the
+phone's Apexes header (every Mac running an Apex): every turn here stops as the person's Stop does, every waiting
+message pauses (`stopHolds`), and while it stands what anyone but the person sends waits paused, so the mailboxes keep
+holding; Resume (`mako:pause-all-resume`, all or one Apex's conversations) sends on exactly what it paused. "Do this
+first" on a Fin's row (`Agents.first`, `mako:agents-first`) is the person's alone: that Fin is Now (`priorityOf`'s
+`first`) until its work ends. `test-between-apexes.ts`, `test-leases.ts` and `test-rail-health-ui.mjs` hold them.
 
 ## The calm rail
 

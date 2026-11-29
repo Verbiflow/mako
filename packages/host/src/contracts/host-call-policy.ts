@@ -115,6 +115,8 @@ const reads = [
   "mako:apex-route",
   /** A description drafted for a Thread being made an Apex: one utility-model call; it keeps nothing. */
   "mako:apex-describe-draft",
+  /** Whether Pause all stands. */
+  "mako:pause-all-state",
   /** Routing records and clusters as they are, and a description drafted for one: they keep nothing. */
   "mako:routing-of",
   "mako:routing-clusters",
@@ -454,6 +456,10 @@ const replays = [
   "mako:apex-update",
   "mako:apex-describe-use",
   "mako:apex-describe-dismiss",
+  /** Pause all again pauses nothing new; Resume again finds nothing it paused; a Fin put first stays first. */
+  "mako:pause-all",
+  "mako:pause-all-resume",
+  "mako:agents-first",
   /** A routed send is kept by its key; a move to where the task is already changes nothing; a mute sets its time. */
   "mako:routing-sent",
   "mako:routing-move",

@@ -774,7 +774,7 @@ async function checkPage({ window, page, shots, base }) {
   assert.match(quietRow.text, /Offline outbox retry/)
   assert.match(quietRow.text, /Quiet 18m · last step: .+, still running/, "the row says how long, and its last step")
   assert.equal(quietRow.mark, "quiet", "its mark is still, not working")
-  assert.deepEqual(quietRow.actions, ["message", "stop"], "and offers Message and Stop beside opening it")
+  assert.deepEqual(quietRow.actions, ["message", "first", "stop"], "and offers Message, Do this first and Stop beside opening it")
   await capture("quiet-row")
   await evaluate("document.querySelector('[data-quiet-row] [data-fin-action=message]').click(); true")
   await until("document.querySelector('[data-child-note=direct]')?.innerText.includes('Offline outbox retry')", "Message addresses the Apex's composer to the quiet Fin")

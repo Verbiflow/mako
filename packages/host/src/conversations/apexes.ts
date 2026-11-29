@@ -49,6 +49,7 @@ import {
   type ApexCreateResult,
   type ApexDigest,
   type ApexEntry,
+  type ApexHealth,
   type ApexOwnRules,
   type PersonLayers,
   type ApexGatherResult,
@@ -104,7 +105,7 @@ export interface ApexAgents {
 export interface ApexLive {
   session(id: string): LiveSessionState | undefined
   listed(): readonly LiveSummary[]
-  held(id: string): { requests: readonly { id: string }[] } | undefined
+  held(id: string): { requests: readonly { id: string; status?: string }[] } | undefined
   submit(id: string, requestId: string, text: string, attachments: PromptAttachment[], tuning?: SessionSettings, targetBindingId?: string, displayText?: string, actor?: Actor): void
 }
 
@@ -179,6 +180,8 @@ export class Apexes {
   private readonly turnsAt = new Map<string, number>()
   /** The account's other devices as last read, for the briefing; read again at most every few minutes. */
   private devices: KnownDevices = { at: 0, list: [] }
+  /** The health every Apex was last listed with, so a turn's end lists them again only when a count moved. */
+  private healthSaid = ""
 
   constructor(deps: ApexesDeps) {
     this.deps = deps
@@ -227,6 +230,7 @@ export class Apexes {
     const conversation = this.deps.agents()?.conversationFor(profile.thread)
     const session = conversation ? this.deps.live.session(conversation) : undefined
     const folder = this.folderOf(conversation)
+    const health = conversation ? this.healthOf(profile.thread, conversation) : undefined
     return {
       ...profile,
       ...describedAs(apexDescription(profile)),
@@ -234,7 +238,33 @@ export class Apexes {
       ...(conversation && { conversation }),
       ...(folder && { folder }),
       ...(session?.harness && { harness: session.harness }),
+      ...(health && { health }),
     }
+  }
+
+  /**
+   * What an Apex holds and owes, and its queue (`ApexHealth`): messages from other Apexes still queued for its next
+   * turn, asks and handoffs it took and hasn't answered, and its Fins waiting for room. Undefined while all are 0.
+   */
+  private healthOf(thread: string, conversation: string): ApexHealth | undefined {
+    const queuedHere = new Set((this.deps.live.held(conversation)?.requests ?? []).flatMap((asked) => ("status" in asked && (asked.status === "queued" || asked.status === "held") ? [asked.id] : [])))
+    let waiting = 0
+    let owes = 0
+    for (const row of this.between(thread)) {
+      if (row.way !== "in" || row.state === "answered" || (row.kind !== "ask" && row.kind !== "handoff")) continue
+      if (queuedHere.has(row.key)) waiting += 1
+      else if (row.state === "owed") owes += 1
+    }
+    const queued = (this.deps.agents()?.roster(conversation) ?? []).filter((agent) => agent.child?.state?.kind === "queued").length
+    return waiting || owes || queued ? { waiting, owes, queued } : undefined
+  }
+
+  /** The person's Apexes again, to every window, when what one holds, owes or queues changed: its rail row counts it. */
+  healthMoved(): void {
+    const said = JSON.stringify(this.list().map((apex) => [apex.thread, apex.health]))
+    if (said === this.healthSaid) return
+    this.healthSaid = said
+    this.changed()
   }
 
   /**

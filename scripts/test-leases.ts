@@ -114,6 +114,39 @@ try {
     }
   }
   console.log("the start queue: the Apex the person is waiting on goes first; the rest by fair share and age")
+
+  // ── "Do this first", the person's on a Fin's row: a queued Fin of an Apex goes before the ones ahead of it.
+  {
+    let working = 0
+    const w = new AgentsWorld({
+      root: join(root, "first"),
+      script: (turn) => turn.text.includes("You're fin:") ? (working++, turn.world.hold(turn.conversation).then(() => (working--, "stopped"))) : "ok",
+      finLimit: () => 1,
+    })
+    try {
+      const backend = await w.apex("claude", "auto", undefined, "Backend")
+      const brief = { objective: "Hold" }
+      const one = await w.agents.start(backend.caller, { brief, name: "one", clientKey: "1", cwd: w.root })
+      assert.ok(!("refused" in one))
+      await until("one at work", () => working === 1)
+      await w.agents.start(backend.caller, { brief, name: "two", queue: true, clientKey: "2", cwd: w.root })
+      await w.agents.start(backend.caller, { brief, name: "three", queue: true, clientKey: "3", cwd: w.root })
+      const three = w.agents.roster(backend.conversation).find((entry) => entry.child?.name === "three")
+      assert.ok(three, "three's row")
+      assert.equal(w.agents.first(backend.conversation, three.nativeId), true, "the person put it first")
+      assert.equal(w.agents.first(backend.conversation, "no-such-row"), false, "a row that isn't a Fin there puts nothing first")
+      const queued = (conversation: string) => w.agents.roster(conversation).flatMap((entry) => (entry.state.kind === "waiting" ? [`${entry.child?.name}: ${entry.state.reason}`] : []))
+      assert.deepEqual(queued(backend.conversation), ["three: Queued: 0 ahead, your limit of Fins at once is in use", "two: Queued: 1 ahead, your limit of Fins at once is in use"], "three is served first now, and its row says so")
+      await w.agents.stop(backend.caller, { child: "one" })
+      await until("a start once one ended", () => w.store.queuedSpawns().length === 1 && working === 1)
+      assert.ok(w.store.edges().all.some((edge) => edge.name === "three") && !w.store.edges().all.some((edge) => edge.name === "two"), "three started before two")
+      assert.equal(priorityOf({ first: true }, Date.now()), "now", "first is Now, from the person alone")
+      await w.agents.stop(backend.caller, { child: "all" })
+    } finally {
+      await w.close()
+    }
+  }
+  console.log("do this first: the person's press puts a queued Fin ahead of its Apex's others; a stray row puts nothing first")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

@@ -249,6 +249,8 @@ export type HostEventBody =
   | { type: "thread-marks"; marks: ThreadMarkEntry[] }
   /** Every deliberate Apex, whenever one is made, changed or let go (`Apexes.list`). */
   | { type: "apexes"; apexes: import("./apexes.js").ApexEntry[] }
+  /** Pause all stands since `at`, or was lifted (`null`): the rail's footer and the phone's header say so. */
+  | { type: "pause-all"; paused: { at: number } | null }
   /** An Apex's plan was written, by the person or the Apex. */
   | { type: "apex-plan"; thread: string; plan: string }
   /** A layer of rules or a lesson changed: an Apex's (`thread`), or the person's own. */

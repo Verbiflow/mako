@@ -53,6 +53,8 @@ try {
       const app = await world.apex("codex", "full", undefined, "App")
       const billingThread = world.store.journalPlacement(billing.conversation)!.thread
       const appThread = world.store.journalPlacement(app.conversation)!.thread
+      // Billing made one on purpose, so its rail row counts what it holds.
+      assert.ok(!("refused" in world.apexes.promote(billing.conversation, { name: "Billing", description: "Billing and invoices." }, "person")))
       world.say(billing.conversation, "hold while billing works")
       await until("billing at work", () => world.live.session(billing.conversation)?.status === "running")
       const sent = await world.agents.send(app.caller, { to: "apex:Billing", text: "Do you own src/billing/rates.ts? I need to change its rounding.", clientKey: "m1" })
@@ -60,6 +62,8 @@ try {
       const inbound = world.apexes.between(billingThread)
       assert.equal(inbound.length, 1)
       assert.deepEqual({ ...inbound[0]!, at: 0, key: "" }, { key: "", at: 0, way: "in", peer: "App", kind: "ask", state: "owed", conversation: inbound[0]!.conversation }, "Billing's list: an ask in from App, owed")
+      // Its rail row counts it: one message from another Apex waiting for its turn, nothing owed yet, nothing queued.
+      assert.deepEqual(world.apexes.list().find((apex) => apex.thread === billingThread)?.health, { waiting: 1, owes: 0, queued: 0 }, "Billing holds one")
       const outbound = world.apexes.between(appThread)
       assert.deepEqual([outbound[0]!.way, outbound[0]!.peer, outbound[0]!.state], ["out", "Billing", "owed"], "App's list: the same ask out, waiting")
       world.release(billing.conversation)
@@ -68,11 +72,43 @@ try {
       const answered = world.apexes.between(appThread)[0]!
       assert.ok(answered.answeredAt !== undefined && answered.answeredAt >= answered.at, "answered, and when")
       assert.equal(world.apexes.between(billingThread)[0]!.state, "answered", "both lists say it")
+      assert.equal(world.apexes.list().find((apex) => apex.thread === billingThread)?.health, undefined, "answered: nothing held or owed")
     } finally {
       await world.close()
     }
   }
-  console.log("Between Apexes: each side lists the message, owed then answered")
+  console.log("Between Apexes: each side lists the message, owed then answered, and the row's counts follow")
+
+  // ── Pause all: a turn at work stops, a message from another Apex waits paused, and Resume sends it on.
+  {
+    const script: Script = (turn) => turn.text.includes("hold while") ? turn.world.hold(turn.conversation).then(() => "held") : turn.text.includes("rates.ts") ? "Yes, it's mine." : "ok"
+    const world = new AgentsWorld({ root: join(root, "pause"), script })
+    try {
+      const billing = await world.apex("claude", "full", undefined, "Billing")
+      const app = await world.apex("codex", "full", undefined, "App")
+      const appThread = world.store.journalPlacement(app.conversation)!.thread
+      world.say(billing.conversation, "hold while billing works")
+      await until("billing at work", () => world.live.session(billing.conversation)?.status === "running")
+      assert.ok((await world.live.pauseAll()) >= 1)
+      assert.deepEqual(world.live.pauseAllState() !== null, true, "it stands")
+      await until("billing's turn stopped", () => !world.live.atWork(billing.conversation))
+      const sent = await world.agents.send(app.caller, { to: "apex:Billing", text: "Do you own src/billing/rates.ts?", clientKey: "p1" })
+      assert.ok(!("refused" in sent), JSON.stringify(sent))
+      await world.settle()
+      const waiting = () => world.live.held(billing.conversation)?.requests.find((request) => request.id === sent.request)
+      assert.equal(waiting()?.pause, "stop", "the ask waits, paused: the mailbox keeps holding")
+      assert.equal(world.live.atWork(billing.conversation), false, "nothing wakes Billing while paused")
+      // The person's own message isn't held by it.
+      assert.equal(world.live.resumeAll([app.conversation]), 0, "resuming another Apex leaves Billing's held")
+      world.live.resumeAll()
+      assert.equal(world.live.pauseAllState(), null)
+      await world.settle()
+      await until("the answer after Resume", () => world.apexes.between(appThread)[0]?.state === "answered")
+    } finally {
+      await world.close()
+    }
+  }
+  console.log("Pause all: a turn at work stops, Apex mail waits paused, Resume sends it on")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

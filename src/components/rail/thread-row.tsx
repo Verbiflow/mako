@@ -3,7 +3,8 @@ import { useApexes } from "@/state/apexes"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
 import { railThreadRowKeys } from "@/components/rail/rail-keys"
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { ChevronRightIcon, XIcon } from "lucide-react"
+import { healthWords, type ApexHealth } from "@mako/host/contracts/apexes"
+import { ChevronRightIcon, HourglassIcon, XIcon } from "lucide-react"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { appMarkLabel, purposeWords, titleTone } from "@/lib/rail-marks"
 import { ThreadMark } from "@/components/rail/thread-status"
@@ -113,6 +114,21 @@ export function RowEnd({ status, updatedAt, finsWorking, work, children }: { sta
 }
 
 /**
+ * An Apex's load at rest, before its time, only what isn't 0 (design §33.4): ↘ messages from other Apexes waiting for
+ * its next turn, ↗ answers it owes, and its Fins waiting for room. Faint and tabular, never colour alone; the row's
+ * tip says each in words.
+ */
+export function HealthMarks({ health }: { health: ApexHealth }) {
+  return (
+    <span data-apex-health className="flex shrink-0 items-center gap-1.5 text-label tabular text-faint" aria-label={healthWords(health).join(", ")}>
+      {health.waiting ? <span data-apex-waiting={health.waiting}>↘{health.waiting}</span> : null}
+      {health.owes ? <span data-apex-owes={health.owes}>↗{health.owes}</span> : null}
+      {health.queued ? <span data-apex-queued={health.queued} className="flex items-center gap-0.5"><HourglassIcon aria-hidden className="size-3" />{health.queued}</span> : null}
+    </span>
+  )
+}
+
+/**
  * An Apex's leading mark: its Thread's fin, as any Thread wears, which turns into the fold's chevron under the pointer
  * or focus. A square tile is a project's alone, so the rail's two shapes are its two kinds of row.
  */
@@ -188,6 +204,8 @@ export const ThreadRow = memo(function ThreadRow({
   const fins = useApexFins(thread, apex)
   // A deliberate Apex takes a Thread dragged onto it (Move into Apex), lit while one is over it.
   const deliberate = useApexes((state) => (thread ? state.byThread[thread] !== undefined : false))
+  // What a deliberate Apex holds, owes and queues: a few faint marks on its row, and its tip in words (design §33.4).
+  const health = useApexes((state) => (thread ? state.byThread[thread]?.health : undefined))
   const dropping = useTabDrag((state) => Boolean(thread && state.zone && "apex" in state.zone && state.zone.apex === thread))
   const work = useThreadMarks((state) => (thread ? state.byThread[thread]?.status : undefined)) ?? null
   const markedUnread = useThreadMarks((state) => (thread ? state.byThread[thread]?.unreadAt != null : false))
@@ -315,6 +333,7 @@ export const ThreadRow = memo(function ThreadRow({
           quiet ? (unreadMark ? "Marked unread" : undefined) : threadStatusLabel(status, markHarness),
           work ? WORK_STATUS_WORDS[work] : undefined,
           fins.label,
+          ...(health ? healthWords(health) : []),
           foldState
             ? [
                 `${foldState.sessions.length} sessions`,
@@ -396,6 +415,7 @@ export const ThreadRow = memo(function ThreadRow({
             {threadFolderKey(ref) ? workspaceName(project ?? ref.cwd) : "tmp"}
           </span>
         ) : null}
+        {health ? <HealthMarks health={health} /> : null}
         <RowEnd status={status} updatedAt={ref.updatedAt} finsWorking={fins.working} work={work} />
         {/* The row's controls float over its trailing edge on hover or focus
             (`.rail-row-actions`), so the title keeps its width. They also stay

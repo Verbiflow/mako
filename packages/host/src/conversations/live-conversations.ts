@@ -187,6 +187,11 @@ export class LiveConversations {
   private readonly bundles: ContextBundles
   /** Each conversation's Stops so far (`stopMark`). */
   private readonly stopped = new Map<string, number>()
+  /**
+   * Pause all, the person's (design §21): when, and the messages it paused in each conversation, which Resume sends on.
+   * While it stands, a message from anyone but the person waits paused as it arrives, so the mailboxes keep holding.
+   */
+  private pausedAll: { at: number; held: Map<string, Set<string>> } | undefined
   private readonly sources: LiveSources
   private readonly launches: LiveLaunches
   private readonly hibernation: LiveHibernation
@@ -571,6 +576,62 @@ export class LiveConversations {
    * nothing here will send (behind a paused one, behind a failed turn, waiting for this Mac's account, or with no
    * harness and none opening) is not work, however long it waits.
    */
+  /** Whether Pause all stands, and since when. */
+  pauseAllState(): { at: number } | null {
+    return this.pausedAll ? { at: this.pausedAll.at } : null
+  }
+
+  /**
+   * Pause all (design §21): every turn at work here stops as the person's Stop stops it, and every message waiting
+   * pauses (`stopHolds`); until Resume, what anyone but the person sends waits too. Nothing is dropped: Resume sends on
+   * exactly what this paused. How many conversations it stopped or paused.
+   */
+  async pauseAll(): Promise<number> {
+    const held = this.pausedAll?.held ?? new Map<string, Set<string>>()
+    this.pausedAll = { at: this.pausedAll?.at ?? Date.now(), held }
+    let touched = 0
+    for (const resident of [...this.records.values()]) {
+      const id = resident.snapshot.session.id
+      const before = new Set(resident.snapshot.requests.filter((request) => request.pause === "stop").map((request) => request.id))
+      const working = this.atWork(id)
+      if (working) await this.cancel(id, "person").catch((error: Error) => hostLog("live", "pause all: a turn didn't stop", { conversation: id, error: error.message }))
+      else this.stopHolds(id)
+      const now = this.records.get(id)?.snapshot.requests.filter((request) => request.pause === "stop" && !before.has(request.id)).map((request) => request.id) ?? []
+      if (now.length) held.set(id, new Set([...(held.get(id) ?? []), ...now]))
+      if (working || now.length) touched += 1
+    }
+    hostLog("live", "pause all", { conversations: touched })
+    this.dependencies.emit({ type: "pause-all", paused: { at: this.pausedAll.at } })
+    return touched
+  }
+
+  /**
+   * Resume after Pause all: the messages it paused go on, in `conversations` (an Apex and its Fins) or everywhere, which
+   * also lifts the pause on what arrives. A message the person stopped or paused themselves stays as they left it.
+   */
+  resumeAll(conversations?: readonly string[]): number {
+    const paused = this.pausedAll
+    if (!paused) return 0
+    let resumed = 0
+    for (const [id, ids] of paused.held) {
+      if (conversations && !conversations.includes(id)) continue
+      if (this.records.get(id)) {
+        try {
+          this.resumeHeld(id, [...ids])
+          resumed += 1
+        } catch (error) {
+          hostLog("live", "resume all: a conversation didn't resume", { conversation: id, error: error instanceof Error ? error.message : String(error) })
+          continue
+        }
+      }
+      paused.held.delete(id)
+    }
+    if (!conversations) this.pausedAll = undefined
+    hostLog("live", "resume all", { conversations: resumed, ...(conversations && { only: conversations.length }) })
+    this.dependencies.emit({ type: "pause-all", paused: this.pausedAll ? { at: this.pausedAll.at } : null })
+    return resumed
+  }
+
   atWork(id: string): boolean {
     const resident = this.records.get(id)
     if (!resident) return false
@@ -1141,6 +1202,11 @@ export class LiveConversations {
       // Work paused on a sign-out goes together, on Resume; nothing launches before.
       request.inputDigest = inputDigest
       return this.admit(resident, { ...request, status: "held", signIn: pause.hold })
+    }
+    // Pause all stands: what anyone but the person sends waits, paused, for their Resume.
+    if (this.pausedAll && request.actor?.kind !== "person" && !request.pause) {
+      request.pause = "stop"
+      this.pausedAll.held.set(id, new Set([...(this.pausedAll.held.get(id) ?? []), request.id]))
     }
     // A message for later, or one its sender's stop paused (a stopped Fin's news), waits here, held, whatever the
     // process is doing; `wakeDue` releases the one, the Fin's resume the other.
