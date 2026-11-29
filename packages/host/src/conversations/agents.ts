@@ -59,6 +59,7 @@ import {
   type AgentsPlaced,
   type AgentsPlaceInput,
   type ApexCaller,
+  type ApexFinRelayed,
   type Placed,
   type PlaceTarget,
   PlaceTargetSchema,
@@ -201,6 +202,7 @@ import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/
 import { CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
 import { TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
+import { ApexFinCallSchema } from "@mako/protocol/apex-cloud"
 import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAddressee, apexMailChainAfter, apexMailIdOf, type ApexMail, type ApexMailAnswer, type ApexMailChain, type ApexMailKind, type ApexMailRefusal } from "@mako/protocol/apex-mail"
 import { agoWords, ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, type AccountApex, type MailAccount } from "./apex-mail.js"
 import { handleCode, threadCode } from "../contracts/thread-handles.js"
@@ -496,6 +498,8 @@ export interface AgentsDeps {
   mail?: MailAccount
   /** The person's Apexes the account lists on other devices and in the cloud (`AccountApex`); none without it. */
   accountApexes?(): readonly AccountApex[]
+  /** That list read again where it's read over the network (a cloud machine's), before a send or a list needs it. */
+  readAccountApexes?(): Promise<void>
   /** The Git remote `cwd`'s repository is a checkout of (its `origin`), which a Fin placed elsewhere works in a checkout of; undefined for a folder with none. */
   remoteOf?(cwd: string): Promise<string | undefined>
   /** A checkout of `remote` on this device for a Fin placed here: one it has, or a clone it makes; refused with why. */
@@ -625,7 +629,7 @@ interface Apex {
    * It runs on another device and calls for the Fins it placed here (`ApexCaller`): its device, its conversation there,
    * its access as this device bounds it, and the person's message its turn answers.
    */
-  away?: { device: string; conversation?: string; access: AccessTier; forwards?: string; epoch?: number; records?: true }
+  away?: { device: string; conversation?: string; access: AccessTier; forwards?: string; epoch?: number; records?: true; relayed?: true }
 }
 
 /**
@@ -937,6 +941,11 @@ export class Agents implements AgentOperations, ConversationChildren {
   private answersHeld = new Map<string, KeptAnswer>()
   /** What each `agents_send` key delivered, so a retry answers the same. */
   private readonly sent = new Map<string, AgentsSent>()
+  /**
+   * The callers of the calls the account relayed for an Apex in the cloud (`relayed`), made here, never read from a
+   * call: only these resolve their Fins by their Apex's Thread and Session alone, whatever device the Fin's edge names.
+   */
+  private readonly relayedCallers = new WeakSet<ApexCaller>()
   /** By child: records of a moved Apex's Fins that came with it, waiting for its Thread to be in this store (`adoptTree`). */
   private readonly treeArriving = new Map<string, ThreadParent>()
   /** Mail this host's Apexes send other hosts' Apexes, kept until the account answers each (`ApexMailOutbox`). */
@@ -2921,7 +2930,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     if ("refused" in apex) return apex
     if (input.scope === "threads") return this.threadsMatching(apex, input.query)
     if (input.scope === "shiver" || input.scope === LEGACY_SHIVER_SCOPE) return this.shiverOf(apex, input.ended === true)
-    if (input.scope === "apexes") return this.apexesOf(apex)
+    if (input.scope === "apexes") {
+      await this.deps.readAccountApexes?.()
+      return this.apexesOf(apex)
+    }
     const store = this.store()!
     const strips: AgentStrip[] = []
     // Fins the fold drops whatever the budget (`unlisted`): counted from what's held, their rows never built.
@@ -3350,6 +3362,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (cause?.mail?.kind === "answer" && kind === "answer") return this.refuse(op, "answered", `That was an answer, which is owed nothing. Send a new ask, without re, only if you need something new. Nothing was sent.`)
     const target = this.otherApexNamed(sender, ref)
     if ("refused" in target) {
+      await this.deps.readAccountApexes?.()
       const remote = this.remoteApexNamed(sender, ref)
       if (remote && "refused" in remote) return remote
       if (remote) return this.sendRemote(sender, remote, input, { op, text: own, kind, cause, now, began, ...(by !== undefined && { by }) })
@@ -3514,6 +3527,47 @@ export class Agents implements AgentOperations, ConversationChildren {
     const listed = this.elsewhereApexes(caller).slice(0, 8)
     if (!listed.length || refused.refused !== "unknown-apex") return refused
     return { ...refused, why: `${refused.why} On the person's other devices and in the cloud: ${listed.map((apex) => `${APEX_PREFIX}${apex.name} (${placeWords(apex)})`).join(", ")}.` }
+  }
+
+  /**
+   * `mako:apex-fin-call`: one of an Apex's operations on a Fin it placed here, relayed by the account for an Apex that
+   * runs in the cloud now (`@mako/protocol/apex-cloud`), which has no device's sign-in to call this device with. Only
+   * the account relays one (`account`, read from how the call came, `accountCall`), for that Apex's own Thread, having
+   * held it to a Fin its tree has on record here; this host holds it again to its own edges: the Fin's edge names that
+   * Apex's Thread and Session (`resolve`). The operation is then the one a device's Apex makes, answered the same way.
+   */
+  async relayed(call: ApexFinRelayed, account?: string): Promise<object> {
+    const read = ApexFinCallSchema.safeParse(call)
+    if (account === undefined || !read.success || account !== read.data.caller.thread)
+      return { refused: "access", why: `Only the account relays an ${APEX_WORD}'s call for a ${FIN_WORD} here, for that ${APEX_WORD}'s own Thread.` } satisfies AgentRefused
+    const { channel, child } = read.data
+    // Its Fin is the one the account held the call to, whatever else the input says.
+    const input = channel === "mako:agents-list" ? read.data.input : { ...read.data.input, [channel === "mako:agents-send" || channel === "mako:agents-answer" ? "to" : "child"]: child }
+    if (channel === "mako:agents-list" && input.scope !== undefined && input.scope !== "children")
+      return { refused: "access", why: `A relayed list reads the ${FIN_WORD}s an ${APEX_WORD} placed here, and nothing else of this device.` } satisfies AgentRefused
+    // Read as this host reads the same call on its own socket, by the call's own schema.
+    const args = hostCallSchema(channel).safeParse([read.data.caller, input])
+    if (!args.success) return { refused: "conflict", why: `That ${channel} isn't one this host reads: ${z.prettifyError(args.error)}` } satisfies AgentRefused
+    const [caller, asked] = args.data
+    if (caller.kind !== "apex") return { refused: "access", why: `A relayed call is an ${APEX_WORD}'s.` } satisfies AgentRefused
+    this.relayedCallers.add(caller)
+    switch (channel) {
+      case "mako:agents-list":
+        // SAFETY: read by `mako:agents-list`'s own schema just above.
+        return this.list(caller, asked as AgentsListInput)
+      case "mako:agents-read":
+        // SAFETY: read by `mako:agents-read`'s own schema just above.
+        return this.read(caller, asked as AgentsReadInput)
+      case "mako:agents-send":
+        // SAFETY: read by `mako:agents-send`'s own schema just above.
+        return this.send(caller, asked as AgentsSendInput)
+      case "mako:agents-answer":
+        // SAFETY: read by `mako:agents-answer`'s own schema just above.
+        return this.answer(caller, asked as AgentsAnswerInput)
+      case "mako:agents-stop":
+        // SAFETY: read by `mako:agents-stop`'s own schema just above.
+        return this.stop(caller, asked as AgentsStopInput)
+    }
   }
 
   /**
@@ -6759,6 +6813,12 @@ export class Agents implements AgentOperations, ConversationChildren {
   accountLinked(): void {
     this.places?.renewed()
     this.mailbox?.flush()
+    // On the cloud machine an Apex moved to, the account relays its calls for its Fins on devices: a stop or a record's
+    // ask that waited for it goes now.
+    const store = this.store()
+    if (!store || !this.places?.relays() || this.stopped) return
+    this.retryStops()
+    for (const edge of store.edges().all) if (edge.placed) this.recordPlaced(edge.child, "now")
   }
 
   /**
@@ -7845,6 +7905,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private apexOf(caller: AgentCaller): Apex | AgentRefused {
     const store = this.store()
     if (!store) return { refused: "unavailable", why: `${FIN_WORD}s need the Thread store, which didn't open.` }
+    // A moved Apex's Fins whose records came before its Thread did: kept now it's here, before its first call finds none.
+    this.adoptArriving()
     if (caller.kind === "apex") return this.apexAway(caller)
     if (caller.kind !== "agent")
       return { refused: "no-parent", why: `Only a Thread's agent is an ${APEX_WORD}: call it from a Thread's mako tools, or from its shell, where MAKO_SESSION_ID names it.` }
@@ -7862,21 +7924,25 @@ export class Agents implements AgentOperations, ConversationChildren {
   private apexAway(caller: ApexCaller): Apex | AgentRefused {
     const thread = ThreadIdSchema.safeParse(caller.thread)
     const session = SessionIdSchema.safeParse(caller.session)
-    if (!thread.success || !session.success || !z.string().uuid().safeParse(caller.device).success)
+    // Relayed by the account for an Apex in the cloud: its device is where the account says it called from, not one of
+    // the account's devices, and its notices go through the account already.
+    const relayed = this.relayedCallers.has(caller)
+    if (!thread.success || !session.success || (!relayed && !z.string().uuid().safeParse(caller.device).success))
       return { refused: "no-parent", why: `An ${APEX_WORD} on another device names its device, Thread and Session by their IDs.` }
     const ceiling = this.deps.placedCeiling?.() ?? PLACED_CEILING
-    this.places?.heard(caller.device)
+    if (!relayed) this.places?.heard(caller.device)
     return {
       session: session.data,
       thread: thread.data,
-      away: { device: caller.device, access: childAccess(ceiling, caller.access) ?? ceiling, ...(caller.conversation && { conversation: caller.conversation }), ...(caller.forwards !== undefined && { forwards: caller.forwards }), ...(caller.epoch !== undefined && { epoch: caller.epoch }), ...(caller.records && { records: true as const }) },
+      away: { device: caller.device, access: childAccess(ceiling, caller.access) ?? ceiling, ...(caller.conversation && { conversation: caller.conversation }), ...(caller.forwards !== undefined && { forwards: caller.forwards }), ...(caller.epoch !== undefined && { epoch: caller.epoch }), ...(caller.records && { records: true as const }), ...(relayed && { relayed: true as const }) },
     }
   }
 
   /** This Apex as another place hears it call for a Fin it placed there (`ApexCaller`). */
   private async callerOf(apex: Apex, forwards?: string, epoch?: number): Promise<ApexCaller | AgentRefused> {
-    const device = await this.places?.self()
-    if (!device) return { refused: "unavailable", why: `This device isn't signed in to Mako now, so it can't reach the ${FIN_WORD}s it placed elsewhere.` }
+    // A cloud machine has no device of its own: the account relays its calls, and says where they came from itself.
+    const device = this.places?.relays() ? "" : await this.places?.self()
+    if (device === undefined) return { refused: "unavailable", why: `This device isn't signed in to Mako now, so it can't reach the ${FIN_WORD}s it placed elsewhere.` }
     return { kind: "apex", device, thread: apex.thread, session: apex.session, ...(apex.conversation && { conversation: apex.conversation }), access: this.tierOf(apex), ...(forwards !== undefined && { forwards }), ...(epoch !== undefined && { epoch }) }
   }
 
@@ -7922,7 +7988,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const caller = await this.callerOf(apex, forwards, epoch)
     if ("refused" in caller) return caller
     if (!this.places || !edge.placed) return { refused: "unavailable", why: `${edge.name} isn't placed anywhere this device can reach.` }
-    return this.places.ask<Answer>(edge.placed.target, channel, caller, input, what, passive)
+    return this.places.ask<Answer>(edge.placed.target, channel, caller, input, what, passive, edge.child)
   }
 
   /** The Apex of a Fin, from its edge: the Session that started it, and that Session's conversation here. */
@@ -7999,8 +8065,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const store = this.store()!
     const name = finName(ref)
     const look = (parent: string, depth: number): ThreadParent | undefined => {
-      // An Apex on another device has only the Fins that device placed here.
-      const children = store.edges().children(parent).filter((edge) => !apex.away || depth > 0 || edge.remote?.device === apex.away.device)
+      // An Apex on another device has only the Fins that device placed here; one in the cloud, relayed by the account,
+      // those its Session placed, wherever it ran then.
+      const children = store.edges().children(parent).filter((edge) => !apex.away || depth > 0 || (apex.away.relayed ? edge.parentSession === apex.session : edge.remote?.device === apex.away.device))
       const found = children.find((edge) => edge.child === ref || edge.name === name)
       if (found || !deep || depth > 64) return found
       for (const edge of children) {

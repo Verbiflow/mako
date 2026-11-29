@@ -1,3 +1,4 @@
+import type { JsonValue } from "./json.js"
 import { ReportActionTargetSchema } from "./report-actions.js"
 import { z } from "zod"
 import { NativeAgentOriginSchema } from "@mako/sessions/native-agent-origin"
@@ -1334,6 +1335,20 @@ export type AgentsCancelled = { cancelled: true; fin?: AgentsPlaced } | AgentRef
 
 /** Heard, once: a refusal that isn't `stale-owner` leaves it in the Fin's device's outbox, to be sent again. */
 export type AgentsNoticed = { heard: true; deduped?: true } | AgentRefused
+
+/**
+ * `mako:apex-fin-call`: one of an Apex's operations on a Fin it placed on this device, relayed by the account for an
+ * Apex that runs in the cloud now (`@mako/protocol/apex-cloud`'s `ApexFinCallSchema`, read again there): the Fin's
+ * device and Thread, the operation, and its caller and input as a device's Apex sends them. Only the account delivers
+ * one, and its caller's `device` is the cloud Thread the account says it came from.
+ */
+export interface ApexFinRelayed {
+  device: string
+  child: string
+  channel: "mako:agents-list" | "mako:agents-read" | "mako:agents-send" | "mako:agents-answer" | "mako:agents-stop"
+  caller: ApexCaller
+  input: Record<string, JsonValue>
+}
 
 /**
  * `mako:apex-mail`: a message from another host's Apex, held by the account for a Session this host owns and delivered

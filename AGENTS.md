@@ -439,9 +439,16 @@ base on this device (`LandLeases`, `landing`, held at most `LAND_HOLD_MS`):
 another lander waits ("Waits to land: Backend is landing #431"), and after
 another Thread's land a branch that doesn't hold it is sent to bring the base
 in first; a base whose rules use GitHub's merge queue gets it queued instead
-(`mergeQueueRequired`, `queuePull`). The lease is this device's; across
-devices the account's comes later. `test:fin-collisions` holds all three
-(`test-stacked-base.ts`, `test-land-lease.ts` on real Git).
+(`mergeQueueRequired`, `queuePull`). The lease is the account's once this
+host's link agreed version 37 (`AccountLandLeases`, `@mako/protocol/land-lease`,
+`LAND_LEASE_PATH` on a device's sign-in, `machineLandLeasePath` on a machine's
+credential): one per repository and base across every device and machine, the
+last land kept beside it so a lander elsewhere brings it in too, taken again
+every `LAND_RENEW_MS` while a merge is under way and taken back past its hold.
+A host that isn't signed in, or whose account has no path for it or can't be
+reached, keeps its own (`LandLeases`), as before. `test:fin-collisions` holds
+all three (`test-stacked-base.ts`, `test-land-lease.ts` on real Git, two
+devices through the protocol's gateway for the account's lease).
 A harness with no mode at or below the tier asked (Cursor's one mode is
 full) sends a Fin that named no harness, model or rule to the person's next
 harness that offers it, and otherwise runs it on the harness's nearest mode
@@ -1380,6 +1387,22 @@ asker once (`Notice.reply`). A post with no answer stays kept and goes again, 5 
 when the link opens (`ApexMailOutbox.flush`); `rate` refuses the send itself, with when it frees, and `full` waits.
 Mail nobody takes for seven days goes back to its sender, which reads "Not delivered" in its next turn
 (`returned`). `test:apex-mail` holds it on two hosts through the protocol's gateway.
+
+An Apex in the cloud is served as one on a device is (`@mako/protocol/apex-cloud`, `conversations/apex-cloud.ts`, link
+version 37, `APEX_CLOUD_CONTROL_LINK_VERSION`). A machine has no device's sign-in, so the account does for it on its
+credential what a device does for itself. It reads the account's deliberate Apexes (`MachinePeers`,
+`machineApexesPath`, kept `PEERS_FRESH_MS` and read again before a send or a list that needs them), so `agents_send to:
+apex:<name>`, `scope: apexes` and the briefing's peers read the same facts a device's list gives. The Apex's operations
+on a Fin it placed on a device (a list, a read, a message, an answer, a stop) go to the account (`machinePlaceLink`,
+`machineFinCallPath`, `PlaceLink.relays`), which holds each to that Apex's own tree (the caller's Session runs on that
+machine's cloud Thread, and a record names that Fin on that device under that Apex, `apexFinCallScoped`) and relays it
+to the device as `mako:apex-fin-call` (`APEX_FIN_CALL_OP`) under its own actor for the Apex's Thread, to a device whose
+link agreed 37 only. The device takes it from the account alone (`accountCall`), reads it by that operation's own
+schema, and resolves the Fin by its edge's Apex Thread and Session rather than its device (`Agents.relayed`,
+`relayedCallers`), so the same settled-by-key operation answers as it would from the Apex's old device. The machine
+ends and keeps those Fins' records on its credential (`machineTree`, `machineTreeEdgesPath`), and a stop or a record's
+ask that waited goes when its link comes back (`accountLinked`). An account without these paths (404) leaves the
+machine as before. `test-fins-device-notices` (`cloud-apex`) and `test:apex-mail` hold both ends.
 
 `scope: apexes` lists every deliberate Apex the person has, here and on the account's list for their other devices
 and the cloud (`AgentsDeps.accountApexes`), before the Threads here that lead Fins: each with its name, what it

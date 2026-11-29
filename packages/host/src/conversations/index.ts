@@ -45,6 +45,8 @@ import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import { AutomationRoutes } from "./automation-routes.js"
 import { Apexes } from "./apexes.js"
 import { placeLink } from "./place-link.js"
+import { machinePlaceLink, machineTree } from "./apex-cloud.js"
+import type { PlaceLink } from "./agent-places.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
@@ -91,6 +93,7 @@ import { harnessOrder } from "../contracts/harness-defaults.js"
 export { CloudConversations, folderRepository } from "./cloud-conversations.js"
 export { cloudFinLimits } from "./fin-capacity.js"
 export { placeLink } from "./place-link.js"
+export { MachinePeers, machineLand } from "./apex-cloud.js"
 export { FinCapacity } from "./fin-capacity-host.js"
 export { FinCostModel } from "./fin-cost.js"
 export { FinCostSampler } from "./fin-cost-sampler.js"
@@ -253,6 +256,8 @@ export interface ConversationsDeps {
   account?(): Pick<CloudAccount, "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
   /** The person's Apexes the account lists, every device's and the cloud's, as an Apex reaches them by mail (`AccountApex`). */
   accountApexes?(): readonly AccountApex[]
+  /** That list read again where it's read over the network (a cloud machine's, `MachinePeers`), before a send or a list needs it. */
+  readAccountApexes?(): Promise<void>
   /** The automations an Apex owns that are paused, and why (`Automations`, once it's open). */
   pausedAutomations?(apex: { thread: string; handle: string; name: string }): readonly { name: string; why: string }[]
   /**
@@ -469,7 +474,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     switched: (provider) => deps.telemetry.feature("harness.switched", provider),
   })
   // The person's other devices, reached through the account; a Fin placed here works in this device's checkout of its project.
-  const away = deps.account && placeLink(deps.account)
+  // A cloud machine has no device: the account relays its Apex's calls to the Fins it placed on devices (`machinePlaceLink`).
+  const away: (PlaceLink & { close?(): void }) | undefined = deps.machineNotices ? machinePlaceLink(deps.machineNotices) : deps.account && placeLink(deps.account)
   const checkouts = new PlacedCheckouts({
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
@@ -546,10 +552,12 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(away && { away }),
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),
       // A device's own sign-in to the account, for its trees; a cloud machine has none, and posts on its machine's credential.
-      ...(deps.account && !deps.machineNotices && { tree: deviceTree(deps.account) }),
+      // The machine an Apex moved to ends and keeps its Fins' records on its own credential, as its device did.
+      ...(deps.machineNotices ? { tree: machineTree(deps.machineNotices) } : deps.account && { tree: deviceTree(deps.account) }),
       // Mail between Apexes on different hosts: a device's on its own sign-in, a machine's on its machine's credential.
       ...(deps.machineNotices ? { mail: machineMail(deps.machineNotices) } : deps.account ? { mail: deviceMail(deps.account) } : {}),
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
+      ...(deps.readAccountApexes && { readAccountApexes: deps.readAccountApexes }),
       remoteOf: (cwd) => deps.git.output(cwd, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
       checkoutOf: (remote) => checkouts.find(remote),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),
@@ -700,7 +708,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     async stop() {
       shared?.dispose()
       agents?.dispose()
-      away?.close()
+      away?.close?.()
       await live.stop()
       for (const driver of host.liveDrivers.list()) driver.stop?.()
       native.stop()
