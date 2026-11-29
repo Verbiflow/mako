@@ -879,6 +879,7 @@ const inputs = {
           z.literal("plan_edit"),
           z.literal("plan_check"),
           z.literal("rules_write"),
+          z.literal("describe"),
         ]),
         name: z.string().optional(),
         description: z.string().optional(),
@@ -895,6 +896,7 @@ const inputs = {
         item: z.number().optional(),
         done: z.boolean().optional(),
         layer: z.union([z.literal("apex"), z.literal("fins")]).optional(),
+        why: z.string().optional(),
         conversation: z.string().optional(),
         clientKey: z.string(),
       }),
@@ -916,7 +918,9 @@ const inputs = {
       }),
     ]),
   "mako:apex-demote": () => z.tuple([z.string()]),
+  "mako:apex-describe-dismiss": () => z.tuple([z.string()]),
   "mako:apex-describe-draft": () => z.tuple([z.string()]),
+  "mako:apex-describe-use": () => z.tuple([z.string()]),
   "mako:apex-gather": () =>
     z.tuple([z.string(), z.array(z.string()), z.boolean().optional()]),
   "mako:apex-mail": () =>
@@ -2199,6 +2203,14 @@ const inputs = {
             by: z.union([z.literal("agent"), z.literal("person")]),
             description: z.string().optional(),
             purpose: z.string().optional(),
+            proposed: z
+              .object({
+                text: z.string(),
+                why: z.string(),
+                at: z.number(),
+                base: z.string().optional(),
+              })
+              .optional(),
           })
           .optional(),
       }),
@@ -3999,7 +4011,9 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-act", "conversations"],
   ["mako:apex-create", "conversations"],
   ["mako:apex-demote", "conversations"],
+  ["mako:apex-describe-dismiss", "conversations"],
   ["mako:apex-describe-draft", "conversations"],
+  ["mako:apex-describe-use", "conversations"],
   ["mako:apex-gather", "conversations"],
   ["mako:apex-mail", "conversations"],
   ["mako:apex-plan-answer", "conversations"],

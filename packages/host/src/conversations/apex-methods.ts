@@ -50,6 +50,9 @@ export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | 
   methods.handle("mako:apex-create", async (input: ApexCreateInput): Promise<ApexCreateResult> => apexes()?.create(input, "person") ?? UNAVAILABLE)
   methods.handle("mako:apex-promote", (conversation: string, change: ApexChange): ApexProfileResult => apexes()?.promote(conversation, change, "person") ?? UNAVAILABLE)
   methods.handle("mako:apex-update", (thread: string, change: ApexChange): ApexProfileResult => apexes()?.update(ThreadIdSchema.parse(thread), change) ?? UNAVAILABLE)
+  // An Apex's proposed description, the person's to use or dismiss (`Apexes.propose`).
+  methods.handle("mako:apex-describe-use", (thread: string): ApexProfileResult => apexes()?.useProposal(ThreadIdSchema.parse(thread)) ?? UNAVAILABLE)
+  methods.handle("mako:apex-describe-dismiss", (thread: string): ApexProfileResult => apexes()?.dismissProposal(ThreadIdSchema.parse(thread)) ?? UNAVAILABLE)
   methods.handle("mako:apex-demote", (thread: string): { released: string[] } | ApexRefused => apexes()?.demote(ThreadIdSchema.parse(thread)) ?? UNAVAILABLE)
   methods.handle("mako:apex-gather", async (apex: string, threads: string[], confirm?: boolean): Promise<ApexGatherResult> =>
     apexes()?.gather(ThreadIdSchema.parse(apex), ThreadsSchema.parse(threads), confirm === true, "person") ?? UNAVAILABLE)

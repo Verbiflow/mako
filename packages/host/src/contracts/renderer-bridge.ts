@@ -309,6 +309,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Make this an Apex: the conversation's top-level Thread, with its history. */
     promoteApex: (conversation: string, change: ApexChange) => invokeTrustedHost<ApexProfileResult>("mako:apex-promote", conversation, change),
     updateApex: (thread: string, change: ApexChange) => invokeTrustedHost<ApexProfileResult>("mako:apex-update", thread, change),
+    /** The Apex's proposed description (`ApexProfile.proposed`): the person uses it, or dismisses it. */
+    useApexProposal: (thread: string) => invokeTrustedHost<ApexProfileResult>("mako:apex-describe-use", thread),
+    dismissApexProposal: (thread: string) => invokeTrustedHost<ApexProfileResult>("mako:apex-describe-dismiss", thread),
     /** Back to a Thread: it keeps everything; Threads moved into it go back to being their own. */
     demoteApex: (thread: string) => invokeTrustedHost<{ released: string[] } | ApexRefused>("mako:apex-demote", thread),
     /** Move into Apex: existing Threads become its Fins; `confirm` once the person agreed to lower their access. */

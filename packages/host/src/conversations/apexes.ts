@@ -7,6 +7,8 @@ import { publishFileSync } from "../base/published-files.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import { ACCESS_LADDER, APEX_WORD, FIN_WORD, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
 import {
+  APEX_LINE_CHARS,
+  descriptionText,
   AFTER_APEX,
   APEX_NOTE_PREFIX,
   APEX_NAME_CHARS,
@@ -73,6 +75,7 @@ import type { LiveSessionState, PromptAttachment } from "../contracts/providers-
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { NativeAgent } from "../contracts/native-agents.js"
 import { threadHandle } from "../contracts/thread-handles.js"
+import { placeWords, type AccountApex } from "./apex-mail.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
 import { APEX_DECIDE, PROOF_OF_DONE } from "../contracts/children.js"
@@ -90,6 +93,8 @@ export interface ApexAgents {
   conversationFor(thread: string): string | undefined
   /** A Thread came under an Apex or left one: each named Apex's roster reads it again. */
   membersChanged(...parents: string[]): void
+  /** Mako tells an Apex something once, in its next turn, waking nobody (an fyi of Mako's own). */
+  tellApex?(thread: string, text: string): void
 }
 
 /** What the Apexes read and send of the live conversations. */
@@ -118,6 +123,8 @@ export interface ApexesDeps {
   devices?(): Promise<readonly PlaceDevice[]>
   /** Whether `cwd` is a Git checkout (or a project folder of several) a Thread's own worktree can be made of. */
   worktrees?(conversation: string, cwd: string, name: string): Promise<boolean>
+  /** The person's Apexes the account lists on other devices and in the cloud, which an Apex's briefing names too. */
+  accountApexes?(): readonly AccountApex[]
   now?(): number
 }
 
@@ -403,6 +410,8 @@ export class Apexes {
     const next: ApexProfile = { from: before?.from ?? "thread", by: before?.by ?? by, createdAt: before?.createdAt ?? this.now(), thread, name, changedAt: this.now(), owner: before?.owner ?? { kind: "person", id: store.localPrincipal } }
     if (before?.seenAt !== undefined) next.seenAt = before.seenAt
     if (before?.needsSaid) next.needsSaid = before.needsSaid
+    // A proposal stands while the description it was made against does; a change to it makes the proposal stale.
+    if (before?.proposed && (before.proposed.base ?? "") === (apexDescription(before) ?? "") && (description ?? "") === (apexDescription(before) ?? "")) next.proposed = before.proposed
     Object.assign(next, describedAs(description))
     const profile = store.keepApex(next)
     if (change.name?.trim() && record?.title !== name) {
@@ -416,6 +425,50 @@ export class Apexes {
     this.changed()
     hostLog("apexes", before ? "updated" : "promoted", { thread, by })
     return { apex: this.entryOf(profile)! }
+  }
+
+  /**
+   * An Apex's proposal for what it handles (`apex describe`): kept on its profile for the person, against the
+   * description it has now, and never applied by itself. One proposal at a time: a new one replaces the last.
+   */
+  propose(thread: string, text: string | undefined, why: string | undefined): Extract<ApexActResult, { outcome: "proposed" }> | ApexRefused {
+    const store = this.store()
+    const profile = store?.apex(thread)
+    if (!store || !profile) return { refused: "not-apex", why: `Only a deliberate ${APEX_WORD} proposes its description.` }
+    const parts = descriptionParts(text)
+    if (!parts) return { refused: "invalid", why: `describe needs description: the whole new text, a first line of at most ${APEX_LINE_CHARS} characters, then Covers: and Not: lines.` }
+    const proposed = descriptionText(parts)
+    const refusal = descriptionRefusal(proposed)
+    if (refusal) return { refused: "invalid", why: refusal }
+    if (!why?.trim()) return { refused: "invalid", why: "describe needs why: one sentence on what changed in the work you get, which the person reads beside it." }
+    const base = apexDescription(profile)
+    if (proposed === base) return { refused: "invalid", why: "That's the description you have already." }
+    store.keepApex({ ...profile, proposed: { text: proposed, why: why.trim().slice(0, 400), at: this.now(), ...(base && { base }) } })
+    this.changed()
+    hostLog("apexes", "description proposed", { thread, chars: proposed.length })
+    return { outcome: "proposed", description: proposed, next: AFTER_APEX.proposed }
+  }
+
+  /** The person took the Apex's proposal: it's its description now, and the Apex hears it as its role line changes. */
+  useProposal(thread: string): ApexProfileResult {
+    const proposed = this.store()?.apex(thread)?.proposed
+    if (!proposed) return { refused: "invalid", why: "Nothing is proposed for this Apex." }
+    return this.update(thread, { description: proposed.text })
+  }
+
+  /** The person dismissed the Apex's proposal: it goes, and the Apex is told once, in its next turn. */
+  dismissProposal(thread: string): ApexProfileResult {
+    const store = this.store()
+    const profile = store?.apex(thread)
+    if (!store || !profile) return { refused: "not-apex", why: `This Thread isn't a deliberate ${APEX_WORD}.` }
+    if (!profile.proposed) return { apex: this.entryOf(profile)! }
+    const kept: ApexProfile = { ...profile }
+    delete kept.proposed
+    const next = store.keepApex(kept)
+    this.deps.agents()?.tellApex?.(thread, "The person dismissed the description you proposed. Keep working to the one you have, and don't propose it again unless your work changes.")
+    this.changed()
+    hostLog("apexes", "proposal dismissed", { thread })
+    return { apex: this.entryOf(next)! }
   }
 
   /** Back to a Thread: its profile goes; its history, files and the Fins it started stay. Threads moved in go back to being their own. */
@@ -759,7 +812,13 @@ export class Apexes {
       const thread = this.threadOf(conversation)!
       const profile = this.profileOf(thread)
       lines["apex-role"] = apexRole(reading.apex.name, profile && apexDescription(profile))
-      const peers = this.list().filter((apex) => apex.thread !== thread).map((apex) => ({ name: apex.name, handle: apex.handle, ...(apex.purpose && { line: apex.purpose }) }))
+      const here = this.list().filter((apex) => apex.thread !== thread)
+      const local = new Set(here.map((apex) => apex.thread))
+      const away = (this.deps.accountApexes?.() ?? []).filter((apex) => apex.thread !== thread && !local.has(apex.thread) && !this.store()?.conversationsOf(apex.session).length)
+      const peers = [
+        ...here.map((apex) => ({ name: apex.name, handle: apex.handle, ...(apex.purpose && { line: apex.purpose }) })),
+        ...away.map((apex) => ({ name: apex.name, handle: threadHandle(apex.thread, apex.folder), place: placeWords(apex), ...(descriptionParts(apex.description)?.line && { line: descriptionParts(apex.description)!.line }) })),
+      ]
       lines["apex-system"] = apexSystem(peers, this.devicesKnown())
     }
     else if (reading.as === "fin" && reading.apex) lines["apex-fin-role"] = finRole(reading.apex.name)
@@ -910,9 +969,19 @@ export class Apexes {
         if ("refused" in created) return created
         return { outcome: "created", apex: { thread: created.thread, name: created.name, conversation: created.conversation }, next: AFTER_APEX.created }
       }
+      case "describe": {
+        if (by !== "agent") return { refused: "invalid", why: "describe is an Apex's proposal; the person edits the description in its Overview." }
+        return this.propose(own.thread, input.description ?? input.text, input.why)
+      }
       case "promote":
       case "update": {
         if (input.action === "update" && !store.apex(own.thread)) return { refused: "not-apex", why: `This Thread isn't an ${APEX_WORD}: promote makes it one.` }
+        // An Apex never rewrites what it handles itself: what it writes is proposed to the person, its name kept as said.
+        const current = store.apex(own.thread)
+        if (input.action === "update" && by === "agent" && current && input.description !== undefined && input.description !== (apexDescription(current) ?? "")) {
+          if (input.name?.trim()) this.promote(own.conversation, { name: input.name }, by)
+          return this.propose(own.thread, input.description, input.why ?? "the person asked for this change")
+        }
         const made = this.promote(own.conversation, {
           ...(input.name && { name: input.name }),
           ...(input.description !== undefined && { description: input.description }),
@@ -934,6 +1003,7 @@ export class Apexes {
             ...(apex.folder && { folder: basename(apex.folder) }),
             fins: store.edges().children(apex.thread).filter((edge) => edge.closedAt === undefined).length,
             ...(apex.thread === own.thread && { you: true as const }),
+            ...(apex.proposed && { proposed: true as const }),
           })),
         }
       case "get": {
@@ -1099,6 +1169,8 @@ export interface Peer {
   name: string
   handle: string
   line?: string
+  /** Where it runs, when that isn't this device: a device's name, or the cloud. */
+  place?: string
 }
 
 /** The briefing's most peers named; the rest are counted. */
@@ -1109,11 +1181,11 @@ const BRIEFING_PEERS = 8
  * other Apexes and what each handles, the devices it can start Fins on, and when to prove work works.
  */
 export function apexSystem(peers: readonly Peer[], devices: readonly PlaceDevice[]): string {
-  const named = peers.slice(0, BRIEFING_PEERS).map((peer) => `${peer.name} (apex:${peer.handle})${peer.line ? `: ${peer.line}` : ""}`)
+  const named = peers.slice(0, BRIEFING_PEERS).map((peer) => `${peer.name} (apex:${peer.handle}${peer.place ? `, on ${peer.place}` : ""})${peer.line ? `: ${peer.line}` : ""}`)
   const more = peers.length > named.length ? `; and ${peers.length - named.length} more` : ""
   return [
     peers.length
-      ? `The person's other ${APEX_WORD}es (agents_list scope apexes says more): ${named.join("; ")}${more}. Work that's theirs goes to them with agents_send to apex:<handle>, everything they need in one message; so does a question only they can answer.`
+      ? `The person's other ${APEX_WORD}es (agents_list scope apexes has what each covers and doesn't): ${named.join("; ")}${more}. Work that's theirs goes to them with agents_send kind handoff, everything they need in one message; a question only they can answer, kind ask; news that changes their work, kind fyi, which wakes nobody.`
       : `You're the person's only ${APEX_WORD} here.`,
     devices.length
       ? `Their other devices: ${devices.map((device) => (device.platform ? `${device.name} (${device.platform})` : device.name)).join(", ")}. Start a ${FIN_WORD} on one with agents_start place: device:<name> only when the work needs that device.`

@@ -201,7 +201,7 @@ import { CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFin
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
 import { TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAddressee, apexMailChainAfter, apexMailIdOf, type ApexMail, type ApexMailAnswer, type ApexMailChain, type ApexMailKind, type ApexMailRefusal } from "@mako/protocol/apex-mail"
-import { ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, type AccountApex, type MailAccount } from "./apex-mail.js"
+import { agoWords, ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, type AccountApex, type MailAccount } from "./apex-mail.js"
 import { handleCode, threadCode } from "../contracts/thread-handles.js"
 import type { PullOutcome, PullReading, PullWaitUntil } from "../contracts/pull-waits.js"
 import type { PullTarget as ReadTarget } from "../git/index.js"
@@ -209,7 +209,7 @@ import { localWords } from "@mako/protocol/computer-words"
 import { PollAnswers, turnOf } from "../base/poll-answers.js"
 import { AFTER_LIST, AFTER_READ, AFTER_WAIT_TIMEOUT, FINS_WAKE, unchangedNext } from "../contracts/poll-words.js"
 import type { Apexes } from "./apexes.js"
-import type { ApexStandingLines, ApexStart } from "../contracts/apexes.js"
+import { apexDescription, descriptionParts, type ApexStandingLines, type ApexStart } from "../contracts/apexes.js"
 
 const NONE: readonly NativeAgent[] = []
 /** How long `agents_move` holds its answer for the switch to settle: within the door's window, and a failure later reports. */
@@ -3561,6 +3561,18 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!store?.writable || !conversation) return
     const now = this.now()
     store.keepApexMessage({ request: namedUuid(`mail:${mail.id}:refused`), sender: { thread: ThreadIdSchema.parse(mail.from.thread), session: SessionIdSchema.parse(mail.from.session) }, thread: ThreadIdSchema.parse(mail.from.thread), conversation, label: "Mako", fin: { name: "Mako" }, at: now, notification: true, mail: { id: mail.id, kind: "fyi", from: { session: SessionIdSchema.parse(mail.from.session), thread: ThreadIdSchema.parse(mail.from.thread), name: "Mako" }, chain: mail.chain, text: `Your ${mail.kind} to ${mail.to.name ?? "another Apex"} wasn't delivered after all: ${mailRefusedWords(answer.reason, mail.to.name ?? "it", answer.retryAt, this.chainNames(mail.chain))}` } })
+  }
+
+  /** Mako tells an Apex something once, in its next turn, waking nobody: an fyi of Mako's own, kept like any other. */
+  tellApex(thread: string, text: string): void {
+    const store = this.store()
+    const conversation = this.conversationOf(thread)
+    const session = conversation ? store?.journalPlacement(conversation)?.session : undefined
+    if (!store?.writable || !conversation || !session) return
+    const now = this.now()
+    const id = `mako:${thread}:${now}`
+    const own = { thread: ThreadIdSchema.parse(thread), session: SessionIdSchema.parse(session) }
+    store.keepApexMessage({ request: namedUuid(id), sender: own, thread: own.thread, conversation, label: "Mako", fin: { name: "Mako" }, at: now, notification: true, mail: { id, kind: "fyi", from: { ...own, name: "Mako" }, chain: { root: id, hop: 0, path: [] }, text: text.slice(0, 4_000) } })
   }
 
   /** The fyis this conversation was sent since its last turn, read once by the turn that starts now. */
@@ -9034,13 +9046,35 @@ export class Agents implements AgentOperations, ConversationChildren {
    * them by its handle all the same. Listed whole, the 241 Threads of one person's Mac were about 13,000 tokens.
    */
   private apexesOf(caller: Apex): AgentsApexes {
+    const store = this.store()!
     const tops = this.topThreads(caller)
-    const others = tops.filter((top) => !top.leads).sort((a, b) => b.worked - a.worked)
+    const deliberate = (top: OtherApexRef) => store.apex(top.thread) !== undefined
+    const others = tops.filter((top) => !top.leads && !deliberate(top)).sort((a, b) => b.worked - a.worked)
     const listed = others.slice(0, OTHERS_LISTED)
+    // Deliberate Apexes first, here and then elsewhere, each with what it handles; then Threads here leading Fins.
+    const here = tops.filter(deliberate).map((top) => this.otherApex(top, caller))
+    const away = this.elsewhereApexes(caller).map((apex) => this.awayApex(caller, apex))
+    const leads = tops.filter((top) => top.leads && !deliberate(top)).map((top) => this.otherApex(top, caller))
     return {
-      apexes: tops.filter((top) => top.leads).map((top) => this.otherApex(top)),
+      apexes: [...here, ...away, ...leads],
       ...(listed.length && { others: listed.map((top) => this.otherThread(top)) }),
       ...(others.length > listed.length && { more: others.length - listed.length }),
+    }
+  }
+
+  /** An Apex on another host as `scope: apexes` lists it: what it handles, where it runs, and what of yours it holds. */
+  private awayApex(caller: Apex, apex: AccountApex): OtherApex {
+    const held = this.store()!.mailOut().filter((kept) => kept.to === apex.session && kept.id.startsWith(`m:${caller.session}:`)).length
+    return {
+      thread: apex.thread,
+      handle: threadHandle(apex.thread, apex.folder),
+      name: apex.name,
+      ...peerLines(apex.description),
+      place: placeWords(apex),
+      ...(apex.quietSince !== undefined && { quiet: `quiet ${agoWords(this.now() - apex.quietSince)}: its mail waits for it` }),
+      ...(held && { held }),
+      working: apex.working === true,
+      ...(apex.folder && { folder: apex.folder }),
     }
   }
 
@@ -9143,7 +9177,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
   }
 
-  private otherApex(other: OtherApexRef): OtherApex {
+  private otherApex(other: OtherApexRef, caller?: Pick<Apex, "thread">): OtherApex {
     const store = this.store()!
     const { thread, conversation } = other
     const session = this.deps.live.session(conversation)
@@ -9160,9 +9194,17 @@ export class Agents implements AgentOperations, ConversationChildren {
       return { name: edge.name, line: this.digestLine(edge, state), ...(idle !== undefined && { idleFor: idle }), ...(pulls.length && { openPRs: pulls }) }
     })
     const said = this.lastReply(conversation)
+    const profile = store.apex(thread)
+    const mine = caller ? store.owedApexMessages().filter((message) => message.thread === thread && message.sender.thread === caller.thread) : []
+    const unread = mine.filter((message) => message.mail?.kind === "fyi").length
+    const owes = mine.filter((message) => message.mail?.kind !== "fyi" && !message.reply && !message.notification).length
     return {
       thread,
       handle: this.handleOf(thread),
+      ...(profile && { name: profile.name, ...peerLines(apexDescription(profile)) }),
+      place: "here",
+      ...(unread && { held: unread }),
+      ...(owes && { owes }),
       ...(other.title && { title: other.title }),
       ...(session && { harness: this.deps.harnessLabel(session.harness) }),
       working,
@@ -9930,4 +9972,19 @@ function mailRefusal(reason: ApexMailRefusal): AgentRefused["refused"] {
     case "invalid":
     case "too-large": return "conflict"
   }
+}
+
+/**
+ * What an Apex handles as its peers read it: its description's first line, and the lines that say what it covers and
+ * what it doesn't, each as written; anything else it says goes with the line, so nothing the person wrote is lost.
+ */
+function peerLines(description: string | undefined): Pick<OtherApex, "line" | "covers" | "not"> {
+  const parts = descriptionParts(description)
+  if (!parts) return {}
+  const rest = (parts.more ?? "").split("\n").map((line) => line.trim()).filter(Boolean)
+  const after = (label: RegExp) => rest.filter((line) => label.test(line)).map((line) => line.replace(label, "").trim()).join(" ")
+  const covers = after(/^covers:\s*/i)
+  const not = after(/^not:\s*/i)
+  const said = rest.filter((line) => !/^(covers|not):/i.test(line)).join(" ")
+  return { line: said ? `${parts.line} ${said}` : parts.line, ...(covers && { covers }), ...(not && { not }) }
 }

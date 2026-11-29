@@ -62,7 +62,7 @@ const NEW_PLAN = `# ${APEX_TITLE}
 ## Revisit
 `
 
-export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
+export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
   const now = Date.now()
   let apexes: ApexEntry[] = SCENE
     ? [{
@@ -143,6 +143,24 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
         delete next.purpose
         delete next.description
       } else if (change.description !== undefined || change.purpose !== undefined) Object.assign(next, describedAs(change.description ?? change.purpose ?? undefined))
+      apexes = apexes.map((apex) => (apex.thread === thread ? next : apex))
+      tell()
+      return { apex: next }
+    },
+    useApexProposal: async (thread) => {
+      const before = apexes.find((apex) => apex.thread === thread)
+      if (!before?.proposed) return { refused: "invalid", why: "Nothing is proposed for this Apex." }
+      const { proposed, ...rest } = before
+      const next: ApexEntry = { ...rest, ...describedAs(proposed.text) }
+      apexes = apexes.map((apex) => (apex.thread === thread ? next : apex))
+      tell()
+      return { apex: next }
+    },
+    dismissApexProposal: async (thread) => {
+      const before = apexes.find((apex) => apex.thread === thread)
+      if (!before) return { refused: "not-apex", why: "That Thread isn't a deliberate Apex." }
+      const next: ApexEntry = { ...before }
+      delete next.proposed
       apexes = apexes.map((apex) => (apex.thread === thread ? next : apex))
       tell()
       return { apex: next }

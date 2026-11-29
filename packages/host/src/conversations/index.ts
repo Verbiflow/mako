@@ -563,6 +563,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         const policy = deps.finDefaults?.reading().policy
         return (as === "apex" ? policy?.forApexes : policy?.forFins) || undefined
       },
+      ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(away && {
         devices: async () => {
           const [devices, self] = await Promise.all([away.devices(), away.self()])

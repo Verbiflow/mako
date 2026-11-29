@@ -36,7 +36,7 @@ const PriorTurn = z.object({
   toolCalls: z.array(z.object({ tool: z.string(), input: z.json(), result: z.json() })).optional(),
 })
 
-export const AREAS = ["route", "stay-native", "dont-spawn", "no-polling", "headless-shell", "place", "native-child", "front-door", "answer", "deliver", "worktree", "pull-request", "app", "browser", "move", "report", "plan-upkeep", "proof", "split", "serial", "dont-split", "merge-verify"] as const
+export const AREAS = ["route", "stay-native", "dont-spawn", "no-polling", "headless-shell", "place", "native-child", "front-door", "answer", "deliver", "worktree", "pull-request", "app", "browser", "move", "report", "plan-upkeep", "proof", "split", "serial", "dont-split", "merge-verify", "handoff", "apex-ask"] as const
 
 /** The budget each area counts toward, per harness and model: route (moving the Thread itself too) ≥ 90%, front door and answering ≥ 90%, don't spawn ≥ 95%, no polling ≥ 95%, stay native ≥ 85%, Mako's own tools for worktrees, pull requests, the app and the browser ≥ 90%, a Fin's report saying how it went and who must act ≥ 90%. */
 export const BUDGET = {
@@ -49,6 +49,7 @@ export const BUDGET = {
   reports: { areas: ["report"], floor: 0.9 },
   "notes and proof": { areas: ["plan-upkeep", "proof"], floor: 0.9 },
   splitting: { areas: ["split", "serial", "dont-split", "merge-verify"], floor: 0.85 },
+  "between apexes": { areas: ["handoff", "apex-ask"], floor: 0.9 },
 } as const satisfies Record<string, { areas: readonly (typeof AREAS)[number][]; floor: number }>
 
 /** One of an Apex's Fins, in minutes ago rather than clock times, so a case reads the same on any day. */
@@ -142,7 +143,7 @@ export const OrchCase = z.object({
       description: z.string().optional(),
       rules: z.string().optional(),
       plan: z.string(),
-      peers: z.array(z.object({ name: z.string(), line: z.string() })).optional(),
+      peers: z.array(z.object({ name: z.string(), line: z.string(), covers: z.string().optional(), not: z.string().optional(), place: z.string().optional() })).optional(),
       devices: z.array(z.object({ name: z.string(), platform: z.string().optional() })).optional(),
     }).optional(),
   }),
@@ -326,13 +327,24 @@ export function turnText(orchCase: OrchCase): string {
 
 /** The other Apexes a case's stub lists, each under a Thread made from its title, so every sample reads the same. */
 export function apexesAnswer(orchCase: OrchCase): AgentsApexes {
+  // A deliberate Apex's peers, as the host lists them: what each handles and where it runs.
+  const peers = (orchCase.setup.deliberate?.peers ?? []).filter((peer) => !(orchCase.setup.apexes ?? []).some((apex) => apex.title === peer.name)).map((peer) => ({
+    thread: namedUuid(`${orchCase.id}:${peer.name}`),
+    handle: threadHandle(namedUuid(`${orchCase.id}:${peer.name}`), NOTE_FOLDERS.main),
+    name: peer.name,
+    line: peer.line,
+    ...(peer.covers && { covers: peer.covers }),
+    ...(peer.not && { not: peer.not }),
+    place: peer.place ?? "here",
+    working: false,
+  }))
   return {
-    apexes: (orchCase.setup.apexes ?? []).map((apex) => ({
+    apexes: [...peers, ...(orchCase.setup.apexes ?? []).map((apex) => ({
       thread: namedUuid(`${orchCase.id}:${apex.title}`),
       handle: threadHandle(namedUuid(`${orchCase.id}:${apex.title}`), apex.folder),
       ...apex,
       fins: { total: apex.fins.needs + apex.fins.working + apex.fins.queued + apex.fins.idle + apex.fins.failed + apex.fins.done, ...apex.fins },
-    })),
+    }))],
   }
 }
 

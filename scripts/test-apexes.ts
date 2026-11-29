@@ -127,7 +127,8 @@ try {
   // SAFETY: the gate reads only the call's folder for a bookkeeping call it allows before any policy.
   assert.deepEqual(callGateAnswer("pre", { tool_name: "mcp__mako__memory_save", tool_input: {} }, { folder: "/" } as never, "c"), { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } })
   assert.ok(!asksNobody("apex", { action: "create" }) && !asksNobody("apex", { action: "gather" }) && !asksNobody("agents_start", {}), "making Apexes and moving Threads still ask")
-  assert.ok(asksNobody("agents_report", {}) && asksNobody("agents_send", { to: "fin:math" }) && !asksNobody("agents_send", { to: "apex:mako-7f3k" }), "a tree's own reports and messages ask nobody; a message to another Thread asks")
+  assert.ok(asksNobody("agents_report", {}) && asksNobody("agents_send", { to: "fin:math" }) && asksNobody("agents_send", { to: "apex:mako-7f3k" }), "a tree's own reports ask nobody, and a message asks nobody whoever it's to: it's agents talking, bounded by its own limits")
+  assert.ok(asksNobody("apex", { action: "describe" }), "a proposed description asks nobody: it's the person's to use or dismiss already")
 
   // ── Layers ──
   const big = "x".repeat(RULES_BUDGET_CHARS)
@@ -300,7 +301,7 @@ try {
   archived.add(gone.conversation)
   const docs = accepted(await service.create({ name: "Docs", description: "Public docs and the API reference\nNot: the apps (Mobile).", cwd: folder, harness: "claude", clientKey: "d" }, "person"))
   const briefing = service.standing(mobile.conversation, new Set())["apex-system"]!
-  assert.match(briefing, /^The person's other Apexes \(agents_list scope apexes says more\): Docs \(apex:[\w-]+\): Public docs and the API reference\. Work that's theirs goes to them with agents_send to apex:<handle>/, "its peers by name, handle and line")
+  assert.match(briefing, /^The person's other Apexes \(agents_list scope apexes has what each covers and doesn't\): Docs \(apex:[\w-]+\): Public docs and the API reference\. Work that's theirs goes to them with agents_send kind handoff/, "its peers by name, handle and line, and which kind of message is for what")
   assert.match(service.standing(docs.conversation, new Set())["apex-system"]!, /Mobile \(apex:/, "each hears of the other")
   const gathered = await service.gather(mobile.thread, [plain.thread, wide.thread, far.thread, gone.thread, docs.thread, mobile.thread, "no such thread"], false, "person")
   const result = accepted(gathered)
