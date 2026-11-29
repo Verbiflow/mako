@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { localWords } from "./computer-words.js"
+import { TREE_FINS_OPEN } from "./tree-notices.js"
 
 /**
  * A Thread moving between a device and the cloud, as the gateway arbitrates the cloud's end of it. The device that
@@ -15,30 +16,38 @@ import { localWords } from "./computer-words.js"
 
 /**
  * A Thread's place in a tree of agents, as whoever weighs a move of it knows it: the Fins it leads, each as it stands
- * (`ChildState` on its device, `ListedFinState` on its row), and the Apex that leads it, if one does (`away`: that
- * Apex runs on another device).
+ * (`ChildState` on its device, `ListedFinState` on its row) and whether it reports through the account (`reports`: a
+ * Fin on another device the account keeps a record of, or one in the cloud, whose reports reach its Apex wherever the
+ * Apex runs), and the Apex that leads it, if one does (`away`: that Apex runs on another device).
  */
 export type TreePlace = {
-  fins?: ReadonlyArray<{ state: { kind: string } }>
+  fins?: ReadonlyArray<{ state: { kind: string }; reports?: "account" }>
   apex?: { title?: string; away?: true }
 }
 
-/** Why a move would cut a tree (`treeCut`): the Thread leads `open` Fins that haven't ended, or it's a Fin of `apex`. */
-export type TreeCut = { kind: "open-fins"; open: number } | { kind: "fin"; apex?: string; away?: true }
+/**
+ * Why a move would cut a tree (`treeCut`): the Thread leads `open` Fins that haven't ended and can't report to it where
+ * it goes (`elsewhere` more that can), or it's a Fin of `apex`.
+ */
+export type TreeCut = { kind: "open-fins"; open: number; elsewhere?: number } | { kind: "fin"; apex?: string; away?: true }
 
 /**
  * The one rule for moving a Thread that's part of a tree of agents: it moves only when the move wouldn't cut the tree.
- * A tree's record (who leads whom, each report, each answer that waits) is kept where its Apex runs and nowhere else,
- * and none of it travels with a move. So an Apex with Fins that haven't ended doesn't move, since it would arrive
- * with an empty roster and never hear them; and a Fin doesn't move apart from its Apex, since it would arrive as a
- * Thread of nobody's and could never report. Every way a Thread leaves its device asks this: the person's move, an
- * agent's, a handoff as the device quits or goes off, and a continue pressed while it's off. Undefined when the
- * Thread may go.
+ * A tree's record (who leads whom, each report, each answer that waits) is kept where its Apex runs. A move that
+ * `carries` its tree takes the record of each Fin that reports through the account with it (`MoveCarry.tree`, link
+ * version 36, `APEX_TREE_MOVE_LINK_VERSION`), and the account delivers those Fins' reports to wherever the Apex's
+ * Session runs, so they don't keep it here: a Mac that sleeps no longer pins an Apex whose Fins work elsewhere. A Fin
+ * on this device does, since its reports reach its Apex only here; so does every open Fin when the move can't carry
+ * its tree. A Fin doesn't move apart from its Apex, since it would arrive as a Thread of nobody's and could never
+ * report. Every way a Thread leaves its device asks this: the person's move, an agent's, a handoff as the device quits
+ * or goes off, and a continue pressed while it's off. Undefined when the Thread may go.
  */
-export function treeCut(place: TreePlace): TreeCut | undefined {
+export function treeCut(place: TreePlace, carries = false): TreeCut | undefined {
   if (place.apex) return { kind: "fin", ...place.apex.title && { apex: place.apex.title }, ...place.apex.away && { away: true as const } }
-  const open = (place.fins ?? []).filter((fin) => fin.state.kind !== "ended").length
-  return open ? { kind: "open-fins", open } : undefined
+  const open = (place.fins ?? []).filter((fin) => fin.state.kind !== "ended")
+  const pinned = carries ? open.filter((fin) => fin.reports !== "account") : open
+  const elsewhere = open.length - pinned.length
+  return pinned.length ? { kind: "open-fins", open: pinned.length, ...(elsewhere && { elsewhere }) } : undefined
 }
 
 /**
@@ -53,9 +62,11 @@ export function treeCutWords(cut: TreeCut, device?: string): string {
     if (cut.away) return `This Thread is a Fin of an Apex on another device. Its reports reach its Apex from ${here}, so it stays ${device ? "there" : "here"}.`
     return `This Thread is ${cut.apex ? `one of "${cut.apex}"'s Fins` : "a Fin"}. It reports to its Apex on ${here}, so it stays where its Apex is.`
   }
+  // Fins that work elsewhere go with it; only those whose reports reach it here keep it.
+  const others = cut.elsewhere ? ` Its ${cut.elsewhere === 1 ? "Fin" : `${cut.elsewhere} Fins`} elsewhere would go with it.` : ""
   return cut.open === 1
-    ? `This Thread leads a Fin that hasn't ended, and its reports reach it only on ${here}. It can move once that Fin finishes or is stopped.`
-    : `This Thread leads ${cut.open} Fins that haven't ended, and their reports reach it only on ${here}. It can move once they finish or are stopped.`
+    ? `This Thread leads a Fin that hasn't ended, and its reports reach it only on ${here}. It can move once that Fin finishes or is stopped.${others}`
+    : `This Thread leads ${cut.open} Fins that haven't ended, and their reports reach it only on ${here}. It can move once they finish or are stopped.${others}`
 }
 
 /** The largest checkpoint a move carries: under a request body's limit at the gateway. */
@@ -141,8 +152,26 @@ export const MoveCarrySchema = z.lazy(() => z.object({
   gone: z.array(CarriedPathSchema).max(10_000).default([]),
   left: z.array(MoveLeftSchema).max(10_000).default([]),
   history: z.boolean(),
+  /**
+   * It carries its tree (`tree.json`, `MoveTreeSchema`): the records of the Fins it leads that report through the
+   * account, as its Apex's device kept them. Said only when it does, so a carry without one reads on a build before.
+   */
+  tree: z.literal(true).optional(),
 }).strict())
 export type MoveCarry = z.infer<typeof MoveCarrySchema>
+
+/** The most Fins' records one carry takes: as many as one tree has open. */
+export const MOVE_TREE_FINS = TREE_FINS_OPEN
+
+/**
+ * A moving Apex's tree as its carry holds it (`tree.json`): the record of each Fin it leads that reports through the
+ * account, as its Apex's host keeps it, read again by the host it arrives at before anything is kept. The protocol
+ * reads none of it: what a Fin's record is, is the host's.
+ */
+export const MoveTreeSchema = z.lazy(() => z.object({
+  fins: z.array(z.json()).max(MOVE_TREE_FINS),
+}).strict())
+export type MoveTree = z.infer<typeof MoveTreeSchema>
 
 /** The most operations one hand-over carries: an arrival, and a start, a continued turn and a few waiting messages per Session. */
 export const MOVE_HANDOVER_OPERATIONS = 1_024

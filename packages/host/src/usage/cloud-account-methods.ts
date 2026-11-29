@@ -165,6 +165,8 @@ export interface CloudAccount {
   holdsTreeNotices?(): boolean
   /** A notice of a Fin this Mac runs, posted to the account for its Apex's Session (`CloudAccounts.postTreeNotice`); `unserved` from a gateway with no path for it. */
   postTreeNotice?(notice: JsonValue): Promise<{ answer: TreeNoticeAnswer; retryAfterMs?: number } | "unserved">
+  /** Whether a move to the cloud carries an Apex's tree, as this Mac's runtime link last agreed (`CloudAccounts.carriesTree`). */
+  carriesTree?(): boolean
   /** Whether the account holds mail between Apexes, as this Mac's runtime link last agreed (`CloudAccounts.holdsApexMail`). */
   holdsApexMail?(): boolean
   /** A message from one of this Mac's Apexes to another's Session (`CloudAccounts.postApexMail`); `unserved` from a gateway with no path for it. */
@@ -513,6 +515,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     postTreeNotice: (notice) => cloud.postTreeNotice(notice),
     treeEdge: (ask) => cloud.treeEdge(ask),
     holdsApexMail: () => cloud.holdsApexMail(),
+    carriesTree: () => cloud.carriesTree(),
     postApexMail: (mail) => cloud.postApexMail(mail),
     accountId: () => cloud.accountId(),
     accessChoices: () => cloud.accessChoices(),

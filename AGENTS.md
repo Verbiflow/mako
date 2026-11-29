@@ -5540,7 +5540,18 @@ sheet (`CloudHandOffs`). A Thread in a tree of agents moves only when that
 wouldn't cut the tree (`treeCut` in `@mako/protocol/moves`, the one rule): the
 tree's record stays where its Apex runs, so an Apex with Fins that haven't
 ended stays, and so does a Fin, by its edge, open or closed, unless its Apex's
-Thread is archived (`Agents.treePlace`). A move's plan refuses it before
+Thread is archived (`Agents.treePlace`). An Apex moves with its tree once the
+cloud takes one (link version 36, `CloudAccount.carriesTree`): a Fin in the
+cloud, or one elsewhere the account keeps a record of (`Placed.recorded`),
+reports wherever its Apex's Session runs, since the account delivers its
+notices to that Session's owner, a cloud machine included
+(`TreePlace.reports`), so it doesn't keep the Apex here. The move's carry
+takes their records (`Agents.carriedTree`, `tree.json`, `MoveTreeSchema`), and
+the machine it arrives at keeps them once the Apex's Thread is in its store
+(`Agents.adoptTree`), at the latest as one of their notices arrives. A Fin on
+this device still keeps its Apex here, and the refusal says how many would go
+(`TreeCut.elsewhere`); so a Mac that sleeps no longer pins an Apex whose Fins
+all work elsewhere. `test:apex-tree-move` and `test-cloud-moves` hold it. A move's plan refuses it before
 anything is made, handed off or not, and `thread_move` before it asks anyone
 (`CloudMoves.treeKeeps`), in words that say how many Fins and what clears it;
 Continue in the cloud refuses it by the account's rows (`continueRefusal`'s

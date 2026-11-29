@@ -434,6 +434,20 @@ try {
     assert.equal(late.gateway.answers.get(lateMove)?.kind, "refused")
     assert.deepEqual(state(late), { state: "here", owner: late.threads.self, generation: 1 })
 
+    // With its tree (link 36): an Apex whose open Fins all report through the account moves with them, its carry
+    // taking their records; one on this Mac still keeps it, said with how many would go; and a cloud that can't take a
+    // tree keeps it as before.
+    const elsewhere = [{ state: { kind: "working" }, reports: "account" as const }, { state: { kind: "idle" }, reports: "account" as const }]
+    const asked: string[] = []
+    const carried = setup("tree-apex-carried", { make: (base) => ({ ...base, tree: () => ({ fins: elsewhere }), carriesTree: () => true, carriedTree: (thread) => (asked.push(thread), { fins: [{ child: "a Fin's record" }] }) }) })
+    assert.equal(carried.moves.treeKeeps(carried.conversation), undefined, "Fins that report through the account don't keep it")
+    assert.equal((await carried.moves.move(carried.conversation, move())).kind, "moved", "it moves with them")
+    assert.ok(asked.length >= 1, "its carry took their records")
+    const pinned = setup("tree-apex-pinned", { make: (base) => ({ ...base, tree: () => ({ fins: [...elsewhere, { state: { kind: "working" } }] }), carriesTree: () => true }) })
+    assert.deepEqual(await pinned.moves.move(pinned.conversation, move()), { kind: "kept-here", reason: "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped. Its 2 Fins elsewhere would go with it.", tree: "open-fins" })
+    const older = setup("tree-apex-older-cloud", { make: (base) => ({ ...base, tree: () => ({ fins: elsewhere }), carriesTree: () => false }) })
+    assert.deepEqual(await older.moves.move(older.conversation, move()), { kind: "kept-here", reason: open, tree: "open-fins" }, "a cloud that can't take its tree keeps it here")
+
     const done = setup("tree-apex-ended", { make: (base) => ({ ...base, tree: () => ({ fins: [{ state: { kind: "ended" } }, { state: { kind: "ended" } }] }) }) })
     assert.equal(done.moves.treeKeeps(done.conversation), undefined)
     assert.equal((await done.moves.move(done.conversation, move())).kind, "moved", "an Apex whose Fins all ended moves")

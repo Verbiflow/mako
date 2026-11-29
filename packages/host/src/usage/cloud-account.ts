@@ -58,6 +58,7 @@ import {
   QUIET_PROJECT_FROM_LINK_VERSION,
   TREE_NOTICES_LINK_VERSION,
   APEX_MAIL_LINK_VERSION,
+  APEX_TREE_MOVE_LINK_VERSION,
 } from "@mako/protocol"
 import {
   CloudBrowserSessionSchema,
@@ -1268,6 +1269,11 @@ export class CloudAccounts {
     if (response.status === 404) return "unserved"
     const seconds = Number(response.headers.get("retry-after"))
     return { answer: TreeNoticeAnswerSchema.parse(await response.json()), ...(Number.isFinite(seconds) && seconds > 0 && { retryAfterMs: Math.ceil(seconds * 1_000) }) }
+  }
+
+  /** Whether a move to the cloud carries an Apex's tree, as far as this Mac knows: its runtime's link last agreed `APEX_TREE_MOVE_LINK_VERSION`. */
+  carriesTree(): boolean {
+    return (this.#agreed ?? 0) >= APEX_TREE_MOVE_LINK_VERSION
   }
 
   /** Whether the account holds mail between Apexes, as far as this Mac knows: its runtime's link last agreed `APEX_MAIL_LINK_VERSION`. */

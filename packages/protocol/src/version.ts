@@ -52,10 +52,11 @@ export const PROTOCOL_VERSION = 1
  (`PROJECTLESS_BORROWER_LINK_VERSION`). 33 lets a `borrow` frame's push be `grants`: a grant reaching the Thread
  changed (`GRANTS_PUSH_LINK_VERSION`). 34 lets a listed Apex say its whole description, what it covers and doesn't
  * below its line (`description`, `APEX_DESCRIPTION_VERSION`). 35 lets a host post mail from one of its Apexes to another's
- * Session for the account to hold and deliver (`apex-mail.ts`, `APEX_MAIL_LINK_VERSION`). Every envelope stays at
- * `PROTOCOL_VERSION` on every link version.
+ * Session for the account to hold and deliver (`apex-mail.ts`, `APEX_MAIL_LINK_VERSION`). 36 lets an Apex move to the
+ * cloud with its tree: its machine reads a carry's tree, and the account delivers its Fins' notices to that machine
+ * (`APEX_TREE_MOVE_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 35
+export const LINK_VERSION = 36
 
 /** The first link version a runtime may send `activity` on; a gateway that agreed less never sees one. */
 export const ACTIVITY_VERSION = 2
@@ -251,6 +252,14 @@ export const APEX_DESCRIPTION_VERSION = 34
  * this. Whether a host takes mail from the account is its own word, in what it advertises (`APEX_MAIL_CAPABILITY`).
  */
 export const APEX_MAIL_LINK_VERSION = 35
+
+/**
+ * The first link version whose cloud takes an Apex with its tree (`MoveCarry.tree`, `treeCut`'s `carries`): its
+ * machines read the records of the Fins a moving Apex leads, and the account delivers those Fins' notices to the
+ * machine that runs the Apex's Session now. A device whose link agreed less keeps an Apex with open Fins where it is.
+ * The Thread's object holds a notice for a machine whose link agreed less, which can't read one.
+ */
+export const APEX_TREE_MOVE_LINK_VERSION = 36
 
 /**
  * The link versions this build can speak. A gateway keeps older versions working for runtimes that wake

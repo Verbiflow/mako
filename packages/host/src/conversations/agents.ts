@@ -20,7 +20,7 @@ import { insideOf, under, within } from "../base/path-style.js"
 import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } from "../contracts/fin-overlap.js"
 import { inServiceOrder, NOW_MS, personWroteAt, priorityOf, type PriorityClass } from "../contracts/leases.js"
 import { z } from "zod"
-import type { TreePlace } from "@mako/protocol/moves"
+import type { MoveTree, TreePlace } from "@mako/protocol/moves"
 import { homedir } from "node:os"
 import { ACCESS_TIER_NAMES, accessModeId, sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import {
@@ -96,6 +96,7 @@ import {
   othersOnly,
   type Report,
   type ThreadParent,
+  ThreadParentSchema,
   type TreeBudget,
   turnFailedAt,
   closedFinished,
@@ -934,6 +935,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private answersHeld = new Map<string, KeptAnswer>()
   /** What each `agents_send` key delivered, so a retry answers the same. */
   private readonly sent = new Map<string, AgentsSent>()
+  /** By child: records of a moved Apex's Fins that came with it, waiting for its Thread to be in this store (`adoptTree`). */
+  private readonly treeArriving = new Map<string, ThreadParent>()
   /** Mail this host's Apexes send other hosts' Apexes, kept until the account answers each (`ApexMailOutbox`). */
   private readonly mailbox: ApexMailOutbox | undefined
   /** The digests being steered into a running turn, by the steer's ID: Mako's own input, known by where it came from, never its words. */
@@ -1587,7 +1590,49 @@ export class Agents implements AgentOperations, ConversationChildren {
       const title = (front ? this.deps.live.session(front)?.title : undefined) ?? store.thread(ThreadIdSchema.parse(edge.parent))?.title
       return { apex: { ...(title && { title }) } }
     }
-    return { fins: [...store.edges().children(thread).map((child) => ({ state: this.stateOf(child) })), ...this.queuedOf(thread).map(() => ({ state: { kind: "queued" } }))] }
+    // A Fin elsewhere that the account keeps a record of, or one in the cloud, reports wherever its Apex runs.
+    return { fins: [...store.edges().children(thread).map((child) => ({ state: this.stateOf(child), ...(reportsThroughAccount(child) && { reports: "account" as const }) })), ...this.queuedOf(thread).map(() => ({ state: { kind: "queued" } }))] }
+  }
+
+  /**
+   * The records of the open Fins `thread` leads that report through the account, which a move of it carries
+   * (`MoveTree`): kept where it arrives, so their reports, which the account brings to wherever it runs, are taken.
+   */
+  carriedTree(thread: string): MoveTree | undefined {
+    const store = this.store()
+    const fins = store?.edges().children(thread).filter((edge) => !edge.closedAt && reportsThroughAccount(edge)) ?? []
+    return fins.length ? { fins: fins.map((edge) => ThreadParentSchema.parse(edge)) } : undefined
+  }
+
+  /**
+   * A moving Apex's Fins' records, carried in (`MoveTree`): each read again as an edge, and kept once its Apex's Thread
+   * is in this store, which it may not be yet as its checkout arrives; until then they wait here and are kept as the
+   * Thread comes, at the latest as a notice of one of them is taken. How many were kept now.
+   */
+  adoptTree(tree: MoveTree): number {
+    for (const raw of tree.fins) {
+      const edge = ThreadParentSchema.safeParse(raw).data
+      if (edge?.placed && edge.closedAt === undefined) this.treeArriving.set(edge.child, edge)
+    }
+    return this.adoptArriving()
+  }
+
+  private adoptArriving(): number {
+    const store = this.store()
+    if (!store?.writable || !this.treeArriving.size) return 0
+    let kept = 0
+    for (const [child, edge] of this.treeArriving) {
+      if (!store.thread(ThreadIdSchema.parse(edge.parent))) continue
+      this.treeArriving.delete(child)
+      try {
+        store.keepEdge(edge)
+        kept += 1
+      } catch (error) {
+        hostWarn("agents", "a carried Fin's record wasn't kept", { child, parent: edge.parent, error: errorMessage({ error }) })
+      }
+    }
+    if (kept) hostLog("agents", "a moved Apex's Fins were kept", { kept, waiting: this.treeArriving.size })
+    return kept
   }
 
   /**
@@ -4740,6 +4785,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   async notice(input: AgentsNoticeCall, account?: string): Promise<AgentsNoticed> {
     const store = this.store()
     if (!store) return { refused: "unavailable", why: `${FIN_WORD}s need the Thread store, which didn't open on this device.` }
+    // A moved Apex's Fins whose records came with it, kept once its Thread is here: before their reports are looked up.
+    this.adoptArriving()
     const from = input.from
     const amiss = noticeFormAmiss(input, account)
     if (amiss) {
@@ -9987,4 +10034,9 @@ function peerLines(description: string | undefined): Pick<OtherApex, "line" | "c
   const not = after(/^not:\s*/i)
   const said = rest.filter((line) => !/^(covers|not):/i.test(line)).join(" ")
   return { line: said ? `${parts.line} ${said}` : parts.line, ...(covers && { covers }), ...(not && { not }) }
+}
+
+/** Whether a Fin reports to its Apex through the account, wherever the Apex runs: one in the cloud, or one elsewhere the account keeps a record of. */
+function reportsThroughAccount(edge: ThreadParent): boolean {
+  return edge.placed !== undefined && (edge.placed.target.kind === "cloud" || edge.placed.recorded === true)
 }

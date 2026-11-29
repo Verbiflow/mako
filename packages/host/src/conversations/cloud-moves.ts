@@ -5,7 +5,7 @@ import { z } from "zod"
 import type { Git } from "@mako/git"
 import { encodeOperation, type ThreadFileHistory } from "@mako/protocol"
 import type { ContinueState, ListedContinue } from "@mako/protocol/continues"
-import { MOVE_ANSWER_WAIT_MS, MoveCarryRefSchema, MoveCarrySchema, MoveCheckpointSchema, treeCut, treeCutWords, type MoveAnswer, type MoveCarryRepository, type MoveCheckpoint, type MoveLeft, type TreeCut, type TreePlace } from "@mako/protocol/moves"
+import { MOVE_ANSWER_WAIT_MS, MoveCarryRefSchema, MoveCarrySchema, MoveCheckpointSchema, treeCut, treeCutWords, type MoveAnswer, type MoveCarryRepository, type MoveCheckpoint, type MoveLeft, type MoveTree, type TreeCut, type TreePlace } from "@mako/protocol/moves"
 import { RecordHoldingsSchema, describeSync, withFreshLink, type RecordsLink, type SentRecords } from "@mako/sessions/record-sync"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { errorMessage } from "../base/error-message.js"
@@ -273,6 +273,13 @@ export type CloudMovesOptions = {
    * which the one rule for moving it reads (`treeCut`). Absent on a host with no trees.
    */
   tree?(thread: ThreadId): TreePlace
+  /**
+   * Whether a move to the cloud carries an Apex's tree (`APEX_TREE_MOVE_LINK_VERSION`): the cloud's machines read it
+   * and the account delivers its Fins' notices there. Without it every open Fin keeps its Apex here.
+   */
+  carriesTree?(): boolean
+  /** The records of the open Fins the Thread leads that report through the account, which its move carries (`Agents.carriedTree`). */
+  carriedTree?(thread: ThreadId): MoveTree | undefined
   /** Resident or listed session metadata only: planning never loads or flushes a conversation journal. */
   session(conversationId: string): Pick<LiveSnapshot["session"], "harness" | "nativeId" | "nativePath" | "cwd" | "currentMode"> | undefined
   /** The Thread's own checkout here, its worktree (a folder of them, one a repository, in a project of several); undefined for a Thread in the main checkout. */
@@ -519,7 +526,7 @@ export class CloudMoves {
   }
 
   #cut(thread: ThreadId) {
-    return treeCut(this.#options.tree?.(thread) ?? {})
+    return treeCut(this.#options.tree?.(thread) ?? {}, this.#options.carriesTree?.() === true)
   }
 
   /**
@@ -1194,7 +1201,8 @@ export class CloudMoves {
       }
       const { read, left } = await readOutside(this.#options.outside?.(plan.thread) ?? [], plan.project ?? plan.folder)
       const history = this.#options.history?.(plan.thread)
-      const carry = await captureCarry(this.#options.git, { folder: plan.project ?? plan.folder, repositories, outside: read, left, ...history && { history } }, scratch)
+      const tree = this.#options.carriesTree?.() ? this.#options.carriedTree?.(plan.thread) : undefined
+      const carry = await captureCarry(this.#options.git, { folder: plan.project ?? plan.folder, repositories, outside: read, left, ...history && { history }, ...tree && { tree } }, scratch)
       if (carry.ref.sha256 !== plan.carry?.ref.sha256) await send(carry.ref, carry.file)
       progress?.done()
       plan.carry = { ref: carry.ref, manifest: carry.carry }

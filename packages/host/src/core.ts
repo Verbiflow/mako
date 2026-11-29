@@ -1597,6 +1597,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     threads: () => threads.store ?? undefined,
     moves: live.moves,
     tree: (thread) => late.conversations?.agents?.treePlace(thread) ?? {},
+    // An Apex's Fins that report through the account go with it, once the cloud's machines take a tree (link 36).
+    carriesTree: () => late.cloud?.carriesTree?.() === true,
+    carriedTree: (thread) => late.conversations?.agents?.carriedTree(thread),
     session: (id) => live.session(id),
     checkout: (id) => workspaces.worktrees?.threadCheckout(id),
     // A Thread in the main checkout goes onto its own branch first, as the person's "Move to its own branch" does, its
@@ -2507,6 +2510,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await attribution.carryThreadHistory(history)
       return true
     },
+    carryTree: (tree) => late.conversations?.agents?.adoptTree(tree) ?? 0,
     clone: (repository) => cloneRepository(git, repository),
   }
   /** The Thread's files outside its folder that this machine's journal ties to it, with strong evidence: what a carry takes. */

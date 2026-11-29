@@ -8,8 +8,8 @@ import type { Git, RunOptions } from "@mako/git"
 import { errorMessage } from "../base/error-message.js"
 import { ThreadFileHistorySchema, type ThreadFileHistory } from "@mako/protocol"
 import {
-  MOVE_CHECKPOINT_MAX_BYTES, MOVE_OUTSIDE_BYTES, MOVE_OUTSIDE_FILE_BYTES, MoveCarrySchema,
-  type MoveCarry, type MoveCarryRef, type MoveCarryRepository, type MoveLeft, type MoveOutsideFile,
+  MOVE_CHECKPOINT_MAX_BYTES, MOVE_OUTSIDE_BYTES, MOVE_OUTSIDE_FILE_BYTES, MoveCarrySchema, MoveTreeSchema,
+  type MoveCarry, type MoveCarryRef, type MoveCarryRepository, type MoveLeft, type MoveOutsideFile, type MoveTree,
 } from "@mako/protocol/moves"
 
 /**
@@ -27,6 +27,7 @@ import {
 const REF = "refs/mako/carry"
 const MANIFEST = "carry.json"
 const HISTORY = "history.json"
+const TREE = "tree.json"
 const OUTSIDE = "outside"
 
 /** The carry's commit is Mako's, at a fixed moment, so the same carry makes the same commit. */
@@ -147,7 +148,7 @@ const GIT_MODE = { file: "100644", executable: "100755", symlink: "120000" } sat
  */
 export async function captureCarry(
   git: Git,
-  input: { folder: string; repositories: MoveCarryRepository[]; outside: readonly ReadOutside[]; left: readonly MoveLeft[]; gone?: readonly string[]; history?: ThreadFileHistory },
+  input: { folder: string; repositories: MoveCarryRepository[]; outside: readonly ReadOutside[]; left: readonly MoveLeft[]; gone?: readonly string[]; history?: ThreadFileHistory; tree?: MoveTree },
   scratch: string,
 ): Promise<CapturedCarry> {
   const carry = MoveCarrySchema.parse({
@@ -158,6 +159,7 @@ export async function captureCarry(
     gone: [...input.gone ?? []],
     left: [...input.left],
     history: input.history !== undefined,
+    ...(input.tree?.fins.length && { tree: true }),
   })
   const work = await mkdtemp(join(scratch, "carry-"))
   try {
@@ -168,6 +170,7 @@ export async function captureCarry(
     const entries: string[] = []
     entries.push(`100644 ${await blob(`${JSON.stringify(carry, null, 1)}\n`)}\t${MANIFEST}`)
     if (input.history) entries.push(`100644 ${await blob(JSON.stringify(input.history))}\t${HISTORY}`)
+    if (input.tree?.fins.length) entries.push(`100644 ${await blob(JSON.stringify(MoveTreeSchema.parse(input.tree)))}\t${TREE}`)
     for (const { entry, bytes } of input.outside) entries.push(`${GIT_MODE[entry.kind]} ${await blob(bytes)}\t${OUTSIDE}${entry.path}`)
     await run(git, { cwd: work, args: ["update-index", "--add", "--index-info"], input: `${entries.join("\n")}\n`, env: at })
     const tree = await text(git, { cwd: work, args: ["write-tree"], env: at })
@@ -187,6 +190,8 @@ export async function captureCarry(
 export type OpenedCarry = {
   carry: MoveCarry
   history: ThreadFileHistory | undefined
+  /** The records of the Fins a moving Apex leads that report through the account (`MoveTreeSchema`), when it carried them. */
+  tree?: MoveTree
   bytes(path: string): Promise<Buffer>
 }
 
@@ -202,7 +207,8 @@ export async function openCarry(git: Git, file: string, ref: MoveCarryRef, scrat
   const show = (path: string) => run(git, { cwd: repository, args: ["cat-file", "blob", `${REF}:${path}`], maxBytes: MOVE_CHECKPOINT_MAX_BYTES })
   const carry = MoveCarrySchema.parse(JSON.parse((await show(MANIFEST)).toString("utf8")))
   const history = carry.history ? ThreadFileHistorySchema.parse(JSON.parse((await show(HISTORY)).toString("utf8"))) : undefined
-  return { carry, history, bytes: (path) => show(`${OUTSIDE}${path}`) }
+  const tree = carry.tree ? MoveTreeSchema.parse(JSON.parse((await show(TREE)).toString("utf8"))) : undefined
+  return { carry, history, ...(tree && { tree }), bytes: (path) => show(`${OUTSIDE}${path}`) }
 }
 
 /** What a file at `path` holds now, as the carry names files: its SHA-256, or undefined when there's none. */
