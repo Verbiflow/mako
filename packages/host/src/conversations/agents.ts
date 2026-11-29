@@ -7905,6 +7905,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private apexOf(caller: AgentCaller): Apex | AgentRefused {
     const store = this.store()
     if (!store) return { refused: "unavailable", why: `${FIN_WORD}s need the Thread store, which didn't open.` }
+    // A moved Apex's Fins whose records came before its Thread did: kept now it's here, before its first call finds none.
+    this.adoptArriving()
     if (caller.kind === "apex") return this.apexAway(caller)
     if (caller.kind !== "agent")
       return { refused: "no-parent", why: `Only a Thread's agent is an ${APEX_WORD}: call it from a Thread's mako tools, or from its shell, where MAKO_SESSION_ID names it.` }
