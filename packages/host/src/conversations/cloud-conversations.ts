@@ -485,6 +485,11 @@ export class CloudConversations {
     return this.#loading
   }
 
+  /** Since when the account has held another device quiet (its `device-quiet`), or undefined while it hasn't. */
+  deviceQuietSince(deviceId: string): string | undefined {
+    return this.#list.quietSince(deviceId)
+  }
+
   /** The remembered conversations, as the host's own live conversations are listed at boot. */
   summaries(): LiveSummary[] {
     return [...this.#entries.values()].flatMap((entry) => (entry.summary ? [entry.summary] : []))

@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { z } from "zod"
 import { deviceFamily, deviceHealth } from "../contracts/account-devices.js"
 import { ACCESS_TIER_NAMES, type AccessTier } from "../contracts/access.js"
+import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 
 /*
@@ -21,6 +22,12 @@ export type RemoteCaller = z.infer<typeof RemoteCallerSchema>
 export const REMOTE_FILE_BYTES = 12 * 1024 * 1024
 /** How long one remote operation may take before the caller hears it timed out. */
 export const REMOTE_CONTROL_MS = 60_000
+/**
+ * How long the account's list of devices answers an operation's lookup of its device: the list is a round trip to the
+ * account (about 130 ms there, 350 at its p95), and every operation on a device looked it up again before it went.
+ * `list()` always reads it fresh; a device the kept list doesn't name, or says is offline, is read fresh too.
+ */
+const DEVICES_FRESH_MS = 30_000
 /** A calling Thread's session on this device closes after this long unused. */
 const REMOTE_IDLE_MS = 10 * 60_000
 
@@ -154,8 +161,12 @@ export interface AccountDevice {
   createdAt?: string
 }
 
-/** A device's health from what the account says of it: online while it was heard from in the last minutes. */
-const healthOf = (device: AccountDevice, current: boolean, now: number) => deviceHealth({ createdAt: device.createdAt ?? "", lastSeenAt: device.lastSeenAt ?? "" }, { current, now })
+/**
+ * A device's health from what the account says of it: quiet since the account's stream said so (`quietSince`), else
+ * online while it was heard from in the last minutes. Its record's `lastSeenAt` alone called a Mac asleep for nine
+ * minutes online.
+ */
+const healthOf = (device: AccountDevice, current: boolean, now: number, quietSince?: string) => deviceHealth({ createdAt: device.createdAt ?? "", lastSeenAt: device.lastSeenAt ?? "" }, { current, now, quietSince })
 
 /** What the calling host reads to reach the person's other devices. */
 export interface RemoteControlDeps {
@@ -167,6 +178,8 @@ export interface RemoteControlDeps {
   caller(conversationId: string): RemoteCaller | undefined
   /** Where the calling Thread's files go (its data folder): what comes back from a device lands there. */
   dataDir(conversationId: string): string | undefined
+  /** Since when the account's stream has held a device quiet (`device-quiet`); undefined while it hasn't, or unheard. */
+  quietSince?(deviceId: string): string | undefined
   now?(): number
 }
 
@@ -184,17 +197,37 @@ const ago = (ms: number) => ms < 3_600_000 ? `${Math.max(1, Math.round(ms / 60_0
 /** This device's side as a caller: lists the account's devices and sends a Thread's operations to one. */
 export class RemoteControl {
   readonly #deps: RemoteControlDeps
+  #kept: { at: number; listed: Promise<{ devices: readonly AccountDevice[]; current: string }> } | undefined
 
   constructor(deps: RemoteControlDeps) {
     this.#deps = deps
   }
 
+  #health(device: AccountDevice, current: boolean, now: number) {
+    return healthOf(device, current, now, current ? undefined : this.#deps.quietSince?.(device.id))
+  }
+
+  #now(): number {
+    return this.#deps.now?.() ?? Date.now()
+  }
+
+  /** The account's devices, read now, and kept for the operations that follow (`DEVICES_FRESH_MS`). */
+  #fresh(): Promise<{ devices: readonly AccountDevice[]; current: string }> {
+    const listed = this.#deps.devices()
+    const kept = { at: this.#now(), listed }
+    this.#kept = kept
+    listed.catch(() => {
+      if (this.#kept === kept) this.#kept = undefined
+    })
+    return listed
+  }
+
   async list(): Promise<ListedDevice[]> {
-    const { devices, current } = await this.#deps.devices()
-    const now = this.#deps.now?.() ?? Date.now()
+    const { devices, current } = await this.#fresh()
+    const now = this.#now()
     const listed = devices.filter((device) => device.kind === "desktop" || device.kind === "runtime").map((device): ListedDevice => {
-      const health = healthOf(device, device.id === current, now)
-      const seen = Date.parse(device.lastSeenAt ?? "")
+      const health = this.#health(device, device.id === current, now)
+      const seen = health.state === "quiet" ? health.since : Date.parse(device.lastSeenAt ?? "")
       return {
         name: device.id === current ? "here" : device.name,
         kind: deviceFamily(device.kind ?? "desktop") === "machine" ? (device.platform ?? "machine") : (device.platform ?? "mac"),
@@ -210,27 +243,58 @@ export class RemoteControl {
   async call(conversationId: string, name: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
     const caller = this.#deps.caller(conversationId)
     if (!caller) throw new Error("Only a Thread here reaches your other devices.")
-    const { devices, current } = await this.#deps.devices()
-    const device = devices.find((each) => each.id !== current && each.name.toLowerCase() === name.toLowerCase())
+    const now = this.#now()
+    const named = ({ devices, current }: { devices: readonly AccountDevice[]; current: string }) => devices.find((each) => each.id !== current && each.name.toLowerCase() === name.toLowerCase())
+    // The kept list serves a device it names as online; any other answer is the account's word now.
+    let listed = this.#kept && now - this.#kept.at < DEVICES_FRESH_MS ? await this.#kept.listed.catch(() => undefined) : undefined
+    const keptDevice = listed && named(listed)
+    if (!listed || !keptDevice || this.#health(keptDevice, false, now).state !== "online") listed = await this.#fresh()
+    const { devices, current } = listed
+    const device = named(listed)
     if (name === "here" || devices.find((each) => each.id === current)?.name.toLowerCase() === name.toLowerCase()) throw new Error(`${name} is this device: use control itself.`)
     if (!device) throw new Error(`No device named ${name} on your account. control.devices() lists them: ${devices.filter((each) => each.id !== current).map((each) => each.name).join(", ") || "none but this one"}.`)
-    const now = this.#deps.now?.() ?? Date.now()
-    if (healthOf(device, false, now).state !== "online") {
-      const seen = Date.parse(device.lastSeenAt ?? "")
+    const health = this.#health(device, false, now)
+    if (health.state !== "online") {
+      const seen = health.state === "quiet" ? health.since : Date.parse(device.lastSeenAt ?? "")
       throw new Error(`${device.name} is offline${Number.isFinite(seen) ? ` (last seen ${ago(now - seen)} ago)` : ""}; it can't be woken remotely. Choose another device, or start a Fin for it with place: device:${device.name}, which waits for it.`)
     }
     if (command.action === "files") return this.#files(conversationId, device, caller, command, signal)
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(REMOTE_CONTROL_MS)])
-    const value = await this.#deps.call(device, "mako:control-remote", [caller, command], timeout)
+    const value = await this.#send(device, [caller, command], signal)
     return this.#landed(conversationId, device.name, value)
+  }
+
+  /**
+   * One operation to `device`, held to `REMOTE_CONTROL_MS` and to the caller's own cancel, its failures in the device's
+   * words: the link's own say "this cloud Thread", which a device isn't.
+   */
+  async #send(device: AccountDevice, args: readonly JsonValue[], signal: AbortSignal): Promise<JsonValue> {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(REMOTE_CONTROL_MS)])
+    const unconfirmed = `whether it ran there isn't known: look (observe, status) before repeating it.`
+    let stop: (() => void) | undefined
+    const stopped = new Promise<never>((_, fail) => {
+      const abort = () => fail(new Error(signal.aborted ? `Cancelled before ${device.name} answered; ${unconfirmed}` : `${device.name} didn't answer within ${REMOTE_CONTROL_MS / 1000} s; ${unconfirmed}`))
+      if (deadline.aborted) return abort()
+      deadline.addEventListener("abort", abort, { once: true })
+      stop = () => deadline.removeEventListener("abort", abort)
+    })
+    try {
+      return await Promise.race([this.#deps.call(device, "mako:control-remote", args, deadline), stopped])
+    } catch (error) {
+      if (!(error instanceof RuntimeDisconnectedError)) throw error
+      this.#kept = undefined
+      if (!error.unconfirmed) throw new Error(`${device.name} isn't connected to your account now (asleep, offline or Mako closed there), so nothing ran. Choose another device, or start a Fin for it with place: device:${device.name}, which waits for it.`)
+      throw new Error(`${device.name}'s connection dropped before it answered; ${unconfirmed}`)
+    } finally {
+      stop?.()
+      stopped.catch(() => undefined)
+    }
   }
 
   async #files(conversationId: string, device: AccountDevice, caller: RemoteCaller, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
     const here = this.#deps.dataDir(conversationId)
     if (!here) throw new Error("This Thread has no data folder here to bring files into.")
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(REMOTE_CONTROL_MS)])
     if (command.op === "get") {
-      const got = InlineFileSchema.parse(await this.#deps.call(device, "mako:control-remote", [caller, { action: "files", op: "get", path: String(command.path) }], timeout))
+      const got = InlineFileSchema.parse(await this.#send(device, [caller, { action: "files", op: "get", path: String(command.path) }], signal))
       const path = join(here, "devices", safeName(device.name), safeName(got.name))
       mkdirSync(dirname(path), { recursive: true })
       writeFileSync(path, Buffer.from(got.data, "base64"))
@@ -239,7 +303,7 @@ export class RemoteControl {
     const local = String(command.local)
     const source = isAbsolute(local) ? local : join(here, local)
     const file = inline(source)
-    return FileMovedSchema.parse(await this.#deps.call(device, "mako:control-remote", [caller, { action: "files", op: "put", path: String(command.path), name: file.name, data: file.data }], timeout))
+    return FileMovedSchema.parse(await this.#send(device, [caller, { action: "files", op: "put", path: String(command.path), name: file.name, data: file.data }], signal))
   }
 
   /** What came back inline (a recording's video and timeline) is written into this Thread's data folder, its path there. */
