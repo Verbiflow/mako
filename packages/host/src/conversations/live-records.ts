@@ -421,14 +421,12 @@ export class LiveRecords {
     if (this.residents.has(id) || !this.recovered.has(id)) return Promise.resolve(this.load(id))
     const running = this.reading.get(id)
     if (running) return running
-    // Work with no name of its own is known by who asked, read now: the read goes on in slices, past its caller's stack.
-    const from = this.dependencies.work?.current() ? undefined : callers(new Error().stack)
-    const work = this.loadInSlices(id, from).finally(() => this.reading.delete(id))
+    const work = this.loadInSlices(id).finally(() => this.reading.delete(id))
     this.reading.set(id, work)
     return work
   }
 
-  private async loadInSlices(id: string, from?: string): Promise<Resident | undefined> {
+  private async loadInSlices(id: string): Promise<Resident | undefined> {
     const journal = this.openJournal(id)
     const started = performance.now()
     let previous: LiveSnapshot | null
@@ -459,7 +457,7 @@ export class LiveRecords {
       journal.discard()
       return this.load(id)
     }
-    return this.readIn(id, journal, previous, started, from)
+    return this.readIn(id, journal, previous, started)
   }
 
   /** A journal of a conversation on disk, opened to read it in. */
@@ -474,7 +472,7 @@ export class LiveRecords {
   }
 
   /** The conversation `journal` read as `previous`, taken on as a resident. */
-  private readIn(id: string, journal: LiveJournal, previous: LiveSnapshot | null, started: number, from?: string): Resident | undefined {
+  private readIn(id: string, journal: LiveJournal, previous: LiveSnapshot | null, started: number): Resident | undefined {
     if (!previous) {
       journal.close()
       return undefined
@@ -482,7 +480,7 @@ export class LiveRecords {
     const by = this.noteLoad()
     const unloaded = this.unloaded.get(id)
     if (unloaded) {
-      hostLog("residency", "conversation reloaded", { conversation: id, ms: Math.round(performance.now() - started), blocks: previous.blocks.length, by, ...(by === UNNAMED_READER && from && { from }) })
+      hostLog("residency", "conversation reloaded", { conversation: id, ms: Math.round(performance.now() - started), blocks: previous.blocks.length, by })
       return this.reload(journal, previous, unloaded, by)
     }
     const snapshot = afterRestart(previous, this.dependencies.root, (provider) => this.dependencies.driver(provider)?.backgroundStop.kind === "ends-with-turn")
