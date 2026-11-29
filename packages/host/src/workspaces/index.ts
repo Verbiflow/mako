@@ -1,3 +1,4 @@
+import type { PriorityClass } from "../contracts/leases.js"
 import { AppDataRetention } from "./app-data-retention.js"
 import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
@@ -498,6 +499,8 @@ export interface WorkspaceMoversDeps {
   checkWaitMs(harness: string): number | undefined
   /** The host's build slots, which every check run takes one of while it runs. */
   buildSlots?: BuildSlots
+  /** A conversation's class and the Apex it serves, for what it waits on (`Agents.leaseOf`). */
+  leaseOf?(conversationId: string): { priority: PriorityClass; group: string } | undefined
   jobs: HostJobs
   emit(event: HostEvent): void
   warn(message: string, facts: Record<string, string | number | boolean | undefined>): void
@@ -574,6 +577,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     folder: (cwd, claim) => environments.forFolder(cwd, claim),
     processes,
     ...(deps.buildSlots && { buildSlots: deps.buildSlots }),
+    ...(deps.leaseOf && { leaseOf: deps.leaseOf }),
     traces: new TraceRefresh(),
     recipesRoot: workspaces.recipes,
     where: workspaces.where,

@@ -18,6 +18,7 @@ import { isLimitAsk, limitNoticeId, limitNoticeLine, limitNoticeWords, movedLine
 import { errorMessage } from "../base/error-message.js"
 import { insideOf, under, within } from "../base/path-style.js"
 import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } from "../contracts/fin-overlap.js"
+import { inServiceOrder, NOW_MS, personWroteAt, priorityOf, type PriorityClass } from "../contracts/leases.js"
 import { z } from "zod"
 import type { TreePlace } from "@mako/protocol/moves"
 import { homedir } from "node:os"
@@ -169,7 +170,7 @@ import { threadHandle } from "../contracts/thread-handles.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
 import { answersAnotherThread } from "./thread-replies.js"
 import { continuationsSpent, continueTurnPrompt, crashedChildTurn, CUT_BY, RESTART_CHAIN, STRANDED_AFTER_MS, strandedTurn } from "../contracts/turn-continuation.js"
-import { uniqueName, type ApexMessage, type KeptAnswer, type KeptMark, type KeptPullWake, type ThreadCatalog, type ThreadStore } from "../threads/index.js"
+import { uniqueName, type ApexMessage, type KeptAnswer, type KeptMark, type KeptPullWake, type QueuedSpawn, type ThreadCatalog, type ThreadStore } from "../threads/index.js"
 import { AgentRuns, lastStep, type ProcessReads, type RunEnd } from "./agent-runs.js"
 import { holdOf, keepsLine, nextInLine } from "../contracts/request-hold.js"
 import { foldList, foldShiver } from "./agent-list-fold.js"
@@ -5170,7 +5171,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const working = new Map<string, number>()
       let totalStarted = 0
       const everywhere = this.workingEverywhere()
-      for (const spawn of store.queuedSpawns()) {
+      for (const spawn of this.servedSpawns(store.queuedSpawns())) {
         if (this.starts.has(spawn.op)) continue
         // Its Fin started, and a host that died before taking it off the queue left it: it holds no place, and whether
         // this build can read the row, there's nothing to say of it. Its edge is the start.
@@ -5244,6 +5245,42 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
   }
 
+  /**
+   * Queued starts in the order they're served (`inServiceOrder`): Now first (the person wrote to that Apex within
+   * `NOW_MS`), then what a Now start waits on (lifted to Soon, one way), then the rest; fairly across Apexes within a
+   * class, and by age within an Apex. Nothing an agent says changes a class.
+   */
+  private servedSpawns(spawns: readonly QueuedSpawn[]): QueuedSpawn[] {
+    const now = this.now()
+    const read = new Map(spawns.map((spawn) => [spawn.op, parseQueued(spawn.record)] as const))
+    const classes = new Map<string, PriorityClass>()
+    for (const spawn of spawns) {
+      const queued = read.get(spawn.op)
+      const conversation = queued ? this.conversationOf(queued.lead.thread) : undefined
+      classes.set(spawn.op, priorityOf({ personAt: conversation ? personWroteAt(this.deps.live.held(conversation)?.requests) : undefined }, now))
+    }
+    for (const spawn of spawns) {
+      if (classes.get(spawn.op) !== "now") continue
+      for (const ref of read.get(spawn.op)?.after ?? []) if (ref.op && classes.get(ref.op) === "background") classes.set(ref.op, "soon")
+    }
+    return inServiceOrder(spawns, (spawn) => ({ priority: classes.get(spawn.op) ?? "background", group: spawn.tree, at: spawn.at }))
+  }
+
+  /**
+   * A conversation's class and the Apex it serves, for a shared thing it waits on (`contracts/leases.ts`): Now while
+   * the person wrote to it within `NOW_MS`, Soon for a Fin whose Apex is Now, else Background; its group is its tree.
+   */
+  leaseOf(conversation: string): { priority: PriorityClass; group: string } | undefined {
+    const store = this.store()
+    const thread = store?.journalPlacement(conversation)?.thread
+    if (!store || !thread) return undefined
+    const now = this.now()
+    const edge = store.edges().of(thread)
+    const apex = edge ? this.conversationOf(edge.parent) : undefined
+    const apexAt = apex ? personWroteAt(this.deps.live.held(apex)?.requests) : undefined
+    return { priority: priorityOf({ personAt: personWroteAt(this.deps.live.held(conversation)?.requests), lifted: apexAt !== undefined && now - apexAt <= NOW_MS }, now), group: this.rootOf(thread) }
+  }
+
   private started(edge: ThreadParent, apex: Apex, deduped: boolean): AgentsStarted {
     const state = this.stateOf(edge)
     const counts = this.treeCounts(this.rootOf(apex.thread))
@@ -5280,12 +5317,13 @@ export class Agents implements AgentOperations, ConversationChildren {
   private queuedAnswer(op: string, apex: Apex, deduped: boolean): AgentsStarted {
     const store = this.store()!
     const tree = this.rootOf(apex.thread)
-    const queue = store.queuedSpawns().filter((spawn) => spawn.tree === tree)
+    const served = this.servedSpawns(store.queuedSpawns())
+    const queue = served.filter((spawn) => spawn.tree === tree)
     const queued = parseQueued(queue.find((spawn) => spawn.op === op)?.record ?? "")
     const counts = this.treeCounts(tree)
     const forRoom = queued?.why === "place-full"
     const where = placeOf(queued?.input.place)
-    const forTheLimit = store.queuedSpawns().filter((spawn) => { const other = parseQueued(spawn.record); return other?.why === "place-full" && placeOf(other.input.place) === where })
+    const forTheLimit = served.filter((spawn) => { const other = parseQueued(spawn.record); return other?.why === "place-full" && placeOf(other.input.place) === where })
     const ahead = Math.max(0, (forRoom ? forTheLimit : queue).findIndex((spawn) => spawn.op === op))
     const stand = queued?.after?.length ? this.afterStand(queued) : undefined
     const pending = stand?.pending ?? []
@@ -8531,7 +8569,9 @@ export class Agents implements AgentOperations, ConversationChildren {
   private heldFor(thread: string): Array<{ op: string; placeholder: ThreadParent; queued: { reason: QueueReason; ahead: number; after?: string[]; held?: string; refused?: string; apexStopped?: true } }> {
     const store = this.store()
     if (!store) return []
-    const spawns = store.queuedSpawns().filter((spawn) => !store.edges().byOp(spawn.op))
+    const waiting = store.queuedSpawns().filter((spawn) => !store.edges().byOp(spawn.op))
+    // In the order they're served, so "N ahead" counts what really goes first.
+    const spawns = waiting.length > 1 ? this.servedSpawns(waiting) : waiting
     return spawns.flatMap((spawn, at) => {
       const queued = parseQueued(spawn.record)
       if (queued?.lead.thread !== thread) return []

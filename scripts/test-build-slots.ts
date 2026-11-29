@@ -47,7 +47,7 @@ const release = (folder: string, file = "go") => writeFileSync(join(folder, file
   const c = slots.take({ key: "c", label: "c's check" })
   const d = slots.take({ key: "d", label: "d's check" })
   assert.deepEqual([b.held(), b.ahead(), c.ahead(), d.ahead()], [false, 0, 1, 2], "the rest wait in line")
-  assert.deepEqual(slots.reading(), { slots: 1, holders: ["a's check"], waiting: 3 })
+  assert.deepEqual({ ...slots.reading(), held: slots.reading().held.map((each) => each.label) }, { slots: 1, holders: ["a's check"], held: ["a's check"], waiting: 3 })
   // A waiter that leaves holds up nobody.
   c.release()
   assert.equal(d.ahead(), 1)
@@ -64,7 +64,7 @@ const release = (folder: string, file = "go") => writeFileSync(join(folder, file
   assert.equal(d.held(), true, "one more slot is the next waiter's at once")
   slots.release("b")
   slots.release("d")
-  assert.deepEqual(slots.reading(), { slots: 2, holders: [], waiting: 0 })
+  assert.deepEqual(slots.reading(), { slots: 2, holders: [], held: [], waiting: 0 })
 }
 
 // ── How many: the builds capacity keeps room for, and one more while the machine is idle.
@@ -146,9 +146,9 @@ try {
   await quick.check(one.conversation, "quick")
   await until(async () => (await processes.status(one.environment.app)).find((run) => run.name === "quick")?.state.kind === "running", "the first check to run")
   const waiting = await quick.check(two.conversation, "quick")
-  assert.match(waiting, /^The quick check waits for a build slot: 1 of 1 in use \(the quick check of one\), and it's next\. It starts on its own the moment one frees/, waiting)
+  assert.match(waiting, /^The quick check waits for a build slot: 1 of 1 in use \(the quick check of one, since \d\d:\d\d UTC\), and it's next\. It starts on its own the moment one frees/, waiting)
   const shown = await quick.status(two.conversation)
-  assert.match(shown, /waits for a build slot: 1 of 1 in use \(the quick check of one\), and it's next; before it, not run yet/, shown)
+  assert.match(shown, /waits for a build slot: 1 of 1 in use \(the quick check of one, since \d\d:\d\d UTC\), and it's next; before it, not run yet/, shown)
   const patient = tools(10_000)
   release(one.folder)
   const result = await patient.check(two.conversation, "quick")
@@ -161,7 +161,7 @@ try {
   // The run its last call left is said first, however it ended; the call after it starts a run.
   await quick.check(two.conversation, "quick")
   await assert.rejects(quick.check(two.conversation, "quick"), /spawn failed/)
-  assert.deepEqual(slots.reading(), { slots: 1, holders: [], waiting: 0 }, "a run that never started holds no slot")
+  assert.deepEqual(slots.reading(), { slots: 1, holders: [], held: [], waiting: 0 }, "a run that never started holds no slot")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

@@ -483,8 +483,20 @@ load average, and the person's own work, the busy cores the Fins' own
 processes weren't measured to take, presses only while it leaves fewer idle
 cores than their reserve: on 2026-11-05 six short `git status` at a time
 held this 14-core Mac's load at 18 with 5 cores idle. Every check run holds
-one of the builds capacity keeps room for (`BuildSlots`), first come first
-served. A check that finishes frees its slot once its tree is gone, and its
+one of the builds capacity keeps room for (`BuildSlots`). What's shared (the
+device's room for Fins, its build slots, a base to land on) speaks one
+vocabulary (`contracts/leases.ts`): a holder, a hold limit, release when the
+work ends, and a line served by priority class, then round robin across
+Apexes (by tree), then age (`inServiceOrder`). The class comes from facts,
+never from an agent: Now while the person wrote to that Thread within
+`NOW_MS` (ten minutes), Soon for what Now waits on (a Fin whose Apex is Now, a
+queued start a Now start names in `after`; one way only), else Background
+(`priorityOf`, `Agents.leaseOf`, `servedSpawns`); Now never stops a running
+turn, it takes the next free room. A recipe's `exclusiveChecks` waits for every
+build slot and holds them all. A wait is a state that names its holder
+(`waitWords`: "Waits for a build slot: the full check of Backend has it (since
+10:04 UTC)"), and a queued Fin's "N ahead" counts the line as it's served
+(`test-leases.ts`). A check that finishes frees its slot once its tree is gone, and its
 detached children are left alone: nobody asked for its build daemon to die,
 and what such a daemon takes shows only in busy cores. A check that's stopped
 frees its slot once its tree and every child its mark finds or a look saw are
