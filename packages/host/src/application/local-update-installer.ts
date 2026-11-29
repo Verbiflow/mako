@@ -236,6 +236,151 @@ export async function runningBundleProcesses(
   return candidates.filter((_pid, index) => !retained[index])
 }
 
+/** A Mako process that keeps the app from being replaced, as the person is told of it: what it is, and what ends it. */
+export interface InstallBlocker {
+  pid: number
+  what: string
+  fix: string
+}
+
+interface ProcessRow {
+  pid: number
+  ppid: number
+  uid: number
+  zombie: boolean
+  ageMs: number
+  /** The OS executable name, which a process can't rename. */
+  executable: string
+}
+
+/** `ps`'s elapsed time, `[[dd-]hh:]mm:ss`, in milliseconds. */
+function elapsedMs(text: string): number {
+  const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(text)
+  if (!match) return 0
+  const [, days = "0", hours = "0", minutes, seconds] = match
+  return (((Number(days) * 24 + Number(hours)) * 60 + Number(minutes!)) * 60 + Number(seconds!)) * 1000
+}
+
+async function processRows(pids: readonly number[], run: Run): Promise<ProcessRow[]> {
+  if (!pids.length) return []
+  // ps exits 1 when some pid has gone since it was listed, and still prints the rest.
+  const output = await run("ps", ["-o", "pid=,ppid=,uid=,stat=,etime=,ucomm=", "-p", pids.join(",")]).then(
+    ({ stdout }) => stdout,
+    (error: { stdout?: string }) => error.stdout ?? ""
+  )
+  return output.split("\n").flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(.+)$/.exec(line)
+    return match
+      ? [{ pid: Number(match[1]), ppid: Number(match[2]), uid: Number(match[3]), zombie: match[4]!.startsWith("Z"), ageMs: elapsedMs(match[5]!), executable: match[6]!.trim() }]
+      : []
+  })
+}
+
+/** The data roots whose host lock the process holds open; a host keeps it from its start to its stop's last step. */
+async function heldHostLocks(pid: number, run: Run): Promise<string[] | null> {
+  const files = await run("lsof", ["-a", "-p", String(pid), "-Fn"]).catch(() => null)
+  if (!files) return null
+  return files.stdout.split("\n").flatMap((line) => (line.startsWith("n/") && line.endsWith("/host.lock") ? [dirname(line.slice(1))] : []))
+}
+
+/**
+ * A Mako process the install is free to end, because nothing can be using it: a helper (the host, or anything a host
+ * or the app started) that launchd adopted when whatever started it went, that was running before this install
+ * began, and that holds no data root's host lock. A host lets go of its lock as the last step of its stop, so one
+ * without it has nothing left to do but exit; one whose exit never finished (a debugger left attached held one
+ * forever, 2026-11-29) is still listed, and would block every install. The app itself, a zombie and Mako's daemons
+ * are never this.
+ */
+async function stale(row: ProcessRow, installAgeMs: number, uid: number, run: Run): Promise<boolean> {
+  if (row.zombie || row.ppid !== 1 || row.uid !== uid || row.ageMs <= installAgeMs) return false
+  if (!row.executable.startsWith("Mako Helper")) return false
+  const locks = await heldHostLocks(row.pid, run)
+  return locks !== null && locks.length === 0
+}
+
+export interface StaleProcessOptions {
+  /** When this install began: only a process older than it can be left over from before it. */
+  since: number
+  run?: Run
+  signal?: (pid: number, signal: "SIGTERM" | "SIGKILL") => void
+  /** How long each signal gets to end a process. */
+  graceMs?: number
+  uid?: number
+  now?: () => number
+}
+
+/**
+ * Ends the Mako processes left over from before this install (`stale`), TERM and then KILL once its grace has passed,
+ * and says what's still running once they're gone: those are in use, and the person is told which and how to end each.
+ * A zombie goes with its parent, so it is neither ended nor counted.
+ */
+export async function endStaleProcesses(
+  bundle: string,
+  options: StaleProcessOptions
+): Promise<{ ended: number[]; blockers: InstallBlocker[] }> {
+  const run = options.run ?? defaultRun
+  const now = options.now ?? Date.now
+  const signal = options.signal ?? ((pid, name) => { process.kill(pid, name) })
+  const grace = options.graceMs ?? 5_000
+  const uid = options.uid ?? process.getuid?.()
+  const ended: number[] = []
+  if (uid !== undefined) {
+    const rows = await processRows(await runningBundleProcesses(bundle, run), run)
+    const leftOver: number[] = []
+    for (const row of rows) if (await stale(row, now() - options.since, uid, run)) leftOver.push(row.pid)
+    let remaining = leftOver
+    for (const name of ["SIGTERM", "SIGKILL"] as const) {
+      if (!remaining.length) break
+      // Each is checked again right before its signal, so a pid that has since gone to another process is left alone.
+      const still = await processRows(remaining, run)
+      for (const row of still) {
+        if (!(await stale(row, now() - options.since, uid, run))) continue
+        try { signal(row.pid, name) } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error
+        }
+      }
+      const until = now() + grace
+      for (;;) {
+        remaining = (await processRows(remaining, run)).filter((row) => !row.zombie).map((row) => row.pid)
+        if (!remaining.length || now() >= until) break
+        await new Promise((done) => setTimeout(done, 100))
+      }
+    }
+    ended.push(...leftOver.filter((pid) => !remaining.includes(pid)))
+  }
+  return { ended, blockers: await installBlockers(bundle, run) }
+}
+
+/** What still runs from the bundle and isn't a zombie, each said as the person can act on it. */
+export async function installBlockers(bundle: string, run: Run = defaultRun): Promise<InstallBlocker[]> {
+  const rows = (await processRows(await runningBundleProcesses(bundle, run), run)).filter((row) => !row.zombie)
+  const parents = await processRows([...new Set(rows.map((row) => row.ppid).filter((pid) => pid > 1))], run)
+  // The root of what's running comes first, as the message names only the first: the app, then a host, then a session
+  // outside Mako using its tools, then what any of those started.
+  const described = await Promise.all(rows.map(async (row): Promise<[number, InstallBlocker]> => {
+    if (row.executable === "Mako")
+      return [0, { pid: row.pid, what: `Mako (pid ${row.pid}) is open`, fix: "Quit Mako, then update again." }]
+    const locks = await heldHostLocks(row.pid, run)
+    if (locks?.length)
+      return [1, { pid: row.pid, what: `a Mako host (pid ${row.pid}) is still running for ${locks[0]}`, fix: "Quit the Mako that uses it, then update again." }]
+    const parent = parents.find((candidate) => candidate.pid === row.ppid)
+    if (parent && !parent.executable.startsWith("Mako")) {
+      const name = basename(parent.executable)
+      return [2, { pid: row.pid, what: `${name} (pid ${parent.pid}) is using Mako's tools (pid ${row.pid})`, fix: `Close ${name}, or end its session, then update again.` }]
+    }
+    return [3, { pid: row.pid, what: `a Mako process (pid ${row.pid}) is still running`, fix: "Quit Mako, then update again." }]
+  }))
+  return described.sort(([a], [b]) => a - b).map(([, blocker]) => blocker)
+}
+
+/** The receipt's words for what's still running: the first one, what ends it, and how many more there are. */
+export function blockersMessage(blockers: readonly InstallBlocker[]): string {
+  const [first, ...rest] = blockers
+  if (!first) return "The update wasn't installed: Mako is still running. Quit Mako, then update again."
+  const others = rest.length ? ` ${rest.length} other Mako ${rest.length === 1 ? "process is" : "processes are"} running too (pid ${rest.map((blocker) => blocker.pid).join(", ")}).` : ""
+  return `The update wasn't installed: ${first.what}. ${first.fix}${others}`
+}
+
 /** Browser-owned native messaging survives host Quit. Its extension reconnects. */
 export async function stopBundleBrowserHosts(
   bundle: string,
@@ -492,6 +637,35 @@ export async function completeLocalInstall(
   await input.prune?.(backup).catch(() => undefined)
 }
 
+export interface ApplicationClosedOptions {
+  /** How long the app and the host that quit for the install get to go. */
+  waitMs?: number
+  run?: Run
+  signal?: (pid: number, signal: "SIGTERM" | "SIGKILL") => void
+  probe?: (pid: number) => void
+  graceMs?: number
+}
+
+/**
+ * Waits for the host that authorized the install, and everything else running from the bundle, to be gone. Throws the
+ * receipt's words when something is still in use once `waitMs` has passed.
+ */
+export async function awaitApplicationClosed(target: string, hostPid: number, options: ApplicationClosedOptions = {}): Promise<void> {
+  const run = options.run ?? defaultRun
+  const since = Date.now()
+  const deadline = since + (options.waitMs ?? 60_000)
+  for (;;) {
+    const hostAlive = !(await stopExitedHostHelpers(target, hostPid, options.probe, run, options.signal && ((pid) => options.signal!(pid, "SIGTERM"))))
+    // What was running before the install and holds nothing is ended here, the host that quit for it included once
+    // it has let go of its data root; only what's in use is left to the person.
+    const { blockers } = await endStaleProcesses(target, { since, run, signal: options.signal, graceMs: options.graceMs })
+    if (!hostAlive && !blockers.length) return
+    if (Date.now() >= deadline)
+      throw new Error(blockersMessage(blockers.length ? blockers : [{ pid: hostPid, what: `Mako's host (pid ${hostPid}) is still finishing its work`, fix: "Wait for it to finish, then update again." }]))
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+}
+
 async function runInstaller(): Promise<void> {
   const [staging, identity, pidText, receipt, build, socket] = process.argv.slice(2)
   if (
@@ -553,17 +727,7 @@ async function runInstaller(): Promise<void> {
     authorized = true
     release = await reserveHostReplacement(socket)
     process.disconnect?.()
-    const deadline = Date.now() + 60_000
-    for (;;) {
-      const hostAlive = !(await stopExitedHostHelpers(target, hostPid))
-      const pids = await runningBundleProcesses(target)
-      if (!hostAlive && !pids.length) break
-      if (Date.now() >= deadline)
-        throw new Error(
-          `Mako processes are still running${pids.length ? ` (pid ${pids.join(", ")})` : hostAlive ? ` (host pid ${hostPid})` : ""}. Quit Mako and close its MCP clients before installing.`
-        )
-      await new Promise((resolve) => setTimeout(resolve, 250))
-    }
+    await awaitApplicationClosed(target, hostPid)
   } catch (error) {
     await unregisterBundle(join(staging, "Mako.app"), unregisterRun)
     if (authorized) {
@@ -595,10 +759,9 @@ async function runInstaller(): Promise<void> {
         target,
         verify,
         ready: async () => {
-          if ((await runningBundleProcesses(target)).length)
-            throw new Error(
-              "Mako started during verification. Nothing was replaced."
-            )
+          const blockers = await installBlockers(target)
+          if (blockers.length)
+            throw new Error(`${blockersMessage(blockers)} It started during verification; nothing was replaced.`)
         },
       }),
     save: async (result) => {
