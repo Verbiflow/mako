@@ -17,6 +17,11 @@ interface GlanceRow {
   thread?: WebThread
 }
 
+/** An Apex's Fins as its row lists them. */
+function rosterOf(thread: WebThread | undefined): readonly NativeAgent[] {
+  return finsAsChildren(thread?.sessions.find((session) => session.summary.fins)?.summary.fins)
+}
+
 const startOfDay = (now: number) => new Date(new Date(now).toDateString()).getTime()
 
 /**
@@ -25,10 +30,18 @@ const startOfDay = (now: number) => new Date(new Date(now).toDateString()).getTi
  * group with nothing in it isn't shown. Each row opens its Apex.
  */
 export function ApexGlance({ threads, planAsks, onOpen, onNewApex, now }: { threads: readonly WebThread[]; planAsks: readonly WebPlanAsk[]; onOpen: (thread: WebThread) => void; onNewApex?: () => void; now: number }) {
-  const apexes = useEveryWebApex()
+  const deliberate = useEveryWebApex()
+  // Every Apex, as the desk's rail has them: the ones made on purpose, and the Threads that lead Fins, by their title.
+  const apexes = useMemo(() => {
+    const made = new Set(deliberate.map((apex) => apex.thread))
+    const led = threads.flatMap((thread) => {
+      const device = thread.sessions.find((session) => session.row.runsOn.kind === "device")?.row.runsOn
+      return !made.has(thread.id) && rosterOf(thread).length && device?.kind === "device" ? [{ thread: thread.id, name: thread.title, deviceId: device.deviceId }] : []
+    })
+    return [...deliberate.map((apex) => ({ thread: apex.thread, name: apex.name, deviceId: apex.deviceId })), ...led]
+  }, [deliberate, threads])
   const groups = useMemo(() => {
     const byId = new Map(threads.map((thread) => [thread.id, thread]))
-    const rosterOf = (thread: WebThread | undefined): readonly NativeAgent[] => finsAsChildren(thread?.sessions.find((session) => session.summary.fins)?.summary.fins)
     const needs: GlanceRow[] = planAsks.map((ask) => ({ key: `plan:${ask.apex.thread}:${ask.section}:${ask.index}`, apex: ask.apex.name, line: ask.text.replace(/\s*\[[^\]]*\]\s*$/, ""), thread: byId.get(ask.apex.thread) }))
     const running: GlanceRow[] = []
     const done: GlanceRow[] = []

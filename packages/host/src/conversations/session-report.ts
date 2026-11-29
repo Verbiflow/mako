@@ -948,6 +948,11 @@ export class SessionPublisher {
     }
   }
 
+  /** The list as last reported, each Thread named as every device shows it (`withThreadNames`); undefined before one. */
+  named(): ReportedSession[] | undefined {
+    return this.#listed && withThreadNames(this.#listed, this.#label, this.#named)
+  }
+
   /**
    * `listed` with the rows of these native sessions worked out again: every row of a Session they stand for goes, and
    * their rows as they are now take its place. Undefined when it can't be (`rowsOfNative` can't tell), and the whole

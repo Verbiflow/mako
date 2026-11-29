@@ -122,6 +122,7 @@ import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput
 import type { NativeRoutingReading } from "./native-routing.js"
 import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, RuleLayer } from "./apexes.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
+import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
 import type { AccountHarness, AccountLogin, AccountLoginResult, AccountProvider, AccountRemovalOutcome, AccountRemovalPlan, AccountUsage, AccountCatalog, ResetCreditOutcome } from "./accounts.js"
 
@@ -321,6 +322,16 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** An Apex's messages with the other Apexes in the last week, newest first. */
     apexBetween: (thread: string) => invokeTrustedHost<BetweenRow[]>("mako:apex-between", thread),
     routeToApex: (ask: RouteAsk) => invokeTrustedHost<RouteAnswer>("mako:apex-route", ask),
+    /** The Apex a Thread of its own belongs to, as the router judged its name once (`ApexBelonging`), or null. */
+    apexBelongs: (thread: string) => invokeTrustedHost<ApexBelongs | null>("mako:apex-belongs", thread),
+    /** Threads placed under an Apex that the person worked in since they last worked it, newest first. */
+    apexElsewhere: (apex: string) => invokeTrustedHost<ApexElsewhere[]>("mako:apex-elsewhere", apex),
+    /** "Part of <Apex>": a Thread of its own becomes one of its Fins, history and all. */
+    fileUnderApex: (thread: string, apex: string) => invokeTrustedHost<ApexFiled>("mako:apex-file", thread, apex),
+    /** Undo: a Thread the person filed is a Thread of its own again. */
+    unfileFromApex: (thread: string) => invokeTrustedHost<ApexUnfiled>("mako:apex-unfile", thread),
+    /** It isn't that Apex's: not offered again. */
+    dismissApexBelongs: (thread: string) => invokeTrustedHost<void>("mako:apex-belongs-dismiss", thread),
     /** Where the routed tasks in a conversation came from and went (`RoutingRecords.of`): the lines that say why here. */
     routingOf: (conversation: string) => invokeTrustedHost<RoutingRecord[]>("mako:routing-of", conversation),
     /** The composer's routed send, or a chip the person took off: kept for the line in its Thread and the router's recent. */

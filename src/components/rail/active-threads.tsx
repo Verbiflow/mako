@@ -7,6 +7,7 @@ import { useThreadMarks } from "@/state/thread-marks"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { attentionLine } from "@mako/host/contracts/notifications"
 import { useIsApex } from "@/state/fin-pips"
+import { useApexWorkedAt } from "@/state/apex-belonging"
 import { ApexAsks } from "@/components/rail/apex-asks"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
@@ -68,6 +69,9 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const draftOpen = useThreadGroups((state) => state.open !== null && state.open === thread)
   const apex = useIsApex(thread)
   const fins = useApexFins(thread, apex)
+  // An Apex's row says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
+  const workedAt = useApexWorkedAt(apex ? thread : undefined, presence.promptedAt)
+  const rowAt = apex && workedAt !== undefined ? workedAt : presence.movedAt
   const work = useThreadMarks((state) => (thread ? state.byThread[thread]?.status : undefined)) ?? null
   const markedUnread = useThreadMarks((state) => (thread ? state.byThread[thread]?.unreadAt != null : false))
   const viewedMember = useThreads((state) => {
@@ -214,7 +218,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
             {threadFolderKey(presence) ? workspaceName(presence.workspace ?? presence.cwd) : "tmp"}
           </span>
         ) : null}
-        <RowEnd status={status} updatedAt={presence.movedAt === undefined ? undefined : new Date(presence.movedAt).toISOString()} finsWorking={fins.working} work={work}>
+        <RowEnd status={status} updatedAt={rowAt === undefined ? undefined : new Date(rowAt).toISOString()} finsWorking={fins.working} work={work}>
           {quiet ? (
             <span data-last-seen title={`Last seen ${copyAge(presence.quietSince!)}`} className="tabular text-label text-faint">
               {/* "seen", so it doesn't read as an idle row's time of its last change. */}

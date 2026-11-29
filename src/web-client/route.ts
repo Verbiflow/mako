@@ -80,6 +80,15 @@ export function useRoute(base: string): [WebRoute, (route: WebRoute, how?: { rep
 }
 
 /**
+ * Goes to a route from a piece the app's own navigation doesn't reach (an Apex's line naming another Thread): pushed
+ * as the app pushes one, and heard by `useRoute` as a step through the history is.
+ */
+export function goTo(next: WebRoute, base: string): void {
+  history.pushState({ depth: depthNow() + 1 }, "", routeHref(next, base))
+  window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }))
+}
+
+/**
  * Which of the web app's three forms this browser gets, by its input as much as its size:
  * - `desk`: a laptop's or a desktop's browser, a fine pointer that hovers and a window of 768px or more. It is the
  *   desktop app: its rail, its transcript and composer, its palette and keys.

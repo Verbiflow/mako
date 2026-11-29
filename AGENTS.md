@@ -1471,6 +1471,23 @@ Mac's router as it sends and offers the Apexes it names. `test-apex-routing.ts` 
 and the reading of answers, `test-apex-route-ui.mjs` the composer, and `eval-orch-tools/route-replay.ts` replays the
 prompt on recorded tasks, by hand.
 
+Where a Thread of its own belongs, and where an Apex's work went (`contracts/apex-belonging.ts`,
+`conversations/apex-belonging.ts`). On 2026-11-28 the person's phone showed their Apex as it was, last written to ten
+days before, while all their work on it had gone to a terminal's Claude Code session that Mako listed as a Thread of its
+own, nothing linking the two. Now the router judges a Thread of its own by its name once (`mako:apex-belongs`, three
+words enough, kept in `routing/belongs.json` until the name changes; a doubt, no model or a slow one is never kept),
+against deliberate Apexes and the Threads that lead Fins, which their Fins' titles describe (`ledApexes`, offered only
+here, never to a draft's composer). Only `clear` is offered: "Part of <Apex>?" over the Thread's composer on every
+client, File it there making it one of the Apex's Fins with its history (a conversation moved in as `gather` does, a
+terminal's session linked by the person, which `releaseEdge` lets go again), Undo in the toast, × dismissing it for good.
+An Apex says when it was last worked (`apexWorkedAt`: the person's last message to it or a Fin of it starting, never a
+Fin's report waking it; now while a Fin works), on its row on every rail and, once it's been quiet a day, in its
+Overview, which also says "Latest work on this is in <Thread>" for a Thread the router places under it that was worked
+since (`mako:apex-elsewhere`, a few judged a look), with Open and File it here. The phone's Apexes count the ones that
+lead Fins too. The browser and the phone ask the Thread's own Mac (`BELONGING_CALLS`, through the gateway).
+`test-apex-belonging.ts` (in `test:apexes`) holds it; `?mock&app=apex&apexes=none&apex=quiet` and
+`scripts/phone-apex.html?apex=quiet` draw it.
+
 A Thread has a handle, `mako-7f3k`, to say and type where its title is too long or changes
 (`contracts/thread-handles.ts`). It's worked out from the Thread's ID and never kept, so every device, the cloud and
 a saved transcript say the same one with nothing to sync: twelve characters of a 31-letter alphabet (no 0/o or

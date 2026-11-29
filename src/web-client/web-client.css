@@ -654,6 +654,13 @@
   .web-sends-to {
     @apply flex min-w-0 items-center gap-1.5 px-4 pt-2.5 text-label text-faint;
   }
+  /* "Part of <Apex>?" over a Thread's field: the same quiet line, its one action a finger's height under a touch. */
+  .web-part-of {
+    @apply px-4 pt-2.5;
+  }
+  .web-part-of [data-part-of-apex-file] {
+    @apply h-8 px-3;
+  }
   .web-send {
     @apply relative flex size-9 shrink-0 items-center justify-center text-on-sea;
   }

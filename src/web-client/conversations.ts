@@ -1,5 +1,6 @@
 import { RemoteAppHintSchema, type RemoteAppHint } from "@mako/host/contracts/remote-app"
 import { macCall, type Owner } from "./start"
+import { BELONGING_CALLS } from "@mako/host/contracts/apex-belonging"
 import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, sessionStream, type Actor, type Json, type Subscription } from "@mako/protocol"
 import { answerClientCall, isClientCall, openableLink, UNOPENABLE_LINK, type ClientAnswers } from "@mako/host/contracts/client-calls"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
@@ -55,6 +56,8 @@ const ApexCallSchema = z.tuple([z.string().min(1)]).rest(z.unknown())
 /** A plan as a Mac answers a read, a check or an answer of it (`ApexPlanReading`); a refusal isn't one. */
 const PlanReadingSchema = z.object({ text: z.string() }).loose()
 const APEX_CALLS: ReadonlySet<string> = new Set(["mako:apex-plan-read", "mako:apex-plan-check", "mako:apex-plan-answer", "mako:apex-seen"])
+/** Where a Thread belongs, asked of the Mac that holds it, by the Thread its first argument names (`BELONGING_CALLS`). */
+const BELONGING: ReadonlySet<string> = new Set(Object.values(BELONGING_CALLS))
 
 /** A move's step as its owner's stream carries it (`thread-move-step`, `thread-return-step`): read as far as its kind. */
 /** A running js call's steps as its owner relays them (`SessionReport`'s `#relaySteps`); `steps: null` once it answered. */
@@ -153,6 +156,7 @@ export class WebConversations {
         return this.#answerFor(shown, "mako:live-turn-media", [shown, ...args])
       }
       if (APEX_CALLS.has(channel)) return this.#apexCall(channel, args)
+      if (BELONGING.has(channel)) return this.#belongingCall(channel, args)
       if (channel === "mako:project-board") return this.#board(args)
       if (channel === "mako:board-pull") return this.#boardPull(args)
       const conversation = conversationCallId(channel, args) ?? this.#ownerAsked(channel, args)
@@ -303,6 +307,20 @@ export class WebConversations {
     const reading = PlanReadingSchema.safeParse(answer)
     if (channel !== "mako:apex-seen" && reading.success) heardWebPlan(thread, reading.data.text)
     return answer
+  }
+
+  /**
+   * "Part of <Apex>" and an Apex's latest work elsewhere, asked of the Mac that lists the Thread named first: its host
+   * judges, files and takes back what it holds. A Thread on a quiet Mac or in the cloud offers nothing, as a Mac with no
+   * utility model offers nothing: the answer a host gives when it has none to give.
+   */
+  async #belongingCall(channel: string, args: readonly unknown[]): Promise<Json | undefined> {
+    const thread = ApexCallSchema.safeParse(args).data?.[0]
+    const row = thread ? accountListStore.get().rows.find((each) => each.thread === thread && each.runsOn.kind === "device") : undefined
+    const mac = row?.runsOn.kind === "device" ? row.runsOn.deviceId : undefined
+    const none = channel === BELONGING_CALLS.elsewhere ? [] : channel === BELONGING_CALLS.belongs ? null : channel === BELONGING_CALLS.dismiss ? undefined : { refused: "unavailable", why: "Its Mac is off; try again once it's back." }
+    if (!mac || this.#isOff(mac)) return none
+    return macCall<Json | undefined>(this.#gateway, this.#deviceId, mac, channel, args, { passive: channel === BELONGING_CALLS.belongs || channel === BELONGING_CALLS.elsewhere })
   }
 
   /** The conversation each repository's rows were last read through: an opened pull request is asked of that owner. */

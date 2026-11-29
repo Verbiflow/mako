@@ -30,6 +30,7 @@ import type { ContextInput } from "@/lib/context-detail"
 import { parsePlanContext } from "@/lib/proposed-plan"
 import { PlanContextChips } from "@/components/composer/plan-context"
 import { ComposerSendsTo } from "@/components/composer/sends-to"
+import { PartOfApexNote } from "@/components/apexes/part-of-apex"
 import { PlanDecisionBar } from "@/components/composer/plan-decision"
 import { hostConnectionStore, useHostConnection } from "@/state/host-connection"
 import { toast } from "sonner"
@@ -1338,6 +1339,7 @@ export function Composer() {
           <ChildComposerNote />
           <ApexAddresseeNote draft={draftKey} text={draft} folder={cwd} />
           <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!liveDraftKey && !viewingPath} />
+          <PartOfApexNote />
           <ComposerSendsTo />
           <PlanContextChips
             plans={draftPlans ?? []}

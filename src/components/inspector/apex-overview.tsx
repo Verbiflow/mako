@@ -47,6 +47,10 @@ import { desktop } from "@/state/desktop"
 import { shallowEqual } from "@/state/store"
 import { useWorktreeSummaries, useWorktrees } from "@/state/worktrees"
 import { FinMovedLine } from "./fin-moved-line"
+import { ApexQuiet } from "@/components/apexes/apex-quiet"
+import { openElsewhere, useApexWorkedAt } from "@/state/apex-belonging"
+import { useMinute } from "@/state/thread-sessions"
+import { useAcp } from "@/state/acp-state"
 import { FinSharingLine } from "./fin-sharing-line"
 
 /**
@@ -96,6 +100,7 @@ export function ApexOverview({
           </button>
         ) : null}
       </div>
+      <OverviewQuiet thread={thread} conversation={conversation} name={deliberate?.name ?? apexTitle} />
       {OVERVIEW_SECTIONS.map((section) => (
         <Fragment key={section}>
           <FinSection
@@ -118,6 +123,14 @@ export function ApexOverview({
       {deliberate ? <RulesSection apex={deliberate} /> : null}
     </section>
   )
+}
+
+/** When the Apex was last worked and where its latest work is, read from what this window holds of it. */
+function OverviewQuiet({ thread, conversation, name }: { thread: string | undefined; conversation: string | undefined; name: string }) {
+  const promptedAt = useAcp((state) => (conversation ? state.conversations[conversation]?.promptedAt : undefined))
+  const now = useMinute()
+  const workedAt = useApexWorkedAt(thread, promptedAt)
+  return <ApexQuiet thread={thread} name={name} workedAt={workedAt} now={now} onOpen={openElsewhere} />
 }
 
 /**

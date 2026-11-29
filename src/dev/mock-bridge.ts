@@ -32,7 +32,7 @@ import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORK
 import { mockStorage } from "./mock-storage"
 import { mockProjects } from "./mock-projects"
 import type { BetweenRow } from "@mako/host/contracts/apexes"
-import { addMockBetween, mockApexes, mockRoutingRecords, mockSentBack } from "./mock-apexes"
+import { addMockBetween, mockApexes, mockBelonging, mockRoutingRecords, mockSentBack } from "./mock-apexes"
 import type { RoutingRecord } from "@mako/host/contracts/routing"
 import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
@@ -1233,6 +1233,7 @@ export function installMockBridge() {
   const projects = mockProjects(emit)
   window.mako = {
     ...mockApexes(emit),
+    ...mockBelonging(),
     boot: async () => boot,
     threadArchives: async () => ({
       revision: archiveRevision,

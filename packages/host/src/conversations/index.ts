@@ -39,7 +39,10 @@ import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject,
 import { NativeRuns } from "./native-runs.js"
 import { declareAgentMethods } from "./agent-tools.js"
 import { declareApexMethods, declareRoutingMethods } from "./apex-methods.js"
-import { ApexRouter, type ApexRouterDeps } from "./routing.js"
+import { ApexRouter, type ApexRouterDeps, type RoutableApex } from "./routing.js"
+import { ApexBelonging, type BelongingThread } from "./apex-belonging.js"
+import { threadHandle } from "../contracts/thread-handles.js"
+import { threadName } from "../contracts/thread-names.js"
 import { RoutingRecords } from "./routing-records.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import { AutomationRoutes } from "./automation-routes.js"
@@ -105,7 +108,8 @@ export { CheckoutRepositories, ListedRepositories } from "./listed-repositories.
 export { CloudMoves, namedUuid } from "./cloud-moves.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
-export { conversationShown, finAsking, ownedSessions, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
+export { conversationShown, finAsking, ownedSessions, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
+export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
 export { SessionUploads, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
@@ -155,6 +159,8 @@ export interface Conversations {
   router?: ApexRouter
   /** Where each routed task went and who moved it since (`RoutingRecords`); with the Apexes. */
   routing?: RoutingRecords
+  /** Which Apex a Thread of its own belongs to, and an Apex's latest work elsewhere (`ApexBelonging`); with the Apexes. */
+  belonging?: ApexBelonging
   /** An automation's `to`, applied as a run starts (`AutomationRoutes`); with the Apexes. */
   automationRoutes?: AutomationRoutes
   native: NativeRequests
@@ -243,6 +249,8 @@ export interface ConversationsDeps {
   finDefaults?: Pick<FinDefaultsStore, "reading">
   /** The person's utility model for routing, and where its spend goes; none on a host with no utility models. */
   routing?: Pick<ApexRouterDeps, "model" | "record">
+  /** This host's Threads as its list says them, named (`withThreadNames`): what a Thread's Apex is judged from. */
+  belongingThreads?(): readonly BelongingThread[]
   /** This machine's build slots now, for a heavy suite's note (`build-slots-full`). */
   builds?(): { slots: number; holders: string[] }
   /** This device's Fins at once (`FinCapacity`); without it, `FIN_LIMIT`. */
@@ -318,6 +326,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   let apexes: Apexes | undefined
   let router: ApexRouter | undefined
   let routing: RoutingRecords | undefined
+  let belonging: ApexBelonging | undefined
   let automationRoutes: AutomationRoutes | undefined
   /**
    * Makes again the worktree Mako retired from under a finished Fin, for conversation `id` about to run in `cwd`, and
@@ -602,9 +611,25 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     if (deps.routing) {
       const made = apexes
       const store = () => threads.store ?? undefined
+      // The Threads here that lead Fins without a profile: the router reads them by their title and their Fins' work.
+      const ledApexes = (): RoutableApex[] => {
+        const kept = store()
+        if (!kept) return []
+        const parents = new Set(kept.edges().all.map((edge) => edge.parent))
+        return [...parents].flatMap((thread) => {
+          const id = ThreadIdSchema.safeParse(thread).data
+          if (!id || kept.edges().of(id) || kept.apex(id)) return []
+          const conversation = engine.conversationFor(id)
+          const session = conversation ? live.session(conversation) : undefined
+          if (!conversation || !session) return []
+          const name = threadName(kept.thread(id)?.title ?? undefined, { title: session.title, harness: session.harness }, (harness) => harnessLabel(host, harness))
+          return [{ thread: id, handle: threadHandle(id, session.cwd || undefined, kept.handleLength(id)), name, ...(session.cwd && { folder: session.cwd }), conversation }]
+        })
+      }
       router = new ApexRouter({
         records: () => records,
         apexes: () => made.list(),
+        ledApexes,
         // Its Fins' titles, newest first: the work it took lately, which says more of its area than an old description.
         recent: (thread) => {
           const kept = store()
@@ -614,6 +639,37 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         },
         working: (conversation) => live.session(conversation)?.status === "running",
         ...deps.routing,
+      })
+      const routed = router
+      belonging = new ApexBelonging({
+        store,
+        threads: () => deps.belongingThreads?.() ?? [],
+        apexes: () => [...made.list(), ...ledApexes()],
+        route: (ask, options) => routed.route(ask, options),
+        attach: async (apex, thread, title) => {
+          const led = made.profileOf(apex) ? undefined : { name: ledApexes().find((each) => each.thread === apex)?.name ?? title }
+          const gathered = await made.gather(apex, [thread], true, "person", led)
+          if ("refused" in gathered) return gathered
+          const moved = gathered.moved[0]
+          if (moved) return { filed: true, apex, name: led?.name ?? made.profileOf(apex)?.name ?? title, thread, fin: moved.name }
+          const stayed = gathered.stayed[0]
+          return { refused: stayed?.refused ?? "failed", why: stayed?.why ?? "It didn't move." }
+        },
+        link: async (apex, capture, title) => {
+          const kept = store()
+          const conversation = engine.conversationFor(apex)
+          const placement = conversation ? kept?.journalPlacement(conversation) : undefined
+          const ref = catalog.ref(capture)
+          if (!kept || !placement || !ref) return { refused: "not-open", why: "That session isn't on this device any more." }
+          const adopted = await engine.runs.adopt({ parentSession: placement.session, ref, origin: "linked", startedBy: kept.person() })
+          if ("refused" in adopted) return adopted
+          return { filed: true, apex, name: ledApexes().find((each) => each.thread === apex)?.name ?? made.profileOf(apex)?.name ?? title, thread: adopted.child, fin: adopted.name }
+        },
+        changed: (apex, told) => {
+          engine.membersChanged(apex)
+          if (told) engine.tellApex(apex, told)
+        },
+        path: join(dataRoot, "routing", "belongs.json"),
       })
     }
     {
@@ -682,6 +738,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...(apexes && { apexes }),
     ...(router && { router }),
     ...(routing && { routing }),
+    ...(belonging && { belonging }),
     ...(automationRoutes && { automationRoutes }),
     native,
     continuation,
@@ -770,7 +827,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return conversations.snapshotBudget.preview()
   })
   declareAgentMethods(methods, () => conversations.agents)
-  declareApexMethods(methods, () => conversations.apexes, () => conversations.router)
+  declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
   declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))
   methods.handle("mako:conversation-settings", () => live.conversationSettings())

@@ -608,14 +608,16 @@ export class Apexes {
   /**
    * Existing top-level Threads become this Apex's Fins, keeping their history, folder and branch: one Apex per Thread,
    * in the Apex's folder. A Thread on wider access than the Apex is lowered to it only once the person confirms.
-   * The Apex hears who joined, once, as Mako's note after its turn.
+   * The Apex hears who joined, once, as Mako's note after its turn. `led` takes an Apex that leads Fins without a
+   * profile too, for a Thread the person files under one (`ApexBelonging.file`), which names it by its Thread's title.
    */
-  async gather(apexThread: string, refs: readonly string[], confirm: boolean, actor: "person" | "agent"): Promise<ApexGatherResult> {
+  async gather(apexThread: string, refs: readonly string[], confirm: boolean, actor: "person" | "agent", led?: { name: string }): Promise<ApexGatherResult> {
     const store = this.store()
     const agents = this.deps.agents()
     if (!store || !agents) return { refused: "unavailable", why: "Apexes need the Thread store, which didn't open on this host." }
-    const apex = store.apex(apexThread)
     const apexConversation = agents.conversationFor(apexThread)
+    const profile = store.apex(apexThread)
+    const apex = profile ?? (led && apexConversation && agents.isApex(apexConversation) && !store.edges().of(apexThread) ? led : undefined)
     const apexPlacement = apexConversation ? store.journalPlacement(apexConversation) : undefined
     if (!apex || !apexConversation || !apexPlacement) return { refused: "not-apex", why: `That Thread isn't a deliberate ${APEX_WORD} on this device.` }
     const apexFolder = this.folderOf(apexConversation)

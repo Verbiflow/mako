@@ -35,6 +35,13 @@ const ALLOWED: readonly string[] = [
   "mako:apex-plan-check",
   "mako:apex-plan-answer",
   "mako:apex-seen",
+  // "Part of <Apex>" on a Thread of the phone's or the browser's, and "Latest work on this is in" on an Apex's Overview:
+  // asked of the Thread's own Mac, which judges, files and takes back what it holds.
+  "mako:apex-belongs",
+  "mako:apex-elsewhere",
+  "mako:apex-file",
+  "mako:apex-unfile",
+  "mako:apex-belongs-dismiss",
   // Pause all, from the phone's header: every Mac that runs an Apex stops its turns and holds its messages, or resumes.
   "mako:pause-all",
   "mako:pause-all-resume",
