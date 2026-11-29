@@ -1,6 +1,7 @@
 import { ControlFault } from "@mako/control/control/fault"
 import type { ControlAgentOperation } from "@mako/control-runtime/mcp"
 import type { ToolSteps } from "../contracts/tool-steps.js"
+import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { hostWarn } from "../base/host-log.js"
 import {
   ControlWorkers,
@@ -128,6 +129,18 @@ export class ControlSessions {
     if (!session || this.sessions.get(bindingId) !== pending)
       throw new ControlFault("session-closed", "This task’s Local Control session is no longer active.", "not-dispatched")
     return session.request(operation, signal, steps)
+  }
+  /** Whether `bindingId` has a session starting or running. */
+  running(bindingId: string): boolean {
+    return this.sessions.has(bindingId)
+  }
+  /** One control call in `bindingId`'s session, as a program's call would make it: another device's, forwarded. */
+  async call(bindingId: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+    const pending = this.sessions.get(bindingId)
+    const session = await pending
+    if (!session || this.sessions.get(bindingId) !== pending)
+      throw new ControlFault("session-closed", "This device's control session for that Thread is no longer active.", "not-dispatched")
+    return session.request({ method: "call", command }, signal)
   }
   async stop(bindingId: string): Promise<void> {
     const pending = this.sessions.get(bindingId)

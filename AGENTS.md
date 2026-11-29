@@ -3411,6 +3411,20 @@ in `packages/control/src/control/client.ts` owns API composition; the host owns
 routing, target validation, driver sessions and foreground checks. Public
 `control.act/observe/advanced/wait` and the separate `page` helper are retired.
 The internal driver test executor and browser regression harness are not public provider APIs.
+`control.devices()` lists the account's desktops and machines, this one first,
+each online or when last seen; `control.device(name)` is the same bound client
+for that device (`controlClient(call, {name, local})`), every call wrapped as
+`device` and forwarded by the session (`deviceControlClient`, `/device` on the
+control service) to `RemoteControl`, which sends it to that device's host over
+the account's link (`placeLink`, `mako:control-remote`). There each calling
+device and Thread has its own control session (`RemoteControlHost`, closed
+after ten minutes unused); only a desktop's call is taken, looking is served at
+any access and acting (input, commands, files written, recordings) only for a
+Thread at full access (`remoteRefusal`). `shell` is a shell command,
+`files.get`/`files.put` move a file into or out of the calling Thread's data
+folder, and a finished recording's video comes back there inline (at most
+`REMOTE_FILE_BYTES`). An offline device answers at once and nothing is sent
+(`test-remote-control.ts`).
 
 MCP uses top-level await and persistent lexical bindings; first-use documentation
 comes from the worker, with `control.rewriteDocumentation()` after lost context.

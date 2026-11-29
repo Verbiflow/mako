@@ -1198,7 +1198,25 @@ export class TabNavigationError extends Error {
     this.name = "TabNavigationError"
   }
 }
-export function controlClient(call: ControlCall) {
+const DeviceListSchema = z.array(z.object({ name: z.string(), kind: z.string(), online: z.boolean(), you: z.literal(true).optional(), lastSeen: z.string().optional() }))
+const FileMovedSchema = z.object({ path: z.string(), bytes: z.number() })
+
+/** One of the person's devices as `control.devices()` lists it. */
+export interface ControlDevice {
+  name: string
+  kind: string
+  online: boolean
+  you?: true
+  lastSeen?: string
+}
+
+/**
+ * The control API, bound to one device: this one, or with `device`, another of the person's devices, every call going
+ * to that device's host (`mako:control-remote`). The same methods either way; refs and tokens are that device's.
+ */
+export function controlClient(call: ControlCall, device?: { name: string; local: ControlCall }) {
+  const local = device?.local ?? call
+  const remote = (name: string): ControlCall => (action, args) => local("device", { device: name, command: { ...args, action } })
   const bindPage = (value: JsonValue) => {
     const target = z
       .object({
@@ -1282,5 +1300,25 @@ export function controlClient(call: ControlCall) {
       ExecutionReceiptSchema.parse(
         await call("dispatch", { operation: { kind: "command", ...options } })
       ),
+    /** One shell command on this device: `command({language: "shell"})`, as named in the docs for devices. */
+    shell: async (options: { cmd: string; cwd?: string }) =>
+      ExecutionReceiptSchema.parse(
+        await call("dispatch", { operation: { kind: "command", language: "shell", source: options.cmd, ...(options.cwd && { cwd: options.cwd }) } })
+      ),
+    /** Files on another device: `get` brings one into this Thread's data folder, `put` writes one there from here. */
+    files: Object.freeze({
+      get: async (path: string) => {
+        if (!device) throw new Error("control.files is for another device: control.device(name).files. On this one, read the file directly.")
+        return FileMovedSchema.parse(await call("files", { op: "get", path }))
+      },
+      put: async (local: string, path: string) => {
+        if (!device) throw new Error("control.files is for another device: control.device(name).files. On this one, write the file directly.")
+        return FileMovedSchema.parse(await call("files", { op: "put", local, path }))
+      },
+    }),
+    /** Every device on the person's account, this one first (`you`), each with whether it's online now. */
+    devices: async (): Promise<ControlDevice[]> => DeviceListSchema.parse(await local("devices", {})),
+    /** The same control API on another of the person's devices; an offline one answers at once, never hangs. */
+    device: (name: string) => controlClient(remote(name), { name, local }),
   })
 }

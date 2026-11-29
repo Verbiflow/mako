@@ -19,7 +19,8 @@ import {
 } from "@mako/control-runtime/desktop"
 import type { MethodTable } from "../base/methods.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { hostClient } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
+import type { JsonObject } from "../contracts/json.js"
 import { Appshots } from "./appshots.js"
 import { DesktopChannel } from "./desktop-channel.js"
 import { desktopLiveEncoder, desktopPreviewCapture } from "./desktop-video.js"
@@ -34,7 +35,8 @@ import { watchDevRendererRegistration } from "./dev-renderer-registration.js"
 import { prepareBrowserExtension } from "./browser-extension-setup.js"
 import { BrowserIcons } from "./browser-icon.js"
 import { ControlSessions } from "./sessions.js"
-import { startControlService } from "./service.js"
+import { startControlService, type DeviceRoutes } from "./service.js"
+import { RemoteCallerSchema, RemoteControlHost, REMOTE_CONTROL_MS, type RemoteCaller } from "./remote-control.js"
 import { findExecutable, resolveExecutable } from "../base/executable.js"
 import { trackProviderPid, untrackProviderPid } from "../base/provider-children.js"
 import { CuaEmbedded, cuaDriverExecutable, driverExecutable } from "./cua-embedded.js"
@@ -107,7 +109,9 @@ export interface Control {
   /** What a Linux desktop's grants are read and made with. */
   desktopGrants: DesktopGrantContext
   /** Agents' browser access, once the conversations exist to authorize them. */
-  startService(authorize: (conversationId: string, bindingId: string) => void): Promise<ControlService>
+  startService(authorize: (conversationId: string, bindingId: string) => void, devices?: DeviceRoutes): Promise<ControlService>
+  /** Another of the person's devices' Threads, controlling this one (`mako:control-remote`). */
+  remoteHost: RemoteControlHost
   /** Stops what control runs; settles once the simulators closed, their borrowed leases released (`Simulators.close`). */
   stop(): Promise<void>
 }
@@ -371,7 +375,14 @@ export function openControl(
   const stopKeepingAlive = borrowedSimulators ? jobs.every("keep a borrowed simulator's claim", KEEP_ALIVE_MS, () => borrowedSimulators.keepAlive()) : undefined
   const stopSimulatorSweep = jobs.every("simulator-claims", 60_000, () => simulators.sweep(), { needs: [simulatorHeld] })
   let service: ControlService | undefined
+  const remoteHost = new RemoteControlHost({
+    start: async (binding) => void await sessions.start(binding),
+    running: (binding) => sessions.running(binding),
+    call: (binding, command, signal) => sessions.call(binding, command, signal),
+    stop: (binding) => sessions.stop(binding),
+  }, () => "This device")
   return {
+    remoteHost,
     desktop,
     appshots,
     driver,
@@ -403,11 +414,12 @@ export function openControl(
     },
     computerPermissions: readComputerPermissions,
     desktopGrants,
-    async startService(authorize) {
-      service = await startControlService(browser, authorize, previews)
+    async startService(authorize, devices) {
+      service = await startControlService(browser, authorize, previews, devices)
       return service
     },
     stop() {
+      remoteHost.close()
       elementPicks.close()
       void sessions.close()
       void appshots.close()
@@ -436,6 +448,13 @@ export function openControl(
 export function declareControlMethods(methods: MethodTable, control: Control, appRoot: string, executable: string): void {
   const { appshots, browser, previews, desktop } = control
   methods.handle("mako:computer-permissions", () => control.computerPermissions())
+  // Another of the person's devices: only a desktop's call through the account, never a phone's, a browser's or a
+  // machine's, and acting only for a Thread the person gave full access (`remoteRefusal`).
+  methods.handle("mako:control-remote", (caller: RemoteCaller, command: JsonObject) => {
+    const client = hostClient()
+    if (!client.startsWith(`${GATEWAY_CLIENT}desktop:`)) throw new Error("Only a Thread on another of your devices controls this one this way.")
+    return control.remoteHost.run(client.slice(GATEWAY_CLIENT.length), RemoteCallerSchema.parse(caller), command, AbortSignal.timeout(REMOTE_CONTROL_MS))
+  })
   declareSimulatorMethods(methods, control.simulatorSetup, control.simulators)
   methods.handle("mako:control-preview-source", async (conversationId: string) => {
     const target = previews.nativeWindow(conversationId)
