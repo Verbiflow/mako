@@ -394,7 +394,7 @@ export class ReadingCopies {
     }
     let written: WrittenCopy
     try {
-      written = await writeCopy(file, temporary, Buffer.from(`${JSON.stringify(header)}\n`), slices())
+      written = await writeCopy(file, temporary, JSON.stringify(header), slices())
     } catch (error) {
       await rm(temporary, { force: true })
       if (this.#stopped) return

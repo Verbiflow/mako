@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { placeCopy, writeCopy } from "../dist/copy-writes.js"
+import { copyHead, placeCopy, writeCopy } from "../dist/copy-writes.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { statRecord } from "../dist/record-files.js"
 import { RecordStore } from "../dist/record-store.js"
@@ -104,8 +104,9 @@ test("a copy written from its first changed byte, and captured hashing only what
       changes[name]()
       // A stamp whose length moves now and then, as a file's time's digits do.
       stamp += 1 + pick(3) * 7
-      const header = Buffer.from(`${JSON.stringify({ copy: 1, harness: "claude", nativeId: "a", total: entries.length, stamp: `n:${stamp}`, at: 1_764_000_000_000 + write, title })}\n`)
-      const expected = Buffer.concat([header, ...entries.flatMap((each) => [each, NEWLINE])])
+      const header = JSON.stringify({ copy: 1, harness: "claude", nativeId: "a", total: entries.length, stamp: `n:${stamp}`, at: 1_764_000_000_000 + write, title })
+      const was = write === 0 ? null : (await readFile(file)).indexOf(0x0a) + 1
+      const expected = Buffer.concat([copyHead(header, was), ...entries.flatMap((each) => [each, NEWLINE])])
       async function* slices() {
         for (let start = 0; start < entries.length; start += 64) yield entries.slice(start, start + 64).flatMap((each) => [each, NEWLINE])
       }
@@ -117,6 +118,10 @@ test("a copy written from its first changed byte, and captured hashing only what
       assert.equal(written.bytes, expected.length, where)
       assert.equal(written.digest.toString("hex"), sha(expected), where)
       if (written.inPlace) inPlace += 1
+      // Padded, the head keeps its width while its header fits: a stamp, count or title a few bytes longer or shorter
+      // is still written in place.
+      assert.equal(written.inPlace, was !== null && Buffer.byteLength(header) < was, `written in place unless the header outgrew its head: ${where}`)
+      assert.equal(JSON.parse(bytes.subarray(0, bytes.indexOf(0x0a)).toString()).stamp, `n:${stamp}`, where)
       const is = written.kept ? await statRecord(file) : null
       const rewritten = written.kept && is ? { path: file, ...written.kept, is, digest: written.digest } : undefined
       if (rewritten) {
@@ -135,7 +140,7 @@ test("a copy written from its first changed byte, and captured hashing only what
     // The capture took most of them at their word, and only a few chunks of each were cut.
     assert.ok(taken.length >= 80, `captures took the writer's word (${taken.length})`)
     assert.ok(rewrittenTaken >= 100, `most writes said what they kept (${rewrittenTaken})`)
-    assert.ok(inPlace >= 30, `writes with a head as long as the one before's were written in place (${inPlace})`)
+    assert.ok(inPlace >= 110, `writes after the first were written in place, whatever their header's length (${inPlace})`)
     assert.deepEqual(await store.verify(), [])
     await store.close()
     await whole.close()
@@ -155,7 +160,7 @@ test("a capture takes a writer's word on what it kept only for the file it last 
     const store = new RecordStore(join(folder, "store"), new NativeStores(true, join(folder, "restored")), { newestOnly: true })
     const records = { roots: [{ name: "copy", path: root }], files: [file], databases: [] }
     const entries = Array.from({ length: 300 }, (_, n) => Buffer.from(JSON.stringify({ n, text: randomBytes(1500).toString("hex") })))
-    const header = (n) => Buffer.from(`${JSON.stringify({ copy: 1, stamp: `n:${n}` })}\n`)
+    const header = (n) => JSON.stringify({ copy: 1, stamp: `n:${n}` })
     const body = async function* () {
       yield entries.flatMap((each) => [each, Buffer.from("\n")])
     }
@@ -198,4 +203,22 @@ test("a capture takes a writer's word on what it kept only for the file it last 
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
+})
+
+test("a copy's head: its header and spaces, as long as the head before while it fits, its own width once it doesn't", () => {
+  const header = JSON.stringify({ copy: 1, stamp: "n:1795867090785.7002:" })
+  const own = copyHead(header, null)
+  assert.equal(own.length % 64, 0, "whole blocks")
+  assert.ok(own.length >= header.length + 1 + 64, "with room to spare")
+  assert.equal(own.at(-1), 0x0a)
+  assert.deepEqual(JSON.parse(own.toString()), JSON.parse(header), "JSON with whitespace after it")
+  assert.equal(copyHead(JSON.stringify({ copy: 1, stamp: "n:1795867090786:" }), own.length).length, own.length, "shorter: the width kept")
+  assert.equal(copyHead(header.replace("7002", "70021234"), own.length).length, own.length, "longer within the spare: kept")
+  // A copy from before the padding: the head it had is the width while it fits, and widened once it's outgrown.
+  const legacy = header.length + 1
+  assert.equal(copyHead(header.replace("7002", "7003"), legacy).length, legacy, "as long as the legacy head: in place")
+  assert.equal(copyHead(header.replace("7002", "70"), legacy).toString(), `${header.replace("7002", "70")}  \n`)
+  assert.equal(copyHead(`${header}x`, legacy).length, Math.ceil((legacy + 1 + 64) / 64) * 64, "outgrown: its own width")
+  assert.equal(copyHead(header, legacy + 2000).length, own.length, "a head far wider than its header narrows")
+  assert.throws(() => copyHead('{"a":"\n"}', null), /one line/)
 })

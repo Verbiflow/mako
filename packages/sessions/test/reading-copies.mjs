@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { versionChunks } from "@mako/protocol/records"
-import { copyFile, CopyHeaderSchema, parseCopy, ReadingCopies, ReceivedCopies } from "../dist/reading-copies.js"
+import { copyFile, CopyHeaderSchema, parseCopy, readCopyHeader, ReadingCopies, ReceivedCopies } from "../dist/reading-copies.js"
 import { CopyReader, MemoryCopyStore } from "../dist/copy-reader.js"
 import { ZstdFrames } from "../dist/zstd-frames.js"
 import { MemoryRemote } from "./memory-remote.mjs"
@@ -408,6 +408,60 @@ test("every device reads a copy the same way: its current versions at once, the 
     asked.corrupt = false
     assert.equal((await (await fresh.open("d-studio", "claude", "s-1")).page(undefined, 1)).entries[0].id, "e-1000", "and read again once the account answers right")
     assert.equal(await phone.open("d-studio", "claude", "nobody"), null, "a Session with no copy: none")
+    owner.stop()
+  } finally {
+    frames.close()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a copy's head is padded so its length holds while its stamp's digits come and go, and reads in every reader as the copies before it did", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-head-"))
+  const frames = new ZstdFrames()
+  try {
+    const entries = Array.from({ length: 300 }, (_, n) => turn(n))
+    // A records' stamp as the catalog makes one: its time's digits after the point come and go.
+    const stamps = ["n:100:1795867090785.7002:", "n:2100:1795867091785.1:", "n:9100:1795867092785.12345:", "n:10100:1795867093786:", "n:110100:1795867094785.224:"]
+    let stamp = stamps[0]
+    let now = 5_000_000
+    const remote = new MemoryRemote("gateway/d-studio")
+    remote.answersHead = true
+    const owner = new ReadingCopies(join(folder, "studio"), { view: async () => sessionView("s-1", entries), stamp: () => stamp, translator: () => "t-1" }, () => {}, { now: () => now, remote: () => remote })
+    const scope = { sessions: [{ harness: "claude", nativeId: "s-1", path: "/rail/s-1.jsonl", thread: "t-1", busy: true, tier: "now" }], paused: false }
+    owner.scope(scope)
+    owner.link({ id: "d-studio", base: "https://cloud.test/v1/devices/d-studio/records", authorization: "Bearer b" })
+    await owner.settled()
+    const file = copyFile(join(folder, "studio"), "claude", "s-1")
+    const store = new MemoryCopyStore()
+    const reader = new CopyReader({ remote: () => remote, store, decode: (frame) => frames.decompress(frame), now: () => now })
+    let width
+    for (const [n, each] of stamps.entries()) {
+      if (n) {
+        stamp = each
+        entries.push(turn(300 + n))
+        now += 60_000
+        owner.scope(scope)
+        await owner.settled()
+      }
+      const bytes = await readFile(file)
+      const head = bytes.subarray(0, bytes.indexOf(0x0a) + 1)
+      width ??= head.length
+      assert.equal(head.length, width, `the head as long as the first, whatever its stamp's length (${each})`)
+      const line = head.toString().slice(0, -1)
+      assert.match(line, /^\{.*\} +$/, "its JSON, then spaces")
+      // Each reader parses a copy's first line as `CopyHeaderSchema.parse(JSON.parse(line))`, as every build before
+      // the padding did (`parseCopy`, `readCopyHeader`, `HeldCopy.ready`): JSON's whitespace after the value is skipped.
+      const header = CopyHeaderSchema.parse(JSON.parse(line))
+      assert.deepEqual([header.copy, header.stamp, header.total, header.title], [1, `${each}\nt-1`, entries.length, "Session s-1"])
+      assert.deepEqual(parseCopy(bytes.toString()), { header, entries }, "the whole copy, read")
+      assert.deepEqual(await readCopyHeader(file), header, "its header, read alone")
+      now += 10_000
+      const copy = await reader.open("d-studio", "claude", "s-1", { fresh: true })
+      const page = await copy.page(undefined, 5)
+      assert.deepEqual([page.header, page.total, page.entries], [header, entries.length, entries.slice(-5)], "the newest page, from the account")
+      assert.deepEqual((await copy.read()).entries, entries, "and all of it")
+      assert.deepEqual(await copy.entry("e-3"), entries[3])
+    }
     owner.stop()
   } finally {
     frames.close()

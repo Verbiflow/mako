@@ -5,6 +5,15 @@ import type { RewrittenFile } from "./record-store.js"
 
 /** The most of a copy read to find its first line's end: a header is a few hundred bytes. */
 const HEADER_MOST = 64 * 1024
+/**
+ * A copy's first line is padded with spaces to a width that holds its header and this many bytes more, in whole
+ * `HEAD_BLOCK`s, and keeps that width while its header fits: the header's stamp, time and count change length as
+ * their digits do, and a head as long as the one before lets the copy be written in place (`writeCopy`).
+ */
+const HEAD_SPARE = 64
+const HEAD_BLOCK = 64
+/** A head kept at its width with more spaces than this is narrowed: a long title gone shouldn't leave its room. */
+const HEAD_MOST_SPACES = 1024
 
 /**
  * A copy written: its bytes, the whole file's digest, what of the copy before it the writer kept, where there was one,
@@ -13,21 +22,22 @@ const HEADER_MOST = 64 * 1024
 export type WrittenCopy = { bytes: number; digest: Buffer; kept: Pick<RewrittenFile, "was" | "kept"> | null; inPlace: boolean }
 
 /**
- * Writes a reading copy's next version at `file`, `head` (its first line, newline and all) and then each slice of
- * `body`, byte for byte what writing it from the start writes, and finds what of the copy before it it kept: the body's
- * bytes up to the first that differs. The capture after it takes the chunks of those from the version it holds
- * (`RewrittenFile`), so a copy that only grew hashes only what's new.
+ * Writes a reading copy's next version at `file`, its first line (`header`, JSON, padded: `copyHead`) and then each
+ * slice of `body`, byte for byte what writing it from the start with that head writes, and finds what of the copy
+ * before it it kept: the body's bytes up to the first that differs. The capture after it takes the chunks of those
+ * from the version it holds (`RewrittenFile`), so a copy that only grew hashes only what's new.
  *
- * Where the head is as long as the one before, the copy is written in place: the body from its first byte that differs
- * on, then the head, last. A write cut short leaves the head before, whose stamp is out of date, so the copy is written
+ * Where the head is as long as the one before, as a padded one nearly always is, the copy is written in place: the
+ * body from its first byte that differs on, then the head, last. A write cut short leaves the head before, whose stamp is out of date, so the copy is written
  * again, and the capture, finding the file other than the writer left it, reads it whole. Otherwise the copy is
  * written whole at `temporary`, and moved over the one before.
  */
-export async function writeCopy(file: string, temporary: string, head: Buffer, body: AsyncIterable<readonly Uint8Array[]>): Promise<WrittenCopy> {
+export async function writeCopy(file: string, temporary: string, header: string, body: AsyncIterable<readonly Uint8Array[]>): Promise<WrittenCopy> {
   const before = await open(file, "r+").catch(() => null)
   try {
     const was = before ? await statRecord(file, await before.stat()) : null
     const beforeHead = before && was ? await headLength(before) : null
+    const head = copyHead(header, beforeHead)
     const shift = beforeHead === null ? 0 : head.length - beforeHead
     const inPlace = before !== null && beforeHead !== null && shift === 0
     const out = inPlace ? before : await open(temporary, "w")
@@ -73,6 +83,23 @@ export async function writeCopy(file: string, temporary: string, head: Buffer, b
   } finally {
     await before?.close()
   }
+}
+
+/**
+ * A copy's first line: `header` (its JSON, on one line) and spaces after it, and a newline, as long as `before` (the
+ * head of the copy before, newline and all) where it fits without too many spaces, or else its own width
+ * (`HEAD_SPARE`). Spaces after a JSON value are JSON's own whitespace: every reader's `JSON.parse` of the line, the
+ * builds from before the padding's included, reads the header as it is.
+ */
+export function copyHead(header: string, before: number | null): Buffer {
+  const json = Buffer.from(header)
+  if (json.includes(0x0a)) throw new Error("A copy's header is one line")
+  const least = json.length + 1
+  const width = before !== null && before >= least && before - least <= HEAD_MOST_SPACES ? before : Math.ceil((least + HEAD_SPARE) / HEAD_BLOCK) * HEAD_BLOCK
+  const head = Buffer.alloc(width, 0x20)
+  json.copy(head)
+  head[width - 1] = 0x0a
+  return head
 }
 
 /** Moves a copy `writeCopy` wrote whole over the one before; a copy it wrote in place stays. */
