@@ -24,7 +24,7 @@ export const JOURNALS = "Mako journals"
  */
 export class UsageLedger {
   /** Bump when a reader or this schema changes what a record counts as: an older ledger is dropped and every file read again. */
-  static readonly VERSION = 5
+  static readonly VERSION = 6
 
   private readonly db: DatabaseSync
   private queue: Promise<unknown> = Promise.resolve()
@@ -38,6 +38,7 @@ export class UsageLedger {
     `)
     const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version)
     if (version === 4) this.fromVersion4()
+    else if (version === 5) this.fromVersion5()
     else if (version !== UsageLedger.VERSION) {
       this.db.exec(`
         DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS stores; DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS sessions;
@@ -73,9 +74,19 @@ export class UsageLedger {
         ALTER TABLE events ADD COLUMN reader TEXT;
         UPDATE events SET reader = '${JOURNALS}' WHERE summed = 1 AND key GLOB source || ':????????-????-????-????-????????????:*';
         DELETE FROM files;
+        DELETE FROM stores;
         PRAGMA user_version = ${UsageLedger.VERSION};
       `)
     })
+  }
+
+  /**
+   * A version 5 ledger may hold a call of a store whose first row named no
+   * model (Antigravity's step, before its generation), kept as "unknown":
+   * every store is read again, and a key read again with its model takes it.
+   */
+  private fromVersion5(): void {
+    this.db.exec(`DELETE FROM stores; PRAGMA user_version = ${UsageLedger.VERSION};`)
   }
 
   /** Runs summaries one at a time: two reads of one file must not race on its cursor. */
@@ -125,13 +136,16 @@ export class UsageLedger {
    */
   keepRecorded(recorded: ReadonlySet<string>): void {
     const labels = JSON.stringify([...recorded])
-    const stale = (e: string) => `${e}.reader = '${JOURNALS}' AND ${e}.source NOT IN (SELECT value FROM json_each(?))`
+    const stale = `reader = '${JOURNALS}' AND source NOT IN (SELECT value FROM json_each(?))`
+    // Found in one pass over the events, and almost always none: asking each session about every event took seconds.
+    const sessions = this.db.prepare(`SELECT DISTINCT source, session FROM events WHERE ${stale}`).all(labels)
+    if (!sessions.length) return
+    const left = this.db.prepare("SELECT 1 FROM events WHERE source = ? AND session = ? LIMIT 1")
+    const forget = this.db.prepare("DELETE FROM sessions WHERE source = ? AND session = ?")
     this.transaction(() => {
-      this.db.prepare(`
-        DELETE FROM sessions WHERE EXISTS (SELECT 1 FROM events e WHERE e.source = sessions.source AND e.session = sessions.session AND ${stale("e")})
-          AND NOT EXISTS (SELECT 1 FROM events e WHERE e.source = sessions.source AND e.session = sessions.session AND NOT (${stale("e")}))
-      `).run(labels, labels)
-      this.db.prepare(`DELETE FROM events WHERE ${stale("events")}`).run(labels)
+      this.db.prepare(`DELETE FROM events WHERE ${stale}`).run(labels)
+      for (const { source, session } of sessions)
+        if (!left.get(String(source), String(session))) forget.run(String(source), String(session))
     })
   }
 
@@ -193,7 +207,7 @@ export class UsageLedger {
     this.db.close()
   }
 
-  /** A key read again keeps the larger counts: a streamed call's later reading, or the same call in a fork. */
+  /** A key read again keeps the larger counts, and the model once one names it: a streamed call's later reading, or the same call in a fork. */
   private insert(reader: string, events: readonly UsageEvent[]): void {
     if (!events.length) return
     const statement = this.db.prepare(`
@@ -204,7 +218,8 @@ export class UsageLedger {
         cache_write_1h = max(cache_write_1h, excluded.cache_write_1h),
         incomplete = max(incomplete, excluded.incomplete), fast = max(fast, excluded.fast),
         cost = CASE WHEN excluded.cost IS NULL THEN cost WHEN cost IS NULL THEN excluded.cost ELSE max(cost, excluded.cost) END,
-        estimate = coalesce(estimate, excluded.estimate), price_table = coalesce(price_table, excluded.price_table)
+        estimate = coalesce(estimate, excluded.estimate), price_table = coalesce(price_table, excluded.price_table),
+        model = CASE WHEN model = 'unknown' THEN excluded.model ELSE model END
     `)
     const session = this.db.prepare("INSERT INTO sessions VALUES (?, ?, ?) ON CONFLICT (source, session) DO UPDATE SET at = max(at, excluded.at)")
     for (const event of events) {

@@ -172,6 +172,10 @@ try {
         usage.inputTokens - usage.cacheReadTokens - usage.cacheWriteTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens, 1, 1, "2026-10-06")
     }
     session.run("Cursor", fixture.agent, Date.parse(fixture.runs.at(-1)!.finished_at))
+    // A conversation only the journals measured: its session goes with its calls.
+    const lone = Date.parse(fixture.runs.at(-1)!.finished_at)
+    event.run("Cursor:00000000-bbbb-4bbb-8bbb-bbbbbbbbbbbb:00000000-cccc-4ccc-8ccc-cccccccccccc", "Cursor", "journal-only", lone, "claude-opus-5-5", "/work/lone", 5, 5, 0, 0, 1, 1, "2026-10-06")
+    session.run("Cursor", "journal-only", lone)
     // A rollout read before it was deleted: spent, so it stays.
     event.run("Codex:2026-11-03T10:00:00.000Z:1,2,0,0:1,2,0,0", "Codex", "gone-rollout", Date.parse("2026-11-03T10:00:00.000Z"), "gpt-6.1-sol", "/work/gone", 1_000, 200, 0, 0, 0, null, null)
     session.run("Codex", "gone-rollout", Date.parse("2026-11-03T10:00:00.000Z"))
@@ -183,7 +187,7 @@ try {
       const cursor = await source(home, "Cursor", at, ledger)
       // Fresh input 78 + 64 + 22: 4,667,253 − 4,475,512 − 191,663, and so on.
       tokens(cursor, { calls: 3, input: 164, output: 81_820, cacheRead: 13_730_208, cacheWrite: 529_397 }, "Cursor, with the journals' copies of its runs in an older ledger")
-      assert.equal(cursor.sessions, 1)
+      assert.equal(cursor.sessions, 1, "a session only the journals measured goes with its calls")
       near(cursor.estimatedCost, (164 * 4 + 81_820 * 20 + 13_730_208 * 0.2 + 529_397 * 5) / 1e6, "Cursor at Opus 5.5's list")
       const kept = await source(home, "Codex", at, ledger)
       assert.equal(kept.messages, 1, "a deleted rollout's spend stays through the ledger's migration")
