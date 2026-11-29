@@ -18,7 +18,7 @@ import { AccountSessions } from "@mako/protocol/account-sessions"
 import { MovesUnderWay } from "@mako/host/conversations/moves-under-way"
 import { SENT_EVERY_MS, SentProgress } from "@mako/host/conversations/cloud-moves"
 import type { MoveSent } from "@mako/host/contracts/cloud-threads"
-import { ACTIVITY_REPORT_MS, conversationShown, FINS_COALESCE_MS, finAsking, nativeConversation, ownedSessions, REPORT_WORK, SessionPublisher, SessionReporter, SWEEP_MS, type ConversationShown, type NativeRow, type ReportSources, type SessionLink } from "@mako/host/conversations/session-report"
+import { ACTIVITY_REPORT_MS, RESEND_MS, conversationShown, FINS_COALESCE_MS, finAsking, nativeConversation, ownedSessions, REPORT_WORK, SessionPublisher, SessionReporter, SWEEP_MS, type ConversationShown, type NativeRow, type ReportSources, type SessionLink } from "@mako/host/conversations/session-report"
 import { namedWork } from "@mako/host/base/event-loop"
 import type { ExternalThreadActivity } from "@mako/host/contracts/host-events-boot"
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
@@ -766,6 +766,43 @@ test("a Thread's Fins go on its newest Session's row alone, not each of its rows
   console.log(`a Thread of 14 Sessions and 65 Fins: ${bytes(sessions)} bytes listed before, ${bytes(listed)} now`)
   assert.ok(bytes(listed) * 5 < bytes(sessions))
   assert.deepEqual(publisher.named()?.filter((each) => each.fins).length, 1, "and so in the list this host's other readers take")
+})
+
+test("a report the account never applied is put right within the hour: every row is told again whole, as on a new link", async () => {
+  let now = NOW
+  let rows = [row(1, "working"), row(2)]
+  const account = new Map<string, ReportedSession>()
+  let dropping = false
+  const sent: SessionsReport[] = []
+  const publisher = new SessionPublisher({ rows: () => rows, now: () => now, reportNow: () => {}, schedule: () => {} })
+  const serving: SessionLink = { link: await newLink(), served: { version: 19, sessions: (report: SessionsReport) => {
+    sent.push(report)
+    // The link took it; the account's list didn't (the gateway's call to it failed).
+    if (dropping) return true
+    if (report.owned) for (const session of account.keys()) if (!report.owned.some((owned) => owned.session === session)) account.delete(session)
+    for (const listed of report.listed) account.set(listed.session, listed)
+    for (const gone of report.gone) account.delete(gone.session)
+    return true
+  }, ephemeral: () => false, live: () => true } }
+  publisher.report(serving)
+  assert.deepEqual([...account.values()].map((each) => each.state), ["working", "idle"])
+  // The turn ends, and a Session goes; the account hears neither.
+  dropping = true
+  rows = [row(1)]
+  now += 2_000
+  publisher.showsChanged()
+  publisher.report(serving)
+  dropping = false
+  for (let at = 2_000; at < RESEND_MS; at += SWEEP_MS) {
+    now = NOW + at
+    publisher.report(serving)
+  }
+  assert.deepEqual([...account.values()].map((each) => each.state), ["working", "idle"], "within the hour, as it was")
+  now = NOW + RESEND_MS + 2_000
+  publisher.report(serving)
+  assert.deepEqual([...account.values()].map((each) => [each.session, each.state]), [[uuid(1), "idle"]], "told whole again: the row put right, the Session gone")
+  const resent = sent.at(-1)
+  assert.ok(resent?.owned, "as on a new link")
 })
 
 test("a row's Fins read on another device count, order and say each Fin as its owner's roster does, for any roster", () => {
