@@ -10,11 +10,12 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * (`src/dev/session-picker-check.tsx`'s Thread: an old Cursor fork, two Claude Code Sessions, the Cursor Session worked
  * in four hours ago), dark and light:
  *
- * - Nothing picks a Session for the person: a phone and an iPad open the Thread where they always did, on its first
- *   Session, the old fork, and name it under the bar and over the field ("To Cursor fork · …"); pressed, the Sessions
- *   newest first, the ones asleep folded. A send to the old fork the screen opened by itself asks first in a line
- *   above the composer: "Switch to the newest" takes the words there, "Send here" sends them. The fork picked from the
- *   sheet, a send goes without asking.
+ * - A phone and an iPad open the Thread where the person last worked (`openingChoice`: their last message, never a
+ *   journal's write), the Cursor Session of four hours ago, never the old fork the Thread's first Session is, and name
+ *   it under the bar and over the field ("To Cursor · …"); pressed, the Sessions newest first, the ones asleep folded.
+ *   The fork picked from the sheet, a send goes without asking. A send asks first only where the screen opened an old
+ *   Session by itself, which the desktop's window still can (a rail row's news): "Switch to the newest" takes the
+ *   words there, "Send here" sends them.
  * - A laptop's browser and the desktop app: each tab says when it was last worked in, the line over the field says
  *   where the words go, and only a Session the window opened by itself asks, in the composer's notice line.
  * - The message that woke the fork says so above it in the transcript.
@@ -137,9 +138,8 @@ async function check() {
   }
 
   /**
-   * A phone or an iPad: the Thread opens where it always did (its first Session, the old fork), named under the bar and
-   * over the field; a send there asks first, the screen having picked it; the sheet; a Session the person picks never
-   * asks; the line that says what woke a Session.
+   * A phone or an iPad: the Thread opens where the person last worked, named under the bar and over the field, and a
+   * send there goes; the sheet; the old fork the person picks never asks; the line that says what woke a Session.
    */
   async function touchClient(kind, theme) {
     const c = await client(kind)
@@ -154,29 +154,10 @@ async function check() {
       await c.open(form, ready)
       assert.equal(await c.evaluate("matchMedia('(pointer: coarse)').matches"), true, "under a finger")
       const opened = await c.evaluate(`${current}.textContent`)
-      assert.ok(opened.includes(FORK) && opened.includes("Fork · Asleep"), `nothing picks the newest for the person: it opens on its first, and says so: ${opened}`)
-      assert.equal(await c.evaluate(sendsTo), `To Cursor fork · ${FORK}`, "the composer says where the words go")
+      assert.ok(opened.includes(NEWEST), `it opens where the person last worked, never the old fork the Thread began with: ${opened}`)
+      assert.equal(await c.evaluate(sendsTo), `To Cursor · ${NEWEST}`, "the composer says where the words go")
       assert.equal(await c.evaluate(`document.querySelector('${field}').placeholder`), "Ask anything", "the line names the Session; the placeholder doesn't again")
       await c.capture(`default-${theme}`)
-
-      // The screen picked the old fork, not the person: a send asks first, the words kept.
-      await c.write(field, "Please continue")
-      await c.press(send)
-      await c.until(asks, "the line asking first")
-      const asked = await c.evaluate("document.querySelector('[data-stale-send]').textContent")
-      assert.ok(asked.includes("Send to Cursor fork, idle 20 days?") && asked.includes(`Newest: Cursor · ${NEWEST}, last message 4 hours ago`), asked)
-      assert.equal(await c.evaluate(`document.querySelector('${field}').value`), "Please continue", "the words stay in the field")
-      const line = await c.evaluate("(() => { const r = document.querySelector('[data-stale-send]').getBoundingClientRect(); return { height: r.height } })()")
-      assert.ok(line.height <= 96, `a line, not a dialog: ${line.height}px`)
-      await c.capture(`confirm-${theme}`)
-
-      // "Switch to the newest": the newest opens, the words in its field, and the composer says so.
-      await c.press(c.button("[data-stale-send]", "Switch to the newest"))
-      await c.until(`${current}.textContent.includes(${JSON.stringify(NEWEST)})`, "the newest open")
-      await c.until(`document.querySelector('${field}')?.value === "Please continue"`, "the words carried")
-      assert.equal(await c.evaluate(sendsTo), `To Cursor · ${NEWEST}`)
-      assert.equal(await c.evaluate(asks), false, "a send to the newest doesn't ask")
-      await c.capture(`switched-${theme}`)
 
       await c.press(current)
       await c.until("document.querySelectorAll('[data-session-row]').length === 1 && Boolean(document.querySelector('[data-session-fold]'))", "one row, three folded")
@@ -199,29 +180,27 @@ async function check() {
       assert.equal(await c.evaluate(asks), false, "a Session the person picked never asks")
       await c.capture(`picked-${theme}`)
 
-      // "Send here": the line goes and the message with it.
+      // Opened where the person last worked, a send goes without asking.
       await c.open(form, ready)
       await c.write(field, "Please continue")
       await c.press(send)
-      await c.until(asks, "the line asking first")
-      await c.press(c.button("[data-stale-send]", "Send here"))
-      await c.until(`!document.querySelector('[data-stale-send]') && document.querySelector('${field}').value === ''`, "sent")
+      await c.until(`document.querySelector('${field}').value === ''`, "sent")
+      assert.equal(await c.evaluate(asks), false, "the Session last worked in never asks")
 
       // The message that woke the fork, above it.
       await c.open(`${form}&session=fork&woke`, "Boolean(document.querySelector('[data-woke-after]'))")
       const woke = await c.evaluate("document.querySelector('[data-woke-after]').textContent")
       assert.ok(/Sent to this Cursor session, idle since [A-Z][a-z]{2} \d{1,2}/.test(woke), woke)
       await c.capture(`woke-${theme}`)
-      console.log(`${kind} ${theme}: opens where it always did and names it, asks only before the screen's own pick, carries the words, a pick sends, says what woke it`)
+      console.log(`${kind} ${theme}: opens where the person last worked and names it, a pick sends, says what woke it`)
     } finally {
       c.window.destroy()
     }
   }
 
   /**
-   * A laptop's browser: the desktop's tabs, the line over the field and the notice line, in the web app. The address
-   * names no Session, so the Thread opens on its first, the old fork, and a send there asks; a tab the person picks
-   * never does.
+   * A laptop's browser: the desktop's tabs and the line over the field, in the web app. The address names no Session,
+   * so the Thread opens where the person last worked; the old fork's tab the person picks never asks.
    */
   async function laptop(theme) {
     const c = await client("laptop")
@@ -236,19 +215,10 @@ async function check() {
       assert.equal(ages.length, 4, `each tab says when it was worked in: ${JSON.stringify(ages)}`)
       assert.equal(ages[3], "4h", JSON.stringify(ages))
       assert.ok(ages.slice(0, 3).every((age) => !/^(now|\d+[mh])$/.test(age)), JSON.stringify(ages))
+      await c.until(`${selected}?.textContent.includes(${JSON.stringify(NEWEST)})`, "the newest tab, where the person last worked")
       const to = await c.evaluate("document.querySelector('[data-sends-to]').textContent")
-      assert.ok(to.startsWith(`To Cursor fork · ${FORK}`) && to.includes("Asleep"), to)
+      assert.ok(to.startsWith(`To Cursor · ${NEWEST}`), to)
       await c.capture(`default-${theme}`)
-      await c.write(field, "Please continue")
-      await c.enter()
-      await c.until(asks, "the notice asking first")
-      const asked = await c.evaluate("document.querySelector('[data-stale-send]').textContent")
-      assert.ok(asked.includes("Send to Cursor fork, idle 20 days?"), asked)
-      await c.capture(`confirm-${theme}`)
-      await c.press(c.button("[data-stale-send]", "Switch to the newest"))
-      await c.until(`${selected}?.textContent.includes(${JSON.stringify(NEWEST)})`, "the newest tab")
-      await c.until(`document.querySelector('${field}')?.value.includes('Please continue')`, "the words carried")
-      await c.until(`document.querySelector('[data-sends-to]')?.textContent.startsWith(${JSON.stringify(`To Cursor · ${NEWEST}`)})`, "the line over the field follows")
 
       // The person picks the old fork's tab: a send there goes without asking.
       await c.press("document.querySelectorAll('[data-session-tab]')[0]")
@@ -261,7 +231,7 @@ async function check() {
 
       await c.open(`${form}&session=fork&woke`, "Boolean(document.querySelector('[data-woke-after]'))")
       await c.capture(`woke-${theme}`)
-      console.log(`laptop ${theme}: tabs say their age, the field says where it sends, asks only before the screen's own pick, carries the words, says what woke it`)
+      console.log(`laptop ${theme}: tabs say their age, opens where the person last worked, the field says where it sends, a pick sends, says what woke it`)
     } finally {
       c.window.destroy()
     }

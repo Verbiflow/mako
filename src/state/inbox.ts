@@ -1,10 +1,11 @@
 import { useEffect, useRef, useSyncExternalStore } from "react"
+import { threadName } from "@mako/host/contracts/thread-names"
 import { finsWord } from "@mako/host/contracts/agents"
 import { askWords } from "@mako/host/contracts/children"
 import { agentAskLine, type AgentAsk } from "@mako/host/contracts/agent-asks"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import type { LivePermissionRequest, ThreadRef } from "@/lib/types"
-import { workspaceName } from "@/lib/format"
+import { harnessLabel } from "@/lib/harness-label"
 import { acp } from "@/state/acp"
 import { selectAcpPresence } from "@/state/acp-presence"
 import { acpStore, type AcpConversation, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
@@ -138,11 +139,11 @@ export const TO_READ_LIMIT = 40
 const NONE: readonly never[] = []
 
 function liveTitle(conversation: AcpConversation): string {
-  return threadTitle(conversation.threadId) ?? conversation.threadTitle ?? conversation.title ?? (conversation.kind === "live" ? conversation.session.title : undefined) ?? workspaceName(conversation.cwd)
+  return threadName(threadTitle(conversation.threadId) ?? conversation.threadTitle, { harness: conversation.harness, title: conversation.title ?? (conversation.kind === "live" ? conversation.session.title : undefined) }, harnessLabel)
 }
 
 function refTitle(ref: ThreadRef): string {
-  return threadTitle(ref.threadId) ?? ref.title ?? workspaceName(ref.cwd)
+  return threadName(threadTitle(ref.threadId), ref, harnessLabel)
 }
 
 const approvals = new WeakMap<LivePermissionRequest, ApprovalInboxItem>()

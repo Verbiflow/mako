@@ -3,9 +3,11 @@ import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { WaitingFor } from "@mako/protocol/attention"
 import type { WorkStatus } from "@mako/host/contracts/thread-marks"
 import { CLOUD_FOLDER_WHERE, listedApexOf, listedOwner, listedPromptedAt, listedSummary, type ListedOwner } from "@mako/host/contracts/listed-conversations"
-import { byLastWorked, staleTarget, type OpenedBy, type SessionFacts } from "@mako/host/contracts/session-choice"
+import { byLastWorked, openingChoice, staleTarget, type OpenedBy, type SessionFacts } from "@mako/host/contracts/session-choice"
 import type { LiveSummary } from "@mako/host/contracts/live-conversations"
 import { runPlace, type RunPlace } from "@mako/host/contracts/account-devices"
+import { leadSession, threadName } from "@mako/host/contracts/thread-names"
+import { webHarnessLabel } from "./labels"
 import type { AccountListState, WebDevice } from "./account-list"
 import type { Owner } from "./start"
 
@@ -33,7 +35,7 @@ export type ThreadStanding = "waiting" | "failed" | "working" | "moving" | "idle
 export interface WebThread {
   id: string
   title: string
-  /** Its Sessions, the one that started first first, as a Mac's tabs are ordered. */
+  /** Its Sessions in its owner's tab order (`ReportedSession.order`), as its Mac's tabs are; else the first started first. */
   sessions: readonly WebSession[]
   standing: ThreadStanding
   /** What a waiting Session waits on, in its owner's words ("Approve: npm test"). */
@@ -139,9 +141,19 @@ export function listedFacts(row: ListedSession, quiet: boolean): SessionFacts {
   return facts
 }
 
+/**
+ * A Thread's name as its owner says it on its rows (`withThreadNames`), the first Session's row first; a list from an
+ * owner before it names it by the same rule here (`threadName`), so no two devices call one Thread two things.
+ */
+export function threadTitleOf(rows: readonly ListedSession[]): string {
+  const lead = leadSession(rows.map((row) => ({ row, order: row.order, createdAt: Date.parse(row.createdAt) })))?.row
+  const said = lead?.threadTitle ?? rows.find((row) => row.threadTitle)?.threadTitle
+  return threadName(said, lead, webHarnessLabel)
+}
+
 function fold(id: string, sessions: WebSession[], archived?: ArchivedThread): WebThread {
-  sessions.sort((left, right) => Date.parse(left.row.createdAt) - Date.parse(right.row.createdAt))
-  const lead = sessions[0]!
+  // In the owner's tab order (`order`, its store's), as its Mac's tabs are; rows from an owner before it, oldest first.
+  sessions.sort((left, right) => (left.row.order ?? Infinity) - (right.row.order ?? Infinity) || Date.parse(left.row.createdAt) - Date.parse(right.row.createdAt))
   let standing: ThreadStanding = "idle"
   let waitingOn: string | undefined
   let waitingFor: WaitingFor | undefined
@@ -171,7 +183,7 @@ function fold(id: string, sessions: WebSession[], archived?: ArchivedThread): We
     if (session.row.workStatus && (marked.workStatusAt ?? -1) < (session.row.workStatusAt ?? 0)) marked = { ...marked, workStatus: session.row.workStatus, workStatusAt: session.row.workStatusAt ?? 0 }
     if (session.row.markedUnread) marked = { ...marked, markedUnread: true }
   }
-  const title = sessions.find((session) => session.row.threadTitle)?.row.threadTitle ?? lead.row.title ?? "New thread"
+  const title = threadTitleOf(sessions.map((session) => session.row))
   const thread: WebThread = {
     id,
     title,
@@ -249,12 +261,10 @@ export function foldThreads(list: Pick<AccountListState, "rows" | "devices" | "q
   return { threads, archived, placed }
 }
 
-/** The conversation a Thread opens on: one waiting on the person first, then the newest at work, then its first. */
+/** The conversation a Thread opens on, by the rule every client opens one by (`openingChoice`). */
 export function openingSession(thread: WebThread): WebSession {
-  const waiting = thread.sessions.find((session) => session.row.state === "waiting" && !session.quietSince)
-  if (waiting) return waiting
-  const working = [...thread.sessions].reverse().find((session) => session.row.state === "working" && !session.quietSince)
-  return working ?? thread.sessions[0]!
+  const chosen = openingChoice(thread.sessions.map((session) => session.facts))
+  return thread.sessions.find((session) => session.facts === chosen) ?? thread.sessions[0]!
 }
 
 /** The Session to offer instead before a send to `session` asks first (`staleTarget`), if it does. */

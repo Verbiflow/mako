@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { everyWhileShown } from "@/lib/window-shown"
 import type { ThreadGroup } from "@mako/host/contracts/thread-groups"
-import type { OpenedBy, SessionFacts, SessionState } from "@mako/host/contracts/session-choice"
+import { openingChoice, type OpenedBy, type SessionFacts, type SessionState } from "@mako/host/contracts/session-choice"
 import { laterPrompt } from "@mako/host/contracts/worked-at"
 import type { PromptAttachment, ThreadRef } from "@/lib/types"
 import { harnessLabel } from "@/lib/harness-label"
@@ -396,11 +396,21 @@ export function threadHasTabs(): boolean {
   return thread !== undefined && currentThreadTabs(thread).length > 1
 }
 
-/** A folded rail row: the Session you last had open, else the first with news, else the lead. */
+/**
+ * A folded rail row: the Session you last had open, else the first with news, else the one every client opens a
+ * Thread on (`openingChoice`: waiting, then at work, then the one you last worked in), else the lead.
+ */
 export function openFoldedThread(thread: string, members: readonly FoldRow[]): void {
-  const last = threadGroupsStore.get().lastViewed[thread]
+  const { lastViewed, groups } = threadGroupsStore.get()
+  const last = lastViewed[thread]
   const state = threadsStore.get()
   const remembered = members.find((row) => foldRowSession(row) === last)
+  const opening = () => {
+    const acpState = acpStore.get()
+    const tabs = currentThreadTabs(thread).filter((tab): tab is Extract<SessionTab, { kind: "session" }> => tab.kind === "session")
+    const chosen = openingChoice(tabs.map((tab) => sessionTabFacts(tab, groups[thread], sessionPromptedAt(acpState, tab.id))))
+    return chosen && members.find((row) => foldRowSession(row) === chosen.id)
+  }
   const target =
     remembered ??
     members.find((row) => {
@@ -408,6 +418,7 @@ export function openFoldedThread(thread: string, members: readonly FoldRow[]): v
       const status = threadStatus(row.ref, state)
       return status.kind === "needs-permission" || status.kind === "failed" || (status.kind === "review" && status.unread)
     }) ??
+    opening() ??
     members[0]
   if (!target) return
   openedByScreen = remembered ? undefined : foldRowSession(target)

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { threadName } from "@mako/host/contracts/thread-names"
 import { AskRow, AutomationFailRow, ClusterRow, DescriptionProposalRow, PlanRow, ReadRow } from "@/components/inbox/inbox-rows"
 import { ListPage, ListSection } from "@/components/ui/list"
 import { useListKeys, walkedRows } from "@/components/ui/use-list-keys"
-import { workspaceName } from "@/lib/format"
-import { useHarnessIdentity } from "@/lib/harness-label"
+import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
 import type { ThreadRef } from "@/lib/types"
 import { everyWhileShown } from "@/lib/window-shown"
 import { acp } from "@/state/acp"
@@ -81,7 +81,7 @@ function useReadToday(toRead: readonly ReadInboxItem[], now: number): TodayItem[
     return readToday(entries, now).flatMap((entry): TodayItem[] => {
       const ref = byPath.get(entry.path)
       if (!ref || pending.has(`read:${entry.path}`)) return []
-      return [{ kind: entry.kind, key: `today:${entry.path}`, path: entry.path, entry, title: threadTitle(ref.threadId) ?? ref.title ?? workspaceName(ref.cwd), harness: ref.harness, at: entry.readAt, ...(entry.detail && { detail: entry.detail }), open: { kind: "ref", ref } }]
+      return [{ kind: entry.kind, key: `today:${entry.path}`, path: entry.path, entry, title: threadName(threadTitle(ref.threadId), ref, harnessLabel), harness: ref.harness, at: entry.readAt, ...(entry.detail && { detail: entry.detail }), open: { kind: "ref", ref } }]
     })
   }, [entries, refs, toRead, now])
 }

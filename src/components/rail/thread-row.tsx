@@ -1,4 +1,5 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
+import { threadName } from "@mako/host/contracts/thread-names"
 import { useApexes } from "@/state/apexes"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
 import { railThreadRowKeys } from "@/components/rail/rail-keys"
@@ -263,7 +264,7 @@ export const ThreadRow = memo(function ThreadRow({
     : selectedPath
       ? selectedPath === ref.path
       : selectedLive || (focusedPath ? focusedPath === ref.path : active))
-  const title = override ?? named ?? ref.title ?? "Untitled session"
+  const title = override ?? named ?? threadName(undefined, ref, harnessLabel)
   // A folded row wears the agent of the Session its status comes from; any other row, its own.
   const markHarness = foldState
     ? (foldState.sessions.find((session) => session.status.kind === status.kind)?.harness ?? (folded ? foldRowHarness(folded.members[0]!) : ref.harness))

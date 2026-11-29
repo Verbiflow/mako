@@ -9,6 +9,7 @@ import type { CheckoutHead } from "../contracts/checkout-heads.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
 import { listedAsThread } from "../contracts/thread-list.js"
 import { nativeStartedAt } from "../contracts/worked-at.js"
+import { leadSession, threadName } from "../contracts/thread-names.js"
 import type { ExternalThreadActivity } from "../contracts/host-events-boot.js"
 import type { LiveSummary } from "../contracts/live-conversations.js"
 import type { SessionExecution } from "../contracts/thread-execution.js"
@@ -235,8 +236,8 @@ export function threadActivity(rows: readonly Pick<ReportedSession, "thread" | "
  * The Sessions this host owns, as the account's list shows them, one row each: its conversations, closed ones
  * included, and the sessions its harnesses keep that Mako hasn't opened (a terminal's Claude Code, Cursor's editor,
  * Codex's CLI), each filed under a Session whose owner is here (or which is leaving here, or released and not yet
- * claimed: `moving`), at the generation the store holds. Those of every Thread in the sync window, whole, and any at
- * work now (`syncTier`): the ones at work first, then by their Thread's last activity, then their own, newest first.
+ * claimed: `moving`), at the generation the store holds. Those of every Thread in the sync window, whole, any at work
+ * now (`syncTier`), and every Apex's, however quiet: the ones at work first, then by their Thread's last activity, then their own, newest first.
  * A Session that runs elsewhere is the other owner's to say; an archived conversation isn't listed, nor is a session
  * its harness deleted or archived.
  */
@@ -400,8 +401,41 @@ export function ownedSessions(sources: ReportSources): ReportedSession[] {
   }
   const rows = [...bySession.values()]
   const threads = threadActivity(rows)
-  const tiered = rows.filter((row) => syncTier(Date.parse(threads.get(row.thread) ?? row.activityAt), busyRow(row), now) !== undefined)
+  // An Apex is long-lived: quiet past the window, it stays on every device's list with its Fins, as it stays on this
+  // Mac's rail, never gone from the phone a week after its last turn.
+  const apexes = new Set(rows.flatMap((row) => (row.apex || row.fins ? [row.thread] : [])))
+  const tiered = rows.filter((row) => apexes.has(row.thread) || syncTier(Date.parse(threads.get(row.thread) ?? row.activityAt), busyRow(row), now) !== undefined)
   return tiered.sort((left, right) => syncOrder(left, right, threads)).slice(0, LISTED_PER_OWNER)
+}
+
+/**
+ * Every row with its Thread's name as every device shows it (`threadName`): the name the store keeps, else the title of
+ * the Thread's first Session among the rows, else its agent's. Worked out over the whole list as it goes out, never
+ * kept in it, so a few rows worked out again (`rowsOf`) are named by the same Sessions as the whole list.
+ */
+export function withThreadNames<T extends ReportedSession>(rows: readonly T[], label: (harness: string) => string, kept?: WeakMap<T, T>): T[] {
+  const byThread = new Map<string, T[]>()
+  for (const row of rows) {
+    const held = byThread.get(row.thread)
+    if (held) held.push(row)
+    else byThread.set(row.thread, [row])
+  }
+  const names = new Map<string, string>()
+  for (const [thread, sessions] of byThread) {
+    const stored = sessions.find((row) => row.threadTitle)?.threadTitle
+    const lead = leadSession(sessions.map((row) => ({ title: row.title, harness: row.harness, order: row.order, createdAt: Date.parse(row.createdAt) })))
+    names.set(thread, threadName(stored, lead, label))
+  }
+  // A row named as last time is the same object as last time, so the reporter sees it unchanged without comparing it.
+  return rows.map((row) => {
+    const name = names.get(row.thread)!
+    if (row.threadTitle === name) return row
+    const held = kept?.get(row)
+    if (held?.threadTitle === name) return held
+    const named: T = { ...row, threadTitle: name }
+    kept?.set(row, named)
+    return named
+  })
 }
 
 /** The order Sessions go in: the ones at work first, then by their Thread's last activity, then their own, newest first. */
@@ -582,6 +616,9 @@ export class SessionPublisher {
   readonly #appsFollowing: (() => ReadonlySet<string> | undefined) | undefined
   readonly #threadPassing: ((event: RuntimeEvent) => void) | undefined
   readonly #rows: () => readonly ReportedSession[] | undefined
+  readonly #label: (harness: string) => string
+  /** Each row as last named (`withThreadNames`), by the row as made. */
+  readonly #named = new WeakMap<ReportedSession, ReportedSession>()
   /** When the rest after the last report ends (`#paced`): none starts before. */
   #restUntil = Number.NEGATIVE_INFINITY
   readonly #rowsOf: ((conversations: ReadonlySet<string>) => readonly ReportedSession[] | undefined) | undefined
@@ -693,7 +730,10 @@ export class SessionPublisher {
     /** The quiet reconcile is routine work; it waits behind a foreground start, as the old host job did. */
     foreground?: Pick<Foreground, "idle">
     schedule?: (run: () => void, afterMs: number) => void
+    /** A harness's name as the person reads it, for a Thread nobody named whose first Session has no title (`threadName`). */
+    label?: (harness: string) => string
   }) {
+    this.#label = options.label ?? ((harness) => harness)
     this.#appPosition = options.appPosition
     this.#appsFollowing = options.appsFollowing
     this.#threadPassing = options.threadPassing
@@ -882,7 +922,9 @@ export class SessionPublisher {
     this.#listed = all
     this.#touched.clear()
     this.#touchedNative.clear()
-    const rows = rowsForLink(all, current.served.version)
+    // Each Thread's name as every device shows it, worked out over the whole list as it goes: never kept in `listed`, so a
+    // few rows worked out again are named by the same Sessions.
+    const rows = rowsForLink(withThreadNames(all, this.#label, this.#named), current.served.version)
     this.#dirty = false
     this.#urgent = false
     this.#reportedAt = now
