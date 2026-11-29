@@ -447,10 +447,18 @@ full) sends a Fin that named no harness, model or rule to the person's next
 harness that offers it, and otherwise runs it on the harness's nearest mode
 within its Apex's own (`fitAccess`, `modeWithin`), the start's note saying
 which; only a mode wider than the Apex's is refused. It starts
-here, or on another of the person's devices (`place: device:<name>`,
-below); `cloud` is refused for now. Its host side is built behind
-`AgentsDeps.cloudFins`, which no shipping wiring sets; only a proof's host
-opens it (`MAKO_CLOUD_FIN_PROOF=open`, `HostConfig.cloudFinProof`), and a host
+here, on another of the person's devices (`place: device:<name>`, below), or
+in the cloud (`AgentsDeps.cloudFins`, wired for every device signed in to the
+account, `accountCloudFins`), whose account says whether it takes one: its
+plan, its spend ceiling, or a cloud that keeps Fins closed, each a refusal
+with its reason. With no place named and no room here, a start goes to the
+first place the facts say fits (`placeByFacts`): another of the person's
+online devices with the harness and room, the most room first, as each says
+of itself (`mako:agents-capabilities`), else the cloud once it has room; its
+answer says where and why (`placedBecause`). Nothing fitting, the refusal
+says what each place is ("Studio: offline", "cloud: closed to Fins by the
+account"). A proof's host still opens cloud Fins on its own account
+(`MAKO_CLOUD_FIN_PROOF=open`, `HostConfig.cloudFinProof`), and a host
 that isn't isolated, is packaged, or names no cloud of its own (`MAKO_CLOUD_URL`
 unset or the one its build was stamped with) refuses to start with it
 (`scripts/prove-fins-cloud.ts` is that host, its Apex driven a line at a

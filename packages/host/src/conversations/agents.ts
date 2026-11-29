@@ -767,6 +767,8 @@ interface StartRecord {
   touches?: readonly string[]
   branch?: string
   launching?: { where: string; tree: string }
+  /** Where else it could have gone, as the facts read when no place was named and here had none (`placeByFacts`). */
+  facts?: string
   cancelled: boolean
   answer: Promise<AgentsStartResult>
 }
@@ -2154,6 +2156,15 @@ export class Agents implements AgentOperations, ConversationChildren {
       }
       if (overlap) hostLog("agents", "start overlap proceed", { op, proceed: input.proceed, files: overlap.files.join(" "), with: overlap.with.join(" ") })
     }
+    // No place named and no room here: the first other place the facts say fits takes it (`placeByFacts`), and its
+    // answer says where and why. A start that queues, waits on others, or repeats one that went ahead is never moved.
+    const fresh = !store.edges().byOp(op) && !store.queuedSpawns().some((spawn) => spawn.op === op)
+    const chosen = input.place === undefined && input.queue !== true && !input.after?.length && fresh ? await this.placeByFacts(apex, input) : undefined
+    if (chosen && "place" in chosen) {
+      const placed = await this.admitAway(apex, { ...input, place: chosen.place }, start, chosen.place)
+      return "refused" in placed ? placed : { ...placed, placedBecause: chosen.because }
+    }
+    if (chosen) start.facts = chosen.facts
     if (place !== HERE) return this.admitAway(apex, input, start, place)
     const kept = store.edges().byOp(op)
     if (kept) return this.started(kept, apex, true)
@@ -2225,7 +2236,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (why && !input.queue)
       return this.refuse(op, "budget", why === "tree-running"
         ? `This tree runs ${counts.running} ${FIN_WORD}s at once, its running limit of ${this.budget.running}; it frees when one ends. Pass queue: true to start it then.`
-        : `${upper(full ?? `${working} ${FIN_WORD}s are at work here`)}${waiting ? ` and ${waiting} wait for one to end` : ""}.${this.elsewhere(where)} Pass queue: true to start it when one ends, or after: to start it after one of yours.`)
+        : `${upper(full ?? `${working} ${FIN_WORD}s are at work here`)}${waiting ? ` and ${waiting} wait for one to end` : ""}.${start.facts ? ` No other place fits it now: ${start.facts}.` : this.elsewhere(where)} Pass queue: true to start it when one ends, or after: to start it after one of yours.`)
     if (why || after.length) {
       const record: QueuedStart = { lead: apex, input, tier, harness, tuned, ...(why && { why }), ...(after.length && { after }) }
       this.changeQueue((held) => held.queueSpawn({ op, tree, record: JSON.stringify(record), at: this.now() }))
@@ -8403,6 +8414,41 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** The places a start may name that have room now, as a refused start offers them: " The cloud has room: pass place: cloud." */
+  /**
+   * Where a start that named no place goes when this device has no room for it: the first place, by facts and in this
+   * order, that has the harness and room and is online. Here first, while it has room; then another of the person's
+   * devices, the one with the most room first, as each says of itself (`mako:agents-capabilities`, which also says it's
+   * online); then the cloud, once cloud Fins are open. This is scheduling, not judgment, so code decides it: the Apex
+   * names a place only for a need. Undefined while here has room; `facts` when nothing else fits, for the refusal.
+   */
+  private async placeByFacts(apex: Apex, input: AgentsStartInput): Promise<{ place: string; because: string } | { facts: string } | undefined> {
+    const full = this.full(HERE)
+    if (!full && this.waitingForRoom(HERE) === 0) return undefined
+    const places = this.places
+    const harness = input.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
+    const here = `here: ${full ?? "others wait for room"}`
+    const facts: string[] = [here]
+    const fits: Array<{ place: string; free: number; name: string }> = []
+    const self = places ? await places.self().catch(() => undefined) : undefined
+    const devices = places && self && this.deps.away ? await this.deps.away.devices().catch(() => []) : []
+    await Promise.all(devices.filter((device) => device.id !== self).map(async (device) => {
+      const where = `device:${device.name}`
+      const read = await places!.capabilities({ kind: "device", device: device.id, name: device.name }, where).catch(() => undefined)
+      if (!read || "refused" in read) return void facts.push(`${device.name}: offline`)
+      const free = read.slots.of - read.slots.used - this.unwritten((launch) => launch.where === where)
+      if (harness && !read.harnesses.includes(harness)) return void facts.push(`${device.name}: no ${this.deps.harnessLabel(harness)} signed in`)
+      if (free <= 0 || this.full(where)) return void facts.push(`${device.name}: full (${read.slots.used} of ${read.slots.of})`)
+      fits.push({ place: where, free, name: device.name })
+    }))
+    fits.sort((a, b) => b.free - a.free || a.name.localeCompare(b.name))
+    const best = fits[0]
+    if (best) return { place: best.place, because: `on ${best.name}: here is full (${full ?? "others wait for room"}), and ${best.name} had room for ${best.free} more` }
+    if (this.deps.cloudFins && !this.full("cloud")) return { place: "cloud", because: `in the cloud: here is full (${full ?? "others wait for room"}) and no other device of the person's had room` }
+    const cloud = this.deps.cloudFins ? this.deps.cloudLimits?.() : undefined
+    facts.push(!this.deps.cloudFins ? "cloud: not open to Fins here" : cloud?.unavailable ? `cloud: ${CLOUD_CLOSED[cloud.unavailable]}` : "cloud: full")
+    return { facts: facts.join("; ") }
+  }
+
   private elsewhere(where: string): string {
     const open = (this.deps.places?.() ?? [HERE]).filter((place) => place !== where && !this.full(place))
     if (!open.length) return ""
@@ -10040,3 +10086,13 @@ function peerLines(description: string | undefined): Pick<OtherApex, "line" | "c
 function reportsThroughAccount(edge: ThreadParent): boolean {
   return edge.placed !== undefined && (edge.placed.target.kind === "cloud" || edge.placed.recorded === true)
 }
+
+/** Why the cloud takes no Fin now, as a placement's facts say it (`CloudFinLimits.unavailable`). */
+const CLOUD_CLOSED = {
+  "no-cloud": "this account has no cloud plan",
+  policy: "closed to Fins by the account",
+  usage: "today's cloud spend is used up",
+  price: "no price for a Fin there yet",
+  unresolved: "its room couldn't be read",
+  unavailable: "its room couldn't be read",
+} as const

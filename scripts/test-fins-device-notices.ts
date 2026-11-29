@@ -103,7 +103,7 @@ interface Device {
  * A device's host. `tree: false` is a build from before the account held a device's notices: it keeps no record and
  * posts nothing. `now`: its engine's clock, which a case moves on.
  */
-function device(account: Account, name: string, script: Script, how: { tree?: boolean; now?: () => number } = {}): Device {
+function device(account: Account, name: string, script: Script, how: { tree?: boolean; now?: () => number; finLimit?: () => number } = {}): Device {
   const id = randomUUID()
   let reach = true
   let session: Promise<ClientSession> | undefined
@@ -159,6 +159,7 @@ function device(account: Account, name: string, script: Script, how: { tree?: bo
     script,
     noRoomWatch: true,
     ...(how.now && { now: how.now }),
+    ...(how.finLimit && { finLimit: how.finLimit }),
     away,
     ...(how.tree !== false && { tree }),
     remoteOf: async () => REMOTE,
@@ -916,7 +917,36 @@ async function stoppedNotBack(): Promise<void> {
   } finally { await world.close() }
 }
 
+/**
+ * A start that names no place, on a device with no room: it goes to the person's other device that has the harness and
+ * room, and its answer says where and why; with that device off, it's refused with what each place is now.
+ */
+async function placedByFacts(): Promise<void> {
+  const account = accountOf()
+  const mac = device(account, "MacBook", () => "Noted.", { finLimit: () => 0 })
+  const studio = device(account, "Studio", held)
+  try {
+    const apex = await mac.world.apex("claude")
+    mac.owns.push(apex.caller.kind === "agent" ? apex.caller.session : "")
+    await mac.online()
+    await studio.online()
+    const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: "sidebar", clientKey: "auto", cwd: mac.world.root }))
+    assert.match(fin.placedBecause ?? "", /^on Studio: here is full \(.+\), and Studio had room for \d+ more$/, JSON.stringify(fin))
+    assert.ok(fin.child && studio.world.store.edges().of(fin.child)?.remote, "it runs on the Studio, as a Fin of the MacBook's Apex")
+    assert.deepEqual(started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: "sidebar", clientKey: "auto", cwd: mac.world.root })).child, fin.child, "a repeat is the same Fin")
+    studio.offline()
+    const refused = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "footer", clientKey: "auto-2", cwd: mac.world.root })
+    assert.ok("refused" in refused && refused.refused === "budget" && refused.why.includes("No other place fits it now: here: ") && refused.why.includes("Studio: offline") && refused.why.includes("cloud: not open to Fins here"), JSON.stringify(refused))
+    console.log("placed by facts: no room here sends a Fin to the device with room, and says why; none fits, and the refusal says what each place is")
+  } finally {
+    await mac.close()
+    await studio.close()
+    await account.close()
+  }
+}
+
 const cases: Array<[string, () => Promise<void>]> = [
+  ["placed-by-facts", placedByFacts],
   ["never-on-at-once", neverOnAtOnce],
   ["restarts", restarts],
   ["ways", waysNeverCross],
