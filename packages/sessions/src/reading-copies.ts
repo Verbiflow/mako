@@ -49,7 +49,7 @@ const BUSY_EVERY_MS = 1_000
 const REST_EVERY_MS = 60_000
 /**
  * Any copy waits this long for each MiB its last one held, whatever its tier: each copy was written and captured whole,
- * about 4 ms of work a MiB (now about 1 ms, most of it digesting it, where it only grew: `writeCopy`), so a 146 MB Session at work goes about every 15 s at under a twentieth of a core. Writing
+ * about 4 ms of work a MiB (now about 0.7 ms where it only grew, none of it digesting it whole: `writeCopy`), so a 146 MB Session at work goes about every 15 s at under a twentieth of a core. Writing
  * no longer holds the catalog's thread (`COPY_SLICE_ENTRIES`); this paces only the work. It was 2 s a MiB while a
  * copy was written in one go, which held the thread 1 to 7 s, timed out the sync status, and put a large Session's
  * copy five minutes behind.
@@ -238,7 +238,7 @@ export class ReadingCopies {
 
   #open(): RecordStore {
     // Each copy's newest version only, and the one the account holds: every write supersedes the one before.
-    this.#store ??= new RecordStore(join(this.#folder, "store"), new NativeStores(true, join(this.#folder, "restored")), { newestOnly: true })
+    this.#store ??= new RecordStore(join(this.#folder, "store"), new NativeStores(true, join(this.#folder, "restored")), { newestOnly: true, fileDigests: false })
     return this.#store
   }
 
@@ -408,7 +408,7 @@ export class ReadingCopies {
     await placeCopy(file, temporary, written)
     const root = join(this.#folder, "files")
     const is = written.kept ? await statRecord(file) : null
-    const rewritten = written.kept && is ? { path: file, ...written.kept, is, digest: written.digest } : undefined
+    const rewritten = written.kept && is ? { path: file, ...written.kept, is } : undefined
     await this.#open().capture({ harness: session.harness, nativeId: session.nativeId, home: root, records: { roots: [{ name: "copy", path: root }], files: [file], databases: [] }, ...rewritten && { rewritten } })
     this.#copied.set(key, { stamp, at: header.at, bytes: written.bytes })
     this.#uploads?.look()
