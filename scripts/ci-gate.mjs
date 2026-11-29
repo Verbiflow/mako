@@ -459,6 +459,8 @@ export const MAC_STEPS = [
   // On a Mac the probes' child is what stayed: nobody reading what the harnesses' processes do, none is looked at.
   [155, "npm run -s build:control-runtime && node scripts/test-idle-helpers.mjs"],
   [3, "tsx scripts/test-local-update-install.ts"],
+  // A host stuck in its exit from before an install, adopted by launchd and holding no data root, is ended by the installer; a helper in use is named.
+  [6, "tsx scripts/test-orphaned-host-install.ts"],
   [25, "tsx scripts/test-native-driver-death.ts"],
   [1, "npm run -s build:electron && node scripts/test-preload.mjs"],
   [2, "tsx scripts/test-providers.ts"],

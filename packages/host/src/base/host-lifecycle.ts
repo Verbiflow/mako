@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { close as closeInspector } from "node:inspector"
 import { acquireHostLock, type HostLockOptions, type HostLock } from "./host-lock.js"
 import type { HostLogFields } from "./host-log.js"
 
@@ -128,6 +129,11 @@ export function nodeHostExit(): HostLifecycleOptions["exit"] {
     // holding nothing, as the person's did.
     const hold = Number(process.env.MAKO_EXIT_HOLD_MS)
     if (hold > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, hold)
+    // A debugger still attached over the inspector's port (SIGUSR1, as a profile or a probe opens it) holds Node's exit
+    // forever: "Waiting for the debugger to disconnect...", the main thread parked, no signal but SIGKILL answered. A
+    // host that quit for an update stayed like that for good, holding nothing, after its app had gone, and the
+    // installer waited on it (2026-11-29). Closing the inspector drops that connection, and is nothing when none is open.
+    closeInspector()
     process.exit(code)
   }
 }

@@ -15,6 +15,7 @@ if (role === "signals") await signalsChild(process.argv[3]!)
 else if (role === "host") await hostChild(process.argv[3]!, process.argv[4]!)
 else if (role === "stuck-host") await hostChild(process.argv[3]!, process.argv[4]!, true)
 else if (role === "holder") await holderChild(process.argv[3]!, process.argv[4]!)
+else if (role === "inspected") inspectedChild()
 else await check()
 
 /** A host that stops on signals; its cleanup takes a while and leaves a mark. */
@@ -29,6 +30,13 @@ async function signalsChild(marks: string) {
     failed: async () => {},
   })
   stopOnSignals(lifecycle)
+  console.log("ready")
+  setInterval(() => {}, 1000)
+}
+
+/** A host that stops on SIGTERM through `nodeHostExit`, as the real one does, to be inspected first. */
+function inspectedChild() {
+  stopOnSignals(hostLifecycle({ cleanup: async () => {}, exit: nodeHostExit(), log() {}, failed: async () => {} }))
   console.log("ready")
   setInterval(() => {}, 1000)
 }
@@ -333,6 +341,47 @@ async function stuckRestart(root: string) {
   }
 }
 
+/**
+ * A debugger attached over the inspector's port, as SIGUSR1 opens it for a profile or a probe, and never detached: Node's
+ * exit waits for it to go ("Waiting for the debugger to disconnect..."), forever, with the main thread parked. A host
+ * that quit for an update stayed so after its app had gone, and the installer couldn't replace the app (2026-11-29).
+ */
+async function inspectedExit() {
+  const child = spawn(process.execPath, ["--inspect-port=0", ...process.execArgv, self, "inspected"], { stdio: ["ignore", "pipe", "pipe"] })
+  const exited = once(child, "exit")
+  let printed = ""
+  child.stderr.on("data", (chunk: Buffer) => { printed += chunk })
+  let debuggerSocket: WebSocket | undefined
+  try {
+    await once(child.stdout, "data")
+    child.kill("SIGUSR1")
+    const deadline = Date.now() + 10_000
+    let url: string | undefined
+    while (!(url = /ws:\/\/\S+/.exec(printed)?.[0])) {
+      assert.ok(Date.now() < deadline, `the inspector opened on SIGUSR1: ${printed}`)
+      await new Promise((done) => setTimeout(done, 20))
+    }
+    const socket = new WebSocket(url)
+    debuggerSocket = socket
+    await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
+    let answered = 0
+    socket.onmessage = () => { answered++ }
+    socket.send(JSON.stringify({ id: 1, method: "Runtime.enable" }))
+    socket.send(JSON.stringify({ id: 2, method: "Debugger.enable" }))
+    while (answered < 2) {
+      assert.ok(Date.now() < deadline, "the debugger's domains answered")
+      await new Promise((done) => setTimeout(done, 20))
+    }
+    child.kill("SIGTERM")
+    const outcome = await Promise.race([exited, new Promise((done) => setTimeout(() => done("still running"), 5_000))])
+    assert.notEqual(outcome, "still running", `a host with a debugger attached exits once it has stopped, not waiting on the debugger: ${printed.trim().split("\n").at(-1)}`)
+    assert.deepEqual(outcome, [0, null], "and ends cleanly")
+  } finally {
+    debuggerSocket?.close()
+    child.kill("SIGKILL")
+  }
+}
+
 async function check() {
   const root = await mkdtemp(join(tmpdir(), "mako-host-lifecycle-"))
   try {
@@ -342,7 +391,8 @@ async function check() {
     await restart(root)
     await stuckPredecessor(root)
     await stuckRestart(root)
-    console.log("Host lifecycle: one stop for every reason, cleanup once and after the caller's answer, failures recorded then exit 1, signals stop then kill, a plain Node restart hands its lock to a successor, and a successor ends only a predecessor proven stuck")
+    await inspectedExit()
+    console.log("Host lifecycle: one stop for every reason, cleanup once and after the caller's answer, failures recorded then exit 1, signals stop then kill, a plain Node restart hands its lock to a successor, a successor ends only a predecessor proven stuck, and an attached debugger never holds a host's exit")
   } finally {
     await rm(root, { recursive: true, force: true })
   }
