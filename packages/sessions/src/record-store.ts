@@ -2072,6 +2072,12 @@ export class RecordStore {
   }
 
   /** A chunk as this store keeps it, for another store's import; null when it lacks the chunk. */
+  /** The bytes a chunk takes as this store keeps it (what `readChunk` reads), without reading it; null when it lacks it. */
+  storedBytes(hash: string): number | null {
+    const row = this.committedRead("SELECT stored FROM chunks WHERE hash = ?").get(Buffer.from(hash, "hex"))
+    return row ? z.object({ stored: z.number() }).parse(row).stored : null
+  }
+
   async readChunk(hash: string): Promise<StoredChunk | null> {
     const key = Buffer.from(hash, "hex")
     const placeOf = () => {

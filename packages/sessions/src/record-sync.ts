@@ -344,6 +344,9 @@ export class RecordSync {
         report.chunks += small.chunks.length
         report.bytes += small.bytes
         if ("ok" in sent) return { answer: sent, sent: part }
+        // The remote named what it lacks: sent, then the bundle, without asking again. A list at the most it names may
+        // be cut short, and is asked for whole.
+        if (sent.missing.length < RECORD_ASK_HASHES) return this.#pushLacking(part, sent.missing, report, heldBack)
         const resent = await this.#upload(sent.missing, report)
         report.chunks += resent.chunks
         report.bytes += resent.bytes
@@ -370,8 +373,18 @@ export class RecordSync {
     return held
   }
 
-  /** The chunks named, read, if they come to no more than one push carries; undefined past that. */
+  /**
+   * The chunks named, read, if they come to no more than one push carries; undefined past that. Sized from the store's
+   * index first: a part past it once read up to a push's worth of chunk bodies to find out, each time.
+   */
   async #small(hashes: readonly string[]): Promise<{ chunks: PackedChunk[]; bytes: number } | undefined> {
+    let sized = 0
+    for (const hash of hashes) {
+      const stored = this.#store.storedBytes(hash)
+      if (stored === null) throw new Error(`The chunk ${hash} this store's versions name isn't in it`)
+      sized += CHUNK_HEADER_BYTES + stored
+      if (sized > RECORD_PUSH_WITH_BYTES) return undefined
+    }
     const chunks: PackedChunk[] = []
     let bytes = 0
     for (const hash of hashes) {
@@ -394,6 +407,11 @@ export class RecordSync {
       lacking.push(...(await timed(report, "missing", (trace) => this.#remote.missing(hashes.slice(at, at + RECORD_ASK_HASHES), trace))))
       report.requests += 1
     }
+    return this.#pushLacking(part, lacking, report, heldBack)
+  }
+
+  /** The chunks the remote lacks, in packs, then the bundle, but for the versions that wait on a chunk it refused. */
+  async #pushLacking(part: RecordBundle, lacking: string[], report: SyncReport, heldBack: Set<string>): Promise<{ answer?: RecordPushAnswer; sent?: RecordBundle }> {
     const sent = await this.#upload(lacking, report)
     report.chunks += sent.chunks
     report.bytes += sent.bytes
