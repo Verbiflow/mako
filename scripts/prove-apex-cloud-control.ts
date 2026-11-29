@@ -185,7 +185,6 @@ const AccountSchema = z.object({ state: z.object({ status: z.string(), connectio
 const SnapshotSchema = z.object({
   threadId: z.string().optional(),
   sessionId: z.string().optional(),
-  elsewhere: z.string().optional(),
   requests: z.array(z.object({ id: z.string(), status: z.string(), text: z.string().optional(), digest: z.object({ notices: z.array(z.object({ id: z.string() }).loose()) }).loose().optional() }).loose()).default([]),
 }).loose()
 const StartedSchema = z.object({ child: z.string().optional(), name: z.string().optional(), refused: z.string().optional(), why: z.string().optional() }).loose()
@@ -284,7 +283,6 @@ try {
   const moved = await step("the Apex moves to the cloud with its tree", async () => {
     const outcome = OutcomeSchema.parse(await mac.call("mako:thread-move", [apex.conversation, randomUUID()]))
     if (outcome.kind !== "moved" || !outcome.cloudThread) throw new Error(`the move answered ${JSON.stringify(outcome)}`)
-    await until("the Apex's conversation to read as the cloud's", async () => ((await snapshot(mac, apex.conversation)).elsewhere ? true : undefined))
     return { cloudThread: outcome.cloudThread }
   })
   report.moved = { cloudThread: moved.cloudThread, session: apex.session, thread: apex.thread, fin: fin.child }
