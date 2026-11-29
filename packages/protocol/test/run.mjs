@@ -6,7 +6,7 @@ import { SSH_ACK_EVERY_BYTES, SSH_CHUNK_BYTES, SSH_WINDOW_BYTES, SshIncoming, Ss
 import { SSH_VERSION } from "../dist/version.js"
 import { CORRELATION_HEADER, GatewayHttpError, RETRY_AFTER_MOST_MS, gatewayCalls, retryAfterMs } from "../dist/gateway-http.js"
 import { recordsOverHttp } from "../dist/records-http.js"
-import { MOVE_CHECKPOINT_MAX_BYTES, MoveAnswerSchema, MoveCheckpointSchema, MoveClaimRequestSchema, ReturnStateSchema, ReturnBeginRequestSchema, treeCut, treeCutWords } from "../dist/moves.js"
+import { MOVE_CHECKPOINT_MAX_BYTES, MoveAnswerSchema, MoveCarrySchema, MoveCheckpointSchema, MoveClaimRequestSchema, MoveTreeSchema, ReturnStateSchema, ReturnBeginRequestSchema, treeCut, treeCutWords } from "../dist/moves.js"
 import { RECIPE_WIRE_BYTES, recipeFits } from "../dist/recipes.js"
 import { recipesOverHttp } from "../dist/recipes-http.js"
 import { createFakeGateway } from "../dist/fake-gateway.js"
@@ -116,7 +116,7 @@ describe("versions", () => {
   })
   test("envelopes stay at version 1 on every link version, so a runtime from before link version 2 reads every operation", () => {
     assert.equal(PROTOCOL_VERSION, 1)
-    assert.equal(SUPPORTED_VERSIONS.max, 35)
+    assert.equal(SUPPORTED_VERSIONS.max, 36)
     const operation = { v: 1, id: crypto.randomUUID(), op: "thread.send", target: { kind: "thread", threadId: "th-1" }, input: Payload.of({}), correlationId: crypto.randomUUID(), actor: { kind: "client", client: "desktop", deviceId: "d-1" }, attempt: 1 }
     assert.equal(decodeOperation(encodeOperation(operation)).v, 1)
   })
@@ -2564,6 +2564,15 @@ describe("a Session continued in the cloud while its device is off", () => {
     assert.deepEqual(treeCut({ fins: [{ state: { kind: "idle" } }, { state: { kind: "queued" } }, { state: { kind: "starting" } }, { state: { kind: "working" } }, { state: { kind: "blocked" } }, { state: { kind: "ended" } }] }), { kind: "open-fins", open: 5 }, "a Fin holds it until it has ended, idle or at work")
     assert.deepEqual(treeCut({ apex: { title: "Ship the importer" }, fins: [{ state: { kind: "working" } }] }), { kind: "fin", apex: "Ship the importer" }, "a Fin that leads Fins of its own is a Fin first")
     assert.deepEqual(treeCut({ apex: { away: true } }), { kind: "fin", away: true })
+    // Moving with its tree (link 36): Fins that report through the account go with their Apex; one here still keeps it.
+    const away = [{ state: { kind: "working" }, reports: "account" }, { state: { kind: "idle" }, reports: "account" }]
+    assert.deepEqual(treeCut({ fins: away }), { kind: "open-fins", open: 2 }, "a move that can't carry its tree is kept by every open Fin")
+    assert.equal(treeCut({ fins: away }, true), undefined, "one that can carries the Fins that report through the account")
+    assert.deepEqual(treeCut({ fins: [...away, { state: { kind: "working" } }] }, true), { kind: "open-fins", open: 1, elsewhere: 2 }, "a Fin on this device still keeps it, and the cut says how many would go")
+    assert.equal(treeCutWords({ kind: "open-fins", open: 1, elsewhere: 2 }), "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped. Its 2 Fins elsewhere would go with it.")
+    assert.deepEqual(MoveCarrySchema.parse({ version: 1, folder: "/work/app", repositories: [{ path: "/work/app", checkpoint: { version: 1, sha256: "a".repeat(64), bytes: 1, head: "b".repeat(40), index: "c".repeat(40), work: "d".repeat(40) } }], outside: [], history: false, tree: true }).tree, true, "a carry says it has its tree")
+    assert.equal(MoveCarrySchema.safeParse({ version: 1, folder: "/work/app", repositories: [{ path: "/work/app", checkpoint: { version: 1, sha256: "a".repeat(64), bytes: 1, head: "b".repeat(40), index: "c".repeat(40), work: "d".repeat(40) } }], outside: [], history: false }).data?.tree, undefined, "and a carry from before says nothing of one")
+    assert.equal(MoveTreeSchema.safeParse({ fins: Array.from({ length: 873 }, () => ({})) }).success, false, "a tree carries at most as many Fins as one has open")
     assert.equal(treeCutWords({ kind: "open-fins", open: 2 }), "This Thread leads 2 Fins that haven't ended, and their reports reach it only on this Mac. It can move once they finish or are stopped.")
     assert.equal(treeCutWords({ kind: "open-fins", open: 1 }), "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped.")
     assert.equal(treeCutWords({ kind: "fin", apex: "Ship the importer" }), 'This Thread is one of "Ship the importer"\'s Fins. It reports to its Apex on this Mac, so it stays where its Apex is.')

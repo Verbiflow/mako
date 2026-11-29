@@ -30,8 +30,8 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 describe("Apex mail: the envelope", () => {
   test("the link version, paths, op and capability", () => {
     assert.equal(APEX_MAIL_LINK_VERSION, 35)
-    assert.equal(LINK_VERSION, 35)
-    assert.equal(SUPPORTED_VERSIONS.max, 35)
+    assert.ok(LINK_VERSION >= 35)
+    assert.ok(SUPPORTED_VERSIONS.max >= 35)
     assert.equal(APEX_MAIL_PATH, "/v1/apex/mail")
     assert.equal(machineMailPath("m-0123456789abcdef"), "/v1/machines/m-0123456789abcdef/mail")
     assert.equal(APEX_MAIL_OP, "host.apex-mail")

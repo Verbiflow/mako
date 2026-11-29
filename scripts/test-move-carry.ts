@@ -76,6 +76,14 @@ try {
     assert.deepEqual(opened.history, history)
     assert.equal((await opened.bytes(t("spec.md"))).toString(), "# Spec\n")
     await assert.rejects(openCarry(git, first.file, { ...first.ref, sha256: "0".repeat(64) }, root), /aren't the ones it names/)
+    assert.equal(first.carry.tree, undefined, "a carry with no tree says nothing of one, so a build before reads it")
+    assert.equal(opened.tree, undefined)
+    // An Apex moving with its tree: its Fins' records come back as they went.
+    const tree = { fins: [{ child: "11111111-1111-4111-8111-111111111111", parent: "22222222-2222-4222-8222-222222222222" }] }
+    const withTree = await captureCarry(git, { folder: thread, repositories, outside: outside.read, left: outside.left, history, tree }, await mkdtemp(join(root, "scratch-")))
+    assert.equal(withTree.carry.tree, true)
+    assert.notEqual(withTree.ref.sha256, first.ref.sha256)
+    assert.deepEqual((await openCarry(git, withTree.file, withTree.ref, await mkdtemp(join(root, "open-")))).tree, tree, "its Fins' records, as they went")
     for (const name of ["state.json", "spec.md", "run.sh", "latest"]) await rm(t(name))
     const placed = await placeOutside(opened)
     assert.equal(placed.failed.length, 0, JSON.stringify(placed.failed))

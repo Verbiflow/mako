@@ -10,7 +10,7 @@ import type { Git } from "@mako/git"
 import { CORRELATION_HEADER, describeGatewayFailure } from "@mako/protocol/gateway-http"
 import type { ThreadFileHistory } from "@mako/protocol"
 import { QUIET_OTHERS_MAX, QuietRepositorySchema, type QuietRepository } from "@mako/protocol/handoff"
-import { MoveCarryRefSchema, MoveCheckpointSchema, type MoveCarry, type MoveCarryRef, type MoveCheckpoint } from "@mako/protocol/moves"
+import { MoveCarryRefSchema, MoveCheckpointSchema, type MoveCarry, type MoveCarryRef, type MoveCheckpoint, type MoveTree } from "@mako/protocol/moves"
 import { RecordSessionSchema } from "@mako/protocol/records"
 import type { InstalledReading } from "@mako/sessions/record-writers"
 import { RecordHoldingsSchema, describeSync, withFreshLink, type ReceivedRecords, type ReceivingSession, type RecordsLink, type StagedRecords } from "@mako/sessions/record-sync"
@@ -134,6 +134,8 @@ export type MoveArrivalDeps = {
   scratch: string
   /** This machine's journal takes the Thread's file history carried with it (`Attribution.carryThreadHistory`); false while it isn't open. */
   carryHistory?(history: ThreadFileHistory): Promise<boolean>
+  /** This machine takes the records of the Fins a moving Apex leads that report through the account (`Agents.adoptTree`): how many it kept. */
+  carryTree?(tree: MoveTree): number
   /** Clones a repository at `path` as the agent clones the Thread's: its blobs fetched as read, whole or not at all. */
   clone?(repository: { path: string; url: string; branch?: string }): Promise<void>
   /**
@@ -392,7 +394,7 @@ export async function openArrivedSessions(
 }
 
 /** What an arrival's checkout takes of its deps: Git, its scratch, and for a carry, the journal and cloning. */
-export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "clone">
+export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "clone">
 
 /** An arrival with nothing to lay over the clone: the clone as it stands, captured and sent beside the Thread's records. */
 async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: RecordsLink): Promise<MoveCheckpoint> {
@@ -511,6 +513,11 @@ async function arriveCarry(deps: ArrivalCheckoutDeps, link: RecordsLink, input: 
     if (placed.failed.length) hostWarn("moves", "files outside the Thread's folder couldn't be placed here", { move: input.move, paths: placed.failed.map((each) => `${each.path}: ${each.error}`).join("; ") })
     const history = opened.history ? (await deps.carryHistory?.(opened.history)) ?? false : false
     if (opened.history && !history) hostWarn("moves", "the Thread's file history came, and this machine's journal couldn't take it", { move: input.move })
+    // The Apex's Fins that report through the account: kept here, so their reports, which the account brings here now, are taken.
+    if (opened.tree) {
+      const kept = deps.carryTree?.(opened.tree) ?? 0
+      hostLog("moves", "an Apex's tree came with it", { move: input.move, fins: opened.tree.fins.length, kept })
+    }
     await writeFile(join(gitDir, ARRIVED_CARRY), JSON.stringify(carry))
     return { repositories: carry.repositories.length, outside: placed.placed.length, failed: placed.failed.map((each) => each.path), history }
   } finally {
