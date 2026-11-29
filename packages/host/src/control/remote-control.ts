@@ -282,8 +282,8 @@ export class RemoteControl {
     } catch (error) {
       if (!(error instanceof RuntimeDisconnectedError)) throw error
       this.#kept = undefined
-      if (!error.unconfirmed) throw new Error(`${device.name} isn't connected to your account now (asleep, offline or Mako closed there), so nothing ran. Choose another device, or start a Fin for it with place: device:${device.name}, which waits for it.`)
-      throw new Error(`${device.name}'s connection dropped before it answered; ${unconfirmed}`)
+      if (!error.unconfirmed) throw new Error(`${device.name} isn't connected to your account now (asleep, offline or Mako closed there), so nothing ran. Choose another device, or start a Fin for it with place: device:${device.name}, which waits for it.`, { cause: error })
+      throw new Error(`${device.name}'s connection dropped before it answered; ${unconfirmed}`, { cause: error })
     } finally {
       stop?.()
       stopped.catch(() => undefined)
