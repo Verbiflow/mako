@@ -163,5 +163,7 @@ export async function writeAutomationFile(project: string, definitions: readonly
 /** A definition as the file keeps it: an unsupported trigger goes back as it was written. */
 function writtenDefinition(definition: AutomationDefinition): JsonValue {
   const triggers = definition.triggers.map((trigger) => (trigger.kind === "unsupported" ? trigger.raw : JsonSchema.parse(trigger)))
-  return JsonSchema.parse(JSON.parse(JSON.stringify({ ...definition, triggers })))
+  // `to` at its default stays out, so a file from before it reads the same, and an older build keeps it whole.
+  const { to, ...rest } = definition
+  return JsonSchema.parse(JSON.parse(JSON.stringify({ ...(to === "new" ? rest : definition), triggers })))
 }

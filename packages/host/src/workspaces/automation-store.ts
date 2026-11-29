@@ -233,7 +233,7 @@ export class AutomationStore {
     entry.runs = was < 0 ? [run, ...others].slice(0, AUTOMATION_RUNS_KEPT) : entry.runs.map((each) => (each.occurrence === run.occurrence ? run : each))
     if (!this.#byConversation) return
     for (const gone of dropped) if (gone.thread && this.#byConversation.get(gone.thread.conversation) === gone) this.#byConversation.delete(gone.thread.conversation)
-    if (run.thread) this.#byConversation.set(run.thread.conversation, run)
+    if (run.thread && !carried(run)) this.#byConversation.set(run.thread.conversation, run)
   }
 
   /**
@@ -244,7 +244,7 @@ export class AutomationStore {
     if (!this.#byConversation) {
       const index = new Map<string, AutomationRun>()
       const runs = Object.values(this.#state.projects).flatMap((project) => Object.values(project.automations).flatMap((entry) => entry.runs))
-      for (const run of runs.sort((a, b) => a.at - b.at)) if (run.thread) index.set(run.thread.conversation, run)
+      for (const run of runs.sort((a, b) => a.at - b.at)) if (run.thread && !carried(run)) index.set(run.thread.conversation, run)
       this.#byConversation = index
     }
     return this.#byConversation.get(conversation)
@@ -282,7 +282,12 @@ export class AutomationStore {
 
   /** The run whose Thread is `conversation`. */
   runOf(conversation: string): AutomationRun | undefined {
-    return this.active().find((run) => run.status === "fired" && run.thread?.conversation === conversation)
+    return this.runsOf(conversation)[0]
+  }
+
+  /** Every run at work in `conversation`: an Apex's own Thread can carry runs of several automations. */
+  runsOf(conversation: string): AutomationRun[] {
+    return this.active().filter((run) => run.status === "fired" && run.thread?.conversation === conversation)
   }
 
   proposals(project?: string): readonly AutomationProposal[] {
@@ -327,4 +332,9 @@ export class AutomationStore {
     automations[id] = made
     return made
   }
+}
+
+/** A run carried as a task in an Apex's own Thread: that Thread is the Apex's, never the run's. */
+function carried(run: AutomationRun): boolean {
+  return run.to?.apex !== undefined && run.to.fin !== true
 }

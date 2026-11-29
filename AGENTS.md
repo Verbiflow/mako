@@ -4589,6 +4589,24 @@ brief. A cloud machine's report of a decision is never one: the Mac decides. The
 a bad one passed over and the file copied aside first.
 `npm run test:automations` holds all of it.
 
+Where a run goes is its definition's `to`, decided when the person approves it (`AutomationToSchema`): `new` (the
+default, left out of the file and the fingerprint so every older definition keeps its approval), `apex:<handle>` or
+`route`. `AutomationRoutes` (`conversations/automation-routes.ts`) applies it as a run starts, before its own Thread
+would: `apex:` with `thread: standing` is a task in that Apex's own Thread under Mako's actor (`Apexes.deliver`, the
+header `automationTaskHeader` writes), with `thread: new` a Fin started for the Apex through `Agents.start` under the
+run's client key; `route` asks the router at receipt with the event's words and gives a `clear` or `likely` run to that
+Apex, anything less a Thread of its own. An Apex elsewhere, archived or gone leaves the run a Thread of its own, its
+`run.to.missed` saying why. Each routed task keeps a record (`RoutingRecords`, `<dataRoot>/routing/records.json`,
+`contracts/routing.ts`) under its source's key with every owner since the router's; the router reads a source's newest
+five as `recent`, a person's correction included; three `none` records sharing a cluster in 14 days propose a new Apex
+in the Inbox's Proposed (`ClusterRow`, Make it opens New Apex named and described, × mutes it 30 days), never one. A
+routed message's transcript line says why (`AutomationTaskLine`, `RoutedHereLine`) and offers the person's moves
+(`mako:routing-move`): Send to the other Apex instead, Move to a Thread, or for an unsure Thread Send to either; a moved
+run follows its new message (`Automations.follow`, `own`). An Apex's proposed automation is its own (`to:
+apex:<handle>`, `AutomationToolDeps.apexOf`), Automations shows each one's owner and filters by it, and an Apex's turn
+note names its paused ones (`Automations.pausedFor`). `test-automation-routes.ts` and
+`test-automation-routing-ui.mjs` hold it.
+
 ## Notifications
 
 Five kinds, the same on every surface (desktop, web app, Web Push), declared

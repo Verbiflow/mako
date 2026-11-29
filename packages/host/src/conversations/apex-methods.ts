@@ -23,8 +23,10 @@ import {
 } from "../contracts/apexes.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import type { Apexes } from "./apexes.js"
-import { unrouted, type RouteAnswer, type RouteAsk } from "../contracts/routing.js"
+import { ROUTED_TO_THREAD, unrouted, type ClusterProposal, type RouteAnswer, type RouteAsk, type RouteMove, type RouteMoved, type RoutedSend, type RoutingRecord } from "../contracts/routing.js"
 import type { ApexRouter } from "./routing.js"
+import type { AutomationRoutes } from "./automation-routes.js"
+import type { RoutingRecords } from "./routing-records.js"
 
 const UNAVAILABLE: ApexRefused = { refused: "unavailable", why: "Apexes need the Thread store, which didn't open on this host." }
 const MACHINE: ApexRefused = { refused: "not-yours", why: NOT_THE_PERSON }
@@ -75,4 +77,33 @@ export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | 
   // The tools, the caller named by the door.
   methods.handle("mako:apex-act", async (caller: AgentCaller, input: ApexActInput): Promise<ApexActResult> => machineAsPerson(caller) ? MACHINE : (await apexes()?.act(caller, input)) ?? UNAVAILABLE)
   methods.handle("mako:memory-save", (caller: AgentCaller, input: MemorySaveInput): MemorySaveResult => machineAsPerson(caller) ? MACHINE : apexes()?.memoryAct(caller, input) ?? UNAVAILABLE)
+}
+
+const KeySchema = z.string().min(1).max(400)
+const ConversationSchema = z.string().min(1).max(200)
+const RouteMoveSchema = z.object({ to: z.string().min(1).max(200) })
+
+/**
+ * Where routed tasks went (`mako:routing-*`, design §7 and §27): the records a Thread's lines read, the composer's
+ * routed sends, the person's moves, and the clusters of unowned work that propose a new Apex. A move and a send are
+ * the person's own, never a machine's on their behalf.
+ */
+export function declareRoutingMethods(methods: MethodTable, at: { routes(): AutomationRoutes | undefined; records(): RoutingRecords | undefined; router(): ApexRouter | undefined }): void {
+  methods.handle("mako:routing-of", (conversation: string): RoutingRecord[] => at.records()?.of(ConversationSchema.parse(conversation)) ?? [])
+  methods.handle("mako:routing-sent", (send: RoutedSend): RoutingRecord | null => (machineCall() ? null : at.routes()?.sent(send) ?? null))
+  methods.handle("mako:routing-move", async (key: string, move: RouteMove): Promise<RouteMoved> => {
+    if (machineCall()) return { refused: NOT_THE_PERSON }
+    const parsed = RouteMoveSchema.parse(move)
+    return (await at.routes()?.move(KeySchema.parse(key), parsed.to === ROUTED_TO_THREAD ? { to: ROUTED_TO_THREAD } : { to: ThreadIdSchema.parse(parsed.to) })) ?? { refused: "Routing isn't open on this host." }
+  })
+  methods.handle("mako:routing-clusters", (): ClusterProposal[] => at.records()?.clusters() ?? [])
+  methods.handle("mako:routing-mute", (key: string): void => {
+    if (!machineCall()) at.records()?.mute(KeySchema.parse(key))
+  })
+  // A description for the Apex a cluster proposes, drafted from the tasks in it: none without a utility model.
+  methods.handle("mako:routing-cluster-draft", async (key: string): Promise<string | null> => {
+    const proposal = at.records()?.clusters().find((each) => each.key === KeySchema.parse(key))
+    if (!proposal) return null
+    return (await at.router()?.draftDescription({ title: proposal.cluster, recent: proposal.titles, ...(proposal.folder && { folder: proposal.folder }) })) ?? null
+  })
 }

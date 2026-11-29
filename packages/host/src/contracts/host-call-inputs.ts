@@ -987,7 +987,24 @@ const inputs = {
       }),
     ]),
   "mako:apex-route": () =>
-    z.tuple([z.object({ text: z.string(), folder: z.string().optional() })]),
+    z.tuple([
+      z.object({
+        text: z.string(),
+        folder: z.string().optional(),
+        source: z
+          .union([
+            z.literal("linear"),
+            z.literal("sentry"),
+            z.literal("webhook"),
+            z.literal("github"),
+            z.literal("slack"),
+            z.literal("automation"),
+            z.literal("composer"),
+          ])
+          .optional(),
+        sourceKey: z.string().optional(),
+      }),
+    ]),
   "mako:apex-rule-save": () =>
     z.tuple([
       z.union([
@@ -3006,6 +3023,38 @@ const inputs = {
   "mako:restore-version": () => z.tuple([z.string(), z.number()]),
   "mako:reveal": () => z.tuple([z.string()]),
   "mako:reveal-plugins": () => z.tuple([]),
+  "mako:routing-cluster-draft": () => z.tuple([z.string()]),
+  "mako:routing-clusters": () => z.tuple([]),
+  "mako:routing-move": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({ to: z.string() }),
+        z.object({ to: z.literal("thread") }),
+      ]),
+    ]),
+  "mako:routing-mute": () => z.tuple([z.string()]),
+  "mako:routing-of": () => z.tuple([z.string()]),
+  "mako:routing-sent": () =>
+    z.tuple([
+      z.object({
+        request: z.string().optional(),
+        conversation: z.string().optional(),
+        to: z.string().optional(),
+        routed: z.string().optional(),
+        level: z.union([
+          z.literal("none"),
+          z.literal("clear"),
+          z.literal("likely"),
+          z.literal("unsure"),
+        ]),
+        why: z.string(),
+        cluster: z.string().optional(),
+        also: z.string().optional(),
+        text: z.string(),
+        folder: z.string().optional(),
+      }),
+    ]),
   "mako:rule-layers": () => z.tuple([z.string().optional()]),
   "mako:run-command": () => z.tuple([z.string(), z.string().optional()]),
   "mako:search": () =>
@@ -4333,6 +4382,12 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:restore-version", "attribution"],
   ["mako:reveal", "workspaces"],
   ["mako:reveal-plugins", "tools"],
+  ["mako:routing-cluster-draft", "conversations"],
+  ["mako:routing-clusters", "conversations"],
+  ["mako:routing-move", "conversations"],
+  ["mako:routing-mute", "conversations"],
+  ["mako:routing-of", "conversations"],
+  ["mako:routing-sent", "conversations"],
   ["mako:rule-layers", "conversations"],
   ["mako:run-command", "workspaces"],
   ["mako:search", "workspaces"],

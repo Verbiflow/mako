@@ -4,10 +4,14 @@ import { ApexMark } from "@/components/ui/apex-mark"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
 import { ROUTE_MIN_WORDS, type RouteAnswer } from "@mako/host/contracts/routing"
 import { addressApex, dismissRoute, forgetRoute, routeDraft, unaddressApex, useApexAddressee, useApexList, useRouteDismissed } from "@/state/apexes"
+import { keepRoutedSend } from "@/state/routing"
 import { useWorktrees } from "@/state/worktrees"
 
-/** "To Mobile": the Apex a message from `@` goes to, above the draft, until it's sent or cleared. */
-export function ApexAddresseeNote({ draft }: { draft: string }) {
+/**
+ * "To Mobile": the Apex a message from `@` goes to, above the draft, until it's sent or cleared. Its × on a chip the
+ * router set is the person's correction, which the router reads next time (`keepRoutedSend`).
+ */
+export function ApexAddresseeNote({ draft, text, folder }: { draft: string; text?: string; folder?: string }) {
   const apex = useApexAddressee((state) => state.to[draft])
   if (!apex) return null
   return (
@@ -20,7 +24,10 @@ export function ApexAddresseeNote({ draft }: { draft: string }) {
           aria-label="Write here instead"
           title="Write here instead"
           onClick={() => {
-            if (apex.routed) dismissRoute(draft, apex.thread)
+            if (apex.routed) {
+              dismissRoute(draft, apex.thread)
+              if (apex.route && text?.trim()) keepRoutedSend({ routed: apex.thread, level: apex.route.level, why: apex.route.why, ...(apex.route.cluster && { cluster: apex.route.cluster }), text, ...(folder && { folder }) })
+            }
             unaddressApex(draft)
           }}
           className="pressable flex size-5 shrink-0 items-center justify-center text-faint hover:text-foreground"
@@ -81,15 +88,17 @@ export function ApexRouteNote({ draft, draftKey, folder, active }: { draft: stri
     const fits = route?.level === "clear" && to?.conversation ? to : undefined
     if (addressed?.routed !== undefined && addressed.thread !== fits?.thread) unaddressApex(draftKey)
     if (!fits || (addressed && addressed.thread === fits.thread) || (addressed && addressed.routed === undefined) || dismissed === fits.thread) return
-    addressApex(draftKey, { thread: fits.thread, name: fits.name, conversation: fits.conversation!, routed: route!.why })
+    addressApex(draftKey, { thread: fits.thread, name: fits.name, conversation: fits.conversation!, routed: route!.why, route: { level: "clear", why: route!.why, ...(route!.cluster && { cluster: route!.cluster }) } })
   }, [settled, route, to, addressed, dismissed, draftKey])
   if (route?.level !== "likely" || !to || addressed) return null
   const key = [to.thread, also?.thread].filter(Boolean).join(",")
   if (offerClosed === key) return null
-  const send = (apex: ApexEntry) => {
-    if (apex.conversation) addressApex(draftKey, { thread: apex.thread, name: apex.name, conversation: apex.conversation })
-  }
   const fits = also ? [to, also] : [to]
+  const send = (apex: ApexEntry) => {
+    // The other one it offered is what it may also be.
+    const other = fits.find((each) => each.thread !== apex.thread)
+    if (apex.conversation) addressApex(draftKey, { thread: apex.thread, name: apex.name, conversation: apex.conversation, route: { level: "likely", why: route.why, ...(other && { also: other.thread }), ...(route.cluster && { cluster: route.cluster }) } })
+  }
   return (
     <div data-apex-route="likely" title={route.why} className="flex min-w-0 flex-wrap items-center gap-1.5 px-4 pt-2.5 text-label text-faint">
       <ApexMark className="size-3" />

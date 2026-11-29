@@ -121,7 +121,7 @@ import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
 import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, RuleLayer } from "./apexes.js"
-import type { RouteAnswer, RouteAsk } from "./routing.js"
+import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { SessionReaderHistory } from "./session-reader.js"
 import type { AccountHarness, AccountLogin, AccountLoginResult, AccountProvider, AccountRemovalOutcome, AccountRemovalPlan, AccountUsage, AccountCatalog, ResetCreditOutcome } from "./accounts.js"
 
@@ -321,6 +321,17 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** An Apex's messages with the other Apexes in the last week, newest first. */
     apexBetween: (thread: string) => invokeTrustedHost<BetweenRow[]>("mako:apex-between", thread),
     routeToApex: (ask: RouteAsk) => invokeTrustedHost<RouteAnswer>("mako:apex-route", ask),
+    /** Where the routed tasks in a conversation came from and went (`RoutingRecords.of`): the lines that say why here. */
+    routingOf: (conversation: string) => invokeTrustedHost<RoutingRecord[]>("mako:routing-of", conversation),
+    /** The composer's routed send, or a chip the person took off: kept for the line in its Thread and the router's recent. */
+    routingSent: (send: RoutedSend) => invokeTrustedHost<RoutingRecord | null>("mako:routing-sent", send),
+    /** The person sends a routed task elsewhere: another Apex, or a Thread of its own. */
+    routingMove: (key: string, move: RouteMove) => invokeTrustedHost<RouteMoved>("mako:routing-move", key, move),
+    /** Unowned work that shares a topic, as proposals for a new Apex. */
+    routingClusters: () => invokeTrustedHost<ClusterProposal[]>("mako:routing-clusters"),
+    routingMute: (key: string) => invokeTrustedHost<void>("mako:routing-mute", key),
+    /** A description for the Apex a cluster proposes, drafted by the utility model; null without one. */
+    routingClusterDraft: (key: string) => invokeTrustedHost<string | null>("mako:routing-cluster-draft", key),
     draftApexDescription: (conversation: string) => invokeTrustedHost<string | null>("mako:apex-describe-draft", conversation),
     saveApexPlan: (thread: string, text: string) => invokeTrustedHost<ApexPlanReading | ApexRefused>("mako:apex-plan-save", thread, text),
     /** The person answers a question the Apex's plan asks them: their words go to the Apex, and the line leaves Needs you. */

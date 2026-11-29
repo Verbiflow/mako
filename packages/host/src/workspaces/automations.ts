@@ -18,6 +18,8 @@ import {
   automationClientKey,
   automationDiff,
   automationFingerprint,
+  automationOwner,
+  apexNamedBy,
   branchFor,
   approvedDefinitionOf,
   isApproved,
@@ -148,8 +150,11 @@ export interface AutomationsDeps {
   emit(event: HostEvent): void
   /** The project folders windows have open now. */
   openProjects(): string[]
-  /** `conversation`: the run went to another conversation than the launch named (a standing Thread's fresh session). */
-  startThread(launch: AutomationLaunch): Promise<{ thread?: string; place?: string; conversation?: string }>
+  /**
+   * `conversation`: the run went to another conversation than the launch named (a standing Thread's fresh session, or
+   * the Apex its `to` gave it to). `to`: where `to` sent it, or why it stayed a Thread of its own.
+   */
+  startThread(launch: AutomationLaunch): Promise<{ thread?: string; place?: string; conversation?: string; to?: AutomationRun["to"] }>
   threadOf(conversation: string, request: string): AutomationThreadReading
   stopThread(conversation: string): Promise<void>
   runGate(project: string, command: string, timeoutMs: number): Promise<GateOutcome>
@@ -272,6 +277,18 @@ export class Automations {
     if (cached && reading.mtimeMs !== undefined && cached.mtimeMs === reading.mtimeMs) return cached.reading
     this.#files.set(project, { mtimeMs: reading.mtimeMs, reading })
     return reading
+  }
+
+  /**
+   * The automations `apex` owns (`to: apex:<it>`) that are paused here, and why, from the files as last read: what its
+   * turn's note says, so it keeps them under Blocked until the person turns them back on.
+   */
+  pausedFor(apex: { thread: string; handle: string; name: string }): { name: string; why: string }[] {
+    return [...this.#files.entries()].flatMap(([project, cached]) => cached.reading.definitions.flatMap((definition) => {
+      const owner = automationOwner(definition)
+      const local = this.#deps.store.local(project, definition.id)
+      return owner && apexNamedBy(apex, owner) && local.enabled && local.paused ? [{ name: definition.name, why: local.paused.reason }] : []
+    }))
   }
 
   async read(project?: string): Promise<AutomationsReading> {
@@ -711,8 +728,8 @@ export class Automations {
       })
       hostLog("automations", "run started", { automation: definition.id, occurrence: run.occurrence, conversation: thread.conversation })
       const now = this.#deps.store.run(project, definition.id, run.occurrence) ?? run
-      if (now.status !== "fired" || (!started.thread && !started.place && !started.conversation)) return now
-      return this.#record({ ...now, thread: { ...thread, ...(started.conversation && { conversation: started.conversation }), ...(started.thread && { thread: started.thread }), ...(started.place && { place: started.place }) } })
+      if (now.status !== "fired" || (!started.thread && !started.place && !started.conversation && !started.to)) return now
+      return this.#record({ ...now, ...(started.to && { to: started.to }), thread: { ...thread, ...(started.conversation && { conversation: started.conversation }), ...(started.thread && { thread: started.thread }), ...(started.place && { place: started.place }) } })
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       if (error instanceof AutomationNotStartedError) return this.#failedToStart(run, `Its Thread didn't start: ${why}`)
@@ -755,11 +772,44 @@ export class Automations {
 
   /* ---------------------------------------------------------------- runs ending */
 
-  /** A conversation's turn ended: the run it is settles with what it said. */
+  /**
+   * A conversation's turn ended: each run it carries settles with what it said. An Apex's own Thread can carry runs of
+   * several automations at once, each settling once its own message's turn is done.
+   */
   async turnEnded(conversation: string): Promise<void> {
-    const run = this.#deps.store.runOf(conversation)
-    if (!run) return
-    await this.#settle(run)
+    for (const run of this.#deps.store.runsOf(conversation)) await this.#settle(run)
+  }
+
+  /**
+   * The person moved a routed run to another Apex (`AutomationRoutes.move`): it follows the message that carries it
+   * now, and settles when that one's turn ends.
+   */
+  async follow(key: { project: string; automation: string; occurrence: string }, landed: { conversation: string; request: string; to?: AutomationRun["to"] }): Promise<void> {
+    await this.#inTurn(key.project, key.automation, async () => {
+      const run = this.#deps.store.run(key.project, key.automation, key.occurrence)
+      if (!run?.thread) return
+      await this.#record({ ...run, ...(landed.to && { to: landed.to }), thread: { ...run.thread, conversation: landed.conversation, request: landed.request } })
+    })
+  }
+
+  /**
+   * The person moved a routed run to a Thread of its own: started as its definition's own Thread (`to` set aside), with
+   * the words it carried, under a key of its own so a repeat of the move reaches the same Thread.
+   */
+  async own(key: { project: string; automation: string; occurrence: string }, text: string): Promise<{ conversation: string; request: string } | { refused: string }> {
+    const run = this.#deps.store.run(key.project, key.automation, key.occurrence)
+    const definition = run && this.#approvedDefinition(this.#deps.store.local(key.project, key.automation))
+    if (!run || !definition) return { refused: "Its automation isn't approved here any more." }
+    const conversationId = automationUuid(`${key.project}\0${run.clientKey}\0own`)
+    const requestId = automationUuid(`${key.project}\0${run.clientKey}\0own\0prompt`)
+    try {
+      const started = await this.#deps.startThread({ project: key.project, definition: { ...definition, to: "new", thread: "new" }, run, conversationId, requestId, text, ...(run.thread?.branch && { branch: run.thread.branch }), standing: false })
+      const landed = { conversation: started.conversation ?? conversationId, request: requestId }
+      await this.follow(key, { ...landed, to: { via: "routed", why: "moved to a Thread of its own by the person" } })
+      return landed
+    } catch (error) {
+      return { refused: error instanceof Error ? error.message : String(error) }
+    }
   }
 
   async #settle(run: AutomationRun): Promise<void> {
@@ -1246,7 +1296,8 @@ export class Automations {
 
 /** A definition as JSON, as a proposal or an approval keeps it. */
 function definitionJson(definition: AutomationDefinition): JsonValue {
-  return JsonSchema.parse(JSON.parse(JSON.stringify(definition)))
+  const { to, ...rest } = definition
+  return JsonSchema.parse(JSON.parse(JSON.stringify(to === "new" ? rest : definition)))
 }
 
 /** The fingerprint of a proposal's `before`, when it reads as a definition. */

@@ -262,7 +262,7 @@ export const AUTOMATION_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "automation",
-    description: "The person's automations, prompts Mako runs as Threads on a trigger or Run now; call it when the person asks. list (with a definition guide), get, runs and proposal read. disable and run_now act on full access, else once allowed. create, update, delete and enable propose: the person decides, you hear later, so go on.",
+    description: "The person's automations, prompts Mako runs as Threads on a trigger or Run now; call it when the person asks, or as an Apex for a routine of your area you keep repeating. list (with a definition guide), get, runs and proposal read. disable and run_now act on full access, else once allowed. create, update, delete and enable propose: the person decides, you hear later, so go on. to says where runs go: an Apex's create goes to itself unless it names another; route suits events that vary, never a schedule.",
     fields: {
       project: "Default: this Thread's.",
       definition: "create: all of it; update: what changes.",

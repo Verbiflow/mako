@@ -31,7 +31,8 @@ import { worktreeSlug, type ThreadWorktree, type WorktreeStart, type WorktreeRev
 import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORKTREES, railInventory, railRef, railSuiteRemoval } from "./mock-rail-worktrees"
 import { mockStorage } from "./mock-storage"
 import { mockProjects } from "./mock-projects"
-import { mockApexes } from "./mock-apexes"
+import { mockApexes, mockRoutingRecords } from "./mock-apexes"
+import type { RoutingRecord } from "@mako/host/contracts/routing"
 import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
 import type { ThreadMarkChange, ThreadMarkEntry } from "@mako/host/contracts/thread-marks"
@@ -670,8 +671,13 @@ export function installMockBridge() {
       },
       backs: () => [...backCalls],
       /** A message arrives in a conversation as its harness took it (another Apex's mail, say), and its turn ends. */
-      prompt(conversation: string, text: string) {
-        pushLive(conversation, [{ kind: "user", requestId: crypto.randomUUID(), text }, { kind: "text", id: crypto.randomUUID(), text: "On it." }], true)
+      prompt(conversation: string, text: string, requestId: string = crypto.randomUUID()) {
+        pushLive(conversation, [{ kind: "user", requestId, text, at: Date.now() }, { kind: "text", id: crypto.randomUUID(), text: "On it." }], true)
+        return true
+      },
+      /** The host's routing record of a task in a conversation, as `mako:routing-of` would read it. */
+      routed(record: RoutingRecord) {
+        mockRoutingRecords.push(record)
         return true
       },
       /** A line of Mako's in a transcript, as `recordNote` writes one: a move for a limit, say. */

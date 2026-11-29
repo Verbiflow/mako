@@ -92,6 +92,31 @@ assert.equal(tooSlow.level, "unsure", "a slow model is no answer")
 assert.ok(Date.now() - started < ROUTE_TIMEOUT_MS + 1_000, "and it's not waited past the timeout")
 assert.equal(runs.at(-1)!.outcome, "failed")
 
+// Unsure names the two it could be, which a routed run's line offers; one it wasn't offered drops both.
+slow = false
+reply = '{"to":"app-mobile","level":"unsure","also":"app-backend","why":"the app or the API","cluster":"orders prices"}'
+assert.deepEqual(await router.route({ text: "Orders show a hundred times the right price", folder: "/p/app" }), { level: "unsure", why: "the app or the API", cluster: "orders prices", could: ["t-mobile", "t-backend"] })
+reply = '{"to":"app-mobile","level":"unsure","also":"app-elsewhere","why":"vague","cluster":"misc"}'
+assert.equal("could" in (await router.route({ text: "Something vague about prices somewhere in it", folder: "/p/app" })), false)
+
+// An automation's run reads how its last few went (`recent`), a correction by the person included, and its spend says so.
+const withRecords = new ApexRouter({
+  apexes: () => apexes,
+  recent: () => [],
+  working: () => false,
+  model: async () => model,
+  record: (run) => runs.push(run),
+  records: () => ({ recent: (key, handleOf) => (key === "automation:/p/app#issues" ? [{ task: "Orders 500s", to: handleOf("t-backend") ?? null, level: "likely", by: "person" }] : []) }),
+  now: () => clock,
+})
+reply = '{"to":"app-backend","level":"clear","also":null,"why":"the person sent the last one to Backend","cluster":"orders api"}'
+await withRecords.route({ text: "github issues: Orders return 500 when the cart is empty", folder: "/p/app", source: "github", sourceKey: "automation:/p/app#issues" })
+const routed = JSON.parse(asked.at(-1)!.prompt)
+assert.equal(routed.source, "github")
+assert.deepEqual(routed.recent, [{ task: "Orders 500s", to: "app-backend", level: "likely", by: "person" }])
+assert.match(ROUTER_INSTRUCTIONS, /by: person\) shows where such work belongs/)
+assert.equal(runs.at(-1)!.trigger, "An automation's run")
+
 // No utility model connected: nothing to offer.
 connected = false
 assert.deepEqual(await router.route({ text: "A fresh task with no model connected to route it", folder: "/p/app" }), { level: "unsure", why: "no utility model connected" })

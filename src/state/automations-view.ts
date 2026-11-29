@@ -11,7 +11,8 @@ import { viewer } from "@/state/viewer"
  * (its runs and proposals), the starting points for a new one, or the editor. Each is a page of the one pane; Escape
  * goes back a page, and from the list back to the conversation.
  */
-export type AutomationsFilter = "all" | "scheduled" | "needs" | "paused"
+/** `apex:<handle>`: the automations whose runs go to that Apex (`to`). */
+export type AutomationsFilter = "all" | "scheduled" | "needs" | "paused" | `apex:${string}`
 
 /** Where an editor's definition came from, which its heading says. */
 export type DraftSource = "blank" | "template" | "thread" | "duplicate" | "existing"

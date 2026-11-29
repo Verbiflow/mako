@@ -16,7 +16,10 @@ import { ASK_TOUCH, runChoice, type AskCard as AskWords } from "@/lib/ask-card"
 import { formatRelative, workspaceName } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { agentAskCard } from "@/state/agent-asks"
-import { checkPlan, planKey, type PlanAsk } from "@/state/apexes"
+import { checkPlan, openNewApex, planKey, type PlanAsk } from "@/state/apexes"
+import { inboxView } from "@/state/inbox-view"
+import { muteCluster } from "@/state/routing"
+import { clusterWords, type ClusterProposal } from "@mako/host/contracts/routing"
 import { automations, proposalById, useAutomations } from "@/state/automations"
 import { answerFin, type FinAnswer } from "@/state/fin-asks"
 import { answerApproval, openInboxItem, type AgentAskInboxItem, type ApprovalInboxItem, type FinInboxItem, type InboxAsk, type ReadInboxItem } from "@/state/inbox"
@@ -339,6 +342,42 @@ export function AutomationFailRow({ rowKey, name, why, at, selected, onSelect, o
       <span className={cn(ROW_META, "hidden shrink-[4] @md/list:block")}>Automation</span>
       <span className="min-w-0 flex-1 truncate text-label text-negative/90">{why ?? "Failed"}</span>
       <span className={cn(ROW_AGE, "w-14")}>{formatRelative(at)}</span>
+    </ListRow>
+  )
+}
+
+/** "Billing alerts" from the router's "billing alerts": a cluster's words as a name, its first letter up. */
+function clusterName(cluster: string): string {
+  const words = cluster.trim().replace(/\s+/g, " ")
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/**
+ * "New Apex: Billing alerts?": tasks no Apex took that share a topic (`ClusterProposal`), as one proposal with its
+ * evidence and one action. Make it opens New Apex with the name, the folder and a drafted description; × waves it off
+ * for 30 days. Never for one task: that would be a question on every unmatched one.
+ */
+export function ClusterRow({ proposal, now, selected, onSelect }: { proposal: ClusterProposal; now: number; selected: boolean; onSelect: (key: string) => void }) {
+  const key = `cluster:${proposal.key}`
+  const name = clusterName(proposal.cluster)
+  return (
+    <ListRow rowKey={key} selected={selected} data-inbox-cluster={proposal.key} onClick={() => onSelect(key)} className="h-auto flex-col items-stretch gap-1 py-2">
+      <div className="flex h-5 min-w-0 items-center gap-2">
+        <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+          <ApexMark className="size-3.5" />
+        </span>
+        <span className="min-w-0 shrink truncate text-ui font-medium text-foreground">New Apex: {name}?</span>
+        <span className={cn(ROW_META, "min-w-0 shrink-[4] truncate")}>{clusterWords(proposal, now)}</span>
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          <Choice n={1} answer="make" primary disabled={false} onClick={() => { inboxView.close(); openNewApex(proposal.folder, { key: proposal.key, name }) }}>
+            Make it
+          </Choice>
+          <IconAction label="Not now: quiet for 30 days" onClick={() => muteCluster(proposal.key)} data-inbox-cluster-mute="">
+            <XIcon className="size-3.5" />
+          </IconAction>
+        </span>
+      </div>
+      <p className={cn("pl-7 text-ui", selected ? "line-clamp-5 text-foreground" : "line-clamp-1 text-muted-foreground")}>{proposal.titles.join(" · ")}</p>
     </ListRow>
   )
 }
