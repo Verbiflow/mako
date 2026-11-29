@@ -429,7 +429,9 @@ async function apexesKept(): Promise<void> {
     later = 3_600_001
     const next = await world.agents.send(app.caller, { to: "apex:claude apex", text: "Whose is rates.ts? (five)", clientKey: "k5" })
     assert.ok(!("refused" in next), `an hour on, the next goes: ${JSON.stringify(next)}`)
-    assert.equal(world.store.apexSends(...pair, 0).length, 1, "and the answered ones an hour old are gone")
+    // Answered ones stay a week, for the Overview's Between Apexes list; the limit counts only this hour's.
+    assert.equal(world.store.apexSends(...pair, 0).length, 4, "the answered ones an hour old are kept for the week")
+    assert.equal(world.store.apexSends(...pair, Date.now() + later - 3_600_000).length, 1, "and this hour holds only the new one")
     await world.settle()
     assert.equal(replies(), 4)
     assert.deepEqual(world.store.owedApexMessages(), [])
