@@ -10,7 +10,6 @@ import type { RecordRoot } from "../packages/sessions/src/harness-records.ts"
 import { RecordStore, taggedRow } from "../packages/sessions/src/record-store.ts"
 import { makoRecords, streamFiles, streamsOf, streamsRoot, STREAMS_ROOT, withStreams } from "../packages/sessions/src/record-streams.ts"
 import { newestWriter, outdatedText, writersOf } from "../packages/sessions/src/record-writers.ts"
-import type { SupersedePlan } from "../packages/sessions/src/record-supersede.ts"
 import { storeReader } from "./decode-compare.ts"
 
 /**
@@ -48,11 +47,6 @@ import { storeReader } from "./decode-compare.ts"
  *                                          not, each capture's intent and its owner's standing, and the packs' dead space
  *   repack [--quiet-minutes n] [--sweep]   drop what deleted sessions and captures cut short left, lay quiet sessions
  *                                          out together, compact packs; --sweep looks for unnamed chunks now
- *   supersede [--dry-run] [--vacuum]       a store of reading copies (the default here: ~/.mako/records/copies/store)
- *                                          drops each copy's versions but its newest and the one the account holds,
- *                                          then repacks: what only they named is dropped and mostly dead packs
- *                                          rewritten; --dry-run reads the store read-only and says what that would
- *                                          drop and give back; --vacuum gives the index's freed pages back to the disk
  *   stats                                  units, versions, chunks, bytes before and after compression
  *   verify                                 read every chunk back and check its hash
  *
@@ -71,7 +65,6 @@ const flag = (name: string): boolean => {
   if (at >= 0) args.splice(at, 1)
   return at >= 0
 }
-const storeGiven = args.includes("--store")
 const folder = resolve(option("--store") ?? makoRecords())
 const streams = streamsRoot(folder)
 const home = resolve(option("--home") ?? homedir())
@@ -130,53 +123,6 @@ if (command === "orphans") {
   for (const chunk of report.listed)
     console.log(`  ${chunk.hash.toString("hex").slice(0, 16)}  ${String(chunk.pack).padStart(8, "0")}.pack:${chunk.offset}  ${chunk.stored} bytes  ${chunk.verdict}: ${chunk.reason}`)
   if (listing && report.unnamed > report.listed.length) console.log(`  … and ${report.unnamed - report.listed.length} more (--limit n)`)
-  process.exit(0)
-}
-
-// Before the store opens, which would migrate it: a dry run reads the store read-only and writes nothing.
-if (command === "supersede") {
-  const { planSupersede } = await import("../packages/sessions/src/record-supersede.ts")
-  const copies = storeGiven ? folder : join(makoRecords(), "copies", "store")
-  const size = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MiB`
-  const said = (found: SupersedePlan) => {
-    if (json) return console.log(JSON.stringify(found, null, 2))
-    console.log(`${copies}: ${found.versions.held} versions, ${found.chunks.held} chunks (read in ${found.ms} ms)`)
-    console.log(`  versions dropped  ${found.versions.dropped} of ${found.units} units; ${found.versions.kept} kept (each unit's newest whole version on, and the one the account holds)`)
-    console.log(`  index rows        ${size(found.rowBytes)} (${size(found.chunkListBytes)} of chunk lists); the index file is ${size(found.sqlite.bytes)}, ${size(found.sqlite.freeBytes)} free`)
-    console.log(`  chunks dropped    ${found.chunks.dropped}, ${size(found.chunks.droppedBytes)} in the packs; ${found.chunks.unnamed} named by no version already (${size(found.chunks.unnamedBytes)}), left to the repack's sweep`)
-    console.log(`  packs             ${found.packs.files} files, ${size(found.packs.bytes)}; live ${size(found.packs.liveBefore)} → ${size(found.packs.liveAfter)}; the repack gives back ${size(found.packs.returned)}`)
-  }
-  if (dryRun) {
-    const { DatabaseSync } = await import("node:sqlite")
-    const db = new DatabaseSync(join(copies, "records.sqlite"), { readOnly: true })
-    try {
-      said(planSupersede(db, copies))
-    } finally {
-      db.close()
-    }
-    process.exit(0)
-  }
-  const copiesStore = new RecordStore(copies, new NativeStores(false), { newestOnly: true })
-  try {
-    const dropped = await copiesStore.supersede()
-    console.log(`${dropped.versions} superseded versions of ${dropped.units} units dropped in ${dropped.ms} ms`)
-    const report = await copiesStore.repack({ group: false })
-    if (!report.ran) console.log("Another repack holds the store's repack lock: the chunks wait for the next")
-    else console.log(`${report.dropped} chunks dropped (${size(report.droppedBytes)}), ${report.copied} copied (${size(report.copiedBytes)}), ${report.packsRemoved} packs removed; packs ${size(report.packBytesBefore)} → ${size(report.packBytesAfter)} in ${report.ms} ms`)
-  } finally {
-    await copiesStore.close()
-  }
-  if (flag("--vacuum")) {
-    const { DatabaseSync } = await import("node:sqlite")
-    const db = new DatabaseSync(join(copies, "records.sqlite"), { timeout: 60_000 })
-    try {
-      const before = (await stat(join(copies, "records.sqlite"))).size
-      db.exec("VACUUM")
-      console.log(`Index ${size(before)} → ${size((await stat(join(copies, "records.sqlite"))).size)}`)
-    } finally {
-      db.close()
-    }
-  }
   process.exit(0)
 }
 

@@ -254,7 +254,7 @@ export function packSpace(db: DatabaseSync, folder: string): PackSpace[] {
 }
 
 /** The store's packs and their sizes on disk, oldest first. */
-export function packFiles(folder: string): Array<{ pack: number; bytes: number }> {
+function packFiles(folder: string): Array<{ pack: number; bytes: number }> {
   const packs = join(folder, "packs")
   let names: string[] = []
   try {

@@ -20,7 +20,6 @@ import { declareStoreFormat, guardStoreWrites, inspectStoreFormat, NewerStoreErr
 import { STREAMS_ROOT } from "./record-streams.js"
 import { DROPPED, repackStore, VERSIONS_ADDED, type RepackOptions, type RepackReport } from "./record-repack.js"
 import { IntentOwner } from "./record-intents.js"
-import { planSupersede, supersededPage, supersededTable, type SupersedePlan } from "./record-supersede.js"
 import { EVIDENCE_RULES, givenVersion, mergeWriters, outdatedOf, restoreGate, STREAM_RUNTIME_SCAN, writersOf, type InstalledReading, type OutdatedRuntime, type RecordWriter, type RecordWriterRule, type SessionWriters, SessionWritersSchema, type WriterEvidence, type WriterScan, type WriterSource } from "./record-writers.js"
 import type { RecordRef } from "./entries.js"
 import { namesBuild } from "./runtime-version.js"
@@ -105,7 +104,7 @@ const TableColumnsSchema = z.object({ name: z.string() }).array()
 const UnitShiftsSchema = z.object({ key: z.string(), shift: z.number() }).array()
 /** One side of a version where two copies part: what a conflict names. */
 const VersionSideSchema = z.object({ seq: z.number(), kind: z.string(), size: z.number(), chunks: z.instanceof(Uint8Array) }).optional()
-const ExportRowSchema = ExportUnitSchema.extend({ ...EXPORT_VERSION_COLUMNS, shift: z.number(), held: z.number() })
+const ExportRowSchema = ExportUnitSchema.omit({ held: true }).extend({ ...EXPORT_VERSION_COLUMNS, shift: z.number() })
 
 /** Rows an export reads at once (`RecordStore.exportSteps`): a few ms of the loop, however large its batch. */
 const EXPORT_ROWS_A_READ = 500
@@ -113,8 +112,6 @@ const EXPORT_ROWS_A_READ = 500
 const EXPORT_UNITS_A_READ = 2_000
 /** Units whose remote heads a write notes between turns of the loop (`RecordStore.remoteHolds`). */
 const REMOTE_HEADS_A_TURN = 500
-/** Superseded versions one turn of `RecordStore.supersede` drops: a copy's chunk lists are a few KB to tens of KB each. */
-const SUPERSEDE_A_TURN = 500
 
 /** A version as it crosses to another store: its bytes in hex. */
 function exportedVersion(version: z.infer<typeof ExportVersionSchema>): RecordVersion {
@@ -559,11 +556,6 @@ const VersionRowSchema = z.object({
   writer: z.string().nullable(), writer_source: z.enum(["record", "observed"]).nullable(),
 })
 const ContentVersionSchema = z.object({ seq: z.number(), kind: VersionKindSchema, chunks: Blob })
-/** A unit's whole version a newest-only store keeps (`dropVersion`). */
-const WholeVersionSchema = z.object({ seq: z.number(), chunks: Blob }).optional()
-/** What a remote is known to hold of a unit (`remoteHeadOf`). */
-const RemoteUnitHeadSchema = z.object({ unit: z.number(), head: z.number() }).optional()
-const RemoteHeadSchema = z.object({ head: z.number() }).optional()
 const SizedVersionSchema = z.object({ kind: VersionKindSchema, size: z.number() })
 const ChunkPlaceSchema = z.object({ pack: z.number(), offset: z.number(), stored: z.number(), size: z.number(), codec: z.union([z.literal(0), z.literal(1)]) })
 const ChunkEntrySchema = ChunkPlaceSchema.extend({ hash: Blob })
@@ -906,20 +898,7 @@ export interface RecordStoreOptions {
   writer?: string
   /** Called at each step of a capture's writes; a test stops there to kill the process. */
   step?: (step: CaptureStep) => void | Promise<void>
-  /**
-   * Keeps only what a reader reads of each unit: its versions from its newest whole one on, and the one each remote
-   * holds, whose chunks a push needn't carry again. A device's reading copies (`ReadingCopies`): each is rewritten
-   * whole every few seconds while its Session works, and kept every version before, 207,016 of them taking 5.7 GB for
-   * 1.5 GB of copies on one Mac. A version a capture supersedes goes in the same transaction, unless a remote holds
-   * it; one a remote held goes once it holds a newer whole one. A push sends each unit from its newest whole version
-   * only, numbered as the remote's next (`exportSteps`), so an offline week goes up as one version a copy. Versions
-   * superseded before (by a build that kept them) stay until `supersede` drops them.
-   */
-  newestOnly?: boolean
 }
-
-/** The units a newest-only store's export numbered past a gap, by `<remote>\n<session>\n<unit key>`: the remote's number for the first version it sent, and the shift from this store's numbers. */
-type Renumbered = { from: number; shift: number }
 
 export class RecordStore {
   readonly folder: string
@@ -948,10 +927,6 @@ export class RecordStore {
   private readonly intents = new WeakMap<CaptureReport, CaptureIntent>()
   private intentsTaken = 0
   private readonly step: RecordStoreOptions["step"]
-  /** `RecordStoreOptions.newestOnly`. */
-  private readonly newestOnly: boolean
-  /** What `exportSteps` numbered past a gap, for `remoteHolds` to note once the remote took it. */
-  private readonly renumbered = new Map<string, Renumbered>()
 
   /** How the restore running opens its destination's databases (`RestoreInput.stores`). */
   private writer: NativeStores
@@ -981,7 +956,6 @@ export class RecordStore {
   constructor(folder: string, private readonly stores: NativeStores, options: RecordStoreOptions = {}) {
     this.formatWriter = options.writer
     this.step = options.step
-    this.newestOnly = options.newestOnly ?? false
     this.writer = stores
     this.folder = folder
     this.owner = new IntentOwner(folder)
@@ -1815,61 +1789,6 @@ export class RecordStore {
     return repackStore({ folder: this.folder, packs: this.packs, turn: (work) => this.serially(work), format: SCHEMA_VERSION }, options)
   }
 
-  /** What `supersede` would drop and give back, read only (`planSupersede`). */
-  supersedePlan(): SupersedePlan {
-    return planSupersede(this.committedConnection().db, this.folder)
-  }
-
-  /**
-   * Drops the versions a newest-only store keeps no more (`record-supersede.ts`): each unit's before its newest whole
-   * one, but where a remote holds it. What a build that kept every version left; `newestOnly` drops what it
-   * supersedes itself as it goes. A page of versions to a transaction under the store's turn, each judged again as
-   * the store stands then, so a capture or push meanwhile is never undone, and a run cut short or run again drops
-   * only what's left. Their chunks become candidates for the repack, which drops those no version names (`repack`).
-   */
-  async supersede(): Promise<{ versions: number; units: number; ms: number }> {
-    this.writable()
-    const started = Date.now()
-    const { DatabaseSync } = process.getBuiltinModule("node:sqlite")
-    // The list on a read-only connection of its own: its temporary table is never the store's.
-    const list = new DatabaseSync(join(this.folder, "records.sqlite"), { readOnly: true, timeout: STORE_WRITE_WAIT_MS })
-    const units = new Set<number>()
-    let versions = 0
-    try {
-      supersededTable(list)
-      let after = { unit: -1, seq: -1 }
-      for (;;) {
-        const page = supersededPage(list, after, SUPERSEDE_A_TURN)
-        const last = page.at(-1)
-        if (!last) break
-        after = last
-        versions += await this.serially(() => this.written(() => {
-          let dropped = 0
-          const wholes = new Map<number, { seq: number; chunks: Uint8Array } | null>()
-          const orphaned = new Map<number, Set<string>>()
-          for (const { unit, seq } of page) {
-            let whole = wholes.get(unit)
-            if (whole === undefined) {
-              whole = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(unit)) ?? null
-              wholes.set(unit, whole)
-            }
-            if (!whole || seq >= whole.seq || this.remoteHeld(unit, seq)) continue
-            const seen = orphaned.get(unit) ?? new Set<string>()
-            orphaned.set(unit, seen)
-            if (this.dropVersion(unit, seq, whole.chunks, seen)) {
-              dropped += 1
-              units.add(unit)
-            }
-          }
-          return dropped
-        }))
-      }
-    } finally {
-      list.close()
-    }
-    return { versions, units: units.size, ms: Date.now() - started }
-  }
-
   // Crossing between stores
 
   /** What this store holds of a session: each unit's newest `seq`, by key, for another store's `exportSession`. */
@@ -1918,13 +1837,11 @@ export class RecordStore {
       const most = Math.min(EXPORT_ROWS_A_READ, wanted - rows.length)
       const through = z.object({ unit: z.number() }).optional()
         .parse(this.committedRead("SELECT unit FROM session_units WHERE session = ? AND unit > ? ORDER BY unit LIMIT 1 OFFSET ?").get(found.id, after.unit, EXPORT_UNITS_A_READ - 1))?.unit
-      // A newest-only store sends each unit from its newest whole version on: what came before it, a reader never reads.
-      const newest = this.newestOnly ? "AND v.seq >= coalesce((SELECT max(w.seq) FROM versions w WHERE w.unit = u.id AND w.seq <= u.head AND w.kind != 'append'), 0)" : ""
-      const read = ExportRowSchema.array().parse(this.committedRead(`SELECT u.id, u.key, u.role, u.head, u.seen_path, u.places, coalesce(r.shift, 0) AS shift, coalesce(r.head, -1) AS held,
+      const read = ExportRowSchema.array().parse(this.committedRead(`SELECT u.id, u.key, u.role, u.head, u.seen_path, u.places, coalesce(r.shift, 0) AS shift,
           v.seq, v.kind, v.at, v.size, v.digest, v.tail, v.chunks, v.detail, v.writer, v.writer_source
         FROM session_units su JOIN units u ON u.id = su.unit
         LEFT JOIN remote_session_units r ON r.remote = ? AND r.session = su.session AND r.unit = u.id
-        JOIN versions v ON v.unit = u.id AND v.seq > coalesce(r.head, -1) ${newest}
+        JOIN versions v ON v.unit = u.id AND v.seq > coalesce(r.head, -1)
         WHERE su.session = ? AND su.unit >= ? AND su.unit <= ? AND (su.unit > ? OR v.seq > ?) AND u.head > coalesce(r.head, -1) ORDER BY su.unit, v.seq LIMIT ?`)
         .all(remote, found.id, after.unit, through ?? Number.MAX_SAFE_INTEGER, after.unit, after.seq, most))
       rows.push(...read)
@@ -1936,22 +1853,14 @@ export class RecordStore {
     }
     const more = rows.length > limit ? rows.pop() : undefined
     const bundled: RecordUnit[] = []
-    let current: { id: number; unit: RecordUnit; shift: number } | undefined
+    let current: { id: number; unit: RecordUnit } | undefined
     for (const row of rows) {
       if (current?.id !== row.id) {
-        current = { id: row.id, unit: { key: row.key, role: row.role, path: row.seen_path, places: row.places, versions: [] }, shift: row.shift }
+        current = { id: row.id, unit: { key: row.key, role: row.role, path: row.seen_path, places: row.places, versions: [] } }
         bundled.push(current.unit)
-        // A newest-only unit whose versions since the remote's were superseded: its newest goes as the remote's next,
-        // so the remote takes it by the one rule, with no gap. `remoteHolds` notes the shift once it took it.
-        if (this.newestOnly && row.kind !== "append" && row.seq !== row.held + 1) {
-          const from = row.held + row.shift + 1
-          current.shift = from - row.seq
-          this.renumbered.set(`${remote}\n${found.id}\n${row.key}`, { from, shift: current.shift })
-        } else if (this.newestOnly) this.renumbered.delete(`${remote}\n${found.id}\n${row.key}`)
       }
-      // Numbered as the remote numbers the unit: shifted past a line of it this store lost (`rebased`), or past
-      // versions a newest-only store dropped.
-      current.unit.versions.push(exportedVersion({ ...row, seq: row.seq + current.shift }))
+      // Numbered as the remote numbers the unit: shifted past a line of it this store lost (`rebased`).
+      current.unit.versions.push(exportedVersion({ ...row, seq: row.seq + row.shift }))
     }
     if (!more) return { bundle: { ...this.sessionHead(found.id, harness, nativeId, found.layout), units: bundled }, cursor: null }
     // A unit taken whole moves the cursor past it; one cut short is the next batch's first, taken up past what the
@@ -2010,16 +1919,7 @@ export class RecordStore {
         // A push's batch names up to 10,000 units: the loop turns between parts of it, the write lock kept.
         for (let from = 0; from < heads.length; from += REMOTE_HEADS_A_TURN) {
           if (from > 0) await new Promise((resolve) => setImmediate(resolve))
-          for (const [key, head] of heads.slice(from, from + REMOTE_HEADS_A_TURN)) {
-            // What a newest-only export numbered past a gap: noted with its shift once the remote took it.
-            const named = `${remote}\n${session}\n${key}`
-            const renumbered = "holdings" in held ? undefined : this.renumbered.get(named)
-            if (renumbered) this.renumbered.delete(named)
-            const before = this.newestOnly && !("holdings" in held) ? this.remoteHeadOf(remote, session, harness, key) : undefined
-            if (renumbered && head >= renumbered.from) this.noteRenumbered(remote, session, harness, key, head - renumbered.shift, renumbered.shift)
-            else this.noteRemoteHead(remote, session, harness, key, head - (shifts.get(key) ?? 0), shifts.get(key) ?? 0)
-            if (before) this.dropOnceHeldPast(remote, session, before)
-          }
+          for (const [key, head] of heads.slice(from, from + REMOTE_HEADS_A_TURN)) this.noteRemoteHead(remote, session, harness, key, head - (shifts.get(key) ?? 0), shifts.get(key) ?? 0)
         }
         this.db.exec("COMMIT")
       } catch (error) {
@@ -2095,31 +1995,6 @@ export class RecordStore {
     const session = this.sessionId(harness, nativeId, false)
     if (session === null) return 0
     return z.object({ pulled: z.number() }).optional().parse(this.prepared("SELECT pulled FROM remote_sessions WHERE remote = ? AND session = ?").get(remote, session))?.pulled ?? 0
-  }
-
-  /** `head` in this store's numbers, and `shift` set anew: what a newest-only export numbered past a gap (`exportSteps`). */
-  private noteRenumbered(remote: string, session: number, harness: string, key: string, head: number, shift: number): void {
-    this.prepared(`INSERT INTO remote_session_units (remote, session, unit, head, shift) SELECT ?, ?, id, ?, ? FROM units WHERE harness = ? AND key = ?
-      ON CONFLICT (remote, session, unit) DO UPDATE SET head = excluded.head, shift = excluded.shift WHERE excluded.head > head`).run(remote, session, head, shift, harness, key)
-  }
-
-  /** The unit, and the head `remote` was known to hold of it for the session; null where it held none. */
-  private remoteHeadOf(remote: string, session: number, harness: string, key: string): { unit: number; head: number } | null {
-    return RemoteUnitHeadSchema.parse(this.prepared("SELECT r.unit, r.head FROM remote_session_units r JOIN units u ON u.id = r.unit WHERE r.remote = ? AND r.session = ? AND u.harness = ? AND u.key = ?").get(remote, session, harness, key)) ?? null
-  }
-
-  /**
-   * In a newest-only store, the version `remote` held before a push (`before`), dropped once it holds a newer whole
-   * one: no reader reads it, and no push carries its chunks again. Kept while it's the unit's head, or another remote
-   * still holds it.
-   */
-  private dropOnceHeldPast(remote: string, session: number, before: { unit: number; head: number }): void {
-    const now = RemoteHeadSchema.parse(this.prepared("SELECT head FROM remote_session_units WHERE remote = ? AND session = ? AND unit = ?").get(remote, session, before.unit))
-    if (!now || now.head <= before.head) return
-    const whole = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND seq > ? AND seq <= ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(before.unit, before.head, now.head))
-    if (!whole) return
-    if (this.prepared("SELECT 1 FROM remote_session_units WHERE unit = ? AND head = ? AND NOT (remote = ? AND session = ?) LIMIT 1").get(before.unit, before.head, remote, session)) return
-    this.dropVersion(before.unit, before.head, whole.chunks)
   }
 
   /** `head` in this store's numbers; `shift`, how the remote numbers what's past it (`rebased`). */
@@ -2819,37 +2694,6 @@ export class RecordStore {
     this.prepared("UPDATE units SET head = ? WHERE id = ?").run(seq, unit.id)
     this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(VERSIONS_ADDED)
     unit.head = seq
-    // A whole version supersedes the one before it: kept only while a remote holds it (`newestOnly`).
-    if (this.newestOnly && kind !== "append" && seq > 0 && !this.remoteHeld(unit.id, seq - 1)) this.dropVersion(unit.id, seq - 1, chunks)
-  }
-
-  /** Whether any remote is known to hold the unit's version `seq` as its head there (`remoteHolds`). */
-  private remoteHeld(unit: number, seq: number): boolean {
-    return Boolean(this.prepared("SELECT 1 FROM remote_session_units WHERE unit = ? AND head = ? LIMIT 1").get(unit, seq))
-  }
-
-  /**
-   * Drops a superseded version of a newest-only store, in the transaction under way: its chunks that `staying` (a
-   * version kept) doesn't name become candidates for the repack, which drops each once no version names it, as it
-   * does a forgotten session's (`forget`). No drop generation is raised: a capture that names one again takes it out
-   * of the candidates (`namedAgain`), and the repack raises it when it drops. False when there was no such version.
-   */
-  private dropVersion(unit: number, seq: number, staying: Uint8Array, orphaned: Set<string> = new Set()): boolean {
-    const found = ContentVersionSchema.optional().parse(this.prepared("SELECT seq, kind, chunks FROM versions WHERE unit = ? AND seq = ?").get(unit, seq))
-    if (!found) return false
-    // `orphaned`: hashes made candidates already, by a version dropped before this one in the same transaction.
-    if (!orphaned.size) for (let at = 0; at < staying.length; at += HASH_BYTES) orphaned.add(Buffer.from(staying.buffer, staying.byteOffset + at, HASH_BYTES).toString("latin1"))
-    const orphan = this.prepared("INSERT OR IGNORE INTO orphans (hash) VALUES (?)")
-    const list = Buffer.from(found.chunks)
-    for (let at = 0; at < list.length; at += HASH_BYTES) {
-      const hash = list.subarray(at, at + HASH_BYTES)
-      const named = hash.toString("latin1")
-      if (orphaned.has(named)) continue
-      orphaned.add(named)
-      orphan.run(hash)
-    }
-    this.prepared("DELETE FROM versions WHERE unit = ? AND seq = ?").run(unit, seq)
-    return true
   }
 
   /**

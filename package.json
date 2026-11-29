@@ -138,7 +138,6 @@
     "bench:backfill": "tsx scripts/bench-backfill.ts",
     "bench:orphans": "npm run -s build --workspace @mako/sessions && tsx scripts/bench-orphans.ts",
     "bench:copy-reader": "npm run -s build --workspace @mako/sessions && node packages/sessions/test/bench-copy-reader.mjs",
-    "bench:copies-newest": "npm run -s build --workspace @mako/sessions && node packages/sessions/test/bench-copies-newest.mjs",
     "bench:cursor-fork": "tsx scripts/bench-cursor-fork.ts",
     "bench:cursor-idle": "npm run build:electron && tsx scripts/bench-cursor-idle.ts",
     "bench:archive-migration": "tsx scripts/bench-archive-migration.ts",
