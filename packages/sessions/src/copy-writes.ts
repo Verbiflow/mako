@@ -1,0 +1,129 @@
+import { createHash } from "node:crypto"
+import { open, rename, type FileHandle } from "node:fs/promises"
+import { statRecord } from "./record-files.js"
+import type { RewrittenFile } from "./record-store.js"
+
+/** The most of a copy read to find its first line's end: a header is a few hundred bytes. */
+const HEADER_MOST = 64 * 1024
+
+/**
+ * A copy written: its bytes, the whole file's digest, what of the copy before it the writer kept, where there was one,
+ * and whether it was written in place or is at `temporary`, for `placeCopy`.
+ */
+export type WrittenCopy = { bytes: number; digest: Buffer; kept: Pick<RewrittenFile, "was" | "kept"> | null; inPlace: boolean }
+
+/**
+ * Writes a reading copy's next version at `file`, `head` (its first line, newline and all) and then each slice of
+ * `body`, byte for byte what writing it from the start writes, and finds what of the copy before it it kept: the body's
+ * bytes up to the first that differs. The capture after it takes the chunks of those from the version it holds
+ * (`RewrittenFile`), so a copy that only grew hashes only what's new.
+ *
+ * Where the head is as long as the one before, the copy is written in place: the body from its first byte that differs
+ * on, then the head, last. A write cut short leaves the head before, whose stamp is out of date, so the copy is written
+ * again, and the capture, finding the file other than the writer left it, reads it whole. Otherwise the copy is
+ * written whole at `temporary`, and moved over the one before.
+ */
+export async function writeCopy(file: string, temporary: string, head: Buffer, body: AsyncIterable<readonly Uint8Array[]>): Promise<WrittenCopy> {
+  const before = await open(file, "r+").catch(() => null)
+  try {
+    const was = before ? await statRecord(file, await before.stat()) : null
+    const beforeHead = before && was ? await headLength(before) : null
+    const shift = beforeHead === null ? 0 : head.length - beforeHead
+    const inPlace = before !== null && beforeHead !== null && shift === 0
+    const out = inPlace ? before : await open(temporary, "w")
+    try {
+      const digest = createHash("sha256").update(head)
+      let at = head.length
+      // The first byte of the body that isn't the copy before's; null while every one so far is.
+      let differs: number | null = beforeHead === null ? at : null
+      if (!inPlace) await out.write(head, 0, head.length, 0)
+      for await (const parts of body) {
+        let length = 0
+        for (const part of parts) {
+          digest.update(part)
+          length += part.byteLength
+        }
+        if (differs === null && before) {
+          const first = await firstDiffering(before, at - shift, parts, length)
+          if (first === null) {
+            if (!inPlace) await out.writev(parts, at)
+            at += length
+            continue
+          }
+          differs = at + first
+          if (inPlace) {
+            await out.truncate(differs)
+            await out.writev(after(parts, first), differs)
+            at += length
+            continue
+          }
+        }
+        await out.writev(parts, at)
+        at += length
+      }
+      differs ??= at
+      if (inPlace) {
+        await out.truncate(at)
+        await out.write(head, 0, head.length, 0)
+      }
+      return { bytes: at, digest: digest.digest(), kept: was && beforeHead !== null ? { was, kept: { from: head.length, to: differs, shift } } : null, inPlace }
+    } finally {
+      if (!inPlace) await out.close()
+    }
+  } finally {
+    await before?.close()
+  }
+}
+
+/** Moves a copy `writeCopy` wrote whole over the one before; a copy it wrote in place stays. */
+export async function placeCopy(file: string, temporary: string, written: WrittenCopy): Promise<void> {
+  if (!written.inPlace) await rename(temporary, file)
+}
+
+/** Bytes of a copy's first line, its newline included; null where it has none. */
+async function headLength(handle: FileHandle): Promise<number | null> {
+  const bytes = Buffer.allocUnsafe(HEADER_MOST)
+  const read = await readFully(handle, bytes, 0)
+  const end = bytes.subarray(0, read).indexOf(0x0a)
+  return end < 0 ? null : end + 1
+}
+
+/** Where in `parts` (`length` bytes) the first byte differing from `handle`'s bytes from `from` is; null where none does. */
+async function firstDiffering(handle: FileHandle, from: number, parts: readonly Uint8Array[], length: number): Promise<number | null> {
+  const held = Buffer.allocUnsafe(length)
+  const read = await readFully(handle, held, from)
+  let offset = 0
+  for (const part of parts) {
+    const against = held.subarray(offset, Math.min(read, offset + part.byteLength))
+    if (against.length === part.byteLength && against.equals(part)) {
+      offset += part.byteLength
+      continue
+    }
+    let index = 0
+    while (index < against.length && against[index] === part[index]) index += 1
+    return offset + index
+  }
+  return null
+}
+
+/** The bytes of `parts` from `offset` on. */
+function after(parts: readonly Uint8Array[], offset: number): Uint8Array[] {
+  const rest: Uint8Array[] = []
+  let at = 0
+  for (const part of parts) {
+    if (at + part.byteLength > offset) rest.push(at >= offset ? part : part.subarray(offset - at))
+    at += part.byteLength
+  }
+  return rest
+}
+
+/** Fills `into` from `position` on, as far as the file goes; the bytes read. */
+async function readFully(handle: FileHandle, into: Buffer, position: number): Promise<number> {
+  let read = 0
+  while (read < into.length) {
+    const { bytesRead } = await handle.read(into, read, into.length - read, position + read)
+    if (bytesRead === 0) break
+    read += bytesRead
+  }
+  return read
+}

@@ -149,13 +149,15 @@ export interface RecordChunk {
  * A record's plain bytes from `from` up to `until`, in chunks. A plain file
  * is read by position through the open `handle` its caller stat'ed, so a
  * replacement mid-read can't mix two files; a compressed one is decoded from
- * its start. Stopping the iteration stops the decoding.
+ * its start. Stopping the iteration stops the decoding. A plain file is read
+ * `piece` bytes at a time.
  */
 export async function* recordChunks(
   path: string,
   from: number,
   until: number,
-  handle?: FileHandle
+  handle?: FileHandle,
+  piece = CHUNK
 ): AsyncGenerator<RecordChunk> {
   if (from >= until) return
   if (recordEncoding(path) === "plain") {
@@ -163,7 +165,7 @@ export async function* recordChunks(
     try {
       let cursor = from
       while (cursor < until) {
-        const length = Math.min(CHUNK, until - cursor)
+        const length = Math.min(piece, until - cursor)
         const bytes = Buffer.allocUnsafe(length)
         const { bytesRead } = await own.read(bytes, 0, length, cursor)
         if (bytesRead === 0) return

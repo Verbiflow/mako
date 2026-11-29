@@ -143,6 +143,8 @@ const STORE_WRITE_RETRY_MS = 20
 const WRITE_BUSY_TIMEOUT_MS = 30_000
 /** How far back from an append cursor a capture checks that nothing before it was rewritten. */
 const TAIL_BYTES = 64 * 1024
+/** A rewritten file is read this much at a time (`storeRewritten`): most of the time, the first chunk or two are all it cuts before it takes the rest as it was. */
+const REWRITE_PIECE = 64 * 1024
 /** A capture that found nothing new is logged only when it took this long. */
 const SLOW_CAPTURE_MS = 50
 /** A long capture lets waiting work go first at its next slice; with none waiting, it commits what it took about this often. */
@@ -204,6 +206,31 @@ export interface CaptureInput {
    * long ago, by whichever build was installed then.
    */
   observed?: string
+  /**
+   * A file of `records.files` its writer has just written again knowing which of its bytes it kept (`RewrittenFile`):
+   * its capture hashes only the bytes that changed, and takes the chunks of the rest from the version it holds of the
+   * file as the writer found it.
+   */
+  rewritten?: RewrittenFile
+}
+
+/** A file as `statRecord` saw it. */
+export type FileSeen = { identity: string; mtimeMs: number; bytes: number }
+
+/**
+ * What a file's own writer knows of a rewrite of it: the file as it found it and as it left it, which bytes it kept,
+ * and the whole new file's digest, which it took as it wrote. Taken only where the store's version of the file is the
+ * file as the writer found it (`was`, the store's own sight of it), and the file is still as the writer left it (`is`);
+ * the file is read whole otherwise.
+ */
+export interface RewrittenFile {
+  path: string
+  was: FileSeen
+  is: FileSeen
+  /** Bytes `from` up to `to` of the file now are the bytes `shift` before them in the file as it was. */
+  kept: { from: number; to: number; shift: number }
+  /** SHA-256 of the whole file now. */
+  digest: Buffer
 }
 
 export interface CaptureReport {
@@ -553,6 +580,7 @@ const PinnedUnitSchema = UnitRowSchema.extend({ kind: VersionKindSchema, size: z
 const UnitKeySchema = z.object({ id: z.number(), key: z.string() })
 const CapturedAtSchema = z.object({ captured_at: z.number() })
 const UnitHeadSchema = z.object({ id: z.number(), key: z.string(), role: UnitRoleSchema, head: z.number(), kind: VersionKindSchema, size: z.number(), digest: Blob.nullable() })
+const ChunkSizeSchema = z.object({ size: z.number() })
 const HeadRowSchema = z.object({ kind: VersionKindSchema, size: z.number(), digest: Blob.nullable(), tail: Blob.nullable() })
 const VersionRowSchema = z.object({
   seq: z.number(), kind: VersionKindSchema, at: z.number(), size: z.number(), chunkBytes: z.number(), captured_at: z.number(), digest: Blob.nullable(),
@@ -2334,7 +2362,7 @@ export class RecordStore {
 
   // Capture
 
-  private async captureNow({ harness, nativeId, home, records, path: read, stamp, listing, observed }: CaptureInput): Promise<CaptureReport> {
+  private async captureNow({ harness, nativeId, home, records, path: read, stamp, listing, observed, rewritten }: CaptureInput): Promise<CaptureReport> {
     checkRoots(records.roots)
     const folders = rootFolders(records.roots)
     const started = Date.now()
@@ -2363,7 +2391,7 @@ export class RecordStore {
       const files = [...records.files.filter((path) => qualify(records.roots, path).startsWith(streams)), ...records.files.filter((path) => !qualify(records.roots, path).startsWith(streams))]
       let ownGone = false
       for (const path of files) {
-        const unit = await this.captureFile(harness, session, records, path, report)
+        const unit = await this.captureFile(harness, session, records, path, report, rewritten?.path === path ? rewritten : undefined)
         if (unit !== null) seen.add(unit)
         else if (own && path === read) ownGone = true
         await this.slice(report)
@@ -2413,7 +2441,7 @@ export class RecordStore {
     }
   }
 
-  private async captureFile(harness: string, session: number, records: SessionRecords, path: string, report: CaptureReport): Promise<number | null> {
+  private async captureFile(harness: string, session: number, records: SessionRecords, path: string, report: CaptureReport, rewritten?: RewrittenFile): Promise<number | null> {
     const seenPath = qualify(records.roots, path)
     const placed = records.place?.(plainRecordPath(seenPath)) ?? null
     const unit = this.unit(harness, placed?.key ?? plainRecordPath(seenPath), "file", session)
@@ -2436,7 +2464,11 @@ export class RecordStore {
         if (this.step) await this.step("versioned")
       } else report.unchanged += 1
     } else {
-      const { chunks, digest, tail } = await this.storeStream(recordChunks(path, 0, info.bytes), report, true, scan)
+      // The writer's word on what it kept is taken only for the version the store holds of the file as the writer found it.
+      const kept = rewritten && !scan && head?.kind === "replace" && head.size === rewritten.was.bytes && unit.seen_path === seenPath && sameSeen(rewritten.was, unit.seen_identity, unit.seen_mtime, unit.seen_bytes) && sameSeen(rewritten.is, info.identity, info.mtimeMs, info.bytes)
+        ? await this.storeRewritten(path, info.bytes, head, rewritten, report)
+        : null
+      const { chunks, digest, tail } = kept ?? (await this.storeStream(recordChunks(path, 0, info.bytes), report, true, scan))
       if (head && head.kind !== "delete" && head.digest?.equals(digest) && head.size === info.bytes) report.unchanged += 1
       else {
         this.addVersion(unit, "replace", 0, info.bytes, digest, tail, chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
@@ -2872,6 +2904,74 @@ export class RecordStore {
     }
     for (const chunk of chunker.end()) await this.storeChunk(chunk, hashes, report, sliced)
     return { chunks: Buffer.concat(hashes), digest: digest.digest(), tail: windowHash(window, size) }
+  }
+
+  /**
+   * A rewritten file's chunk list (`RewrittenFile`), cutting only the bytes that changed. Cut from the start, the file
+   * is cut as the version before it was from where a cut falls on one of that version's cuts inside the kept bytes:
+   * each cut depends only on the bytes since the one before. From there each of that version's chunks that ends inside
+   * the kept bytes is taken as it was (its last, cut by the file's end, never), and cutting goes on after the last.
+   * Null when the version's chunks can't be measured.
+   */
+  private async storeRewritten(path: string, size: number, head: Head, rewritten: RewrittenFile, report: CaptureReport): Promise<{ chunks: Buffer; digest: Buffer; tail: Buffer } | null> {
+    const { from, to, shift } = rewritten.kept
+    const list = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND seq = ?").get(head.unit, head.seq))
+    if (!list) return null
+    const before: Buffer[] = []
+    for (let at = 0; at < list.chunks.length; at += HASH_BYTES) before.push(Buffer.from(list.chunks.subarray(at, at + HASH_BYTES)))
+    const sized = this.prepared("SELECT size FROM chunks WHERE hash = ?")
+    const sizeOf = (index: number): number | null => {
+      // SAFETY: every caller passes an index below `before.length`.
+      const row = sized.get(before[index]!)
+      return row ? ChunkSizeSchema.parse(row).size : null
+    }
+    const hashes: Buffer[] = []
+    // The version's chunk `index` starts at `start` in the file as it was.
+    let index = 0
+    let start = 0
+    let cutAt = 0
+    let synced = false
+    while (cutAt < size) {
+      const chunker = new Chunker()
+      let resumeAt: number | null = null
+      read: for await (const { bytes } of recordChunks(path, cutAt, size, undefined, REWRITE_PIECE)) {
+        for (const chunk of chunker.push(bytes)) {
+          await this.storeChunk(chunk, hashes, report, true)
+          cutAt += chunk.length
+          if (synced || cutAt < from) continue
+          while (index < before.length && start + shift < cutAt) {
+            const each = sizeOf(index)
+            if (each === null) return null
+            start += each
+            index += 1
+          }
+          // A chunk of the version starts here, so the one before it was cut by its bytes, not by the file's end.
+          if (index >= before.length || start + shift !== cutAt) continue
+          synced = true
+          while (index < before.length - 1) {
+            const each = sizeOf(index)
+            if (each === null) return null
+            if (start + each + shift > to) break
+            // SAFETY: `index` is below `before.length`.
+            hashes.push(before[index]!)
+            start += each
+            index += 1
+          }
+          resumeAt = start + shift
+          break read
+        }
+      }
+      if (resumeAt === null) {
+        for (const chunk of chunker.end()) {
+          await this.storeChunk(chunk, hashes, report, true)
+          cutAt += chunk.length
+        }
+        break
+      }
+      cutAt = resumeAt
+    }
+    if (cutAt !== size) return null
+    return { chunks: Buffer.concat(hashes), digest: rewritten.digest, tail: await tailHash(path, size) }
   }
 
   /** A row, schema or lines version, whose digest the caller took: only its chunk list. */
@@ -4193,6 +4293,10 @@ async function collect(source: AsyncIterable<Buffer>): Promise<Buffer> {
 
 /** A transcript the harness only ever appends to, so a capture can take just the new bytes. */
 const appendsOnly = (path: string) => /\.(?:jsonl|ndjson)$/.test(plainRecordPath(path))
+
+function sameSeen(seen: FileSeen, identity: string | null, mtimeMs: number | null, bytes: number | null): boolean {
+  return seen.identity === identity && seen.mtimeMs === mtimeMs && seen.bytes === bytes
+}
 
 function keepTail(window: Buffer, bytes: Buffer): Buffer {
   if (bytes.length >= TAIL_BYTES) return Buffer.from(bytes.subarray(bytes.length - TAIL_BYTES))
