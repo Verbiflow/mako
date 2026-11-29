@@ -577,6 +577,13 @@ const REPORT_MS = 1_000
  * the whole list for a structural one, as it comes.
  */
 export const SWEEP_MS = 5 * 60_000
+/**
+ * Every row is told again at least this often, as on a new link (`owned` with them): a report the link took and the
+ * account never applied (the gateway's call to the account's list failed, and only it logged so) left that row, or a
+ * Session gone from here, as it was on every device until the row changed again. Told again, the account writes only
+ * what differs, so it costs a read of each row there, once an hour.
+ */
+export const RESEND_MS = 60 * 60_000
 /** A change is reported this soon after it, the first in a quiet stretch; a deadline then paces the rest. */
 const SOON_MS = 200
 /** How long a change to a row's Fins alone waits for others with it: one report for a burst of steps. */
@@ -660,6 +667,8 @@ export class SessionPublisher {
   #reportedAt = Number.NEGATIVE_INFINITY
   /** When the whole list was last worked out: at least every `SWEEP_MS`, for what moves without an event. */
   #wholeAt = Number.NEGATIVE_INFINITY
+  /** When every row was last told on the link, as on a new one (`RESEND_MS`). */
+  #toldAllAt = Number.NEGATIVE_INFINITY
   #listed: readonly ReportedSession[] | undefined
   readonly #reportNow: (() => void) | undefined
   readonly #sent: (() => void) | undefined
@@ -921,11 +930,18 @@ export class SessionPublisher {
       this.#reportAfter(this.#restUntil - now)
       return
     }
-    const changed = this.#dirty || this.#touched.size > 0 || this.#touchedNative.size > 0
     if (!this.#urgent && now - this.#reportedAt < REPORT_MS) {
       this.#reportAfter(this.#reportedAt + REPORT_MS - now)
       return
     }
+    if (current.link !== this.#reportedLink) this.#toldAllAt = now
+    else if (now - this.#toldAllAt >= RESEND_MS) {
+      // Told again whole, as on a new link: whatever the account missed of it is put right.
+      this.#reporter.forget()
+      this.#dirty = true
+      this.#toldAllAt = now
+    }
+    const changed = this.#dirty || this.#touched.size > 0 || this.#touchedNative.size > 0
     if (!changed && !this.#urgent && now - this.#wholeAt < SWEEP_MS) {
       this.#reportAfter(this.#wholeAt + SWEEP_MS - now)
       return

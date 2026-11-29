@@ -159,6 +159,7 @@ const FETCH_ROWS = 128
 const VERSIONS_LISTED = 1_000
 /** The mark (`marks`) that keeps `CaptureInput.stamp`. */
 const HELD_STAMP = "held stamp"
+const StoredRowSchema = z.object({ stored: z.number() })
 /** The mark (`marks`) that keeps `CaptureInput.listing`. */
 const LISTING = "listing"
 /** The mark (`marks`) that keeps every version that wrote the session (`SessionWriters`), as its versions' `writer` columns say. */
@@ -2197,6 +2198,12 @@ export class RecordStore {
   }
 
   /** A chunk as this store keeps it, for another store's import; null when it lacks the chunk. */
+  /** The bytes a chunk takes as this store keeps it (what `readChunk` reads), without reading it; null when it lacks it. */
+  storedBytes(hash: string): number | null {
+    const row = this.committedRead("SELECT stored FROM chunks WHERE hash = ?").get(Buffer.from(hash, "hex"))
+    return row ? StoredRowSchema.parse(row).stored : null
+  }
+
   async readChunk(hash: string): Promise<StoredChunk | null> {
     const key = Buffer.from(hash, "hex")
     const placeOf = () => {
