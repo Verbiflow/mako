@@ -6,15 +6,12 @@ import { join } from "node:path"
 import { mailWords } from "@mako/host/contracts/apex-mail-words"
 import { betweenStateWords, betweenTime } from "@mako/host/contracts/apexes"
 import { mailHeader } from "@mako/host/conversations/apex-mail"
-import type { AgentCaller } from "@mako/host/contracts/agents"
-import type { AgentsSendResult } from "@mako/host/contracts/agent-tools"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /**
  * What the surfaces read of the mail between Apexes: the recipient's transcript draws a message from another Apex as
  * one line (`mailWords`, read back from the very header its agent reads), and each Apex's Overview lists its messages
- * with the others for a week, which way, with whom, what kind and where each stands (`Apexes.between`); and the
- * person's Send it back on a handoff, which passes the handback rule once and says so in the Apex's header.
+ * with the others for a week, which way, with whom, what kind and where each stands (`Apexes.between`).
  */
 
 const root = mkdtempSync(join(tmpdir(), "mako-between-apexes-"))
@@ -112,69 +109,6 @@ try {
     }
   }
   console.log("Pause all: a turn at work stops, Apex mail waits paused, Resume sends it on")
-
-  // ── A handoff on one device, and the person's Send it back: past the handback rule, once, and the header says so.
-  {
-    let handedOn: AgentsSendResult | undefined
-    const script: Script = async (turn) => {
-      if (turn.text.includes("hold while")) return turn.world.hold(turn.conversation).then(() => "held")
-      // The Apex the task went back to tries to hand it straight on again: the person's to decide, not its own.
-      if (turn.text.includes("sent back by the person")) {
-        handedOn = await turn.world.agents.send(mobileCaller!, { to: "apex:Backend", kind: "handoff", text: "Still yours, I think.", clientKey: "again" })
-        return "Taking it: I'll fix the widget's division."
-      }
-      return "ok"
-    }
-    let mobileCaller: AgentCaller | undefined
-    const world = new AgentsWorld({ root: join(root, "send-back"), script })
-    try {
-      const backend = await world.apex("claude", "full", undefined, "Backend")
-      const mobile = await world.apex("codex", "full", undefined, "Mobile")
-      mobileCaller = mobile.caller
-      const backendThread = world.store.journalPlacement(backend.conversation)!.thread
-      const mobileThread = world.store.journalPlacement(mobile.conversation)!.thread
-      world.say(backend.conversation, "hold while backend works")
-      await until("backend at work", () => world.live.session(backend.conversation)?.status === "running")
-      const sent = await world.agents.send(mobile.caller, { to: "apex:Backend", kind: "handoff", task: "github:acme/app#431", text: "/v2/orders returns 100× prices since #412: the widget divides by 100.", clientKey: "orders" })
-      assert.ok(!("refused" in sent), JSON.stringify(sent))
-      const out = world.apexes.between(mobileThread).find((row) => row.key === sent.request)!
-      assert.deepEqual([out.way, out.peer, out.kind, out.state, out.task, out.conversation], ["out", "Backend", "handoff", "owed", "github:acme/app#431", backend.conversation], "the sender's row: its request is the line's key, and Open Backend opens Backend here")
-      const queued = world.live.held(backend.conversation)!.requests.find((request) => request.id === sent.request)!
-      assert.equal(queued.status, "queued")
-      const read = mailWords(queued.text)
-      assert.deepEqual(read && { ...read, body: read.body.slice(0, 16) }, { from: "Mobile", kind: "handoff", task: "github:acme/app#431", body: "/v2/orders retur" }, "a handoff on one device reads as the line, too")
-
-      // An Apex can't hand it back; the person can.
-      const refused = await world.agents.sendBack(mobile.conversation, sent.request)
-      assert.ok("refused" in refused, "only the Apex it was handed to sends it back")
-      const back = await world.agents.sendBack(backend.conversation, sent.request)
-      assert.ok(!("refused" in back), JSON.stringify(back))
-      assert.equal(back.to, "Mobile")
-      assert.deepEqual(await world.agents.sendBack(backend.conversation, sent.request), { to: "Mobile", at: back.at, deduped: true }, "a repeat is the same send")
-      assert.equal(world.live.held(backend.conversation)!.requests.find((request) => request.id === sent.request)?.status ?? "canceled", "canceled", "it leaves Backend's queue, since it hadn't started")
-      await until("Mobile to take it back", () => world.prompts.some((prompt) => prompt.conversation === mobile.conversation && prompt.text.includes("sent back by the person")))
-      const told = world.prompts.find((prompt) => prompt.conversation === mobile.conversation && prompt.text.includes("sent back by the person"))!.text
-      assert.match(told, /\[mako · Apex "Backend" \(apex:[^)]+\) hands you a task · task github:acme\/app#431 · sent back by the person\]/, told)
-      assert.match(told, /The person sent back the task you handed Backend: they decided it's yours/)
-      assert.match(told, /\/v2\/orders returns 100× prices since #412/, "its own words go back with it")
-      const words = mailWords(told.slice(told.indexOf("[mako · Apex")))
-      assert.deepEqual([words?.from, words?.kind, words?.back], ["Backend", "handoff", true])
-      world.release(backend.conversation)
-      await world.settle()
-      assert.ok(handedOn && "refused" in handedOn && handedOn.refused === "handback", `handing it straight on again is the person's call: ${JSON.stringify(handedOn)}`)
-      assert.ok(!world.prompts.some((prompt) => prompt.conversation === backend.conversation && prompt.text.includes("Taking it")), "a task sent back owes no reply")
-      const backendRow = world.apexes.between(backendThread).find((row) => row.key === sent.request)!
-      assert.equal(backendRow.sentBack, back.at, "Backend's line says it went back, and when")
-      assert.equal(backendRow.state, "delivered", "it's owed nothing now")
-      assert.equal(world.apexes.list().find((apex) => apex.thread === backendThread)?.health?.owes ?? 0, 0, "Backend's rail row owes nothing for it")
-      const mobileRows = world.apexes.between(mobileThread)
-      assert.equal(mobileRows.find((row) => row.key === sent.request)?.sentBack, back.at, "Mobile's line says it came back")
-      assert.deepEqual(mobileRows.filter((row) => row.back).map((row) => [row.way, row.peer, row.kind]), [["in", "Backend", "handoff"]])
-    } finally {
-      await world.close()
-    }
-  }
-  console.log("Send it back: the person's decision passes the handback rule once, and the Apex's header says they sent it")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

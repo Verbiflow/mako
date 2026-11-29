@@ -31,8 +31,7 @@ import { worktreeSlug, type ThreadWorktree, type WorktreeStart, type WorktreeRev
 import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORKTREES, railInventory, railRef, railSuiteRemoval } from "./mock-rail-worktrees"
 import { mockStorage } from "./mock-storage"
 import { mockProjects } from "./mock-projects"
-import type { BetweenRow } from "@mako/host/contracts/apexes"
-import { addMockBetween, mockApexes, mockRoutingRecords, mockSentBack } from "./mock-apexes"
+import { mockApexes, mockRoutingRecords } from "./mock-apexes"
 import type { RoutingRecord } from "@mako/host/contracts/routing"
 import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
@@ -680,27 +679,6 @@ export function installMockBridge() {
         pushLive(conversation, [{ kind: "user", requestId, text, at: Date.now() }, { kind: "text", id: crypto.randomUUID(), text: "On it." }], true)
         return true
       },
-      /**
-       * The Apex's turn sends another Apex a message (`agents_send` to `apex:<to>`), its answer naming `request`, the key
-       * its Between Apexes row goes by: the person's words, the Apex's, its call and its last words, and the turn ends.
-       */
-      sent(conversation: string, call: { to: string; kind: string; text: string; task?: string; request: string; asked?: string }) {
-        const id = crypto.randomUUID()
-        pushLive(conversation, [
-          { kind: "user", requestId: id, text: call.asked ?? "The widget shows 100× prices on /v2/orders.", at: Date.now() },
-          { kind: "text", id: crypto.randomUUID(), text: "That's the API's, by Backend's description: I'll hand it over." },
-          { kind: "tool", id: `send-${id}`, name: "mcp__mako__agents_send", title: "mako: agents send", toolKind: "other", status: "completed", input: JSON.stringify({ to: `apex:${call.to}`, kind: call.kind, text: call.text, ...(call.task && { task: call.task }), clientKey: id }), output: JSON.stringify({ child: "1ead1ead-0000-4000-8000-00000000beef", name: `apex:${call.to}`, request: call.request, delivery: "queued", hears: "Kept." }) },
-          { kind: "text", id: crypto.randomUUID(), text: "Handed to Backend; I'll pick the widget side up once it answers." },
-        ], true)
-        return true
-      },
-      /** Rows the host's Between Apexes list holds for the scene's Apex (`mako:apex-between`), first. */
-      between(rows: BetweenRow[]) {
-        addMockBetween(rows)
-        return true
-      },
-      /** The handoffs the person sent back from this window. */
-      sentBacks: () => [...mockSentBack()],
       /** The host's routing record of a task in a conversation, as `mako:routing-of` would read it. */
       routed(record: RoutingRecord) {
         mockRoutingRecords.push(record)

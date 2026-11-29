@@ -4507,24 +4507,7 @@ which way and with whom, the kind, its first words or task, and where it stands
 the account sends again by itself. Heard messages are kept that week
 (`BETWEEN_APEXES_MS`). A message from another Apex is one divider line in its
 recipient's transcript, "From Mobile · handoff" with its task, then its words,
-read back from the header its agent reads (`mailWords`, `ApexMailLine`; a handoff
-between two Threads of one host reads the same). Its sender's transcript draws its
-`agents_send` to an Apex as one line where the call returned (`apexSentCall`,
-`ApexSentLine`): "Handed off to Backend" with its task, its first words, and where
-it stands as that Apex's Between row says, never the agent's prose: held here,
-held by the account while the other's device was off as it took it (the outbox
-keeps the account's answer a week, `settleMailOut`), delivered, answered, with
-Open Backend while that Apex is on this device. A handoff stays drawn when its
-turn folds; an ask or an fyi folds into the turn's line like a message to a Fin.
-On a handoff, the recipient's line offers Reply (this Apex's composer) and "Send
-it back to Mobile" (`mako:apex-send-back`, `Agents.sendBack`): the person's
-decision, so the handback rule doesn't stop it. It goes as a handoff answering
-the one it came as, keyed by it so a repeat is the same send, here or through the
-account; its chain keeps root and hop less the Apex it returns to, so that Apex
-can't hand it straight on again, and its header says "sent back by the person"
-with no reply owed (`mailHeader`'s `back`, `sentBackMail` on both ends). The task
-leaves the first Apex's queue if it hadn't started, or that Apex is told once.
-`test-apex-handoff-ui.mjs` holds the lines. On the
+read back from the header its agent reads (`mailWords`, `ApexMailLine`). On the
 phone the Apexes come first, Needs you, Running and Done today, each group shown
 only when it has rows (`ApexGlance`), and its + opens New Apex: Name, What it
 handles and Folder, made on the Mac through `mako:apex-create`, with no device

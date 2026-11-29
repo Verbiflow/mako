@@ -7,7 +7,6 @@ import {
   APEX_MAIL_SENDER_PER_HOUR,
   ApexMailAnswerSchema,
   ApexMailSchema,
-  apexMailSessionOf,
   machineMailPath,
   type ApexMail,
   type ApexMailAnswer,
@@ -17,7 +16,6 @@ import {
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { hostStopping, untilStopped } from "../base/host-stopping.js"
-import { SENT_BACK_PART } from "../contracts/apex-mail-words.js"
 import { APEX_NOTE_MARK } from "../contracts/children.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { CloudAccount } from "../usage/index.js"
@@ -241,8 +239,7 @@ export class ApexMailOutbox {
       store.mailOutTried(mail.id, Math.max(now + RETRY_MS, answer.retryAt ?? now + backoff()))
       return sending ? { answer } : undefined
     }
-    // Admitted, it's kept with how its recipient stood, which its sender's Between Apexes says.
-    store.settleMailOut(mail.id, now, answer.admitted ? { ...(answer.owner && { owner: answer.owner }) } : undefined)
+    store.settleMailOut(mail.id, now)
     hostLog("apex-mail", answer.admitted ? "posted" : "post refused", { id: mail.id, to: mail.to.session, kind: mail.kind, ...(answer.admitted ? { seq: answer.seq, online: answer.owner?.online } : { reason: answer.reason }) })
     return { answer }
   }
@@ -300,15 +297,6 @@ export function mailRefusedWords(reason: ApexMailRefusal, name: string, retryAt:
   }
 }
 
-/**
- * Whether mail is a task the person sent back to the Apex it came from (`Agents.sendBack`): a handoff answering
- * (`re`) a message its own recipient sent. No Apex can send one: the handback rule refuses a handoff to any Apex on its
- * chain, here and at the account, and the person's send leaves the Apex it goes back to off the chain.
- */
-export function sentBackMail(mail: Pick<ApexMail, "kind" | "re" | "to">): boolean {
-  return mail.kind === "handoff" && mail.re !== undefined && apexMailSessionOf(mail.re) === mail.to.session
-}
-
 /** Kind words in a header. */
 const KIND_WORDS = { ask: "asks you", answer: "answers you", handoff: "hands you a task", fyi: "lets you know (no reply needed)" } as const
 
@@ -317,15 +305,10 @@ const KIND_WORDS = { ask: "asks you", answer: "answers you", handoff: "hands you
  * is, the task, the deadline, and how to take it. It carries the mark every message from another of the person's
  * Threads does (`APEX_NOTE_MARK`), so the transcript draws it as one, and it's never folded with another.
  */
-export function mailHeader(mail: Pick<ApexMail, "kind" | "from" | "task" | "by" | "chain" | "id">, now: number, back = false): string {
+export function mailHeader(mail: Pick<ApexMail, "kind" | "from" | "task" | "by" | "chain" | "id">, now: number): string {
   const from = `Apex "${mail.from.name}"${mail.from.handle ? ` (apex:${mail.from.handle})` : ""}`
   const parts = [`[mako · ${from} ${KIND_WORDS[mail.kind]}`]
   if (mail.task) parts.push(`task ${mail.task}`)
-  // The person sent it back: theirs is the decision, so the Apex isn't told to weigh whether it's its own.
-  if (back) {
-    parts.push(SENT_BACK_PART)
-    return `${parts.join(" · ")}]\n[mako · Thread ${mail.from.thread}${APEX_NOTE_MARK} The person sent back the task you handed ${mail.from.name}: they decided it's yours. Do it or start a Fin for it. No reply is owed, and handing it on again is the person's call.]`
-  }
   if (mail.kind === "ask" && mail.by !== undefined) parts.push(`needed by ${clock(mail.by)}${mail.by < now ? " (passed)" : ""}`)
   if (mail.chain.hop > 0) parts.push(`hop ${mail.chain.hop} of ${APEX_MAIL_HOPS}`)
   const how = {

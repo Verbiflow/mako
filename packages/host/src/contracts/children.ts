@@ -312,33 +312,11 @@ export interface Routed {
 export function routedCall(block: ToolCallBlock): Routed | undefined {
   if (block.tool?.kind !== "mcp" || block.tool.server !== "mako" || block.tool.tool !== "agents_send") return undefined
   const call = RoutedCallSchema.safeParse(block.arguments)
-  if (!call.success || call.data.to.startsWith(APEX_TO)) return undefined
+  if (!call.success) return undefined
   const { to, forward, text } = call.data
   return { to: finName(to), forward: forward === true, ...(text?.trim() && { text: text.trim() }) }
 }
-const RoutedArgsSchema = z.looseObject({ to: z.string().min(1), forward: z.boolean().optional(), text: z.string().optional(), kind: z.enum(["ask", "answer", "handoff", "fyi"]).optional(), re: z.string().optional(), task: z.string().optional() })
-const APEX_TO = "apex:"
-
-/**
- * A message an Apex sent another Apex (`agents_send` to `apex:<name>`), as its sender's transcript keeps the call: to
- * whom, what kind (as the host reads one with no kind: an answer when it names what it follows, else an ask), its task
- * and its words. The answer's `request` is the key its Between Apexes row goes by.
- */
-export interface ApexSent {
-  to: string
-  kind: "ask" | "answer" | "handoff" | "fyi"
-  task?: string
-  text?: string
-}
-
-/** The call on Mako's `mako` server that sent another Apex a message, read from the call alone, live and saved alike. */
-export function apexSentCall(block: ToolCallBlock): ApexSent | undefined {
-  if (block.tool?.kind !== "mcp" || block.tool.server !== "mako" || block.tool.tool !== "agents_send") return undefined
-  const call = RoutedCallSchema.safeParse(block.arguments)
-  if (!call.success || !call.data.to.startsWith(APEX_TO)) return undefined
-  const { to, kind, re, task, text } = call.data
-  return { to: to.slice(APEX_TO.length), kind: kind ?? (re !== undefined ? "answer" : "ask"), ...(task?.trim() && { task: task.trim() }), ...(text?.trim() && { text: text.trim() }) }
-}
+const RoutedArgsSchema = z.looseObject({ to: z.string().min(1), forward: z.boolean().optional(), text: z.string().optional() })
 
 /** An object's JSON, as a harness keeps a call's arguments and Mako writes its answers. */
 const JsonObjectText = z.string().transform((text, context) => {

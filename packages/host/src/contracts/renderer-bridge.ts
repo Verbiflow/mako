@@ -118,7 +118,7 @@ import type { CrashReport } from "./crash-report.js"
 import type { TranscriptDepth, TranscriptDocument, TranscriptSource } from "./transcript-document.js"
 import type { ProviderResidencySnapshot } from "./provider-residency.js"
 import type { AgentsAnswered } from "./agent-tools.js"
-import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
+import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
 import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, RuleLayer } from "./apexes.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
@@ -1174,9 +1174,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Moves a message an Apex passed on to one of its Fins to another of them, as the person's own. */
     agentsRedirect: (conversation: string, input: AgentsRedirectInput) =>
       invokeTrustedHost<AgentsRedirected | AgentRefused>("mako:agents-redirect", conversation, input),
-    /** Sends a task another Apex handed this conversation's Apex back to it, as the person's decision. */
-    apexSendBack: (conversation: string, request: string) =>
-      invokeTrustedHost<ApexSentBack | AgentRefused>("mako:apex-send-back", conversation, request),
     /** Sends the person's message from an Apex's conversation straight to one of its Fins, with no Apex turn. */
     agentsDirect: (conversation: string, input: AgentsDirectInput) =>
       invokeTrustedHost<AgentsDirected | AgentRefused>("mako:agents-direct", conversation, input),

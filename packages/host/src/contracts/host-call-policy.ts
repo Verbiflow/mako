@@ -363,8 +363,6 @@ const replays = [
   "mako:agents-redirect",
   /** The person's message to a Fin is settled by its request id: a repeat answers the first delivery. */
   "mako:agents-direct",
-  /** A task sent back goes under a key made from the handoff it answers: a repeat answers the first send. */
-  "mako:apex-send-back",
   /** The person's answer to a Fin's ask is settled by its request id: a repeat answers once. */
   "mako:agents-respond",
   /** A move is settled by its id: a repeat is the same move. */
