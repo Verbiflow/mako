@@ -936,7 +936,7 @@ async function placedByFacts(): Promise<void> {
     assert.deepEqual(started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: "sidebar", clientKey: "auto", cwd: mac.world.root })).child, fin.child, "a repeat is the same Fin")
     studio.offline()
     const refused = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "footer", clientKey: "auto-2", cwd: mac.world.root })
-    assert.ok("refused" in refused && refused.refused === "budget" && refused.why.includes("No other place fits it now: here: ") && refused.why.includes("Studio: offline") && refused.why.includes("cloud: not open to Fins here"), JSON.stringify(refused))
+    assert.ok("refused" in refused && refused.refused === "budget" && refused.why.includes("No other place fits it now: Studio: offline") && refused.why.includes("Studio: offline") && refused.why.includes("cloud: not open to Fins here"), JSON.stringify(refused))
     console.log("placed by facts: no room here sends a Fin to the device with room, and says why; none fits, and the refusal says what each place is")
   } finally {
     await mac.close()

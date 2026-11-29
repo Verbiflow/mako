@@ -8424,10 +8424,11 @@ export class Agents implements AgentOperations, ConversationChildren {
   private async placeByFacts(apex: Apex, input: AgentsStartInput): Promise<{ place: string; because: string } | { facts: string } | undefined> {
     const full = this.full(HERE)
     if (!full && this.waitingForRoom(HERE) === 0) return undefined
+    // A host that reaches no other place has nothing to weigh: its refusal says only what's here.
+    if (!this.deps.away && !this.deps.cloudFins) return undefined
     const places = this.places
     const harness = input.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
-    const here = `here: ${full ?? "others wait for room"}`
-    const facts: string[] = [here]
+    const facts: string[] = []
     const fits: Array<{ place: string; free: number; name: string }> = []
     const self = places ? await places.self().catch(() => undefined) : undefined
     const devices = places && self && this.deps.away ? await this.deps.away.devices().catch(() => []) : []
