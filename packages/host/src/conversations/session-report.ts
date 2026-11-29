@@ -463,6 +463,7 @@ function sameShown(left: ReportedSession, right: ReportedSession): boolean {
     left.project?.folder === right.project?.folder && sameHead(left.project?.head, right.project?.head) &&
     left.worktree?.branch === right.worktree?.branch && (left.lineage ?? []).join("\0") === (right.lineage ?? []).join("\0") &&
     left.promptedAt === right.promptedAt && left.openElsewhere === right.openElsewhere && left.forkOf === right.forkOf && left.order === right.order &&
+    left.move?.to === right.move?.to && left.move?.step === right.move?.step &&
     (left.asking === right.asking || JSON.stringify(left.asking) === JSON.stringify(right.asking)) && (left.fins === right.fins || JSON.stringify(left.fins) === JSON.stringify(right.fins)) &&
     sameApex(left.apex, right.apex)
 }

@@ -3,7 +3,8 @@ import type { Waiting } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { z } from "zod"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -135,6 +136,25 @@ test("a Thread worked in within the week is listed whole, its older Sessions too
   const rows = ownedSessions(host([summary("c-1", old), summary("c-2", old), summary("c-3", old), summary("c-4", old)], { work: [work("c-2", "running")], moved: { "c-3": NOW - 60_000 }, threads }))
   assert.deepEqual(rows.map((row) => row.conversation), ["c-2", "c-3", "c-4"], "at work first; then Thread 103 whole, its Session of 8 days ago with it")
   assert.equal(rows.find((row) => row.conversation === "c-3")?.activityAt, new Date(NOW - 60_000).toISOString())
+})
+
+test("when a conversation moved is its journal's last write: an empty write-ahead log, which a reader's open leaves, isn't one", () => {
+  const root = mkdtempSync(join(tmpdir(), "mako-last-moved-"))
+  try {
+    const written = NOW - 10 * 86_400_000
+    writeFileSync(join(root, "c-1.sqlite"), "journal")
+    utimesSync(join(root, "c-1.sqlite"), new Date(written), new Date(written))
+    // A starting host's job opened it read-only just now: SQLite left an empty log beside it.
+    writeFileSync(join(root, "c-1.sqlite-wal"), "")
+    // SAFETY: `lastMoved` reads only the cache it fills (`moved`) and the journals' folder (`dependencies.root`).
+    const lastMoved = (id: string, revision: number) => LiveConversations.prototype.lastMoved.call({ moved: new Map(), dependencies: { root } } as never, id, revision)
+    assert.equal(lastMoved("c-1", 1), written, "the journal's own write, ten days ago: out of the window")
+    writeFileSync(join(root, "c-1.sqlite-wal"), "a write not yet checkpointed")
+    utimesSync(join(root, "c-1.sqlite-wal"), new Date(NOW), new Date(NOW))
+    assert.equal(lastMoved("c-1", 2), NOW, "a log holding a write is the last write")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 /** A session a harness keeps on this Mac, as the rail lists it, placed in Session uuid(n) of Thread uuid(200 + n). */
@@ -539,6 +559,20 @@ test("a row whose last activity alone moved is said once it's moved a minute; wi
   assert.deepEqual(reporter.reports(link, [tracked])[0]?.listed.map((each) => each.repository), [tracked.repository], "a repository that moved: at once")
   reporter.sent([tracked])
   assert.deepEqual(reporter.reports(link, [tracked]), [], "said once")
+})
+
+test("a move alone, its start, each step and its end, is said at once: a row that differs only by its move isn't held as unchanged", async () => {
+  const reporter = new SessionReporter()
+  const link = await newLink()
+  reporter.sent(reporter.reports(link, [row(1)]).flatMap((report) => report.listed))
+  const since = new Date(NOW).toISOString()
+  const moving = (step: string): ReportedSession => ({ ...row(1), move: { to: "cloud", step, since } })
+  for (const step of ["packing", "uploading", "starting"]) {
+    assert.deepEqual(reporter.reports(link, [moving(step)])[0]?.listed.map((each) => each.move?.step), [step], `${step}: said`)
+    reporter.sent([moving(step)])
+    assert.deepEqual(reporter.reports(link, [moving(step)]), [], `${step}: said once`)
+  }
+  assert.deepEqual(reporter.reports(link, [row(1)])[0]?.listed.map((each) => each.move), [undefined], "its end: said")
 })
 
 test("a row says when the person last sent its Session a message, from whichever device; Mako's and an agent's turns aren't theirs; a new one is said at once", async () => {

@@ -820,14 +820,18 @@ export class LiveConversations {
 
   /**
    * When a conversation last moved: the last write to its journal, read from the disk's times without opening it, and
-   * read again only once its revision moved, so a list of hundreds costs a stat for each that changed.
+   * read again only once its revision moved, so a list of hundreds costs a stat for each that changed. An empty
+   * write-ahead log holds no write: a reader makes one as it opens the journal (a read-only open of a WAL journal
+   * creates it, as `journalStamp` says), and stamped by its time, every journal a starting host read moved then, and
+   * Threads quiet for weeks came back into every device's list as worked in that minute.
    */
   lastMoved(id: string, revision: number): number | undefined {
     const known = this.moved.get(id)
     if (known?.revision === revision) return known.at
     const times = [`${id}.sqlite`, `${id}.sqlite-wal`].flatMap((name) => {
       try {
-        return [statSync(join(this.dependencies.root, name)).mtimeMs]
+        const info = statSync(join(this.dependencies.root, name))
+        return info.size ? [info.mtimeMs] : []
       } catch {
         return []
       }
