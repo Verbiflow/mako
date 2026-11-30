@@ -174,7 +174,11 @@ export type CloudReturnsOptions = {
   /** The mode a session ran in, remembered here as the session's (`SessionMemory.remember`), so it resumes in it. */
   rememberMode?(harness: string, nativeId: string, modeId: string): void
   /** A journal here for a conversation begun in the cloud, from its records written back at `path`. */
-  capture(conversationId: string, path: string): Promise<void>
+  /**
+   * `within`: the Thread's folder here. A conversation begun on a machine whose folder isn't this Mac's (a slot on one
+   * of the person's own machines) names that machine's folder in its records: it goes on here in the Thread's.
+   */
+  capture(conversationId: string, path: string, within: string): Promise<void>
   step(conversationId: string, move: string, step: ThreadReturnStep): void
   /** Where a Thread's files outside its worktree wait, when the person changed them here meanwhile: `<data root>/cloud/outside`. */
   outside?: string
@@ -476,7 +480,7 @@ export class CloudReturns {
         for (const session of plan.sessions) {
           if (!session.begun) continue
           if (!session.path) throw new Error(`the records of ${session.harness}'s session ${session.nativeId} came back with no path`)
-          await this.#options.capture(session.conversationId, session.path)
+          await this.#options.capture(session.conversationId, session.path, plan.folder)
         }
         await heard(this.#account().finishReturn(plan.cloudThread, plan.move))
         await dropKept(plan.kept)

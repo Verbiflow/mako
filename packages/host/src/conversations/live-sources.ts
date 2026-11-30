@@ -115,7 +115,11 @@ export class LiveSources {
     return this.refreshes.has(id)
   }
 
-  capture(id: string, path: string): Promise<LiveSnapshot> {
+  /**
+   * `within`: the folder the conversation goes on in here. Records that name a folder outside it (written on a slot of
+   * one of the person's own machines, in the slot's clone) are taken as the conversation's in `within`.
+   */
+  capture(id: string, path: string, within?: string): Promise<LiveSnapshot> {
     this.access.admission.assert()
     z.string().uuid().parse(id)
     const owned = this.access.summaries().find(
@@ -125,13 +129,13 @@ export class LiveSources {
     if (owned) return Promise.resolve(this.access.require(owned.session.id).snapshot)
     const pending = this.captures.get(path)
     if (pending) return pending
-    const work = this.captureNative(id, path)
+    const work = this.captureNative(id, path, within)
     this.captures.set(path, work)
     void work.finally(() => this.captures.delete(path)).catch(() => {})
     return work
   }
 
-  private async captureNative(id: string, path: string): Promise<LiveSnapshot> {
+  private async captureNative(id: string, path: string, within?: string): Promise<LiveSnapshot> {
     const { dependencies } = this.access
     const existing = this.access.load(id)
     if (existing) {
@@ -157,7 +161,7 @@ export class LiveSources {
         harness: base.ref.harness,
         nativeId: base.ref.nativeId,
         settings: base.ref.settings,
-        cwd: base.ref.cwd ?? "",
+        cwd: within !== undefined && !insideFolder(base.ref.cwd, within) ? within : (base.ref.cwd ?? ""),
         title: base.ref.title,
         status: "ready",
         connection: "disconnected",
@@ -1142,4 +1146,9 @@ function turnItem(entry: Entry): string {
     default:
       return entry.type
   }
+}
+
+/** Whether `cwd` is `folder` or below it. */
+function insideFolder(cwd: string | undefined, folder: string): boolean {
+  return cwd !== undefined && (cwd === folder || cwd.startsWith(`${folder}/`))
 }

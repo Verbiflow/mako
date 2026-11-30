@@ -1000,8 +1000,9 @@ export class LiveConversations {
       : { ...snapshot, epoch: this.epoch, ...placed }
   }
 
-  capture(id: string, path: string): Promise<LiveSnapshot> {
-    return this.sources.capture(id, path)
+  /** `within`: the folder it goes on in here, when its records name one outside it (`LiveSources.capture`). */
+  capture(id: string, path: string, within?: string): Promise<LiveSnapshot> {
+    return this.sources.capture(id, path, within)
   }
 
   async start(provider: string, cwd: string, options: LiveStartOptions, by?: Actor, purpose?: StartPurpose): Promise<LiveSessionState> {
