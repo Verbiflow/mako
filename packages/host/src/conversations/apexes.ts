@@ -189,6 +189,8 @@ export class Apexes {
   /** When each Apex's last turn started, here: its plan's gaps count Fins that ended since. */
   private readonly turnsAt = new Map<string, number>()
   /** The account's other devices as last read, for the briefing; read again at most every few minutes. */
+  /** Each Apex's plan as its transcript last read or wrote it (`planLines`); a host restart forgets it, and the plan goes whole once. */
+  private readonly planSeen = new Map<string, string>()
   private devices: KnownDevices = { at: 0, list: [] }
   /** The health every Apex was last listed with, so a turn's end lists them again only when a count moved. */
   private healthSaid = ""
@@ -999,11 +1001,13 @@ export class Apexes {
    * What a deliberate Apex reads at the start of every turn: its plan (capped) and what needs the person, with
    * whether that changed since its last turn, which is when it speaks to them. Kept so the next turn can tell.
    */
-  turnLines(conversation: string): string[] {
+  turnLines(conversation: string, forgot = false): string[] {
     const store = this.store()
     const thread = this.threadOf(conversation)
     const keeper = thread ? this.keeperOf(thread) : undefined
     if (!store || !thread || !keeper) return []
+    // A transcript that never heard the plan, or lost it (a new process, a compaction, a rewind), hears it whole.
+    if (forgot) this.planSeen.delete(thread)
     if (keeper.led) return this.ledTurnLines(conversation, thread, keeper.name)
     const profile = keeper.profile!
     const plan = this.plan(thread).text
@@ -1018,7 +1022,7 @@ export class Apexes {
       ...(fresh ? [described
         ? `You're new: your plan and rules are empty. Your description says what you handle. Before the task, write the lasting parts of it into your rules (apex rules_write, layer apex), the rules your ${FIN_WORD}s should follow (layer fins) and your plan's Now (apex plan_write). Then do the task.`
         : `You're new: your plan and rules are empty, and you have no description yet. Take what this task and the person say you're for into your rules (apex rules_write, layer apex), your ${FIN_WORD}s' rules (layer fins) and your plan's Now (apex plan_write), then do the task. If what you handle is clear from it, propose a description to the person in one line.`] : []),
-      ...(planNote(profile.name, plan) ? [planNote(profile.name, plan)!] : []),
+      ...this.planLines(thread, profile.name, plan),
       ...(gaps ? [gaps] : []),
       ...this.pausedLines(thread),
       digestNote(digest, changed),
@@ -1036,9 +1040,22 @@ export class Apexes {
     this.turnsAt.set(thread, this.now())
     return [
       ...(fresh ? [LED_FRESH] : []),
-      ...(planNote(name, plan) ? [planNote(name, plan)!] : []),
+      ...this.planLines(thread, name, plan),
       ...(gaps ? [gaps] : []),
     ]
+  }
+
+  /**
+   * The plan as this turn reads it: whole when its transcript hasn't read it as it is now (its first turn, after it was
+   * lost, or after the person or a Fin changed it), else one line saying it's as the Apex last read or wrote it, so an
+   * unchanged plan of up to 6,000 characters isn't sent again every turn.
+   */
+  private planLines(thread: string, name: string, plan: string): string[] {
+    const whole = planNote(name, plan)
+    if (!whole) return []
+    if (this.planSeen.get(thread) === plan) return [`Your plan, ${name}'s ${PLAN_FILE}, is as you last read or wrote it (${plan.length} characters): apex plan reads it again.`]
+    this.planSeen.set(thread, plan)
+    return [whole]
   }
 
   /** One line per automation this Apex owns that's paused: a fact for its plan's Blocked, which only the person clears. */
@@ -1259,6 +1276,14 @@ export class Apexes {
     if ("refused" in own) return own
     if (!this.keeperOf(own.thread)) return { refused: "not-apex", why: NO_NOTES }
     const current = this.plan(own.thread).text
+    const result = this.planActOn(own.thread, current, input)
+    // What the Apex read or wrote itself it holds already: the next turn's note needn't send it again.
+    if (caller.kind === "agent" && !("refused" in result)) this.planSeen.set(own.thread, this.plan(own.thread).text)
+    return result
+  }
+
+  private planActOn(thread: string, current: string, input: ApexPlanInput): ApexPlanResult {
+    const own = { thread }
     switch (input.action ?? "read") {
       case "read":
         return { outcome: "read", plan: current, chars: current.length }

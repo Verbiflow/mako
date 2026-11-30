@@ -1,3 +1,4 @@
+import { FIN_ROUTING_LINE } from "@mako/host/conversations/agents"
 import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -107,6 +108,23 @@ async function tell(world: AgentsWorld, apex: { caller: Parameters<AgentsWorld["
   await world.settle(undefined, undefined, "ignore")
 }
 
+/**
+ * The person's rules for where each Fin runs are a standing line of Mako's note (`FIN_ROUTING_LINE`), so the journal's
+ * record of what a transcript heard keeps them from being said again after a restart, and a compaction says them again.
+ */
+async function routingIsStanding(): Promise<void> {
+  policy = { rules: [{ id: "r1", when: "iOS work", target: { harness: "codex" } }] }
+  const { world, fin } = await team("routing")
+  try {
+    const lines = world.agents.ruleLines(fin)
+    assert.match(lines[FIN_ROUTING_LINE] ?? "", /iOS work/, "the routing rules are a standing line")
+    policy = { rules: [] }
+    assert.match(world.agents.ruleLines(fin)[FIN_ROUTING_LINE] ?? "", /no rules now for where each Fin runs/, "one that read them hears they no longer apply")
+  } finally {
+    await world.close()
+  }
+}
+
 /** Both fields empty: no role rules; routing guidance once, but a fresh roster on each person message. */
 async function emptyIsUnchanged(): Promise<void> {
   policy = { rules: [] }
@@ -204,6 +222,7 @@ async function apexRules(): Promise<void> {
 
 try {
   await emptyIsUnchanged()
+  await routingIsStanding()
   await finRules()
   await apexRules()
   console.log("person rules: saved alone, kept with everything else, said once and on change whoever starts the turn, told when cleared and after a restart, nothing when empty")
