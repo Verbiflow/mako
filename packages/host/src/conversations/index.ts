@@ -7,6 +7,9 @@ import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
 import { GATEWAY_CLIENT, hostClient, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { Foreground } from "../base/foreground.js"
+import { markedOrOwned, markedProcesses } from "../base/marked-processes.js"
+import { SESSION_VARIABLE } from "../contracts/agent-tools.js"
+import { PROCESS_READS } from "./agent-runs.js"
 import type { NativeRoutingReading } from "../contracts/native-routing.js"
 import { routeAccepted } from "../contracts/model-routes.js"
 import type { HostWork } from "../base/event-loop.js"
@@ -190,6 +193,11 @@ export interface Conversations {
 }
 
 export interface ConversationsDeps {
+  /**
+   * The harness processes this host started, each with the conversation that owns it (`ProviderChildren.processes`):
+   * what a run an agent's shell started is found under where no process's environment can be read (`lineageMarked`).
+   */
+  harnessProcesses?(): ReadonlyArray<{ pid: number; owner: string }>
   /** `thread_history`'s tools, built after conversations open: `agents_read`'s `search` reads through them. */
   history?: () => ThreadHistoryTools | undefined
   environment: HostEnvironment
@@ -519,8 +527,20 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     return harnessOrder(z.array(z.string()).catch([]).parse(decodeRuntimeValue(saved)), host.profiles.list().map((loader) => loader.provider))
   }
   if (threads.store) {
+    const harnessProcesses = deps.harnessProcesses
     agents = new Agents({
       ...(deps.history && { history: deps.history }),
+      // A run an agent's shell started is found by its marker where the environment reads, and by its lineage from the
+      // conversation's harness where it doesn't (macOS 26's `ps -E` shows none): its Session is the conversation's.
+      ...(harnessProcesses && {
+        processes: {
+          ...PROCESS_READS,
+          marked: (variable: string, signal: AbortSignal) => variable !== SESSION_VARIABLE ? markedProcesses(variable, signal) : markedOrOwned(variable, harnessProcesses().flatMap(({ pid, owner }) => {
+            const session = threads.store?.journalPlacement(owner)?.session
+            return session ? [{ pid, session }] : []
+          }), signal),
+        },
+      }),
       store: () => threads.store ?? undefined,
       catalog,
       jobs: deps.jobs,

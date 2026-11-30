@@ -1,6 +1,7 @@
 import type { Socket } from "node:net"
 import { z } from "zod"
 import { hostCommand } from "../base/host-command.js"
+import { lineageOf, processTable, type ProcessRow as Row } from "../base/process-lineage.js"
 import { hostWarn } from "../base/host-log.js"
 import { onMac } from "../base/platform.js"
 import type { AccessTier } from "../contracts/access.js"
@@ -21,6 +22,8 @@ import { THREAD_TOOLS } from "../contracts/thread-tools.js"
  * chat, deny), so that takes the harness's own reviewer letting it through (auto). `docs/oir.md` says where this sits.
  */
 
+export { lineageOf }
+
 /** The calls an agent below full access makes over the socket: its own tools' doors, which act for its Session and ask the person where they must. */
 export const AGENT_DOORS: ReadonlySet<string> = new Set([...AGENT_TOOLS.map((tool) => tool.channel), ...THREAD_TOOLS.map((tool) => tool.channel)])
 
@@ -38,27 +41,11 @@ export interface SocketPeer {
   lineage: readonly number[]
 }
 
-interface Row {
-  ppid: number
-  pgid: number
-}
-
 const TABLE_FRESH_MS = 2_000
 /** A connection on a Unix socket: its libuv handle's `fd` is the accepted descriptor. */
 const HandleSchema = z.object({ _handle: z.object({ fd: z.number().int().nonnegative() }).loose() }).loose()
 /** A door's caller naming a Session. */
 const AgentCallerSchema = z.object({ kind: z.literal("agent"), session: z.string() }).loose()
-
-/** This user's processes, with their parent and their group. */
-async function processTable(): Promise<Map<number, Row>> {
-  const { stdout } = await hostCommand("/bin/ps", ["-x", "-o", "pid=,ppid=,pgid="], { maxBuffer: 16 * 1024 * 1024, timeout: 5_000 })
-  const table = new Map<number, Row>()
-  for (const line of stdout.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)/.exec(line)
-    if (match) table.set(Number(match[1]), { ppid: Number(match[2]), pgid: Number(match[3]) })
-  }
-  return table
-}
 
 /** The pids that hold the other end of the host's accepted socket `fd`, from `lsof`'s socket addresses. */
 async function peerPids(fd: number): Promise<number[]> {
@@ -79,21 +66,6 @@ async function peerPids(fd: number): Promise<number[]> {
   const own = rows.find((each) => each.pid === process.pid && each.fd === fd)
   if (!own?.device) return []
   return [...new Set(rows.filter((each) => each.pid !== process.pid && (each.peer === own.device || (own.peer !== undefined && each.device === own.peer))).map((each) => each.pid))]
-}
-
-/** `pid`, its ancestors and their process groups' leaders, each once. */
-export function lineageOf(pid: number, table: ReadonlyMap<number, Row>): number[] {
-  const lineage: number[] = []
-  const visit = (start: number) => {
-    for (let at: number | undefined = start; at && at > 1 && !lineage.includes(at); at = table.get(at)?.ppid) {
-      lineage.push(at)
-      const row = table.get(at)
-      if (!row) return
-      if (row.pgid !== at && row.pgid > 1) visit(row.pgid)
-    }
-  }
-  visit(pid)
-  return lineage
 }
 
 /** Tells who each connection's caller is, once per connection; undefined where it can't be read (not macOS, `lsof` refused). */
