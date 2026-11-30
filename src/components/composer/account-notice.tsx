@@ -134,14 +134,18 @@ export function useAccountLimitNotice(): ComposerNotice | null {
   const active = useAccounts((state) => harness ? state.accounts.find((account) => account.harness === harness && account.active)?.name : undefined)
   const label = useAccounts((state) => state.providers.find((provider) => provider.provider === harness)?.label)
   const busy = useAccounts((state) => Boolean(state.busy))
-  const reading = useAccounts((state) => harness && active !== undefined ? state.usage[usageKey(harness, active)] : undefined)
+  // Read with the store, which reads the account again at its reset: the window's time is checked as the reading changes.
+  const roomBack = useAccounts((state) => {
+    const held = harness ? state.limitOffers[harness] : undefined
+    return held?.because === "near-limit" && !stillNear(held, active !== undefined && harness ? state.usage[usageKey(harness, active)] : undefined, Date.now())
+  })
   // Settings › Fins' switch, read here since nothing else loads it before Settings opens: unread, the notice says neither.
   const onward = useFinDefaults((state) => state.reading?.onRunOut)
   const unread = Boolean(offer) && onward === undefined
   useEffect(() => { if (unread) void loadFinDefaults() }, [unread])
   if (waiting || !harness || !offer || !label || (active !== undefined && active !== offer.from.name)) return null
   // A refusal stands whatever the reading says, and offers its switch; a warning goes once the room is back.
-  if (offer.because === "near-limit" && !stillNear(offer, reading, Date.now())) return null
+  if (roomBack) return null
   const text = limitText(offer, label, onward)
   const to = offer.to && (offer.to.email ?? offer.to.name)
   return {
