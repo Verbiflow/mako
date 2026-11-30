@@ -1,3 +1,4 @@
+import type { HarnessCommits } from "../contracts/harness-commits.js"
 import type { HarnessPresentation } from "../contracts/harness-presentation.js"
 import { capabilityText, implemented, LIVE_CAPABILITY_LABELS, type Capability } from "../contracts/harness-capabilities.js"
 import { HARNESS_USAGE_KEYS, HARNESS_USAGE_LABELS, type HarnessUsage, type UsageDeclaration } from "../contracts/harness-usage.js"
@@ -57,14 +58,7 @@ export interface HarnessDiagnostics {
  * one out without the type checker asking. What each family is:
  * `HARNESS_FAMILIES`.
  */
-/**
- * How a commit its agent makes names the harness. `signs`: the harness adds its own co-author trailer, under `name`,
- * which Mako only looks for so it never adds a second; otherwise Mako adds `Co-Authored-By: <name> <email>` with the
- * model (`commit-attribution.ts`).
- */
-export type HarnessCommits =
-  | { signs: true; name: string }
-  | { signs: false; name: string; email: string }
+export type { HarnessCommits }
 
 export interface HarnessDefinition {
   provider: string

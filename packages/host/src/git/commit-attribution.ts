@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
-import type { HarnessCommits } from "../harnesses/harness-definition.js"
+import type { HarnessCommits } from "../contracts/harness-commits.js"
 
 /**
  * Every commit an agent makes in a Mako Thread names the harness and model that made it and the Thread, the same on

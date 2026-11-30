@@ -11,24 +11,24 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CommitAttribution, withPullRequestLine, type CommitPlace } from "../packages/host/src/git/commit-attribution.ts"
-import type { HarnessCommits } from "../packages/host/src/harnesses/harness-definition.ts"
+import type { HarnessCommits } from "../packages/host/src/contracts/harness-commits.ts"
 import { applyThreadEnvironment } from "../packages/host/src/workspaces/thread-environment.ts"
 import { AppKeySchema, type ThreadEnvironment } from "../packages/host/src/contracts/thread-environments.ts"
 
 const root = mkdtempSync(join(tmpdir(), "mako-commit-attribution-"))
-const COMMITS: Record<string, HarnessCommits> = {
-  codex: { signs: false, name: "Codex", email: "codex@agents.mako.invalid" },
-  claude: { signs: true, name: "Claude" },
-}
-const LABELS: Record<string, string> = { codex: "Codex", claude: "Claude Code" }
+const COMMITS = new Map<string, HarnessCommits>([
+  ["codex", { signs: false, name: "Codex", email: "codex@agents.mako.invalid" }],
+  ["claude", { signs: true, name: "Claude" }],
+])
+const LABELS = new Map([["codex", "Codex"], ["claude", "Claude Code"]])
 const APP_KEY = "folder-0123456789abcdef"
 const THREAD = "1a2b3c4d-0000-4000-8000-000000000001"
 const APEX = "5e6f7a8b-0000-4000-8000-000000000002"
 const places = new Map<string, CommitPlace>([["conv-thread", { thread: THREAD }], ["conv-fin", { thread: THREAD, apex: APEX }]])
 const attribution = new CommitAttribution({
   root: join(root, "mako", "commit-attribution"),
-  harnessLabel: (harness) => LABELS[harness] ?? harness,
-  commits: (harness) => COMMITS[harness],
+  harnessLabel: (harness) => LABELS.get(harness) ?? harness,
+  commits: (harness) => COMMITS.get(harness),
   place: (conversation) => places.get(conversation),
 })
 attribution.install()
@@ -59,7 +59,7 @@ function hook(path: string, body: string): void {
   writeFileSync(path, `#!/bin/sh\n${body}\n`)
   chmodSync(path, 0o755)
 }
-function commit(cwd: string, env: NodeJS.ProcessEnv, message: string, extra: string[] = []): { status: number | null; stderr: string } {
+function commit(cwd: string, env: NodeJS.ProcessEnv, message: string, extra: string[] = []) {
   writeFileSync(join(cwd, `f-${Math.random()}`), "x")
   execFileSync("git", ["add", "-A"], { cwd, env })
   const result = spawnSync("git", ["commit", "-q", "-m", message, ...extra], { cwd, env, encoding: "utf8" })

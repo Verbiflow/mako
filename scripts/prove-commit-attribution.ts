@@ -23,12 +23,12 @@ const { values } = parseArgs({ options: { harness: { type: "string", default: "c
 const HARNESSES = values.harness.split(",")
 const COMMIT = "git add -A && git commit -q -m 'Add proof.txt'"
 /** Each harness's own shell tool, as the scripted model calls it, and the access that runs it unasked. */
-const SHELL: Record<string, { mode: string; call: (id: string) => NonNullable<ScriptedReply["call"]> }> = {
-  claude: { mode: "bypassPermissions", call: (id) => ({ id, name: "Bash", arguments: { command: COMMIT } }) },
-  codex: { mode: "access:full", call: (id) => ({ id, name: "exec_command", arguments: { cmd: COMMIT } }) },
-  opencode: { mode: "access:full", call: (id) => ({ id, name: "shell", arguments: { command: COMMIT } }) },
-  grok: { mode: "access:full", call: (id) => ({ id, name: "run_terminal_command", arguments: { command: COMMIT, description: "Commit proof.txt", block_until_ms: 30000 } }) },
-}
+const SHELL = new Map<string, { mode: string; call: (id: string) => NonNullable<ScriptedReply["call"]> }>([
+  ["claude", { mode: "bypassPermissions", call: (id) => ({ id, name: "Bash", arguments: { command: COMMIT } }) }],
+  ["codex", { mode: "access:full", call: (id) => ({ id, name: "exec_command", arguments: { cmd: COMMIT } }) }],
+  ["opencode", { mode: "access:full", call: (id) => ({ id, name: "shell", arguments: { command: COMMIT } }) }],
+  ["grok", { mode: "access:full", call: (id) => ({ id, name: "run_terminal_command", arguments: { command: COMMIT, description: "Commit proof.txt", block_until_ms: 30000 } }) }],
+])
 
 const model = await scriptedModel({
   reply: (heard): ScriptedReply => {
@@ -37,7 +37,7 @@ const model = await scriptedModel({
     const harness = /COMMIT-WITH-(\w+)/.exec(heard)?.[1]
     // The call's result came back with its id: the commit ran.
     if (!harness || heard.includes(`call_commit_${harness}`)) return { text: "Committed." }
-    return { text: "Committing.", call: SHELL[harness]!.call(`call_commit_${harness}`) }
+    return { text: "Committing.", call: SHELL.get(harness)!.call(`call_commit_${harness}`) }
   },
 })
 const results: Array<{ harness: string; ok: boolean; trailers: string[]; thread?: string }> = []
@@ -72,7 +72,7 @@ try {
         const client = randomUUID()
         const call = (channel: string, ...args: unknown[]) => invokeRuntime(host.socket, client, channel, args, 1, { timeoutMs: 300_000 })
         const conversationId = randomUUID()
-        await call("mako:live-start", harness, project, { conversationId, modeId: SHELL[harness]!.mode, title: "Commit proof", initialRequest: { id: randomUUID(), text: `Commit proof.txt. COMMIT-WITH-${harness}`, attachments: [] } })
+        await call("mako:live-start", harness, project, { conversationId, modeId: SHELL.get(harness)!.mode, title: "Commit proof", initialRequest: { id: randomUUID(), text: `Commit proof.txt. COMMIT-WITH-${harness}`, attachments: [] } })
         let log = ""
         for (const deadline = Date.now() + 240_000; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 500))) {
           log = git("log", "-1", "--format=%s%n%(trailers:only,unfold)")

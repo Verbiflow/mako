@@ -13,6 +13,9 @@ import type { AutomationToolApi } from "@mako/host/conversations/automation-tool
 import { AgentAskGate, AutomationTool, HarnessTool, registerThreadTools, SettingsTool, ThreadActTool, ThreadMoveAnswerSchema } from "@mako/host/conversations"
 import { automationInput, harnessInput, settingsInput, threadActInput } from "../packages/client/src/thread"
 
+/** What `mako:commit-attribution-set` is given, as the stand-in host reads it back. */
+const CommitAttributionSet = z.object({ on: z.boolean() })
+
 /** `thread`: Rename, Archive and Restore through the host calls the app's menu makes, asking below full access. */
 const agent = (session: string) => ({ kind: "agent" as const, session })
 const person = { kind: "person" as const }
@@ -281,7 +284,7 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
       if (channel === "mako:conversation-settings-set") return z.record(z.string(), z.json()).parse(args[0])
       if (channel === "mako:keep-awake-set") return { settings: { on: true, lidClosed: false, ...z.record(z.string(), z.boolean()).parse(args[0]) }, hold: { kind: "rest" } }
       if (channel === "mako:keep-awake") return { settings: { on: true, lidClosed: false }, hold: { kind: "rest" } }
-      if (channel === "mako:commit-attribution-set") return z.object({ on: z.boolean() }).parse(args[0])
+      if (channel === "mako:commit-attribution-set") return CommitAttributionSet.parse(args[0])
       if (channel === "mako:commit-attribution") return { on: true }
       if (channel === "mako:harness-order") savedOrder = z.array(z.string()).parse(args[0])
       return channel === "mako:harness-order-saved" ? savedOrder : { saved: true }
