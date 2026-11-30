@@ -3191,7 +3191,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const kept = this.keepReport(edge, report)
     if ("refused" in kept) return kept
-    return { id: kept.report.id, ...(kept.report.followUp && { followUp: this.store()!.reportAction(kept.report.id) }), ...(kept.deduped && { deduped: true as const }), delivered: quietProgress(kept.report) ? "none" : "notice", ...(kept.report.waitingOn?.length && { subscriptions: this.waitSubscriptions(edge, kept.report) }), ...(kept.report.supersedes?.length && { superseded: kept.report.supersedes }) }
+    const waitEnded = kept.deduped ? undefined : this.resultEndsWait(edge.child, kept.report)
+    return { id: kept.report.id, ...(waitEnded && { waitEnded }), ...(kept.report.followUp && { followUp: this.store()!.reportAction(kept.report.id) }), ...(kept.deduped && { deduped: true as const }), delivered: quietProgress(kept.report) ? "none" : "notice", ...(kept.report.waitingOn?.length && { subscriptions: this.waitSubscriptions(edge, kept.report) }), ...(kept.report.supersedes?.length && { superseded: kept.report.supersedes }) }
   }
 
   /** Silent disposition of ordinary follow-through; native questions/approvals remain in answer(). */
@@ -6788,6 +6789,20 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (report.status !== "progress") this.finMet(edge.child, `${reportWord(report)}: ${firstLine(report.summary)}`)
     this.pulls.refresh()
     return kept
+  }
+
+  /**
+   * A Fin's result (done or failed) ends the wait it armed before it: what it waited for is moot once it says it's
+   * finished. Left armed, its time came minutes later and woke the Fin for nothing, whose turn was then asked to report
+   * and said its result again, which woke its Apex a second time. Mako's own Shiver check-in stays: it watches the Fins
+   * this one leads. Answers what the ended wait was for, which the report's result says, so a Fin that still wants it
+   * arms it again.
+   */
+  private resultEndsWait(child: string, report: Report): string | undefined {
+    if (report.status !== "done" && report.status !== "failed") return undefined
+    const own = this.store()!.armedTurnWaits().filter((wait) => wait.thread === child && wait.armedBy === undefined && wait.createdAt <= report.at)
+    const ended = own.flatMap((wait) => this.turnWaits.cancel(wait.id, "agent")?.cancelled ? [wait.description] : [])
+    return ended.length ? ended.join("; ") : undefined
   }
 
   /** A Fin's result or end meets every turn wait naming it. */
