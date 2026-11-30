@@ -1569,6 +1569,7 @@ const inputs = {
   "mako:github-authorship": () => z.tuple([]),
   "mako:github-authorship-save": () =>
     z.tuple([z.union([z.literal("you"), z.literal("mako")])]),
+  "mako:github-cli-install": () => z.tuple([]),
   "mako:github-sign-in": () => z.tuple([]),
   "mako:github-sign-in-cancel": () => z.tuple([]),
   "mako:github-sign-in-finished": () => z.tuple([]),
@@ -4309,6 +4310,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:github-access", "usage"],
   ["mako:github-authorship", "usage"],
   ["mako:github-authorship-save", "usage"],
+  ["mako:github-cli-install", "git"],
   ["mako:github-sign-in", "git"],
   ["mako:github-sign-in-cancel", "git"],
   ["mako:github-sign-in-finished", "git"],
