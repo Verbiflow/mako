@@ -6,7 +6,8 @@ import { exclusiveTokens, tokenCount } from "@mako/sessions/harnesses"
 import { z } from "zod"
 import { objectValue, stringValue } from "../base/json-values.js"
 import { hostWarn } from "../base/host-log.js"
-import { USAGE_WINDOWS, type UsageAmount, type UsagePeriod, type UsageSummary, type UsageTotals, type UsageWindow, type UsageWindowId } from "../contracts/automations-usage-updates.js"
+import type { HostUsageSummary } from "./worker-contract.js"
+import { USAGE_WINDOWS, type UsageAmount, type UsagePeriod, type UsageTotals, type UsageWindow, type UsageWindowId } from "../contracts/automations-usage-updates.js"
 import { HELPER_RUNS } from "./helper-runs.js"
 import { JOURNALS, UsageLedger } from "./ledger.js"
 import { priceEstimate } from "./pricing.js"
@@ -77,7 +78,7 @@ export async function usageSummary(
   homeRoot = homedir(),
   conversationsRoot?: string,
   options: UsageSummaryOptions = {}
-): Promise<UsageSummary> {
+): Promise<HostUsageSummary> {
   const ledger = options.ledger ?? new UsageLedger()
   try {
     const env = options.env ?? (homeRoot === homedir() ? process.env : {})
@@ -94,7 +95,7 @@ async function summarize(
   conversationsRoot: string | undefined,
   helperRuns: string | undefined,
   now: number
-): Promise<UsageSummary> {
+): Promise<HostUsageSummary> {
   const spans = windowSpans(now)
   const since = spans.at(-1)?.since ?? now
   const unread: Unread[] = []
@@ -112,9 +113,11 @@ async function summarize(
   for (const { source, path, reason } of unread.slice(0, 20)) hostWarn("usage", "Usage record unread", { source, path, reason })
   if (unread.length > 20) hostWarn("usage", "More usage records unread", { count: unread.length - 20 })
   const harnessOf = new Map(harnesses.map(({ provider, label }) => [label, provider]))
+  const hours = new HourDigest()
   return {
-    windows: aggregate(spans, ledger.events(since), ledger.sessions(since), harnessOf),
+    windows: aggregate(spans, hours.through(ledger.events(since)), ledger.sessions(since), harnessOf),
     truncated: unread.length > 0 || ledger.unreadFiles() > 0,
+    ...hours.done(),
   }
 }
 
@@ -557,4 +560,44 @@ function rank<T extends Bucket>(buckets: Map<string, T>): T[] {
       right.pricedTokens + right.unpricedTokens -
         (left.pricedTokens + left.unpricedTokens)
   )
+}
+
+/**
+ * The events as they pass to `aggregate`, summed by the hour and source for the account's digest: priced as the
+ * windows price them, a harness's own cost first, else the estimate the event keeps, else today's table.
+ */
+class HourDigest {
+  *through(events: Iterable<UsageEvent>): Generator<UsageEvent> {
+    for (const event of events) {
+      const at = Date.parse(event.timestamp)
+      const hour = Math.floor(at / HOUR)
+      let index = this.#index.get(event.source)
+      if (index === undefined) {
+        index = this.#sources.push(event.source) - 1
+        this.#index.set(event.source, index)
+      }
+      const key = `${hour}:${index}`
+      const row = this.#rows.get(key) ?? [hour, index, 0, 0, 0, 0]
+      row[2] += tokenTotal(event)
+      if (event.reportedCost !== undefined) row[3] += event.reportedCost
+      else {
+        const estimate = (event.estimate ?? priceEstimate(event.model, event, at))?.amount
+        if (estimate !== undefined) {
+          row[3] += estimate
+          row[4] += estimate
+        }
+      }
+      row[5] += 1
+      this.#rows.set(key, row)
+      yield event
+    }
+  }
+
+  readonly #sources: string[] = []
+  readonly #index = new Map<string, number>()
+  readonly #rows = new Map<string, [number, number, number, number, number, number]>()
+
+  done(): Pick<HostUsageSummary, "hours" | "hourSources"> {
+    return { hours: [...this.#rows.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]), hourSources: this.#sources }
+  }
 }

@@ -1,5 +1,5 @@
 import { isApiKeyAccount } from "./api-key-accounts.js"
-import type { AccountProvider, AccountUsage, HarnessAccount, ResetCreditOutcome } from "../contracts/accounts.js"
+import type { AccountProvider, AccountUsage, HarnessAccount, ResetCreditOutcome, UsageWindow } from "../contracts/accounts.js"
 import { hasReset, nextReset } from "../contracts/account-usage.js"
 import type { ProviderAccountCapability } from "./account-capability.js"
 import type { ProviderRegistry } from "./registry.js"
@@ -180,6 +180,26 @@ export class AccountUsageReadings {
     for (const key of this.cache.keys())
       if (key.startsWith(`${harness}:`)) this.cache.delete(key)
     return true
+  }
+
+  /**
+   * Every account's latest good reading, as the account's usage digest says them (`@mako/protocol/account-usage`):
+   * each named as its sign-in was when the accounts were last listed.
+   */
+  held(): { harness: string; account: string; plan?: string; readAt: number; windows: UsageWindow[] }[] {
+    return [...this.lastGood].flatMap(([key, usage]) => {
+      const split = key.indexOf(":")
+      const harness = key.slice(0, split)
+      const name = key.slice(split + 1)
+      if (!usage.windows.length) return []
+      return [{
+        harness,
+        account: (this.identities.get(key) || name).slice(0, 256),
+        ...usage.plan && { plan: usage.plan.slice(0, 64) },
+        readAt: Math.round(usage.readAt ?? Date.now()),
+        windows: usage.windows.filter((window) => Number.isFinite(window.usedPercent)).slice(0, 16).map((window) => ({ usedPercent: Math.min(10_000, Math.max(0, window.usedPercent)), windowMinutes: Math.max(0, Math.round(window.windowMinutes)), resetsAt: window.resetsAt === null ? null : Math.max(0, Math.round(window.resetsAt)), ...window.scope && { scope: window.scope.slice(0, 64) } })),
+      }]
+    })
   }
 
   /** The account's credentials changed: what was read for them no longer applies. */

@@ -21,6 +21,7 @@ const inputs = {
   "mako:account-select": () =>
     z.tuple([z.string(), z.union([z.null(), z.string()])]),
   "mako:account-usage": () => z.tuple([z.string(), z.string()]),
+  "mako:account-usage-places": () => z.tuple([]),
   "mako:accounts": () => z.tuple([]),
   "mako:activate-tab": () => z.tuple([z.string()]),
   "mako:agent-ask-answer": () => z.tuple([z.string(), z.string(), z.boolean()]),
@@ -4098,6 +4099,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:account-reset", "harnesses"],
   ["mako:account-select", "harnesses"],
   ["mako:account-usage", "harnesses"],
+  ["mako:account-usage-places", "usage"],
   ["mako:accounts", "harnesses"],
   ["mako:activate-tab", "workspaces"],
   ["mako:agent-ask-answer", "conversations"],

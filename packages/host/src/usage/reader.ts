@@ -1,5 +1,5 @@
 import { StoppableWorker } from "../base/worker-stop.js"
-import type { UsageSummary } from "../contracts/automations-usage-updates.js"
+import type { HostUsageSummary as UsageSummary } from "./worker-contract.js"
 import { UsageWorkerReplySchema, type UsageWorkerData } from "./worker-contract.js"
 
 interface Pending {
