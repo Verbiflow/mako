@@ -57,13 +57,13 @@ import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capa
 import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
-import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, RecordRepacks, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods } from "./usage/index.js"
+import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, RecordRepacks, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods } from "./usage/index.js"
 import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, callGateAnswer, CallNotes, heldAnswer, HookCall, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudSignIn, CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
 import { machineOffer, presentMachine, processMachine } from "./base/machine.js"
-import { hostPlatform, nodePlatform, onMac, onWindows } from "./base/platform.js"
+import { hostPlatform, nodePlatform, onLinux, onMac, onWindows } from "./base/platform.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { KeepAwakeSettings } from "./contracts/keep-awake.js"
 import type { LifecycleWork } from "./contracts/app-lifecycle.js"
@@ -252,6 +252,7 @@ interface LateParts {
   settingsTool?: SettingsTool
   harnessTool?: HarnessTool
   machineSetups?: MachineSetups
+  deviceSlots?: DeviceSlots
   machineTool?: MachineTool
   automationTool?: AutomationTool
   agentAsks?: AgentAskGate
@@ -1891,6 +1892,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       setups: () => late.machineSetups,
     })
   }
+  // A Linux machine of the person's set up to take cloud Threads: each runs in a slot here (`DeviceSlots`), never on a
+  // Mac or a cloud machine, and nowhere unless its setup turned it on.
+  const slotsHostRoot = onLinux() && config.machineAgentFd === undefined && process.env.MAKO_DEVICE_SLOTS === "1" ? hostBuildCheckout(environment.dataRoot) : undefined
+  if (slotsHostRoot) {
+    const slots = new DeviceSlots({ home: join(homedir(), ".mako-host"), hostRoot: slotsHostRoot, log: (message, fields) => hostLog("device-slots", message, fields) })
+    late.deviceSlots = slots
+    void slots.restore().catch((error: Error) => hostWarn("device-slots", "the slots didn't start again", { error: error.message }))
+    shell.stopping.register("device slots", () => slots.stop())
+  }
   late.automationTool = new AutomationTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     tier: (id) => sessionAccessTier(live.session(id)),
@@ -2765,6 +2775,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareHarnessToolMethods(methods, () => late.harnessTool)
   declareMachineToolMethods(methods, () => late.machineTool)
   declareMachineSetupMethods(methods, () => late.machineSetups)
+  declareDeviceSlotMethods(methods, () => late.deviceSlots)
   declareAutomationToolMethods(methods, () => late.automationTool)
   declareAgentAskMethods(methods, () => late.agentAsks)
   const application: Application = declareApplicationMethods(methods, {

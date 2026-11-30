@@ -156,7 +156,13 @@ const ALLOWED: readonly string[] = [
   "mako:control-remote",
 ]
 
-export const GATEWAY_ALLOWED: ReadonlySet<string> = new Set(ALLOWED)
+/** The gateway's calls of a device's slots (`declareDeviceSlotMethods`), which take its own `gateway:slots` caller alone. */
+const SLOT_CALLS = [
+  "mako:machine-slot-has", "mako:machine-slot-take", "mako:machine-slot-open", "mako:machine-slot-list", "mako:machine-slot-status",
+  "mako:machine-slot-pause", "mako:machine-slot-resume", "mako:machine-slot-close", "mako:machine-slot-fetch",
+]
+
+export const GATEWAY_ALLOWED: ReadonlySet<string> = new Set([...ALLOWED, ...SLOT_CALLS])
 
 /**
  * What a runtime caller (`gateway:runtime:…`) may call. The gateway refuses any connection that names an actor but
@@ -203,6 +209,8 @@ export const GATEWAY_RUNTIME = "gateway:"
 export const GATEWAY_RUNTIME_ALLOWED: ReadonlySet<string> = new Set([
   "mako:live-state", "mako:move-depart", "mako:move-stay", "mako:move-stage", "mako:move-arrive", "mako:move-ready", "mako:move-follow",
   "mako:agents-notice", "mako:apex-mail", "mako:apex-fin-call",
+  // A device's slots, where it takes cloud Threads (`DeviceSlots`): each handler takes the gateway's own `slots` caller alone.
+  ...SLOT_CALLS,
 ])
 
 /** Whether a runtime caller (`runtimeId`) may make `channel`: a borrower its simulator, the gateway also its moves and its notices. */

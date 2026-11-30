@@ -2240,6 +2240,59 @@ const inputs = {
     ]),
   "mako:machine-setup-stop": () => z.tuple([z.string()]),
   "mako:machine-setups": () => z.tuple([]),
+  "mako:machine-slot-close": () =>
+    z.tuple([z.object({ deployment: z.string(), id: z.string() })]),
+  "mako:machine-slot-fetch": () =>
+    z.tuple([
+      z.object({
+        deployment: z.string(),
+        id: z.string(),
+        port: z.number(),
+        method: z.union([
+          z.literal("GET"),
+          z.literal("HEAD"),
+          z.literal("POST"),
+          z.literal("PUT"),
+          z.literal("PATCH"),
+          z.literal("DELETE"),
+        ]),
+        path: z.string(),
+        headers: z.record(z.string(), z.string()).optional(),
+        body: z.string().optional(),
+      }),
+    ]),
+  "mako:machine-slot-has": () => z.tuple([z.string()]),
+  "mako:machine-slot-list": () => z.tuple([z.string()]),
+  "mako:machine-slot-open": () =>
+    z.tuple([
+      z.object({
+        deployment: z.string(),
+        key: z.object({ machine: z.string(), generation: z.number() }),
+        image: z.string(),
+        size: z.object({ vcpu: z.number(), memoryMiB: z.number() }),
+        labels: z.record(z.string(), z.string()),
+        agent: z.string(),
+      }),
+    ]),
+  "mako:machine-slot-pause": () =>
+    z.tuple([z.object({ deployment: z.string(), id: z.string() })]),
+  "mako:machine-slot-resume": () =>
+    z.tuple([z.object({ deployment: z.string(), id: z.string() })]),
+  "mako:machine-slot-status": () =>
+    z.tuple([z.object({ deployment: z.string(), id: z.string() })]),
+  "mako:machine-slot-take": () =>
+    z.tuple([
+      z.object({
+        sha256: z.string(),
+        files: z.array(
+          z.object({
+            name: z.string(),
+            base64: z.string(),
+            executable: z.boolean().optional(),
+          })
+        ),
+      }),
+    ]),
   "mako:machine-woke": () =>
     z.tuple([z.union([z.literal("resume"), z.literal("unlock-screen")])]),
   "mako:machines-act": () =>
@@ -3768,6 +3821,15 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:machine-setup-start", "usage"],
   ["mako:machine-setup-stop", "usage"],
   ["mako:machine-setups", "usage"],
+  ["mako:machine-slot-close", "usage"],
+  ["mako:machine-slot-fetch", "usage"],
+  ["mako:machine-slot-has", "usage"],
+  ["mako:machine-slot-list", "usage"],
+  ["mako:machine-slot-open", "usage"],
+  ["mako:machine-slot-pause", "usage"],
+  ["mako:machine-slot-resume", "usage"],
+  ["mako:machine-slot-status", "usage"],
+  ["mako:machine-slot-take", "usage"],
   ["mako:machine-woke", "application"],
   ["mako:machines-act", "conversations"],
   ["mako:mako-footprint", "usage"],

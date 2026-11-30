@@ -227,6 +227,9 @@ const reads = [
   "mako:cloud-browser-sessions",
   /** This Mac's machine setups, from memory. */
   "mako:machine-setups",
+  "mako:machine-slot-has",
+  "mako:machine-slot-list",
+  "mako:machine-slot-status",
   /** Reads every harness's sign-in and sends what changed; a repeat finds nothing changed. */
   "mako:cloud-sign-ins",
   /** A project's carried files and where each stands in the cloud, read, never sent. */
@@ -416,6 +419,14 @@ const replays = [
   "mako:machines-act",
   "mako:machine-setup-start",
   "mako:machine-setup-stop",
+  /** `DeviceSlots.take`: the agent's sha256; one kept is kept as it is. */
+  "mako:machine-slot-take",
+  /** `DeviceSlots.open`: the gateway's machine and generation; a repeat answers the slot opened for them. */
+  "mako:machine-slot-open",
+  /** Pausing a paused slot, resuming a running one and closing a closed one change nothing. */
+  "mako:machine-slot-pause",
+  "mako:machine-slot-resume",
+  "mako:machine-slot-close",
   /** `AgentAskGate.answer`: the ask's id; an answered ask ignores a repeat. */
   "mako:agent-ask-answer",
   /** Whether a machine has its folder for a move only reads. */
