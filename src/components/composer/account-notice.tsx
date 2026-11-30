@@ -1,11 +1,11 @@
 import { useEffect } from "react"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { accountReading, stopSwitches, waitText, type AccountReading } from "@/lib/account-switch"
-import type { AccountUsage, LiveSessionState, UsageWindow } from "@/lib/types"
-import { bindingWindow, LIMIT_NEAR_PERCENT, windowsAt, type AccountLimitOffer } from "@mako/host/contracts/account-usage"
+import type { LiveSessionState, UsageWindow } from "@/lib/types"
+import { LIMIT_NEAR_PERCENT, windowsAt, type AccountLimitOffer } from "@mako/host/contracts/account-usage"
 import type { RunOut } from "@mako/host/contracts/fin-tuning"
 import { usageWindowName } from "@/lib/usage-window"
-import { accounts, usageKey, useAccounts, type ProviderAccount } from "@/state/accounts"
+import { accounts, useAccounts, type ProviderAccount } from "@/state/accounts"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
 import { useLimitContinue, type LimitContinue } from "@/state/limit-continue"
 import { useLimitBack, type LimitBack } from "@/state/limit-back"
@@ -118,9 +118,9 @@ function noticeText(reading: AccountReading, session: LiveSessionState, label: s
  * its plan limit, or the harness just refused a turn on it, and another of
  * its accounts has room. The host decides (`AccountLimitOffer`); switching
  * is the person's click, since an account is money. Goes once the account
- * in use is no longer the one the offer is about, and once that account has
- * room again (its window reset, or its reading fell back under the near
- * line), so a warning with nothing to switch to never outlives its limit.
+ * in use is no longer the one the offer is about, and once the window it
+ * named resets, so a warning with nothing to switch to never outlives its
+ * limit.
  *
  * A notice producer (`registerNotice`).
  */
@@ -134,10 +134,10 @@ export function useAccountLimitNotice(): ComposerNotice | null {
   const active = useAccounts((state) => harness ? state.accounts.find((account) => account.harness === harness && account.active)?.name : undefined)
   const label = useAccounts((state) => state.providers.find((provider) => provider.provider === harness)?.label)
   const busy = useAccounts((state) => Boolean(state.busy))
-  // Read with the store, which reads the account again at its reset: the window's time is checked as the reading changes.
+  // Read with the store, which reads the account again at its reset, so the window's time is checked as that lands.
   const roomBack = useAccounts((state) => {
     const held = harness ? state.limitOffers[harness] : undefined
-    return held?.because === "near-limit" && !stillNear(held, active !== undefined && harness ? state.usage[usageKey(harness, active)] : undefined, Date.now())
+    return held?.because === "near-limit" && !stillNear(held, Date.now())
   })
   // Settings › Fins' switch, read here since nothing else loads it before Settings opens: unread, the notice says neither.
   const onward = useFinDefaults((state) => state.reading?.onRunOut)
@@ -162,11 +162,14 @@ export function useAccountLimitNotice(): ComposerNotice | null {
   }
 }
 
-/** Whether the account the offer is about is still at or near its limit: by its latest reading, else the offer's own window. */
-function stillNear(offer: AccountLimitOffer, reading: AccountUsage | undefined, now: number): boolean {
-  const windows = reading?.status === "ok" ? reading.windows : offer.from.window ? [offer.from.window] : undefined
-  if (!windows) return true
-  return (bindingWindow(windowsAt(windows, now))?.usedPercent ?? 0) >= LIMIT_NEAR_PERCENT
+/**
+ * Whether the window the offer named is still unspent: once it resets, the limit it warned of is gone. Only the offer's
+ * own window decides, since a reading on screen may be older than the offer. The accounts store reads the account again
+ * at that reset, which runs this again.
+ */
+function stillNear(offer: AccountLimitOffer, now: number): boolean {
+  const window = offer.from.window
+  return !window || (windowsAt([window], now)[0]?.usedPercent ?? 0) >= LIMIT_NEAR_PERCENT
 }
 
 function limitText(offer: AccountLimitOffer, label: string, onward: RunOut | undefined): NoticeWords {
