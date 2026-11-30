@@ -34,9 +34,11 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
   - Devin never shows server instructions (`unread`), so the note carries the block.
   - Grok shows only the first 2,047 characters (`cut`), so the note carries the rest, starting at the sentence the
     cut falls in (`serverTailBlock`).
-- **Calls.** Calls are answered by each harness's interception: Claude's and Codex's pre-tool hooks, OpenCode's
-  plugin, Grok's and Devin's client hooks, and Cursor's shell guard. Antigravity has none yet, which is the one
-  `KNOWN_GAPS` entry. There the routes in its slot are all the steering it gets.
+- **Calls.** Each harness's interception answers its calls: Claude's and Codex's pre-tool hooks, OpenCode's plugin,
+  Grok's and Devin's client hooks, and Cursor's shell guard, which says each note once. Antigravity's ACP offers no hook
+  before a call: its permission requests carry no message and never come at full access. So it gets the `unchecked`
+  block beside its routes, in its system prompt or the note, and that block states the refused routes as rules
+  (`UNCHECKED_CALLS`).
 
 ## Rules for writing a layer
 

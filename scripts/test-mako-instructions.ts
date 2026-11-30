@@ -152,7 +152,10 @@ process.stdout.write(`mako instructions: ${MAKO_INSTRUCTIONS.length} of ${CLAUDE
   const { opencodeLayer } = await import("@mako/host/harnesses/opencode/layer")
   const { antigravityAcp } = await import("@mako/host/harnesses/antigravity/acp")
   const harnesses = { claude: claudeLayer.capabilities, codex: codexLayer.capabilities, cursor: cursorLayer.capabilities, opencode: opencodeLayer.capabilities, grok: GROK_LAYER, devin: DEVIN_LAYER, antigravity: antigravityAcp.layer }
-  const KNOWN_GAPS = new Set(["antigravity:calls"])
+  // Antigravity's ACP offers no hook before a call: its refusals are words, the unchecked block.
+  const KNOWN_GAPS = new Set<string>()
+  const agyCalls = oirCarriers(antigravityAcp.layer).calls
+  assert.match(agyCalls.kind === "missing" ? "" : agyCalls.how, /unchecked block/)
   for (const [harness, capabilities] of Object.entries(harnesses)) {
     const carriers = oirCarriers(capabilities)
     for (const layer of OIR_LAYERS) {
@@ -161,5 +164,11 @@ process.stdout.write(`mako instructions: ${MAKO_INSTRUCTIONS.length} of ${CLAUDE
       else assert.ok(!KNOWN_GAPS.has(`${harness}:${layer.id}`), `${harness}:${layer.id} has a carrier now; take it off KNOWN_GAPS`)
     }
   }
-  console.log(`OIR: ${OIR_LAYERS.length} layers on ${Object.keys(harnesses).length} harnesses; gaps: ${[...KNOWN_GAPS].join(", ")}`)
+  const { UNCHECKED_CALLS, uncheckedBlocks } = await import("@mako/host/contracts/primer")
+  assert.deepEqual(uncheckedBlocks(antigravityAcp.layer.interception), [{ id: "unchecked", text: UNCHECKED_CALLS }])
+  assert.deepEqual(uncheckedBlocks(claudeLayer.capabilities.interception), [])
+  const uncheckedNote = (await makoNote({ cloudMachine: false, launchedWith: () => undefined, controlLine: () => undefined, ownSlot: () => false, unchecked: () => true, notices: () => [] })("b", "c", { role: "thread" })).standing
+  assert.equal(uncheckedNote["unchecked"], UNCHECKED_CALLS, "a harness Mako can't check hears its refusals as rules")
+  for (const route of ["worktree_move", "pull_request_merge", "agents_start", "app_start", "wait", "osascript"]) assert.ok(UNCHECKED_CALLS.includes(route), route)
+  console.log(`OIR: ${OIR_LAYERS.length} layers on ${Object.keys(harnesses).length} harnesses, every one carried`)
 }

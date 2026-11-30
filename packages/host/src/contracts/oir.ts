@@ -73,8 +73,9 @@ export function oirCarriers(capabilities: LayerCapabilities): OirCarriers {
         : { kind: "server", how: "the server's instructions, which the harness shows" },
     environment: { kind: "note", how: "standing lines of Mako's note" },
     tools: { kind: "listing", how: capabilities.toolServing.kind === "native" ? capabilities.toolServing.how : "Mako's HTTP MCP" },
+    // Where Mako can't answer a call as it's made, the refused routes go with the routes, as rules (`UNCHECKED_CALLS`).
     calls: capabilities.interception.kind === "native"
       ? { kind: "hook", how: capabilities.interception.how }
-      : { kind: "missing", reason: capabilities.interception.kind === "fallback" ? capabilities.interception.loses : capabilities.interception.reason },
+      : { kind: blocks.kind === "slot" ? "slot" : "note", how: "the unchecked block beside the routes: what the others are refused, said as rules, since nothing refuses it here" },
   }
 }

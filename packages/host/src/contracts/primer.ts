@@ -83,6 +83,17 @@ export const MAKO_SERVER_INSTRUCTIONS = [
   "- pull request: this branch's, with its checks, reviews and merge; pull_request_* read and act on it.",
 ].join("\n")
 
+/**
+ * What a harness whose calls Mako can't see before they run (Antigravity: ACP offers no hook, `interception` words)
+ * hears in place of its refusals and notes: the routes the others are refused, as rules.
+ */
+export const UNCHECKED_CALLS = "Mako can't check this harness's commands before they run, so nothing refuses them here and these are rules: never git worktree add or a new branch in the main checkout (worktree_move), gh pr create or gh pr merge (pull_request_open, pull_request_merge), an agent CLI or nohup for other work (agents_start), a dev server started by hand (app_start), or sleep, a loop or --watch to wait (wait, then end your turn). For the screen, the browser and Mac apps, the js tool on mako-computer, never osascript or screencapture."
+
+/** The `unchecked` block, for a harness whose calls Mako can't answer as they're made; none for the rest. */
+export function uncheckedBlocks(interception: { kind: string }): InstructionBlock[] {
+  return interception.kind === "native" ? [] : [{ id: "unchecked", text: UNCHECKED_CALLS }]
+}
+
 /** The server's instructions as a block, for a harness that doesn't read them from the server. */
 export function serverBlock(): InstructionBlock {
   return { id: "server", text: MAKO_SERVER_INSTRUCTIONS }

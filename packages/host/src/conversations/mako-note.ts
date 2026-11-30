@@ -1,7 +1,7 @@
 import { hostWarn } from "../base/host-log.js"
 import type { RoutedThread } from "../contracts/native-routing.js"
 import type { InstructionBlock } from "../contracts/mako-layer.js"
-import { primerBlocks, serverBlock, serverTailBlock } from "../contracts/primer.js"
+import { primerBlocks, serverBlock, serverTailBlock, UNCHECKED_CALLS } from "../contracts/primer.js"
 import type { ThreadEnvironment } from "../contracts/thread-environments.js"
 import { CLOUD_MACHINE_INSTRUCTIONS, threadEnvironmentInstructions } from "../workspaces/index.js"
 import type { ControlInstructions } from "./control-cadence.js"
@@ -19,6 +19,8 @@ export interface MakoNoteSources {
   serverUnread?(conversationId: string): boolean
   /** How many characters of the `mako` server's instructions the conversation's harness shows, where it cuts them (Grok). */
   serverCut?(conversationId: string): number | undefined
+  /** Whether Mako can't answer the conversation's harness's calls as they're made (`LayerCapabilities.interception`). */
+  unchecked?(conversationId: string): boolean
   notices(conversationId: string, signal: AbortSignal): string[] | Promise<string[]>
 }
 
@@ -56,7 +58,7 @@ export function makoNote(sources: MakoNoteSources) {
     const notices = await promptNotices(sources, conversationId)
     const launched = sources.launchedWith(conversationId)
     const blocks = sources.ownSlot(conversationId) === false
-      ? [...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none", computer: true }), ...serverLines(sources, conversationId)]
+      ? [...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none", computer: true }), ...serverLines(sources, conversationId), ...sources.unchecked?.(conversationId) ? [{ id: "unchecked" as const, text: UNCHECKED_CALLS }] : []]
       : []
     return {
       standing: {
