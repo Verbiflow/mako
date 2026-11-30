@@ -3898,17 +3898,26 @@ export class Agents implements AgentOperations, ConversationChildren {
     const placed = store?.journalPlacement(conversation)
     if (!store || !placed || !store.edges().children(placed.thread).length) return undefined
     if (this.frontOf(placed.thread, placed.session) !== conversation) return undefined
+    // A Fin's own question comes before a limit's notice, and a notice whose Fins wait for the reset by themselves asks
+    // nothing of the person at all: the same order and the same skip as the renderer's `personAsks`/`finAskLine`.
     const notice = placed.thread === this.rootOf(placed.thread) ? this.standingNotice(placed.thread) : undefined
-    if (notice) return { fin: ThreadIdSchema.parse(notice.fin), name: "Usage", line: notice.line, ask: { kind: "report", id: notice.id, options: SEEN_OPTIONS }, more: 0 }
+    const seen = notice && !this.noticeWaits(conversation, notice.id).length ? notice : undefined
+    const asked = this.treeAsk(store, placed.thread)
+    if (asked) return seen ? { ...asked, more: asked.more + 1 } : asked
+    return seen && { fin: ThreadIdSchema.parse(seen.fin), name: "Usage", line: seen.line, ask: { kind: "report", id: seen.id, options: SEEN_OPTIONS }, more: 0 }
+  }
+
+  /** The first of the person's asks under `thread`, a Fin's own, and how many more: `walkAsks`, kept while its tree stands. */
+  private treeAsk(store: ThreadStore, thread: string): ReturnType<Agents["personAsk"]> {
     // Asked on every batch of the Apex's conversation and every report of its row: the walk of its tree is kept until
     // an edge, a report or an answer changes or a Fin beneath it asks something else. Worked out afresh each time, with
     // 57 Fins it held the loop 0.3-0.6 s a batch; dropped at every Fin's every batch, 17% of the thread with 30 at work.
     const edges = store.edges()
     const reports = store.asksStamp()
-    const kept = this.asksKept.get(placed.thread)
+    const kept = this.asksKept.get(thread)
     if (kept && kept.edges === edges && kept.reports === reports && this.now() - kept.at < ASKS_KEPT_MS) return kept.found
-    const found = this.walkAsks(store, placed.thread)
-    this.asksKept.set(placed.thread, { edges, reports, at: this.now(), found })
+    const found = this.walkAsks(store, thread)
+    this.asksKept.set(thread, { edges, reports, at: this.now(), found })
     return found
   }
 
