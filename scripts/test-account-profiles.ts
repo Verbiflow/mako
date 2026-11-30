@@ -16,6 +16,7 @@ import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 import { claudeAccountCapability } from "@mako/host/harnesses/claude/accounts"
 import { codexAccountCapability } from "@mako/host/harnesses/codex/accounts"
+import { CREDENTIAL_HOLD_MS, CredentialRevisions } from "@mako/host/harnesses/credential-revisions"
 import { grokAccountCapability } from "@mako/host/harnesses/grok/accounts"
 import { createDevinAccountCapability } from "@mako/host/harnesses/devin/accounts"
 import { openCodeAccountCapability } from "@mako/host/harnesses/opencode/accounts"
@@ -68,6 +69,7 @@ try {
 const fs = require('node:fs'), security = require(${JSON.stringify(securityStandIn)}), args = security.command();
 const file = ${JSON.stringify(storePath)}, stores = JSON.parse(fs.readFileSync(file, 'utf8'));
 const get = key => args[args.indexOf(key)+1];
+fs.appendFileSync(file + '.calls', args[0] + '\\n');
 const id = get('-s') === 'Codex Auth' ? get('-s')+'|'+get('-a') : get('-s');
 if (process.env.MAKO_FIXTURE_KEYCHAIN_DENIED === '1') { process.stderr.write(security.report('fixture-credential-must-stay-private')); process.exit(36); }
 if (args[0] === 'find-generic-password') { if (!stores[id]) process.exit(44); if (args.includes('-g')) process.stderr.write(security.report(stores[id])); }
@@ -612,6 +614,16 @@ setInterval(() => {}, 1000);
     stores[key] = codexCredential("keychain-current")
     await saveStore()
     assert.match(await readCodexCredentials(nativeCodex) ?? "", /keychain-current/)
+    // Each prompt and steer asks for the revision: the Keychain read, a `security` process, is held as Claude Code's is.
+    const reads = async () => (await readFile(`${storePath}.calls`, "utf8").catch(() => "")).split("\n").filter((call) => call === "find-generic-password").length
+    let readsBefore = await reads()
+    const unheldRevision = await codex.credentialRevision("default", process.env)
+    assert.equal(await codex.credentialRevision("default", process.env), unheldRevision)
+    assert.equal(await reads() - readsBefore, 2, "unheld, each revision runs security")
+    const hold = new CredentialRevisions(CREDENTIAL_HOLD_MS).holder("codex")
+    readsBefore = await reads()
+    for (let ask = 0; ask < 6; ask++) assert.equal(await codex.credentialRevision("default", process.env, hold), unheldRevision, "held, the revision is the same")
+    assert.equal(await reads() - readsBefore, 1, "held, six prompts inside the hold run security once")
     process.env.MAKO_FIXTURE_KEYCHAIN_DENIED = "1"
     await assert.rejects(readCodexCredentials(nativeCodex), error => {
       assert.ok(error instanceof Error)
