@@ -305,6 +305,13 @@ function cursorCloudSignIn(auth: CursorSdkAuth, keys: CursorAccountKeys): CloudS
       return { label: email, expiresAt, payload }
     },
     remove: (place) => removeSecret(place, CURSOR_SDK_AUTH_FILE),
+    /** A new Mac's Cursor, from the account: its key signed in as a pasted key is, checked with Cursor first. */
+    async adopt(payload) {
+      const signIn = CursorSignInSchema.safeParse(payload)
+      if (!signIn.success || auth.current?.state.status === "signed-in") return false
+      const state = await auth.signInWithKey(signIn.data.apiKey)
+      return state.state.status === "signed-in"
+    },
     async install(payload, place) {
       const signIn = CursorSignInSchema.safeParse(payload)
       if (!signIn.success) throw new Error("Cursor's sign-in has no key")

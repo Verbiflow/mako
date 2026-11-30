@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { mock } from "node:test"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { antigravityAccounts } from "@mako/host/harnesses/antigravity/accounts"
+import { devinCloudSignIn } from "@mako/host/harnesses/devin/accounts"
 import { claudeAccountCapability, claudeKeyEnvironment } from "@mako/host/harnesses/claude/accounts"
 import { withApiKeyAccounts } from "@mako/host/harnesses/api-key-accounts"
 import { ExecutionAccountChanged, HarnessAccounts } from "@mako/host/harnesses/accounts"
@@ -211,7 +212,7 @@ try {
     const store = {
       ...elsewhere.store,
       list: async () => ({ signIns: [...elsewhere.put.values()].map((signIn) => ({ harness: signIn.harness, label: signIn.label, expiresAt: signIn.expiresAt, savedAt: "", mine: elsewhere.calls.includes(`put ${signIn.harness}`) })), kept: [] }),
-      takeKey: async (harness: CloudSignInHarness) => { elsewhere.calls.push(`take ${harness}`); return elsewhere.put.has(harness) ? AGY_KEY : null },
+      takeKey: async (harness: CloudSignInHarness) => { elsewhere.calls.push(`take ${harness}`); return elsewhere.put.has(harness) ? { kind: "saved" as const, key: AGY_KEY } : null },
     }
     const secondSync = new CloudSignInSync({ accounts: there.accounts, capabilities: there.registry, store, dataRoot: join(second, "data"), onChange: () => {} })
     let taken = await secondSync.check()
@@ -234,6 +235,20 @@ try {
     secondSync.stop()
   }
   console.log("ok  a second Mac keeps the account's Antigravity key as its own and runs on it; a removal there stands")
+
+  // Devin's own sign-in is a key that doesn't rotate: a new Mac's Devin gets the account's credentials file where it
+  // reads it, and only where there's none.
+  {
+    const data = join(root, "devin-data")
+    const env = { ...process.env, XDG_DATA_HOME: data }
+    const credentials = 'windsurf_api_key = "devin-test-fixture-key"\n'
+    assert.equal(await devinCloudSignIn.adopt!({ credentials }, env), true)
+    assert.equal(await readFile(join(data, "devin", "credentials.toml"), "utf8"), credentials)
+    assert.equal((await lstat(join(data, "devin", "credentials.toml"))).mode & 0o777, 0o600)
+    assert.equal(await devinCloudSignIn.adopt!({ credentials: 'windsurf_api_key = "another"\n' }, env), false, "one there already stays")
+    assert.equal(await devinCloudSignIn.adopt!({ credentials: "no key here" }, { ...env, XDG_DATA_HOME: join(root, "devin-empty") }), false)
+  }
+  console.log("ok  Devin's credentials file from the account is written where Devin reads it, never over one there")
 } finally {
   process.env = original
   await rm(root, { recursive: true, force: true })

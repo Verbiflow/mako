@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { JsonValue } from "./json.js"
 
 /** A harness's id, as its definition names it; one whose adapter can export its sign-in can hand it to cloud machines. */
 export const CloudSignInHarnessSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/)
@@ -99,6 +100,13 @@ export const CloudShareOutcomeSchema = z.lazy(() => z.object({
   signIn: CloudKeptSignInSchema,
 }))
 export type CloudShareOutcome = z.infer<typeof CloudShareOutcomeSchema>
+
+/**
+ * A key the account gives this Mac to keep (`POST …/sign-ins/:harness/take`): a key account's key, kept as a key
+ * account here, or a harness's own key that doesn't rotate (Cursor's API key, Devin's credentials file), which its
+ * adapter writes where the harness reads it (`CloudSignInCapability.adopt`).
+ */
+export type TakenKey = { kind: "saved"; key: string } | { kind: "native"; payload: Record<string, JsonValue> }
 
 /** One harness's row in Settings: what this Mac reads, and what it last sent. */
 export type CloudSignInRow = {

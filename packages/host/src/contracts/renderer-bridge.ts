@@ -1102,6 +1102,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     githubCliInstall: () => invokeTrustedHost<GitHubCliInstall>("mako:github-cli-install"),
     githubSignInFinished: () => invokeTrustedHost<GitHubSignInEnd>("mako:github-sign-in-finished"),
     githubSignInCancel: () => invokeTrustedHost<void>("mako:github-sign-in-cancel"),
+    /* Signs gh in with the GitHub token the person's account already holds: no code to enter. */
+    githubSignInAccount: () => invokeTrustedHost<GitHubSignInEnd>("mako:github-sign-in-account"),
     pullRequest: () =>
       invokeTrustedHost<PullRequest | null>("mako:pull-request"),
     pullRequests: (limit?: number) =>

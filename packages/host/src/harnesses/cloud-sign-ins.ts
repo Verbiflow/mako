@@ -18,6 +18,7 @@ import {
   type CloudSignInListing,
   type CloudSignInRow,
   type CloudSignInsState,
+  type TakenKey,
 } from "../contracts/cloud-sign-ins.js"
 import type { ProviderAccountCapability } from "./account-capability.js"
 import type { HarnessAccounts } from "./accounts.js"
@@ -133,7 +134,7 @@ export interface CloudSignInStore {
    * The saved API key another device of the account gave its machines, for this Mac to keep as a key account of its
    * own; null when the account keeps none for the harness.
    */
-  takeKey(harness: CloudSignInHarness): Promise<string | null>
+  takeKey(harness: CloudSignInHarness): Promise<TakenKey | null>
   /** This Mac no longer keeps the sign-in; the account's other devices that hold it keep it. */
   disconnect(harness: CloudSignInHarness): Promise<void>
 }
@@ -846,17 +847,23 @@ export class CloudSignInSync {
         await capability.accountUsage(name).catch(() => undefined)
         ;({ name, exported } = await read())
       }
-      if (!exported && send && adapter.keySignIn && capability.mode === "selectable") {
+      if (!exported && send && (adapter.keySignIn || adapter.adopt) && capability.mode === "selectable") {
         // Nothing here, and another device gave the account a key for this harness: this Mac keeps it as a key account
         // of its own, so the agent runs here without the key pasted again. One the person removed here stays removed.
         if (this.#keysTaken.delete(harness)) this.#declined.add(harness)
         const theirs = this.#listedNow?.signIns.find((listing) => listing.harness === harness && !listing.mine)
         if (theirs && !this.#declined.has(harness)) {
-          const key = await this.#store.takeKey(harness)
-          if (key) {
-            await this.#accounts.addApiKey(harness, key)
+          const taken = await this.#store.takeKey(harness)
+          const kept = !taken
+            ? false
+            : taken.kind === "saved"
+              ? await this.#accounts.addApiKey(harness, taken.key).then(() => true)
+              : adapter.adopt
+                ? await adapter.adopt(taken.payload, (await this.#accounts.launch(harness, childProcessEnv(process.env), { trackCredential: false })).env)
+                : false
+          if (kept) {
             this.#keysTaken.add(harness)
-            hostLog("cloud", "took the account's key on this Mac", { harness })
+            hostLog("cloud", "took the account's key on this Mac", { harness, kind: taken?.kind ?? null })
             ;({ name, exported } = await read())
           }
         }

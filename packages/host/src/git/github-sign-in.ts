@@ -99,6 +99,24 @@ export class GitHubSignIn {
     return started
   }
 
+  /**
+   * Signs gh in with a token the person's account holds (`gh auth login --with-token`, the token on its input, never an
+   * argument or a log), then sets Git to use it, as a sign-in from GitHub's page does. A gh signed in already is kept.
+   */
+  async withToken(token: string): Promise<GitHubSignInEnd> {
+    const executable = await this.#executable()
+    if (!executable) throw new Error(localWords("GitHub CLI isn't installed on this Mac"))
+    const ended = await new Promise<GitHubSignInEnd>((resolve) => {
+      const child = hostSpawn(executable, ["auth", "login", "--with-token", "--hostname", "github.com", "--git-protocol", "https"], { stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } })
+      let said = ""
+      child.stderr?.on("data", (chunk: Buffer) => void (said = (said + chunk.toString("utf8")).slice(-2_000)))
+      endChildInput(child, `${token}\n`)
+      child.once("error", (error) => resolve({ signedIn: false, reason: error.message }))
+      child.once("exit", (code) => resolve(code === 0 ? { signedIn: true } : { signedIn: false, reason: said.trim().split("\n").pop() || "gh didn't take the account's GitHub token" }))
+    })
+    return ended.signedIn ? this.#finish(executable) : ended
+  }
+
   /** Resolves when the sign-in started here ends: GitHub confirmed it, or it lapsed, failed or was cancelled. */
   async finished(): Promise<GitHubSignInEnd> {
     return (this.#running?.ended ?? this.#lastEnd) ?? { signedIn: false, reason: "No sign-in is waiting" }

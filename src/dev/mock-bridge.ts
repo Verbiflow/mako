@@ -2016,6 +2016,7 @@ export function installMockBridge() {
       return { signedIn: true as const }
     },
     githubSignInCancel: async () => {},
+    githubSignInAccount: async () => ({ signedIn: true as const }),
     githubStatus: async () => {
       const github = new URLSearchParams(globalThis.location?.search).get("github")
       if (github === "off") return { installed: true, authenticated: false }

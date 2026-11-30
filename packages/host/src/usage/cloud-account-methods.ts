@@ -27,6 +27,7 @@ import type { CommitAuthor } from "../contracts/github-authorship.js"
 import type { CloudAccount as CloudAccountView } from "../contracts/cloud-account.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudSignInHarnessSchema } from "../contracts/cloud-sign-ins.js"
+import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import type { CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState } from "../contracts/cloud-sign-ins.js"
 import type { DiagnosticEvents } from "../contracts/telemetry.js"
 import type { HostEnvironment } from "../base/host-environment.js"
@@ -56,6 +57,8 @@ export type AccountListGap = { gap: { after: number; seq: number; why: "skipped"
 export type AccountListNotice = AccountListHeard | "account-changed" | "linked" | AccountListGap
 
 export interface CloudAccount {
+  /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
+  githubTokenForDevice?(): Promise<{ token: string; login: string } | null>
   /** Internal control transport; no caller-selected URL or clone authority. */
   sourceProjectControl?(input: SourceProjectCommand): Promise<SourceProjectReceipt>
   /** A cloud machine's GitHub access to a repository, asked before a move boots anything; undefined from a cloud that can't say. */
@@ -255,7 +258,7 @@ export interface HarnessSignInStore {
   pull(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
   refresh(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
   join(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
-  takeKey(harness: CloudSignInHarness): Promise<string | null>
+  takeKey(harness: CloudSignInHarness): Promise<TakenKey | null>
   disconnect(harness: CloudSignInHarness): Promise<void>
 }
 
@@ -522,6 +525,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:cloud-sign-ins-share", (sharing: boolean) => sync?.share(sharing) ?? unsharable())
   methods.handle("mako:cloud-sign-ins-take", (harness: string) => sync?.take(CloudSignInHarnessSchema.parse(harness)) ?? unsharable())
   return {
+    githubTokenForDevice: () => cloud.takeGitHubToken(),
     token: () => cloud.optionalConnectionToken(),
     gateway: () => cloud.gateway(),
     id: async () => {

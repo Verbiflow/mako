@@ -3,6 +3,18 @@ import { FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, RO
 import type { JsonValue } from "./json.js"
 import { SettingsPreferenceSchema } from "@mako/sessions/settings"
 
+/** An MCP server as it follows the account: its definition with the names of what it reads, never a value. */
+const AccountMcpServerSchema = z.object({
+  name: z.string().min(1).max(128),
+  transport: z.enum(["stdio", "http", "sse"]),
+  command: z.string().max(1024).optional(),
+  args: z.array(z.string().max(1024)).max(64).optional(),
+  url: z.string().max(2048).optional(),
+  envNames: z.array(z.string().max(128)).max(64),
+  headerNames: z.array(z.string().max(128)).max(64),
+})
+export type AccountMcpServer = z.infer<typeof AccountMcpServerSchema>
+
 /**
  * The preferences that follow the person's account (`@mako/protocol/preferences`), and the value each holds. The
  * account keeps them as JSON and never reads them; these schemas are what every surface reads them by. A value this
@@ -41,6 +53,8 @@ export const PREFERENCE_SCHEMAS = {
   /** Settings › Keyboard: each command's chord the person set, by command ID; a command not named keeps Mako's. */
   keybindings: z.record(z.string().min(1).max(120), z.string().max(120)).refine((map) => Object.keys(map).length <= 300),
   /** Settings › Models: the defaults a new conversation on each harness starts with, by harness. */
+  /** The MCP servers that carry no secret, from every harness's user scope (`tools/mcp-account.ts`). */
+  "mcp.servers": z.array(AccountMcpServerSchema).max(64),
   "models.defaults": z.record(z.string().min(1).max(64), SettingsPreferenceSchema).refine((map) => Object.keys(map).length <= 32),
 } as const
 

@@ -149,19 +149,6 @@ export const github = {
     return statusLoad
   },
 
-  /** Starts `gh`'s sign-in on this Mac: the one-time code, and GitHub's page to enter it on. */
-  startSignIn: () => getMako().githubSignIn(),
-  /** Installs the GitHub CLI, then reads gh's standing again. */
-  async installCli() {
-    const installed = await getMako().githubCliInstall()
-    await github.reloadStatus()
-    return installed
-  },
-  /** Resolves once the sign-in started here ends, confirmed by GitHub or not. */
-  signInFinished: () => getMako().githubSignInFinished(),
-  cancelSignIn: () => getMako().githubSignInCancel(),
-  openPage: (url: string) => getMako().openUrl(url),
-
   /** Reads who `gh` is signed in as again, past what was read before: after a sign-in here. */
   async reloadStatus() {
     const { statusRoot } = githubStore.get()
