@@ -1,5 +1,5 @@
 import { constants } from "node:fs"
-import { appendFile, mkdir, open, rename } from "node:fs/promises"
+import { mkdir, open, rename, type FileHandle } from "node:fs/promises"
 import { basename, dirname } from "node:path"
 import type { RecordRef } from "@mako/sessions/entries"
 import { claimStreamWriter, STREAMS_ROOT, streamPath } from "@mako/sessions/record-streams"
@@ -170,6 +170,11 @@ export function frameTime(): number | undefined {
   return decoding.get()?.at
 }
 
+/** How long lines wait to be written together: a streaming harness's file gets a few writes a second, not one a loop turn. */
+const STREAM_WRITE_MS = 50
+/** A stream that wrote nothing this long closes its file; the next line opens it again. */
+const STREAM_IDLE_MS = 2_000
+
 const missing = (cause: unknown) => cause instanceof Error && "code" in cause && cause.code === "ENOENT"
 
 /** Lines bound for one file, or for the file a launch wrote before it knew its session, moved first. */
@@ -187,10 +192,19 @@ interface Batch {
  * at every line, so the file takes the session's id once the harness names
  * it, and a launch that changes session starts a new file.
  *
- * Lines are written in order, every line recorded in one turn of the event
- * loop by one append. Each line's place is known when it is recorded, from
- * the bytes queued before it; once a write fails, lines that follow have no
- * place they can be found at, and are handed out with none.
+ * Lines are written in order, those recorded within `STREAM_WRITE_MS` of
+ * each other by one write, to a file kept open while it's written. Each
+ * line's place is known when it is recorded, from the bytes queued before it;
+ * once a write fails, lines that follow have no place they can be found at,
+ * and are handed out with none.
+ *
+ * Every file request of the host waits for one of the thread pool's four
+ * threads. A stream written every turn of the event loop, opening and closing
+ * its file for each append, kept them busy while its harness streamed: five
+ * streaming conversations held all four, and a message sent meanwhile waited
+ * behind them for the few small files its account check reads (up to a second,
+ * 2026-11-29). Held open and written a few times a second, a stream needs one
+ * request each time and leaves the pool free.
  */
 export function nativeStream<Frame>(
   harness: string,
@@ -206,7 +220,10 @@ export function nativeStream<Frame>(
   let bound: string | undefined
   let queue: Batch[] = []
   let writing: Promise<void> | null = null
-  let scheduled: NodeJS.Immediate | null = null
+  let scheduled: NodeJS.Timeout | null = null
+  /** The file being written and its handle, kept open until the stream moves on, goes idle or ends. */
+  let writingTo: { path: string; handle: FileHandle } | null = null
+  let idle: NodeJS.Timeout | null = null
   let lost = 0
   let failed = false
   let finished = false
@@ -275,10 +292,15 @@ export function nativeStream<Frame>(
       })
       if (!lines.length) return
       const marker = lost ? `${nativeStreamJson({ at: new Date().toISOString(), lost })}\n` : ""
-      await appendFile(path, marker + lines.join(""), "utf8")
+      if (writingTo?.path !== path) {
+        await release()
+        writingTo = { path, handle: await open(path, "a") }
+      }
+      await writingTo.handle.write(marker + lines.join(""))
       lost = 0
     } catch (error) {
       // Someone removed the folder while the launch ran.
+      await release()
       if (!again || !missing(error)) throw error
       made = false
       placed = false
@@ -300,8 +322,15 @@ export function nativeStream<Frame>(
     }
   }
 
+  /** The open file is closed: the stream moved to another, went idle or ended. */
+  const release = async (): Promise<void> => {
+    const held = writingTo
+    writingTo = null
+    await held?.handle.close().catch(() => undefined)
+  }
+
   const drain = (): Promise<void> => {
-    if (scheduled) clearImmediate(scheduled)
+    if (scheduled) clearTimeout(scheduled)
     scheduled = null
     if (writing) return writing
     if (!queue.length) return Promise.resolve()
@@ -310,12 +339,20 @@ export function nativeStream<Frame>(
     writing = write(batches).finally(() => {
       writing = null
       if (queue.length) schedule()
+      else if (finished) void release()
+      else {
+        if (idle) clearTimeout(idle)
+        idle = setTimeout(() => { if (!writing && !queue.length) void release() }, STREAM_IDLE_MS)
+        idle.unref()
+      }
     })
     return writing
   }
 
   const schedule = () => {
-    if (!scheduled && !writing) scheduled = setImmediate(() => void drain())
+    if (!scheduled && !writing) {
+      scheduled = setTimeout(() => void drain(), finished ? 0 : STREAM_WRITE_MS)
+    }
   }
 
   const append = (line: string): StreamFrame | undefined => {
@@ -381,6 +418,7 @@ export function nativeStream<Frame>(
     },
     flush: async () => {
       while (writing || queue.length) await drain()
+      if (finished) await release()
     },
   }
 }
