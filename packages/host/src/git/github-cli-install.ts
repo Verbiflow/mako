@@ -4,6 +4,8 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { findExecutable } from "../base/executable.js"
+import { arch as machineArch } from "node:os"
+import { nodePlatform } from "../base/platform.js"
 import { hostCommand } from "../base/host-command.js"
 import { hostFetch } from "../base/host-stopping.js"
 import { hostLog } from "../base/host-log.js"
@@ -39,8 +41,8 @@ function assetFor(version: string, platform: NodeJS.Platform, arch: string): Rel
 
 export async function installGitHubCli(deps: GitHubCliInstallDeps = {}): Promise<GitHubCliInstall> {
   const home = deps.home ?? homedir()
-  const platform = deps.platform ?? process.platform
-  const arch = deps.arch ?? process.arch
+  const platform = deps.platform ?? nodePlatform()
+  const arch = deps.arch ?? machineArch()
   const run = deps.run ?? (async (file, args, timeoutMs) => void (await hostCommand(file, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 })))
   const fetch = deps.fetch ?? ((url: string) => hostFetch(url, { headers: { accept: "application/json", "user-agent": "mako" }, signal: AbortSignal.timeout(120_000) }))
   const brew = await (deps.brew ?? (() => findExecutable("brew")))()
