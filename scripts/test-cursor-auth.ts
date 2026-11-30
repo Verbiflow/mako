@@ -81,7 +81,7 @@ function fakeClient(fake: Fake, options: CursorSdkSpawnOptions): CursorSdkProbeC
         login: () => {
           fake.logins += 1
           options.onEvent({ event: "login-url", url: "https://cursor.com/loginDeepControl?x=1" })
-          return { apiKey: KEY_MINTED, email: "kash@example.com", apiKeyExpiresAtMs: 1_800_000_000_000 }
+          return { apiKey: KEY_MINTED, email: "kash@example.com", apiKeyExpiresAtMs: 4_102_444_800_000 }
         },
         logout: () => {
           fake.logouts += 1
@@ -250,7 +250,7 @@ try {
       method: "browser",
       email: "kash@example.com",
       keyName: "Mako",
-      expiresAt: "2027-01-15T08:00:00.000Z",
+      expiresAt: "2100-01-01T00:00:00.000Z",
     })
     assert.equal((await credentials.load())?.apiKey, KEY_MINTED)
     assert.equal((await auth.childEnv()).CURSOR_API_KEY, KEY_MINTED)

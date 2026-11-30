@@ -26,6 +26,7 @@ import type { CloudCarriedFile } from "../contracts/cloud-carried-files.js"
 import type { CommitAuthor } from "../contracts/github-authorship.js"
 import type { CloudAccount as CloudAccountView } from "../contracts/cloud-account.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
+import { CloudSignInHarnessSchema } from "../contracts/cloud-sign-ins.js"
 import type { CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState } from "../contracts/cloud-sign-ins.js"
 import type { DiagnosticEvents } from "../contracts/telemetry.js"
 import type { HostEnvironment } from "../base/host-environment.js"
@@ -251,6 +252,7 @@ export interface HarnessSignInStore {
   share(harness: CloudSignInHarness, chain: CloudSignInChain): Promise<CloudShareOutcome>
   pull(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
   refresh(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
+  join(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
   disconnect(harness: CloudSignInHarness): Promise<void>
 }
 
@@ -263,6 +265,8 @@ export interface HarnessSignInSharing {
   current(): Promise<CloudSignInsState>
   state(): Promise<CloudSignInsState>
   share(sharing: boolean): Promise<CloudSignInsState>
+  /** Takes the account's sign-in of `harness` on this Mac, which the person had signed out of here. */
+  take(harness: CloudSignInHarness): Promise<CloudSignInsState>
   /** The machine woke: take what the cloud refreshed meanwhile, before anything runs on the old. */
   wake(): void
   /** The account's stream said the sign-ins changed at `revision`, or may have unheard (none): read them again. */
@@ -347,6 +351,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       share: (harness, chain) => cloud.shareSignIn(harness, chain),
       pull: (harness) => cloud.pullSignIn(harness),
       refresh: (harness) => cloud.refreshSignIn(harness),
+      join: (harness) => cloud.joinSignIn(harness),
       disconnect: (harness) => cloud.disconnectSignIn(harness),
     },
     onChange: (signIns) => emit({ type: "cloud-sign-ins", signIns }),
@@ -502,6 +507,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const unsharable = () => Promise.reject(new Error(localWords("This Mac can't share sign-ins with Mako Cloud.")))
   methods.handle("mako:cloud-sign-ins", () => sync?.state() ?? unsharable())
   methods.handle("mako:cloud-sign-ins-share", (sharing: boolean) => sync?.share(sharing) ?? unsharable())
+  methods.handle("mako:cloud-sign-ins-take", (harness: string) => sync?.take(CloudSignInHarnessSchema.parse(harness)) ?? unsharable())
   return {
     token: () => cloud.optionalConnectionToken(),
     gateway: () => cloud.gateway(),

@@ -1002,6 +1002,16 @@ export class CloudAccounts {
     return response.status === 404 ? null : CloudSharedChainSchema.parse(await response.json())
   }
 
+  /**
+   * Takes the sign-in another device of the account shares, instead of signing the harness in again here: from now on
+   * it's this Mac's too. The whole pair; null when the account shares none of that harness this Mac can take.
+   */
+  async joinSignIn(harness: CloudSignInHarness): Promise<CloudSharedChain | null> {
+    const response = await this.#call("sign-ins.join", "POST", `${this.#accountPath()}/cloud-sign-ins/${harness}/join`, undefined, false, [404])
+    return response.status === 404 ? null : CloudSharedChainSchema.parse(await response.json())
+  }
+
+  /** This Mac no longer keeps the sign-in: the account's other devices that hold it keep it, and the last takes it away. */
   async disconnectSignIn(harness: CloudSignInHarness): Promise<void> {
     await this.#call("sign-ins.disconnect", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}`)
   }

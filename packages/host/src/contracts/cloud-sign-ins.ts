@@ -73,7 +73,7 @@ export const CloudKeptSignInSchema = z.lazy(() => z.object({
    * held for it, for cloud Threads while it was away, by an operator, or because it was lapsing when shared. A reason
    * a newer cloud gives that this build doesn't know reads as none.
    */
-  refreshedBecause: z.enum(["schedule", "returned", "machines", "operator", "lapsing"]).nullable().optional().catch(undefined),
+  refreshedBecause: z.enum(["schedule", "returned", "machines", "operator", "lapsing", "device-removed"]).nullable().optional().catch(undefined),
   /** Since when that refresh had waited for this Mac to come back. */
   waitedFrom: z.string().nullable().optional(),
   /** A refresh that came due waits for its Mac to come back, since then. */
@@ -103,8 +103,12 @@ export type CloudShareOutcome = z.infer<typeof CloudShareOutcomeSchema>
 /** One harness's row in Settings: what this Mac reads, and what it last sent. */
 export type CloudSignInRow = {
   harness: CloudSignInHarness
-  /** `sent`: Mako Cloud has what this Mac reads now. `signed-out`: nothing to send, and nothing is left there. */
-  status: "sent" | "signed-out" | "failed" | "waiting"
+  /**
+   * `sent`: Mako Cloud has what this Mac reads now. `signed-out`: nothing to send, and nothing is left there.
+   * `offered`: signed out here by the person, while the account keeps a sign-in another device shares, which this Mac
+   * takes when asked (`kept` says whose).
+   */
+  status: "sent" | "signed-out" | "failed" | "waiting" | "offered"
   label: string | null
   expiresAt: string | null
   sentAt?: string

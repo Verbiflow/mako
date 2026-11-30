@@ -94,7 +94,7 @@ import type { McpSignIns } from "./mcp-sign-ins.js"
 import type { CloudTurnOn } from "./cloud-turn-on.js"
 import type { SetupFix, SimulatorSetup } from "./simulator-setup.js"
 import type { SimulatorsActInput, SimulatorsActResult, SimulatorsListed, SimulatorsOpenInput, SimulatorsOpenResult, SimulatorsReleaseInput, SimulatorsReleaseResult, SimulatorsWatchInput, SimulatorsWatchResult } from "./simulators.js"
-import type { CloudSignInsState } from "./cloud-sign-ins.js"
+import type { CloudSignInHarness, CloudSignInsState } from "./cloud-sign-ins.js"
 import type { CarriedFilesView } from "./cloud-carried-files.js"
 import type { GitHubTokenListing } from "./github-person.js"
 import type { CommitAuthor, GitHubAuthorship } from "./github-authorship.js"
@@ -696,6 +696,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     /* Whether this Mac's harness sign-ins are shared with the account's cloud machines; `cloud-sign-ins` events follow it. */
     cloudSignIns: () => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins"),
     cloudSignInsShare: (sharing: boolean) => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins-share", sharing),
+    /* Signs this Mac's harness in with the sign-in the account already has from another device. */
+    cloudSignInsTake: (harness: CloudSignInHarness) => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins-take", harness),
     /* "Open pull requests as me": who the account's own GitHub token belongs to, saving one (checked by the cloud first) and removing it. */
     githubToken: () => invokeTrustedHost<GitHubTokenListing | null>("mako:github-token"),
     githubTokenSave: (token: string, repository?: string) => invokeTrustedHost<GitHubTokenListing>("mako:github-token-save", token, repository),

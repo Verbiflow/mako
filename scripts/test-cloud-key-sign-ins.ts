@@ -66,6 +66,7 @@ function cloud() {
       pull: async () => null,
       refresh: async () => null,
       disconnect: async (harness: CloudSignInHarness) => { calls.push(`disconnect ${harness}`); kept.delete(harness) },
+      join: async () => null,
     },
   }
 }

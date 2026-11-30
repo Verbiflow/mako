@@ -341,6 +341,14 @@ else process.exit(1);
       calls.push(`disconnect ${harness}`)
       cloud.delete(harness)
     },
+    /** Another device's sign-in, taken by this Mac: this Mac's too from then on, as the gateway lists it. */
+    join: async (harness: CloudSignInHarness): Promise<CloudSharedChain | null> => {
+      calls.push(`join ${harness}`)
+      const kept = cloud.get(harness)
+      if (!kept || kept.source !== "shared" || kept.state === "needs-reconnect") return null
+      cloud.set(harness, { ...kept, mine: true })
+      return { harness, label: kept.label, token: kept.token!, expiresAt: kept.expiresAt, payload: kept.payload }
+    },
     put: async (signIn: CloudSignIn) => {
       for (const secret of REFRESH) assert.ok(!JSON.stringify(signIn).includes(secret), "a key sent as it is carries no refresh token")
       calls.push(`put ${signIn.harness}`)
@@ -468,6 +476,54 @@ else process.exit(1);
   assert.equal(row(synced, "grok")?.kept?.mine, false)
   cloud.delete("grok")
   console.log("ok  another Mac's shared sign-in is left to that Mac")
+
+  // A second Mac: Grok isn't signed in here, and the account shares it from another device. This Mac takes it, so
+  // Grok runs signed in the moment it's installed, and from then on mirrors it as the first Mac does.
+  {
+    await rm(join(mac, ".grok", "auth.json"))
+    const elsewhere = { auth: { "https://auth.x.ai::client": { key: "grok-key-elsewhere", refresh_token: "grok-refresh-elsewhere", oidc_issuer: "https://auth.x.ai", oidc_client_id: "client" } } }
+    const token = chainFingerprint(tokenOf("grok", elsewhere))
+    cloud.set("grok", { harness: "grok", label: "grok@example.invalid", state: "connected", expiresAt: null, connectedAt: "", refreshedAt: null, problem: null, token, source: "shared", mine: false, held: [token], payload: elsewhere })
+    const second = new CloudSignInSync({ accounts: new HarnessAccounts(registry, accountRoot), capabilities: registry, store, dataRoot: join(root, "second-mac"), onChange: () => {} })
+    calls.length = 0
+    let state = await second.check()
+    assert.deepEqual([...calls].filter((call) => call.endsWith("grok")), ["join grok"], "taken, not signed in again")
+    assert.equal((await readStores()).grok["https://auth.x.ai::client"].refresh_token, "grok-refresh-elsewhere", "written where Grok reads it")
+    assert.equal(row(state, "grok")?.status, "sent")
+    assert.equal(row(state, "grok")?.kept?.mine, true)
+    // The cloud refreshes it: this Mac follows, as the Mac it came from does.
+    const next = refresh("grok")
+    calls.length = 0
+    await second.check()
+    assert.deepEqual([...calls].filter((call) => call.endsWith("grok")), ["pull grok"])
+    assert.equal((await readStores()).grok["https://auth.x.ai::client"].refresh_token, next)
+    // Signed out here: this Mac leaves it, and doesn't take it back by itself, but offers it.
+    await rm(join(mac, ".grok", "auth.json"))
+    calls.length = 0
+    await second.check()
+    assert.deepEqual([...calls].filter((call) => call.endsWith("grok")), ["disconnect grok"])
+    const left = cloud.get("grok")
+    assert.equal(left, undefined, "this fake's cloud had it on no other device")
+    cloud.set("grok", { harness: "grok", label: "grok@example.invalid", state: "connected", expiresAt: null, connectedAt: "", refreshedAt: null, problem: null, token, source: "shared", mine: false, held: [token], payload: elsewhere })
+    calls.length = 0
+    state = await second.check()
+    assert.deepEqual([...calls].filter((call) => call.endsWith("grok")), [], "a sign-out here stands")
+    assert.equal(row(state, "grok")?.status, "offered")
+    assert.equal(await lstat(join(mac, ".grok", "auth.json")).catch(() => null), null)
+    const again = new CloudSignInSync({ accounts: new HarnessAccounts(registry, accountRoot), capabilities: registry, store, dataRoot: join(root, "second-mac"), onChange: () => {} })
+    assert.equal(row(await again.check(), "grok")?.status, "offered", "and across restarts")
+    again.stop()
+    // The person asks for it: one click, and Grok is signed in here again.
+    calls.length = 0
+    state = await second.take("grok")
+    assert.deepEqual([...calls].filter((call) => call.endsWith("grok")), ["join grok"])
+    assert.equal(row(state, "grok")?.status, "sent")
+    assert.equal((await readStores()).grok["https://auth.x.ai::client"].refresh_token, "grok-refresh-elsewhere")
+    second.stop()
+    await rm(join(mac, ".grok", "auth.json"))
+    cloud.delete("grok")
+  }
+  console.log("ok  a second Mac takes the account's sign-in rather than signing in again, follows it, and a sign-out there stands")
 
   // A write is made only over what was read: the store moved meanwhile, or Claude holds its refresh lock.
   const claudeChain = { label: null, payload: { oauth: { accessToken: "x", refreshToken: "y" }, account: null } }
