@@ -144,7 +144,7 @@ export class DeviceSlots {
   async take(input: SlotAgent): Promise<{ sha256: string; kept: boolean }> {
     const agent = SlotAgentSchema.parse(input)
     if (this.has(agent.sha256)) return { sha256: agent.sha256, kept: false }
-    const files = agent.files.map((file) => ({ ...file, bytes: Buffer.from(file.base64, "base64") })).sort((left, right) => left.name.localeCompare(right.name))
+    const files = agent.files.map((file) => ({ ...file, bytes: Buffer.from(file.base64, "base64") })).sort(byName)
     if (files.reduce((sum, file) => sum + file.bytes.length, 0) > AGENT_BYTES_MAX) throw new Error("The machine agent is larger than a slot takes.")
     if (new Set(files.map((file) => file.name)).size !== files.length) throw new Error("The machine agent names a file twice.")
     if (!files.some((file) => file.name === "agent.mjs")) throw new Error("The machine agent has no agent.mjs.")
@@ -390,10 +390,13 @@ export class DeviceSlots {
   }
 }
 
-/** The sha256 the gateway names an agent by: each file's name, NUL, its bytes, NUL, in order of name. */
+/** Names in the order of their UTF-16 code units, the same wherever it's sorted (never a locale's). */
+const byName = (left: { name: string }, right: { name: string }): number => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
+
+/** The sha256 the gateway names an agent by: each file's name, NUL, its bytes, NUL, in order of name's code units. */
 export function agentHash(files: ReadonlyArray<{ name: string; bytes: Uint8Array }>): string {
   const hash = createHash("sha256")
-  for (const file of [...files].sort((left, right) => left.name.localeCompare(right.name))) hash.update(file.name).update("\0").update(file.bytes).update("\0")
+  for (const file of [...files].sort(byName)) hash.update(file.name).update("\0").update(file.bytes).update("\0")
   return hash.digest("hex")
 }
 
