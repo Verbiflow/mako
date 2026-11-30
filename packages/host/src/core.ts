@@ -2432,6 +2432,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
    * simulators' setup as it's built; the load doesn't wait for that, which on a Mac asks Xcode and can take half a
    * minute, with the desktop app's attaching waiting on the load.
    */
+  /** The person's other devices over the account, once control opened it (`placeLink`): "Run cloud Threads here" goes there. */
+  let machineThreadsLink: ReturnType<typeof placeLink> | undefined
   const openControlNow = async (): Promise<Control> => {
     for (const load of controlLoad) {
       await new Promise<void>((resolve) => setImmediate(resolve))
@@ -2449,8 +2451,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // The person's other devices, from a Thread's control session: listed from the account, each call to that
     // device's host over the account's link (`RemoteControl`, `mako:control-remote`).
     const deviceLink = config.machineAgentFd === undefined && !fixtureDesk ? placeLink(() => late.cloud) : undefined
-    // Settings › Devices' "Run cloud Threads here", for another of the person's machines, said to its host.
-    declareMachineThreadsChoice(methods, () => deviceLink && ((device, channel, args) => deviceLink.call({ kind: "device", device, name: device }, channel, args)))
+    machineThreadsLink = deviceLink
     const remoteControl = deviceLink && new RemoteControl({
       devices: async () => {
         const devices = late.cloud?.devices
@@ -2795,6 +2796,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareMachineToolMethods(methods, () => late.machineTool)
   declareMachineSetupMethods(methods, () => late.machineSetups)
   declareDeviceSlotMethods(methods, () => late.deviceSlots, () => late.advertiser?.again())
+  // Settings › Devices' "Run cloud Threads here", for another of the person's machines, said to its host; declared on
+  // every host, answered where it reaches the person's other devices.
+  declareMachineThreadsChoice(methods, () => machineThreadsLink && ((device, channel, args) => machineThreadsLink!.call({ kind: "device", device, name: device }, channel, args)))
   declareAutomationToolMethods(methods, () => late.automationTool)
   declareAgentAskMethods(methods, () => late.agentAsks)
   const application: Application = declareApplicationMethods(methods, {
