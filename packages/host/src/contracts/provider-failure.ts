@@ -87,105 +87,107 @@ function failureText(message: string | undefined): string {
   return transient ? response : text
 }
 
+const missingFolder: Rule = {
+  // MissingWorkingDirectoryError's own words, said before any provider starts.
+  kind: "missing-folder",
+  match: /no longer exists\. Open this in a folder that exists/,
+}
+const transportLimit: Rule = {
+  kind: "transport-limit",
+  match: /oversized JSON-RPC message/i,
+}
+const transcriptRejected: Rule = {
+  kind: "transcript-rejected",
+  match:
+    /encrypted_content|reasoning item|of type ['"`]?reasoning['"`]?|required following item|was not issued to this caller|previous_response(?:_id)?[^.]*not found|item (?:with id )?['"`]?[\w-]+['"`]? (?:was )?not found|no tool call found for|tool_result.*tool_use|tool_use.*tool_result|does not have a corresponding|corresponding tool_use|unexpected role|invalid (?:message )?(?:sequence|ordering)|(?:conversation|message) history (?:is|was) (?:invalid|rejected|corrupt)|first message must|must alternate|malformed (?:messages|transcript)|invalid_request_error.*(?:messages|input\[)/i,
+}
+const contextExhausted: Rule = {
+  kind: "context-exhausted",
+  match:
+    /context[_ ]?(?:window|length|limit)|prompt is too long|too many tokens|maximum (?:context|number of tokens)|exceeds? the (?:model|maximum|context)|input (?:length|is too long)|token limit|max_tokens.*exceed|request too large|content too large/i,
+}
+const wrongAccount: Rule = {
+  // ExecutionIdentityMismatch's own words, before "sign in again" reads as signed out.
+  kind: "wrong-account",
+  match: /is signed in as .+, not .+, the account this session started with/,
+}
+const plan: Rule = {
+  // A signed-in account its plan refuses; before auth, whose 403 it could also trip.
+  kind: "plan",
+  match:
+    /subscription|billing|payment required|\b402\b|insufficient (?:credits|balance|funds)|out of credits|credit balance|plan does not|not (?:included|available) (?:in|on|with) your plan|upgrade your plan/i,
+}
+const permission: Rule = {
+  kind: "permission",
+  match: /\bpermission_error\b|\boauth_org_not_allowed\b|\binsufficient (?:permissions?|scope)\b/i,
+}
+const auth: Rule = {
+  kind: "auth",
+  match:
+    /\b401\b|\b403\b|unauthori[sz]ed|unauthenticated|authentication|failed to authenticate|oauth session (?:has )?expired|auth_required|invalid (?:api[_ ]?key|token|credentials)|api[_ ]?key|not (?:logged|signed) in|signed out|(?:log|sign) in (?:again|to)|login required|login (?:has )?expired|run \/login|credentials|token (?:has )?(?:expired|been revoked)|expired token|insufficient (?:permissions|scope)/i,
+}
+const providerUnavailable: Rule = {
+  // Anthropic's HTTP overload response is service trouble, not evidence that an account used its quota.
+  kind: "provider-unavailable",
+  match: /^(?:API Error:\s*|HTTP\s+)?529\b/i,
+}
+const rateLimited: Rule = {
+  kind: "rate-limited",
+  match: RATE_LIMIT,
+}
+const providerUnavailable2: Rule = {
+  kind: "provider-unavailable",
+  match:
+    /\b50[0234]\b|internal server error|service unavailable|bad gateway|gateway timeout|upstream|server error|temporarily unavailable|api error|provider (?:returned|error)|\[(?:unavailable|internal)\]/i,
+}
+const network: Rule = {
+  // The bracketed codes are Connect RPC's, as cursor-agent prints them:
+  // `[canceled] http/2 stream closed with error code CANCEL (0x8)`.
+  kind: "network",
+  match:
+    /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|fetch failed|resume attempts made no progress|network (?:error|failure|request)|socket hang up|connection (?:reset|refused|closed|lost|error|stalled|failed)|timed? ?out|terminated|stream (?:ended|closed|disconnected)|other side closed|http\/2|\[(?:canceled|cancelled|deadline_exceeded)\]/i,
+}
+const resumeFailed: Rule = {
+  kind: "resume-failed",
+  match:
+    /session (?:not found|could not be|cannot be|is no longer|was not)|no (?:conversation|session) found|could not be resumed|cannot be resumed|resume(?:d|s)? (?:failed|refused)|failed to (?:resume|reopen|load the session)|(?:thread|conversation) (?:not found|is unavailable)|unknown session|saved binding|session store|held by|has this session open|session is live in/i,
+}
+const launchFailed: Rule = {
+  // The startup watch's own words, after any cause its stderr named above.
+  kind: "launch-failed",
+  match:
+    /\bexited (?:with code -?\d+ |on SIG[A-Z]+ )?(?:during|before) |process exited with code|\bENOENT\b|\bEACCES\b|executable not found|failed to spawn|spawn \S+ E[A-Z]+|requires Node(?:\.js)?|invalid MCP config|MCP config(?:uration)? file|invalid settings|settings file/i,
+}
+const launchStalled: Rule = {
+  kind: "launch-stalled",
+  match: /produced no output for .* during |did not finish .+ within \d/i,
+}
+const rejectedInput: Rule = {
+  kind: "rejected-input",
+  match:
+    /cannot be empty|empty prompt|unsupported (?:attachment|mime|file)|attachment (?:too|exceeds)|invalid params|invalid_params|unknown model|model (?:not found|is not available|unavailable)/i,
+}
+
 /**
  * Order matters: the first rule that matches wins, and the specific faults
  * (a rejected transcript names request items; a context overflow names
  * tokens) precede the broad HTTP families they could also trip.
  */
-const rules: Rule[] = [
-  {
-    // MissingWorkingDirectoryError's own words, said before any provider starts.
-    kind: "missing-folder",
-    match: /no longer exists\. Open this in a folder that exists/,
-  },
-  {
-    kind: "transport-limit",
-    match: /oversized JSON-RPC message/i,
-  },
-  {
-    kind: "transcript-rejected",
-    match:
-      /encrypted_content|reasoning item|of type ['"`]?reasoning['"`]?|required following item|was not issued to this caller|previous_response(?:_id)?[^.]*not found|item (?:with id )?['"`]?[\w-]+['"`]? (?:was )?not found|no tool call found for|tool_result.*tool_use|tool_use.*tool_result|does not have a corresponding|corresponding tool_use|unexpected role|invalid (?:message )?(?:sequence|ordering)|(?:conversation|message) history (?:is|was) (?:invalid|rejected|corrupt)|first message must|must alternate|malformed (?:messages|transcript)|invalid_request_error.*(?:messages|input\[)/i,
-  },
-  {
-    kind: "context-exhausted",
-    match:
-      /context[_ ]?(?:window|length|limit)|prompt is too long|too many tokens|maximum (?:context|number of tokens)|exceeds? the (?:model|maximum|context)|input (?:length|is too long)|token limit|max_tokens.*exceed|request too large|content too large/i,
-  },
-  {
-    // ExecutionIdentityMismatch's own words, before "sign in again" reads as signed out.
-    kind: "wrong-account",
-    match: /is signed in as .+, not .+, the account this session started with/,
-  },
-  {
-    // A signed-in account its plan refuses; before auth, whose 403 it could also trip.
-    kind: "plan",
-    match:
-      /subscription|billing|payment required|\b402\b|insufficient (?:credits|balance|funds)|out of credits|credit balance|plan does not|not (?:included|available) (?:in|on|with) your plan|upgrade your plan/i,
-  },
-  {
-    kind: "permission",
-    match: /\bpermission_error\b|\boauth_org_not_allowed\b|\binsufficient (?:permissions?|scope)\b/i,
-  },
-  {
-    kind: "auth",
-    match:
-      /\b401\b|\b403\b|unauthori[sz]ed|unauthenticated|authentication|failed to authenticate|oauth session (?:has )?expired|auth_required|invalid (?:api[_ ]?key|token|credentials)|api[_ ]?key|not (?:logged|signed) in|signed out|(?:log|sign) in (?:again|to)|login required|login (?:has )?expired|run \/login|credentials|token (?:has )?(?:expired|been revoked)|expired token|insufficient (?:permissions|scope)/i,
-  },
-  {
-    // Anthropic's HTTP overload response is service trouble, not evidence that an account used its quota.
-    kind: "provider-unavailable",
-    match: /^(?:API Error:\s*|HTTP\s+)?529\b/i,
-  },
-  {
-    kind: "rate-limited",
-    match: RATE_LIMIT,
-  },
-  {
-    kind: "provider-unavailable",
-    match:
-      /\b50[0234]\b|internal server error|service unavailable|bad gateway|gateway timeout|upstream|server error|temporarily unavailable|api error|provider (?:returned|error)|\[(?:unavailable|internal)\]/i,
-  },
-  {
-    // The bracketed codes are Connect RPC's, as cursor-agent prints them:
-    // `[canceled] http/2 stream closed with error code CANCEL (0x8)`.
-    kind: "network",
-    match:
-      /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|fetch failed|resume attempts made no progress|network (?:error|failure|request)|socket hang up|connection (?:reset|refused|closed|lost|error|stalled|failed)|timed? ?out|terminated|stream (?:ended|closed|disconnected)|other side closed|http\/2|\[(?:canceled|cancelled|deadline_exceeded)\]/i,
-  },
-  {
-    kind: "resume-failed",
-    match:
-      /session (?:not found|could not be|cannot be|is no longer|was not)|no (?:conversation|session) found|could not be resumed|cannot be resumed|resume(?:d|s)? (?:failed|refused)|failed to (?:resume|reopen|load the session)|(?:thread|conversation) (?:not found|is unavailable)|unknown session|saved binding|session store|held by|has this session open|session is live in/i,
-  },
-  {
-    // The startup watch's own words, after any cause its stderr named above.
-    kind: "launch-failed",
-    match:
-      /\bexited (?:with code -?\d+ |on SIG[A-Z]+ )?(?:during|before) |process exited with code|\bENOENT\b|\bEACCES\b|executable not found|failed to spawn|spawn \S+ E[A-Z]+|requires Node(?:\.js)?|invalid MCP config|MCP config(?:uration)? file|invalid settings|settings file/i,
-  },
-  {
-    kind: "launch-stalled",
-    match: /produced no output for .* during |did not finish .+ within \d/i,
-  },
-  {
-    kind: "rejected-input",
-    match:
-      /cannot be empty|empty prompt|unsupported (?:attachment|mime|file)|attachment (?:too|exceeds)|invalid params|invalid_params|unknown model|model (?:not found|is not available|unavailable)/i,
-  },
-]
+const rules: Rule[] = [missingFolder, transportLimit, transcriptRejected, contextExhausted, wrongAccount, plan, permission, auth, providerUnavailable, rateLimited, providerUnavailable2, network, resumeFailed, launchFailed, launchStalled, rejectedInput]
 
-/** The kinds a second attempt can't fix, whatever else the message says. */
-const PERMANENT = new Set<ProviderFailureKind>([
-  "transcript-rejected", "context-exhausted", "auth", "permission", "sign-in-check", "plan", "wrong-account", "rejected-input", "missing-folder", "transport-limit", "launch-failed",
-])
-
+/**
+ * The rules whose kinds a second attempt can't fix, whatever else the message says, a plan's apart (`personsFault`):
+ * transcript-rejected, context-exhausted, auth, permission, wrong-account, rejected-input, missing-folder,
+ * transport-limit and launch-failed. Listed on their own so the desk,
+ * which reads only `usageLimitWords` and `describeProviderFailure` of this module, doesn't load the other rules.
+ */
+const PERSONS_FAULTS: readonly Rule[] = [missingFolder, transportLimit, transcriptRejected, contextExhausted, wrongAccount, permission, auth, launchFailed, rejectedInput]
 /** A client error other than a timeout (408), a rate limit (429) or a plan's refusal (402), named by its status alone. */
 const CLIENT_ERROR = /\b4\d\d (?:Bad Request|Unauthorized|Forbidden|Not Found|Method Not Allowed|Not Acceptable|Conflict|Gone|Unprocessable)/i
 
 /** Whether `text` names a fault only the person can fix, apart from what a plan covers. */
 function personsFault(text: string): boolean {
-  return rules.some((rule) => PERMANENT.has(rule.kind) && rule.kind !== "plan" && rule.match.test(text)) || CLIENT_ERROR.test(text)
+  return PERSONS_FAULTS.some((rule) => rule.match.test(text)) || CLIENT_ERROR.test(text)
 }
 
 /**
