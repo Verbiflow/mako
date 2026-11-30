@@ -26,4 +26,19 @@ for (const hold of [0, 2_500]) {
   }
   assert.equal(alive(pid), false, `a command that outlasts SIGTERM is gone once its end returns, the loop held ${hold} ms`)
 }
-console.log("Process groups: a command that outlasts SIGTERM ends by SIGKILL, with the event loop held past the process table's read")
+// A stop that failed isn't kept as the answer: the next close asks the group again. Kept, every later close of a
+// provider whose group once failed to stop failed at once (2026-11-30: two Fins that never moved off their harness).
+{
+  const child = processRunner.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" })
+  const pid = child.pid
+  assert.ok(pid)
+  await new Promise((done) => setTimeout(done, 300))
+  try {
+    await assert.rejects(processRunner.close(child, 999_999), "a stop that couldn't signal the group fails")
+    await processRunner.close(child)
+  } finally {
+    if (alive(pid)) process.kill(-pid, "SIGKILL")
+  }
+  assert.equal(alive(pid), false, "the next close ended the group")
+}
+console.log("Process groups: a command that outlasts SIGTERM ends by SIGKILL, with the event loop held past the process table's read; a failed stop is asked again")
