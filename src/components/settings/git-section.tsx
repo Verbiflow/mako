@@ -13,13 +13,15 @@ import { PullRequestsAsMe } from "./pull-requests-as-me"
 import { desktopGitHubTokens } from "@/state/github-token"
 import { desktopGitHubAuthorships } from "@/state/github-authorship"
 import { useGitHub } from "@/state/github"
+import { GitHubOnThisMac } from "./github-sign-in"
 
-/** Settings › Git: what writes commit messages, who cloud commits and pull requests are from, and worktrees. How Changes looks is its own panel's menu. */
+/** Settings › Git: GitHub on this Mac, what writes commit messages, who cloud commits and pull requests are from, and worktrees. How Changes looks is its own panel's menu. */
 export function GitSection() {
   // The repository in view, which a new GitHub token is checked against.
   const repository = useGitHub((state) => state.status?.repo)
   return (
     <div className="flex flex-col gap-8">
+      <GitHubOnThisMac />
       <CommitMessages />
       <AgentCommits />
       <PullRequestsAsMe tokens={desktopGitHubTokens} authorships={desktopGitHubAuthorships} repository={repository} />

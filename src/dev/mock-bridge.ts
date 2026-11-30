@@ -2006,6 +2006,12 @@ export function installMockBridge() {
     deletePlugin: async () => {},
     revealPlugins: async () => {},
     // `?github=off` is a desk whose gh CLI isn't signed in, and `?github=other` one signed in as someone else.
+    githubSignIn: async () => ({ code: "ABCD-1234", url: "https://github.com/login/device" }),
+    githubSignInFinished: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      return { signedIn: true as const }
+    },
+    githubSignInCancel: async () => {},
     githubStatus: async () => {
       const github = new URLSearchParams(globalThis.location?.search).get("github")
       if (github === "off") return { installed: true, authenticated: false }
