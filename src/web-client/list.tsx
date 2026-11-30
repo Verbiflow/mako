@@ -42,7 +42,7 @@ import { RowMenu } from "./row-menu"
 import { shownTitle } from "./renames"
 import { rowDetail, type RowContext } from "./rows"
 import { foldThreads, type ThreadStanding, type WebThread } from "./threads"
-import { webHarnessLabel } from "./labels"
+import { webDefaultHarness, webHarnessLabel } from "./labels"
 import { computerCount } from "./places"
 import { followedWays, listedMove, useMoves } from "./moves"
 import type { MoveWay } from "./move-progress"
@@ -459,7 +459,7 @@ function PlacedFinRow({ thread, last, onOpen }: { thread: WebThread; last: boole
       <span aria-hidden className="rail-branch" data-last={last || undefined} />
       <span className="web-row-mark">
         <LiveMark kind="fin" state={STANDING_MARK[thread.standing]}>
-          <WebHarnessIcon harness={thread.sessions[0]?.row.harness ?? "claude"} />
+          <WebHarnessIcon harness={thread.sessions[0]?.row.harness ?? webDefaultHarness()} />
         </LiveMark>
       </span>
       <span className={cn("min-w-0 flex-1 truncate text-ui", asks ? "text-foreground" : "text-foreground/65")}>{shownTitle(thread)}</span>
@@ -559,7 +559,7 @@ export function WebThreadMark({ thread, unread }: { thread: WebThread; unread: b
   const state = thread.standing === "idle" && unread ? "unread" : STANDING_MARK[thread.standing]
   return (
     <LiveMark state={state} fresh={state === "unread"}>
-      <WebHarnessIcon harness={speaking?.row.harness ?? "claude"} />
+      <WebHarnessIcon harness={speaking?.row.harness ?? webDefaultHarness()} />
     </LiveMark>
   )
 }

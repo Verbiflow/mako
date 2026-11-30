@@ -3,6 +3,8 @@ import { createHook, createStore } from "@/state/store"
 import type { ThreadsState } from "@/state/thread-state"
 import type { ThreadRef } from "@/lib/types"
 import { internalReviewSession, sameNativeSession } from "@mako/host/contracts/thread-list"
+import { defaultHarness } from "@mako/host/contracts/harness-defaults"
+import { harnessFaces } from "@/dev/harness-faces"
 
 interface NativeSessionVersion { ref: ThreadRef }
 type InternalSessionFact = Pick<ThreadRef, "harness" | "nativeId" | "identity" | "sessionId" | "nativeAgent">
@@ -84,7 +86,8 @@ export const threadsStore = createStore<ThreadsState>({
   observed: {},
   externalActivity: {},
   converting: null,
-  composerHarness: prefsStore.get().composerHarness ?? "claude",
+  // The person's last pick; before one, Mako's first harness until `followFirstRunAgent` hears which are signed in.
+  composerHarness: prefsStore.get().composerHarness ?? defaultHarness(harnessFaces.map((face) => face.provider))!,
   nativeRequests: [],
 })
 

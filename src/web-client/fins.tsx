@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils"
 import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
 import { WebHarnessIcon } from "./harness-icon"
-import { WEB_HARNESSES, webHarnessLabel } from "./labels"
+import { WEB_HARNESSES, webDefaultHarness, webHarnessLabel } from "./labels"
 import { places, startable, type Place } from "./places"
 import { Group, Row, Switch } from "./settings-rows"
 import { Sheet, SheetScroll } from "./sheet"
@@ -344,7 +344,7 @@ function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
   const [open, setOpen] = useState<{ id: string; when?: string } | undefined>(opened ? { id: opened } : undefined)
   const editing = open && open.id !== "new" && open.id !== "otherwise" ? policy.rules.find((rule) => rule.id === open.id) : undefined
   const index = editing ? policy.rules.indexOf(editing) : -1
-  const firstHarness = policy.otherwise?.harness ?? signedIn[0] ?? "claude"
+  const firstHarness = policy.otherwise?.harness ?? webDefaultHarness(signedIn)
   const close = () => setOpen(undefined)
   return (
     <Group title="How your Apex picks" footer="Rules in your own words, top first. When an Apex starts a Fin, it follows the first one that fits and names it on the Fin. A harness or model you name in chat still wins.">

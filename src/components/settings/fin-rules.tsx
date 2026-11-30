@@ -12,6 +12,8 @@ import { cn } from "@/lib/utils"
 import type { HarnessProfile } from "@/lib/types"
 import { harnessDefaults } from "@/state/composer-settings"
 import { saveFinPolicy, useFinDefaults } from "@/state/fin-defaults"
+import { threadsStore } from "@/state/thread-store"
+import { defaultHarness } from "@mako/host/contracts/harness-defaults"
 import { SEA_MARK } from "@/lib/sea-mark"
 import { targetLine } from "./agent-reads"
 
@@ -43,7 +45,7 @@ export function FinRules({ order, profiles }: { order: readonly string[]; profil
     rules.splice(index + by, 0, rule)
     save({ ...policy, rules })
   }
-  const newRule = (when: string): FinRule => ({ id: crypto.randomUUID(), when, target: { harness: policy.otherwise?.harness ?? signedIn[0] ?? order[0] ?? "claude" } })
+  const newRule = (when: string): FinRule => ({ id: crypto.randomUUID(), when, target: { harness: policy.otherwise?.harness ?? defaultHarness(order, signedIn) ?? threadsStore.get().composerHarness } })
   const add = (when: string) => {
     const rule = newRule(when)
     setFresh(rule.id)

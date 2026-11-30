@@ -179,7 +179,7 @@ function NewApex({ folder: asked, cluster }: { folder?: string; cluster?: { key:
   const profiles = useProviders((state) => state.profiles)
   const signedIn = useMemo(() => order.filter((each) => profiles[each]?.available), [order, profiles])
   const [target, setTarget] = useState<FinTarget | undefined>(undefined)
-  const harness = target?.harness ?? signedIn[0] ?? composerHarness ?? order[0] ?? "claude"
+  const harness = target?.harness ?? signedIn[0] ?? composerHarness
   const [busy, setBusy] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
   useEffect(() => nameRef.current?.focus(), [])

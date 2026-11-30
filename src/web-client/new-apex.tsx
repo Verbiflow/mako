@@ -9,6 +9,7 @@ import { useWebClient } from "./client"
 import { macProjects, places, placeKey, readStartMemory, startable, type Place, type StartProject } from "./places"
 import { Sheet, SheetScroll } from "./sheet"
 import { macCall, macWorktrees } from "./start"
+import { webDefaultHarness } from "./labels"
 
 type Mac = Extract<Place, { kind: "mac" }>
 
@@ -48,7 +49,7 @@ export function NewApexSheet({ open, onDismiss }: { open: boolean; onDismiss: ()
     if (!mac || !chosen || !ready) return
     setBusy(true)
     try {
-      const made = await macCall<ApexCreateResult>(client.gateway, client.deviceId, mac.deviceId, "mako:apex-create", [{ name: name.trim(), ...(description.trim() && { description: description.trim() }), cwd: chosen, harness: remembered?.harness ?? "claude", ...(remembered?.model && { model: remembered.model }), clientKey: crypto.randomUUID() }])
+      const made = await macCall<ApexCreateResult>(client.gateway, client.deviceId, mac.deviceId, "mako:apex-create", [{ name: name.trim(), ...(description.trim() && { description: description.trim() }), cwd: chosen, harness: remembered?.harness ?? webDefaultHarness(), ...(remembered?.model && { model: remembered.model }), clientKey: crypto.randomUUID() }])
       if ("refused" in made) return void toast.error(made.why)
       toast(`${made.name} is ready on ${mac.name}`, { description: "Write to it in its Thread when there's work for it." })
       setName("")

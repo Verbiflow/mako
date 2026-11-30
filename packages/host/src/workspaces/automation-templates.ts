@@ -75,7 +75,7 @@ export const AUTOMATION_TEMPLATES: AutomationTemplate[] = [
         boundaries: ["Only the harnesses the gate names.", "Don't merge."],
         output: "The pull request's link and each harness's version change.",
       },
-      start: { harness: "claude", access: "full", place: "here", workspace: { branch: "harness-versions/{date}" } },
+      start: { access: "full", place: "here", workspace: { branch: "harness-versions/{date}" } },
       triggers: [{ kind: "schedule", cron: "17 6 * * *", timezone: "UTC" }],
       gate: { command: "npx tsx scripts/bump-harness-versions.ts --json --gate", timeoutS: 120 },
       limits: { overlap: "skip", timeoutMin: 180, maxRunsPerDay: 1 },
