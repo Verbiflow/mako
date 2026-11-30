@@ -87,9 +87,11 @@ export async function mergeReturned(git: Git, checkout: string, input: { base: M
     const changed = (await run(git, { cwd: checkout, args: ["diff", "--name-only", "-z", "--no-renames", base.work, mine.work] })).split("\0").filter(Boolean)
     // The files become the merge exactly: the index first made to read as the machine's files, so laying the merge's
     // tree from there writes and removes precisely what differs; then the machine's own index again.
-    await run(git, { cwd: checkout, args: ["read-tree", theirs.work] })
+    // `--reset` keeps each matching entry's stat (`applyMoveCheckpoint`'s reasoning): a plain `read-tree` drops them
+    // all, and the lay below and this checkout's next `git status` then hash every file again (14.6 s once).
+    await run(git, { cwd: checkout, args: ["read-tree", "--reset", theirs.work] })
     await run(git, { cwd: checkout, args: ["read-tree", "-u", "--reset", tree.trim()] })
-    await run(git, { cwd: checkout, args: ["read-tree", theirs.index] })
+    await run(git, { cwd: checkout, args: ["read-tree", "--reset", theirs.index] })
     return { merged: changed, conflicts, ...kept && { mine: kept } }
   } finally {
     const refs = (await run(git, { cwd: checkout, args: ["for-each-ref", "--format=%(refname)", REFS] })).split("\n").filter(Boolean)
