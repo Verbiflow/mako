@@ -477,6 +477,20 @@ else process.exit(1);
   cloud.delete("grok")
   console.log("ok  another Mac's shared sign-in is left to that Mac")
 
+  // A key this Mac sent, gone from the cloud (the device that saved it last was removed): sent again at the next check,
+  // so the account's machines never wait on a sign-in this Mac still has.
+  {
+    assert.ok(listed.has("devin"), "Devin's key was sent")
+    listed.delete("devin")
+    calls.length = 0
+    await sync.check()
+    assert.deepEqual([...calls].filter((call) => call.endsWith("devin")), ["put devin"])
+    calls.length = 0
+    await sync.check()
+    assert.deepEqual([...calls].filter((call) => call.endsWith("devin")), [], "and only once")
+  }
+  console.log("ok  a key the cloud lost while this Mac still has it is sent again")
+
   // A second Mac: Grok isn't signed in here, and the account shares it from another device. This Mac takes it, so
   // Grok runs signed in the moment it's installed, and from then on mirrors it as the first Mac does.
   {

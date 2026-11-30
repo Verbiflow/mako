@@ -217,6 +217,8 @@ export class CloudSignInSync {
   #listedHeld: { listed: CloudSignInsListed; at: number; stale: boolean } | undefined
   /** Counts what made the list stale, so a word heard during a read isn't lost to it. */
   #listedAsked = 0
+  /** The cloud's list as this check read it, if it did: a key sent before and missing there now is sent again. */
+  #listedNow: CloudSignInsListed | undefined
 
   constructor(options: {
     accounts: HarnessAccounts
@@ -511,6 +513,7 @@ export class CloudSignInSync {
       return this.#state
     }
     const listed = blocked ? undefined : await this.#listed()
+    this.#listedNow = listed
     this.#reached = blocked !== undefined || listed !== undefined
     // What this Mac sent before it last started, so a harness signed out meanwhile is removed there too.
     const mine = new Set<CloudSignInHarness>(send && !this.#sent.size ? (listed?.signIns ?? []).filter((listing) => listing.mine).map((listing) => listing.harness) : [])
@@ -842,7 +845,10 @@ export class CloudSignInSync {
       if (!send) return row
       const fingerprint = credentialFingerprint([JSON.stringify(signIn)])
       let sent = this.#sent.get(harness)
-      if (sent?.fingerprint !== fingerprint) {
+      // Gone from the cloud though this Mac sent it (the device that saved it last was removed, or signed out of Mako):
+      // sent again, so the account's machines never wait for a sign-in a device of the account still has.
+      const gone = this.#listedNow !== undefined && !this.#listedNow.signIns.some((listing) => listing.harness === harness)
+      if (sent?.fingerprint !== fingerprint || gone) {
         await this.#store.put(signIn)
         sent = { fingerprint, at: new Date().toISOString() }
         this.#sent.set(harness, sent)
