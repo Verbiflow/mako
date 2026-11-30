@@ -91,3 +91,16 @@ function mapping(folder: SlotFolder | undefined): ((path: string) => string) | u
     return path.startsWith(`${folder.asked}/`) ? `${folder.path}${path.slice(folder.asked.length)}` : path
   }
 }
+
+/**
+ * A slot's clone as the slot after it has the same: `…/slots/<id>/work/<owner>/<repository>` with this slot's own id,
+ * from a lost machine's save, which named the clone of the slot that ran it. Any other folder, as it is.
+ */
+export function sameClone(saved: string, current: string | undefined): string {
+  if (current === undefined) return saved
+  const slot = /^(.*\/slots\/)s-[0-9a-f]{16}(\/work\/.+)$/
+  const was = slot.exec(saved)
+  const now = slot.exec(current)
+  if (!was || !now || was[1] !== now[1]) return saved
+  return `${current.slice(0, current.length - (now[2] ?? "").length)}${was[2] ?? ""}`
+}

@@ -103,6 +103,11 @@ export type MoveArrivalDeps = {
   records(): RecordsLink | undefined
   /** The folder this machine's agent made the clone at. */
   workspace(): string | undefined
+  /**
+   * On a slot of a person's own machine: a folder a lost machine's save names, as this slot has it. Each slot clones in
+   * a folder of its own, so a save from the slot before names that one (`sameClone`). Absent: the save's folder as it is.
+   */
+  savedFolder?(folder: string): string
   /** Why the agent couldn't make it, when it said. */
   workspaceProblem(): string | undefined
   /** Once the agent made the folder (`path`) or said why it couldn't. */

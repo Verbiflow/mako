@@ -56,15 +56,17 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
   const records = deps.arrival.records()
   if (!records) throw new Error("This host isn't linked to its Thread's records, so it can't restore its save.")
   const workspace = deps.arrival.workspace()
-  if (workspace !== save.folder) throw new Error(`This machine's folder is ${workspace ?? "not made"}, not the saved ${save.folder}.`)
+  // A slot's save names the slot's own clone, which the slot after it makes in a folder of its own.
+  const folder = deps.arrival.savedFolder?.(save.folder) ?? save.folder
+  if (workspace !== folder) throw new Error(`This machine's folder is ${workspace ?? "not made"}, not the saved ${save.folder}.`)
   // The checkout first, then the sessions, as an arrival does; either may be absent (a Thread with no commits yet,
   // or none of its conversations started).
   // The checkout and, where the save took one, the rest as a move carries it (other repositories, outside files, file
   // history): the save's checkpoint governs the first repository, the carry the others.
   const checkout: Restored["checkout"] = save.checkpoint
-    ? (await applyArrivalCheckout(deps.arrival, { move, folder: save.folder, checkpoint: save.checkpoint, ...save.carry && { carry: save.carry }, restoring: true }, records)).checkout
+    ? (await applyArrivalCheckout(deps.arrival, { move, folder, checkpoint: save.checkpoint, ...save.carry && { carry: save.carry }, restoring: true }, records)).checkout
     : "none"
-  const arriving: Pick<MoveArrivalInput, "folder" | "sessions" | "handoff"> = { folder: save.folder, sessions }
+  const arriving: Pick<MoveArrivalInput, "folder" | "sessions" | "handoff"> = { folder, sessions }
   // Under the restore's move: a repeat takes the Thread once.
   if (handoff?.success) arriving.handoff = { ...handoff.data, move }
   if (sessions.length) await openArrivedSessions(deps.arrival, arriving, records)
