@@ -46,25 +46,29 @@ export type ThreadsMoveResult =
   | { outcome: "kept-here" | "stayed" | "failed" | "unsettled"; reason: string }
   | ThreadMoveRefused
 
-/** What the app does to a Thread from its menu, for `thread`. */
-export type ThreadAction = "rename" | "archive" | "restore"
+/** What the app does to a Thread from its menu, for `thread`: `file` is Part of an Apex, `unfile` its Undo. */
+export type ThreadAction = "rename" | "archive" | "restore" | "file" | "unfile"
 
 export interface ThreadActInput {
   action: ThreadAction
   /** Rename: the new title. */
   title?: string
+  /** File: the Apex by its name, handle or Thread ID, as `apex list` names it. */
+  apex?: string
   /** The person's own call only (a shell outside any Thread): the conversation whose Thread it is. An agent acts on its own. */
   conversation?: string
   /** The caller's own key for this: a repeat with it is the same action. */
   clientKey: string
 }
 
-export type ThreadActRefusal = "unavailable" | "no-thread" | "not-yours" | "no-title" | "failed"
+export type ThreadActRefusal = "unavailable" | "no-thread" | "not-yours" | "no-title" | "no-apex" | "failed"
 
 export type ThreadActResult =
   | { outcome: "renamed"; title: string }
   | { outcome: "archived"; next: string }
   | { outcome: "restored" }
+  | { outcome: "filed"; apex: string; fin: string; next: string }
+  | { outcome: "unfiled" }
   | { outcome: "asked"; ask: string; next: string }
   | { refused: ThreadActRefusal; why: string }
 
@@ -213,10 +217,11 @@ export const THREAD_ACT_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "thread",
-    description: "Rename, Archive or Restore this Thread, as its menu does in the app. Call it when the person asks, or to give this Thread the title its work earned. On full access it happens now; on other access Mako asks the person first. Archive once the work is finished: it leaves the list, and a turn still running stops.",
+    description: "Rename, Archive or Restore this Thread, or file it under an Apex, as its menu does in the app. Call it when the person asks, or to give this Thread the title its work earned. On full access it happens now; on other access Mako asks the person first. Archive once the work is finished: it leaves the list, and a turn still running stops. file makes this Thread one of that Apex's Fins, history and all; unfile takes a filed Thread back out.",
     fields: {
-      action: "rename, archive or restore.",
+      action: "rename, archive, restore, file or unfile.",
       title: "rename: the new title.",
+      apex: "file: the Apex by name or handle; apex list names them.",
       clientKey: "Your own key for this: a repeat with it is the same action.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -264,6 +269,10 @@ export const AUTOMATION_TOOL: ThreadToolDefinition = {
     name: "automation",
     description: "The person's automations, prompts Mako runs as Threads on a trigger or Run now; call it when the person asks, or as an Apex for a routine of your area you keep repeating. list (with a definition guide), get, runs and proposal read. disable and run_now act on full access, else once allowed. create, update, delete and enable propose: the person decides, you hear later, so go on. to says where runs go: an Apex's create goes to itself unless it names another; route suits events that vary, never a schedule.",
     fields: {
+      action: "list, get, runs, proposal, create, update, delete, enable, disable or run_now.",
+      id: "The automation, as list names it.",
+      proposal: "proposal: its id, to read how it stands.",
+      limit: "runs: how many, newest first (10).",
       project: "Default: this Thread's.",
       definition: "create: all of it; update: what changes.",
       why: "Read with the proposal.",
@@ -319,6 +328,8 @@ export const APEX_TOOL: ThreadToolDefinition = {
       description: `create, promote: what it handles, which decides what work finds it. describe: your whole proposed description. A first line of at most ${APEX_LINE_CHARS} characters saying who it is and what it owns, then up to ${APEX_MORE_CHARS} more: "Covers:" the folders, systems and kinds of task, and "Not:" what's another Apex's, naming it. Take it from the person's words and the work you've had; don't invent scope.`,
       why: "describe: one sentence on what changed in the work you get, which the person reads beside the proposal.",
       folder: "create: the folder it works in; absent, this Thread's.",
+      harness: "create: its harness; absent, this Thread's.",
+      model: "create: its model; absent, this Thread's.",
       text: `plan_write: the whole plan. rules_write: the whole layer, at most ${RULE_LAYER_CHARS} characters; a correction from the person goes under ## Learned, dated, in the same turn.`,
       old: "plan_edit: the exact text to replace, as it reads now.",
       new: "plan_edit: what replaces it.",
@@ -365,6 +376,7 @@ export const AFTER_WAIT = {
 export const AFTER_ACT = {
   asked: "Asked the person: their answer is in a card above the composer. Keep working; it happens once they allow it.",
   archived: "Archived. If your work is done, end your turn: the Thread stays archived until the person restores it.",
+  filed: "Filed: this Thread is now one of that Apex's Fins, and the Apex reads its history. Call agents_report when you finish, are blocked or need a decision.",
   started: "It's under way and goes on without you, and it may still fail. Read harness again: its result says how it ended. Settings › Harnesses shows it too.",
 } as const
 

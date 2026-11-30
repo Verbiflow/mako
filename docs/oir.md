@@ -1,0 +1,61 @@
+# OIR: instruction layering
+
+OIR is the set of words every agent Mako launches reads, and the order they win in. The registry is
+`packages/host/src/contracts/oir.ts` (`OIR_LAYERS`, `oirCarriers`). Each harness's adapter declares how it carries
+them (`LayerCapabilities`, `harnesses/*/layer.ts`), and `scripts/test-mako-instructions.ts` checks that every
+harness has a carrier for every layer. Read this file before you add or move a sentence an agent will read.
+
+## Layers, highest precedence first
+
+When two layers disagree, the earlier one wins. Then fix the later one so it stops saying it.
+
+| Layer | Its one job | Written in | Cadence |
+| --- | --- | --- | --- |
+| turn | What the person asked in this message | the person | each message |
+| person | The person's own setup (AGENTS.md, CLAUDE.md, skills, hooks, MCP) and their rules and memories in Mako. Mako never edits or copies their files | the harness; `apex rules`, `memory_save` | the harness's own |
+| policy | What every Thread keeps: it does its own Git work with tools, merges only when asked, keeps secrets out, reports only what ran | `contracts/primer.ts` `POLICY` | session |
+| role | What this Thread is to others: an Apex's role, plan (PLAN.md) and rules (RULES.md, FIN-RULES.md); a Fin's brief and report rule; the front door's roster | `conversations/apexes.ts`, `contracts/children.ts`, `conversations/agents.ts` | standing lines, brief once |
+| routes | Which Mako tool to prefer over a native route, one line per family | `contracts/primer.ts` `routes` | session |
+| server | The `mako` server's own words: waiting by ending the turn, the Fins' and Apexes' rules, what's refused, the glossary | `MAKO_SERVER_INSTRUCTIONS` | session |
+| environment | This Thread's own values (ports, folders, recipe, Local Control, cloud machine). Never a route | `workspaces/thread-environment.ts`, `base/control-launch.ts` | standing lines |
+| tools | How each tool is called and what it answers | each tool's definition | listing |
+| calls | A note when an agent takes a native route Mako has a tool for. It refuses only where the native route is clearly wrong | `contracts/native-calls.ts` | each call |
+
+## How each layer reaches the model
+
+- **Slot.** routes and policy go into the harness's own slot. Claude gets an appended system prompt, Codex gets
+  developer context (in entries of 4,000 bytes or less), OpenCode an instructions file, and Antigravity an
+  appended system prompt when its `initialize` offers one. These slots never replace the vendor's prompt.
+- **Note.** Cursor, Grok and Devin have no slot, so routes and policy reach them in Mako's note
+  (`conversations/mako-note.ts`). The same note carries environment and role to every harness. It goes ahead of the
+  person's message: whole once per transcript, then only the lines that changed.
+- **Server.** The harness reads the server block from the `mako` server. The exceptions:
+  - Codex gets it in developer context instead, since Codex repeats server instructions into every tool lookup.
+  - Devin never shows server instructions (`unread`), so the note carries the block.
+  - Grok shows only the first 2,047 characters (`cut`), so the note carries the rest, starting at the sentence the
+    cut falls in (`serverTailBlock`).
+- **Calls.** Calls are answered by each harness's interception: Claude's and Codex's pre-tool hooks, OpenCode's
+  plugin, Grok's and Devin's client hooks, and Cursor's shell guard. Antigravity has none yet, which is the one
+  `KNOWN_GAPS` entry. There the routes in its slot are all the steering it gets.
+
+## Rules for writing a layer
+
+- Each fact lives in one layer. Routes say which tool. The tool's description says how. The server says what's
+  refused and why. A call note names the exact call to make.
+- Before adding a rule to the server text, check it against the cut tests in `test:mako-instructions`: Claude
+  shows 4,096 characters and Grok 2,047.
+- Per-message words cost the most. Keep anything that holds for the whole session in a standing line, never in
+  every turn.
+- Tool results are context: send one line of JSON or YAML, never indented JSON.
+- An error must name the call that fixes it.
+- Agents change Mako through tools that call the same host method the app's button does (`contracts/thread-tools.ts`).
+  Below full access the person is asked (`AgentAskWant`). Sign-ins, access tiers, spend and sharing stay the
+  person's own.
+
+## Measuring steering
+
+`npm run eval:orch-tools:live -- <harness...> --case <ids> --primer both --out <dir>` runs real harnesses through
+Mako's drivers against the `mako` stub. The primer cases in `scripts/eval-orch-tools/cases-primer.ndjson` each
+tempt a wrong route: raw Git branches, `gh pr`, a hand-started server, `osascript` or `screencapture`, a browser
+library of the agent's own, a crontab, or telling the person to click. `--primer off` is the arm without the slot
+layers. Per-call routing still runs there, so the difference between the two arms is what the words add.

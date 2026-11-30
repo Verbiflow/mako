@@ -24,7 +24,7 @@
  */
 
 /** The families of work Mako has its own tools for. */
-export type CallFamily = "worktree" | "branch" | "pull-request" | "app" | "port" | "browser" | "agent-cli" | "background" | "polling" | "build"
+export type CallFamily = "worktree" | "branch" | "pull-request" | "app" | "port" | "browser" | "agent-cli" | "background" | "polling" | "build" | "automation"
 
 export type CallRoute =
   | { kind: "allow" }
@@ -628,11 +628,15 @@ function segmentFinding(thread: CallThread, segment: ShellSegment, line: ShellLi
   if (thread.computer) {
     if (program === "screencapture" || program === "cliclick")
       return { kind: "warn", family: "browser", rule: program, message: `Use the js tool on the mako-computer server for screens, clicks and keys: it shares targets and recordings with the person's view of this Thread. To show the person a picture you made, use ${n("show")}.` }
-    if (program === "osascript" && argv.some((word) => /System Events|keystroke|click/.test(word)))
+    if (program === "osascript" && argv.some((word) => /System Events|keystroke|click|tell application/.test(word)))
       return { kind: "warn", family: "browser", rule: "osascript-ui", message: "Use the js tool on the mako-computer server to drive apps and the browser: it shares targets and recordings with the person's view of this Thread." }
     if (program === "open" && (argv.some((word) => /^https?:\/\//.test(word)) || (argv.includes("-a") && argv.some((word) => BROWSERS.test(word)))))
       return { kind: "warn", family: "browser", rule: "open-browser", message: `The js tool on the mako-computer server opens and drives a browser you can read back; to put a page or file in front of the person, use ${n("show")}.` }
+    if (program === "open" && (argv.includes("-a") || argv.some((word) => /\.app\/?$/.test(word))))
+      return { kind: "warn", family: "browser", rule: "open-app", message: "Use the js tool on the mako-computer server to open and drive a Mac app: it reads the app back to you and shares targets and recordings with the person's view of this Thread." }
   }
+  if ((program === "crontab" && !argv.includes("-l")) || (program === "launchctl" && argv.some((word) => /^(load|bootstrap|submit)$/.test(word))))
+    return { kind: "warn", family: "automation", rule: program, message: `Recurring work in Mako is an automation: ${exactCall(n, "automation", { action: "create", definition: "<its prompt and trigger>", why: "<a sentence>", clientKey: "<key>" })} proposes one the person approves, which then runs as a Thread they can open. A ${program} job runs where nobody sees it.` }
   if (thread.builds && thread.builds.holders.length >= thread.builds.slots && heavySuite(program, argv.slice(1)))
     return { kind: "warn", family: "build", rule: "build-slots-full", message: `Every build slot on this machine is in use (${thread.builds.holders.join("; ")}), so a suite run now runs beside them and slows every Fin here. ${n("app_check")} waits its turn for one and starts the moment one frees.` }
   if (segment.background && program !== "sleep" && !line.loop)

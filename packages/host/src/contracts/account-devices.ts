@@ -7,7 +7,7 @@ import type { CloudDevice } from "./cloud-account.js"
  */
 
 /** One of the account's devices as `GET /v1/devices` answers it. A kind a newer cloud adds is read as it came. */
-export type DeviceRecord = Pick<CloudDevice, "id" | "name" | "platform"> & { kind: string } & Partial<Pick<CloudDevice, "appVersion" | "enrolledBy" | "createdAt" | "lastSeenAt" | "enrolledFrom">>
+export type DeviceRecord = Pick<CloudDevice, "id" | "name" | "platform"> & { kind: string } & Partial<Pick<CloudDevice, "appVersion" | "enrolledBy" | "createdAt" | "lastSeenAt" | "enrolledFrom" | "link">>
 
 /**
  * What a device is to its person: a Mac running the app, a machine of their own running Mako's host with no window
@@ -80,11 +80,16 @@ const JOIN_WRITE_MS = 60_000
  * the list hears it; `heard` says it lists Sessions on a list that is current (followed live, said something lately). Without either, `lastSeenAt` decides: moved
  * in the last few minutes it's there, never moved since it joined it never connected, else it's quiet since then.
  */
-export function deviceHealth(device: Pick<DeviceRecord, "createdAt" | "lastSeenAt">, facts: { current: boolean; quietSince?: string | undefined; heard?: boolean; now: number }): DeviceHealth {
+export function deviceHealth(device: Pick<DeviceRecord, "createdAt" | "lastSeenAt" | "link">, facts: { current: boolean; quietSince?: string | undefined; heard?: boolean; now: number }): DeviceHealth {
   if (facts.current) return { state: "online" }
   const quiet = facts.quietSince === undefined ? Number.NaN : Date.parse(facts.quietSince)
   if (Number.isFinite(quiet)) return { state: "quiet", since: Math.min(quiet, facts.now) }
   if (facts.heard) return { state: "online" }
+  // The account's own word on its link, when the list carries it: up is there, whatever its record last wrote; said
+  // quiet is quiet since its link went. A link down a moment (a network change) leaves it to the record.
+  if (device.link?.up) return { state: "online" }
+  const down = device.link?.quiet ? Date.parse(device.link.at) : Number.NaN
+  if (Number.isFinite(down)) return { state: "quiet", since: Math.min(down, facts.now) }
   const seen = device.lastSeenAt === undefined ? Number.NaN : Date.parse(device.lastSeenAt)
   if (!Number.isFinite(seen)) return { state: "never" }
   if (facts.now - seen < SEEN_NOW_MS) return { state: "online" }

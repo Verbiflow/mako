@@ -3832,11 +3832,14 @@ const inputs = {
       ]),
       z.object({
         action: z.union([
+          z.literal("file"),
           z.literal("rename"),
           z.literal("archive"),
           z.literal("restore"),
+          z.literal("unfile"),
         ]),
         title: z.string().optional(),
+        apex: z.string().optional(),
         conversation: z.string().optional(),
         clientKey: z.string(),
       }),

@@ -4633,6 +4633,15 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const child = this.childOfConversation(wait.conversation)
     const edge = child ? this.store()?.edges().of(child) : undefined
+    // A Fin stopped or archived since its wait fired never takes Mako's note (`sendInto`): held for the next start, it
+    // was tried at every start for good, and would have arrived days late if the person ever opened it again. A stop
+    // ends a Fin's waits (`threadStopped`); one that fired around the stop ends the same way.
+    if (edge && (edgeStopped(edge) || this.deps.archived?.(wait.conversation))) {
+      const by = this.deps.archived?.(wait.conversation) || edge.closedReason === "the person archived it" ? "archive" : "stop"
+      this.turnWaits.cancel(wait.id, by)
+      hostLog("agents", "turn wait note dropped", { wait: wait.id, why: `its ${FIN_WORD} was ${by === "archive" ? "archived" : "stopped"}` })
+      return "taken"
+    }
     if (edge) {
       const sent = await this.deliver(edge, fired.request, fired.text, [], TURN_WAIT_ACTOR, "queue", true)
       if ("refused" in sent) {

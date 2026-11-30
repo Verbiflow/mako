@@ -71,6 +71,11 @@ test("health: this device, the account's word, then when it was last seen", () =
   assert.deepEqual(deviceHealth(joined, { current: true, now: T }), { state: "online" }, "this device is here")
   assert.deepEqual(deviceHealth({ createdAt: at(-600), lastSeenAt: at(-2) }, { current: false, now: T }), { state: "online" })
   assert.deepEqual(deviceHealth({ createdAt: at(-600), lastSeenAt: at(-180) }, { current: false, now: T }), { state: "quiet", since: T - 180 * 60_000 })
+  // The account's word on its link wins over a record's write: up is online, quiet is quiet since the link went, and a
+  // link down a moment (not yet quiet) leaves it to the record.
+  assert.deepEqual(deviceHealth({ createdAt: at(-600), lastSeenAt: at(-180), link: { up: true, at: at(-300), quiet: false } }, { current: false, now: T }), { state: "online" }, "a live link with a stale record")
+  assert.deepEqual(deviceHealth({ createdAt: at(-600), lastSeenAt: at(-2), link: { up: false, at: at(-7), quiet: true } }, { current: false, now: T }), { state: "quiet", since: T - 7 * 60_000 }, "said quiet though its record is fresh")
+  assert.deepEqual(deviceHealth({ createdAt: at(-600), lastSeenAt: at(-2), link: { up: false, at: at(0), quiet: false } }, { current: false, now: T }), { state: "online" }, "down a moment")
   assert.deepEqual(deviceHealth(joined, { current: false, now: T }), { state: "never" }, "seen only as it joined: it never connected")
   // The account's own word wins over a sign-in taken a moment ago, and is never later than now.
   assert.deepEqual(deviceHealth({ createdAt: at(-600), lastSeenAt: at(-1) }, { current: false, quietSince: at(-30), now: T }), { state: "quiet", since: T - 30 * 60_000 })

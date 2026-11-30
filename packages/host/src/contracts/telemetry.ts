@@ -104,7 +104,16 @@ export interface DiagnosticEvents {
    * `correlationId` is a random ID sent with the call, which names the same call in the cloud's logs and traces.
    */
   "cloud.request": { route: CloudRoute; outcome: "ok" | "refused" | "failed" | "unreachable"; status?: number; ms: number; correlationId: string }
+  /**
+   * A traced update from another device (its owner traces one in 25, and every one that starts or ends a turn, asks or
+   * answers), heard here `heardMs` after its owner emitted it, by the two clocks. `prompt`: it carried a message the
+   * person sent. At most `LIVE_LAG_PER_MINUTE` a minute.
+   */
+  "sync.live-lag": { heardMs: number; prompt: boolean; compact: boolean }
 }
+
+/** At most this many live-lag readings a minute leave one device: enough for a p95 over a day, nothing per word. */
+export const LIVE_LAG_PER_MINUTE = 6
 
 /** What the web app is doing when a reading is taken: a finger on it, a scroll gliding, a Thread opening, or none. */
 export type WebActivity = "touch" | "scroll" | "opening" | "idle"
@@ -146,6 +155,13 @@ export interface WebDiagnosticEvents {
    * caught up with the Thread as it stands; `turns` is how many it shows.
    */
   "web.thread-open": { newestMs: number; from: "kept" | "network"; caughtUpMs?: number; turns: number }
+  /**
+   * A traced update (`sync.live-lag`), heard `heardMs` after its owner emitted it and on screen `paintedMs` after: the
+   * frame after it was applied. A streamed answer's words may trail that by the transcript's pacing, at most 90 ms.
+   */
+  "web.live-lag": { heardMs: number; paintedMs?: number; prompt: boolean; compact: boolean }
+  /** A message sent from this page, answered by the device that runs its Thread after `ackMs`: on its row there. `waiting`: that device was off, so it waits in the account. */
+  "web.send": { ackMs: number; outcome: "ok" | "waiting" | "failed" }
   /** The live connection came back `ms` after it dropped for `reason`, and had caught up `caughtUpMs` after that. */
   "web.reconnect": { ms: number; caughtUpMs?: number; reason: "closed" | "offline" | "resumed" | "renewal" }
   /** One step of dictation (`DictationStep`), timed on the device. */

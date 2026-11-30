@@ -18,6 +18,11 @@ export const CloudDeviceSchema = z.lazy(() => z.object({
   lastSeenAt: z.string(),
   /** Where it joined the account from, as the cloud read its address: never the address. Absent from older clouds. */
   enrolledFrom: z.object({ city: z.string().nullable(), region: z.string().nullable(), country: z.string().nullable() }).nullish(),
+  /**
+   * Its runtime link as the account holds it now: up, or down since `at` (`quiet` once the account said so). Absent
+   * from older clouds, and for a device whose link the account hasn't heard of; then `lastSeenAt` is all there is.
+   */
+  link: z.object({ up: z.boolean(), at: z.string(), quiet: z.boolean() }).optional().catch(undefined),
 }))
 export type CloudDevice = z.infer<typeof CloudDeviceSchema>
 

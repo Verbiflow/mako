@@ -2,7 +2,7 @@
 // Diagnostics, sent to the gateway's telemetry as diagnostics, and said on `window` (`WEB_READING_EVENT`) for a test
 // runner that drives the page on a phone, a simulator or a stand-in browser. Its kinds and measures are the contract's
 // `WebDiagnosticEvents`.
-import { MAX_BATCH_EVENTS, scrub, WEB_READING_EVENT, type TelemetryApp, type WebActivity, type WebDiagnosticEvents, type WebReading } from "@mako/host/contracts/telemetry"
+import { LIVE_LAG_PER_MINUTE, MAX_BATCH_EVENTS, scrub, WEB_READING_EVENT, type TelemetryApp, type WebActivity, type WebDiagnosticEvents, type WebReading } from "@mako/host/contracts/telemetry"
 import { z } from "zod"
 import { SCROLL_WRITE_EVENT } from "@/components/transcript/transcript-end"
 import { createHook, createStore } from "@/state/store"
@@ -14,7 +14,7 @@ export const readingsStore = createStore<{ readings: readonly WebReading[] }>({ 
 export const useReadings = createHook(readingsStore)
 const KEPT = 40
 /** At most this many readings of a kind a minute are kept and sent, so a page caught in a loop floods neither. */
-const PER_MINUTE = new Map<Name, number>([["web.dictation", 30], ["web.page", 4], ["web.scroll", 12]])
+const PER_MINUTE = new Map<Name, number>([["web.dictation", 30], ["web.page", 4], ["web.scroll", 12], ["web.live-lag", LIVE_LAG_PER_MINUTE]])
 const DEFAULT_PER_MINUTE = 10
 /** Readings waiting to be sent past this are dropped, oldest first: the gateway may be out of reach for a while. */
 const PENDING_MAX = 200
@@ -437,6 +437,12 @@ export function readingWords(reading: WebReading): string {
       const { newestMs, from, caughtUpMs, turns } = reading.props
       return `Opened: newest in ${seconds(newestMs)} (${from}), ${caughtUpMs === undefined ? "not caught up" : `caught up in ${seconds(caughtUpMs)}`}, ${turns} turns`
     }
+    case "web.live-lag": {
+      const { heardMs, paintedMs, prompt } = reading.props
+      return `${prompt ? "A message" : "An update"} heard ${seconds(heardMs)} after it was sent${paintedMs === undefined ? "" : `, on screen ${seconds(paintedMs)} after`}`
+    }
+    case "web.send":
+      return `Sent; ${reading.props.outcome === "waiting" ? "waits in the account" : reading.props.outcome === "failed" ? "failed" : "taken"} after ${seconds(reading.props.ackMs)}`
     case "web.reconnect": {
       const { ms, caughtUpMs, reason } = reading.props
       return `Reconnected after ${seconds(ms)} (${reason})${caughtUpMs === undefined ? "" : `, first word ${seconds(caughtUpMs)} after`}`

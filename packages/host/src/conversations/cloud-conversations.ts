@@ -212,6 +212,8 @@ export type CloudConversationsOptions = {
   account(): CloudAccount | undefined
   /** Where how this Mac's following of other devices' work goes is kept, for Diagnostics' Sync. */
   readings?: SyncRecorder
+  /** A traced update from another device heard here, for the cloud's telemetry (`sync.live-lag`). */
+  liveLag?(heard: { heardMs: number; prompt: boolean; compact: boolean }): void
   /** Where the cloud conversations this Mac started are remembered. */
   file: string
   /** Sends an event to this host's windows, as its own conversations' events go. */
@@ -1670,6 +1672,7 @@ export class CloudConversations {
     const compact = head.form === COMPACT_LIVE_FORM
     this.#options.readings?.follow(entry.runtime ? entry.threadId : threadStream(entry.threadId)).heard(batch.emittedAt, compact)
     if (batch.trace) hostLog("sync", "traced update heard", { trace: batch.trace, conversation: target.conversationId, ...(batch.emittedAt !== undefined && { lagMs: Date.now() - batch.emittedAt }) })
+    if (batch.trace && batch.emittedAt !== undefined) this.#options.liveLag?.({ heardMs: Math.max(0, Date.now() - batch.emittedAt), prompt: (batch.requests?.length ?? 0) > 0, compact })
     const before = target.summary?.session.status
     if (target.summary) {
       const summary: LiveSummary = { ...target.summary, session: sessionAfter(target.summary.session, batch), revision: batch.revision }

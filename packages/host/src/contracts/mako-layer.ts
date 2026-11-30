@@ -141,9 +141,11 @@ export interface LayerCapabilities {
   /**
    * `unread`: the harness never shows the model the `mako` server's
    * instructions, so Mako's note carries them as the `server` block
-   * (`serverBlock`). Absent: the model reads them from the server.
+   * (`serverBlock`). `cut`: it shows only the first `at` characters, so the
+   * note carries the lines past the cut (`serverTailBlock`). Absent: the
+   * model reads them whole from the server.
    */
-  serverInstructions?: { kind: "unread"; reason: string }
+  serverInstructions?: { kind: "unread"; reason: string } | { kind: "cut"; at: number; reason: string }
 }
 
 /** One harness's mapping of the layer: its declared capabilities, and the launch fragment its driver passes on. */

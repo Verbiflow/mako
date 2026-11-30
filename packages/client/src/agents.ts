@@ -24,7 +24,7 @@ export const AGENTS_HELP = `  mako agents start <harness> --brief-file <f> [--mo
   mako agents send <fin> [words…] [--forward] [--thread <ref|id|fin>]… [--key <k>]
   mako agents stop <fin|all> [--reason <words>]
   mako agents link <harness> <session> [--pid <n>]
-  mako mcp [--cwd <folder>]   the same operations, and thread_move, as an MCP server on stdio
+  mako mcp [--cwd <folder>]   the same operations and the Thread tools (thread, settings, automation, apex, wait, …) as an MCP server on stdio
 
   A brief file ending .json is a brief ({objective, doneWhen, boundaries, output}); any other is its objective.
   The caller is the Session ${SESSION_VARIABLE} names, as in a Mako Thread's shell: an Apex, and each Thread it starts

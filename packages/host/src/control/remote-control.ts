@@ -159,6 +159,8 @@ export interface AccountDevice {
   platform?: string
   lastSeenAt?: string
   createdAt?: string
+  /** Its runtime link as the account holds it (`CloudDevice.link`), from a cloud that says it. */
+  link?: { up: boolean; at: string; quiet: boolean }
 }
 
 /**
@@ -166,7 +168,7 @@ export interface AccountDevice {
  * online while it was heard from in the last minutes. Its record's `lastSeenAt` alone called a Mac asleep for nine
  * minutes online.
  */
-const healthOf = (device: AccountDevice, current: boolean, now: number, quietSince?: string) => deviceHealth({ createdAt: device.createdAt ?? "", lastSeenAt: device.lastSeenAt ?? "" }, { current, now, quietSince })
+const healthOf = (device: AccountDevice, current: boolean, now: number, quietSince?: string) => deviceHealth({ createdAt: device.createdAt ?? "", lastSeenAt: device.lastSeenAt ?? "", ...(device.link && { link: device.link }) }, { current, now, quietSince })
 
 /** What the calling host reads to reach the person's other devices. */
 export interface RemoteControlDeps {

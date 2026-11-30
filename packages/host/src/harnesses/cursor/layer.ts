@@ -11,7 +11,7 @@ export interface CursorLayerFragment {
 export const cursorLayer: LayerAdapter<CursorLayerFragment> = {
   harness: "cursor",
   capabilities: {
-    instructions: { kind: "fallback", via: "prompt-note", loses: "a turn reads them with each message rather than once; the SDK's `systemPrompt` replaces Cursor's own prompt, so Mako never uses it" },
+    instructions: { kind: "fallback", via: "prompt-note", loses: "they arrive in Mako's note ahead of the person's message, in the user's voice, whole once per transcript and then only as they change; the SDK's `systemPrompt` replaces Cursor's own prompt, so Mako never uses it" },
     toolServing: { kind: "native", via: "http-mcp", how: "the agent's `mcpServers`, the grant as a bearer header", inUse: true },
     removal: { kind: "native", via: "tool-list", how: "`disallowedTools` (deny wins over `tools`; main loop only); today only `task`, for a lead", inUse: true },
     interception: { kind: "native", via: "shell-guard", how: "the SDK child's shell spawn guard; tools other than the shell fall back to words", inUse: true },

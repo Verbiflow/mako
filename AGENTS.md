@@ -3113,7 +3113,11 @@ page reports (`PAGE_FIT_SCRIPT` in `contracts/page-frame.ts`), between
 `PAGE_MIN_HEIGHT` and a cap. Until a page reports one, or when it is too
 big to be fitted, it holds 16:10 of the column. A page that loaded and
 drew nothing shows a quiet empty state at the minimum height, never a
-sliver. Every harness is told
+sliver.
+
+Every word Mako gives an agent belongs to one layer of OIR, its instruction
+layering (`docs/oir.md`, `packages/host/src/contracts/oir.ts`): read that map
+before adding or moving a sentence an agent reads. Every harness is told
 Mako's primer (`contracts/primer.ts`, whose `routes` block carries
 `SHOW_MEDIA_LINE`): Claude in its appended system prompt, Codex
 as turn context, OpenCode in an instructions file, Antigravity in its system

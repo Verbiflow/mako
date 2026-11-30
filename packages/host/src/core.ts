@@ -1214,6 +1214,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     : new CloudConversations({
         account: () => late.cloud,
         readings: syncReadings,
+        liveLag: (heard) => telemetry.liveLag(heard),
         file: join(environment.dataRoot, "cloud", "conversations.json"),
         emit: (event) => {
           if (!shell.closing()) web()?.conversationEvent(event)
@@ -1420,6 +1421,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       serverUnread: (conversationId) => {
         const harness = late.conversations?.live.session(conversationId)?.harness
         return harness !== undefined && harnesses.host.liveDrivers.get(harness)?.layer?.serverInstructions?.kind === "unread"
+      },
+      serverCut: (conversationId) => {
+        const harness = late.conversations?.live.session(conversationId)?.harness
+        const shown = harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)?.layer?.serverInstructions
+        return shown?.kind === "cut" ? shown.at : undefined
       },
       notices: async (conversationId, signal) => {
         const returned = await late.cloudReturns?.notices(conversationId, signal) ?? []
@@ -1788,6 +1794,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     named: (ref) => (threads.store ? conversationNamed(threads.store, ref) : { conversation: ref }),
     threadOf: (id) => threads.store?.journalPlacement(id)?.thread,
+    apexNamed: (ref) => late.conversations?.apexes?.named(ref),
     tier: (id) => sessionAccessTier(live.session(id)),
     invoke: async (channel, args) => z.json().optional().parse(decodeRuntimeValue(await methods.invoke(channel, args))),
     gate: late.agentAsks,
@@ -1834,6 +1841,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     rename: async (id, want) => void (await late.threadActs?.run(id, want)),
     archive: async (id, want) => void (await late.threadActs?.run(id, want)),
     restore: async (id, want) => void (await late.threadActs?.run(id, want)),
+    file: async (id, want) => void (await late.threadActs?.run(id, want)),
+    unfile: async (id, want) => void (await late.threadActs?.run(id, want)),
   }
   // And archives them, from here, whichever device they came from: the cloud ends them and keeps what they ran.
   const cloudArchives = cloudConversations && new CloudArchives({
