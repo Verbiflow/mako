@@ -37,7 +37,7 @@ const SETTLE_PAUSE_MS = 2_000
 /** How long after a window last read a conversation `settleBases` reads none in: what the person opens goes first. */
 const PERSON_QUIET_MS = 10_000
 /**
- * The longest `settleBases` waits for that quiet before a journal. Past it the sweep ends and leaves the rest
+ * The longest `settleBases` waits for the person's quiet before a journal. Past it the sweep ends and leaves the rest
  * (`deferred`) to the next, which goes on from there: on 2026-11-27 a sweep waited 14 hours behind one conversation,
  * open all that time as host work. A sweep is a few minutes at most, and never stays open on the person's Mac.
  */
@@ -50,7 +50,10 @@ export interface SettledBases {
   copies: number
   moved: number
   freed: number
-  /** Copies left for the next sweep: work went on past `SETTLE_WAIT_MS`, or the host began to stop. */
+  /**
+   * Copies left for the next sweep: their own conversation at work, the person reading past `SETTLE_WAIT_MS`, or the
+   * host beginning to stop.
+   */
   deferred: number
   ms: number
   journals: { id: string; bytes: number; ms: number; keptBecause?: string }[]
@@ -59,7 +62,7 @@ export interface SettledBases {
 type SourcesAccess = Pick<LiveAccess,
   "dependencies" | "admission" | "load" | "loadSliced" | "require" | "resident" | "residents" | "add" | "actor" | "register" |
   "stamp" | "snapshot" | "summaries" | "sameSession" | "flush" | "pending" | "reconcileQuestions" | "scheduleHibernation" |
-  "release" | "hasActiveWork">
+  "release" | "hasActiveWork" | "isWorking">
 
 /**
  * Where each conversation's history comes from and where its native session
@@ -457,8 +460,9 @@ export class LiveSources {
 
   /**
    * Moves journals that still keep a copy of their history onto their
-   * sessions' records (`holdBase`), newest first and one at a time while
-   * nothing runs. One whose session is gone, or whose live blocks continue a
+   * sessions' records (`holdBase`), newest first and one at a time, a pause
+   * apart; one whose own conversation is at work waits for the next sweep,
+   * and none goes while the person reads. One whose session is gone, or whose live blocks continue a
    * reading only it has, keeps its copy as the history it shows. A journal
    * unchanged since a sweep found it without a copy, or keeping its copy for
    * a reason of its own, is skipped, as is one kept for its session's sake
@@ -527,13 +531,20 @@ export class LiveSources {
     for (const [index, { id, bytes }] of copies.entries()) {
       // A window reading a conversation goes first: each journal read in here weighs on the memory what it opens holds,
       // and its session's read waits on the same catalog. Waited on only so long: what is left goes in the next sweep.
-      const busy = () => this.access.hasActiveWork() || this.personReading(pauseMs ? PERSON_QUIET_MS : 0)
+      // A conversation at work keeps its own copy until a sweep finds it quiet; the others go meanwhile, a pause apart.
+      // Waiting for no work anywhere left every copy where it was on a Mac whose Fins always run: 35 deferred at every
+      // sweep from 2026-11-28 on, none moved.
+      const busy = () => this.personReading(pauseMs ? PERSON_QUIET_MS : 0)
       const waitUntil = performance.now() + waitMs
       while (!this.access.admission.closed && busy() && performance.now() < waitUntil)
         await new Promise((resolve) => setTimeout(resolve, Math.min(SETTLE_PAUSE_MS, pauseMs || 50, Math.max(1, waitUntil - performance.now()))))
       if (this.access.admission.closed || busy()) {
-        deferred = copies.length - index
+        deferred += copies.length - index
         break
+      }
+      if (this.access.isWorking(id)) {
+        deferred += 1
+        continue
       }
       const began = performance.now()
       const loaded = Boolean(this.access.resident(id))

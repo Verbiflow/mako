@@ -618,6 +618,8 @@ export interface LiveAccess {
   release(id: string): boolean
   /** Whether any conversation runs, starts or stops anything, not only waits on the person (`LiveConversations.hasActiveWork`). */
   hasActiveWork(): boolean
+  /** Whether conversation `id` itself runs, starts or stops anything, not only waits on the person. */
+  isWorking(id: string): boolean
   /** `discoverNativePath`, then the driver's own lookup by native ID when the catalog doesn't list the session. */
   locateNativePath(resident: Resident): Promise<void>
   nativeRewound(resident: Resident, run: string): void
