@@ -14,6 +14,8 @@ export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: Pers
   const [found, setFound] = useState<{ key: string; next: Awaited<ReturnType<typeof nextPlace>> }>()
   const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState(false)
+  // When the card came, for its reset's words: today's reset says its time alone, a later one its day too.
+  const [shown] = useState(() => Date.now())
   const request = useRef<string | undefined>(undefined)
   const accounts = useAccounts(state => JSON.stringify(state.accounts))
   const room = useAccounts(state => Object.entries(state.usage).map(([name, usage]) => {
@@ -41,7 +43,7 @@ export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: Pers
     setBusy(false)
   }
   // Its day too when that isn't today: a weekly limit's reset is days off.
-  const time = resetWords(waiting.at, Date.now())
+  const time = resetWords(waiting.at, shown)
   const one = waiting.count === 1
   return (
     <div data-limit-notice={ask.ask.id} aria-busy={busy || undefined}
