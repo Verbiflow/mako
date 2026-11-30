@@ -52,7 +52,8 @@ export type MachineRuntimeOptions = {
   /** Writes the sign-ins the agent gave where each harness reads them, secret files kept in `secrets`. */
   installSignIns(signIns: readonly CloudSignIn[], secrets: string): Promise<CloudSignInInstall[]>
   /** Makes the folder the agent prepared the one every caller's tabs open in. */
-  openWorkspace(path: string): Promise<void>
+  /** `folder`: on a slot, the folder moves name for it (`SlotFolders`). */
+  openWorkspace(path: string, folder?: string): Promise<void>
   /** The project's carried files the agent placed in the checkout, each with the variables it defines; never a value. */
   carriedFiles?(files: readonly CarriedFile[]): void
   /**
@@ -318,7 +319,7 @@ export class MachineRuntime {
       case "sign-ins":
         return this.#install(message)
       case "workspace":
-        return this.#openWorkspace(message.path)
+        return this.#openWorkspace(message.path, message.folder)
       case "workspace-failed": {
         const problem = `the agent's ${message.step} failed${message.path ? ` for ${message.path}` : ""}: ${message.reason}`
         hostWarn("machine", "the Thread's folder wasn't made", { step: message.step, reason: message.reason })
@@ -420,7 +421,7 @@ export class MachineRuntime {
     this.#send({ type: "prepared", path, ms, ok })
   }
 
-  #openWorkspace(path: string): void {
+  #openWorkspace(path: string, folder?: string): void {
     if (this.#workspace === path) return
     this.#workspace = path
     const settled = (status: "opened" | "failed", reason?: string) => {
@@ -433,7 +434,7 @@ export class MachineRuntime {
       else hostWarn("machine", "the workspace didn't open", { path, reason })
       this.#publish()
     }
-    const opened = this.#options.openWorkspace(path).then(() => settled("opened"), (error: Error) => settled("failed", error.message))
+    const opened = this.#options.openWorkspace(path, folder).then(() => settled("opened"), (error: Error) => settled("failed", error.message))
     let timer: NodeJS.Timeout | undefined
     const waited = new Promise<void>((resolve) => {
       timer = setTimeout(() => {

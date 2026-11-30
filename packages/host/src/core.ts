@@ -74,7 +74,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf } from "./conversations/index.js"
+import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, type SlotFolder } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, SkillAccount, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
@@ -176,7 +176,7 @@ export interface Core {
   /** On a cloud machine: loads what every start loads, before its image's snapshot; answers what it loaded. */
   warm(): Promise<string[]>
   /** On a cloud machine: the folder its agent prepared, where every client's tabs open. */
-  openMachineWorkspace(path: string): Promise<void>
+  openMachineWorkspace(path: string, folder?: string): Promise<void>
   /** On a cloud machine: why its agent couldn't make the Thread's folder, for whatever needs it to say. */
   machineWorkspaceFailed(problem: string, reason: string): void
   /** On a cloud machine: the project's carried files its agent placed in the checkout, with the variables each defines. */
@@ -2750,6 +2750,21 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     ...(arrival && {
       arrival,
+      // A slot on a person's own machine (its agent says so as it starts the host): moves name the device's folder,
+      // and its clone is the slot's own.
+      ...(process.env.MAKO_MACHINE_SLOT === "1" && {
+        slotFolders: new SlotFolders(
+          () => slotFolderOf(machineWorkspace.made),
+          async () => {
+            const settled = await machineWorkspace.settled()
+            return "path" in settled ? slotFolderOf(settled) : undefined
+          },
+          (harness) => {
+            const resume = harnesses.host.liveDrivers.get(harness)?.resume
+            return resume?.kind === "native" && resume.elsewhere !== undefined
+          },
+        ),
+      }),
       departure: {
         git,
         records: () => machineRecords(machineLink),
@@ -3069,10 +3084,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     machineCarriedFiles: (files) => {
       machineCarried = files
     },
-    openMachineWorkspace: async (path) => {
+    openMachineWorkspace: async (path, folder) => {
       await workspaceClients.home(path)
       await workspaceAutomations.opened(path)
-      machineWorkspace.opened(path)
+      machineWorkspace.opened(path, folder)
     },
     media: controlVideoMedia(() => control.current()?.previews),
     activeWork: () => application.lifecycle.snapshot().work.length > 0,
@@ -3195,3 +3210,8 @@ function accountApexesOf(cloud: { listedRows(): Iterable<ListedSession>; summari
 
 /** Each harness's installed version as `mako:harness-updates` reads it, for a machine set up from here. */
 const InstalledHarnessesSchema = z.record(z.string(), z.object({ installed: z.string().optional() }).loose())
+
+/** The slot's folder from the agent's word: where the clone is, and the folder moves name for it, when it said one. */
+function slotFolderOf(made: { path: string; asked?: string } | undefined): SlotFolder | undefined {
+  return made?.asked === undefined ? undefined : { asked: made.asked, path: made.path }
+}

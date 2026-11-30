@@ -16,9 +16,10 @@ import { GitHubPersonSchema } from "./github-person.js"
  * `prefetch`, and sends its start's lines as `log`. 7: and takes `carried-files`, asking for them again as a move
  * arrives (`carried-files-refresh`). 8: and asks `github-person-refresh` before a pull request, answered with
  * `github-person`. 9: and takes `ssh`, where the machine's SSH server listens. 10: and passes on the gateway's `borrow`
- * frames as `borrow`. An agent sends only what the host's `hello` says it takes.
+ * frames as `borrow`. 11: and takes `workspace`'s `folder`, on a slot of a person's own machine (`SlotFolders`). An agent
+ * sends only what the host's `hello` says it takes.
  */
-export const MACHINE_AGENT_PROTOCOL = 10
+export const MACHINE_AGENT_PROTOCOL = 11
 
 /**
  * Set by the agent as it starts the host: the folder in memory that holds the machine's GitHub access, an hour-long
@@ -98,7 +99,8 @@ export const AgentMessageSchema = z.lazy(() => z.discriminatedUnion("type", [
     })
     .strict(),
   /** The folder the machine's Thread works in, the clone of its repository: the host's tabs and turns open there. */
-  z.object({ type: z.literal("workspace"), path: z.string().regex(/^\/[^\0]*$/).max(4_096) }).strict(),
+  // `folder`: on a slot of a person's own machine, the folder moves name for the clone at `path` (`SlotFolders`).
+  z.object({ type: z.literal("workspace"), path: z.string().regex(/^\/[^\0]*$/).max(4_096), folder: z.string().regex(/^\/[^\0]*$/).max(4_096).optional() }).strict(),
   /**
    * A project base's clone, before its snapshot: the host does there what a start does first (every harness's MCP
    * servers, two listed by running their CLIs), so a copy's start finds it done. Answered with `prepared`.
