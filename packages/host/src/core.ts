@@ -1619,6 +1619,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     }
   }
   const cloudMoves = cloudConversations && new CloudMoves({
+    fileHistory: () => late.fileHistory,
     awayHeld: (session) => late.awayNotes?.holds(session),
     joinedAway: (session, op) => void leaveProjectFolder(session, op).catch((error: Error) => hostWarn("leaving", "a Thread the cloud took couldn't leave the project folder; its changes stay", { session, error: error.message })),
     folder: join(environment.dataRoot, "cloud", "moves"),
