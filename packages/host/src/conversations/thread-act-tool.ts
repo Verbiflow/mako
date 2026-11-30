@@ -20,7 +20,7 @@ export interface ThreadActToolDeps {
   /** An Apex here by its name, handle or Thread ID (`Apexes.named`). */
   apexNamed?(ref: string): { thread: string; name: string } | undefined
   /** A host call through the table every client calls: Rename, Archive and Part of an Apex as the app presses them. */
-  invoke(channel: "mako:thread-rename" | "mako:thread-archive" | "mako:apex-file" | "mako:apex-unfile", args: unknown[]): Promise<JsonValue | undefined>
+  invoke(channel: "mako:thread-rename" | "mako:thread-archive" | "mako:apex-file" | "mako:apex-unfile" | "mako:thread-mark", args: unknown[]): Promise<JsonValue | undefined>
   gate: AgentAskGate
 }
 
@@ -53,6 +53,8 @@ export class ThreadActTool {
     if (!conversationId) return { refused: "no-thread", why: "Name the conversation (--conversation), or call it from a Thread's shell." }
     if (input.action === "rename" && !input.title?.trim()) return { refused: "no-title", why: "Rename needs a title." }
     const op = namedUuid(`thread act\0${caller.kind === "agent" ? caller.session : "person"}\0${input.clientKey}`)
+    // Marks are the list's own bookkeeping, as the menu's Status and Mark as unread: they go at once, at any access.
+    if (input.action === "status" || input.action === "unread") return this.#mark(conversationId, op, input).catch((error: Error) => ({ refused: "failed" as const, why: error.message }))
     let want: Act
     if (input.action === "file") {
       if (!input.apex?.trim()) return { refused: "no-apex", why: "file needs the Apex: apex with action list names them." }
@@ -65,6 +67,19 @@ export class ThreadActTool {
       return { outcome: "asked", ask: ask.id, next: AFTER_ACT.asked }
     }
     return this.run(conversationId, want).catch((error: Error) => ({ refused: "failed" as const, why: error.message }))
+  }
+
+  async #mark(conversationId: string, op: string, input: ThreadActInput): Promise<ThreadActResult> {
+    const thread = this.#deps.threadOf(conversationId)
+    if (!thread) throw new Error("This conversation has no Thread to mark.")
+    if (input.action === "status") {
+      if (!input.status) return { refused: "no-status", why: "status needs one: backlog, in-progress, in-review, done or none." }
+      const status = input.status === "none" ? null : input.status
+      await this.#deps.invoke("mako:thread-mark", [op, thread, { status }])
+      return { outcome: "marked", status }
+    }
+    await this.#deps.invoke("mako:thread-mark", [op, thread, { unread: true }])
+    return { outcome: "marked", unread: true }
   }
 
   /** Rename, Archive, Restore or Part of an Apex, as the app presses them; a repeat under one key is one operation. */

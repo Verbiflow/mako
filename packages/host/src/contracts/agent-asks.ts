@@ -12,6 +12,8 @@ export const SettingSchema = z.lazy(() => z.discriminatedUnion("name", [
   /** Settings › Conversation: keep this Mac awake while agents work, and with its lid closed on power. */
   z.object({ name: z.literal("keep-awake"), value: z.boolean() }),
   z.object({ name: z.literal("keep-awake-lid-closed"), value: z.boolean() }),
+  /** The look on every surface (`theme`, a preference that follows the account). */
+  z.object({ name: z.literal("theme"), value: z.enum(["system", "light", "dark"]) }),
 ]))
 export type Setting = z.infer<typeof SettingSchema>
 
@@ -118,6 +120,8 @@ function settingLine(setting: Setting): string {
       return localWords(`Wants to turn ${setting.value ? "on" : "off"} keeping this Mac awake while agents work`)
     case "keep-awake-lid-closed":
       return localWords(`Wants to turn ${setting.value ? "on" : "off"} keeping this Mac awake with its lid closed`)
+    case "theme":
+      return `Wants to switch Mako to the ${setting.value === "system" ? "system's" : setting.value} look`
   }
 }
 

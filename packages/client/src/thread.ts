@@ -1,3 +1,4 @@
+import { z } from "zod"
 import { randomUUID } from "node:crypto"
 import { parseArgs } from "node:util"
 import type { AgentCaller } from "@mako/host/contracts/agents"
@@ -11,7 +12,7 @@ export const THREAD_HELP = localWords(`  mako thread move cloud|back [--conversa
                     cloud: Move to the cloud, or Continue in the cloud for another device's Thread while it's off.
                     back: Bring it back to this Mac. From a Thread's shell (${SESSION_VARIABLE}) it moves that Thread,
                     as thread_move does; from your own shell, name the conversation, and it waits for the move's end.
-  mako thread rename <title> | archive | restore | file <apex> | unfile [--conversation <id>] [--key <k>]
+  mako thread rename <title> | archive | restore | file <apex> | unfile | status <backlog|in-progress|in-review|done|none> | unread [--conversation <id>] [--key <k>]
                     Rename, Archive and Restore on the Thread's menu, as the thread tool does.
                     --conversation takes a conversation's ID, or its Thread's ID or handle (mako-7f3k, or 7f3k).
   mako settings read | set <setting> <value>
@@ -44,13 +45,16 @@ export function threadMoveInput(argv: string[]): ThreadsMoveInput {
   return { to, clientKey: values.key ?? randomUUID(), ...(values.conversation && { conversation: values.conversation }) }
 }
 
+const StatusSchema = z.enum(["backlog", "in-progress", "in-review", "done", "none"], { error: "status takes backlog, in-progress, in-review, done or none" })
+
 /** `mako thread rename|archive|restore|file|unfile`'s input, from its arguments. */
 export function threadActInput(argv: string[]): ThreadActInput {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS })
   const [, action, ...words] = positionals
-  if (action !== "rename" && action !== "archive" && action !== "restore" && action !== "file" && action !== "unfile") throw new Error("thread needs a command: move, rename, archive, restore, file or unfile")
+  if (action !== "rename" && action !== "archive" && action !== "restore" && action !== "file" && action !== "unfile" && action !== "status" && action !== "unread") throw new Error("thread needs a command: move, rename, archive, restore, file, unfile, status or unread")
   const named = words.length ? words.join(" ") : undefined
-  return { action, clientKey: values.key ?? randomUUID(), ...(named && (action === "file" ? { apex: named } : { title: named })), ...(values.conversation && { conversation: values.conversation }) }
+  const status = action === "status" ? StatusSchema.parse(named) : undefined
+  return { action, clientKey: values.key ?? randomUUID(), ...(status ? { status } : named && (action === "file" ? { apex: named } : { title: named })), ...(values.conversation && { conversation: values.conversation }) }
 }
 
 /** `mako settings read|set`'s input, from its arguments. */

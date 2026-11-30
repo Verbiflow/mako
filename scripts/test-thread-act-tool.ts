@@ -19,7 +19,7 @@ const CommitAttributionSet = z.object({ on: z.boolean() })
 /** `thread`: Rename, Archive and Restore through the host calls the app's menu makes, asking below full access. */
 const agent = (session: string) => ({ kind: "agent" as const, session })
 const person = { kind: "person" as const }
-const ActSchema = z.object({ action: z.enum(["rename", "archive", "restore", "file", "unfile"]), apex: z.string().optional(), title: z.string().optional(), clientKey: z.string() })
+const ActSchema = z.object({ action: z.enum(["rename", "archive", "restore", "file", "unfile", "status", "unread"]), apex: z.string().optional(), status: z.enum(["backlog", "in-progress", "in-review", "done", "none"]).optional(), title: z.string().optional(), clientKey: z.string() })
 const operationOf = (call: { args: unknown[] } | undefined) => z.object({ id: z.string() }).parse(call?.args[0]).id
 
 const ListedSchema = z.object({ automations: z.array(z.object({ id: z.string() }).loose()) }).loose()
@@ -69,6 +69,17 @@ function world(tier: "full" | "auto" = "full", fails = false, archiveAnswer: Jso
   assert.deepEqual(calls.at(-1)?.args, [{ id: operationOf(calls.at(-1)), target: { kind: "live", id: "mine" }, archived: true }])
   assert.deepEqual(await tool.act(agent("s-mine"), { action: "restore", clientKey: "r" }), { outcome: "restored" })
   assert.deepEqual(calls.at(-1)?.args, [{ id: operationOf(calls.at(-1)), target: { kind: "live", id: "mine" }, archived: false }])
+}
+
+{
+  // Status and unread: the menu's marks, at once at any access, through mako:thread-mark.
+  const { tool, calls } = world("auto")
+  assert.deepEqual(await tool.act(agent("s-mine"), { action: "status", status: "in-review", clientKey: "m" }), { outcome: "marked", status: "in-review" })
+  assert.deepEqual(calls.at(-1)?.args.slice(1), ["thread-mine", { status: "in-review" }])
+  assert.deepEqual(await tool.act(agent("s-mine"), { action: "status", status: "none", clientKey: "n" }), { outcome: "marked", status: null })
+  assert.deepEqual(await tool.act(agent("s-mine"), { action: "unread", clientKey: "u" }), { outcome: "marked", unread: true })
+  assert.deepEqual(calls.at(-1)?.args.slice(1), ["thread-mine", { unread: true }])
+  assert.equal("refused" in (await tool.act(agent("s-mine"), { action: "status", clientKey: "x" })), true)
 }
 
 {
@@ -242,7 +253,7 @@ function world(tier: "full" | "auto" = "full", fails = false, archiveAnswer: Jso
   await client.connect(clientSide)
   const listed = (await client.listTools()).tools.find((each) => each.name === "thread")
   assert.ok(listed, "the server lists thread")
-  assert.deepEqual(Object.keys(listed.inputSchema.properties ?? {}).sort(), ["action", "apex", "clientKey", "title"], "never another conversation")
+  assert.deepEqual(Object.keys(listed.inputSchema.properties ?? {}).sort(), ["action", "apex", "clientKey", "status", "title"], "never another conversation")
   assert.ok(THREAD_ACT_TOOL.mcp.description.length < 700, "its description stays short")
   const answer = await client.callTool({ name: "thread", arguments: { action: "rename", title: "From the door", clientKey: "d" } })
   assert.match(JSON.stringify(answer.content), /renamed/)
@@ -286,6 +297,7 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
       if (channel === "mako:keep-awake") return { settings: { on: true, lidClosed: false }, hold: { kind: "rest" } }
       if (channel === "mako:commit-attribution-set") return CommitAttributionSet.parse(args[0])
       if (channel === "mako:commit-attribution") return { on: true }
+      if (channel === "mako:preferences") return { theme: "dark" }
       if (channel === "mako:harness-order") savedOrder = z.array(z.string()).parse(args[0])
       return channel === "mako:harness-order-saved" ? savedOrder : { saved: true }
     },
@@ -293,7 +305,7 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
   })
   gate.runs = { setting: async (_id, want) => void (await tool.run(want.setting)) }
   const read = await tool.call(agent("s-mine"), { action: "read", clientKey: "k" })
-  assert.deepEqual(read, { outcome: "read", settings: { handOff: { saved: true }, conversations: { saved: true }, harnessOrder: ["claude"], keepAwake: { on: true, lidClosed: false }, commitAttribution: { on: true } } })
+  assert.deepEqual(read, { outcome: "read", settings: { handOff: { saved: true }, conversations: { saved: true }, harnessOrder: ["claude"], keepAwake: { on: true, lidClosed: false }, commitAttribution: { on: true }, theme: "dark" } })
   answers.clear()
   calls.length = 0
   const asked = await tool.call(agent("s-mine"), { action: "set", setting: "hand-off-on-sleep", value: true, clientKey: "k" })
@@ -315,6 +327,7 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
     ["harness-order", ["codex", "claude"], "mako:harness-order", [["codex", "claude"]]],
     ["commit-model", "auto", "mako:utility-choice", ["commit", "auto"]],
     ["commit-attribution", false, "mako:commit-attribution-set", [{ on: false }]],
+    ["theme", "light", "mako:preference-set", ["theme", "light"]],
   ]
   for (const [setting, value, channel, args] of cases) {
     assert.deepEqual(await tool.call(agent("s-mine"), { action: "set", setting, value, clientKey: "k" }), { outcome: "set", setting, value })
