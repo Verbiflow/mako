@@ -155,7 +155,10 @@ export async function applyMoveCheckpoint(git: Git, checkout: string, file: stri
     if (options.replace) await run(git, { cwd: checkout, args: ["clean", "--quiet", "-d", "--force"] })
     // The files, then the index: what's staged stays staged, what isn't stays a change, untracked files stay untracked.
     await run(git, { cwd: checkout, args: ["read-tree", "-u", "--reset", checkpoint.work] })
-    await run(git, { cwd: checkout, args: ["read-tree", checkpoint.index] })
+    // `--reset`, which reads as `-m` without refusing: each entry whose file is the index's keeps the stat the line above
+    // just took, so the checks after it and this checkout's next `git status` look at a file only where it differs,
+    // rather than hashing every file again.
+    await run(git, { cwd: checkout, args: ["read-tree", "--reset", checkpoint.index] })
   } finally {
     for (const ref of Object.keys(REFS)) await run(git, { cwd: checkout, args: ["update-ref", "-d", `${ARRIVED}/${ref}`] }).catch(() => undefined)
   }
@@ -171,7 +174,11 @@ export async function verifyMoveCheckpoint(git: Git, checkout: string, checkpoin
   let files: string
   try {
     const at = { GIT_INDEX_FILE: join(scratch, "index") }
-    await run(git, { cwd: checkout, args: ["read-tree", "HEAD"], env: at })
+    // From a copy of the checkout's index, which knows each file's stat: an index read fresh from HEAD knows none, and
+    // `add` then hashes every file of the checkout (seconds in a large one, on the hand-over's path both ways).
+    const own = (await run(git, { cwd: checkout, args: ["rev-parse", "--path-format=absolute", "--git-path", "index"] }))
+    if (existsSync(own)) await copyGitIndex(own, at.GIT_INDEX_FILE)
+    await run(git, { cwd: checkout, args: ["read-tree", ...existsSync(own) ? ["--reset"] : [], "HEAD"], env: at })
     await run(git, { cwd: checkout, args: ["add", "--all", "--", "."], env: at })
     files = await run(git, { cwd: checkout, args: ["write-tree"], env: at })
   } finally {
