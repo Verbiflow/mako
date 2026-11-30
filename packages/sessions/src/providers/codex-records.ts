@@ -185,6 +185,10 @@ interface NestedCall {
   attachments?: AttachmentContent[]
   /** What the result's `_meta` stated (`mediaDetails`). */
   details?: ToolDetail[]
+  /** The turn it ran in (`item_completed`'s `turn_id`). */
+  turnId?: string
+  /** When it started (`item_completed`'s `started_at_ms`). */
+  startedAt?: number
 }
 
 /** A tool's typed item: what Codex ran and how it ended, over the call's raw arguments and output. */
@@ -563,8 +567,14 @@ function parseEvent(payload: CodexJsonObject, at: string | undefined, unreadable
       return { kind: "event", at, event: reviewStarted(stringValue(payload["user_facing_hint"])), review: "entered" }
     case "exited_review_mode":
       return reviewEnded(at, stringValue(payload["item_id"]), payload["review_output"])
-    case "item_completed":
-      return parseItem(payload, at, unreadable)
+    case "item_completed": {
+      const read = parseItem(payload, at, unreadable)
+      if (read.kind !== "nested_call") return read
+      // A cell's call can end after the cell returned; its turn and start place it then.
+      const turnId = stringValue(payload["turn_id"])
+      const startedAt = StartedAt.safeParse(payload["started_at_ms"]).data
+      return { ...read, ...turnId && { turnId }, ...startedAt !== undefined && { startedAt } }
+    }
     default:
       return { kind: "ignored", at }
   }
@@ -1012,13 +1022,15 @@ export class CodexRecords {
           }
           return out
         }
-        if (!this.cells.size) return out
+        // A call that outlived its cell (a long `app_check` the cell yielded on) is the cell's, drawn back where it started.
+        const late = !this.cells.size && event.turnId !== undefined && this.cellTurns.has(event.turnId)
+        if (!this.cells.size && !late) return out
         this.content(out)
         const call = this.track({ id: event.callId, name: event.name, title: event.title, input: event.input, output: event.output, status: event.error ? "failed" : "completed", itemized: true, facts: {} })
         if (event.attachments) call.attachments = event.attachments
         if (event.details) call.details = event.details
         if (event.name === "view_image" && event.attachments?.[0]?.source.kind === "file") call.facts = { path: event.attachments[0].source.path }
-        out.push(this.drawn(call, "tool", event.at))
+        out.push(this.drawn(call, "tool", event.at, late ? this.placeOf(event) : undefined))
         return out
       }
       case "function_output_response":
@@ -1214,7 +1226,7 @@ export class CodexRecords {
    * that was running when it started, the last of its turn called by then
    * (or its turn's last, when the item doesn't say when it started).
    */
-  private placeOf(event: ToolItem): CodexPlace | undefined {
+  private placeOf(event: Pick<ToolItem, "turnId" | "startedAt">): CodexPlace | undefined {
     const runs = event.turnId === undefined ? undefined : this.cellTurns.get(event.turnId)
     if (!runs?.length) return undefined
     const started = event.startedAt

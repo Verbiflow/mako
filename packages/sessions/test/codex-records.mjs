@@ -231,4 +231,36 @@ const rolledBack = (turns) => event({ type: "thread_rolled_back", num_turns: tur
   console.log("PASS: a code cell's background commands are drawn where they started, as the stream draws them")
 }
 
+{
+  // The rollout of 2026-11-08 (01a1b9b3-8e2e): a cell called `mako: app_check`, which ran past the cell's yield, so the
+  // cell returned first and the model `wait`ed on it. Codex wrote the call's item after the cell's output, within the
+  // turn. The reader dropped it, so the row the app-server drew stayed pending in the Thread for good.
+  const turn = "01a1b9b3-955a-7090-9315-8fe652f61077"
+  const record = (at, type, payload) => JSON.stringify({ timestamp: `2026-11-08T05:51:${at}Z`, type, payload })
+  const check = (at, status = "completed", startedAt = Date.parse("2026-11-08T05:50:54.600Z")) => record(at, "event_msg", {
+    type: "item_completed", turn_id: turn, started_at_ms: startedAt,
+    item: { type: "McpToolCall", id: "exec-check", server: "mako", tool: "app_check", arguments: { tier: "quick" }, status,
+      result: { content: [{ type: "text", text: "The quick check passed in 19 s." }], isError: false } },
+  })
+  const opened = [
+    record("00.000", "event_msg", { type: "task_started", turn_id: turn }),
+    record("00.100", "response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "Check it" }] }),
+    record("00.200", "response_item", { type: "custom_tool_call", status: "completed", call_id: "call_cell", name: "exec", input: "text(await tools.mcp__mako__app_check({tier:'quick'}))" }),
+    record("25.584", "response_item", { type: "custom_tool_call_output", call_id: "call_cell", output: [{ type: "input_text", text: "Script running with cell ID 16" }] }),
+    record("29.027", "response_item", { type: "function_call", call_id: "call_wait", name: "wait", arguments: JSON.stringify({ cell_id: "16" }) }),
+    record("30.032", "response_item", { type: "function_call_output", call_id: "call_wait", output: "The quick check passed in 19 s." }),
+  ]
+  const answered = [
+    record("31.000", "response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "PASSED" }] }),
+    record("31.100", "event_msg", { type: "task_complete", turn_id: turn, last_agent_message: "PASSED" }),
+  ]
+  const checks = async (records) => (await provider.read(await rollout([lines[0], ...records]))).entries
+    .filter((entry) => entry.type === "tool" && entry.id === "exec-check").map((entry) => [entry.name, entry.status, entry.output])
+  const done = [["mcp__mako__app_check", "completed", "The quick check passed in 19 s."]]
+  assert.deepEqual(await checks([...opened, check("30.942"), ...answered]), done, "an MCP call that outlived its cell is the cell's, within the turn")
+  assert.deepEqual(await checks([...opened, ...answered, check("31.200")]), done, "and after the turn")
+  assert.deepEqual((await checks([...opened, check("30.942", "failed"), ...answered]))[0]?.[1], "failed", "a failed one says so")
+  console.log("PASS: a code cell's MCP call that ends after the cell returned is drawn, not left pending")
+}
+
 await rm(home, { recursive: true, force: true })
