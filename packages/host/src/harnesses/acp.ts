@@ -70,6 +70,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { acpLayer } from "./acp-layer.js"
 import { layerOf } from "./mako-layer.js"
 import { instructionText } from "../contracts/mako-layer.js"
+import { uncheckedBlocks } from "../contracts/primer.js"
 import { bindProviderPid } from "../base/provider-children.js"
 import { errorMessage } from "../base/error-message.js"
 import { objectValue } from "../base/json-values.js"
@@ -783,7 +784,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.promptCapabilities = source.readsUnadvertised?.image ? { ...advertised, image: true } : advertised
       live.closesSession = Boolean(initialized.agentCapabilities?.sessionCapabilities?.close)
       // Mako's blocks go into the agent's own system prompt where it offers that, and Mako's note leaves them out.
-      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? instructionText(layerOf(options)) : undefined
+      const layer = layerOf(options)
+      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? instructionText({ ...layer, instructions: [...layer.instructions, ...layer.instructions.length ? uncheckedBlocks(source.layer.interception) : []] }) : undefined
       const systemPrompt = blocks === undefined ? undefined : source.systemPrompt!.meta(blocks)
       dependencies.instructionsHeld?.(id, systemPrompt !== undefined)
       const mcpCapabilities = initialized.agentCapabilities?.mcpCapabilities

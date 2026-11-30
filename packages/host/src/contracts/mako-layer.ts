@@ -51,6 +51,8 @@ export const INSTRUCTION_BLOCKS = {
   server: { cadence: "session" },
   "front-door": { cadence: "per-message" },
   rules: { cadence: "per-message" },
+  /** For a harness Mako can't answer per call (`interception` not native): the refused routes as rules, since nothing refuses them there (`UNCHECKED_CALLS`). */
+  unchecked: { cadence: "session" },
   /** The person's standing rules for every Fin and every Apex (`roleRuleLines`): standing lines of Mako's note, read once and again when they change. */
   "person-rules": { cadence: "session" },
 } as const satisfies Record<string, { cadence: "session" | "per-message" }>

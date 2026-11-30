@@ -1426,6 +1426,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         const harness = late.conversations?.live.session(conversationId)?.harness
         return harness !== undefined && harnesses.host.liveDrivers.get(harness)?.layer?.serverInstructions?.kind === "unread"
       },
+      unchecked: (conversationId) => {
+        const harness = late.conversations?.live.session(conversationId)?.harness
+        const interception = harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)?.layer?.interception
+        return interception !== undefined && interception.kind !== "native"
+      },
       serverCut: (conversationId) => {
         const harness = late.conversations?.live.session(conversationId)?.harness
         const shown = harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)?.layer?.serverInstructions
