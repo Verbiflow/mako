@@ -9,7 +9,7 @@ assert.equal(
 assert.equal(presentOutput("", "/tmp/run.log"), "(no output)")
 
 // Output that fits is returned whole.
-const short = Array.from({ length: 500 }, (_, index) => `line ${index}`).join("\n")
+const short = Array.from({ length: 300 }, (_, index) => `line ${index}`).join("\n")
 assert.equal(presentOutput(short, "/tmp/run.log"), short)
 
 // Longer output keeps every error with its surroundings and the run's end, marks each gap, and names the whole log.
@@ -23,7 +23,7 @@ assert.ok(shown.includes("passed case 1232\npassed case 1233\nsrc/app.ts:12:5 - 
 assert.ok(shown.includes("FAIL test/b.test.ts"))
 assert.ok(shown.includes("[1232 lines with no error left out]"))
 assert.ok(shown.endsWith("passed case 9999"))
-assert.ok(lines.length < 300)
+assert.ok(lines.length < 120)
 
 // More errors than a reply holds: the first ones, and how many more are in the log.
 const errors = Array.from({ length: 50_000 }, (_, index) => `src/f${index}.ts:1:1 error TS1005`).join("\n")

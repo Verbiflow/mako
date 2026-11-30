@@ -31,7 +31,7 @@ import { readMessage } from "@mako/sessions/context-wire"
  */
 
 /** What one reply carries, at most, before it says where the next starts: under every harness's MCP result limit. */
-const PAGE_CHARS = 24_000
+const PAGE_CHARS = 12_000
 /** Turns `turns` lists in one reply when no range is given. */
 const INDEX_TURNS = 80
 const INDEX_REQUEST = 100

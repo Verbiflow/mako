@@ -196,7 +196,7 @@ export interface AppsLook {
 }
 
 export interface EnvironmentTools {
-  status(conversationId: string, options?: { versions?: boolean }): Promise<string>
+  status(conversationId: string, options?: { versions?: boolean; recipe?: boolean }): Promise<string>
   start(conversationId: string, names?: string[], target?: string): Promise<string>
   stop(conversationId: string, names?: string[]): Promise<string>
   restart(conversationId: string, names?: string[], target?: string): Promise<string>
@@ -1856,7 +1856,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
         app: read.kind === "ready" ? appAddress(read.recipe, environment, runs) : `http://${environment.host}:${environment.port}`,
         ports: `${environment.port}-${environment.port + environment.ports - 1}`,
         dataFolder: environment.dataDir,
-        recipe: recipeSummary(read, read.saved ? await versionHistory(read.saved, environment.app, HISTORY_LISTED) : undefined, now, options.versions === true),
+        recipe: recipeSummary(read, read.saved ? await versionHistory(read.saved, environment.app, HISTORY_LISTED) : undefined, now, options.versions === true, options.recipe === true),
         values: Object.keys(values).length ? values : undefined,
         yourShell: launched === undefined
           ? "Mako didn't start this agent process with this Thread's values."
@@ -2108,10 +2108,10 @@ interface RecipeSummary {
   /** Where recipe_save writes, when that isn't the file in use. */
   savedIn?: string
   ignored?: string
-  contents?: Recipe
+  contents?: Recipe | string
 }
 
-function recipeSummary(read: Awaited<ReturnType<typeof readRecipe>>, history: VersionHistory | undefined, now: number, listed: boolean): RecipeSummary | string {
+function recipeSummary(read: Awaited<ReturnType<typeof readRecipe>>, history: VersionHistory | undefined, now: number, listed: boolean, whole: boolean): RecipeSummary | string {
   if (read.kind === "none") return "none: agents run things themselves on this Thread's ports; recipe_guide says how to set one up"
   const summary: RecipeSummary = {}
   if (read.kind === "invalid") summary.broken = read.message
@@ -2133,7 +2133,9 @@ function recipeSummary(read: Awaited<ReturnType<typeof readRecipe>>, history: Ve
   }
   if (read.kind === "ready") {
     if (read.ignored) summary.ignored = `${read.ignored}: committed with the project, but the recipe saved in Mako comes first`
-    summary.contents = read.recipe
+    // The whole recipe only when asked: a status read for the app's state needn't carry it every time.
+    if (whole) summary.contents = read.recipe
+    else summary.contents = `${Object.keys(read.recipe.processes).length} processes (${Object.keys(read.recipe.processes).join(", ")}); app_status with recipe: true shows all of it`
   }
   return summary
 }
@@ -2516,11 +2518,14 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_status",
     {
       description:
-        "Call first when you need this Thread's app running or checked, when a start or check went wrong, or before changing the recipe. Returns this Thread's address, ports and data folder; the project's recipe (where it's kept, its version, all of it, the values it sets and whether your shell has them; versions: true adds recent versions); each process's state (running, starting, stopped, or crashed with its exit code); and the last check results.",
-      inputSchema: z.object({ versions: z.boolean().optional() }).strict(),
+        "Call first when you need this Thread's app running or checked, when a start or check went wrong, or before changing the recipe. Returns this Thread's address, ports and data folder; the project's recipe (where it's kept, its version, its processes, the values it sets and whether your shell has them); each process's state (running, starting, stopped, or crashed with its exit code); and the last check results.",
+      inputSchema: z.object({
+        versions: z.boolean().optional().describe("Also list the recipe's recent versions."),
+        recipe: z.boolean().optional().describe("Also show the whole recipe, before changing it."),
+      }).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    ({ versions }) => reply(() => tools.status(conversationId(), { versions: versions === true }))
+    ({ versions, recipe }) => reply(() => tools.status(conversationId(), { versions: versions === true, recipe: recipe === true }))
   )
   server.registerTool(
     "app_start",
@@ -2590,7 +2595,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_check",
     {
       description:
-        "Run one of the recipe's checks in this Thread's checkout, with this Thread's values, when it covers what you changed. \"quick\" needs no running app (such as typecheck and lint); \"full\" starts the app (or a target's processes) first, then checks it while it runs. Returns the result and how long it took, and for a failure the run's whole output; a check of named steps says how each step went and how long it took, and gives each failed step's own output. A check still going after about 10 seconds keeps going while the call returns how each step stands, so your other calls aren't held behind it; your next app_check with that tier waits for that same run and returns its result instead of starting another. Checks on this machine take turns for its few build slots: one that waits says where it stands and starts the moment one frees. Long one-off runs, such as a package build or a whole test suite, belong in your own shell, not here.",
+        "Run one of the recipe's checks in this Thread's checkout, with this Thread's values, when it covers what you changed. \"quick\" needs no running app (such as typecheck and lint); \"full\" starts the app (or a target's processes) first, then checks it while it runs. Returns the result and how long it took, and for a failure the lines naming errors with the run's last lines, and the log file holding the rest; a check of named steps says how each step went and how long it took, and gives each failed step's own output. A check still going after about 10 seconds keeps going while the call returns how each step stands, so your other calls aren't held behind it; your next app_check with that tier waits for that same run and returns its result instead of starting another. Checks on this machine take turns for its few build slots: one that waits says where it stands and starts the moment one frees. Long one-off runs, such as a package build or a whole test suite, belong in your own shell, not here.",
       inputSchema: z.object({
         tier: z.enum(["quick", "full"]),
         target: z.string().min(1).max(32).optional().describe("For a recipe with targets: whose full check, and whose processes it starts; the first target's when left out."),
@@ -2639,7 +2644,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "recipe_publish",
     {
       description:
-        "Publish this Thread's draft of the recipe to every Thread of the project, once it works. Mako proves it first, on this Thread's copy: it stops the app, installs what's due, starts every process and waits until each is ready, then runs the recipe's verify commands. A failure leaves it a draft and returns the failing step with its whole output. When the recipe asks for checks you make yourself (verify.check), this call starts the draft and says what to check; call again with checked, how each went, to publish. A proof that outlasts the call keeps going, and calling again waits for the same one. The version and its proof are kept in the project's history. With no draft, it proves the published version here, on this computer or a cloud machine, where it hasn't passed yet, and publishes nothing: the history then shows it proved in both places.",
+        "Publish this Thread's draft of the recipe to every Thread of the project, once it works. Mako proves it first, on this Thread's copy: it stops the app, installs what's due, starts every process and waits until each is ready, then runs the recipe's verify commands. A failure leaves it a draft and returns the failing step with its errors and last lines, and the log file holding the rest. When the recipe asks for checks you make yourself (verify.check), this call starts the draft and says what to check; call again with checked, how each went, to publish. A proof that outlasts the call keeps going, and calling again waits for the same one. The version and its proof are kept in the project's history. With no draft, it proves the published version here, on this computer or a cloud machine, where it hasn't passed yet, and publishes nothing: the history then shows it proved in both places.",
       inputSchema: z.object({
         checked: z.array(z.object({
           target: z.string().min(1).max(32).optional().describe("The target the check is for; left out for the recipe's own verify."),

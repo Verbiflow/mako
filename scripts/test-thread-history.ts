@@ -325,7 +325,7 @@ async function main() {
       whole += more ? body.slice(0, more.index) : body
       pages++
       if (!more) break
-      assert.ok(body.length - more[0].length <= 24_000, "a page fits under every harness's limit")
+      assert.ok(body.length - more[0].length <= 12_000, "a page fits under every harness's limit")
       offset = Number(more[1])
     }
     assert.equal(whole, BIG, "paged back exactly")
@@ -366,7 +366,7 @@ async function main() {
     // A ref jumps there.
     assert.match(await text({ action: "read", thread: "thread:test-alpha:native-e", turns: "2.59-2.59" }), /\[2\.59\] prompt \(steering\)\nSteer 29: check case 29\nwith a second line/)
     const notesTool = await text({ action: "payload", thread: "thread:test-alpha:native-e", ref: "1.1" })
-    assert.match(notesTool, /^\[1\.1\/output\] tool Read \(completed\) · chars 0–24,000 of 50,000\nwhole notes/)
+    assert.match(notesTool, /^\[1\.1\/output\] tool Read \(completed\) · chars 0–12,000 of 50,000\nwhole notes/)
 
     // Scoping: a thread nobody referenced is refused, with what is readable.
     const refused = await call({ action: "turns", thread: "thread:test-alpha:native-x" })
