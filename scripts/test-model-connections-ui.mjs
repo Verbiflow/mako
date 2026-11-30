@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
- * Settings › Models › Connections and Add a connection, the production
+ * Gateways and local models (Settings › Agents & accounts) and Add a connection, the production
  * components on the mock bridge, driven with trusted input: the list's
  * subscriptions and kept connections, the dialog's groups, search and local
  * detection, a gateway checked and added, a row tested, turned off and
@@ -106,12 +106,12 @@ async function checkWindow() {
   try {
     await window.loadURL(`${process.env.MAKO_CONNECTIONS_URL}scripts/model-connections.html`)
 
-    /* The list: each subscription's sign-ins, then what the person kept, each saying what it serves. */
+    /* The list: what the person kept, each saying what it serves. A plan's sign-ins are its agent's own row in
+       Agents & accounts, never listed again here. */
     await showing("Serves OpenCode: 42 models · openrouter.ai")
     await showing("Serves OpenCode: 3 models · localhost:11434")
     const list = await text()
-    assert.match(list, /Claude\nServes Claude Code · personal@example\.com, team@example\.com/, "Claude's row names its signed-in accounts")
-    assert.match(list, /ChatGPT\nServes OpenCode · developer@example\.com/, "ChatGPT through OpenCode is a subscription row")
+    assert.ok(!/Serves Claude Code · /.test(list), "no subscription rows: Claude's accounts are its own row's")
     assert.ok(!list.includes("GitHub Copilot"), "a subscription nobody signed in to has no row")
     await capture("list-dark.png")
 
@@ -200,7 +200,7 @@ async function checkWindow() {
     window.setSize(440, 900)
     await new Promise((done) => setTimeout(done, 200))
     assert.equal(await evaluate("document.documentElement.scrollWidth > innerWidth"), false, "the list fits a narrow window")
-    console.log("PASS: connections list with subscriptions and kept connections; dialog groups, search, local detection; a subscription through OpenCode; a gateway checked, refused, kept and added; test, turn off and on, remove; narrow layout; light and dark captures")
+    console.log("PASS: connections list with kept connections and no subscription rows; dialog groups, search, local detection; a subscription through OpenCode; a gateway checked, refused, kept and added; test, turn off and on, remove; narrow layout; light and dark captures")
   } finally {
     clearTimeout(timer)
     window.destroy()

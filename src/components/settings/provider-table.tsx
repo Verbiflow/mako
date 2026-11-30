@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { ChevronDownIcon, RefreshCwIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { Action } from "@/components/ui/kit"
@@ -24,6 +24,7 @@ import { Disclosure } from "@/components/ui/notice"
 import { runtimeBusy, runtimeRows } from "@/lib/runtime-updates"
 import { accountIdentity } from "@/lib/account-identity"
 import { cn } from "@/lib/utils"
+import { accountRowId, accountRowOpened, useAccountRowRequested } from "@/state/account-row"
 
 interface Agent {
   id: string
@@ -126,6 +127,16 @@ function ProviderRow({
     setHeardSignIn(signingIn)
     if (signingIn) setExpanded(true)
   }
+  // Another page asked for this row (Usage's meters, Your models): it opens, once.
+  const requested = useAccountRowRequested(agent.id)
+  const [heardRequest, setHeardRequest] = useState(false)
+  if (requested !== heardRequest) {
+    setHeardRequest(requested)
+    if (requested) setExpanded(true)
+  }
+  useEffect(() => {
+    if (requested) accountRowOpened()
+  }, [requested])
   const [keyOpen, setKeyOpen] = useState(false)
   const selected = providerAccounts.find((account) => account.active)
   const summary = selected
@@ -159,7 +170,7 @@ function ProviderRow({
   }
   const detailsId = `provider-${agent.id}-accounts`
   return (
-    <div role="listitem" aria-label={agent.name}>
+    <div role="listitem" aria-label={agent.name} id={accountRowId(agent.id)} className="scroll-mt-4">
       <div className="px-4 py-3">
         <div className="flex items-center gap-3">
           <span className="flex size-8 shrink-0 items-center justify-center bg-fill-hover text-muted-foreground">

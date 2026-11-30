@@ -4,7 +4,7 @@ import { connectionFor, providerConnections, useProviderConnections } from "@/st
 import type { HarnessUpdateInfo } from "@mako/host/contracts/harness-updates"
 
 /**
- * Installs a harness from wherever the person asked for it (Settings › Agents, the harness picker, the line above
+ * Installs a harness from wherever the person asked for it (Settings › Agents & accounts, the harness picker, the line above
  * the composer), then reads its sign-in again, so the next step each of them offers is signing in to what was just
  * installed. The host's reading carries the progress and the outcome to every window.
  */
@@ -33,7 +33,7 @@ export function useSignInNeeded(harness: string | null | undefined): "account" |
   return "account"
 }
 
-/** Starts the harness's own sign-in in its Settings › Agents row, which opens to show it. */
+/** Starts the harness's own sign-in in its Settings › Agents & accounts row, which opens to show it. */
 export function signInToHarness(harness: string): void {
   window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))
   if (accountsStore.get().signIn?.harness === harness) return

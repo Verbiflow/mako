@@ -9,7 +9,7 @@ import type { ComposerNotice } from "@/extend/notices"
 
 /**
  * One line above the composer when the harness a reply would run under isn't installed: Install runs the same
- * install Settings › Agents offers, at the version Mako is tested with, and the line follows it through to the
+ * install Settings › Agents & accounts offers, at the version Mako is tested with, and the line follows it through to the
  * harness's sign-in, then goes away by itself. A failure says why with Try again; a machine none of the harness's
  * installers runs on says so with Check again, for once it's installed another way. A sign-in through the browser
  * is the connection line's (`connection-notice.tsx`), so this one leaves it.

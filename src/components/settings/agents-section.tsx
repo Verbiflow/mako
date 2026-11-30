@@ -4,12 +4,13 @@ import { providers, useProviders } from "@/state/providers"
 import { providerConnections } from "@/state/provider-connections"
 import { accounts } from "@/state/accounts"
 import { ProviderTable } from "./provider-table"
+import { ModelConnections } from "./model-connection-list"
 
 /**
- * The harnesses this machine can host, and the accounts that need keys.
- *
- * Provider rows report the native control transport Mako found on this
- * machine. Claude and Codex can route through several isolated account homes.
+ * Settings › Agents & accounts: the one place each harness's accounts live. A harness's row opens to sign in, add
+ * another account, switch, sign in again, install and update; Usage's meters and Your models link here
+ * (`openAccountRow`). Below the harnesses, the connections that aren't a harness's own sign-in: gateways, local
+ * models and endpoints.
  */
 export function AgentsSection() {
   const profiles = useProviders((state) => state.profiles)
@@ -29,11 +30,14 @@ export function AgentsSection() {
   }, [])
 
   return (
-    <div className="flex flex-col gap-1">
-      <p className="pb-3 text-ui leading-relaxed text-muted-foreground">
-        Manage sign-in and updates for the agents Mako uses on this machine.
-      </p>
-      <ProviderTable harnesses={harnesses} availability={availability} />
+    <div className="flex flex-col gap-8">
+      <div className="flex flex-col gap-1">
+        <p className="pb-3 text-ui leading-relaxed text-muted-foreground">
+          Each agent's sign-in, accounts and version. Open one to add or switch accounts.
+        </p>
+        <ProviderTable harnesses={harnesses} availability={availability} />
+      </div>
+      <ModelConnections />
     </div>
   )
 }

@@ -346,7 +346,7 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUs
             {here?.settings ? <ModelOptionRows choice={choice} /> : null}
           </>
         ) : (
-          <p className="px-2 py-1.5 text-label text-faint">Sign in to a harness in Settings › Agents to send work to it.</p>
+          <p className="px-2 py-1.5 text-label text-faint">Sign in to a harness in Settings › Agents & accounts to send work to it.</p>
         )}
       </MenuContent>
     </Menu>

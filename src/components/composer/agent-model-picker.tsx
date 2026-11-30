@@ -49,6 +49,7 @@ import {
 } from "@/state/model-order"
 import { SHORTCUT_SLOTS } from "@mako/host/contracts/model-order"
 import { useHarnessOrder } from "@/state/harness-order"
+import { openAccountRow } from "@/state/account-row"
 import { accounts, usageKey, useAccounts } from "@/state/accounts"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { accountIdentity } from "@/lib/account-identity"
@@ -364,11 +365,7 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
   }
   if (profile && !profile.pending && !profile.available) {
     return (
-      <MenuItem
-        onSelect={() =>
-          window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))
-        }
-      >
+      <MenuItem onSelect={() => openAccountRow(harness)}>
         <HarnessIcon harness={harness} className="size-3.5" tinted={false} />
         <span className="flex-1 truncate text-foreground/70">{harnessLabel(harness)}</span>
         <span className="text-label text-faint">Set up</span>
@@ -854,7 +851,7 @@ function AccountRow({ harness }: { harness: string }) {
                   value={account.name}
                   disabled={Boolean(busy) || account.signedOut || account.removing}
                   title={account.removing ? "This account is being removed"
-                    : account.signedOut ? "Signed out. Sign it in again in Settings › Agents." : undefined}
+                    : account.signedOut ? "Signed out. Sign it in again in Settings › Agents & accounts." : undefined}
                   className="py-1.5"
                 >
                   <span className="min-w-0 flex-1 truncate">{accountIdentity(account)}</span>

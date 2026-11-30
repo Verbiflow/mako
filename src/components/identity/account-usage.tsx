@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react"
+import { openAccountRow } from "@/state/account-row"
 import { everyWhileShown } from "@/lib/window-shown"
 import { CheckIcon, RotateCcwIcon } from "lucide-react"
 import { Action, Chip, Meter } from "@/components/ui/kit"
@@ -73,10 +74,11 @@ export function AccountLimits({ density }: { density: Density }) {
         ))}
       </div>
     )
+  // Settings › Usage: the meters alone, each harness's accounts managed in its row in Agents & accounts.
   return (
     <div className="flex flex-col gap-6">
       {groups.map((group) => (
-        <HarnessAccounts key={group.provider.provider} group={group} />
+        <HarnessAccounts key={group.provider.provider} group={group} meters />
       ))}
     </div>
   )
@@ -91,18 +93,25 @@ export function HarnessAccounts({
   group,
   heading = true,
   quietUsage = false,
+  meters = false,
   actions,
 }: {
   group: AccountGroup
   /** Off where the surrounding row already names the harness. */
   heading?: boolean
+  /**
+   * Only what each account has left (Settings › Usage): no switching or signing in, which are the harness's row's in
+   * Agents & accounts, linked from the heading.
+   */
+  meters?: boolean
   /** Usage not read yet draws nothing, and arrives when it's read: where usage is beside the point, as a harness's row. */
   quietUsage?: boolean
   /** Per-account controls a surface adds, such as removing a saved login. */
   actions?: (account: ProviderAccount) => ReactNode
 }) {
   const { provider, accounts } = group
-  const switchable = provider.mode === "selectable" && accounts.length > 1
+  const several = provider.mode === "selectable" && accounts.length > 1
+  const switchable = several && !meters
   return (
     <section aria-label={`${provider.label} accounts`} className="flex flex-col gap-2">
       {heading ? (
@@ -111,6 +120,11 @@ export function HarnessAccounts({
           {provider.label}
           {accounts.length > 1 ? (
             <span className="font-normal text-faint">{accounts.length} accounts</span>
+          ) : null}
+          {meters ? (
+            <Action size="xs" data-account-row-link={provider.provider} onClick={() => openAccountRow(provider.provider)} className="ml-auto -mr-1.5 font-normal text-faint">
+              Manage accounts
+            </Action>
           ) : null}
         </h3>
       ) : null}
@@ -121,6 +135,8 @@ export function HarnessAccounts({
             account={account}
             label={provider.label}
             switchable={switchable}
+            inUse={several && meters}
+            meters={meters}
             renewable={provider.nativeLogin === true}
             quietUsage={quietUsage}
             actions={actions?.(account)}
@@ -150,6 +166,8 @@ function PageAccount({
   account,
   label,
   switchable,
+  inUse = false,
+  meters = false,
   renewable,
   quietUsage,
   actions,
@@ -157,6 +175,10 @@ function PageAccount({
   account: ProviderAccount
   label: string
   switchable: boolean
+  /** Says which account is in use without offering to switch (Usage's meters). */
+  inUse?: boolean
+  /** Meters only: what fixes an account opens its row in Agents & accounts. */
+  meters?: boolean
   /** The provider can sign this account in again from here. */
   renewable: boolean
   quietUsage: boolean
@@ -206,7 +228,7 @@ function PageAccount({
           <Shimmer text={busyText ?? "Switching…"} />
         ) : renewing ? (
           <Shimmer text="Signing in…" />
-        ) : switchable && account.active && !account.missing ? (
+        ) : (switchable || inUse) && account.active && !account.missing ? (
           <span className="text-muted-foreground">In use</span>
         ) : null}
         {plan ? planText(plan) : null}
@@ -236,7 +258,7 @@ function PageAccount({
           {actions}
         </span>
       ) : null}
-      {account.removing ? (
+      {account.removing && meters ? null : account.removing ? (
         <div className={cn("mt-2.5 flex items-center gap-3", switchable && "pl-7")}>
           <span className="min-w-0 flex-1 text-label leading-snug text-faint">
             Mako removes it when the sessions using it finish. Until then it can't be selected.
@@ -256,15 +278,21 @@ function PageAccount({
           <span className="min-w-0 flex-1 text-label leading-snug text-faint">
             This {label} login expired or was signed out.
           </span>
-          <Action
-            size="xs"
-            tone="outline"
-            disabled={Boolean(busy)}
-            onClick={() => void accountActions.signIn(account.harness, account.name)}
-            className="relative z-10"
-          >
-            Sign in again
-          </Action>
+          {meters ? (
+            <Action size="xs" tone="outline" onClick={() => openAccountRow(account.harness)} className="relative z-10">
+              Sign in again
+            </Action>
+          ) : (
+            <Action
+              size="xs"
+              tone="outline"
+              disabled={Boolean(busy)}
+              onClick={() => void accountActions.signIn(account.harness, account.name)}
+              className="relative z-10"
+            >
+              Sign in again
+            </Action>
+          )}
         </div>
       ) : quietUsage && !usage ? null : (
         <div className={cn(switchable && "pl-7", quietUsage && "animate-enter")}>

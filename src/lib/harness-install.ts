@@ -4,7 +4,7 @@ import type {
 } from "@mako/host/contracts/harness-updates"
 
 /**
- * A harness that isn't installed here, as every place that offers its install reads it: Settings › Agents, the
+ * A harness that isn't installed here, as every place that offers its install reads it: Settings › Agents & accounts, the
  * harness picker and the line above the composer. Decided from the host's reading alone, so a click in one place
  * shows its progress and its outcome in all of them. Kept React-free so the words can be checked without a renderer.
  */
