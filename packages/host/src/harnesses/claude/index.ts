@@ -23,6 +23,7 @@ import { localWords } from "@mako/protocol/computer-words"
 export const installClaude: ProviderModule = (host, context) => installHarness(host, {
   provider: "claude",
   presentation: claudePresentation,
+  commits: { signs: true, name: "Claude" },
   diagnostics: { sdk: "@anthropic-ai/claude-agent-sdk", signInLog: CLAUDE_AUTH_LOG },
   usage: {
     context: implemented("The main agent's last call: what it read, cached or not, and wrote."),

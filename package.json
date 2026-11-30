@@ -213,7 +213,7 @@
     "host:inspect": "tsx packages/host/src/mako-host.ts inspect",
     "host:budget": "npm run build:electron && node scripts/measure-host.mjs --budget",
     "test:git-ui": "node scripts/test-git-workbench-ui.mjs",
-    "test:git-remote": "tsx scripts/test-git-remote.ts && tsx scripts/test-git-push.ts",
+    "test:git-remote": "tsx scripts/test-git-remote.ts && tsx scripts/test-git-push.ts && tsx scripts/test-commit-attribution.ts",
     "test:git-environment": "tsx scripts/test-git-environment.ts",
     "test:project-board": "tsx scripts/test-project-board.ts",
     "test:pulls-ui": "node scripts/test-pulls-ui.mjs",

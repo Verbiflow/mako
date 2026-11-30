@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { RotateCcwIcon } from "lucide-react"
-import { Action, Keys, ListCard, Segmented, SettingRow } from "@/components/ui/kit"
+import { Action, Keys, ListCard, Segmented, SettingRow, Toggle } from "@/components/ui/kit"
+import { commitAttribution, useCommitAttribution } from "@/state/commit-attribution"
 import { formatChord } from "@/extend/commands"
 import type { CommitAnalysisMode } from "@/lib/types"
 import { setPref, usePrefs } from "@/state/prefs"
@@ -20,12 +21,39 @@ export function GitSection() {
   return (
     <div className="flex flex-col gap-8">
       <CommitMessages />
+      <AgentCommits />
       <PullRequestsAsMe tokens={desktopGitHubTokens} authorships={desktopGitHubAuthorships} repository={repository} />
       <section className="flex flex-col gap-3">
         <h3 className="text-ui font-medium">Worktrees</h3>
         <WorktreesSection />
       </section>
     </div>
+  )
+}
+
+/**
+ * Whether agents' commits and pull requests name the harness, model and Thread that made them: a `Made-with` trailer,
+ * and a co-author for a harness that adds none. Only IDs, never a title. Agents change it through the settings tool too.
+ */
+function AgentCommits() {
+  const on = useCommitAttribution((state) => state.on)
+  useEffect(() => {
+    void commitAttribution.load()
+  }, [])
+  if (on === null) return null
+  return (
+    <ListCard>
+      <SettingRow
+        title="Name the agent on its commits"
+        description="Each commit and pull request an agent makes says which harness and model made it, and the Thread's ID: Made-with: Mako (Codex gpt-6.1) · Thread 1a2b3c4d."
+      >
+        <Toggle
+          label="Name the agent on its commits"
+          on={on}
+          onChange={() => void commitAttribution.set(!on)}
+        />
+      </SettingRow>
+    </ListCard>
   )
 }
 

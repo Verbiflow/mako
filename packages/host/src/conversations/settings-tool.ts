@@ -20,6 +20,7 @@ export interface SettingsToolDeps {
 const HandOffSchema = z.object({ onSleep: z.boolean(), unavailable: z.string().optional() }).loose()
 const ContinuingSchema = z.object({ continueAfterRestart: z.boolean() }).loose()
 const OrderSchema = z.array(z.string())
+const CommitAttributionSchema = z.object({ on: z.boolean() }).loose()
 const KeepAwakeSchema = z.object({ settings: z.object({ on: z.boolean(), lidClosed: z.boolean() }), unavailable: z.string().optional() }).loose()
 
 /** The settings an agent may read and change for the person, each by the host calls Settings makes. Their own decisions (sign-ins, access, spend, rules for Fins) aren't here. */
@@ -35,7 +36,7 @@ export class SettingsTool {
     const own = caller.kind === "agent" ? this.#deps.conversationOf(caller.session) : undefined
     if (caller.kind === "agent" && !own) return { refused: "no-thread", why: "No conversation here has that Session. Call it from a Thread's mako tools, or its shell, where MAKO_SESSION_ID names it." }
     const parsed = input.setting ? settingValue(input.setting, input.value) : undefined
-    if (!parsed) return { refused: "bad-value", why: "Name a setting and its value: hand-off-on-sleep, continue-after-restart, keep-awake and keep-awake-lid-closed take true or false, harness-order a list of harnesses, commit-model a model." }
+    if (!parsed) return { refused: "bad-value", why: "Name a setting and its value: hand-off-on-sleep, continue-after-restart, keep-awake, keep-awake-lid-closed and commit-attribution take true or false, harness-order a list of harnesses, commit-model a model." }
     if (own && this.#deps.tier(own) !== "full") {
       const ask = this.#deps.gate.ask(own, { kind: "setting", setting: parsed })
       return { outcome: "asked", ask: ask.id, next: AFTER_ACT.asked }
@@ -70,6 +71,11 @@ export class SettingsTool {
       if (kept?.settings[field] !== setting.value) throw new Error("Mako kept this setting as it was.")
       return set
     }
+    if (setting.name === "commit-attribution") {
+      const kept = CommitAttributionSchema.safeParse(await invoke("mako:commit-attribution-set", [{ on: setting.value }])).data
+      if (kept?.on !== setting.value) throw new Error("Mako kept this setting as it was.")
+      return set
+    }
     // It refuses a model that isn't connected; what it saves it answers nothing about.
     await invoke("mako:utility-choice", ["commit", setting.value])
     return set
@@ -77,9 +83,9 @@ export class SettingsTool {
 
   async #read(): Promise<SettingsResult> {
     const { invoke } = this.#deps
-    const [handOff, conversations, order, awake] = await Promise.all([invoke("mako:handoff-settings", []), invoke("mako:conversation-settings", []), invoke("mako:harness-order-saved", []), invoke("mako:keep-awake", [])])
+    const [handOff, conversations, order, awake, commits] = await Promise.all([invoke("mako:handoff-settings", []), invoke("mako:conversation-settings", []), invoke("mako:harness-order-saved", []), invoke("mako:keep-awake", []), invoke("mako:commit-attribution", [])])
     const keepAwake = KeepAwakeSchema.safeParse(awake).data
-    return { outcome: "read", settings: { handOff: handOff ?? null, conversations: conversations ?? null, harnessOrder: order ?? null, keepAwake: keepAwake ? { ...keepAwake.settings, ...(keepAwake.unavailable && { unavailable: keepAwake.unavailable }) } : null } }
+    return { outcome: "read", settings: { handOff: handOff ?? null, conversations: conversations ?? null, harnessOrder: order ?? null, keepAwake: keepAwake ? { ...keepAwake.settings, ...(keepAwake.unavailable && { unavailable: keepAwake.unavailable }) } : null, commitAttribution: commits ?? null } }
   }
 
 }

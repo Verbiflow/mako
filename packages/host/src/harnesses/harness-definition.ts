@@ -1,3 +1,4 @@
+import type { HarnessCommits } from "../contracts/harness-commits.js"
 import type { HarnessPresentation } from "../contracts/harness-presentation.js"
 import { capabilityText, implemented, LIVE_CAPABILITY_LABELS, type Capability } from "../contracts/harness-capabilities.js"
 import { HARNESS_USAGE_KEYS, HARNESS_USAGE_LABELS, type HarnessUsage, type UsageDeclaration } from "../contracts/harness-usage.js"
@@ -57,9 +58,13 @@ export interface HarnessDiagnostics {
  * one out without the type checker asking. What each family is:
  * `HARNESS_FAMILIES`.
  */
+export type { HarnessCommits }
+
 export interface HarnessDefinition {
   provider: string
   presentation: HarnessPresentation
+  /** How its agent's commits name it. */
+  commits: HarnessCommits
   diagnostics: HarnessDiagnostics
   /** What it reports about usage, which the meter, Settings › Usage and the account rows read. */
   usage: UsageDeclaration
@@ -87,7 +92,7 @@ export interface HarnessDefinition {
   artifactPreview: ProviderArtifactPreview | Absent
 }
 
-export type HarnessFamily = Exclude<keyof HarnessDefinition, "provider" | "presentation" | "diagnostics" | "usage" | "features" | "unique">
+export type HarnessFamily = Exclude<keyof HarnessDefinition, "provider" | "presentation" | "commits" | "diagnostics" | "usage" | "features" | "unique">
 
 /** What each family is, in the words the new-harness checklist (`npm run harness:checklist`) shows. */
 export const HARNESS_FAMILIES = {
@@ -115,6 +120,7 @@ export const HARNESS_FAMILIES = {
 export interface HarnessRecord {
   provider: string
   presentation: HarnessPresentation
+  commits: HarnessCommits
   diagnostics: HarnessDiagnostics
   absent: Partial<Record<HarnessFamily, Absent>>
   capabilities: LiveCapabilities
@@ -266,7 +272,9 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   // Validate every family before registering anything: an incomplete adapter
   // must not leave half of its capabilities installed.
   if (harness.diagnostics.runsInSdk && !harness.diagnostics.sdk) throw new Error(`${harness.provider} runs in an SDK it does not name`)
-  const { provider, presentation, diagnostics, usage, features: declaredFeatures, unique, ...declarations } = harness
+  const { provider, presentation, commits, diagnostics, usage, features: declaredFeatures, unique, ...declarations } = harness
+  if (!commits?.name.trim() || (!commits.signs && !/^[^\s<>@]+@[^\s<>@]+$/.test(commits.email)))
+    throw new Error(`${provider} must say how its commits name it: the name it signs with, or the name and address Mako adds`)
   if (!usage) throw new Error(`${provider} has no usage declaration`)
   if (!unique) throw new Error(`${provider} doesn't list what only it has`)
   const features = resolveFeatures(provider, declaredFeatures, unique)
@@ -345,5 +353,5 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   install(host.updateSources, "updates", harness.updates)
   install(host.usageHistories, "usageHistory", harness.usageHistory)
   install(host.artifactPreviews, "artifactPreview", harness.artifactPreview)
-  host.harnesses.register({ provider: harness.provider, presentation, diagnostics, absent, ...declared, unique })
+  host.harnesses.register({ provider: harness.provider, presentation, commits, diagnostics, absent, ...declared, unique })
 }

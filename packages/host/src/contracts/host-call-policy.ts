@@ -33,6 +33,8 @@ const reads = [
   /** The conversations held since this Mac went away; reads what `AwayNotes` holds. */
   "mako:handoff-away-held",
   "mako:conversation-settings",
+  /** Whether agents' commits name the harness, model and Thread; reads what `CommitAttribution` holds. */
+  "mako:commit-attribution",
   /** Where keeping this Mac awake stands; reads what `KeepAwake` holds. */
   "mako:keep-awake",
   "mako:git-status",
@@ -453,6 +455,8 @@ const replays = [
   "mako:handoff-run-here",
   /** The same settings saved twice are one choice. */
   "mako:conversation-settings-set",
+  /** The same choice saved twice is one choice. */
+  "mako:commit-attribution-set",
   /** The same choice saved twice is one choice. */
   "mako:keep-awake-set",
   /** `LiveAutoContinue.continueNow`: the request id is the continuation's; a repeat finds it and changes nothing. */
