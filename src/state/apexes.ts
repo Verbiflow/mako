@@ -359,7 +359,7 @@ export function useApexPlanAsks(): PlanAsk[] {
 
 
 /** How many of one Apex's plan lines wait on the person. */
-export function usePlanNeedsCount(apex: ApexEntry | undefined): number {
+export function usePlanNeedsCount(apex: Pick<ApexEntry, "thread"> | undefined): number {
   const plan = useApexes((state) => (apex ? state.plans[apex.thread] : undefined))
   return useMemo(() => (plan ? parsePlan(plan).sections.filter((section) => WAITING.test(section.name)).reduce((sum, section) => sum + section.items.filter((item) => !item.done).length, 0) : 0), [plan])
 }

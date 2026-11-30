@@ -177,7 +177,7 @@ function usePlan(apex: NotesKeeper): string | undefined {
 const isWaiting = (name: string) => /^waiting on\b/i.test(name)
 
 /** A plan line that waits on the person, under Needs you: checked off here, it leaves the digest at once. */
-export function PlanNeeds({ apex }: { apex: ApexEntry }) {
+export function PlanNeeds({ apex }: { apex: NotesKeeper }) {
   const plan = usePlan(apex)
   // Its device quiet, nothing here reaches it: the lines stand as it last said them, to read.
   const quiet = useApexElsewhere(apex.thread)?.quietSince !== undefined
