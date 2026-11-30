@@ -297,6 +297,7 @@ function QueueRow({
   }, [editing])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const [waiting, setWaiting] = useState(false)
   const harness = useAcp((state) => activeLiveAcp(state)?.harness)
   const canSteer = useAcp(
     (state) =>
@@ -307,9 +308,10 @@ function QueueRow({
   async function sendNow() {
     setBusy(true)
     setError(undefined)
+    setWaiting(false)
     try {
-      if (!(await acp.steerQueued(request.id)))
-        setError("The running turn did not take the message. It stays queued.")
+      // Not taken now, it goes first by itself once this step ends: a note, never a dead end to press again.
+      if (!(await acp.steerQueued(request.id))) setWaiting(true)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -481,6 +483,8 @@ function QueueRow({
         <p role="alert" className="mt-2 text-label text-destructive">
           {error}
         </p>
+      ) : waiting ? (
+        <p className="mt-1 text-label text-faint">Sends when this step finishes</p>
       ) : null}
     </div>
   )

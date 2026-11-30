@@ -23,6 +23,13 @@ export const LiveActionInputSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("compact"), id: z.string().uuid(), requestId: z.string().uuid().optional() }),
 ]))
 export type LiveActionInput = z.infer<typeof LiveActionInputSchema>
+
+/**
+ * A steer's `requestId` for a turn its harness started by itself, which runs with no Mako message of its own: Claude
+ * Code waking when a background command ends, Codex going on toward its goal. "Send now" on a queued message steers
+ * into that turn as into any (`LiveActions.submit`).
+ */
+export const HARNESS_TURN = "00000000-0000-0000-0000-000000000000"
 export const LiveActionResultSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("completed") }),
   z.object({ kind: z.literal("failed"), reason: z.string(), failureEvidence: ProviderFailureEvidenceSchema.optional(), cancelled: z.literal(true).optional() }),

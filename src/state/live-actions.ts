@@ -34,9 +34,9 @@ function actionError(input: LiveActionInput, message: string): string {
 }
 
 /** A refusal whose queued message was put back only says where its words went: they go next. */
+/** A refusal that left the message in its queue says nothing here: its row says when it goes (`PromptQueue`). */
 function refused(action: Pick<LiveAction, "queueStatus">, reason: string): void {
-  if (action.queueStatus) toast(reason)
-  else toast.error(reason)
+  if (!action.queueStatus) toast.error(reason)
 }
 
 /** A saved receipt owns the draft even when the HTTP response is lost. */

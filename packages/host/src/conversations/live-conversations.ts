@@ -411,7 +411,7 @@ export class LiveConversations {
       },
       steer: (id, input) => this.act(id, input, "native"),
     })
-    this.actions = new LiveActions(access, (id, running, input) => this.steerByRestart(id, running, input), () => this.compactions)
+    this.actions = new LiveActions(access, (id, running, input) => this.steerByRestart(id, running, input), () => this.compactions, (id, queued, stop) => this.steerHarnessTurn(id, queued, stop))
     this.transfers = new LiveTransfers(access)
     this.compactions = new LiveCompactions(access, {
       compact: (id, action, recovery) => this.actions.submit(id, { kind: "compact", id: action }, "native", recovery),
@@ -2150,6 +2150,27 @@ export class LiveConversations {
       }
     }
     this.stopFor(id, running, own, "steer")
+  }
+
+  /**
+   * "Send now" on a queued message while a turn its harness started by itself runs (`HARNESS_TURN`): the message goes
+   * first in line, held or not. `stop`: the turn is stopped for it and it goes at once, as a steer that restarts stops a
+   * Mako turn; otherwise it goes the moment the turn ends, by itself. Before, the window found no Mako turn to steer
+   * and said the message stayed queued, in red, for the person to press again (2026-11-30, Claude Code woken by a
+   * background command's end).
+   */
+  private steerHarnessTurn(id: string, queued: string, stop: boolean): void {
+    const resident = this.records.require(id)
+    const requests = resident.snapshot.requests.map((request) => request.id === queued ? { ...request, status: "queued" as const, pause: undefined } : request)
+    const own = requests.find((request) => request.id === queued)
+    const rest = requests.filter((request) => request.id !== queued)
+    const ahead = rest.findIndex((request) => request.status === "queued" || request.status === "held")
+    resident.snapshot = { ...resident.snapshot, requests: own && ahead !== -1 ? [...rest.slice(0, ahead), own, ...rest.slice(ahead)] : requests }
+    this.flush(resident)
+    if (!stop) return
+    void this.cancelDriver(resident, "steer").then(
+      () => this.sendAfterStop(id),
+      (error) => hostWarn("live", "the harness's own turn couldn't be stopped for a queued message; it goes when the turn ends", { conversation: id, error: errorMessage({ error }) }))
   }
 
   /**
