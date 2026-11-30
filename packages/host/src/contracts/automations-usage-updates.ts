@@ -119,12 +119,6 @@ export const UsageSummarySchema = z.lazy(() => z.object({
   windows: z.array(UsageWindowSchema),
   /** True when some records in the window could not be read, so the totals may be low; the host log names them. */
   truncated: z.boolean(),
-  /**
-   * The longest window by the hour and source, as this place's digest to the account says it (`@mako/protocol/account-usage`):
-   * `[hour, index in hourSources, tokens, cost, estimated part, calls]`. Absent from a host before it.
-   */
-  hours: z.array(z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])).optional(),
-  hourSources: z.array(z.string()).optional(),
 }))
 export type UsageSummary = z.infer<typeof UsageSummarySchema>
 

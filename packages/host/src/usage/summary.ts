@@ -6,7 +6,8 @@ import { exclusiveTokens, tokenCount } from "@mako/sessions/harnesses"
 import { z } from "zod"
 import { objectValue, stringValue } from "../base/json-values.js"
 import { hostWarn } from "../base/host-log.js"
-import { USAGE_WINDOWS, type UsageAmount, type UsagePeriod, type UsageSummary, type UsageTotals, type UsageWindow, type UsageWindowId } from "../contracts/automations-usage-updates.js"
+import type { HostUsageSummary } from "./worker-contract.js"
+import { USAGE_WINDOWS, type UsageAmount, type UsagePeriod, type UsageTotals, type UsageWindow, type UsageWindowId } from "../contracts/automations-usage-updates.js"
 import { HELPER_RUNS } from "./helper-runs.js"
 import { JOURNALS, UsageLedger } from "./ledger.js"
 import { priceEstimate } from "./pricing.js"
@@ -77,7 +78,7 @@ export async function usageSummary(
   homeRoot = homedir(),
   conversationsRoot?: string,
   options: UsageSummaryOptions = {}
-): Promise<UsageSummary> {
+): Promise<HostUsageSummary> {
   const ledger = options.ledger ?? new UsageLedger()
   try {
     const env = options.env ?? (homeRoot === homedir() ? process.env : {})
@@ -94,7 +95,7 @@ async function summarize(
   conversationsRoot: string | undefined,
   helperRuns: string | undefined,
   now: number
-): Promise<UsageSummary> {
+): Promise<HostUsageSummary> {
   const spans = windowSpans(now)
   const since = spans.at(-1)?.since ?? now
   const unread: Unread[] = []
@@ -596,7 +597,7 @@ class HourDigest {
   readonly #index = new Map<string, number>()
   readonly #rows = new Map<string, [number, number, number, number, number, number]>()
 
-  done(): Pick<UsageSummary, "hours" | "hourSources"> {
+  done(): Pick<HostUsageSummary, "hours" | "hourSources"> {
     return { hours: [...this.#rows.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]), hourSources: this.#sources }
   }
 }

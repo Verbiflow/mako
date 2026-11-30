@@ -4,7 +4,7 @@ import type { MethodTable } from "../base/methods.js"
 import { UsageReader } from "./reader.js"
 import { helperRunsRoot } from "./helper-runs.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
-import type { UsageSummary } from "../contracts/automations-usage-updates.js"
+import type { HostUsageSummary as UsageSummary } from "./worker-contract.js"
 import { classifyProviderFailure, type ProviderFailureKind } from "../contracts/provider-failure.js"
 
 export { declareTelemetryMethods } from "./telemetry-methods.js"

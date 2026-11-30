@@ -1,5 +1,5 @@
 import { USAGE_DIGEST_HOURS, USAGE_DIGEST_ROWS, UsageDigestSchema, type UsageDigest, type UsageLimitReading } from "@mako/protocol/account-usage"
-import type { UsageSummary } from "../contracts/automations-usage-updates.js"
+import type { HostUsageSummary as UsageSummary } from "./worker-contract.js"
 
 /** A spend is said at most this often: the account's figures are a glance, not a meter. */
 export const DIGEST_EVERY_MS = 10 * 60_000

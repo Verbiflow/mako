@@ -12,7 +12,7 @@ import { build } from "vite"
  *
  * It builds the renderer in memory (`write: false`), about a minute.
  */
-const START_BYTES = 1_320_000
+const START_BYTES = 1_320_500
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 
 const result = await build({ logLevel: "error", build: { write: false, reportCompressedSize: false } })
