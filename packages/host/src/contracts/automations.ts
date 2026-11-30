@@ -168,7 +168,7 @@ export function triggerLive(trigger: AutomationTrigger, cloudRegistered: boolean
  * are filled in per run (`branchFor`).
  */
 export const AutomationStartSchema = z.lazy(() => z.object({
-  /** claude, codex, cursor, grok, opencode or devin; absent: the person's first harness with room. */
+  /** A harness id; absent: the person's first harness with room. */
   harness: z.string().min(1).max(40).optional(),
   /** A model the harness lists, by id or name; absent: what the person uses there. */
   model: z.string().min(1).max(200).optional(),

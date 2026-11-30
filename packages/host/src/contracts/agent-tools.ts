@@ -841,7 +841,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       fields: {
         brief: "objective (what and why, with all it needs), doneWhen (the checks that say it's done), boundaries (what not to touch), output (what its report carries; absent: Outcome / PR / Needs / Cost / Lesson).",
         name: `Short, unique among your ${FIN_WORD}s; made from the brief when absent.`,
-        harness: "claude, codex, cursor, grok, opencode or devin; yours when absent. If that one's account is at its limit, the person's next harness with room, said in the answer; a named one at its limit is refused with its reset and what else they can use.",
+        harness: `A harness id, as the harness tool's read lists them; yours when absent. If that one's account is at its limit, the person's next harness with room, said in the answer; a named one at its limit is refused with its reset and what else they can use.`,
         model: "A rule's choice or the person's words, by id or name (\"opus 5.5\"); otherwise the defaults: leave it out for their Fins default for the harness, else your model on your harness, else their last one there. One the harness doesn't list is refused with those it does.",
         reasoning: "Only a level the person said (\"on high\"): low, medium, high, xhigh or max, as the model takes. Absent: the model's choice.",
         rule: "The number of the person's rule (in Mako's note) that fits; its harness and model apply, so leave harness, model, reasoning and fast out unless the person named them. Absent: their choice for work no rule fits.",
@@ -911,7 +911,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       fields: {
         child: `The ${FIN_WORD}'s name or Thread ID.`,
         all: `true instead of child: every ${FIN_WORD} of yours that isn't at work.`,
-        harness: "claude, codex, cursor, grok, opencode or devin. One at its limit is refused with its reset.",
+        harness: "A harness id, as the harness tool's read lists them. One at its limit is refused with its reset.",
         model: "Only when the person named one: a model the harness lists. Absent: what the person uses there.",
         reasoning: "Only when the person said one: a level the model takes.",
         fast: "Only when the person asked for it: true for the fast lane, false for the standard one.",

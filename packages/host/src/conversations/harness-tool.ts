@@ -39,7 +39,7 @@ export class HarnessTool {
     if (this.#deps.machine) return { refused: "cloud-machine", why: "A cloud machine's harnesses come from its image: they can't be installed or updated here." }
     const own = caller.kind === "agent" ? this.#deps.conversationOf(caller.session) : undefined
     if (caller.kind === "agent" && !own) return { refused: "no-thread", why: "No conversation here has that Session. Call it from a Thread's mako tools, or its shell, where MAKO_SESSION_ID names it." }
-    if (!input.harness) return { refused: "no-harness", why: "Name the harness: claude, codex, cursor, grok, opencode or devin." }
+    if (!input.harness) return { refused: "no-harness", why: "Name the harness by its id: harness with action read lists them." }
     if (own && this.#deps.tier(own) !== "full") {
       const ask = this.#deps.gate.ask(own, { kind: "harness", action: input.action, harness: input.harness })
       return { outcome: "asked", ask: ask.id, next: AFTER_ACT.asked }
