@@ -354,10 +354,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
 
   const spent = spendWatch(
     (id) => late.conversations?.live.session(id)?.harness,
-    (harness) => providerHost.accounts.usage.spent(harness),
+    (harness, throttle, later) => providerHost.accounts.usage.spent(harness, throttle, later),
     (harness, refused) => void providerHost.accounts.limitOffer(harness, refused)
       .then((offer) => { if (offer) emit({ type: "account-limit", offer }) })
       .catch((error) => hostWarn("accounts", "limit offer failed", { harness, error: error instanceof Error ? error.message : String(error) })),
+    (event) => emit(event),
   )
   function emit(event: HostEvent, client?: string): void {
     if (shell.closing()) return

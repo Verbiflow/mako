@@ -281,6 +281,29 @@ assert.equal(accounts.usage.spent("codex"), true)
 assert.equal(accounts.usage.spent("codex"), false)
 assert.equal(accounts.usage.spent("not-a-provider"), false)
 
+// A turn that ends inside the throttle is read when it ends, once for however many came between: the last turn of a
+// run moves the meter, not the next run's first.
+{
+  let later = 0
+  const trailing = () => { later += 1 }
+  assert.equal(accounts.usage.spent("cursor", 40, trailing), true)
+  for (let turn = 0; turn < 5; turn += 1) assert.equal(accounts.usage.spent("cursor", 40, trailing), false)
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  assert.equal(later, 1, "the turns inside the throttle are read once as it ends")
+  assert.equal(accounts.usage.spent("cursor", 40, trailing), false, "and that read starts the next throttle")
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  assert.equal(later, 2)
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  assert.equal(later, 2, "with no turn since, nothing more")
+  const ended: unknown[] = []
+  let allowed = false
+  const watch = spendWatch(() => "codex", (_harness, _throttle, read) => { if (!allowed) read?.(); return allowed }, undefined, (event) => ended.push(event))
+  watch({ type: "live-batch", batch: { id: "t", revision: 1, updates: [], sessionChanges: { status: "running" } } })
+  assert.equal(watch({ type: "live-batch", batch: { id: "t", revision: 2, updates: [], sessionChanges: { status: "ready" } } }), undefined)
+  assert.deepEqual(ended, [{ type: "account-usage-spent", harness: "codex" }], "a throttled turn's read is said when it comes")
+  allowed = true
+}
+
 function usageLabel(window: UsageWindow): string {
   return window.scope ? `${window.windowMinutes}:${window.scope}` : String(window.windowMinutes)
 }

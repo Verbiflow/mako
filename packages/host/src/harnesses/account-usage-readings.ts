@@ -42,6 +42,8 @@ export class AccountUsageReadings {
   private readonly identities = new Map<string, string>()
   private readonly listeners = new Set<(harness: string, name: string, usage: AccountUsage) => void>()
   private readonly spentAt = new Map<string, number>()
+  /** A use inside the throttle, read when it ends (`spent`'s `later`). */
+  private readonly trailing = new Map<string, ReturnType<typeof setTimeout>>()
 
   private readonly capabilities: ProviderRegistry<ProviderAccountCapability>
 
@@ -150,12 +152,28 @@ export class AccountUsageReadings {
    * The harness was just used — a turn ended in Mako, or its session store
    * changed from anywhere — so its readings are old. Drops them and says
    * whether windows should read again: at most once per `throttleMs` per
-   * harness, so a busy session does not become a stream of requests.
+   * harness, so a busy session does not become a stream of requests. A use
+   * inside the throttle isn't lost: with `later`, the readings are dropped
+   * when it ends and `later` says so, once however many uses came between,
+   * so the last turn of a run is read rather than left to the next one.
    */
-  spent(harness: string, throttleMs = SPENT_THROTTLE_MS): boolean {
+  spent(harness: string, throttleMs = SPENT_THROTTLE_MS, later?: () => void): boolean {
     if (!this.capabilities.get(harness)) return false
     const last = this.spentAt.get(harness) ?? 0
-    if (Date.now() - last < throttleMs) return false
+    const wait = last + throttleMs - Date.now()
+    if (wait > 0) {
+      if (later && !this.trailing.has(harness)) {
+        const timer = setTimeout(() => {
+          this.trailing.delete(harness)
+          if (this.spent(harness, throttleMs)) later()
+        }, wait)
+        timer.unref?.()
+        this.trailing.set(harness, timer)
+      }
+      return false
+    }
+    clearTimeout(this.trailing.get(harness))
+    this.trailing.delete(harness)
     this.spentAt.set(harness, Date.now())
     for (const key of this.cache.keys())
       if (key.startsWith(`${harness}:`)) this.cache.delete(key)
