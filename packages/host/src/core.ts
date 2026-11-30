@@ -15,7 +15,7 @@ import type { CloudRunStart } from "@mako/protocol/automations-cloud"
 import { harnessOrder } from "./contracts/harness-defaults.js"
 import { listedFins } from "./contracts/children.js"
 import { githubRepositoryUrl, type ThreadHandOff, type ThreadReturnOptions } from "./contracts/cloud-threads.js"
-import { watch, type FSWatcher } from "node:fs"
+import { existsSync, watch, type FSWatcher } from "node:fs"
 import { stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
 import { homedir, userInfo } from "node:os"
@@ -337,7 +337,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   /** On a cloud machine: the account's Apexes, read on its credential, since it has no list of its own. */
   const machinePeers = config.machineAgentFd === undefined ? undefined : new MachinePeers(() => machineLink)
   /** On a cloud machine: the Thread's folder its agent makes, asked for again by a move or a start that finds it unmade. */
-  const machineWorkspace = new MachineWorkspace(() => shell.retryMachineWorkspace?.() ?? false)
+  const machineWorkspace = new MachineWorkspace(() => shell.retryMachineWorkspace?.() ?? false, undefined, (path) => existsSync(join(path, ".git")))
   /** On a cloud machine: the account's sign-ins as last installed here; undefined until the agent gave a set. */
   let machineSignIns: readonly CloudSignInInstall[] | undefined
   /** On a cloud machine: what the account's store gave its checkout, which meets a recipe's named secrets there. */
