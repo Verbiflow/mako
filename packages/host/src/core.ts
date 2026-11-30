@@ -56,7 +56,7 @@ import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capa
 import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
-import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, RecordRepacks, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, rememberMachine, declareMachineSetupMethods } from "./usage/index.js"
+import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, RecordRepacks, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods } from "./usage/index.js"
 import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, callGateAnswer, CallNotes, heldAnswer, HookCall, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudSignIn, CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile } from "./contracts/machine-agent.js"
@@ -1133,6 +1133,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const buildSlots = new BuildSlots(() => finCapacity.builds())
   finCapacity.subscribe(() => buildSlots.changed())
   late.cloud = declareCloudAccountMethods(methods, {
+    // A machine this Mac set up over SSH leaves with its device: Mako comes off it too (`MachineSetups.uninstall`).
+    removed: (deviceId) => void late.machineSetups?.uninstall(deviceId).catch(() => undefined),
     watched: shell.subscribed,
     // A phone or another Mac watching a preview here gets live video of it, as a cloud machine's clients do.
     media: controlVideoMedia(() => control.current()?.previews),
@@ -1844,7 +1846,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           approving.add(setup.id)
           void presentMachine(machine).openUrl(setup.state.page).catch(() => {})
         }
-        if (setup.state.step === "ready") void rememberMachine(environment.dataRoot, setup.state.device.id, setup.ssh).catch(() => {})
       },
       log: (message, fields) => hostLog("machine-setup", message, fields),
     })
@@ -2565,7 +2566,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const usageDigest = new UsageDigestUpload({
     read: () => usage.read(),
     limits: () => providerHost.accounts.usage.held(),
-    name: async () => machineLink ? "Cloud machine" : (await describeThisDevice(environment.version)).name,
+    // A device says the name it has in the account: a machine set up as `build-box` is that, not its hostname.
+    name: async () => machineLink ? "Cloud machine" : ((await late.cloud?.deviceName?.().catch(() => undefined)) ?? (await describeThisDevice(environment.version)).name),
     send: async (digest) => {
       const linked = machineLink
       if (linked) {

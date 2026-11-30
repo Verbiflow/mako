@@ -66,6 +66,8 @@ export interface CloudAccount {
   gateway(): URL | undefined
   /** The signed-in Mako account's ID, or undefined while signed out. */
   id(): Promise<string | undefined>
+  /** This device's name in the account (what it joined as), or undefined while signed out. */
+  deviceName?(): Promise<string | undefined>
   /**
    * Calls through the cloud as this Mac, to a Thread, another device's runtime or the account, for
    * `gatewayHostCalls`; throws in a build without a cloud. Signing out closes it.
@@ -297,6 +299,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   waitingForAccount,
   watched,
   media,
+  removed,
 }: {
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
   secrets: DomainSecrets
@@ -304,6 +307,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   emit: (event: HostEvent) => void
   fixture: boolean
   waitingForAccount?: () => boolean
+  /** A device the person removed from here, after the account removed it: a machine this Mac set up is uninstalled too. */
+  removed?: (deviceId: string) => void
   signedIn?: () => void
   finLimitsChanged?: () => void
   request?: (call: DiagnosticEvents["cloud.request"]) => void
@@ -493,7 +498,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:cloud-devices", () => cloud.devices())
   methods.handle("mako:cloud-sign-in-holders", () => cloud.signInHolders())
   methods.handle("mako:cloud-sign-in-take-back", (harness: string, deviceId: string) => cloud.takeSignInBack(CloudSignInHarnessSchema.parse(harness), deviceId))
-  methods.handle("mako:cloud-device-remove", (id: string) => cloud.removeDevice(id))
+  methods.handle("mako:cloud-device-remove", async (id: string) => {
+    const account = await cloud.removeDevice(id)
+    removed?.(id)
+    return account
+  })
   methods.handle("mako:cloud-browser-sessions", () => cloud.browserSessions())
   methods.handle("mako:cloud-browser-session-end", (id: string) => cloud.endBrowserSession(id))
   methods.handle("mako:cloud-browser-sessions-end", () => cloud.endBrowserSessions())
@@ -518,6 +527,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     id: async () => {
       const { state } = await cloud.ready()
       return state.status === "signed-in" ? state.account.id : undefined
+    },
+    deviceName: async () => {
+      const { state } = await cloud.ready()
+      return state.status === "signed-in" ? state.device.name : undefined
     },
     session: () => cloud.session(),
     sourceProjectControl: (input) => cloud.sourceProjectControl(input),

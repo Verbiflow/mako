@@ -88,6 +88,8 @@ const JoinSaidSchema = z.union([
 const AgentSaidSchema = z.object({ harness: z.string(), outcome: z.string() })
 const ManifestSchema = z.object({ name: z.string().optional(), files: z.array(z.string()).optional() })
 const KnownMachinesSchema = z.record(z.string(), z.string())
+/** The setups that finished, by device, so a later removal knows how to reach each machine. */
+const MACHINES_FILE = "machines.json"
 
 /** A line's JSON after `prefix` (or the whole line with none), read by `schema`; undefined for any other line. */
 function said<T>(lines: readonly string[], prefix: string, schema: z.ZodType<T>): T | undefined {
@@ -250,7 +252,47 @@ export class MachineSetups {
     if (ran.code === 255) return sshProblem(ran.stderr, target.destination)
     const left = said(ran.lines, "MAKO-LEFT ", LeftSchema)
     if (!left) return { problem: "install", message: `Removing Mako there stopped: ${ran.stderr.trim().split("\n").at(-1) ?? "no words"}`, fix: { kind: "retry" } }
+    await this.#forget((known) => Object.keys(known).filter((device) => known[device] === ssh.trim()))
     return left
+  }
+
+  /**
+   * After the person removed a device in Settings (the account has already ended its credential): a machine this Mac
+   * set up over SSH has Mako taken off it too, its host stopped and its service gone. Undefined for a device this Mac
+   * didn't set up. A machine it can't reach keeps its record, so a later removal there (`machine remove`) still knows it.
+   */
+  async uninstall(device: string): Promise<{ left: boolean } | MachineSetupStopped | undefined> {
+    const ssh = (await this.#known())[device]
+    if (!ssh) return undefined
+    const removed = await this.remove(ssh)
+    this.#deps.log?.("machine removed in Settings", { device, ...("left" in removed ? { uninstalled: true } : { uninstalled: false, problem: removed.problem, message: removed.message }) })
+    return removed
+  }
+
+  /** Which machine each device this Mac set up is, by device (`machines.json` beside the cached Node builds). */
+  async #known(): Promise<Record<string, string>> {
+    return parsedJson(await readFile(join(this.#deps.cacheRoot, MACHINES_FILE), "utf8").catch(() => "{}"), KnownMachinesSchema) ?? {}
+  }
+
+  async #remember(device: string, ssh: string): Promise<void> {
+    const known = await this.#known()
+    known[device] = ssh
+    await this.#write(known)
+  }
+
+  async #forget(which: (known: Record<string, string>) => string[]): Promise<void> {
+    const known = await this.#known()
+    const gone = which(known)
+    if (!gone.length) return
+    for (const device of gone) delete known[device]
+    await this.#write(known)
+  }
+
+  async #write(known: Record<string, string>): Promise<void> {
+    await mkdir(this.#deps.cacheRoot, { recursive: true })
+    const file = join(this.#deps.cacheRoot, MACHINES_FILE)
+    await writeFile(`${file}.part`, `${JSON.stringify(known, null, 2)}\n`)
+    await rename(`${file}.part`, file)
   }
 
   #set(setup: MachineSetup, state: MachineSetupState): void {
@@ -343,6 +385,7 @@ export class MachineSetups {
         const answer = said(ran.lines, "", AgentSaidSchema) ?? said(ran.lines, "MAKO-AGENT ", AgentSaidSchema)
         agents.push({ harness, outcome: answer?.harness === harness ? answer.outcome : "failed" })
       }
+      await this.#remember(joined.id, setup.ssh).catch(() => {})
       this.#set(setup, { step: "ready", device: { id: joined.id, name: joined.name }, already: joined.already, service: how.service, linger: how.linger, agents })
     } catch (error) {
       fail(at === "send" ? "no-build" : "install", errorMessage({ error }))
@@ -462,11 +505,3 @@ export function machineSetupCache(dataRoot: string): string {
   return join(dataRoot, "machine-setup")
 }
 
-/** A record of the setups that finished, by device, so a later removal knows how to reach each machine. */
-export async function rememberMachine(dataRoot: string, device: string, ssh: string): Promise<void> {
-  const file = join(machineSetupCache(dataRoot), "machines.json")
-  const known = parsedJson(await readFile(file, "utf8").catch(() => "{}"), KnownMachinesSchema) ?? {}
-  known[device] = ssh
-  await mkdir(machineSetupCache(dataRoot), { recursive: true })
-  await writeFile(file, `${JSON.stringify(known, null, 2)}\n`)
-}

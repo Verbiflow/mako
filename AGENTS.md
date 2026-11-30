@@ -3351,7 +3351,12 @@ on from what's installed). Settings (`mako:machine-setup-start`, the
 `machine-setup` event), the agents' `machine` tool (`mako:machines-act`,
 `MachineTool`: on full access it runs; below it a machine is the person's, and
 the refusal names the one field in Settings; never another device's Apex's) and
-`mako-host machine add` are its three doors; the bridge carries Settings' calls
+`mako-host machine add` are its three doors. A setup that's ready is recorded by
+its device (`machines.json` beside the cached Node builds), so Remove in
+Settings, once the account removed the device (`removed` on
+`declareCloudAccountMethods`), takes Mako off that machine over the same SSH
+(`MachineSetups.uninstall`); a device sends the name it joined as with its usage
+digest, not its hostname; the bridge carries Settings' calls
 as one member (`machineSetup`) and the store follows the events once Settings
 loads it, so none of it weighs on the desk's start;
 `scripts/test-account-devices.ts` drives it through a stand-in `ssh`. On a phone a row's facts break between facts and its
