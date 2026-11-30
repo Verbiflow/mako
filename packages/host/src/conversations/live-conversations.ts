@@ -342,6 +342,7 @@ export class LiveConversations {
       readBase: (resident) => this.sources.readBase(resident),
       release: (id) => this.records.release(id),
       hasActiveWork: () => this.hasActiveWork(),
+      isWorking: (id) => { const work = this.workOf(id); return work !== undefined && work.status !== "waiting" },
       locateNativePath: (resident) => this.sources.locateNativePath(resident),
       nativeRewound: (resident, run) => this.sources.nativeRewound(resident, run),
       canHibernate: (resident, preparing, recoverAccount) => this.hibernation.canHibernate(resident, preparing, recoverAccount),

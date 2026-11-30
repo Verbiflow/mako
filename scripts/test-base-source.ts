@@ -558,9 +558,10 @@ async function spansThroughRewording() {
 /**
  * A store shaped like the person's of 2026-11-27: 328 journals, 24 of them keeping copies (20 to 4,000 entries) for
  * reasons of their own, one conversation running. The sweep waited for that turn to end before every journal and, its
- * turn waiting on an approval, stayed open 14 hours. Now it leaves the rest to the next sweep after its wait, goes
- * through while a turn waits only on the person, keeps the loop turning, and opens none of them again after a reader
- * of every journal left their logs touched and empty.
+ * turn waiting on an approval, stayed open 14 hours; then, bounded, it left every copy where it was while any turn ran,
+ * which on a Mac whose Fins always run was every sweep. Now it moves each copy whose own conversation is quiet while
+ * the turn works on, keeps the loop turning, and opens none of them again after a reader of every journal left their
+ * logs touched and empty.
  */
 async function sweepsAStoreLikeThePerson() {
   const f = fixture()
@@ -604,28 +605,31 @@ async function sweepsAStoreLikeThePerson() {
     assert.ok(host.hasActiveWork(), JSON.stringify(host.lifecycleWork()))
     assert.equal(page.entries.length, 4)
 
-    // A turn at work: the sweep waits its bound, then ends, leaving every copy to the next.
-    const began = performance.now()
-    const busy = await host.settleHistoryCopies(0, 300)
-    assert.ok(performance.now() - began < 5_000, `the sweep ended within its wait: ${Math.round(performance.now() - began)} ms`)
-    // The running conversation's own rows stay until its journal closes: it counts as a copy too.
-    assert.equal(busy.copies, kept.length + 1, JSON.stringify({ ...busy, journals: busy.journals.length }))
-    assert.equal(busy.deferred, busy.copies, "nothing read in while the turn works")
-    assert.equal(busy.journals.length, 0)
-
-    // The turn waits on the person's approval: nothing runs, so the sweep goes through, with the loop turning.
-    host.observe({ type: "live-permission", request: { id: "approve-1", observationId: "approve-1-0", sessionId: running, title: "Run the build", options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }] } })
-    await waitFor(() => host.snapshot(running)?.permissions.length === 1, "the approval is asked")
+    // A turn at work, as a Mac whose Fins always run has one: the sweep moves every other copy meanwhile, a pause
+    // apart and with the loop turning, and leaves only the working conversation's own for a sweep that finds it quiet.
     const loop = monitorEventLoopDelay({ resolution: 10 })
     loop.enable()
-    const swept = await host.settleHistoryCopies(0, 300)
+    const busy = await host.settleHistoryCopies(0, 300)
     loop.disable()
-    assert.equal(swept.deferred, 0, JSON.stringify({ ...swept, journals: swept.journals.length }))
-    assert.deepEqual(swept.journals.map((entry) => entry.id).sort(), [...kept, running].sort(), "every copy is looked at once")
-    for (const entry of swept.journals.filter((journal) => journal.id !== running))
+    // The running conversation's own rows stay until its journal closes: it counts as a copy too.
+    assert.equal(busy.copies, kept.length + 1, JSON.stringify({ ...busy, journals: busy.journals.length }))
+    assert.equal(busy.deferred, 1, "only the conversation at work keeps its copy for now")
+    assert.deepEqual(busy.journals.map((entry) => entry.id).sort(), [...kept].sort(), "every other copy is looked at while the turn works")
+    for (const entry of busy.journals)
       assert.equal(entry.keptBecause, "the conversation went on in 2 sessions, none of them the one its history came from")
     const heldMs = loop.max / 1e6
     assert.ok(heldMs < 500, `the sweep left the loop free: held ${Math.round(heldMs)} ms at most`)
+    assert.ok(host.workOf(running) && host.workOf(running)!.status !== "waiting", "the turn works on, undisturbed")
+    assert.equal(f.sent.length, 1, "nothing more sent to it")
+    const stillBusy = await host.settleHistoryCopies(0, 300)
+    assert.deepEqual([stillBusy.deferred, stillBusy.journals.length], [1, 0], "the next sweep while it works: only it waits, nothing read again")
+
+    // The turn waits on the person's approval: nothing runs in it, so its copy goes too.
+    host.observe({ type: "live-permission", request: { id: "approve-1", observationId: "approve-1-0", sessionId: running, title: "Run the build", options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }] } })
+    await waitFor(() => host.snapshot(running)?.permissions.length === 1, "the approval is asked")
+    const swept = await host.settleHistoryCopies(0, 300)
+    assert.equal(swept.deferred, 0, JSON.stringify({ ...swept, journals: swept.journals.length }))
+    assert.deepEqual(swept.journals.map((entry) => entry.id), [running], "the conversation that worked, once quiet")
 
     // Every journal read once by another reader (the rewind budget reads them all, read-only): none is opened again.
     for (const name of readdirSync(f.journals).filter((file) => file.endsWith(".sqlite"))) {
@@ -638,7 +642,7 @@ async function sweepsAStoreLikeThePerson() {
     assert.equal(again.copies, 0, `a journal only read since isn't measured or opened again: ${JSON.stringify(again.journals.map((entry) => entry.id))}`)
     assert.equal(f.native.reads, reads)
     await host.stop()
-    console.log(`PASS: a sweep over 328 journals ends within its wait while a turn works, goes through while one waits on the person (loop held ${Math.round(heldMs)} ms at most), and doesn't open its 24 kept copies again`)
+    console.log(`PASS: a sweep over 328 journals moves every copy but the working conversation's while a turn works on (loop held ${Math.round(heldMs)} ms at most), that one once it waits on the person, and doesn't open its 24 kept copies again`)
   } finally {
     await f.cleanup()
   }
