@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { ClaudeProvider, SessionCatalog, translatorOf, translatorScope } from "../dist/index.js"
 import { makoToolWords } from "../dist/tool-identity.js"
+import { VOCABULARIES } from "../dist/harnesses/index.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 
 // Each harness's translation is fingerprinted by the code that decodes its records, not by the whole package: an
@@ -22,11 +23,17 @@ try {
     assert.ok(!cursor.includes(outside), `cursor's translation leaves out ${outside}`)
   assert.ok(translatorScope(dist, ".js", "devin").includes("providers/devin-cli.js") && translatorScope(dist, ".js", "devin").includes("providers/devin-local.js"), "Devin's two readers are both its translation")
   assert.ok(translatorScope(dist, ".js", "an-outside-reader").includes("record-store.js"), "a harness this package has no reader for is fingerprinted by the whole package")
+  // Every declared harness's readers are its own fingerprint: a hand-kept list once left Antigravity out.
+  for (const { harness, readers } of VOCABULARIES) {
+    const scope = translatorScope(dist, ".js", harness)
+    for (const reader of readers ?? [`providers/${harness}`]) assert.ok(scope.includes(`${reader}.js`), `${harness}'s translation starts at ${reader}, which exists`)
+    assert.ok(!scope.includes("record-store.js"), `${harness} isn't fingerprinted by the whole package`)
+  }
 
   // A build that changed code outside a harness's translation keeps its fingerprint; one inside changes it, and only its.
   const copy = join(root, "dist")
   await cp(dist, copy, { recursive: true, filter: (path) => !path.endsWith(".map") && !path.endsWith(".d.ts") })
-  const harnesses = ["claude", "codex", "cursor", "devin", "grok", "opencode", "an-outside-reader"]
+  const harnesses = ["claude", "codex", "cursor", "devin", "grok", "opencode", "antigravity", "an-outside-reader"]
   const fingerprints = () => Object.fromEntries(harnesses.map((harness) => [harness, translatorOf(copy, ".js", harness)]))
   const changed = (before, after) => harnesses.filter((harness) => before[harness] !== after[harness]).sort()
   let before = fingerprints()
@@ -42,8 +49,11 @@ try {
   assert.deepEqual(await edit("catalog.js"), ["an-outside-reader"], "the catalog changing keeps them")
   assert.deepEqual(await edit("mako-tools.js"), ["an-outside-reader"], "Mako's own tools' words changing keeps them")
   assert.deepEqual(await edit("harnesses/codex.js"), ["an-outside-reader", "codex"], "Codex's vocabulary (a version bump) decodes only Codex's Threads again")
+  assert.deepEqual(await edit("harnesses/antigravity.js"), ["an-outside-reader", "antigravity"], "Antigravity's vocabulary decodes only Antigravity's Threads again")
   assert.deepEqual(await edit("providers/cursor-records.js"), ["an-outside-reader", "cursor"], "Cursor's decoder changing decodes only Cursor's again")
-  assert.deepEqual(await edit("entry-sink.js"), harnesses.slice().sort(), "what every decoder makes entries with changing decodes every harness's again")
+  const sinking = harnesses.filter((harness) => translatorScope(copy, ".js", harness).includes("entry-sink.js")).sort()
+  assert.ok(sinking.length >= 7, "the decoders that make entries with the sink")
+  assert.deepEqual(await edit("entry-sink.js"), sinking, "what the decoders make entries with changing decodes each of theirs again")
 
   // `mako-tools.ts` is left out because no entry a decode makes holds its words: the window words each call as it draws it.
   const home = join(root, "home")

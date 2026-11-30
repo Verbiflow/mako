@@ -6,6 +6,7 @@ import { LIVE_CAPABILITY_KEYS, LIVE_CAPABILITY_LABELS, type Capability, type Liv
 import { HARNESS_USAGE_ASKS, HARNESS_USAGE_KEYS, HARNESS_USAGE_LABELS } from "@mako/host/contracts/harness-usage"
 import { DECLARATION_SHOWS, HARNESS_FEATURE_KEYS, HARNESS_FEATURES, type HarnessFeature, type UniqueCapability } from "@mako/host/contracts/harness-features"
 import { HARNESS_FAMILIES, type HarnessFamily } from "@mako/host/harnesses/harness-definition"
+import { AGENT_CLIS } from "@mako/host/contracts/native-calls"
 import { harnessLabel } from "@mako/host/harnesses/harness-descriptors"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
@@ -144,6 +145,12 @@ export const BESIDE_THE_DEFINITION: readonly Step[] = [
     what: "A baseline for its reader opening its largest kept pair to the first page, recorded by `npm run perf:decoders -- --update` with its decode, host and projection rows; `npm run perf:decoders -- --real` and `npm run harness:saved-open` time the largest sessions on the machine.",
     enforcedBy: "`test:performance` (`perf:decoders`)",
     check: (harness) => decoderBaselines.includes(`${harness}/saved open`) ? done : missing("no saved-history baseline"),
+  },
+  {
+    title: "Headless CLI from a shell",
+    what: "Its CLI's headless form (`claude -p`, `codex exec`, `agy -p`) in `AGENT_CLIS` (`packages/host/src/contracts/native-calls.ts`), with the harness `agents_start` takes, so a Fin running it from its shell is pointed at `agents_start` instead of starting an agent nobody can see, steer or stop.",
+    enforcedBy: "`test-native-calls.ts`, `test-harness-definitions.ts` (this step)",
+    check: (harness) => [...AGENT_CLIS.values()].some((cli) => cli.harness === harness) ? done : missing("no row in AGENT_CLIS"),
   },
   {
     title: "Failure stand-in",

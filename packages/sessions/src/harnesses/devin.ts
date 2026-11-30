@@ -12,6 +12,7 @@ const SETTINGS_ONLY = "3000.10.23 doesn't define it for the capture's account, w
 /** Names are `_meta["cognition.ai/inferenceToolName"]` live and in the IDE journal, and the chat tool name in the CLI store. */
 export const DEVIN_VOCABULARY = defineVocabulary({
   harness: "devin",
+  readers: ["providers/devin-local", "providers/devin-cli"],
   checked: {
     version: "3000.14.30821",
     on: "2026-11-18",
