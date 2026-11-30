@@ -263,8 +263,11 @@ try {
     d.held.delete(onDisk.conversation)
     await unasked("a conversation only on disk, which is not read in", onDisk)
     await unasked("a conversation the store never placed", { conversation: randomUUID(), thread: onDisk.thread })
-    for (const t of [child, run, apex, native, streaming, queued, unsettled, older, onDisk])
+    for (const t of [apex, native, streaming, queued, unsettled, older, onDisk])
       assert.deepEqual(d.store.titleEntry(t.thread), { thread: t.thread, title: null }, "and none has a title")
+    // A Fin reads as the name its Apex started it under, a name Mako gave it, never one a model was asked for.
+    assert.deepEqual(d.store.titleEntry(child.thread), { thread: child.thread, title: "fix-the-retry", source: "frozen" }, "a Fin is named by its start")
+    assert.deepEqual(d.store.titleEntry(run.thread), { thread: run.thread, title: "payments-suite", source: "frozen" }, "and a linked run by its")
 
     // The turn ends, and then it is asked: nothing had been counted against it.
     d.held.set(streaming.conversation, conversation())
