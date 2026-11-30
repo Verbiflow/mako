@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { SlotFolders } from "@mako/host/conversations/slot-folders"
+import { SlotFolders, sameClone } from "@mako/host/conversations/slot-folders"
 import { MachineWorkspace } from "@mako/host/usage/machine-workspace"
 import { AgentMessageSchema } from "@mako/host/contracts/machine-agent"
 
@@ -62,5 +62,13 @@ assert.equal((await same.arrive({ move, folder: mac, checkpoint, sessions: [{ ha
 assert.deepEqual(AgentMessageSchema.parse({ type: "workspace", path: slot, folder: mac }), { type: "workspace", path: slot, folder: mac })
 assert.deepEqual(AgentMessageSchema.parse({ type: "workspace", path: mac }), { type: "workspace", path: mac })
 assert.throws(() => AgentMessageSchema.parse({ type: "workspace", path: slot, folder: "relative" }))
+
+// A lost machine's save names the clone of the slot that ran it; the slot after it has the same clone in its own.
+const before = "/home/ada/.mako-host/slots/s-0123456789abcdef/work/ada/app"
+const after = "/home/ada/.mako-host/slots/s-fedcba9876543210/work/ada/app"
+assert.equal(sameClone(before, after), after)
+assert.equal(sameClone(`${before}/packages`, after), `${after}/packages`)
+assert.equal(sameClone(mac, after), mac, "a folder that's no slot's stays as it is")
+assert.equal(sameClone(before, undefined), before)
 
 console.log("slot folders: ok")
