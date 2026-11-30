@@ -189,6 +189,11 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
       signIns = { ...signIns, sharing }
       return changed()
     },
+    cloudSignInsTake: async (harness: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      signIns = { ...signIns, harnesses: signIns.harnesses.map((row) => (row.harness === harness && row.kept ? { ...row, status: "sent" as const, kept: { ...row.kept, mine: true } } : row)) }
+      return changed()
+    },
     cloudSignIn: async () => {
       if (account.state.status !== "signed-out") return account
       finishing = setTimeout(() => {

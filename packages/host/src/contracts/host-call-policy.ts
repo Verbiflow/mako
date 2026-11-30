@@ -432,6 +432,8 @@ const replays = [
   "mako:cloud-sign-out",
   /** Sharing, or not, a second time is the same choice. */
   "mako:cloud-sign-ins-share",
+  /** Taking the account's sign-in a second time finds it taken. */
+  "mako:cloud-sign-ins-take",
   /** The same word for a project twice is one: a sync after sends only what changed, by its hash. */
   "mako:cloud-carried-files-decide",
   /** Keeping a file on this Mac, or copying it again, a second time is the same end state. */

@@ -386,6 +386,9 @@ const GitHubAccessAnswerSchema = z.object({
   install: z.string().regex(/^https:\/\/github\.com\//).optional(),
 })
 
+/** A saved key the account gives a desktop to keep (`POST …/sign-ins/:harness/take`): a key account's key alone. */
+const TakenKeySchema = z.object({ payload: z.object({ savedApiKey: z.string().min(1).max(4096) }) })
+
 export class CloudAccountError extends Error {
   constructor(message: string) {
     super(message)
@@ -1002,6 +1005,22 @@ export class CloudAccounts {
     return response.status === 404 ? null : CloudSharedChainSchema.parse(await response.json())
   }
 
+  /**
+   * Takes the sign-in another device of the account shares, instead of signing the harness in again here: from now on
+   * it's this Mac's too. The whole pair; null when the account shares none of that harness this Mac can take.
+   */
+  async joinSignIn(harness: CloudSignInHarness): Promise<CloudSharedChain | null> {
+    const response = await this.#call("sign-ins.join", "POST", `${this.#accountPath()}/cloud-sign-ins/${harness}/join`, undefined, false, [404])
+    return response.status === 404 ? null : CloudSharedChainSchema.parse(await response.json())
+  }
+
+  /** A saved API key another device gave the account's machines, for this Mac to keep; null when there's none. */
+  async takeKeySignIn(harness: CloudSignInHarness): Promise<string | null> {
+    const response = await this.#call("sign-ins.take", "POST", `${this.#signInsPath()}/${harness}/take`, undefined, false, [404])
+    return response.status === 404 ? null : TakenKeySchema.parse(await response.json()).payload.savedApiKey
+  }
+
+  /** This Mac no longer keeps the sign-in: the account's other devices that hold it keep it, and the last takes it away. */
   async disconnectSignIn(harness: CloudSignInHarness): Promise<void> {
     await this.#call("sign-ins.disconnect", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}`)
   }

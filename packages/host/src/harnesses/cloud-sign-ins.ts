@@ -124,6 +124,17 @@ export interface CloudSignInStore {
   pull(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
   /** Asks for a shared sign-in's due refresh, and gets the new pair back; null when it holds none for this Mac. */
   refresh(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
+  /**
+   * Takes the sign-in another device of the account shares, for this Mac's harness to run on instead of signing in
+   * again: from then on it's this Mac's too (`mine`). Null when the account shares none this Mac can take.
+   */
+  join(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
+  /**
+   * The saved API key another device of the account gave its machines, for this Mac to keep as a key account of its
+   * own; null when the account keeps none for the harness.
+   */
+  takeKey(harness: CloudSignInHarness): Promise<string | null>
+  /** This Mac no longer keeps the sign-in; the account's other devices that hold it keep it. */
   disconnect(harness: CloudSignInHarness): Promise<void>
 }
 
@@ -142,6 +153,13 @@ const ChoiceSchema = z.union([
      */
     accessOnly: z.boolean().optional(),
     inStep: z.record(z.string(), z.object({ token: z.string(), at: z.string() })).default({}),
+    /**
+     * Harnesses the person signed out of on this Mac while the account kept their sign-in: this Mac doesn't take the
+     * account's back by itself, until the harness is signed in here again or the person asks for it (`take`).
+     */
+    declined: z.array(z.string()).optional(),
+    /** Harnesses whose key this Mac took from the account: one gone here since was removed by the person. */
+    keysTaken: z.array(z.string()).optional(),
   }),
   // Version 1 shared access only; a choice of "off" then was a choice about that, so it isn't carried over.
   z.object({ version: z.literal(1), sharing: z.boolean() }).transform(({ sharing }) => ({ version: 2 as const, sharing: sharing ? true : undefined, inStep: {} })),
@@ -173,6 +191,8 @@ export class CloudSignInSync {
   #sharing: boolean | undefined
   #accessOnly = false
   #inStep: Record<string, InStep> = {}
+  #declined = new Set<string>()
+  #keysTaken = new Set<string>()
   #state: CloudSignInsState = { sharing: true, harnesses: [] }
   readonly #sent = new Map<CloudSignInHarness, Sent>()
   readonly #renewedAt = new Map<CloudSignInHarness, number>()
@@ -205,6 +225,8 @@ export class CloudSignInSync {
   #listedHeld: { listed: CloudSignInsListed; at: number; stale: boolean } | undefined
   /** Counts what made the list stale, so a word heard during a read isn't lost to it. */
   #listedAsked = 0
+  /** The cloud's list as this check read it, if it did: a key sent before and missing there now is sent again. */
+  #listedNow: CloudSignInsListed | undefined
 
   constructor(options: {
     accounts: HarnessAccounts
@@ -242,6 +264,8 @@ export class CloudSignInSync {
       share: changing(store.share.bind(store)),
       pull: (harness) => store.pull(harness),
       refresh: changing(store.refresh.bind(store)),
+      join: changing(store.join.bind(store)),
+      takeKey: (harness) => store.takeKey(harness),
       disconnect: changing(store.disconnect.bind(store)),
     }
     this.#choicePath = join(options.dataRoot, "cloud", "sign-ins.json")
@@ -252,6 +276,8 @@ export class CloudSignInSync {
         this.#sharing = choice.sharing
         this.#accessOnly = "accessOnly" in choice && choice.accessOnly === true
         this.#inStep = choice.inStep
+        this.#declined = new Set("declined" in choice ? (choice.declined ?? []) : [])
+        this.#keysTaken = new Set("keysTaken" in choice ? (choice.keysTaken ?? []) : [])
       },
       () => undefined,
     )
@@ -472,6 +498,8 @@ export class CloudSignInSync {
     const choice: z.input<typeof ChoiceSchema> = { version: 2, inStep: this.#inStep }
     if (this.#sharing !== undefined) choice.sharing = this.#sharing
     if (this.#accessOnly) choice.accessOnly = true
+    if (this.#declined.size) choice.declined = [...this.#declined].sort()
+    if (this.#keysTaken.size) choice.keysTaken = [...this.#keysTaken].sort()
     await publishFile(this.#choicePath, JSON.stringify(choice), { mode: 0o600, dirMode: 0o700 })
   }
 
@@ -496,11 +524,13 @@ export class CloudSignInSync {
       return this.#state
     }
     const listed = blocked ? undefined : await this.#listed()
+    this.#listedNow = listed
     this.#reached = blocked !== undefined || listed !== undefined
     // What this Mac sent before it last started, so a harness signed out meanwhile is removed there too.
     const mine = new Set<CloudSignInHarness>(send && !this.#sent.size ? (listed?.signIns ?? []).filter((listing) => listing.mine).map((listing) => listing.harness) : [])
     const kept = new Map((listed?.kept ?? []).map((signIn) => [signIn.harness, signIn]))
-    const inStepBefore = JSON.stringify(this.#inStep)
+    const choiceNow = () => JSON.stringify([this.#inStep, [...this.#declined].sort(), [...this.#keysTaken].sort()])
+    const inStepBefore = choiceNow()
     this.#behind = false
     const harnesses = await Promise.all(
       this.#capabilities.list().flatMap((capability) => {
@@ -513,7 +543,7 @@ export class CloudSignInSync {
         return [read]
       }),
     )
-    if (JSON.stringify(this.#inStep) !== inStepBefore)
+    if (choiceNow() !== inStepBefore)
       try {
         await this.#save()
       } catch (error) {
@@ -625,9 +655,17 @@ export class CloudSignInSync {
         }
       }
       if (!ours) {
-        // Another Mac's, still working: cloud Threads run on it, and this Mac's own stays this Mac's.
-        if (kept?.source === "shared" && !kept.mine && kept.state !== "needs-reconnect") return row(kept, "waiting")
+        if (kept?.source === "shared" && !kept.mine && kept.state !== "needs-reconnect") {
+          // Another device's, still working, and nothing here: this Mac takes it, so its harness is signed in already
+          // and the person never signs in twice. A sign-in of this Mac's own stays this Mac's.
+          if (!here && !this.#declined.has(harness)) {
+            const taken = await this.#join(harness, adapter, env)
+            if (taken) return row(taken, "sent")
+          }
+          return row(kept, here ? "waiting" : "offered")
+        }
         if (!local || !here) return row(undefined)
+        this.#declined.delete(harness)
         return row(await this.#send(harness, adapter, env, local, here))
       }
       const cloud = ours.token ?? null
@@ -642,9 +680,12 @@ export class CloudSignInSync {
         if (step?.token === cloud || ours.state === "needs-reconnect") {
           // In step, and gone here: the person signed out on this Mac, and the cloud's copy goes with it.
           if (step?.token === cloud) {
+            // Signed out here: this Mac leaves the sign-in, which the account's other devices keep if they have it,
+            // and doesn't take it back by itself.
             await this.#store.disconnect(harness)
             delete this.#inStep[harness]
-            hostLog("cloud", "signed out on this Mac; Mako Cloud no longer keeps the sign-in", { harness, token: cloud })
+            this.#declined.add(harness)
+            hostLog("cloud", "signed out on this Mac; it no longer keeps the account's sign-in", { harness, token: cloud })
             return row(undefined)
           }
           return row(ours, "signed-out")
@@ -683,6 +724,35 @@ export class CloudSignInSync {
       return shared.signIn
     }
     return (await this.#take(harness, adapter, env, here, "took Mako Cloud's newer sign-in")) ?? shared.signIn
+  }
+
+  /**
+   * Takes the account's sign-in for this Mac: written where the harness reads it, only while it still has none, so a
+   * sign-in made here meanwhile is kept. From then on this Mac mirrors it as the device it came from does.
+   */
+  async #join(harness: CloudSignInHarness, adapter: { mirror: CloudSignInMirror }, env: NodeJS.ProcessEnv): Promise<CloudKeptSignIn | undefined> {
+    const taken = await this.#store.join(harness)
+    if (!taken) return undefined
+    const written = await adapter.mirror.write(env, { label: taken.label, payload: taken.payload }, null, this.#held.has(harness))
+    if (!written) {
+      hostLog("cloud", "the harness signed in here while Mako took the account's sign-in; read again next check", { harness, to: taken.token })
+      return undefined
+    }
+    this.#writable.add(harness)
+    this.#taken += 1
+    this.#agree(harness, taken.token)
+    hostLog("cloud", "took the account's sign-in on this Mac", { harness, token: taken.token })
+    return (await this.#listed())?.kept.find((signIn) => signIn.harness === harness)
+  }
+
+  /**
+   * The person asks for the account's sign-in of `harness` on this Mac, after signing out of it here: it's taken now,
+   * as for a Mac that never had one.
+   */
+  async take(harness: CloudSignInHarness): Promise<CloudSignInsState> {
+    await this.#loaded
+    if (this.#declined.delete(harness)) await this.#save()
+    return this.check()
   }
 
   /** Writes the cloud's pair into the harness's store, if the store still holds `expected`. */
@@ -760,7 +830,12 @@ export class CloudSignInSync {
         const name = launch.account.name
         // A key account's key, the way every key-taking harness shares; one whose harness keeps it in its own store
         // (Codex's auth.json in the account's home) is read there, as any of its sign-ins.
-        return { name, exported: isApiKeyAccount(name) && adapter.keySignIn ? await adapter.keySignIn(name) : await adapter.export(launch.env) }
+        const exported = isApiKeyAccount(name) && adapter.keySignIn ? await adapter.keySignIn(name) : await adapter.export(launch.env)
+        if (exported || isApiKeyAccount(name) || !adapter.keySignIn || capability.mode !== "selectable") return { name, exported }
+        // The harness's own sign-in can't go to the cloud (Antigravity's Google sign-in) or there's none: a key account
+        // kept here can, so the account's machines run signed in on it rather than not at all.
+        const key = (await capability.listAccounts(null)).find((account) => isApiKeyAccount(account.name))
+        return { name: key?.name ?? name, exported: key ? await adapter.keySignIn(key.name) : null }
       }
       // A read that fails (a locked keychain, a file mid-write) is a problem to show, never a sign-out to pass on.
       let { name, exported } = await read()
@@ -770,6 +845,23 @@ export class CloudSignInSync {
         hostLog("cloud", "asking a harness to refresh its sign-in before sharing it", { harness })
         await capability.accountUsage(name).catch(() => undefined)
         ;({ name, exported } = await read())
+      }
+      if (!exported && send && adapter.keySignIn && capability.mode === "selectable") {
+        // Nothing here, and another device gave the account a key for this harness: this Mac keeps it as a key account
+        // of its own, so the agent runs here without the key pasted again. One the person removed here stays removed.
+        if (this.#keysTaken.delete(harness)) this.#declined.add(harness)
+        const theirs = this.#listedNow?.signIns.find((listing) => listing.harness === harness && !listing.mine)
+        if (theirs && !this.#declined.has(harness)) {
+          const key = await this.#store.takeKey(harness)
+          if (key) {
+            await this.#accounts.addApiKey(harness, key)
+            this.#keysTaken.add(harness)
+            hostLog("cloud", "took the account's key on this Mac", { harness })
+            ;({ name, exported } = await read())
+          }
+        }
+        if (!exported && theirs && this.#declined.has(harness))
+          return { harness, status: "offered", label: theirs.label, expiresAt: theirs.expiresAt }
       }
       if (!exported) {
         if (send && (this.#sent.has(harness) || sentBefore)) {
@@ -786,7 +878,10 @@ export class CloudSignInSync {
       if (!send) return row
       const fingerprint = credentialFingerprint([JSON.stringify(signIn)])
       let sent = this.#sent.get(harness)
-      if (sent?.fingerprint !== fingerprint) {
+      // Gone from the cloud though this Mac sent it (the device that saved it last was removed, or signed out of Mako):
+      // sent again, so the account's machines never wait for a sign-in a device of the account still has.
+      const gone = this.#listedNow !== undefined && !this.#listedNow.signIns.some((listing) => listing.harness === harness)
+      if (sent?.fingerprint !== fingerprint || gone) {
         await this.#store.put(signIn)
         sent = { fingerprint, at: new Date().toISOString() }
         this.#sent.set(harness, sent)

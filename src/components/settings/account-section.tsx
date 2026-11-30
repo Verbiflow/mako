@@ -14,6 +14,9 @@ import { Avatar } from "@/components/ui/avatar"
 import { Action, Chip, ConnectionChip, Eyebrow, ListCard, ListCardRow, Segmented, Toggle } from "@/components/ui/kit"
 import { MakoTile } from "@/components/ui/mako-mark"
 import { HarnessIcon } from "@/components/ui/provider-icon"
+import { missingHarness } from "@/lib/harness-install"
+import { installHarness } from "@/state/harness-install"
+import { useProviders } from "@/state/providers"
 import { cloudAccount, useCloudAccount, watchAccountDetail } from "@/state/cloud-account"
 import { handOff, useHandOff } from "@/state/handoff"
 import { setPref, usePrefs } from "@/state/prefs"
@@ -249,7 +252,7 @@ function CloudSignIns({ account }: { account: string }) {
           <div className="min-w-0">
             <div className="text-ui font-medium">{localWords("Use this Mac's sign-ins")}</div>
             <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
-              {localWords("Cloud Threads run each agent as it's signed in here. Mako Cloud keeps those sign-ins fresh for this Mac and the cloud alike, so cloud Threads keep working while this Mac sleeps.")}
+              {localWords("Cloud Threads run each agent as it's signed in here, and your other Macs sign in with the same sign-ins by themselves. Mako Cloud keeps them fresh everywhere, so cloud Threads keep working while this Mac sleeps.")}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -262,6 +265,7 @@ function CloudSignIns({ account }: { account: string }) {
             />
           </div>
         </ListCardRow>
+        <InstallAccountAgents rows={rows} />
         {rows.map((row) => (
           <CloudSignInRowView key={row.harness} row={row} />
         ))}
@@ -274,6 +278,44 @@ function CloudSignIns({ account }: { account: string }) {
         </p>
       ) : null}
     </div>
+  )
+}
+
+/**
+ * On a Mac that's new to the account: the agents the account is already signed in to and this Mac lacks, installed
+ * with one click. Each is signed in by the account's sign-in as it lands, so nothing asks to sign in again.
+ */
+function InstallAccountAgents({ rows }: { rows: CloudSignInRow[] }) {
+  const updates = useProviders((state) => state.runtimeUpdates)
+  const descriptors = useThreads((state) => state.descriptors)
+  const [installing, setInstalling] = useState<string[]>()
+  const signedIn = rows.filter((row) => row.kept && row.kept.state !== "needs-reconnect" && (row.status === "sent" || row.status === "offered" || row.status === "waiting"))
+  const missing = signedIn.filter((row) => missingHarness(updates, row.harness)?.install).map((row) => row.harness)
+  if (!missing.length && !installing) return null
+  const shown = installing ?? missing
+  const names = shown.map((harness) => descriptors.find((entry) => entry.provider === harness)?.displayName ?? harness)
+  const install = async () => {
+    setInstalling(missing)
+    try {
+      // One at a time: installers share the network and the disk, and each row shows its own as it lands.
+      for (const harness of missing) await installHarness(harness)
+    } finally {
+      setInstalling(undefined)
+    }
+  }
+  return (
+    <ListCardRow className="flex items-center justify-between gap-6" data-install-account-agents>
+      <div className="min-w-0">
+        <div className="text-ui font-medium">{localWords("Install your agents")}</div>
+        <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
+          {localWords(`Your account is signed in to ${names.join(", ")}. Install them here and they're ready to use, signed in.`)}
+        </p>
+      </div>
+      <Action tone="solid" size="xs" disabled={installing !== undefined} onClick={() => void install()}>
+        {installing ? <Spinner className="size-3" /> : null}
+        {installing ? "Installing…" : shown.length === 1 ? "Install" : `Install ${shown.length}`}
+      </Action>
+    </ListCardRow>
   )
 }
 
@@ -337,6 +379,8 @@ type RowView = {
   negative?: boolean
   /** Signing in again on this Mac is what brings it back. */
   signIn?: boolean
+  /** The account already has this agent signed in from another device: one click signs it in here too. */
+  take?: boolean
 }
 
 /** Why the provider stopped taking a sign-in, and that signing in again here brings cloud Threads back too. */
@@ -353,6 +397,7 @@ const REFRESHED_BECAUSE = {
   machines: ", for cloud Threads",
   operator: "",
   lapsing: "",
+  "device-removed": localWords(", as a device was removed"),
 } satisfies Record<NonNullable<CloudKeptSignIn["refreshedBecause"]>, string>
 
 /** A sign-in that rotates: one for this Mac and the cloud, kept fresh there. */
@@ -361,6 +406,7 @@ function rotatingView(row: CloudSignInRow, name: string): RowView {
   if (row.status === "failed") return { detail: row.problem, negative: true }
   if (kept?.state === "needs-reconnect") return { detail: REFUSED[kept.problem?.reason ?? "revoked"](name), negative: true, signIn: true }
   if (row.status === "signed-out") return { detail: localWords("Not signed in on this Mac"), signIn: true }
+  if (row.status === "offered") return { detail: kept?.label ? localWords(`Signed in as ${kept.label} on another device`) : localWords("Signed in on another device"), take: true }
   if (!kept) return { chip: { tone: "neutral", label: "Syncing" }, detail: row.label ?? undefined }
   const refreshed = `Refreshed ${ago(kept.refreshedAt ?? kept.connectedAt)}${REFRESHED_BECAUSE[kept.refreshedBecause ?? "schedule"]}`
   if (kept.state === "retrying")
@@ -372,6 +418,7 @@ function rotatingView(row: CloudSignInRow, name: string): RowView {
 const SIGN_IN_CHIPS = {
   sent: { tone: "positive", label: "In the cloud" },
   waiting: { tone: "neutral", label: "Waiting" },
+  offered: { tone: "neutral", label: "On another device" },
   "signed-out": { tone: "neutral", label: "Not signed in here" },
   failed: { tone: "negative", label: "Not sent" },
 } satisfies Record<CloudSignInRow["status"], { tone: "positive" | "neutral" | "negative"; label: string }>
@@ -380,12 +427,14 @@ const SIGN_IN_CHIPS = {
 function keyView(row: CloudSignInRow): RowView {
   if (row.status === "failed") return { detail: row.problem, negative: true }
   if (row.status === "signed-out") return { detail: row.note ?? localWords("Not signed in on this Mac"), signIn: true }
+  if (row.status === "offered") return { detail: localWords("Your account has a key for it from another device"), take: true }
   return { chip: SIGN_IN_CHIPS[row.status], detail: [row.label, lasts(row.expiresAt)].filter(Boolean).join(" · ") }
 }
 
 function CloudSignInRowView({ row }: { row: CloudSignInRow }) {
   const name = useThreads((state) => state.descriptors.find((entry) => entry.provider === row.harness)?.displayName) ?? row.harness
   const view = row.rotates ? rotatingView(row, name) : keyView(row)
+  const busy = useCloudAccount((store) => store.busy === "share-sign-ins")
   return (
     <ListCardRow className="flex animate-enter items-center gap-3">
       <div className="flex size-8 shrink-0 items-center justify-center bg-fill-hover [&_svg]:size-4">
@@ -401,6 +450,17 @@ function CloudSignInRowView({ row }: { row: CloudSignInRow }) {
         <Chip tone={view.chip.tone} className="shrink-0 whitespace-nowrap">
           {view.chip.label}
         </Chip>
+      ) : null}
+      {view.take ? (
+        <Action
+          tone="solid"
+          size="xs"
+          disabled={busy}
+          aria-label={localWords(`Use the account's ${name} sign-in on this Mac`)}
+          onClick={() => void cloudAccount.takeSignIn(row.harness)}
+        >
+          Use here
+        </Action>
       ) : null}
       {view.signIn ? (
         <Action

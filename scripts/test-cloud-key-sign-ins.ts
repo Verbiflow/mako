@@ -66,6 +66,8 @@ function cloud() {
       pull: async () => null,
       refresh: async () => null,
       disconnect: async (harness: CloudSignInHarness) => { calls.push(`disconnect ${harness}`); kept.delete(harness) },
+      join: async () => null,
+      takeKey: async () => null,
     },
   }
 }
@@ -184,7 +186,54 @@ try {
   assert.equal(row(state, "antigravity")?.status, "sent")
   assert.deepEqual(fake.put.get("antigravity")?.payload, { savedApiKey: AGY_KEY })
   console.log("ok  Antigravity's own sign-in on GEMINI_API_KEY goes to the cloud as a key account's does")
+
+  // Signed in with Google (the default account, no GEMINI_API_KEY) while a key account is kept here: the key goes, so
+  // the account's machines run Antigravity signed in rather than not at all.
+  delete process.env.GEMINI_API_KEY
+  fake.put.delete("antigravity")
+  await accounts.addApiKey("antigravity", AGY_NEXT)
+  await accounts.select("antigravity", null)
+  state = await sync.check()
+  assert.equal(row(state, "antigravity")?.status, "sent")
+  assert.deepEqual(fake.put.get("antigravity")?.payload, { savedApiKey: AGY_NEXT })
+  console.log("ok  Antigravity signed in with Google still sends a key account kept here, for the cloud")
   sync.stop()
+
+  // A second Mac: no Antigravity key here, and the account has one from the first. This Mac keeps it as a key account
+  // of its own, and Antigravity runs on it here, the key never pasted again. One the person removes stays removed.
+  {
+    const second = join(root, "second-mac")
+    home = second
+    process.env.HOME = second
+    const there = harnessesOn(new AccountRoot(join(second, ".mako")))
+    const elsewhere = cloud()
+    elsewhere.put.set("antigravity", { harness: "antigravity", label: "API key", expiresAt: null, payload: { savedApiKey: AGY_KEY } })
+    const store = {
+      ...elsewhere.store,
+      list: async () => ({ signIns: [...elsewhere.put.values()].map((signIn) => ({ harness: signIn.harness, label: signIn.label, expiresAt: signIn.expiresAt, savedAt: "", mine: elsewhere.calls.includes(`put ${signIn.harness}`) })), kept: [] }),
+      takeKey: async (harness: CloudSignInHarness) => { elsewhere.calls.push(`take ${harness}`); return elsewhere.put.has(harness) ? AGY_KEY : null },
+    }
+    const secondSync = new CloudSignInSync({ accounts: there.accounts, capabilities: there.registry, store, dataRoot: join(second, "data"), onChange: () => {} })
+    let taken = await secondSync.check()
+    assert.ok(elsewhere.calls.includes("take antigravity"))
+    assert.equal(row(taken, "antigravity")?.status, "sent")
+    assert.ok(!said(taken).includes(AGY_KEY), "never in what Settings sees")
+    const launch = await there.accounts.launch("antigravity", { ...process.env })
+    assert.equal(launch.env.GEMINI_API_KEY, AGY_KEY, "Antigravity runs on it here")
+    // The person removes it here: it isn't taken back by itself, and Settings offers it.
+    await there.accounts.select("antigravity", null)
+    await there.accounts.remove("antigravity", launch.account.name)
+    elsewhere.calls.length = 0
+    taken = await secondSync.check()
+    taken = await secondSync.check()
+    assert.ok(!elsewhere.calls.includes("take antigravity"), "a removal here stands")
+    assert.equal(row(taken, "antigravity")?.status, "offered")
+    taken = await secondSync.take("antigravity")
+    assert.ok(elsewhere.calls.includes("take antigravity"), "and Use here takes it again")
+    assert.equal(row(taken, "antigravity")?.status, "sent")
+    secondSync.stop()
+  }
+  console.log("ok  a second Mac keeps the account's Antigravity key as its own and runs on it; a removal there stands")
 } finally {
   process.env = original
   await rm(root, { recursive: true, force: true })

@@ -7,7 +7,7 @@ import { pageRefetch } from "@/state/view-refetch"
 import { DESK_SCOPE } from "@/state/desk-refetch"
 import type { ViewRefetch } from "@/lib/view-refetch"
 import { getMako, hasBridge } from "@/lib/bridge"
-import type { CloudAccount, CloudBrowserSession, CloudDevice, CloudSignInsState } from "@/lib/types"
+import type { CloudAccount, CloudBrowserSession, CloudDevice, CloudSignInHarness, CloudSignInsState } from "@/lib/types"
 
 /**
  * This Mac's Mako account. The host owns it — the sign-in, the device
@@ -163,6 +163,12 @@ export const cloudAccount = {
   shareSignIns: (sharing: boolean) =>
     run("share-sign-ins", async () => {
       cloudAccountStore.set({ signIns: await getMako().cloudSignInsShare(sharing) })
+    }),
+
+  /** Signs this Mac's harness in with the sign-in the account has from another device. */
+  takeSignIn: (harness: CloudSignInHarness) =>
+    run("share-sign-ins", async () => {
+      cloudAccountStore.set({ signIns: await getMako().cloudSignInsTake(harness) })
     }),
 
   dismissFailure() {
