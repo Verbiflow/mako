@@ -166,8 +166,9 @@ export class CloudFollow {
     if (state.edited) return "stopped"
     const edited: string[] = []
     for (const [path, sent] of bases) {
-      const now = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(scratch, "here-")))
-      if (!unchangedSince(state.laid[path] ?? sent, now.checkpoint)) edited.push(path)
+      const was = state.laid[path] ?? sent
+      const now = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(scratch, "here-")), undefined, was)
+      if (!unchangedSince(was, now.checkpoint)) edited.push(path)
     }
     if (!edited.length) return state
     state.edited = { at: Date.now(), folders: edited }
