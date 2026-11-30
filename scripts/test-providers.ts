@@ -801,6 +801,17 @@ assert.deepEqual(
   assert.ok(session)
   assert.equal(session.entries.filter((entry) => entry.type === "unread").length, 0, "no unread record in a long session of tool steps")
   assert.equal(session.entries.filter((entry) => entry.type === "tool").length, kinds.filter((kind) => kind === 132).length)
+  // A read-only open leaves an empty write-ahead log behind, stamped as it opened: no write, so not a change to read again.
+  const dbPath = join(store, nativeId + ".db")
+  const before = (await provider.stat(dbPath))!.mtimeMs
+  const later = new Date(before + 60_000)
+  await writeFile(dbPath + "-wal", "")
+  await utimes(dbPath + "-wal", later, later)
+  assert.equal((await provider.stat(dbPath))!.mtimeMs, before, "an empty log changes nothing")
+  await writeFile(dbPath + "-wal", "a frame not yet checkpointed")
+  await utimes(dbPath + "-wal", later, later)
+  assert.equal((await provider.stat(dbPath))!.mtimeMs, later.getTime(), "a log with writes in it does")
+  await rm(dbPath + "-wal")
 
   // A conversation under a saved key's own folder (`mako-antigravity-key.<id>`, as `agy acp --app-data-dir` keeps it),
   // in the shape of a stopped session of agy 1.5.16 (asked, replies, system messages, a cancelled tool), made up: its

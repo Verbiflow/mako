@@ -54,6 +54,12 @@ const cases: [string, string][] = [
   ["429 Too Many Requests", "rate-limited"],
   ["overloaded_error: Overloaded", "rate-limited"],
   ["You have hit your usage limit. Try again in 3 hours.", "rate-limited"],
+  // Text-only refusals: an older Claude CLI's line, and an org's plan.
+  ["5-hour limit reached · resets 3:45 PM", "rate-limited"],
+  ["Weekly limit reached · resets Nov 8 at 1pm", "rate-limited"],
+  ["You've hit your org's monthly usage limit", "rate-limited"],
+  ["You’ve hit your organization’s usage limit. Try again later.", "rate-limited"],
+  ["Context limit reached", "context-exhausted"],
   ["502 Bad Gateway", "provider-unavailable"],
   ["API Error: 500 Internal server error", "provider-unavailable"],
   ["fetch failed", "network"],

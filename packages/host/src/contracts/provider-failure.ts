@@ -67,9 +67,10 @@ interface Rule {
 
 /**
  * The words that say an account ran out rather than that a service is busy: `Your team has reached its usage limit`,
- * `You've hit your weekly limit · resets 1pm`, `Claude usage limit reached`, `Quota exhausted`.
+ * `You've hit your weekly limit · resets 1pm`, `You've hit your org's monthly usage limit`, `Claude usage limit reached`,
+ * `5-hour limit reached · resets 3:45 PM`, `Quota exhausted`.
  */
-const USAGE_LIMIT = /^(?:(?:API Error|Error):\s*)?(?:(?:Claude(?: Code| AI)?|Codex|Cursor|Grok|Devin|OpenCode)[: ]+)?(?:you(?: have|'ve|’ve)? (?:hit|have hit|reached) (?:your|the) (?:[\w-]+ )?(?:usage |rate )?limit\b|your team has reached its (?:usage |rate )?limit\b|(?:usage limit|quota) (?:reached|hit|exhausted|exceeded)\b|usage_limit_(?:reached|exceeded)\b)/i
+const USAGE_LIMIT = /^(?:(?:API Error|Error):\s*)?(?:(?:Claude(?: Code| AI)?|Codex|Cursor|Grok|Devin|OpenCode)[: ]+)?(?:you(?: have|'ve|’ve)? (?:hit|have hit|reached) (?:your|the) (?:[\w'’-]+ ){0,2}(?:usage |rate )?limit\b|(?:\d+-hour|daily|weekly|monthly|session|opus|sonnet) limit (?:reached|hit)\b|your team has reached its (?:usage |rate )?limit\b|(?:usage limit|quota) (?:reached|hit|exhausted|exceeded)\b|usage_limit_(?:reached|exceeded)\b)/i
 /** HTTP/JSON-RPC and the providers' native rate-error headings, not suggestions such as “retry after”. */
 const RATE_LIMIT = /^(?:(?:API Error|HTTP(?: Error)?|Error):?\s*)?(?:429\b|rate_limit(?:_error|_exceeded|ed)\b|rate limit (?:reached|exceeded)\b|rate limited(?:[.:]|$)|too many requests\b|overloaded_error\b|resource_exhausted\b|\[resource_exhausted\])/i
 

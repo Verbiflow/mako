@@ -216,7 +216,9 @@ export class AntigravityProvider implements SessionProvider {
   async stat(path: string): Promise<NativeFile | null> {
     if (!this.root(path)) return null
     const [database, wal] = await Promise.all(this.observationPaths(path).map((part) => stat(part).catch(() => null)))
-    return database ? { path, bytes: database.size + (wal?.size ?? 0), mtimeMs: Math.max(database.mtimeMs, wal?.mtimeMs ?? 0) } : null
+    // An empty write-ahead log holds no write: a read-only open leaves one behind, stamped as it opened, and counting its
+    // time made every database Mako had just read look changed and read whole again.
+    return database ? { path, bytes: database.size + (wal?.size ?? 0), mtimeMs: Math.max(database.mtimeMs, wal?.size ? wal.mtimeMs : 0) } : null
   }
   async discover() {
     const files: NativeFile[] = []
