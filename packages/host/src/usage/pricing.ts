@@ -86,6 +86,8 @@ const CLAUDE_PRICES = new Map<string, ModelPrice>([
 
 /** Standard API prices in USD per million tokens, from developers.openai.com/api/docs/pricing, its Fast tier as a multiple, for `CURRENT_PRICE_TABLE`. */
 const OPENAI_PRICES = new Map<string, ModelPrice>([
+  ["gpt-6.2-astra", openai(8, 40, 0.4, { long: true, writes: true, fast: 2 })],
+  ["gpt-6.2-sol", openai(2, 10, 0.1, { long: true, writes: true, fast: 2 })],
   ["gpt-6-astra", openai(10, 50, 1, { long: true, writes: true, fast: 2 })],
   ["gpt-6.1-sol", openai(2, 10, 0.1, { long: true, writes: true, fast: 2 })],
   ["gpt-6.1-terra", openai(1, 5, 0.05, { long: true, writes: true, fast: 2 })],
@@ -119,8 +121,16 @@ const OPENAI_PRICES = new Map<string, ModelPrice>([
   ["codex-mini", openai(1.5, 6, 0.375)],
 ])
 
-/** Gemini API paid-tier prices in USD per million tokens, from ai.google.dev/gemini-api/docs/pricing; Gemini bills no cache write. */
+/**
+ * Gemini API paid-tier (Standard) prices in USD per million tokens, from aistudio.google.com/docs/pricing; Gemini bills
+ * no cache write, and lists no long-context rate for its Gemini 4 models. Its Priority tier isn't a multiple of
+ * Standard Mako can apply to a fast call, so none is given.
+ */
 const GOOGLE_PRICES = new Map<string, ModelPrice>([
+  ["gemini-4-neon", { ...uncached(3, 15), cacheRead: 0.15 }],
+  ["gemini-4-carbon", { ...uncached(2, 10), cacheRead: 0.1, from: [{ at: Date.UTC(2026, 11, 1), price: { ...uncached(4, 20), cacheRead: 0.2 } }] }],
+  ["gemini-4-argon", { ...uncached(2, 10), cacheRead: 0.1, from: [{ at: Date.UTC(2026, 11, 1), price: { ...uncached(4, 20), cacheRead: 0.2 } }] }],
+  ["gemini-4-hydrogen", { ...uncached(1.5, 7.5), cacheRead: 0.075 }],
   ["gemini-3.8-flash", { ...uncached(0.75, 3.75), cacheRead: 0.075, from: [{ at: Date.UTC(2027, 0, 1), price: { ...uncached(1.5, 7.5), cacheRead: 0.15 } }] }],
 ])
 
@@ -207,6 +217,7 @@ function pricingKey(model: string | undefined): string | null {
     return "claude-haiku-3"
 
   if (value.startsWith("gemini-3-8-flash")) return "gemini-3.8-flash"
+  for (const name of ["neon", "carbon", "argon", "hydrogen"]) if (value === `gemini-4-${name}` || value.startsWith(`gemini-4-${name}-`)) return `gemini-4-${name}`
 
   for (const [prefix, key] of OPENAI_PREFIXES) if (value === prefix || value.startsWith(`${prefix}-`)) return key
   return null
@@ -219,6 +230,8 @@ function pricingKey(model: string | undefined): string | null {
  * snapshot (`gpt-4o-2024-08-06`) or Codex's `gpt-5-codex`.
  */
 const OPENAI_PREFIXES: readonly (readonly [string, string])[] = [
+  ["gpt-6-2-astra", "gpt-6.2-astra"],
+  ["gpt-6-2-sol", "gpt-6.2-sol"],
   ["gpt-6-astra", "gpt-6-astra"],
   ["gpt-6-1-sol", "gpt-6.1-sol"],
   ["gpt-6-1-terra", "gpt-6.1-terra"],

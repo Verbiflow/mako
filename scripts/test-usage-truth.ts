@@ -75,6 +75,17 @@ try {
   near(estimateUsageCost("gpt-5-codex", m({ input: 1e6 })), 1.25, "Codex's own id for GPT-5")
   near(estimateUsageCost("google/gemini-3.8-flash", m({ input: 1e6 }), Date.parse("2026-12-31T12:00:00Z")), 0.75, "Gemini 3.8 Flash through 2026")
   near(estimateUsageCost("google/gemini-3.8-flash", m({ input: 1e6 }), Date.parse("2027-01-01T12:00:00Z")), 1.5, "and its announced price from 2027, for a call made then")
+  // Read 2026-11-29 from each provider's published list.
+  near(estimateUsageCost("gpt-6.2-astra", m({ input: 5e4, output: 5e4, cacheRead: 5e4, cacheWrite: 5e4 })), (8 + 40 + 0.4 + 10) / 20, "GPT-6.2 Astra: $8, $40, $0.40 cached, $10 a 30-minute write")
+  near(estimateUsageCost("gpt-6.2-astra", m({ input: 3e5, output: 1e5 })), 4.8 + 6, "past 272K input, $16 and $60")
+  near(estimateUsageCost("gpt-6.2-astra", m({ input: 1e5, fast: true })), 1.6, "Fast is twice Standard")
+  near(estimateUsageCost("gpt-6.2-sol", m({ input: 1e5, output: 1e5 })), 1.2, "GPT-6.2 Sol")
+  assert.notEqual(estimateUsageCost("gpt-6-2-astra", m({ input: 1e6 })), estimateUsageCost("gpt-6-astra", m({ input: 1e6 })), "GPT-6.2 Astra isn't GPT-6 Astra")
+  near(estimateUsageCost("gemini-4-neon", m({ input: 1e6, output: 1e6, cacheRead: 1e6 })), 3 + 15 + 0.15, "Gemini 4 Neon")
+  assert.equal(estimateUsageCost("gemini-4-neon", m({ input: 1e6, fast: true })), null, "no Priority multiple: a fast call stays unpriced")
+  near(estimateUsageCost("gemini-4-carbon", m({ input: 1e6 }), Date.parse("2026-11-30T12:00:00Z")), 2, "Gemini 4 Carbon through November")
+  near(estimateUsageCost("gemini-4-carbon", m({ input: 1e6 }), Date.parse("2026-12-01T12:00:00Z")), 4, "and its announced price from December 1")
+  near(estimateUsageCost("gemini-4-hydrogen", m({ output: 1e6 })), 7.5, "Gemini 4 Hydrogen")
 
   // ── Claude Code ────────────────────────────────────────────────────────────
   // Three calls of a session, written a line per content block, all
