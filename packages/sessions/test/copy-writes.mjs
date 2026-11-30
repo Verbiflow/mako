@@ -238,3 +238,48 @@ test("a copy's head: its header and spaces, as long as the head before while it 
   assert.equal(copyHead(header, legacy + 2000).length, own.length, "a head far wider than its header narrows")
   assert.throws(() => copyHead('{"a":"\n"}', null), /one line/)
 })
+
+test("a copy's body reaches the disk before the head that says it's current, in place or whole", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-writes-durable-"))
+  const { open } = await import("node:fs/promises")
+  const probe = await open(join(folder, "probe"), "w")
+  const handle = Object.getPrototypeOf(probe)
+  await probe.close()
+  const { write, writev, datasync, truncate } = handle
+  const steps = []
+  handle.write = function (buffer, offset, length, position) {
+    steps.push(position === 0 ? "head" : "body")
+    return write.call(this, buffer, offset, length, position)
+  }
+  handle.writev = function (...args) {
+    steps.push("body")
+    return writev.apply(this, args)
+  }
+  handle.truncate = function (...args) {
+    steps.push("truncate")
+    return truncate.apply(this, args)
+  }
+  handle.datasync = function () {
+    steps.push("sync")
+    return datasync.call(this)
+  }
+  try {
+    const file = join(folder, "a.copy")
+    const temporary = `${file}.tmp`
+    const body = (lines) => (async function* () { yield lines.map((text) => Buffer.from(`${text}\n`)) })()
+    const whole = await writeCopy(file, temporary, JSON.stringify({ stamp: "n:1" }), body(["one", "two"]))
+    assert.equal(whole.inPlace, false)
+    const beforeMove = steps.splice(0)
+    assert.equal(beforeMove.at(-1), "sync", "written whole: on the disk before it's moved over the copy before")
+    await placeCopy(file, temporary, whole)
+    const inPlace = await writeCopy(file, temporary, JSON.stringify({ stamp: "n:2" }), body(["one", "two", "three"]))
+    assert.equal(inPlace.inPlace, true)
+    const order = steps.splice(0).filter((step) => step !== "truncate")
+    assert.deepEqual(order.slice(-2), ["sync", "head"], "in place: the body synced, then the head")
+    assert.ok(!order.slice(0, -2).includes("head"), "no head before the body's sync")
+    assert.equal((await readFile(file, "utf8")).split("\n").slice(1).join("\n"), "one\ntwo\nthree\n")
+  } finally {
+    Object.assign(handle, { write, writev, datasync, truncate })
+    await rm(folder, { recursive: true, force: true })
+  }
+})

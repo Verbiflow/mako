@@ -72,10 +72,12 @@ export async function writeCopy(file: string, temporary: string, header: string,
         at += length
       }
       differs ??= at
-      if (inPlace) {
-        await out.truncate(at)
-        await out.write(head, 0, head.length, 0)
-      }
+      // The body on the disk before the head that says it's current: a power loss between them leaves the head before,
+      // out of date, and the copy is written again; never a current head over a body only part written. One barrier:
+      // the head itself needn't be durable, as one lost is the head before. A copy written whole the same, before its move.
+      if (inPlace) await out.truncate(at)
+      await out.datasync()
+      if (inPlace) await out.write(head, 0, head.length, 0)
       return { bytes: at, kept: was && beforeHead !== null ? { was, kept: { from: head.length, to: differs, shift } } : null, inPlace }
     } finally {
       if (!inPlace) await out.close()
