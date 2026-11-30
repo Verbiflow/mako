@@ -286,15 +286,24 @@ assert.equal(accounts.usage.spent("not-a-provider"), false)
 {
   let later = 0
   const trailing = () => { later += 1 }
-  assert.equal(accounts.usage.spent("cursor", 40, trailing), true)
-  for (let turn = 0; turn < 5; turn += 1) assert.equal(accounts.usage.spent("cursor", 40, trailing), false)
-  await new Promise((resolve) => setTimeout(resolve, 80))
-  assert.equal(later, 1, "the turns inside the throttle are read once as it ends")
-  assert.equal(accounts.usage.spent("cursor", 40, trailing), false, "and that read starts the next throttle")
-  await new Promise((resolve) => setTimeout(resolve, 80))
-  assert.equal(later, 2)
-  await new Promise((resolve) => setTimeout(resolve, 80))
-  assert.equal(later, 2, "with no turn since, nothing more")
+  // The clock and timers are the test's: on a loaded machine a real 40 ms throttle passes between two lines.
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-29T12:00:00Z") })
+  try {
+    assert.equal(accounts.usage.spent("cursor", 20_000, trailing), true)
+    for (let turn = 0; turn < 5; turn += 1) {
+      mock.timers.tick(1_000)
+      assert.equal(accounts.usage.spent("cursor", 20_000, trailing), false)
+    }
+    mock.timers.tick(15_000)
+    assert.equal(later, 1, "the turns inside the throttle are read once as it ends")
+    assert.equal(accounts.usage.spent("cursor", 20_000, trailing), false, "and that read starts the next throttle")
+    mock.timers.tick(20_000)
+    assert.equal(later, 2)
+    mock.timers.tick(60_000)
+    assert.equal(later, 2, "with no turn since, nothing more")
+  } finally {
+    mock.timers.reset()
+  }
   const ended: unknown[] = []
   let allowed = false
   const watch = spendWatch(() => "codex", (_harness, _throttle, read) => { if (!allowed) read?.(); return allowed }, undefined, (event) => ended.push(event))
