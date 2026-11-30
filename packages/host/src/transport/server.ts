@@ -1,3 +1,4 @@
+import type { Socket } from "node:net"
 import {
   createServer,
   type IncomingMessage,
@@ -143,7 +144,12 @@ export async function startWebHost(
    * On Windows, the secret drawn with this start's pipe (`pipe.ts`): every connection proves it knows it, and is
    * answered with this host's proof, before HTTP crosses it.
    */
-  pipeSecret?: string
+  pipeSecret?: string,
+  /**
+   * Refuses a call its caller may not make, by who is at the other end of the socket (`SocketPeers`, `peerRefusal`):
+   * a Thread's agent below full access calls only its tools' doors and reads. Throws the refusal's words.
+   */
+  peerGate?: (socket: Socket, channel: string, args: readonly unknown[]) => Promise<void>
 ) {
   const info = () => (runtime instanceof Function ? runtime() : runtime)
   // On a profile's pipe (Windows), what tells its clients this is its host and not a program holding its name.
@@ -318,6 +324,7 @@ export async function startWebHost(
         called = channel
         const args = decodeRuntimeArgs(call.args)
         taken = args
+        if (peerGate) await peerGate(request.socket, channel, args)
         if (hostCalls.heard) hostCalls.publish({ channel, args })
         if (channel === "mako:control-preview" && request.headers.accept === PREVIEW_MEDIA_TYPE) {
           if (!preview) throw new Error("Preview delivery requires a newer Mako host. Existing agents have not been restarted.")

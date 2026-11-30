@@ -13,3 +13,4 @@ export { gatewayHostCalls, type GatewayHostCallsOptions } from "./gateway-client
 export { invokeRuntime, invokeRuntimeEncoded, jsonBody, probeRuntime, runtimeFile, runtimeInfo, runtimeRequest, settleRuntime, subscribeRuntime } from "./connection.js"
 export { drawHostPipe, publishHostPipe, publishedHostPipe, retractHostPipe, runtimeIdentity, windowsRuntimeDirectory } from "./pipe.js"
 export { AGENT_VIEWS_CLIENT, appDataFolder, clientRoot, ensureRuntime, runtimeDataRoot, runtimeLocation } from "./service.js"
+export { SocketPeers, peerMatters, peerRefusal, AGENT_DOORS, lineageOf, type PeerAgent, type SocketPeer } from "./socket-peer.js"

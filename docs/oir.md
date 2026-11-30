@@ -54,6 +54,25 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
   Below full access the person is asked (`AgentAskWant`). Sign-ins, access tiers, spend and sharing stay the
   person's own.
 
+## The socket under the tools
+
+Words steer; the host enforces. The host's socket is the person's (mode 0600), so a Thread's agent with a shell
+could call it directly, bypassing its tools. On macOS the host tells who calls from where the calling process came
+from (`transport/socket-peer.ts`). Each harness process is recorded with the conversation it runs
+(`ProviderChildren`), and an agent's shell, scripts and backgrounded children descend from that process or stay in
+its group.
+
+Below full access, such a caller may make only these calls:
+- its own tools' doors, as its own Session;
+- reads that say nothing of the person's accounts.
+
+At full access it may call whatever the person can. `scripts/test-socket-peers.ts` holds the rule with real processes.
+
+What this can't see:
+- a process an agent fully detached (a new session, its parent gone);
+- one another app started for it;
+- anything on Linux, where callers aren't told apart yet.
+
 ## Measuring steering
 
 `npm run eval:orch-tools:live -- <harness...> --case <ids> --primer both --out <dir>` runs real harnesses through
