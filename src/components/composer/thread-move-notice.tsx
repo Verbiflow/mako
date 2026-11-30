@@ -9,7 +9,7 @@ import { returnNotice } from "@/lib/restore-plan"
 import { MoveSteps as Steps } from "./move-steps"
 import { activeAcp, useAcp } from "@/state/acp"
 import { application } from "@/state/application"
-import { askReturnAgain, bringBack, bringBackFromChosenProject, checkHarnesses, checkMoveAgain, dismissCheckoutStayed, dismissFailedMove, dismissFollowStopped, loadAwayHeld, runHereAnyway, dismissHarnessUpdate, dismissMissingProject, dismissOutdatedReturn, moveToCloud, retryFailedMove, updateThen, useCloudMoves, whileAwaySentence, type HarnessUpdating } from "@/state/cloud-moves"
+import { askReturnAgain, bringBack, giveMoveAccess, bringBackFromChosenProject, checkHarnesses, checkMoveAgain, dismissCheckoutStayed, dismissFailedMove, dismissFollowStopped, loadAwayHeld, runHereAnyway, dismissHarnessUpdate, dismissMissingProject, dismissOutdatedReturn, moveToCloud, retryFailedMove, updateThen, useCloudMoves, whileAwaySentence, type HarnessUpdating } from "@/state/cloud-moves"
 import { localWords } from "@mako/protocol/computer-words"
 import { cloudStepWords, comingBackWords, MOVE_WORDS, moveHere, returnStepWords, stillOnWords } from "@/lib/move-words"
 
@@ -128,11 +128,13 @@ export function useThreadMoveNotice(): ComposerNotice | null {
       tone: "caution",
       title: stillOnWords(moveHere()),
       description: failed.reason,
-      detail: <p>{failed.continued ? localWords("Its turn continues here. Keep this Mac awake while it works.") : localWords("Its work and sessions remain here. Keep this Mac awake while its agents are running.")}</p>,
-      actions: [{ label: MOVE_WORDS.retry, primary: true, onClick: () => void retryFailedMove(key, failed.move) }],
+      detail: <p>{failed.access ? localWords("It moves by itself once the cloud can clone it. Meanwhile it works here as before.") : failed.continued ? localWords("Its turn continues here. Keep this Mac awake while it works.") : localWords("Its work and sessions remain here. Keep this Mac awake while its agents are running.")}</p>,
+      actions: failed.access?.install
+        ? [{ label: MOVE_WORDS.giveAccess, primary: true, onClick: () => giveMoveAccess(failed.access!.install!) }]
+        : [{ label: MOVE_WORDS.retry, primary: true, onClick: () => void retryFailedMove(key, failed.move) }],
       onDismiss: () => dismissFailedMove(key, failed.move),
       dismissLabel: "Dismiss move failure",
-      data: { "data-thread-move": "kept-here", "data-thread-move-failed": true },
+      data: { "data-thread-move": "kept-here", "data-thread-move-failed": true, "data-thread-move-access": failed.access ? true : undefined },
     }
     if (missing) return missingProject(key, missing)
     if (stopped) return followStoppedNotice(key, stopped)

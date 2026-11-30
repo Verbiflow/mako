@@ -391,6 +391,24 @@ try {
     assert.equal(s.gateway.answers.size, 0)
   }
 
+  // A private repository a cloud machine couldn't clone (Mako's GitHub App isn't on it) is said before anything is made,
+  // with the App's page that fixes it; a public one, or a cloud that can't say, refuses nothing.
+  {
+    const install = "https://github.com/apps/mako/installations/new"
+    const asked: string[] = []
+    const blocked = setup("access-blocked", { make: (base) => ({ ...base, repositoryIsPublic: async () => false, account: () => ({ ...base.account()!, githubAccess: async (url: string) => (asked.push(url), { state: "not-installed" as const, install }) }) }) })
+    const reason = "Mako's GitHub App can't read octocat/Hello-World yet, so a cloud machine couldn't clone it. Give the App access to it; the move goes on once it can."
+    const access = { repository: "octocat/Hello-World", install }
+    assert.deepEqual(await blocked.moves.move(blocked.conversation, move()), { kind: "kept-here", reason, access }, "kept, naming the repository and its fix")
+    assert.deepEqual(blocked.steps, [{ kind: "kept-here", reason, access }])
+    assert.deepEqual(asked, ["https://github.com/octocat/Hello-World"])
+    assert.deepEqual([blocked.gateway.made.length, blocked.gateway.sentRecords.length, blocked.gateway.checkpoints.size], [0, 0, 0], "no cloud Thread made, nothing sent")
+    const open = setup("access-public", { make: (base) => ({ ...base, repositoryIsPublic: async () => true, account: () => ({ ...base.account()!, githubAccess: async () => { throw new Error("a public repository isn't asked about") } }) }) })
+    assert.equal((await open.moves.move(open.conversation, move())).kind, "moved", "a public repository moves")
+    const granted = setup("access-granted", { make: (base) => ({ ...base, repositoryIsPublic: async () => false, account: () => ({ ...base.account()!, githubAccess: async () => ({ state: "granted" as const }) }) }) })
+    assert.equal((await granted.moves.move(granted.conversation, move())).kind, "moved", "a private one the App reads moves")
+  }
+
   // A Thread in a tree of agents moves only when that wouldn't cut the tree (`treeCut`). A Fin stays where its Apex is,
   // and an Apex stays with its Fins that haven't ended, idle ones too: refused by the plan in words that say what is so
   // and what clears it, before anything is made, and a handoff (a quit, a sleep) is refused the same, at once, rather

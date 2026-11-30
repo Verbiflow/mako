@@ -25,6 +25,7 @@ import type { MoveHaste } from "../contracts/workspace-moves.js"
 import type { CheckedSession } from "./harness-check.js"
 import { MoveNotQuietError, type MoveScope } from "./live-moves.js"
 import { logMoveDiagnostic, moveDiagnosticReason } from "./move-diagnostics.js"
+import { checkMoveAccess, MoveAccessError, publicOnGitHub } from "./move-access.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
@@ -305,6 +306,8 @@ export type CloudMovesOptions = {
    */
   archived?(conversationId: string): boolean
   repositoryOf(folder: string): Promise<CloudRepository>
+  /** Whether anyone can clone a GitHub repository (`publicOnGitHub` by default): a public one needs no access. */
+  repositoryIsPublic?(url: string): Promise<boolean>
   /** Sends Sessions' records to the cloud Thread now (`SessionCatalog.sendRecords`). */
   sendRecords(link: RecordsLink, paths: string[]): Promise<SentRecords[]>
   cloud: {
@@ -760,11 +763,12 @@ export class CloudMoves {
     } catch (error) {
       const reason = errorMessage({ error })
       const tree = error instanceof TreeKeepsError ? error.cut.kind : undefined
+      const access = error instanceof MoveAccessError ? { repository: error.repository, ...error.install && { install: error.install } } : undefined
       logMoveDiagnostic(() => hostWarn("moves", "a move stayed here before its plan was saved", { move, conversation: from, ...conversationId !== from && { currentConversation: conversationId }, stage, ...moveDiagnosticReason({ error }) }))
       const placed = this.#options.threads()?.journalPlacement(conversationId)
       await this.#stayed(move, placed?.thread, handOff, paused, [conversationId])
-      this.#options.step(conversationId, move, { kind: "kept-here", reason, ...paused.length && { continued: true }, ...tree && { tree } })
-      return { kind: "kept-here", reason, ...tree && { tree } }
+      this.#options.step(conversationId, move, { kind: "kept-here", reason, ...paused.length && { continued: true }, ...tree && { tree }, ...access && { access } })
+      return { kind: "kept-here", reason, ...tree && { tree }, ...access && { access } }
     }
     await this.#write(plan)
     return this.#resume(plan)
@@ -840,6 +844,8 @@ export class CloudMoves {
     }
     const check = weighHarnesses ? await this.#options.harnesses?.check(sessions) : undefined
     if (check?.kind === "known" && check.refusal) throw new Error(check.refusal)
+    // A private repository the cloud's machine couldn't clone is said now, with what fixes it, before anything boots.
+    if (repository) await checkMoveAccess({ isPublic: this.#options.repositoryIsPublic ?? ((url) => publicOnGitHub(url)), ...account.githubAccess && { access: (url) => account.githubAccess!(url) } }, [repository.url, ...others.map((other) => other.url)])
     if (checkout === "later") return { thread: placed.thread, sessions }
     if (!repository) throw new Error("A Thread moves to the cloud from its own worktree. Move it into one first; the main checkout stays here.")
     const plan: Plan = { move, thread: placed.thread, asked: conversationId, cloudThread: this.#options.newCloudThread(), folder, repository, others, sessions, phase: "preparing", began: Date.now(), timings: {} }

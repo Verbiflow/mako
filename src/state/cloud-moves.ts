@@ -1,5 +1,5 @@
 import { toast } from "sonner"
-import type { MoveCarried, ReturnLanded, ReturnProjectMissing, ThreadMoveOutcome, ThreadMoveStep, ThreadReturnOptions, ThreadReturnOutcome, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
+import type { MoveAccess, MoveCarried, ReturnLanded, ReturnProjectMissing, ThreadMoveOutcome, ThreadMoveStep, ThreadReturnOptions, ThreadReturnOutcome, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import type { OutdatedRestore } from "@mako/host/contracts/restore-plan"
 import type { ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
 import { providers } from "@/state/providers"
@@ -36,7 +36,8 @@ interface CloudMovesState {
   /** A Thread the cloud took while this Mac was away, whose own files stayed in the project folder (`checkout-stayed`). */
   checkoutStayed: Record<string, { paths: string[]; unpushed: number }>
   /** Confirmed refusals stay with the conversation until dismissed or another move starts. */
-  failedMoves: Record<string, { move: string; reason: string; handOff: boolean; continued: boolean }>
+  /** `access`: kept because a cloud machine couldn't clone one of its repositories; it moves by itself once it can. */
+  failedMoves: Record<string, { move: string; reason: string; handOff: boolean; continued: boolean; access?: MoveAccess }>
   /** A Thread coming back from the cloud, by the conversation it was asked from (`thread-return-step`). */
   returning: Record<string, { move: string; step: ThreadReturnStep }>
   /**
@@ -98,6 +99,9 @@ export async function retryFailedMove(conversationId: string, move: string): Pro
   if (failed?.move !== move) return undefined
   return moveToCloud(conversationId, failed.handOff)
 }
+
+/** The App's page that gives it a move's repository; the move goes on by itself once the cloud can clone it. */
+export const giveMoveAccess = (install: string): void => void getMako().openUrl(install)
 
 /** Dismissing an old notice cannot dismiss the failure of a newer attempt. */
 export function dismissFailedMove(conversationId: string, move: string): void {
@@ -258,9 +262,12 @@ export function threadMoveStepped(conversationId: string, move: string, step: Th
         reason: step.reason,
         handOff: state.moving[conversationId]?.handOff === true || step.continued === true,
         continued: step.continued === true,
+        ...step.access && { access: step.access },
       } },
       moving: without(state.moving, conversationId),
     }))
+    // Asked again until the cloud can clone it, from a chunk of its own: only such a move needs it.
+    if (step.access) void import("@/state/move-access-watch").then(({ watchAccess }) => watchAccess(conversationId, move, step.access!))
     toast.message(localWords("It stayed on this Mac"), { id: `move:${move}`, description: step.continued ? `${step.reason} Its turn goes on here.` : step.reason })
     return
   }

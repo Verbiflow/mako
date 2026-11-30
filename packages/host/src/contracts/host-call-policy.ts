@@ -233,6 +233,8 @@ const reads = [
   "mako:github-token",
   /** Who the account's cloud commits and pull requests are authored as, read from the cloud. */
   "mako:github-authorship",
+  /** Whether a cloud machine could clone a repository, read from the cloud; never a token. */
+  "mako:github-access",
   /** Waits on a sign-in the host finishes by itself, whoever is waiting. */
   "mako:account-login-wait",
   "mako:native-authoring-catalog",

@@ -243,6 +243,8 @@ let mockInstallFails = Boolean(mockInstallParam?.endsWith("-fails"))
 /** `&install-ms=<ms>`: how long the install takes, long enough to look at it working. */
 const mockInstallMs = Number(new URLSearchParams(globalThis.location?.search).get("install-ms") ?? 1_500)
 let mockInstalled = false
+/** `?move=access`: whether the fixture's GitHub App has been given the private repository yet. */
+let mockAccessGranted = false
 const mockInstallRuns: string[] = []
 if (mockInstallHarness) Object.assign(globalThis, { mockInstallRuns })
 const MOCK_INSTALLS = new Map([
@@ -2040,7 +2042,10 @@ export function installMockBridge() {
     // A GitHub-style identicon, so screenshots of the identity show a picture as GitHub would draw one.
     userAvatar: async () =>
       new URLSearchParams(globalThis.location?.search).get("github") === "off" ? undefined : MOCK_GITHUB_AVATAR,
-    openUrl: async () => {},
+    openUrl: async (url: string) => {
+      if (url.startsWith("https://github.com/apps/")) setTimeout(() => (mockAccessGranted = true), 3_000)
+    },
+    githubAccess: async () => ({ state: mockAccessGranted ? "granted" as const : "not-installed" as const, ...!mockAccessGranted && { install: "https://github.com/apps/mako/installations/new" } }),
     threads: async () => {
       const fixture = mockThreads()
       if (crowded) {
@@ -3500,6 +3505,14 @@ export function installMockBridge() {
         const reason = "Moves happen between turns: Codex is running a turn."
         step({ kind: "kept-here", reason })
         return { kind: "kept-here" as const, reason }
+      }
+      // `?move=access`: a project repository Mako's GitHub App can't read yet, said before anything boots; once the
+      // person opens the App's page (`openUrl`), the cloud says it can a few seconds later, and the move goes on.
+      if (!handOff && scene.get("move") === "access" && !mockAccessGranted) {
+        const reason = "Mako's GitHub App can't read acme/shop-private yet, so a cloud machine couldn't clone it. Give the App access to it; the move goes on once it can."
+        const access = { repository: "acme/shop-private", install: "https://github.com/apps/mako/installations/new" }
+        step({ kind: "kept-here", reason, access })
+        return { kind: "kept-here" as const, reason, access }
       }
       const main = scene.get("move") === "main"
       const steps: ThreadMoveStep[] = handOff ? [{ kind: "packing" }, { kind: "pausing" }, { kind: "handing-over" }, { kind: "resuming" }] : [...main ? [{ kind: "own-branch" } as const] : [], { kind: "packing" }, { kind: "handing-over" }, { kind: "resuming" }]
