@@ -1,6 +1,7 @@
 import { hostProbe } from "./host-command.js"
 import { readdir, readFile, readlink } from "node:fs/promises"
 import { onLinux, onMac } from "./platform.js"
+import { lineageOf, processTable } from "./process-lineage.js"
 
 
 /** A process whose environment names a value, as `markedProcesses` finds it. */
@@ -73,4 +74,39 @@ export async function processesHolding(file: string, pids: readonly number[], si
     .catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? "" }))
   for (const line of stdout.split("\n")) if (line.startsWith("p")) holding.add(Number(line.slice(1)))
   return holding
+}
+
+/** A process the host started for a conversation (`ProviderChildren`), and the Session it runs as. */
+export interface OwnedProcess {
+  pid: number
+  /** The Session its conversation runs, which its descendants' `MAKO_SESSION_ID` names. */
+  session: string
+}
+
+/**
+ * The processes descending from, or sharing a group with, a process the host started for a Session (`owned`), each
+ * marked with that Session, as `MAKO_SESSION_ID` marks them: what an agent's shell started, read by lineage
+ * (`lineageOf`). Where the environment can't be read (macOS 26 shows no other process's environment to `ps -E`, its
+ * user's own included), this is how a run a Thread's shell started is found. The nearest owner wins.
+ */
+export async function lineageMarked(owned: readonly OwnedProcess[], signal: AbortSignal): Promise<MarkedProcess[]> {
+  if (!owned.length || !(onMac() || onLinux())) return []
+  const sessions = new Map(owned.map((each) => [each.pid, each.session]))
+  const table = await processTable(signal)
+  const found: MarkedProcess[] = []
+  for (const pid of table.keys()) {
+    const owner = lineageOf(pid, table).find((each) => sessions.has(each))
+    if (owner !== undefined) found.push({ pid, value: sessions.get(owner)! })
+  }
+  return found
+}
+
+/**
+ * The marked processes both ways: by environment where it reads (`markedProcesses`), and by lineage from the host's
+ * own (`lineageMarked`); a process both find keeps its environment's word.
+ */
+export async function markedOrOwned(variable: string, owned: readonly OwnedProcess[], signal: AbortSignal): Promise<MarkedProcess[]> {
+  const [marked, lineage] = await Promise.all([markedProcesses(variable, signal).catch(() => []), lineageMarked(owned, signal)])
+  const seen = new Set(marked.map((each) => each.pid))
+  return [...marked, ...lineage.filter((each) => !seen.has(each.pid))]
 }

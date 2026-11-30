@@ -1367,6 +1367,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   catalog.start()
   trace("catalog starting")
   const opened = await openConversations({
+    harnessProcesses: () => children.processes(),
     history: () => late.history,
     // Routing asks the person's utility model, which opens with Git's methods below: until then, nothing to offer.
     routing: {
