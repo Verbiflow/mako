@@ -216,6 +216,10 @@ import { AFTER_LIST, AFTER_READ, AFTER_WAIT_TIMEOUT, FINS_WAKE, unchangedNext } 
 import type { Apexes } from "./apexes.js"
 import { apexDescription, BETWEEN_APEXES_MS, descriptionParts, type ApexStandingLines, type ApexStart } from "../contracts/apexes.js"
 
+/** The standing line of the person's rules for where each Fin runs (`finPolicyNote`), among Mako's note's. */
+export const FIN_ROUTING_LINE = "fin-routing"
+const NO_FIN_ROUTING = "The person has no rules now for where each Fin runs: any you read before no longer apply."
+
 const NONE: readonly NativeAgent[] = []
 /** How long `agents_move` holds its answer for the switch to settle: within the door's window, and a failure later reports. */
 const MOVE_WAIT_MS = 20_000
@@ -891,8 +895,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly conversations = new Map<string, string>()
   private readonly childOf = new Map<string, string>()
   private readonly starting = new Set<string>()
-  /** The rules each conversation last read (`rulesNote`), as they were said. */
-  private readonly rulesSaid = new Map<string, string>()
   /** When each Fin last changed for its Apex (`FinChanges`): `agents_list`'s marks and the front door's read it. */
   private readonly changes = new FinChanges()
   /** Which reads repeat what the caller already read, unchanged (`PollAnswers`). */
@@ -1666,12 +1668,15 @@ export class Agents implements AgentOperations, ConversationChildren {
    * rules, and the Apex rules a top-level Thread, an Apex or a Fin started as one. Its process hears them whole once and
    * then as they change, whoever's message starts its turn (`standingLines`).
    */
-  ruleLines(conversation: string): RoleRuleLines & ApexStandingLines {
+  ruleLines(conversation: string): RoleRuleLines & ApexStandingLines & { [FIN_ROUTING_LINE]?: string } {
     const policy = this.deps.finPolicy?.()
     const requests = (this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation))?.requests ?? []
     const read = new Set(requests.flatMap((request) => request.ruleLines ?? []))
     // The layers (`Apexes.standing`): each said once and again when it changes; nothing at all for one with none.
-    const layered = this.apexes?.standing(conversation, read) ?? {}
+    // The person's rules for where each Fin runs go the same way: the journal keeps what a transcript heard, so a
+    // restart doesn't say them again and a compaction or rewind does.
+    const routing = this.policyLines().join("\n")
+    const layered = { ...this.apexes?.standing(conversation, read) ?? {}, ...(routing || read.has(FIN_ROUTING_LINE)) && { [FIN_ROUTING_LINE]: routing || NO_FIN_ROUTING } }
     if (!policy?.forFins && !policy?.forApexes && !read.size) return layered
     const child = this.childOfConversation(conversation)
     const edge = child ? this.store()?.edges().of(child) : undefined
@@ -1687,7 +1692,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const store = this.store()
     const thread = store?.journalPlacement(conversation)?.thread
     if (!store || !thread) return order
-    const rules = request.actor && request.actor.kind !== "person" ? order : this.rulesNote(conversation)
+    const rules = request.actor && request.actor.kind !== "person" ? order : []
     const open = store.edges().children(thread).filter((edge) => !edge.closedAt)
     this.sync()
     const pending = open.flatMap((edge) => this.pendingReports(edge).map((report) => ({ edge, report })))
@@ -1710,21 +1715,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     // On the marks' own clock: every change this note read came before it.
     if (roster && open.length) this.doorSaid.set(conversation, this.changes.tick(now))
     // A deliberate Apex reads its plan and what needs the person at every turn's start, whoever's message starts it.
-    const apex = this.apexes?.turnLines(conversation) ?? []
+    const apex = this.apexes?.turnLines(conversation, whole || forgot) ?? []
     const lines = [...rules, ...apex, ...door, ...note, ...followUps, ...this.owedReminder(conversation), ...this.fyiNote(conversation)]
     hostLog("agents", "front door", { conversation, children: open.length, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) })
-    return lines
-  }
-
-  /**
-   * The person's rules for Fins, for a conversation that hasn't read them as they stand: once, and again when they
-   * change, so every Thread that might start a Fin knows them without paying for them on every message.
-   */
-  private rulesNote(conversation: string): string[] {
-    const lines = this.policyLines()
-    const said = lines.join("\n")
-    if (this.rulesSaid.get(conversation) === said) return []
-    this.rulesSaid.set(conversation, said)
     return lines
   }
 

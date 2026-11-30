@@ -61,7 +61,8 @@ try {
   assert.equal(readFileSync(join(root, "user", "apexes", thread, "PLAN.md"), "utf8"), plan)
   const next = apexes.turnLines(lead.conversation)
   assert.ok(!next.some((line) => line.includes("both are empty")), "once it wrote them, it isn't told again")
-  assert.match(next.join("\n"), /fin:baselines measure the Simulator baseline under load/, "its plan opens its turn")
+  assert.match(next.join("\n"), /Your plan, .*PLAN\.md, is as you last read or wrote it/, "a plan it wrote itself is named, not sent again")
+  assert.match(apexes.turnLines(lead.conversation, true).join("\n"), /fin:baselines measure the Simulator baseline under load/, "its plan opens a turn whose transcript lost it")
 
   // Its rules: written whole, then a correction folded in place with rules_edit, in one place only.
   const rules = (text: string) => apexes.rulesAct(lead.caller, { action: "write", layer: "apex", text, clientKey: `r-${text.length}` })

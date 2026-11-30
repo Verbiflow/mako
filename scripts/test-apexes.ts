@@ -267,7 +267,11 @@ try {
   assert.equal(accepted(service.rulesAct(caller, { action: "write", layer: "fins", text: "Open PRs as drafts.", clientKey: "f" })).outcome, "written")
   const after = service.turnLines(mobile.conversation)
   assert.ok(!after.some((line) => line.includes("You're new")), "once it wrote them, it isn't new")
-  assert.match(after.join("\n"), /the new icon set/, "its plan is in its note at every turn")
+  // It wrote its plan itself, so the next turn names it in a line; a transcript that lost it hears it whole.
+  assert.match(after.join("\n"), /Your plan, Mobile's PLAN\.md, is as you last read or wrote it \(\d+ characters\): apex plan reads it again\./, "an unchanged plan isn't sent again")
+  assert.doesNotMatch(after.join("\n"), /the new icon set/)
+  assert.match(service.turnLines(mobile.conversation, true).join("\n"), /the new icon set/, "after a compaction or a new process it's whole again")
+  assert.doesNotMatch(service.turnLines(mobile.conversation).join("\n"), /the new icon set/, "and then a line again")
   assert.match(after.at(-1)!, /Needs the person now \(changed since your last turn\):\n- Merge word/)
   assert.match(service.turnLines(mobile.conversation).at(-1)!, /unchanged since your last turn/, "the next turn hears it didn't change")
   const read = accepted(service.rulesAct(caller, { clientKey: "read" }))
