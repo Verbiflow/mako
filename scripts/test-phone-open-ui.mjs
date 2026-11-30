@@ -238,13 +238,10 @@ async function checkOpen() {
       await until(`Boolean(document.querySelector('[data-phone-digest][data-last-known]'))`, `${where}: its digest, from the account's list`)
       assert.equal(await evaluate(`Boolean(document.querySelector('[data-place="quiet"]'))`), true, `${where}: the bar's moon says its Mac is off`)
       const offLine = await evaluate(`document.querySelector(${JSON.stringify(digest)}).innerText`)
-      // Needs you counts its Fins; its plan's lines for the person are On your list, counted apart.
-      const waiting = (line) => Number(/(\d+) needs? you/.exec(line)?.[1] ?? 0) + Number(/(\d+) on your list/.exec(line)?.[1] ?? 0)
-      const offNeeds = waiting(offLine)
-      assert.match(offLine, /\d+ on your list/, `${where}: its plan's lines are on the person's list: ${offLine}`)
-      assert.ok(offNeeds >= 2, `${where}: its line says what waits on the person, its plan's two lines among them: ${offLine}`)
+      const offNeeds = Number(/(\d+) needs? you/.exec(offLine)?.[1])
+      assert.ok(offNeeds >= 2, `${where}: its line says what needs the person, its plan's two lines among them: ${offLine}`)
       await tap(digest)
-      await until(`document.querySelector('[data-phone-digest]').innerText.includes('On your list')`, `${where}: its digest, opened`)
+      await until(`document.querySelector('[data-phone-digest]').innerText.includes('Needs you')`, `${where}: its digest, opened`)
       assert.equal(await evaluate(`document.querySelectorAll('[data-phone-digest-item="plan"]').length`), 1, `${where}: its to-do stands`)
       assert.equal(await evaluate(`document.querySelectorAll('[data-phone-plan-done], [data-phone-answer]').length`), 0, `${where}: nothing in it to act on while the Mac is off`)
       // Nothing on screen acts on the Mac while it's off: no answer, approval, Stop all or Stop, and the composer says its
@@ -269,7 +266,7 @@ async function checkOpen() {
       await evaluate("window.phoneApex.back(), true")
       await until(`!document.querySelector('[data-phone-digest][data-last-known]') && !document.querySelector('[data-place="quiet"]')`, `${where}: back, the moon gone`)
       await until(`document.querySelectorAll('[data-phone-plan-done]').length === 0 && document.querySelectorAll('[data-phone-answer]').length > 0`, `${where}: back, its question answerable and the to-do its Mac checked off gone`)
-      const backNeeds = waiting(await evaluate(`document.querySelector(${JSON.stringify(digest)}).innerText`))
+      const backNeeds = Number(/(\d+) needs? you/.exec(await evaluate(`document.querySelector(${JSON.stringify(digest)}).innerText`))?.[1])
       // Back, its line is its Mac's word again: the to-do it checked off meanwhile gone, its Fins' live asks counted.
       assert.ok(backNeeds > 0 && backNeeds !== offNeeds, `${where}: back, its line counts what its Mac says now: ${offNeeds} then ${backNeeds}`)
       await evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")

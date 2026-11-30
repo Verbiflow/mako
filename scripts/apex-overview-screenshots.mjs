@@ -87,9 +87,9 @@ async function shoot() {
     await open(`&fins=overview&theme=${theme}`)
     await until("Boolean(document.querySelector('.companion-panel [data-apex-fins]'))", "the Overview, with nothing pressed")
     assert.equal(await evaluate("document.querySelector('[data-side-rail] [aria-selected=true]')?.dataset.surfaceId"), "agents", "the Apex's rail opens on its Overview")
-    assert.match(await evaluate("document.querySelector('[data-side-rail] [data-surface-id=agents]').getAttribute('aria-label')"), /^Overview(, \d+ needs? you)?$/, "and its row is named so, with what needs the person")
+    assert.equal(await evaluate("document.querySelector('[data-side-rail] [data-surface-id=agents]').getAttribute('aria-label')"), "Overview", "and its row is named so")
     await until("document.querySelectorAll('[data-overview-pull]').length === 3", "the tree's three pull requests")
-    assert.deepEqual(await headings(), ["Needs you 3", "On your list 2", "New 1", "In progress 5", "Waiting 3", "Failed 1", "Pull requests 3", "Between Apexes 3", "Plan 7", "Rules 3"], `the sections that hold something, in order: Needs you counts Fins, the plan's lines for the person are On your list (${theme})`)
+    assert.deepEqual(await headings(), ["Needs you 3", "Working 5", "Waiting 3", "Failed 1", "Pull requests 3"], `the sections that hold something, in order (${theme})`)
     const pulls = await evaluate("[...document.querySelectorAll('[data-overview-pull]')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim())")
     assert.match(pulls.join(" | "), /#371 .+ Checks passed \| #366 .+ Checks failed \| #368 .+ Checks running/, "each with its number, title and checks, in the roster's order")
     assert.match(await evaluate("document.querySelector('[data-overview-section=waiting] [data-child-row]').innerText"), /Waiting on you\/mako#368 checks · 12m/, "a waiting Fin says what it waits on, and for how long")
@@ -137,7 +137,7 @@ async function shoot() {
   // The plain twelve: no Fin waits on a pull request and none failed, so those sections aren't drawn.
   await open("&theme=dark")
   await until("Boolean(document.querySelector('.companion-panel [data-apex-fins]'))", "the twelve's Overview")
-  assert.deepEqual(await headings(), ["Needs you 2", "On your list 2", "New 2", "In progress 5", "Waiting 3", "Done 2", "Between Apexes 3", "Plan 7", "Rules 3"], "the twelve by section")
+  assert.deepEqual(await headings(), ["Needs you 2", "Working 5", "Waiting 3", "Done 2"], "the twelve by section")
   await capture("overview-twelve.png", ".companion-panel")
 
   // Two hundred Fins: ten a section until one is opened, and an opened one past a hundred rows mounts a screenful.

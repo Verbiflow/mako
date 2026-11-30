@@ -1,7 +1,7 @@
 import { ExitScene } from "@/components/ui/exit"
 import { useExit } from "@/components/ui/exit-motion"
 import { Fragment, memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react"
-import { DIGEST_HEADINGS, PLAN_NEEDS_HEADING } from "@mako/host/contracts/apexes"
+import { DIGEST_HEADINGS } from "@mako/host/contracts/apexes"
 import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
 import { useApex, usePlanNeedsCount } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon } from "lucide-react"
@@ -79,9 +79,7 @@ export function ApexOverview({
   const deliberate = useApex(thread)
   const counts = useRailAcp((state) => rollup(overviewChildren(state, thread, conversation)), sameRollup)
   const stoppable = useRailAcp((state) => overviewChildren(state, thread, conversation).filter((agent) => agent.stoppable).length)
-  // Whoever keeps a plan: a deliberate Apex, or this Thread once it leads Fins.
-  const keeper = deliberate ?? (thread && counts.total ? { thread, name: apexTitle } : undefined)
-  const planNeedsCount = usePlanNeedsCount(keeper)
+  const planNeedsCount = usePlanNeedsCount(deliberate)
   const stopAll = () => {
     if (!conversation) return
     for (const agent of overviewChildren(railAcpStore.get(), thread, conversation)) if (agent.stoppable) void acp.stopAgent(conversation, agent.nativeId)
@@ -114,8 +112,8 @@ export function ApexOverview({
             open={open}
             onOpen={onOpen}
             {...(deliberate && section === "working" && { label: DIGEST_HEADINGS.progress })}
+            {...(deliberate && section === "needs" && { extra: <PlanNeeds apex={deliberate} />, extraCount: planNeedsCount })}
           />
-          {keeper && section === "needs" ? <ListSection apex={keeper} count={planNeedsCount} /> : null}
           {deliberate && section === "needs" ? <NewSection apex={deliberate} onOpen={onOpen} /> : null}
         </Fragment>
       ))}
@@ -125,22 +123,6 @@ export function ApexOverview({
       {deliberate ? <PlanSection apex={deliberate} /> : thread && counts.total ? <PlanSection apex={{ thread, name: apexTitle }} /> : null}
       {deliberate ? <RulesSection apex={deliberate} /> : thread && counts.total ? <RulesSection apex={{ thread, name: apexTitle }} /> : null}
     </section>
-  )
-}
-
-/**
- * The plan's open Waiting on you lines, its to-dos and questions for the person, under their own heading and count
- * after Needs you, which counts Fins as every other surface does.
- */
-function ListSection({ apex, count }: { apex: { thread: string; name: string }; count: number }) {
-  const key = foldKey(apex.thread, "list")
-  const folded = useOverviewFolds((state) => Boolean(state.folded[key]))
-  if (!count) return null
-  return (
-    <div data-overview-section="list">
-      <OverviewHeading id="list" label={PLAN_NEEDS_HEADING} count={count} folded={folded} attention onToggle={() => toggleOverviewFold(key)} />
-      {folded ? null : <PlanNeeds apex={apex} />}
-    </div>
   )
 }
 
@@ -199,6 +181,8 @@ const FinSection = memo(function FinSection({
   open,
   onOpen,
   label,
+  extra,
+  extraCount = 0,
 }: {
   section: OverviewSection
   thread: string | undefined
@@ -209,6 +193,9 @@ const FinSection = memo(function FinSection({
   onOpen?: (agent: NativeAgent) => void
   /** A deliberate Apex's own word for the section ("In progress"). */
   label?: string
+  /** Rows of its own after the Fins': a deliberate Apex's plan lines that wait on the person, counted with them. */
+  extra?: ReactNode
+  extraCount?: number
 }) {
   const fins = useOverviewSection(thread, section, conversation)
   const key = foldKey(thread ?? conversation, section)
@@ -219,16 +206,17 @@ const FinSection = memo(function FinSection({
     (agent: NativeAgent) => <FinRow key={agent.nativeId} agent={agent} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} lit={agent.child?.thread === open} />,
     [conversation, apexTitle, onOpen, open]
   )
-  if (!fins.length) return null
+  if (!fins.length && !extraCount) return null
   return (
     <div data-overview-section={section}>
-      <OverviewHeading id={section} label={label ?? OVERVIEW_HEADINGS[section]} count={fins.length} folded={folded} attention={section === "needs"} onToggle={() => toggleOverviewFold(key)} />
+      <OverviewHeading id={section} label={label ?? OVERVIEW_HEADINGS[section]} count={fins.length + extraCount} folded={folded} attention={section === "needs"} onToggle={() => toggleOverviewFold(key)} />
       {folded ? null : (
         // A Fin that leaves the section (answered, finished, stopped) goes and those under it come up (`exit.tsx`);
         // showing more or fewer is another view of it, and a window of many draws its rows as it scrolls.
         <ExitScene scene={opened ? "opened" : "first"} quiet={shown.length > OVERVIEW_WINDOWED}>
           {shown.length > OVERVIEW_WINDOWED ? <WindowedFins fins={shown} scroller={scroller} row={row} /> : shown.map(row)}
           {fins.length > OVERVIEW_SHOWN ? <OverviewMore rest={fins.length - OVERVIEW_SHOWN} opened={opened} onToggle={() => toggleOverviewOpened(key)} /> : null}
+          {extra}
         </ExitScene>
       )}
     </div>
