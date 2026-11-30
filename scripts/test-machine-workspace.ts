@@ -11,6 +11,29 @@ import { startFailure } from "@mako/host/contracts/cloud-threads"
  * agent's new word, or the old one if none came in time or the agent can't be asked.
  */
 
+// Said made, but no clone there (a staging move's "not a git repository", 2026-11-30): never answered as made; the
+// agent is asked again, and a folder that's a clone on asking again is answered; one that still isn't, refused.
+{
+  let asked = 0
+  let cloned = false
+  const workspace = new MachineWorkspace(() => (asked += 1, true), 5_000, () => cloned)
+  workspace.opened("/Users/ada/work/app")
+  const waiting = workspace.settled()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(asked, 1, "asked to make it again")
+  cloned = true
+  workspace.opened("/Users/ada/work/app")
+  assert.deepEqual(await waiting, { path: "/Users/ada/work/app" })
+  cloned = false
+  const still = new MachineWorkspace(() => true, 5_000, () => cloned)
+  still.opened("/Users/ada/work/app")
+  const refused = still.settled()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  still.opened("/Users/ada/work/app")
+  const outcome = await refused
+  assert.ok("problem" in outcome && /isn't a clone/.test(outcome.problem), "still not a clone: refused with why")
+}
+
 // Made: answered as soon as the agent says, and nothing asked again.
 {
   let asked = 0
