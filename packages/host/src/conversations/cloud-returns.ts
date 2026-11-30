@@ -16,7 +16,7 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { ThreadFileHistory } from "@mako/protocol"
-import { applyMoveCheckpoint, captureMoveCheckpoint, mergeReturned, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, unchangedSince, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { applyMoveCheckpoint, captureMoveCheckpoint, mergeReturned, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CheckpointTrees, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -69,6 +69,7 @@ const ReturnSessionSchema = z.object({
 })
 
 /** `staying`: the cloud has the Thread again, and its machine is still to be told to take it back. */
+const TreesSchema = z.object({ index: z.string(), work: z.string() })
 const PhaseSchema = z.enum(["preparing", "released", "applied", "claimed", "done", "staying", "stayed"])
 
 const ReturnPlanSchema = z.object({
@@ -92,7 +93,8 @@ const ReturnPlanSchema = z.object({
    * This Mac's worktree as it was before the return laid the machine's over it, kept until the return is done; `others`,
    * each other repository's in a project of several.
    */
-  kept: z.object({ checkpoint: MoveCheckpointSchema, file: z.string(), others: z.array(z.object({ path: z.string(), checkpoint: MoveCheckpointSchema, file: z.string() })).optional() }).optional(),
+  /** `trees`: what each copy holds, compared by tree with what was laid (`sameCheckout`). */
+  kept: z.object({ checkpoint: MoveCheckpointSchema, file: z.string(), trees: TreesSchema.optional(), others: z.array(z.object({ path: z.string(), checkpoint: MoveCheckpointSchema, file: z.string(), trees: TreesSchema.optional() })).optional() }).optional(),
   /**
    * The repositories the machine's checkout was laid in, each written down before it was: a host that stops after takes
    * the worktree up again from `kept` as it was then, never keeping again what's partly the cloud's as the person's.
@@ -567,12 +569,12 @@ export class CloudReturns {
       const forward = await this.#forward(plan.thread, cloudRuntimeOf(plan.cloudThread)).catch(() => undefined)
       // Weighed against what was laid here last (or sent), so files laid here that this Mac ignores read as untouched.
       const like = async (path: string) => (await this.#options.followed?.laid(plan.cloudThread, path)) ?? (path === plan.folder ? forward?.checkpoint : forward?.others.find((other) => other.path === path)?.checkpoint)
-      const copy = async (path: string, at: number): Promise<{ checkpoint: MoveCheckpoint; file: string }> => {
+      const copy = async (path: string, at: number): Promise<{ checkpoint: MoveCheckpoint; file: string; trees: CheckpointTrees }> => {
         const taken = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(into, "repository-")), undefined, await like(path))
         const file = join(this.#options.folder, `${plan.move}.kept-${at}-${taken.checkpoint.sha256.slice(0, 16)}.bundle`)
         await rename(taken.file, file)
         made.push(file)
-        return { checkpoint: taken.checkpoint, file }
+        return { checkpoint: taken.checkpoint, file, trees: taken.trees }
       }
       const first = await copy(plan.folder, 0)
       const others: NonNullable<Kept["others"]> = []
@@ -811,8 +813,8 @@ export class CloudReturns {
    * The person's changes to `folder` while the Thread was away, merged into the machine's checkout laid there
    * (`mergeReturned`); nothing to merge when the worktree still read as what this Mac sent (`base`).
    */
-  async #merge(plan: ReturnPlan, folder: string, base: MoveCheckpoint, kept: { checkpoint: MoveCheckpoint; file: string }, theirs: MoveCheckpoint, scratch: string): Promise<Pick<ReturnLanded, "merged" | "conflicts" | "mine">> {
-    if (unchangedSince(base, kept.checkpoint)) return { merged: [], conflicts: [] }
+  async #merge(plan: ReturnPlan, folder: string, base: MoveCheckpoint, kept: { checkpoint: MoveCheckpoint; file: string; trees?: CheckpointTrees }, theirs: MoveCheckpoint, scratch: string): Promise<Pick<ReturnLanded, "merged" | "conflicts" | "mine">> {
+    if (await sameCheckout(this.#options.git, folder, base, kept)) return { merged: [], conflicts: [] }
     const file = join(scratch, `${base.sha256}.base.bundle`)
     await this.#account().readCheckpoint(plan.cloudThread, base.sha256, file)
     const merged = await mergeReturned(this.#options.git, folder, { base, mine: kept.checkpoint, theirs, bundles: { base: file, mine: kept.file } })

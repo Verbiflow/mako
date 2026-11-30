@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
 import { applyMoveCheckpoint, captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
-import { mergeReturned, unchangedSince } from "@mako/host/workspaces/move-merge"
+import { mergeReturned, sameCheckout, unchangedSince } from "@mako/host/workspaces/move-merge"
 
 /**
  * A Thread's worktree coming back from the cloud after the person changed it here meanwhile (`move-merge.ts`), on real
@@ -147,7 +147,23 @@ try {
   await writeFile(join(mac, ".claude", "settings.local.json"), "{\"permissions\":{\"allow\":[\"Bash\"]}}\n")
   const editedLaid = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "kept-")), undefined, laid.checkpoint)
   assert.ok(!unchangedSince(laid.checkpoint, editedLaid.checkpoint), "the person's edit to it still reads as a change")
-  console.log("move merge: the person's edits meanwhile kept, the cloud's laid over, a shared file's conflict marked, their commits kept, never over an earlier way back's; a laid file this Mac ignores reads as untouched: ok")
+  // A checkout laid from a cloud machine, whose Git names every commit as the Thread's person (its wrapper sets the
+  // identity on each call, Mako's own captures too): the same trees under other commits. Captured here again untouched,
+  // it reads as what was laid; edited, as a change.
+  const named = (commit: string) => execFileSync("git", ["commit-tree", `${commit}^{tree}`, "-p", `${commit}^`, "-m", sh(mac, "log", "-1", "--format=%B", commit)], { cwd: mac, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "The Person", GIT_AUTHOR_EMAIL: "person@example.invalid", GIT_COMMITTER_NAME: "The Person", GIT_COMMITTER_EMAIL: "person@example.invalid", GIT_AUTHOR_DATE: "@0 +0000", GIT_COMMITTER_DATE: "@0 +0000" } }).trim()
+  sh(mac, "reset", "--quiet", "--hard")
+  sh(mac, "clean", "--quiet", "-d", "--force")
+  const here = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "here-")))
+  sh(mac, "fetch", "--quiet", here.file, "refs/mako/*:refs/test-laid/*")
+  const fromMachine = { ...here.checkpoint, index: named(here.checkpoint.index), work: named(here.checkpoint.work) }
+  assert.notEqual(fromMachine.work, here.checkpoint.work, "the machine's commits differ from this Mac's")
+  const recaptured = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "kept-")), undefined, fromMachine)
+  assert.ok(!unchangedSince(fromMachine, recaptured.checkpoint), "by commit alone, the untouched worktree read as changed: why following stopped and the way back merged")
+  assert.ok(await sameCheckout(git, mac, fromMachine, recaptured), "by tree, it reads as what was laid")
+  await writeFile(join(mac, "mine.txt"), "an edit after the lay\n")
+  const edited = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "kept-")), undefined, fromMachine)
+  assert.ok(!(await sameCheckout(git, mac, fromMachine, edited)), "an edit is still an edit")
+  console.log("move merge: the person's edits meanwhile kept, the cloud's laid over, a shared file's conflict marked, their commits kept, never over an earlier way back's; a laid file this Mac ignores, and one laid under the machine's own commits, read as untouched: ok")
 } finally {
   await rm(root, { recursive: true, force: true })
 }

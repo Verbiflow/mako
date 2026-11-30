@@ -53,6 +53,9 @@ async function fileSha256(path: string): Promise<string> {
   return hash.digest("hex")
 }
 
+/** A capture's index and files as trees: what it holds, whoever its commits name (`sameCheckout`). */
+export type CheckpointTrees = { index: string; work: string }
+
 /** Where capture writes: a private bare repository that reads the checkout's objects through an alternate. */
 export interface PrivateStore {
   carry: string
@@ -121,7 +124,7 @@ async function addIgnoredOf(git: Git, checkout: string, like: MoveCheckpoint, en
  * repository with no commits, or an index with conflicts, is refused with the reason; so is a bundle past the limit.
  * `like`: the checkpoint this capture is weighed against (one laid here), whose files this checkout ignores count too.
  */
-export async function captureMoveCheckpoint(git: Git, checkout: string, folder: string, maxBytes = MOVE_CHECKPOINT_MAX_BYTES, like?: MoveCheckpoint): Promise<{ checkpoint: MoveCheckpoint; file: string }> {
+export async function captureMoveCheckpoint(git: Git, checkout: string, folder: string, maxBytes = MOVE_CHECKPOINT_MAX_BYTES, like?: MoveCheckpoint): Promise<{ checkpoint: MoveCheckpoint; file: string; trees: CheckpointTrees }> {
   const head = await run(git, { cwd: checkout, args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], codes: [0, 1] })
   if (!head) throw new MoveCheckpointError("no-commits", "This checkout has no commits yet, so there's nothing to start a clone from.")
   const branch = await run(git, { cwd: checkout, args: ["symbolic-ref", "--short", "--quiet", "HEAD"], codes: [0, 1] })
@@ -142,9 +145,10 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
       if (written.code !== 0) throw new MoveCheckpointError("conflicts", "This checkout has conflicts to resolve first: Git can't record an index with unmerged files.")
       return written.stdout.toString("utf8").trim()
     }
-    const indexCommit = await commitIn(git, store, await tree(join(scratch, "index"), false), head, "index")
-    const workCommit = await commitIn(git, store, await tree(join(scratch, "work"), true), head, "work")
-    return await writeCheckpoint(git, checkout, store, folder, { head, index: indexCommit, work: workCommit, ...branch && { branch } }, maxBytes)
+    const trees = { index: await tree(join(scratch, "index"), false), work: await tree(join(scratch, "work"), true) }
+    const indexCommit = await commitIn(git, store, trees.index, head, "index")
+    const workCommit = await commitIn(git, store, trees.work, head, "work")
+    return { ...await writeCheckpoint(git, checkout, store, folder, { head, index: indexCommit, work: workCommit, ...branch && { branch } }, maxBytes), trees }
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }
