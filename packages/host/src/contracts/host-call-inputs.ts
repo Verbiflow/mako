@@ -881,6 +881,7 @@ const inputs = {
           z.literal("plan_edit"),
           z.literal("plan_check"),
           z.literal("rules_write"),
+          z.literal("rules_edit"),
           z.literal("describe"),
         ]),
         name: z.string().optional(),

@@ -251,7 +251,7 @@ try {
   assert.match(first.at(-1)!, /Nothing needs the person now/)
   const standing = service.standing(mobile.conversation, new Set())
   assert.match(standing["apex-role"]!, /Your files are your memory across turns and sessions/, "its files are its memory")
-  assert.match(standing["apex-role"]!, /add it to RULES\.md under "## Learned" with the date, in the same turn/, "a correction is written into its rules, not memory_save")
+  assert.match(standing["apex-role"]!, /write it once, in the same turn, as one dated line under "## Learned" in RULES\.md, never also as a rule above it/, "a correction is written into its rules once, not memory_save")
   assert.ok(!standing["apex-role"]!.includes("memory_save"))
   assert.match(standing["apex-role"]!, /never permission/)
   assert.match(standing["apex-system"]!, /You're the person's only Apex here\.\nProve significant work works/, "alone, its briefing says so and when to prove work")

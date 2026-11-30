@@ -116,6 +116,8 @@ export interface WorldOptions {
    * so a script written for one turn per Fin keeps its subject.
    */
   reportAsks?: boolean
+  /** Whether a Thread that leads Fins keeps notes files (`ApexesDeps.ledNotes`). Off unless true, so a turn's words are what each test reads. */
+  ledNotes?: boolean
   /** Scripted native facts, never a provider/model call. Ordinary fixtures represent a killed, unfinished run. */
   nativeTurn?: NativeTurnReader | false
   nativeInspection?: Extract<ProviderLiveDriver["resume"], { kind: "native" }>["inspect"]
@@ -492,6 +494,7 @@ export class AgentsWorld {
         await live.start(harness, cwd, options)
       },
       archived: (conversation) => this.archived.has(conversation),
+      ledNotes: this.options.ledNotes === true,
       userRoot: join(this.root, "user"),
       emit: (event) => this.events.push(event),
     })

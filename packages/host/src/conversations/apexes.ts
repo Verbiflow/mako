@@ -116,6 +116,8 @@ export interface ApexesDeps {
   /** Starts a conversation as `mako:live-start` does. */
   startLive(harness: string, cwd: string, options: LiveStartOptions): Promise<void>
   archived?(conversation: string): boolean
+  /** Whether a Thread that leads Fins keeps notes files from its first Fin (`keeperOf`). On unless false: a test of other things turns it off. */
+  ledNotes?: boolean
   /** The person's data: each Apex's files are in `apexes/<thread>`, the layered rules in `rule-layers.json`. */
   userRoot: string
   emit(event: HostEvent): void
@@ -168,6 +170,8 @@ type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
 
 const RULES_FILE = "RULES.md"
 const FIN_RULES_FILE = "FIN-RULES.md"
+/** A notes-file call from a Thread that keeps none. */
+const NO_NOTES = `This Thread keeps no plan or rules: a deliberate ${APEX_WORD} keeps them, and so does a Thread from its first ${FIN_WORD}. apex promote makes this one an ${APEX_WORD}.`
 
 /**
  * Deliberate Apexes (`contracts/apexes.ts`): making one, a Thread made one and back, Threads gathered under one or
@@ -226,6 +230,23 @@ export class Apexes {
 
   profileOf(thread: string): ApexProfile | undefined {
     return this.store()?.apex(thread)
+  }
+
+  /**
+   * Who keeps notes files (PLAN.md, RULES.md, FIN-RULES.md) for a Thread: a deliberate Apex, and a top-level Thread
+   * that has led a Fin (`led`), from its first one. The person's coordinating Threads were mostly never made Apexes,
+   * so without this they kept no plan or rules between sessions. Undefined for any other Thread.
+   */
+  keeperOf(thread: string): { name: string; led: boolean; profile?: ApexProfile } | undefined {
+    const store = this.store()
+    const id = ThreadIdSchema.safeParse(thread).data
+    if (!store || !id) return undefined
+    const profile = store.apex(id)
+    if (profile) return { name: profile.name, led: false, profile }
+    if (this.deps.ledNotes === false || store.edges().of(id) || !store.edges().children(id).length) return undefined
+    const conversation = this.deps.agents()?.conversationFor(id)
+    const title = store.thread(id)?.title?.trim() || (conversation ? this.deps.live.session(conversation)?.title?.trim() : undefined)
+    return { name: title || "this Thread", led: true }
   }
 
   private entryOf(profile: ApexProfile): ApexEntry | undefined {
@@ -832,7 +853,7 @@ export class Apexes {
   }
 
   savePlan(thread: string, text: string): ApexPlanReading | ApexRefused {
-    if (!this.store()?.apex(thread)) return { refused: "not-apex", why: `This Thread isn't a deliberate ${APEX_WORD}.` }
+    if (!this.keeperOf(thread)) return { refused: "not-apex", why: NO_NOTES }
     if (text.length > PLAN_CHARS) return { refused: "invalid", why: `A plan is at most ${PLAN_CHARS} characters; this one is ${text.length}. Move what's done out of it.` }
     this.write(thread, PLAN_FILE, text.endsWith("\n") ? text : `${text}\n`)
     this.planChanged(thread)
@@ -927,10 +948,10 @@ export class Apexes {
       ...(folder && { folderName: basename(folder) }),
       memories: this.memories(file, folder),
     }
-    const apex = thread ? store?.apex(thread) : undefined
+    const apex = thread ? this.keeperOf(thread) : undefined
     if (apex && thread) return { reading: { ...base, as: "apex", apex: { name: apex.name, ...this.apexRules(thread) } }, ...(folder && { folder }) }
     const edge = thread ? store?.edges().of(thread) : undefined
-    const above = edge ? store?.apex(edge.parent) : undefined
+    const above = edge ? this.keeperOf(edge.parent) : undefined
     if (edge && above) return { reading: { ...base, as: "fin", apex: { name: above.name, ...this.apexRules(edge.parent) } }, ...(folder && { folder }) }
     return { reading: { ...base, as: edge ? "fin" : "thread" }, ...(folder && { folder }) }
   }
@@ -942,7 +963,12 @@ export class Apexes {
   standing(conversation: string, read: ReadonlySet<string>): ApexStandingLines {
     const { reading } = this.reading(conversation)
     const lines: ApexStandingLines = ruleLayerLines(ruleParts(reading), read)
-    if (reading.as === "apex" && reading.apex) {
+    const keeper = reading.as === "apex" ? this.keeperOf(this.threadOf(conversation)!) : undefined
+    if (keeper?.led) {
+      lines["apex-role"] = ledRole(keeper.name)
+      if (read.has("apex-system")) lines["apex-system"] = `What you were told of the other ${APEX_WORD}es no longer applies.`
+    }
+    else if (reading.as === "apex" && reading.apex) {
       const thread = this.threadOf(conversation)!
       const profile = this.profileOf(thread)
       lines["apex-role"] = apexRole(reading.apex.name, profile && apexDescription(profile))
@@ -955,7 +981,11 @@ export class Apexes {
       ]
       lines["apex-system"] = apexSystem(peers, this.devicesKnown())
     }
-    else if (reading.as === "fin" && reading.apex) lines["apex-fin-role"] = finRole(reading.apex.name)
+    else if (reading.as === "fin" && reading.apex) {
+      // A Fin of a Thread that leads Fins reads its FIN-RULES.md as a layer; the Shiver words are a deliberate Apex's.
+      const parent = this.store()?.edges().of(this.threadOf(conversation) ?? "")?.parent
+      if (parent && this.profileOf(parent)) lines["apex-fin-role"] = finRole(reading.apex.name)
+    }
     else if (read.has("apex-role")) {
       lines["apex-role"] = `This Thread is no longer a deliberate ${APEX_WORD}: what you were told of being one no longer applies.`
       if (read.has("apex-system")) lines["apex-system"] = `What you were told of the other ${APEX_WORD}es no longer applies.`
@@ -970,8 +1000,10 @@ export class Apexes {
   turnLines(conversation: string): string[] {
     const store = this.store()
     const thread = this.threadOf(conversation)
-    const profile = thread ? store?.apex(thread) : undefined
-    if (!store || !thread || !profile) return []
+    const keeper = thread ? this.keeperOf(thread) : undefined
+    if (!store || !thread || !keeper) return []
+    if (keeper.led) return this.ledTurnLines(conversation, thread, keeper.name)
+    const profile = keeper.profile!
     const plan = this.plan(thread).text
     const digest = this.digest(conversation, profile, plan)
     const changed = needsChanged(profile.needsSaid, digest)
@@ -991,6 +1023,22 @@ export class Apexes {
     ]
   }
 
+  /**
+   * What a Thread that leads Fins reads at a turn's start: its plan (capped), and its plan's gaps; on its first turn with
+   * nothing kept, to write its plan from its Fins before the task. No digest of the person's needs: that's an Apex's.
+   */
+  private ledTurnLines(conversation: string, thread: string, name: string): string[] {
+    const plan = this.plan(thread).text
+    const fresh = planIsEmpty(plan) && !this.apexRules(thread).rules
+    const gaps = fresh ? undefined : planGaps(this.deps.agents()?.roster(conversation) ?? [], plan, this.turnsAt.get(thread))
+    this.turnsAt.set(thread, this.now())
+    return [
+      ...(fresh ? [LED_FRESH] : []),
+      ...(planNote(name, plan) ? [planNote(name, plan)!] : []),
+      ...(gaps ? [gaps] : []),
+    ]
+  }
+
   /** One line per automation this Apex owns that's paused: a fact for its plan's Blocked, which only the person clears. */
   private pausedLines(thread: string): string[] {
     const apex = this.deps.pausedAutomations && this.list().find((each) => each.thread === thread)
@@ -1007,9 +1055,9 @@ export class Apexes {
   rules(thread: string, as: "apex" | "fin"): ApexRulesReading | ApexRefused {
     const role = this.deps.roleRules?.(as)
     const store = this.store()
-    const profile = store?.apex(thread)
+    const profile = this.keeperOf(thread)
     const conversation = this.deps.agents()?.conversationFor(thread)
-    if (!store || !profile || !conversation) return { refused: "not-apex", why: `This Thread isn't a deliberate ${APEX_WORD} on this device.` }
+    if (!store || !profile || !conversation) return { refused: "not-apex", why: `This Thread keeps no plan or rules on this device.` }
     const { reading, folder } = this.reading(conversation)
     const own = this.apexRules(thread)
     const read: RuleReading = { ...reading, as, apex: { name: profile.name, ...own } }
@@ -1028,7 +1076,7 @@ export class Apexes {
     const words = text.trim()
     if (words.length > RULE_LAYER_CHARS) return { refused: "invalid", why: `A layer is at most ${RULE_LAYER_CHARS} characters; this one is ${words.length}.` }
     if (layer === "apex" || layer === "apex-fins") {
-      if (!at.thread || !this.store()?.apex(at.thread)) return { refused: "not-apex", why: `That Thread isn't a deliberate ${APEX_WORD}.` }
+      if (!at.thread || !this.keeperOf(at.thread)) return { refused: "not-apex", why: NO_NOTES }
       this.write(at.thread, layer === "apex" ? RULES_FILE : FIN_RULES_FILE, words ? `${words}\n` : "")
       this.deps.emit({ type: "apex-rules", thread: at.thread })
       return { chars: words.length }
@@ -1182,10 +1230,13 @@ export class Apexes {
         })
       case "rules":
       case "rules_write":
+      case "rules_edit":
         return this.rulesAct(caller, {
-          action: input.action === "rules" ? "read" : "write",
+          action: input.action === "rules" ? "read" : input.action === "rules_write" ? "write" : "edit",
           ...(input.layer && { layer: input.layer }),
           ...(input.text !== undefined && { text: input.text }),
+          ...(input.old !== undefined && { old: input.old }),
+          ...(input.new !== undefined && { new: input.new }),
           ...(input.conversation && { conversation: input.conversation }),
           clientKey: input.clientKey,
         })
@@ -1202,7 +1253,7 @@ export class Apexes {
   planAct(caller: AgentCaller, input: ApexPlanInput): ApexPlanResult {
     const own = this.callerThread(caller, input.conversation)
     if ("refused" in own) return own
-    if (!this.store()?.apex(own.thread)) return { refused: "not-apex", why: `This Thread isn't a deliberate ${APEX_WORD}: apex promote makes it one.` }
+    if (!this.keeperOf(own.thread)) return { refused: "not-apex", why: NO_NOTES }
     const current = this.plan(own.thread).text
     switch (input.action ?? "read") {
       case "read":
@@ -1230,7 +1281,7 @@ export class Apexes {
   rulesAct(caller: AgentCaller, input: ApexRulesInput): ApexRulesResult {
     const own = this.callerThread(caller, input.conversation)
     if ("refused" in own) return own
-    if (!this.store()?.apex(own.thread)) return { refused: "not-apex", why: `This Thread isn't a deliberate ${APEX_WORD}: apex promote makes it one.` }
+    if (!this.keeperOf(own.thread)) return { refused: "not-apex", why: NO_NOTES }
     if ((input.action ?? "read") === "read") {
       const apex = this.rules(own.thread, "apex")
       const fins = this.rules(own.thread, "fin")
@@ -1238,8 +1289,17 @@ export class Apexes {
       if ("refused" in fins) return fins
       return { outcome: "read", apex: apex.parts, fins: fins.parts }
     }
-    if (!input.layer) return { refused: "invalid", why: "write needs layer: apex or fins." }
-    const saved = this.saveRule(input.layer === "apex" ? "apex" : "apex-fins", input.text ?? "", { thread: own.thread })
+    if (!input.layer) return { refused: "invalid", why: `${input.action === "edit" ? "rules_edit" : "rules_write"} needs layer: apex or fins.` }
+    const layer = input.layer === "apex" ? "apex" : "apex-fins"
+    if (input.action === "edit") {
+      if (!input.old) return { refused: "invalid", why: "rules_edit needs old: the exact text to replace, as apex rules reads it now." }
+      const current = this.read(own.thread, input.layer === "apex" ? RULES_FILE : FIN_RULES_FILE) ?? ""
+      const count = current.split(input.old).length - 1
+      if (!count) return { refused: "invalid", why: `old isn't in your ${input.layer === "apex" ? RULES_FILE : FIN_RULES_FILE}: read it again with apex rules, then edit.` }
+      const saved = this.saveRule(layer, current.split(input.old).join(input.new ?? ""), { thread: own.thread })
+      return "refused" in saved ? saved : { outcome: "edited", layer: input.layer, replacements: count, chars: saved.chars }
+    }
+    const saved = this.saveRule(layer, input.text ?? "", { thread: own.thread })
     return "refused" in saved ? saved : { outcome: "written", layer: input.layer, chars: saved.chars, next: AFTER_APEX.rulesWritten }
   }
 
@@ -1296,11 +1356,25 @@ function accessWords(tier: AccessTier): string {
   return ACCESS_WORDS[tier]
 }
 
+/**
+ * How the notes files are kept, for a deliberate Apex and a Thread that leads Fins alike. A correction lands in one
+ * place: on a real model, "add it under Learned" alone left the same rule written both above and under it.
+ */
+const NOTES_FILES = `Your files are your memory across turns and sessions; keep them true in the turn things change. PLAN.md is what you're doing, waiting on and decided: update it before ending any turn where that changed, and keep it short (drop finished Now items; move Decided items older than two weeks into RULES.md if they still apply, else delete them). RULES.md is how you work this area: the person's lasting instructions (apex rules_write, layer apex). FIN-RULES.md is what your ${FIN_WORD}s follow: write it when a ${FIN_WORD}'s mistake would repeat (layer fins). When the person corrects you, write it once, in the same turn, as one dated line under "## Learned" in RULES.md, never also as a rule above it; when it repeats or overlaps a rule already there, rewrite that rule with apex rules_edit instead of adding another.`
+
+/** A Thread that leads Fins, at the start of each turn until it has written its plan or rules. */
+export const LED_FRESH = `You lead ${FIN_WORD}s now, so Mako keeps a plan and rules for this Thread; both are empty. Before the task, write your plan (apex plan_write): Now with each ${FIN_WORD} at work as "- [ ] fin:<name> what it does" (agents_list has them), what waits on the person under Waiting on you, and what's decided; and the person's lasting instructions into your rules (apex rules_write, layer apex). Then do the task.`
+
+/** What a Thread that leads Fins, not a deliberate Apex, is told of its notes files, once and again only if it changes. */
+export function ledRole(name: string): string {
+  return `You lead ${FIN_WORD}s, so Mako keeps notes files for ${name} as it does for an ${APEX_WORD}: read them with apex plan and apex rules, write them with plan_write, plan_edit, plan_check, rules_write and rules_edit. ${NOTES_FILES}`
+}
+
 /** What a deliberate Apex is to itself, said once and again only if it changes: how it works, what it remembers, when it speaks. */
 export function apexRole(name: string, description: string | undefined): string {
   return [
     `You're ${name}, an ${APEX_WORD} the person keeps${description ? `. What you handle, in the person's words:\n${description}\n` : ". It has no description yet. "}You own this area. ${APEX_DECIDE}`,
-    `Your files are your memory across turns and sessions; keep them true in the turn things change. PLAN.md is what you're doing, waiting on and decided: update it before ending any turn where that changed, and keep it short (drop finished Now items; move Decided items older than two weeks into RULES.md if they still hold, else delete them). RULES.md is how you work this area: write the person's lasting instructions there (apex rules_write, layer apex). FIN-RULES.md is what your ${FIN_WORD}s follow: write it when a ${FIN_WORD}'s mistake would repeat (layer fins). When the person corrects you, add it to RULES.md under "## Learned" with the date, in the same turn; when it repeats or overlaps one there, fold them into one rule instead of adding another.`,
+    NOTES_FILES,
     `What only the person can give goes under Waiting on you in your plan: a question ends with ? and offers its answers as [A | B]; they answer it from your Overview, their Inbox or their phone, and their answer reaches you as their message. Anything else there is a to-do of theirs they tick. A ${FIN_WORD}'s decision is a judgement call (design, scope, whether to ship), never permission: the person's access mode already says what you and your ${FIN_WORD}s may do.`,
     `Speak to the person only when what needs them changed; a report that changes nothing for them ends your turn with a line in your plan, or nothing. When you do speak, lead with the decision, then what you recommend.`,
     `Your ${FIN_WORD}s report to you; they may message each other directly. apex gather takes Threads the person points you to; apex hand gives one to another ${APEX_WORD}. A ${FIN_WORD} waiting for its plan's reset is fine: the person chose that, so don't restart it elsewhere unless they ask.`,
