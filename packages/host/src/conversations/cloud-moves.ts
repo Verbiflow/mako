@@ -10,7 +10,7 @@ import { RecordHoldingsSchema, describeSync, withFreshLink, type RecordsLink, ty
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { CloudRepositorySchema, goesOff, type CloudRepository, type MoveCarried, type MoveSent, type MoveWhileAway, type ThreadHandOff, type ThreadMoveOutcome, type ThreadMoveStep } from "../contracts/cloud-threads.js"
+import { CloudRepositorySchema, goesOff, type CloudRepository, type MoveCarried, type MoveSent, type MoveTarget, type MoveWhileAway, type ThreadHandOff, type ThreadMoveOutcome, type ThreadMoveStep } from "../contracts/cloud-threads.js"
 import { hostCallInput, toHostOperation } from "../contracts/host-operations.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
@@ -219,6 +219,8 @@ export const MovePlanSchema = z.lazy(() => z.object({
   carry: z.object({ ref: MoveCarryRefSchema, manifest: MoveCarrySchema }).optional(),
   /** What `carry` was made from, by hash (`carryKey`): the same again makes none. */
   carryKey: z.string().optional(),
+  /** A move to one of the person's own machines: its device, whose slots run the Thread (`placeOn`). */
+  placeOn: z.uuid().optional(),
   /** Whether the machine takes a carry, as its `mako:move-ready` answered: one before carries is sent the checkout alone. */
   takesCarry: z.boolean().optional(),
   /** Whether the machine's `mako:live-prompt` takes Mako's actor, as its `mako:move-ready` answered: Mako's own note goes only to one that does. */
@@ -488,11 +490,11 @@ export class CloudMoves {
    * running turns are paused and go along, continuing in the cloud (`ThreadHandOff`); without it, a Thread at work
    * stays here.
    */
-  move(conversationId: string, move: string, handOff?: ThreadHandOff, options: { answer?: Milestone } = {}): Promise<ThreadMoveOutcome> {
+  move(conversationId: string, move: string, handOff?: ThreadHandOff, options: { answer?: Milestone; to?: MoveTarget } = {}): Promise<ThreadMoveOutcome> {
     let work = this.#running.get(move)
     if (!work) {
       this.#milestones.set(move, { released: deferred(), handed: deferred() })
-      work = this.#move(conversationId, MoveIdSchema.parse(move), handOff).finally(() => this.#ended(move))
+      work = this.#move(conversationId, MoveIdSchema.parse(move), handOff, options.to).finally(() => this.#ended(move))
       this.#running.set(move, work)
     }
     // Answered short of the whole move: what's left goes on in this host, which outlives a window, and the cloud,
@@ -750,7 +752,7 @@ export class CloudMoves {
     this.#options.ended?.(move)
   }
 
-  async #move(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined): Promise<ThreadMoveOutcome> {
+  async #move(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, to?: MoveTarget): Promise<ThreadMoveOutcome> {
     const known = await this.#read(move).catch(() => undefined)
     if (known) this.#leaving.set(move, known.thread)
     if (known) return known.phase === "started" ? { kind: "moved", cloudThread: known.cloudThread, ...known.from && { conversation: known.asked } } : known.phase === "kept-here" ? { kind: "kept-here", reason: known.reason ?? "It stayed here." } : this.#resume(known)
@@ -785,12 +787,18 @@ export class CloudMoves {
       }
       stage = conversationId === from ? "plan" : "plan-on-branch"
       plan = await this.#plan(conversationId, move, handOff)
+      if (to) {
+        // One of the person's own machines, by its device: its slots take a Thread of one repository, as it asked.
+        if (plan.others.length) throw new Error("A project of several repositories moves to the cloud, not to another of your machines yet.")
+        plan.placeOn = to.device
+      }
       if (conversationId !== from) plan.from = from
       if (plan.handingOff) plan.handingOff.paused.push(...paused)
       this.#leaving.set(move, plan.thread)
       // Kept ready while it worked: its records and checkout are there already, and only the last seconds go.
       stage = "standby"
-      const ready = await this.#options.ready?.take(plan.thread, plan.folder, plan.repository).catch(() => undefined)
+      // One of the person's own machines keeps no cloud Thread ready: it's made there with the move.
+      const ready = plan.placeOn ? undefined : await this.#options.ready?.take(plan.thread, plan.folder, plan.repository).catch(() => undefined)
       if (ready) {
         plan.cloudThread = ready.cloudThread
         if (ready.checkpoint) plan.held = ready.checkpoint
@@ -989,7 +997,7 @@ export class CloudMoves {
     // Before the machine is made, so it starts with them; a failure is said, and the Thread moves without the newest.
     await this.#options.carried?.(plan.folder, "a move").catch((error: Error) => hostWarn("moves", "the project's carried files weren't brought up to date in the cloud", { move: plan.move, error: error.message }))
     plan.timings.carried = Date.now() - plan.began
-    await account.createThread(plan.cloudThread, plan.repository, { folder: plan.folder, harness: plan.sessions[0]?.harness ?? "" })
+    await account.createThread(plan.cloudThread, plan.repository, { folder: plan.folder, harness: plan.sessions[0]?.harness ?? "", ...plan.placeOn && { placeOn: plan.placeOn } })
     plan.timings.made = Date.now() - plan.began
     // A project of several repositories: the machine clones the others beside the first as it gets ready, so one it
     // can't clone keeps the Thread here. A machine from before carries takes none of these, and says so by refusing.

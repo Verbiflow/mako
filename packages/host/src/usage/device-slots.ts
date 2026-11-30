@@ -114,7 +114,9 @@ export const CLOUD_THREADS_CAPABILITY = "cloud-threads"
 /** The person's choice, kept beside the slots: absent, the machine's default. */
 const SettingSchema = z.object({ on: z.boolean() }).strict()
 
-export type SlotsSetting = { on: boolean; byDefault: boolean }
+/** The person's choice as a machine answers it: on now, and whether that's its default. */
+export const SlotsSettingSchema = z.lazy(() => z.object({ on: z.boolean(), byDefault: z.boolean() }).strict())
+export type SlotsSetting = z.infer<typeof SlotsSettingSchema>
 
 export interface DeviceSlotsDeps {
   /** Whether this machine takes Threads until the person says otherwise: Mako set it up (`MAKO_DEVICE_SLOTS=1`). */

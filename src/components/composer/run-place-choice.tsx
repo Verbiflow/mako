@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react"
 import type { CarriedFilesView } from "@mako/host/contracts/cloud-carried-files"
-import { CloudDownloadIcon, CloudIcon, CloudUploadIcon, LaptopIcon, TriangleAlertIcon } from "lucide-react"
+import { CloudDownloadIcon, CloudIcon, CloudUploadIcon, LaptopIcon, ServerIcon, TriangleAlertIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { conversationRoster, conversationWork } from "@/state/acp-state"
@@ -8,7 +8,7 @@ import { childStateOf, rosterChildren } from "@mako/host/contracts/children"
 import { Action } from "@/components/ui/kit"
 import { cn } from "@/lib/utils"
 import { activeLiveAcp, useAcp } from "@/state/acp"
-import { useCloudAccount } from "@/state/cloud-account"
+import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
 import { decideCarriedFiles, readCarriedFiles, useCarriedFiles } from "@/state/carried-files"
 import { bringBack, checkHarnesses, CLOUD_WHERE, moveToCloud, treeKept, updateThen, useCloudMoves } from "@/state/cloud-moves"
 import { PlaceMark } from "@/components/ui/place-mark"
@@ -108,6 +108,8 @@ function ThreadRunPlace({ thread }: { thread: string }) {
   const [open, setOpen] = useState(false)
   /** The carried-files question, asked before the move it was asked for: with this Mac's harnesses updated first, or without. */
   const [asking, setAsking] = useState<"move" | "update" | false>(false)
+  // The person's own machines that run cloud Threads now ("Run cloud Threads here", their link up): each a place to go.
+  const machines = useCloudAccount((state) => (state.devices?.list ?? []).filter((device) => device.id !== state.devices?.current && device.link?.up && device.link.threads === "on").map((device) => `${device.id}\n${device.name}`).join("\t"))
   const carried = useCarriedFiles((state) => (worktree ? state.byFolder[worktree] : undefined))
   const carriedBusy = useCarriedFiles((state) => (worktree ? state.busy[worktree] : undefined))
   if (!live) return null
@@ -190,6 +192,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
         setAsking(false)
         if (next && inWorktree && worktree) void readCarriedFiles(worktree)
         if (next && live.started) void checkHarnesses(live.key)
+        if (next) void cloudAccount.loadDevices()
       }}
     >
       <PopoverTrigger asChild>
@@ -226,6 +229,25 @@ function ThreadRunPlace({ thread }: { thread: string }) {
         {behind.length ? (
           <HarnessesBehind behind={behind} way="move" handOff={handOff} onUpdate={() => start(true)} onAnyway={() => start(false)} onCheckAgain={() => void checkHarnesses(live.key)} />
         ) : null}
+        {machines
+          ? machines.split("\t").map((entry) => {
+              const [device = "", name = ""] = entry.split("\n")
+              return (
+                <OfferRow
+                  key={device}
+                  data={{ "data-thread-move-device": true }}
+                  icon={<ServerIcon className="mt-0.5 size-3 shrink-0" />}
+                  title={`Move to ${name}`}
+                  detail={blocked ?? (behind.length ? localWords("Update this Mac's harnesses first, as for the cloud.") : localWords(`Its worktree and every session go to ${name}, in a folder of its own there, and pick up where they left off. Your Mac can close.`))}
+                  disabled={blocked !== undefined || behind.length > 0}
+                  onClick={() => {
+                    setOpen(false)
+                    void moveToCloud(live.key, handOff, { device })
+                  }}
+                />
+              )
+            })
+          : null}
         </>
         )}
       </PopoverContent>

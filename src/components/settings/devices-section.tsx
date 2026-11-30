@@ -104,6 +104,8 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       Sheet={MachineDialog}
       holds={holds}
       onTakeBack={(harness, deviceId) => void cloudAccount.takeSignInBack(harness, deviceId)}
+      onThreads={(deviceId, on) => void cloudAccount.setDeviceThreads(deviceId, on)}
+      threadsBusy={busy?.startsWith("threads:") ? busy.slice("threads:".length) : undefined}
       ssh={{ setups, refused, start: (input) => machineSetups.start(input), stop: (id) => machineSetups.stop(id) }}
     />
   )

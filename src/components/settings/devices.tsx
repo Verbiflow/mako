@@ -26,7 +26,7 @@ import {
   type JoinedDevice,
 } from "@mako/host/contracts/account-devices"
 import { finsWord } from "@mako/host/contracts/agents"
-import { Action, Chip, Eyebrow, IconAction, ListCard, ListCardRow, Segmented } from "@/components/ui/kit"
+import { Action, Chip, Eyebrow, IconAction, ListCard, ListCardRow, Segmented, Toggle } from "@/components/ui/kit"
 import { Shimmer } from "@/components/ui/shimmer"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
@@ -79,6 +79,10 @@ export interface DevicesProps {
   holds?: ReadonlyMap<string, ReadonlyArray<{ harness: string; name: string; kind: "sign-in" | "key" }>>
   /** Takes a sign-in back from a device (a lost one, or one that isn't the person's any more). */
   onTakeBack?(harness: string, deviceId: string): void
+  /** "Run cloud Threads here" on a machine of the person's that runs them in its slots (`link.threads`); absent, not offered. */
+  onThreads?(deviceId: string, on: boolean): void
+  /** The machine whose choice is being said to it now. */
+  threadsBusy?: string
   /** Add a machine over SSH from here, where this window's host can reach one (a Mac's); left out in a browser. */
   ssh?: SshSetupProps
 }
@@ -138,6 +142,8 @@ export function Devices(props: DevicesProps) {
       device={device}
       holds={props.holds?.get(device.id)}
       onTakeBack={props.onTakeBack ? (harness) => props.onTakeBack!(harness, device.id) : undefined}
+      onThreads={props.onThreads && device.link?.threads ? (on) => props.onThreads!(device.id, on) : undefined}
+      threadsBusy={props.threadsBusy === device.id}
       current={device.id === current}
       currentLabel={props.currentLabel}
       reach={device.id === current ? props.currentReach : undefined}
@@ -297,6 +303,8 @@ function DeviceRow({
   onRemove,
   holds,
   onTakeBack,
+  onThreads,
+  threadsBusy,
 }: {
   form: DevicesProps["form"]
   device: DeviceRecord
@@ -313,6 +321,8 @@ function DeviceRow({
   onRemove: () => void
   holds?: ReadonlyArray<{ harness: string; name: string; kind: "sign-in" | "key" }>
   onTakeBack?: (harness: string) => void
+  onThreads?: (on: boolean) => void
+  threadsBusy?: boolean
 }) {
   const family = deviceFamily(device.kind)
   const Icon = FAMILY_ICONS[family]
@@ -379,6 +389,12 @@ function DeviceRow({
                 )
               )}
             </p>
+          ) : null}
+          {onThreads ? (
+            <div data-device-threads={device.link?.threads} className="mt-1 flex items-center gap-2 text-label text-faint">
+              <Toggle label={`Run cloud Threads on ${device.name}`} on={device.link?.threads === "on"} disabled={threadsBusy} onChange={() => onThreads(device.link?.threads !== "on")} />
+              <span>Run cloud Threads here</span>
+            </div>
           ) : null}
           {joined ? (
             <p data-device-joined className={cn("text-label text-faint", touch ? "text-pretty" : "truncate")} title={joined}>

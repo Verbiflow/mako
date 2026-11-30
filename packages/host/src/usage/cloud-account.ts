@@ -326,6 +326,8 @@ export interface CloudThreadMaking {
    * ignores it.
    */
   standsByFor?: string
+  /** A move to one of the person's own machines (its slots) rather than the cloud's: that device's ID. */
+  placeOn?: string
 }
 
 export type CloudAccountOptions = {
@@ -1179,6 +1181,7 @@ export class CloudAccounts {
     if (options.folder) body.folder = options.folder
     if (options.standby) body.standby = true
     if (options.standby && options.standsByFor) body.standsByFor = options.standsByFor
+    if (options.placeOn) body.placeOn = options.placeOn
     const response = await this.#call(options.prepare ? "threads.prepare" : options.standby ? "threads.standby" : "threads.create", "POST", "/v1/threads", body)
     const answer = CreatedThreadSchema.safeParse(await response.json().catch(() => undefined))
     return { ready: answer.success && answer.data.ready === true, ...answer.success && answer.data.ended === true && { ended: true as const } }
