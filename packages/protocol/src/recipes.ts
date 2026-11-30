@@ -125,11 +125,19 @@ export function recipeFits(json: string): boolean {
  * matches it to the stores it mirrors by this, never by the text.
  */
 export function recipeRepositoryKey(repository: string): string {
-  const text = repository.trim().replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, "")
+  let text = withoutTrailingSlashes(repository.trim())
+  if (text.toLowerCase().endsWith(".git")) text = withoutTrailingSlashes(text.slice(0, -4))
   try {
     const url = new URL(text)
-    return `${url.hostname}${url.pathname.replace(/\/+$/, "")}`.toLowerCase()
+    return `${url.hostname}${withoutTrailingSlashes(url.pathname)}`.toLowerCase()
   } catch {
     return text.toLowerCase()
   }
+}
+
+/** `text` without the slashes it ends in: a loop, not a pattern, so a run of them costs its length. */
+function withoutTrailingSlashes(text: string): string {
+  let end = text.length
+  while (end > 0 && text[end - 1] === "/") end -= 1
+  return text.slice(0, end)
 }
