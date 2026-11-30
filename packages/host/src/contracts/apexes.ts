@@ -498,7 +498,14 @@ export const DIGEST_HEADINGS = { needs: "Needs you", new: "New", progress: "In p
 export const PLAN_NEEDS_HEADING = "On your list"
 
 /** A digest's needs, split as every surface shows them: the Fins that need the person, and the plan's lines for them. */
-export function needsSplit(needs: readonly DigestItem[]): { fins: DigestItem[]; list: DigestItem[] } {
+export interface NeedsSplit {
+  /** The Fins that need the person: what "Needs you" counts. */
+  fins: DigestItem[]
+  /** The plan's open Waiting on you lines: "On your list". */
+  list: DigestItem[]
+}
+
+export function needsSplit(needs: readonly DigestItem[]): NeedsSplit {
   return { fins: needs.filter((item) => item.fin), list: needs.filter((item) => !item.fin) }
 }
 
