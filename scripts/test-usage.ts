@@ -370,7 +370,8 @@ async function antigravityUsage(homeRoot: string): Promise<void> {
   await mkdir(conversations, { recursive: true })
   write(join(conversations, "0b5c2c66-6a43-4c47-9d1b-3f1f2a6e8a01.db"), "/work/agy", [
     null,
-    message(bytes(9, call1), model, bytes(8, seconds("2026-08-20T10:00:00Z"))),
+    // Antigravity's own step names no model; its generation does.
+    message(bytes(9, call1), bytes(8, seconds("2026-08-20T10:00:00Z"))),
     message(bytes(9, call2), model, bytes(8, seconds("2026-08-20T10:01:00Z")), bytes(28, message(bytes(2, retry)))),
   ], [message(bytes(1, message(bytes(4, call1), text(19, "gemini-3.1-pro"), bytes(9, message(bytes(4, seconds("2026-08-20T10:00:00Z")))))))])
   const old = join(conversations, "5d0e3f2a-1b2c-4d3e-8f4a-5b6c7d8e9f00.db")
@@ -385,8 +386,9 @@ async function antigravityUsage(homeRoot: string): Promise<void> {
   assert.equal(antigravity?.cacheWrite, 100)
   assert.equal(antigravity?.output, 65, "a retry that gives reasoning and reply apart counts both")
   assert.ok(summary.projects.some((project) => project.cwd === "/work/agy"), "the project is the conversation's workspace")
-  assert.ok(summary.models.some((model) => model.model === "gemini-3.1-pro"))
-  console.log("Antigravity usage: each call from its conversation's database once, retries apart, cache apart from input, project from its summary")
+  assert.equal(summary.models.find((model) => model.source === "Antigravity" && model.model === "gemini-3.1-pro")?.messages, 3, "a call whose step names no model takes its generation's")
+  assert.ok(!summary.models.some((model) => model.model === "unknown"))
+  console.log("Antigravity usage: each call from its conversation's database once, retries apart, cache apart from input, project from its summary, model from its generation")
 }
 
 async function invalidLedgerState(root: string): Promise<void> {
