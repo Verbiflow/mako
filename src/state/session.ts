@@ -29,7 +29,6 @@ import { github, githubStore } from "@/state/github"
 import { applyWorkspaceMoves, loadWorkspaceMoves, moveReviews, workspaceMoved } from "@/state/workspace-moves"
 import { applyPlanBuilds, loadPlanBuilds } from "@/state/plan-builds"
 import { applyAccessChoices, loadAccessChoices } from "@/state/access-choices"
-import { applyPreferences, loadPreferences } from "@/state/account-preferences"
 import { chatFoldersStore, chatGroupOf, followChatFolders, refreshChatFolders } from "@/state/chat-folders"
 import { applyCheckoutHeads, refollowCheckouts } from "@/state/checkout-heads"
 import { watchThreadSessions } from "@/state/thread-sessions"
@@ -115,6 +114,9 @@ import { toast } from "sonner"
 import { recoverThreadReader, rereadFailedOpening } from "@/state/thread-viewing"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { mcpStore } from "@/state/mcp"
+
+/** The preferences that follow the account, loaded beside the window rather than in its start: nothing draws on them first. */
+const accountPreferences = () => import("@/state/account-preferences")
 
 export type Phase = "booting" | "ready" | "detached"
 
@@ -365,7 +367,7 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "preferences") {
-    applyPreferences(event.values)
+    void accountPreferences().then(({ applyPreferences }) => applyPreferences(event.values))
     return
   }
   if (event.type === "workspace-moved") {
@@ -851,7 +853,7 @@ function adoptBoot(boot: BootPayload) {
   void loadWorkspaceMoves().catch(() => {})
   void loadPlanBuilds().catch(() => {})
   void loadAccessChoices().catch(() => {})
-  void loadPreferences().catch(() => {})
+  void accountPreferences().then(({ loadPreferences }) => loadPreferences()).catch(() => {})
   followChatFolders()
   refollowCheckouts()
   if (!boot.archives) void threadLifecycle.load()
@@ -929,7 +931,7 @@ export const actions = {
       void loadGroups()
       void loadPlanBuilds().catch(() => {})
       void loadAccessChoices().catch(() => {})
-      void loadPreferences().catch(() => {})
+      void accountPreferences().then(({ loadPreferences }) => loadPreferences()).catch(() => {})
       if (!boot.archives) void threadLifecycle.load()
     } catch (error) {
       if (epoch !== connectionEpoch) return
