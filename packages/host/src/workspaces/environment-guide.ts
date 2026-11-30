@@ -21,13 +21,13 @@ The recipe is how every agent starts the app and checks a change, many times a d
 
 ## 0. Is there a recipe already?
 
-Call app_status first. Its recipe section says where the recipe comes from and shows what it says.
+Call app_status with recipe: true first. Its recipe section says where the recipe comes from and shows what it says.
 
 - If the recipe is ready, start the app (step 5). If it works, you're done: say so and stop. Don't rewrite a recipe that works.
 - If it's broken or doesn't work, repair it. Start from what it says, keep what works, change only what's wrong, and save it again.
 - A recipe committed with the project (${RECIPE_PATH}) is used when Mako has none saved. Start from it; saving one in Mako puts yours first.
 
-Changing a working recipe for a change of your own, such as a new install step, a renamed script, a new port or value, or a new ignored file the app reads (a new env file goes in carry), doesn't need this whole guide: take the recipe app_status shows, edit it, pass the whole of it to recipe_save, try it with app_restart, then recipe_publish. Do it in the same turn as the change, so the next Thread doesn't start from a stale recipe.
+Changing a working recipe for a change of your own, such as a new install step, a renamed script, a new port or value, or a new ignored file the app reads (a new env file goes in carry), doesn't need this whole guide: take the recipe app_status with recipe: true shows, edit it, pass the whole of it to recipe_save, try it with app_restart, then recipe_publish. Do it in the same turn as the change, so the next Thread doesn't start from a stale recipe.
 
 ## 1. Learn how the project runs from what it already has
 
@@ -156,7 +156,7 @@ Never run the app with & or nohup in your own shell. Use the tools, so it stays 
 
 Call recipe_publish. Mako proves the draft on your Thread's copy: it stops the app, installs what's due, starts every process the recipe (or every target) needs and waits until each is ready, then runs each verify.run. If the recipe has a verify.check, Mako then says what to check; you check it on the running copy, and call recipe_publish again with checked: whether it passed and, in a sentence or two, how you saw it. A pass publishes the version. A failure leaves it your draft, with the failing step and its whole output; every other Thread keeps the published version. The proof runs once per version, never again until the recipe changes. If another version was published after yours was made, Mako says what it changed; make your change on top of it and save again.
 
-To go back to an earlier version, such as when a published change broke the app, app_status lists the recent versions with why each was saved and whether it was proved. Call recipe_save with that version's number as version instead of a recipe, and a reason, then recipe_publish. It comes back as a new draft with the next number and is proved like any other; the history keeps every version as it was.
+To go back to an earlier version, such as when a published change broke the app, app_status with versions: true lists the recent versions with why each was saved and whether it was proved. Call recipe_save with that version's number as version instead of a recipe, and a reason, then recipe_publish. It comes back as a new draft with the next number and is proved like any other; the history keeps every version as it was.
 
 ### What verify is for
 

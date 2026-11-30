@@ -7,13 +7,14 @@ import { stripVTControlCharacters } from "node:util"
  * to back is written once with its count. Nothing else is dropped.
  *
  * A reply has to fit a model's context and the harness's own cap on a tool
- * result, which cuts blindly. Output longer than OUTPUT_BUDGET keeps every
+ * result, which cuts blindly, and a failure is read for its errors and its end:
+ * about 6,000 tokens at most, the rest a file read away. Output longer than OUTPUT_BUDGET keeps every
  * line that names an error or a file location, with the lines around it, and
  * the last lines of the run; it says how much it left out and where the whole
  * log is, which the agent can read with its own file tools.
  */
-export const OUTPUT_BUDGET = { lines: 2_000, chars: 100_000 }
-const TAIL_LINES = 200
+export const OUTPUT_BUDGET = { lines: 400, chars: 24_000 }
+const TAIL_LINES = 80
 const AROUND = 2
 
 const ERROR_LINE =
