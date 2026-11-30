@@ -1,3 +1,4 @@
+import "./lib/scratch-git.mjs"
 /**
  * Agents' commits name the harness, model and Thread that made them (`packages/host/src/git/commit-attribution.ts`),
  * through Mako's own Git hooks, against real repositories: each hook runs the repository's own first, wherever it

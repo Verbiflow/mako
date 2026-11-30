@@ -1,3 +1,4 @@
+import "./lib/scratch-git.mjs"
 /**
  * An agent's commit names its harness, model and Thread, on the real CLI through this checkout's host: a sealed home,
  * the scripted model (no account; nothing leaves this machine) telling the harness to commit from its own shell, in a
