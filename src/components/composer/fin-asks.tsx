@@ -46,8 +46,9 @@ export function FinsNeedYou({
   )
   const notice = useThreadAsks(thread).some((ask) => isLimitAsk(ask.ask.id))
   if (visible !== false || (!needs.length && !notice)) return null
+  // A limit's notice alone needs nothing of the person: its Fins go on at the reset by themselves.
   const word = !needs.length
-    ? "Usage needs you"
+    ? "Fins wait for the reset"
     : needs.length === 1
       ? "1 Fin needs you"
       : `${needs.length} Fins need you`
@@ -89,7 +90,8 @@ export function FinAsks() {
   const key = useAcp((state) => activeAcp(state)?.key)
   const thread = useAcp((state) => activeAcp(state)?.threadId)
   const card = useShiverCardVisible(thread)
-  const asks = useThreadAsks(thread)
+  // A limit's notice asks nothing: its card says the reset and offers the next place (`LimitNoticeRow`).
+  const asks = useThreadAsks(thread).filter((ask) => !ask.limit)
   const shown = useShownFinAsks()
   // A Fin opened in its Apex says what it waits on above its own composer: the "Needs you" that opened it answers here.
   if (shown.apex && shown.asks.length)

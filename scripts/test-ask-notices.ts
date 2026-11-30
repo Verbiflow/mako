@@ -4,7 +4,6 @@ import { setImmediate as turn } from "node:timers/promises"
 import { childEntry, ThreadParentSchema } from "@mako/host/contracts/agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { NativeAgentSchema, type NativeAgent } from "@mako/host/contracts/native-agents"
-import { limitNoticeId } from "@mako/host/contracts/fin-fallback"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 
@@ -166,8 +165,6 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     agents: FINS.map((fin): NativeAgent => {
       const ask = fins[fin]
       const entry = quiet(fin)
-      // Needs-you of a Fin: its tree's limit notice, which asks nothing but that it's seen.
-      if (ask?.kind === "needs-you") return NativeAgentSchema.parse({ ...entry, child: { ...entry.child!, limitNotice: { id: ask.id, line: `Out of usage ${ask.id}`, harness: "claude" } } })
       return ask ? NativeAgentSchema.parse({ ...entry, child: { ...entry.child!, state: { kind: "blocked", question: `Fin ${fin} asks ${ask.id}`, on: "person", ask: { kind: noticeKind(ask, true), ...(ask.kind === "agent" && { named: true }), id: ask.id, options: [{ label: "Yes" }, { label: "No" }] } } } }) : entry
     }),
   })
@@ -301,9 +298,10 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
       // An ask opens, or one replaces another: a Session's own, a sign-out, a Fin's, the remote Session's, the outside app's.
       const source = choose(["own", "own", "sign-in", "fin", "fin", "remote", "outside"] as const)
       // A Session asks through its provider or Mako's tools; a Fin can ask either way too.
-      const kind = choose(source === "own" ? ["approval", "question", "agent"] as const : source === "fin" ? ["approval", "question", "agent", "needs-you"] as const : ["approval", "question", "needs-you"] as const)
+      const kind = choose(source === "own" ? ["approval", "question", "agent"] as const : source === "fin" ? ["approval", "question", "agent"] as const : ["approval", "question", "needs-you"] as const)
       const id = next("q")
-      const ask: Ask = { id: kind === "needs-you" && source === "fin" ? limitNoticeId({ harness: "claude", account: id, until: 1 }, 0) : id, kind }
+      // A Fin's tree's limit notice asks nothing of the person (`personAsks`), so a Fin's asks are its own questions.
+      const ask: Ask = { id, kind }
       if (kind === "agent") counts.agentAsks += 1
       if (kind === "needs-you" && (source === "fin" || source === "remote")) counts.needsYou += 1
       if (source === "own") {

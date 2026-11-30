@@ -429,6 +429,16 @@ export function makoToolGroup(tool: string): MakoToolGroup {
   return TOOLS.get(RENAMED.get(tool) ?? tool)?.group ?? "other"
 }
 
+/**
+ * Why a call of the server refused, in its own words (`refused: …` then its JSON's `why`): an answer that it didn't
+ * act, not a failure. Undefined for any other answer.
+ */
+export function makoRefusal(answer: string | undefined): string | undefined {
+  if (!answer?.trimStart().startsWith("refused: ")) return undefined
+  const why = text(answerOf(answer)?.["why"])
+  return why || undefined
+}
+
 /** A tool's answer as fields: its JSON, or a refusal's (`refused: …` then the JSON). */
 function answerOf(answer: string | undefined): Fields | undefined {
   const json = answer?.trim().replace(/^refused: [^\n]*\n/, "")

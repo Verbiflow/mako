@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from "react"
-import { answerFin, continueNext, nextPlace, type PersonAsk } from "@/state/fin-asks"
-import { spentUntil } from "@mako/host/contracts/account-usage"
+import { continueNext, nextPlace, type PersonAsk } from "@/state/fin-asks"
+import { resetWords, spentUntil } from "@mako/host/contracts/account-usage"
 import { useAccounts } from "@/state/accounts"
 import { harnessLabel } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 
-/** Pending work offers recovery, never acknowledgement. An informational notice may still be dismissed. */
+/**
+ * A tree's one notice while work waits for its plan's reset: when that is, that it goes on by itself then, and the
+ * next place a press takes it to now. The press is the person's whole answer; nothing else is asked, and nothing here
+ * needs acknowledging. What moved is the transcript's line, never this.
+ */
 export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: PersonAsk; compact: boolean }) {
   const [found, setFound] = useState<{ key: string; next: Awaited<ReturnType<typeof nextPlace>> }>()
   const [refresh, setRefresh] = useState(0)
@@ -27,30 +31,31 @@ export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: Pers
     void nextPlace(apex, notice).then(value => { if (current) setFound({ key, next: value }) })
     return () => { current = false }
   }, [apex, notice, active, key])
+  if (!waiting) return null
   const go = async () => {
-    if (busy) return
+    if (busy || !next?.choice) return
     setBusy(true)
-    if (waiting) {
-      if (next?.choice) {
-        request.current ??= crypto.randomUUID()
-        if (await continueNext(apex, next.choice, request.current)) request.current = undefined
-        setRefresh(value => value + 1)
-      }
-    } else await answerFin(apex, ask, { option: 0 })
+    request.current ??= crypto.randomUUID()
+    if (await continueNext(apex, next.choice, request.current)) request.current = undefined
+    setRefresh(value => value + 1)
     setBusy(false)
   }
-  const time = waiting && new Date(waiting.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+  // Its day too when that isn't today: a weekly limit's reset is days off.
+  const time = resetWords(waiting.at, Date.now())
+  const one = waiting.count === 1
   return (
     <div data-limit-notice={ask.ask.id} aria-busy={busy || undefined}
-      className="mb-1.5 bg-[color-mix(in_oklab,var(--attention)_8%,var(--raised))] px-3 py-2.5 shadow-[inset_2px_0_0_var(--attention)]">
-      <p className="text-ui text-foreground/90">{waiting ? `${waiting.count === 1 ? "1 Fin is" : `${waiting.count} Fins are`} waiting for ${harnessLabel(ask.harness)}.` : ask.question}</p>
-      {waiting ? <p data-limit-auto={waiting.at} className="mt-1 text-label text-muted-foreground">
-        {waiting.resets ? `Resets at ${time}. ${waiting.count === 1 ? "The Fin goes" : "The Fins go"} on by ${waiting.count === 1 ? "itself" : "themselves"}.` : `Next try at ${time}, automatically.`}
-      </p> : null}
-      {(!waiting || next?.choice) ? <button type="button" data-limit-seen={!waiting || undefined} data-limit-use={waiting ? next?.harness : undefined}
+      className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-raised px-3 py-2">
+      <p className="min-w-0 flex-1 text-ui text-foreground/90">
+        {`${one ? "1 Fin waits" : `${waiting.count} Fins wait`} for ${harnessLabel(ask.harness)}. `}
+        <span data-limit-auto={waiting.at} className="block text-label text-muted-foreground">
+          {waiting.resets ? `${one ? "It goes" : "They go"} on by ${one ? "itself" : "themselves"} at ${time}.` : `Next try at ${time}, by itself.`}
+        </span>
+      </p>
+      {next?.choice ? <button type="button" data-limit-use={next.harness}
         disabled={busy} onClick={() => { void go() }}
-        className={cn("pressable mt-2 flex items-center bg-foreground px-2.5 text-label font-medium text-background hover:bg-foreground/90 disabled:opacity-50", compact ? "h-9" : "h-7")}>
-        {waiting ? `Continue on ${next!.label}` : ask.ask.options?.[0]?.label ?? "Got it"}
+        className={cn("pressable flex shrink-0 items-center border border-hairline px-2.5 text-label text-foreground hover:bg-fill-hover disabled:opacity-50", compact ? "h-9" : "h-7")}>
+        {`Continue on ${next.label}`}
       </button> : null}
     </div>
   )
