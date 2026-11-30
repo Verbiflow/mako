@@ -132,13 +132,8 @@ async function check() {
   assert.equal(await selectedRow(), "changes", "the rail on Changes once it's picked")
 
   // Tabs: one 40px bar, 28px tabs in the 14px UI size, words without icons; the open one raised, the rest muted.
-  // Read once the bar's transitions have finished: five runners read Changes' background as `oklab(0 0 0 / 0)`, the
-  // first step of a colour easing from transparent, right as it opened. A failure says what was running as it was read.
-  const tabs = await evaluate(`(async () => {
+  const tabs = await evaluate(`(() => {
     const bar = document.querySelector('[data-side-rail]')
-    const easing = bar.getAnimations({ subtree: true })
-    const caught = getComputedStyle(bar.querySelector('[data-surface-id=changes]')).backgroundColor
-    await Promise.all(easing.map((animation) => animation.finished.catch(() => undefined)))
     const probe = document.createElement('span')
     probe.className = 'bg-raised text-muted-foreground'
     document.body.append(probe)
@@ -147,14 +142,14 @@ async function check() {
     probe.remove()
     const tab = (id) => { const node = bar.querySelector('[data-surface-id=' + id + ']'); const style = getComputedStyle(node); return { height: node.getBoundingClientRect().height, font: style.fontSize, background: style.backgroundColor, color: style.color, icons: node.querySelectorAll('svg').length, top: Math.round(node.getBoundingClientRect().top) } }
     const shell = (node) => { while (node && getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)') node = node.parentElement; return getComputedStyle(node).backgroundColor }
-    return { easing: easing.length, caught, bar: bar.getBoundingClientRect().height, changes: tab('changes'), files: tab('files'), raised, muted, panel: getComputedStyle(document.querySelector('.companion-panel')).backgroundColor, leftTone: shell(document.querySelector('[data-rail-top-row="inbox"]')) }
+    return { bar: bar.getBoundingClientRect().height, changes: tab('changes'), files: tab('files'), raised, muted, panel: getComputedStyle(document.querySelector('.companion-panel')).backgroundColor, leftTone: shell(document.querySelector('[data-rail-top-row="inbox"]')) }
   })()`)
   assert.equal(tabs.bar, 40, "a 40px bar")
   assert.equal(tabs.changes.height, 28, "28px tabs")
   assert.equal(tabs.changes.font, "14px", "in the 14px UI size")
   assert.equal(tabs.changes.icons + tabs.files.icons, 0, "no icons")
   assert.equal(tabs.changes.top, tabs.files.top, "on one line")
-  assert.equal(tabs.changes.background, tabs.raised, `the open tab on the raised surface (${tabs.easing} transitions running as it was read, its background then ${tabs.caught})`)
+  assert.equal(tabs.changes.background, tabs.raised, "the open tab on the raised surface")
   assert.equal(tabs.files.color, tabs.muted, "the others muted")
   assert.equal(tabs.panel, tabs.leftTone, "the panel is the shell, as the left rail is")
   await capture("desk-changes.png")
