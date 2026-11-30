@@ -1,0 +1,18 @@
+{
+  "subagent_id": "01a22de0-8f7a-7703-a43a-6e289ae0f686",
+  "attempt_id": "at1.2388b1d95ee84123a1a308c1c19d67db",
+  "parent_session_id": "01a22de0-8f44-7d93-a000-32507d4198a5",
+  "child_session_id": "01a22de0-8f7a-7703-a43a-6e289ae0f686",
+  "subagent_type": "general-purpose",
+  "description": "Read the release notes",
+  "prompt": "Read notes.md and docs/plan.md, then report which day the release ships and when the branch freezes.",
+  "status": "completed",
+  "started_at": "2026-11-30T19:13:41.245633076Z",
+  "completed_at": "2026-11-30T19:13:41.288729955Z",
+  "duration_ms": 44,
+  "tool_calls": 2,
+  "turns": 1,
+  "effective_context_source": "new",
+  "child_cwd": "/tmp/mako-pair/project",
+  "effective_model_id": "grok-4.6"
+}
