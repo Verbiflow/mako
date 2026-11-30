@@ -65,6 +65,11 @@ const { values } = parseArgs({
      * its own-host steps run, and it stays signed in when the run ends, for whoever drives it next.
      */
     "scratch-host": { type: "boolean", default: false },
+    /**
+     * The main proof's moves go to one of the person's own machines instead of the cloud's: that device's ID, a Linux
+     * machine set up to run cloud Threads ("Run cloud Threads here" on). Its way back is the same.
+     */
+    "to-device": { type: "string" },
     cloud: { type: "string" },
     /**
      * On a host of its own: the harness of the new tab and the fork begun in the cloud, each running a turn on the
@@ -172,6 +177,8 @@ if (!values["spawn-host"] && !values["scratch-host"]) throw new Error("the moves
 const { socket } = runtimeLocation(dataRoot)
 const client = randomUUID()
 const call = (channel: string, args: unknown[]) => invokeRuntime(socket, client, channel, args)
+/** The main proof's move's target past its hand-off, when it's one of the person's own machines (`--to-device`). */
+const toDevice: unknown[] = values["to-device"] ? [undefined, { device: values["to-device"] }] : []
 const run = promisify(execFile)
 
 // A host of its own, when asked: screenless, so its sign-in opens nothing on this Mac, sharing sign-ins as access alone,
@@ -443,7 +450,7 @@ async function prove(harness: string, project: string): Promise<Proved> {
   let cloudThread = ""
   let refused: string | undefined
   if (!(await timed("move to the cloud", async () => {
-    const outcome = OutcomeSchema.parse(await call("mako:thread-move", [id, move]))
+    const outcome = OutcomeSchema.parse(await call("mako:thread-move", [id, move, ...toDevice]))
     // A host of its own shares no sign-ins: a harness that can't start without one is refused before the claim.
     if (outcome.kind === "kept-here" && /couldn't start in the cloud: .* Mako Cloud has no sign-in for /.test(outcome.reason)) {
       refused = outcome.reason
@@ -460,7 +467,7 @@ async function prove(harness: string, project: string): Promise<Proved> {
   if (refused !== undefined) {
     // Taken back here whole: the same move answers the same, and a turn runs here, in the same session.
     await timed("runs here after the refusal", async () => {
-      const again = OutcomeSchema.parse(await call("mako:thread-move", [id, move]))
+      const again = OutcomeSchema.parse(await call("mako:thread-move", [id, move, ...toDevice]))
       if (again.kind !== "kept-here") throw new Error(`the same move answered ${JSON.stringify(again)}`)
       const back = randomUUID()
       await call("mako:live-prompt", [id, back, "Reply with one short sentence that includes the word BACK.", []])
@@ -472,7 +479,7 @@ async function prove(harness: string, project: string): Promise<Proved> {
     return proved()
   }
   await timed("the same move again", async () => {
-    const outcome = OutcomeSchema.parse(await call("mako:thread-move", [id, move]))
+    const outcome = OutcomeSchema.parse(await call("mako:thread-move", [id, move, ...toDevice]))
     if (outcome.kind !== "moved" || outcome.cloudThread !== cloudThread) throw new Error(`answered ${JSON.stringify(outcome)}`)
     return undefined
   })
