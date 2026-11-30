@@ -1,10 +1,15 @@
-import { Mime } from "mime/lite"
-import standardTypes from "mime/types/standard.js"
+import registeredTypes from "mime/lite"
 import { PREVIEW_OTHER_TYPES } from "./preview-media-types.js"
 import textExtensions from "text-extensions"
 
 /** The registered media types and the rest that say a preview (`preview-media-types.ts`), not the whole table. */
-const previewTypes = new Mime(standardTypes, PREVIEW_OTHER_TYPES)
+function previewType(name: string): string | null {
+  const known = registeredTypes.getType(name)
+  if (known) return known
+  const extension = name.split(/[/\\]/).at(-1)?.split(".").at(-1)?.toLowerCase() ?? ""
+  // SAFETY: Object.hasOwn just found `extension` among the table's own keys.
+  return Object.hasOwn(PREVIEW_OTHER_TYPES, extension) ? PREVIEW_OTHER_TYPES[extension as keyof typeof PREVIEW_OTHER_TYPES] : null
+}
 
 /** Shared file-format policy. Native source resolution stays with the host. */
 export type DiagnosticFormat =
@@ -102,7 +107,7 @@ export function filePreviewFormat(
 ): FilePreviewFormat | undefined {
   const name = path.split(/[?#]/)[0]?.toLowerCase() ?? ""
   const mime =
-    (mimeType || typeForPath(path, previewTypes) || "")
+    (mimeType || typeForPath(path, { getType: previewType }) || "")
       .split(";")[0]
       ?.toLowerCase() ?? ""
   // Explicit diagnostic suffixes beat the generic application/json MIME.
@@ -158,7 +163,7 @@ export function isTextFile(path: string, mime = ""): boolean {
  * XML, PDF or Office type is the full table's; anything else may be undefined. Never the type to name a file by.
  */
 export function previewTypeForPath(path: string): string | undefined {
-  return typeForPath(path, previewTypes)
+  return typeForPath(path, { getType: previewType })
 }
 
 /** A file's media type by its name in `table`, with text source taking text/plain where a media type collides. */

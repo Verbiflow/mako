@@ -9,9 +9,9 @@ import type { HostArguments } from "@mako/host/contracts/host-call-inputs"
  * checks the whole call when it's sent again (`host-call-inputs.ts`); reading that table here put every host call's
  * schema, about 94 KB, in what the desk loads before it draws.
  */
-const StartArgsSchema = z.custom<HostArguments<"mako:live-start">>((value) =>
-  z.tuple([z.string(), z.string(), z.looseObject({ conversationId: z.string(), initialRequest: z.looseObject({ id: z.string() }).optional() })])
-    .rest(z.unknown()).safeParse(value).success)
+const StartArgsRead = z.tuple([z.string(), z.string(), z.looseObject({ conversationId: z.string(), initialRequest: z.looseObject({ id: z.string() }).optional() })])
+  .rest(z.unknown())
+const StartArgsSchema = z.custom<HostArguments<"mako:live-start">>((value) => StartArgsRead.safeParse(value).success)
 const QueuedSchema = z.object({ kind: z.literal("queued"), startId: z.string(), requestId: z.string(),
   text: z.string(), attachments: z.array(PromptAttachmentSchema), tuning: SessionSettingsSchema.optional() })
 const CommandSchema = z.discriminatedUnion("kind", [
