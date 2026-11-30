@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { localWords } from "@mako/protocol/computer-words"
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream, existsSync } from "node:fs"
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises"
@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url"
 import type { Readable } from "node:stream"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
+import { hostSpawn } from "../base/host-command.js"
+import { onMac } from "../base/platform.js"
+import { childInput, endChildInput } from "@mako/sessions/child-input"
 import type { HostLogFields } from "../base/host-log.js"
 import type { MachineSetup, MachineSetupFix, MachineSetupInput, MachineSetupProblem, MachineSetupState, MachineSetupStep } from "../contracts/machine-setups.js"
 import { MACHINE_SETUP_SCRIPT } from "./machine-setup-script.js"
@@ -140,18 +143,18 @@ export function sshProblem(stderr: string, destination: string): MachineSetupSto
   if (/Permission denied \(/.test(stderr))
     return {
       problem: "ssh-key",
-      message: `${destination} didn't accept this Mac's SSH key.`,
-      fix: { kind: "run", line: `ssh-copy-id ${destination}`, why: "Adds this Mac's key there. It asks for the machine's password once." },
+      message: localWords(`${destination} didn't accept this Mac's SSH key.`),
+      fix: { kind: "run", line: `ssh-copy-id ${destination}`, why: localWords("Adds this Mac's key there. It asks for the machine's password once.") },
     }
   if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed/.test(stderr))
     return {
       problem: "ssh-host-key",
-      message: `${destination} answered with a different identity than when this Mac last connected, so Mako stopped.`,
+      message: localWords(`${destination} answered with a different identity than when this Mac last connected, so Mako stopped.`),
       fix: { kind: "run", line: `ssh ${destination}`, why: "Connect once yourself to check it's the machine you mean." },
     }
-  if (/Could not resolve hostname|Name or service not known|nodename nor servname/.test(stderr)) return { problem: "unreachable", message: `This Mac can't find ${destination}.`, fix: { kind: "retry" } }
+  if (/Could not resolve hostname|Name or service not known|nodename nor servname/.test(stderr)) return { problem: "unreachable", message: localWords(`This Mac can't find ${destination}.`), fix: { kind: "retry" } }
   if (/timed out|No route to host|Connection refused|Network is unreachable|Connection closed|Connection reset/.test(stderr))
-    return { problem: "unreachable", message: `This Mac can't reach ${destination} over SSH${last ? `: ${last.replace(/^ssh: /, "")}` : ""}.`, fix: { kind: "retry" } }
+    return { problem: "unreachable", message: localWords(`This Mac can't reach ${destination} over SSH${last ? `: ${last.replace(/^ssh: /, "")}` : ""}.`), fix: { kind: "retry" } }
   return { problem: "unreachable", message: last ? `SSH to ${destination} stopped: ${last.replace(/^ssh: /, "")}` : `SSH to ${destination} stopped.`, fix: { kind: "retry" } }
 }
 
@@ -264,9 +267,9 @@ export class MachineSetups {
       if (!target) return fail("target", `${setup.ssh} isn't an SSH destination. Write it as you'd ssh there: user@host, host, or a name from your SSH config.`)
       if (setup.name && !deviceNameOk(setup.name)) return fail("target", "A machine's name is a few letters, digits, spaces, dots or dashes.")
       const cloud = this.#deps.cloud()
-      if (!cloud) return fail("no-cloud", "Sign in to Mako on this Mac first: the machine joins the account it's signed in to.")
+      if (!cloud) return fail("no-cloud", localWords("Sign in to Mako on this Mac first: the machine joins the account it's signed in to."))
       const root = this.#deps.buildRoot()
-      if (!root) return fail("no-build", "This Mac has no build of Mako's host to send. Install an update in Settings › Updates, then try again.")
+      if (!root) return fail("no-build", localWords("This Mac has no build of Mako's host to send. Install an update in Settings › Updates, then try again."))
 
       const probed = await this.#script(target, ["probe"], { signal })
       if (signal.aborted) return fail("stopped", "Stopped.")
@@ -292,7 +295,7 @@ export class MachineSetups {
         if (sent.code !== 0) return this.#sshFailed(sent, target.destination, fail)
       }
       if (machine.build !== build) {
-        const tar = spawn("tar", ["-czf", "-", ...(process.platform === "darwin" ? ["--no-mac-metadata"] : []), "--exclude", "*.map", "--exclude", "*.d.ts", "--exclude", "*.tsbuildinfo", "-C", root, ...paths], {
+        const tar = hostSpawn("tar", ["-czf", "-", ...(onMac() ? ["--no-mac-metadata"] : []), "--exclude", "*.map", "--exclude", "*.d.ts", "--exclude", "*.tsbuildinfo", "-C", root, ...paths], {
           env: { ...process.env, COPYFILE_DISABLE: "1" },
           stdio: ["ignore", "pipe", "pipe"],
         })
@@ -402,7 +405,7 @@ export class MachineSetups {
       command,
     ]
     return new Promise((resolve) => {
-      const child = spawn(this.#deps.ssh ?? "ssh", args, { stdio: ["pipe", "pipe", "pipe"], ...(how.signal && { signal: how.signal }) })
+      const child = hostSpawn(this.#deps.ssh ?? "ssh", args, { stdio: ["pipe", "pipe", "pipe"], ...(how.signal && { signal: how.signal }) })
       const lines: string[] = []
       let stderr = ""
       let pending = ""
@@ -419,10 +422,9 @@ export class MachineSetups {
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
         stderr = (stderr + chunk).slice(-8_000)
       })
-      child.stdin.on("error", () => {})
       const { input } = how
-      if (input.kind === "text") child.stdin.end(input.text)
-      else input.stream.on("error", () => child.kill()).pipe(child.stdin)
+      if (input.kind === "text") endChildInput(child, input.text)
+      else input.stream.on("error", () => child.kill()).pipe(childInput(child))
       // No ssh here at all is said as ssh's own failure to connect.
       child.on("error", (error) => resolve({ code: "code" in error && error.code === "ENOENT" ? 255 : 1, lines, stderr: `${stderr}\nssh: ${error.message}` }))
       child.on("close", (code) => {

@@ -277,9 +277,9 @@ export const MACHINE_TOOL: ThreadToolDefinition = {
     ),
     fields: {
       action: "read, add or remove.",
-      ssh: "add, remove: how this Mac reaches it, as you'd ssh there: user@host, host, user@host:port or a name from ~/.ssh/config.",
+      ssh: localWords("add, remove: how this Mac reaches it, as you'd ssh there: user@host, host, user@host:port or a name from ~/.ssh/config."),
       name: "add: its name in the account; its hostname by default.",
-      harnesses: "add: harnesses to install there (claude, codex, opencode…); by default the ones on this Mac.",
+      harnesses: localWords("add: harnesses to install there (claude, codex, opencode…); by default the ones on this Mac."),
       clientKey: "Your own key for this: a repeat with it is the same action.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },

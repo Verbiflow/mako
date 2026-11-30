@@ -190,10 +190,9 @@ for (const file of sources) {
           throw new Error(`${channel}/${argument.getText()}: ${error.message}`)
         }
       })
-      const input = `z.tuple([${args.join(",")}])`
-      if (inputs.has(channel) && inputs.get(channel) !== input)
+      if (inputs.has(channel) && inputs.get(channel).join(",") !== args.join(","))
         throw new Error(`The renderer bridge calls ${channel} two ways`)
-      inputs.set(channel, input)
+      inputs.set(channel, args)
     }
     ts.forEachChild(node, visit)
   }
@@ -231,7 +230,7 @@ for (const file of sources) {
         })
         if (inputs.has(channel))
           throw new Error(`Duplicate host handler ${channel}`)
-        inputs.set(channel, `z.tuple([${args.join(",")}])`)
+        inputs.set(channel, args)
         const place = file.fileName.startsWith(hostSource + "/") ? file.fileName.slice(hostSource.length + 1).split("/") : []
         if (place.length < 2) throw new Error(`${channel} is declared in ${file.fileName}, outside a domain of packages/host/src`)
         owners.set(channel, place[0])
@@ -241,14 +240,25 @@ for (const file of sources) {
   }
   visit(file)
 }
-const table = [...inputs]
-  .sort(([a], [b]) => a.localeCompare(b))
-  .map(([channel, input]) => `  ${JSON.stringify(channel)}: () => ${input},`)
+/**
+ * An argument's schema that more than one call takes and is long enough to matter (the caller every agent tool names
+ * is one), written once as a builder each call's own builder calls: the table is in the desk's start set, and the same
+ * union written out for every tool was kilobytes of it. Each call still builds its schema anew when it's first used.
+ */
+const SHARED_FROM = 160
+const sorted = [...inputs].sort(([a], [b]) => a.localeCompare(b))
+const uses = new Map()
+for (const [, args] of sorted) for (const arg of args) uses.set(arg, (uses.get(arg) ?? 0) + 1)
+const shared = new Map([...uses].filter(([arg, count]) => count > 1 && arg.length >= SHARED_FROM).map(([arg], index) => [arg, `sharedInput${index + 1}`]))
+const sharedBuilders = [...shared].map(([arg, name]) => `const ${name} = () => ${arg}`).join("\n")
+const table = sorted
+  .map(([channel, args]) => `  ${JSON.stringify(channel)}: () => z.tuple([${args.map((arg) => (shared.has(arg) ? `${shared.get(arg)}()` : arg)).join(",")}]),`)
   .join("\n")
 const source = `// Generated from host handler parameter types by scripts/generate-host-inputs.mjs.
 // Regenerate after changing a handler's arguments; never edit this table by hand.
 import { z } from "zod"
 
+${shared.size ? `/** Argument schemas more than one call takes, each written once. */\n${sharedBuilders}\n` : ""}
 const inputs = {
 ${table}
 }

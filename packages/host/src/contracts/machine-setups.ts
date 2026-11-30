@@ -1,3 +1,5 @@
+import { localWords } from "@mako/protocol/computer-words"
+
 /**
  * Setting up a Linux machine of the person's own as a device of their account, from this Mac over SSH
  * (`usage/machine-setup.ts`): what Settings › Devices shows and the agents' `machine` tool answers, one fact for both
@@ -132,7 +134,7 @@ export type MachineActResult =
 export const AFTER_MACHINE = {
   approve: "Tell the person the page and the code: they approve it there, signed in to their account. Then call read with the same ssh until it's ready; don't approve it yourself.",
   underWay: "It goes on by itself (an install takes a few minutes). Call read with the same ssh to see it.",
-  failed: "Say what stopped it and its fix: a line for the person to run on this Mac, or add again, which goes on from where it stopped.",
+  failed: localWords("Say what stopped it and its fix: a line for the person to run on this Mac, or add again, which goes on from where it stopped."),
   /** Below full access a machine is the person's to add or take out, in one field: said to them as they'll find it. */
   persons: (ssh: string, action: "add" | "remove") =>
     action === "add"

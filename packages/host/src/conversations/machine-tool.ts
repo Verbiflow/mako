@@ -1,9 +1,10 @@
+import { localWords } from "@mako/protocol/computer-words"
 import { machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { MethodTable } from "../base/methods.js"
 import type { AccessTier } from "../contracts/access.js"
 import type { AgentCaller } from "../contracts/agents.js"
 import { AFTER_MACHINE, type MachineActInput, type MachineActResult, type MachineSetup } from "../contracts/machine-setups.js"
-import type { MachineSetups } from "../usage/machine-setup.js"
+import type { MachineSetups } from "../usage/index.js"
 import { OnceByKey } from "./once-by-key.js"
 
 export interface MachineToolDeps {
@@ -39,7 +40,7 @@ export class MachineTool {
     const own = caller.kind === "agent" ? this.#deps.conversationOf(caller.session) : undefined
     if (caller.kind === "agent" && !own) return { refused: "no-thread", why: "No conversation here has that Session. Call it from a Thread's mako tools, or its shell, where MAKO_SESSION_ID names it." }
     const ssh = input.ssh?.trim()
-    if (!ssh) return { refused: "no-ssh", why: "Name the machine as this Mac reaches it over SSH: user@host, host, or a name from ~/.ssh/config." }
+    if (!ssh) return { refused: "no-ssh", why: localWords("Name the machine as this Mac reaches it over SSH: user@host, host, or a name from ~/.ssh/config.") }
     if (own && this.#deps.tier(own) !== "full") return { refused: "the-persons", why: AFTER_MACHINE.persons(ssh, input.action) }
     const key = `${caller.kind === "agent" ? caller.session : "person"}\0${input.clientKey}\0${input.action}\0${ssh}`
     return this.#once.run(key, () => this.run({ ...input, ssh }))
@@ -51,7 +52,7 @@ export class MachineTool {
     if (input.action === "remove") {
       const removed = await setups.remove(input.ssh)
       if ("left" in removed) return { outcome: "removed", left: removed.left }
-      return { refused: "failed", why: removed.fix.kind === "run" ? `${removed.message} ${removed.fix.why} On this Mac: ${removed.fix.line}` : removed.message }
+      return { refused: "failed", why: removed.fix.kind === "run" ? localWords(`${removed.message} ${removed.fix.why} On this Mac: ${removed.fix.line}`) : removed.message }
     }
     const started = setups.start({ ssh: input.ssh, ...(input.name && { name: input.name }), ...(input.harnesses && { harnesses: input.harnesses }) })
     const stop = new AbortController()

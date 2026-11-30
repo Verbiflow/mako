@@ -1,3 +1,4 @@
+import { localWords } from "@mako/protocol/computer-words"
 import { useState, type FormEvent } from "react"
 import { ArrowUpRightIcon, CheckIcon } from "lucide-react"
 import {
@@ -72,7 +73,7 @@ export function SshSetup({
       >
         <input
           data-machine-ssh-target
-          aria-label="How this Mac reaches it over SSH"
+          aria-label={localWords("How this Mac reaches it over SSH")}
           autoFocus
           spellCheck={false}
           autoCapitalize="off"
@@ -264,9 +265,7 @@ export function SshSetup({
         )
       ) : (
         <p className="text-label leading-relaxed text-pretty text-faint">
-          How you'd ssh there from this Mac, with your key. Mako installs its
-          host there as that user, with the agents this Mac has, and the machine
-          joins once you approve its code.
+          {localWords("How you'd ssh there from this Mac, with your key. Mako installs its host there as that user, with the agents this Mac has, and the machine joins once you approve its code.")}
         </p>
       )}
     </div>

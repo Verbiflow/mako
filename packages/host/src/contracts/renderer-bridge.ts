@@ -696,7 +696,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudDeviceRemove: (id: string) => invokeTrustedHost<CloudAccount>("mako:cloud-device-remove", id),
     /** `mako:machine-setups`, `-setup-start` and `-setup-stop`, one member so the desk's start set carries one line. */
     // SAFETY: `MachineSetupCall` pairs each call with its channel's argument and answer, and the host's schema checks both.
-    machineSetup: ((call: string, arg?: MachineSetupInput | string) => invokeTrustedHost(`mako:machine-${call}`, ...(arg === undefined ? [] : [arg]))) as MachineSetupCall,
+    machineSetup: ((call = "setups", arg?: MachineSetupInput | string) => invokeTrustedHost(`mako:machine-${call}`, ...(arg === undefined ? [] : [arg]))) as MachineSetupCall,
     /* The browsers signed in to the account on the cloud's pages, and signing them out. */
     cloudBrowserSessions: () => invokeTrustedHost<CloudBrowserSession[]>("mako:cloud-browser-sessions"),
     cloudBrowserSessionEnd: (id: string) => invokeTrustedHost<void>("mako:cloud-browser-session-end", id),
