@@ -118,3 +118,18 @@ export interface RecipeAuthority {
 export function recipeFits(json: string): boolean {
   return new TextEncoder().encode(json).length <= RECIPE_WIRE_BYTES
 }
+
+/**
+ * A project's repository as two spellings of it compare: its host and path without case, without a trailing slash or
+ * `.git`. A `recipes-changed` word names the repository as its writer does (a machine as its link says), and a device
+ * matches it to the stores it mirrors by this, never by the text.
+ */
+export function recipeRepositoryKey(repository: string): string {
+  const text = repository.trim().replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, "")
+  try {
+    const url = new URL(text)
+    return `${url.hostname}${url.pathname.replace(/\/+$/, "")}`.toLowerCase()
+  } catch {
+    return text.toLowerCase()
+  }
+}

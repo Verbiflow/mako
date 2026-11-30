@@ -174,6 +174,9 @@ test("when a conversation moved is its journal's last write at a new revision: a
   }
 })
 
+/** `last-moved.json` as a test reads it back: each conversation's revision, stamp and, unsettled, when it was kept. */
+const KeptStampsSchema = z.object({ moved: z.record(z.string(), z.array(z.number().nullable())) })
+
 test("a stamp read before its turn's write landed is read again for a moment, and once after a restart; a conversation forgotten leaves the stamps", async () => {
   const root = mkdtempSync(join(tmpdir(), "mako-last-moved-settle-"))
   try {
@@ -213,7 +216,7 @@ test("a stamp read before its turn's write landed is read again for a moment, an
     journal("c-2", clock.now)
     assert.equal(lastMoved(restarted, "c-2", 5), landed, "and then it holds")
     restarted.moved.save()
-    const kept = JSON.parse(readFileSync(join(root, LAST_MOVED_FILE), "utf8")) as { moved: Record<string, unknown> }
+    const kept = KeptStampsSchema.parse(JSON.parse(readFileSync(join(root, LAST_MOVED_FILE), "utf8")))
     assert.deepEqual(Object.keys(kept.moved), ["c-2"], "the forgotten conversation's stamp went with its journal")
   } finally {
     rmSync(root, { recursive: true, force: true })
