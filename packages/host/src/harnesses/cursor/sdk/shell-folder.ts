@@ -79,7 +79,7 @@ function routePipedCommand(child: ChildProcess, cwd: string, route: ShellRoute):
 }
 
 /** What a shell command's route says to do with it (`routeShellCall`). */
-export type ShellRoute = (command: string, cwd: string) => { kind: "allow" } | { kind: "warn" | "deny"; message: string } | undefined
+export type ShellRoute = (command: string, cwd: string) => { kind: "allow" } | { kind: "warn" | "deny"; message: string; rule?: string } | undefined
 
 /** `spawn(command, args, options)` with a folder; other call shapes are not shells the SDK starts. */
 const ShellSpawnSchema = z.tuple([z.string(), z.array(z.string()), z.looseObject({ cwd: z.string() })]).rest(z.unknown())
@@ -97,7 +97,24 @@ type ForwardedSpawn = (...parameters: unknown[]) => ChildProcess
  * command runs in the workspace. Other processes are left to fail as they
  * would.
  */
-export function guardShellFolder(workspace: () => string | undefined, warn: (message: string) => void, route?: ShellRoute): void {
+/**
+ * A route whose note is said once: Cursor's guard answers every matching command, so a warning repeated on each became
+ * noise (`CallNotes` holds Claude to the same). A refusal is the answer to its call, every time.
+ */
+export function noteOnce(route: ShellRoute): ShellRoute {
+  const said = new Set<string>()
+  return (command, cwd) => {
+    const decision = route(command, cwd)
+    if (decision?.kind !== "warn") return decision
+    const key = decision.rule ?? decision.message
+    if (said.has(key)) return { kind: "allow" }
+    said.add(key)
+    return decision
+  }
+}
+
+export function guardShellFolder(workspace: () => string | undefined, warn: (message: string) => void, routeEach?: ShellRoute): void {
+  const route = routeEach && noteOnce(routeEach)
   const require = createRequire(import.meta.url)
   const childProcess: typeof import("node:child_process") = require("node:child_process")
   // SAFETY: every `spawn` overload accepts the arguments its caller passed,

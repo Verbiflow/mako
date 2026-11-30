@@ -3842,6 +3842,8 @@ const inputs = {
       z.object({
         action: z.union([
           z.literal("file"),
+          z.literal("status"),
+          z.literal("unread"),
           z.literal("rename"),
           z.literal("archive"),
           z.literal("restore"),
@@ -3849,6 +3851,15 @@ const inputs = {
         ]),
         title: z.string().optional(),
         apex: z.string().optional(),
+        status: z
+          .union([
+            z.literal("done"),
+            z.literal("none"),
+            z.literal("backlog"),
+            z.literal("in-progress"),
+            z.literal("in-review"),
+          ])
+          .optional(),
         conversation: z.string().optional(),
         clientKey: z.string(),
       }),

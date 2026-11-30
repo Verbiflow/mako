@@ -6,6 +6,7 @@ import { join } from "node:path"
 import {
   guardShellFolder,
   movedShellCommand,
+  noteOnce,
   shellCommandIndex,
 } from "@mako/host/harnesses/cursor/sdk/shell-folder"
 import { routeShellCall } from "@mako/host/contracts/native-calls"
@@ -77,7 +78,9 @@ try {
     assert.equal(denied.code, 1, `${shell}: a denied command fails`)
     const warned = await run(shell, [...args, "lsof -i :1 ; echo it-ran"], workspace)
     assert.ok(warned.stdout.includes("it-ran"), `${shell}: a warned command runs`)
-    assert.match(warned.stderr, /Call `port_holder\(\{"port":1\}\)` instead: it names who holds the port/, `${shell}: and the agent reads the note, naming the call to make`)
+    // Said once per agent: the first shell hears the note, the rest run the same command without it.
+    if (shell === shells[0]?.[0]) assert.match(warned.stderr, /Call `port_holder\(\{"port":1\}\)` instead: it names who holds the port/, `${shell}: and the agent reads the note, naming the call to make`)
+    else assert.doesNotMatch(warned.stderr, /port_holder/, `${shell}: a note it heard isn't said again`)
     const plain = await run(shell, [...args, "echo plain"], workspace)
     assert.ok(plain.stdout.includes("plain") && !plain.stderr.trim(), `${shell}: an ordinary command is untouched`)
   }
@@ -101,8 +104,11 @@ try {
   assert.ok(!pipedDenied.stdout.includes("SHOULD-NOT-RUN"), "a piped command routing denies doesn't run")
   assert.match(pipedDenied.stderr, /Call pull_request_merge instead/)
   assert.equal(pipedDenied.code, 1)
-  const pipedWarned = await piped("lsof -i :1 ; echo it-ran")
-  assert.ok(pipedWarned.stdout.includes("it-ran") && /port_holder/.test(pipedWarned.stderr), "a piped command routing warns of runs after its note")
+  // Its rule's note was said above, so the piped command only runs; a rule not yet heard is said here.
+  const pipedWarned = await piped("lsof -i :2 ; echo it-ran")
+  assert.ok(pipedWarned.stdout.includes("it-ran") && !/port_holder/.test(pipedWarned.stderr), "a piped command whose rule's note was heard runs without it")
+  const pipedNoted = await piped("gh run list >/dev/null 2>&1 ; echo it-ran")
+  assert.ok(pipedNoted.stdout.includes("it-ran") && /pull_request_status/.test(pipedNoted.stderr), "a piped command routing warns of runs after its note")
   const pipedPlain = await piped("echo plain-piped")
   assert.ok(pipedPlain.stdout.includes("plain-piped") && !pipedPlain.stderr.trim(), "an ordinary piped command is untouched")
 
@@ -110,5 +116,13 @@ try {
   assert.match(quoted.stderr, /\/tmp\/it's gone was deleted/, "a quote in a folder name cannot break the notice")
 } finally {
   rmSync(root, { recursive: true, force: true })
+}
+{
+  // A note is said once per agent; a refusal every time.
+  const once = noteOnce((command) => command.startsWith("warn") ? { kind: "warn", message: "use the tool" } : command.startsWith("deny") ? { kind: "deny", message: "no" } : { kind: "allow" })
+  assert.equal(once("warn a", "/")?.kind, "warn")
+  assert.equal(once("warn b", "/")?.kind, "allow", "the same note isn't said again")
+  assert.equal(once("deny a", "/")?.kind, "deny")
+  assert.equal(once("deny a", "/")?.kind, "deny", "a refusal stands every time")
 }
 console.log("Cursor shell folder: a shell whose folder was deleted refuses its command, names both folders and moves to the workspace; a routed command is refused or noted; other spawns are untouched")

@@ -1045,7 +1045,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_wait",
-      description: `Wait up to ${WAIT_WORDS} for a ${FIN_WORD}'s next report. You rarely need it: reports wake you, so end your turn instead. When your next step can't go on without one ${FIN_WORD}'s result, start it with mode wait rather than calling this.`,
+      description: `Hold this call up to ${WAIT_WORDS} for a ${FIN_WORD}'s next report, for a result due within that. Which wait: a ${FIN_WORD} you're starting whose result your next step needs, agents_start mode wait; anything longer (${FIN_WORD}s, a pull request, a time), the wait tool, then end your turn; this, only for a report due in seconds. Reports wake you anyway.`,
       fields: { children: `Names or Thread IDs; all your ${FIN_WORD}s when absent.`, timeoutMs: `At most ${WAIT_LIMIT_MS}.`, after: "The cursor an earlier wait returned." },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

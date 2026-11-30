@@ -47,7 +47,7 @@ export type ThreadsMoveResult =
   | ThreadMoveRefused
 
 /** What the app does to a Thread from its menu, for `thread`: `file` is Part of an Apex, `unfile` its Undo. */
-export type ThreadAction = "rename" | "archive" | "restore" | "file" | "unfile"
+export type ThreadAction = "rename" | "archive" | "restore" | "file" | "unfile" | "status" | "unread"
 
 export interface ThreadActInput {
   action: ThreadAction
@@ -55,13 +55,15 @@ export interface ThreadActInput {
   title?: string
   /** File: the Apex by its name, handle or Thread ID, as `apex list` names it. */
   apex?: string
+  /** Status: where the Thread's work stands, or none to clear it. */
+  status?: "backlog" | "in-progress" | "in-review" | "done" | "none"
   /** The person's own call only (a shell outside any Thread): the conversation whose Thread it is. An agent acts on its own. */
   conversation?: string
   /** The caller's own key for this: a repeat with it is the same action. */
   clientKey: string
 }
 
-export type ThreadActRefusal = "unavailable" | "no-thread" | "not-yours" | "no-title" | "no-apex" | "failed"
+export type ThreadActRefusal = "unavailable" | "no-thread" | "not-yours" | "no-title" | "no-apex" | "no-status" | "failed"
 
 export type ThreadActResult =
   | { outcome: "renamed"; title: string }
@@ -69,6 +71,7 @@ export type ThreadActResult =
   | { outcome: "restored" }
   | { outcome: "filed"; apex: string; fin: string; next: string }
   | { outcome: "unfiled" }
+  | { outcome: "marked"; status?: string | null; unread?: boolean }
   | { outcome: "asked"; ask: string; next: string }
   | { refused: ThreadActRefusal; why: string }
 
@@ -83,7 +86,7 @@ export interface SettingsInput {
 }
 
 export type SettingsResult =
-  | { outcome: "read"; settings: { handOff: JsonValue; conversations: JsonValue; harnessOrder: JsonValue; keepAwake: JsonValue; commitAttribution: JsonValue } }
+  | { outcome: "read"; settings: { handOff: JsonValue; conversations: JsonValue; harnessOrder: JsonValue; keepAwake: JsonValue; commitAttribution: JsonValue; theme: string } }
   /** `note`: kept, but it can't take effect yet, and why. */
   | { outcome: "set"; setting: string; value: boolean | string | string[]; note?: string }
   | { outcome: "asked"; ask: string; next: string }
@@ -217,9 +220,10 @@ export const THREAD_ACT_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "thread",
-    description: "Rename, Archive or Restore this Thread, or file it under an Apex, as its menu does in the app. Call it when the person asks, or to give this Thread the title its work earned. On full access it happens now; on other access Mako asks the person first. Archive once the work is finished: it leaves the list, and a turn still running stops. file makes this Thread one of that Apex's Fins, history and all; unfile takes a filed Thread back out.",
+    description: "Rename, Archive or Restore this Thread, or file it under an Apex, as its menu does in the app. Call it when the person asks, or to give this Thread the title its work earned. On full access it happens now; on other access Mako asks the person first. Archive once the work is finished: it leaves the list, and a turn still running stops. file makes this Thread one of that Apex's Fins, history and all; unfile takes a filed Thread back out. status (backlog, in-progress, in-review, done, none) and unread mark it in the list, at once.",
     fields: {
-      action: "rename, archive, restore, file or unfile.",
+      action: "rename, archive, restore, file, unfile, status or unread.",
+      status: "status: backlog, in-progress, in-review, done or none.",
       title: "rename: the new title.",
       apex: "file: the Apex by name or handle; apex list names them.",
       clientKey: "Your own key for this: a repeat with it is the same action.",
@@ -234,11 +238,11 @@ export const SETTINGS_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "settings",
-    description: "Read or change the settings an agent may change for the person, as Settings does: hand-off-on-sleep, continue-after-restart, harness-order, commit-model, commit-attribution (whether agents' commits and pull requests name the harness, model and Thread), keep-awake and keep-awake-lid-closed. Call it when the person asks for one of these. read answers at once; set happens now on full access, and on other access Mako asks the person first. Sign-ins, access and spend are the person's own: this can't change them.",
+    description: "Read or change the settings an agent may change for the person, as Settings does: hand-off-on-sleep, continue-after-restart, harness-order, commit-model, commit-attribution (whether agents' commits and pull requests name the harness, model and Thread), keep-awake, keep-awake-lid-closed and theme. Call it when the person asks for one of these. read answers at once; set happens now on full access, and on other access Mako asks the person first. Sign-ins, access and spend are the person's own: this can't change them.",
     fields: {
       action: "read or set.",
       setting: "set: which one.",
-      value: "set: true or false, a list of harnesses first to last, or a model.",
+      value: "set: true or false, a list of harnesses first to last, a model, or system, light or dark.",
       clientKey: "Your own key for this: a repeat with it is the same change.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
