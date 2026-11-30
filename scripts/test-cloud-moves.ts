@@ -413,10 +413,12 @@ try {
   // again; one it heard a change in, or lost events for, is.
   {
     let reads = 0
+    let carries = 0
     const counted = new Git()
     const run = counted.run.bind(counted)
     counted.run = (options) => {
       if (options.args.includes("add") && options.args.includes("--all")) reads++
+      if (options.args.includes("update-index") && options.args.includes("--index-info")) carries++
       return run(options)
     }
     const history = (heard: { paths: string[]; lost: string[] }) => ({ mark: async () => ({ id: "1", at: "1" }), since: async () => ({ ...heard, ignored: [] }) })
@@ -424,15 +426,18 @@ try {
       const s = setup(name, { make: (base) => ({ ...base, git: counted, fileHistory: () => history({ paths: [...heard.paths], lost: [...heard.lost] }) }) })
       assert.equal((await s.moves.move(s.conversation, move())).kind, "moved", name)
       assert.ok(reads >= 1, `${name}: read ahead`)
-      if (after === 0) assert.equal(reads, 1, `${name}: not read again after the release`)
-      else assert.equal(reads, 2, `${name}: read again after the release`)
+      // Heard or lost: read again before the release (the change goes ahead) and after it.
+      if (after === 0) assert.equal(reads, 1, `${name}: not read again before or after the release`)
+      if (after === 0) assert.equal(carries, 1, `${name}: its carry made once, ahead, and not again`)
+      else assert.equal(reads, 3, `${name}: read again before and after the release`)
       reads = 0
+      carries = 0
     }
     // A history that doesn't answer (fseventsd minutes behind) is waited on half a second, then Git reads it.
     const stuck = setup("quiet-stuck", { make: (base) => ({ ...base, git: counted, fileHistory: () => ({ mark: async () => ({ id: "1", at: "1" }), since: () => new Promise<never>(() => undefined) }) }) })
     const began = Date.now()
     assert.equal((await stuck.moves.move(stuck.conversation, move())).kind, "moved", "quiet-stuck")
-    assert.equal(reads, 2, "quiet-stuck: read again after the release")
+    assert.equal(reads, 3, "quiet-stuck: read again before and after the release")
     assert.ok(Date.now() - began < 30_000, "and the move didn't wait on the history")
   }
 
