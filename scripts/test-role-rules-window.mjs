@@ -92,10 +92,16 @@ async function checkWindow() {
       }
       return { x: Math.round(before.x + before.width / 2), y: Math.round(before.y + before.height / 2) }
     })()`)
+  // A press is the page's own click on a target proved uncovered where it stands. Synthetic presses were the last of this
+  // check's input through the runner: CI's Linux runner dropped them now and then (#1207, #1214, #1217, #1220 moved the
+  // field's focus, its blur and Escape to the page for it), and a toggle that never got its press left the preview
+  // shut, "UI condition timed out: [data-role-preview=forFins]", with the page otherwise as it should be. What a press
+  // checks here is what the toggle opens, not the runner's input.
   const press = async (selector) => {
     const point = await settle(selector)
-    for (const type of ["mousePressed", "mouseReleased"])
-      await page.debugger.sendCommand("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point })
+    const at = await evaluate(`(() => { const found = document.querySelector(${JSON.stringify(selector)}); const top = document.elementFromPoint(${point.x}, ${point.y}); return found.contains(top) ? "" : top?.outerHTML.slice(0, 120) ?? "nothing" })()`)
+    if (at) throw new Error(`Something covers ${selector} at ${JSON.stringify(point)}: ${at}`)
+    await evaluate(`document.querySelector(${JSON.stringify(selector)}).click(), true`)
     return point
   }
   const field = (role) => `[data-role-rules=${role}] textarea`
@@ -204,12 +210,18 @@ async function checkWindow() {
     window.setSize(390, 844)
     await window.loadURL(`${process.env.MAKO_ROLE_RULES_URL}scripts/phone-fins.html`)
     const phone = (role) => `textarea[data-role-rules=${role}]`
+    // Focus and leave a phone field from the page, as the desk's are (`focusField`, `leaveField`).
+    const focusPhone = async (role) => {
+      await press(phone(role))
+      await evaluate(`(() => { const found = document.querySelector(${JSON.stringify(phone(role))}); found.focus(); found.setSelectionRange(found.value.length, found.value.length) })()`)
+      assert.ok(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(phone(role))})`), `the phone's ${role} field takes focus`)
+    }
     await until(`document.querySelector(${JSON.stringify(phone("forFins"))}) !== null`, "the phone's fields render")
-    await press(phone("forFins"))
+    await focusPhone("forFins")
     await page.debugger.sendCommand("Input.insertText", { text: "Run the tests you touch before you report." })
-    await press(phone("forApexes"))
+    await focusPhone("forApexes")
     await page.debugger.sendCommand("Input.insertText", { text: "Ask me before starting more than four Fins." })
-    await press("header h1")
+    await leaveField()
     await until(`window.accountPreferences()["fins.forFins"] === "Run the tests you touch before you report." && window.accountPreferences()["fins.forApexes"] === "Ask me before starting more than four Fins."`, "the phone saved both to the account")
     assert.equal((await saved()).rules.length, 3, "the model rules are kept")
     const toggles = await evaluate(`[...document.querySelectorAll("button[aria-expanded]")].map((button) => button.innerText.trim())`)
@@ -220,9 +232,9 @@ async function checkWindow() {
     await capture("phone-dark.png", phone("forFins"))
     await window.loadURL(`${process.env.MAKO_ROLE_RULES_URL}scripts/phone-fins.html?theme=light`)
     await until(`document.querySelector(${JSON.stringify(phone("forFins"))}) !== null`)
-    await press(phone("forFins"))
+    await focusPhone("forFins")
     await page.debugger.sendCommand("Input.insertText", { text: "Run the tests you touch before you report." })
-    await press("header h1")
+    await leaveField()
     await press(`button[aria-expanded]`)
     await until(`document.querySelector("[data-role-preview=forFins]") !== null`)
     await capture("phone-light.png", phone("forFins"))
