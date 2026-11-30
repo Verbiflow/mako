@@ -1,4 +1,4 @@
-import { fileMimeTypeForPath } from "@mako/host/contracts/file-preview"
+import { mediaTypeForPath } from "@/lib/media-types"
 import { z } from "zod"
 import { TranscriptAttachments } from "./attachment-collection"
 import { markdownMedia } from "@/lib/transcript-media"
@@ -114,7 +114,7 @@ export function Paragraph({
       if (entry.tagName === "img") attachments.push(markdownMedia(href, properties.data.alt))
       else {
         const target = markdownFileTarget(href)
-        if (target) attachments.push({ type: "attachment", id: target.path, name: target.path.split("/").at(-1) ?? target.path, mimeType: fileMimeTypeForPath(target.path) ?? "application/octet-stream", source: { kind: "file", path: target.path } })
+        if (target) attachments.push({ type: "attachment", id: target.path, name: target.path.split("/").at(-1) ?? target.path, mimeType: mediaTypeForPath(target.path) ?? "application/octet-stream", source: { kind: "file", path: target.path } })
       }
     }
     return <TranscriptAttachments attachments={attachments} />

@@ -350,7 +350,8 @@ export const viewer = {
       // A `path#section` link resolves its heading to a line once the file is
       // read, so both source and preview scroll to it.
       const anchored =
-        anchor && line === undefined ? anchorLine(file.contents, anchor) : undefined
+        anchor && line === undefined ? await anchorLine(file.contents, anchor) : undefined
+      if (!requestIsCurrent(document.id, mine)) return
       if (anchored !== undefined) patch.line = anchored
       if (!document.file && file.artifactPreview && line === undefined && anchored === undefined) patch.renderMode = "preview"
       // A request that named a file without its directory is answered by the
