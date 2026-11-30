@@ -95,7 +95,7 @@ import type { CloudTurnOn } from "./cloud-turn-on.js"
 import type { SetupFix, SimulatorSetup } from "./simulator-setup.js"
 import type { SimulatorsActInput, SimulatorsActResult, SimulatorsListed, SimulatorsOpenInput, SimulatorsOpenResult, SimulatorsReleaseInput, SimulatorsReleaseResult, SimulatorsWatchInput, SimulatorsWatchResult } from "./simulators.js"
 import type { CloudSignInHarness, CloudSignInsState } from "./cloud-sign-ins.js"
-import type { GitHubSignInEnd, GitHubSignInStart } from "./github-sign-in.js"
+import type { GitHubCliInstall, GitHubSignInEnd, GitHubSignInStart } from "./github-sign-in.js"
 import type { SignInHolders } from "./sign-in-holders.js"
 import type { CarriedFilesView } from "./cloud-carried-files.js"
 import type { GitHubTokenListing } from "./github-person.js"
@@ -1094,6 +1094,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     githubStatus: () => invokeTrustedHost<GitHubStatus>("mako:github-status"),
     /* Signs `gh` in on this Mac through GitHub's device page: the code to enter, then the end once GitHub confirms. */
     githubSignIn: () => invokeTrustedHost<GitHubSignInStart>("mako:github-sign-in"),
+    /* Installs the GitHub CLI for the person: Homebrew where it's there, else GitHub's own release. */
+    githubCliInstall: () => invokeTrustedHost<GitHubCliInstall>("mako:github-cli-install"),
     githubSignInFinished: () => invokeTrustedHost<GitHubSignInEnd>("mako:github-sign-in-finished"),
     githubSignInCancel: () => invokeTrustedHost<void>("mako:github-sign-in-cancel"),
     pullRequest: () =>

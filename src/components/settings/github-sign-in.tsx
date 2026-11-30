@@ -6,7 +6,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { github, useGitHub } from "@/state/github"
 import { localWords } from "@mako/protocol/computer-words"
 
-type Step = { kind: "idle" } | { kind: "starting" } | { kind: "code"; code: string; url: string; copied: boolean } | { kind: "failed"; reason: string }
+type Step = { kind: "idle" } | { kind: "installing" } | { kind: "starting" } | { kind: "code"; code: string; url: string; copied: boolean } | { kind: "failed"; reason: string }
 
 /**
  * GitHub on this Mac: who `gh` is signed in as, or one button that signs it in. Mako runs gh's own device sign-in, shows
@@ -35,25 +35,41 @@ export function GitHubOnThisMac() {
       setStep({ kind: "failed", reason: error instanceof Error ? error.message : String(error) })
     }
   }
+  const install = async () => {
+    setStep({ kind: "installing" })
+    try {
+      await github.installCli()
+      setStep({ kind: "idle" })
+    } catch (error) {
+      setStep({ kind: "failed", reason: error instanceof Error ? error.message : String(error) })
+    }
+  }
   const cancel = async () => {
     await github.cancelSignIn().catch(() => undefined)
     setStep({ kind: "idle" })
   }
   const description = signedIn
     ? localWords(`Signed in as @${status.login ?? "you"}. Pull requests, pushes and clones on this Mac use it.`)
-    : status?.installed === false
-      ? localWords("Mako uses the GitHub CLI's sign-in. Install it with Homebrew (brew install gh), then sign in here.")
-      : step.kind === "code"
-        ? localWords("Enter this code on the GitHub page that opened. It's copied already.")
-        : step.kind === "failed"
-          ? step.reason
+    : step.kind === "failed"
+      ? step.reason
+      : status?.installed === false
+        ? step.kind === "installing"
+          ? localWords("Installing the GitHub CLI…")
+          : localWords("Mako uses the GitHub CLI's sign-in. Install it here, then sign in.")
+        : step.kind === "code"
+          ? localWords("Enter this code on the GitHub page that opened. It's copied already.")
           : localWords("Sign in once and Mako opens pull requests, pushes and clones as you.")
   return (
     <section className="flex flex-col gap-3" data-github-on-this-mac>
       <h3 className="text-ui font-medium">{localWords("GitHub on this Mac")}</h3>
       <ListCard>
         <SettingRow title={signedIn ? "Connected" : "Not connected"} description={description}>
-          {signedIn || status?.installed === false ? null : step.kind === "code" ? (
+          {signedIn ? null : status?.installed === false ? (
+            <Action size="xs" tone="solid" disabled={step.kind === "installing"} onClick={() => void install()}>
+              {step.kind === "installing" ? <Spinner className="size-3" /> : null}
+              {step.kind === "installing" ? "Installing…" : step.kind === "failed" ? "Try again" : "Install GitHub CLI"}
+            </Action>
+          ) : step.kind === "code" ? (
             <div className="flex items-center gap-2">
               <code className="font-mono text-ui tracking-wider">{step.code}</code>
               <Action

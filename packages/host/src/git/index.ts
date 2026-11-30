@@ -6,6 +6,7 @@ import { installGitIpc, openUtilityModels, type GitTab, type HarnessOrderPrefere
 import { UtilityWork } from "./utility-work.js"
 import type { RecordHelperRun } from "./helper-tally.js"
 import { GitHubSignIn } from "./github-sign-in.js"
+import { installGitHubCli } from "./github-cli-install.js"
 import { forgetGitHubReads, githubApi, githubStatus, githubViewer, listPulls, listRemoteBranches, pullForBranch, repoAvatar, userAvatar, type CreatePullOptions } from "./github.js"
 import { mergePullRequest, openPullRequest, rerunFailedChecks, type PersonOf } from "./pull-requests.js"
 import type { MergeMethod } from "../contracts/git-actions.js"
@@ -55,6 +56,12 @@ export function declareGitMethods(methods: MethodTable, { worktrees, withHost, g
   // Connect GitHub finishes here: gh's own device sign-in, its code shown in Mako, GitHub's page in the browser.
   const signIn = new GitHubSignIn({ done: () => forgetGitHubReads() })
   methods.handle("mako:github-sign-in", () => signIn.start())
+  // No GitHub CLI: Mako installs it, so Connect GitHub never stops at a command for the person to run.
+  methods.handle("mako:github-cli-install", async () => {
+    const installed = await installGitHubCli()
+    await forgetGitHubReads()
+    return installed
+  })
   methods.handle("mako:github-sign-in-finished", () => signIn.finished())
   methods.handle("mako:github-sign-in-cancel", () => signIn.cancel())
   methods.handle("mako:pull-request", () => withHost((h) => pullForBranch(h.gitWorkspace)))

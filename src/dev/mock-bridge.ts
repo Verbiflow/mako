@@ -2007,6 +2007,10 @@ export function installMockBridge() {
     revealPlugins: async () => {},
     // `?github=off` is a desk whose gh CLI isn't signed in, and `?github=other` one signed in as someone else.
     githubSignIn: async () => ({ code: "ABCD-1234", url: "https://github.com/login/device" }),
+    githubCliInstall: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1200))
+      return { via: "homebrew" as const }
+    },
     githubSignInFinished: async () => {
       await new Promise((resolve) => setTimeout(resolve, 1500))
       return { signedIn: true as const }
