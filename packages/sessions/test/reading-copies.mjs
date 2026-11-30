@@ -558,3 +558,63 @@ test("from a gateway without the current versions at once, a copy is pulled, and
     await rm(folder, { recursive: true, force: true })
   }
 })
+
+test("a copy written whose capture didn't land is captured at the next look, and after a restart: its header's stamp alone doesn't say the store holds it", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-reading-copies-uncaptured-"))
+  const { RecordStore } = await import("../dist/record-store.js")
+  const capture = RecordStore.prototype.capture
+  try {
+    const entries = [turn(1)]
+    let stamp = "n:1"
+    const views = { view: async () => sessionView("s-1", entries), stamp: () => stamp, translator: () => "t-1" }
+    let now = 5_000_000
+    const remote = new MemoryRemote("gateway/d-1")
+    const link = { id: "d-1", base: "https://cloud.test/v1/devices/d-1/records", authorization: "Bearer a" }
+    const scope = { sessions: [{ harness: "claude", nativeId: "s-1", path: "/rail/s-1.jsonl", thread: "t-1", busy: true, tier: "now" }], paused: false }
+    const copies = new ReadingCopies(folder, views, () => {}, { now: () => now, remote: () => remote })
+    copies.scope(scope)
+    copies.link(link)
+    await copies.settled()
+    assert.equal(remote.pushed.length, 1)
+
+    // The copy is written for its next turn, and its capture fails (a full disk, the store locked, the host stopped).
+    entries.push(turn(2))
+    stamp = "n:2"
+    now += 5_000
+    let failing = true
+    RecordStore.prototype.capture = function (...args) {
+      if (failing) throw new Error("the disk is full")
+      return capture.apply(this, args)
+    }
+    copies.scope({ ...scope })
+    await copies.settled()
+    assert.equal(remote.pushed.length, 1, "nothing captured, nothing sent")
+    failing = false
+    now += 5_000
+    copies.scope({ ...scope })
+    await copies.settled()
+    assert.equal(remote.pushed.length, 2, "the next look captures and sends it")
+    copies.stop()
+
+    // The same after a restart: a capture cut short by the host stopping.
+    entries.push(turn(3))
+    stamp = "n:3"
+    now += 5_000
+    failing = true
+    const before = new ReadingCopies(folder, views, () => {}, { now: () => now, remote: () => remote })
+    before.scope({ ...scope })
+    before.link(link)
+    await before.settled()
+    before.stop()
+    failing = false
+    const after = new ReadingCopies(folder, views, () => {}, { now: () => now, remote: () => remote })
+    after.scope({ ...scope })
+    after.link(link)
+    await after.settled()
+    assert.equal(remote.pushed.length, 3, "captured and sent after the restart")
+    after.stop()
+  } finally {
+    RecordStore.prototype.capture = capture
+    await rm(folder, { recursive: true, force: true })
+  }
+})

@@ -87,6 +87,14 @@ export function copyFile(folder: string, harness: string, nativeId: string): str
   return join(folder, "files", copyName(harness, nativeId))
 }
 
+/**
+ * Beside a copy while it's written and until its capture lands: a copy whose header is newer than what the store holds
+ * says so by it, and is written and captured again rather than taken as held (`ReadingCopies.#fromFile`).
+ */
+function uncapturedMark(file: string): string {
+  return `${file}.uncaptured`
+}
+
 /** A copy's file within its root, the same where it's written and where another device restores it. */
 function copyName(harness: string, nativeId: string): string {
   return join(harness, `${createHash("sha1").update(nativeId).digest("hex")}.copy`)
@@ -360,6 +368,9 @@ export class ReadingCopies {
   }
 
   async #fromFile(key: string, file: string): Promise<Copied | undefined> {
+    // Written and not yet captured (the capture failed, or the host stopped between them): its header's stamp is the
+    // Session's, but the store, and so the account, holds the copy before. Written and captured again at its turn.
+    if (await stat(uncapturedMark(file)).then(() => true, () => false)) return undefined
     const header = await readCopyHeader(file)
     if (!header) return undefined
     const bytes = (await stat(file).catch(() => null))?.size ?? 0
@@ -393,6 +404,8 @@ export class ReadingCopies {
       if (stopped()) throw new Error("stopped")
     }
     let written: WrittenCopy
+    const uncaptured = uncapturedMark(file)
+    await writeFile(uncaptured, "")
     try {
       written = await writeCopy(file, temporary, JSON.stringify(header), slices())
     } catch (error) {
@@ -410,6 +423,7 @@ export class ReadingCopies {
     const is = written.kept ? await statRecord(file) : null
     const rewritten = written.kept && is ? { path: file, ...written.kept, is } : undefined
     await this.#open().capture({ harness: session.harness, nativeId: session.nativeId, home: root, records: { roots: [{ name: "copy", path: root }], files: [file], databases: [] }, ...rewritten && { rewritten } })
+    await rm(uncaptured, { force: true })
     this.#copied.set(key, { stamp, at: header.at, bytes: written.bytes })
     this.#uploads?.look()
   }
