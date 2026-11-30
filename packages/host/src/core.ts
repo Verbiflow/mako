@@ -1771,7 +1771,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     updateOffer: (harness) => harnesses.updates.restoreRuntime(harness).offer,
     cloud: cloudConversations,
-    capture: async (conversationId, path) => void (await live.capture(conversationId, path)),
+    capture: async (conversationId, path, within) => void (await live.capture(conversationId, path, within)),
     step: (conversationId, move, step) => emit({ type: "thread-return-step", conversationId, move, step }),
     rememberMode: (harness, nativeId, modeId) => threads.memory?.remember(harness, nativeId, { modeId }),
     outside: join(environment.dataRoot, "cloud", "outside"),
