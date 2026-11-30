@@ -1185,7 +1185,13 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const arrival = deps.arrival
     if (!arrival) throw new Error("Only a cloud machine's host takes a Thread's move.")
     const parsed = MoveReadyInputSchema.parse(input)
-    return readyForMove(arrival, deps.slotFolders ? await deps.slotFolders.ready(parsed) : parsed)
+    const slot = deps.slotFolders
+    if (!slot) return readyForMove(arrival, parsed)
+    const ready = await readyForMove(arrival, await slot.ready(parsed))
+    // A slot whose folder isn't the device's takes no carry, so the device sends the checkout alone.
+    if (slot.takesCarry()) return ready
+    const { carry: _carry, ...rest } = ready
+    return rest
   })
   /** Before a device releases a Thread: on a cloud machine, what was sent ahead staged here, so the hand-over is short. */
   methods.handle("mako:move-stage", async (input: MoveStageInput) => {

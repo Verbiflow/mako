@@ -31,6 +31,7 @@ const folders = new SlotFolders(
 const ready = folders.ready({ folder: mac, harnesses: ["claude"] })
 workspace.opened(slot, mac)
 assert.deepEqual(await ready, { folder: slot, harnesses: ["claude"] })
+assert.equal(folders.takesCarry(), false, "its ready says it takes no carry, so the Mac sends the checkout alone")
 await assert.rejects(folders.ready({ folder: mac, repositories: [{ path: "/Users/ada/work/lib", url: "https://github.com/ada/lib" }] }), /several repositories/)
 
 // The stage, the arrival and its sessions' folders, the way back and its follow: the slot's, below it too.
@@ -52,6 +53,7 @@ const cloud = new MachineWorkspace(() => false)
 cloud.opened(mac)
 const same = new SlotFolders(() => (cloud.made?.asked ? { asked: cloud.made.asked, path: cloud.made.path } : undefined), async () => undefined, () => false)
 assert.equal((await same.follow({ folder: mac })).folder, mac)
+assert.equal(same.takesCarry(), true)
 assert.equal((await same.arrive({ move, folder: mac, checkpoint, sessions: [{ harness: "grok-old", nativeId: "n-3" }] })).folder, mac)
 
 // The agent's word: `folder` beside `path`, absent on a cloud machine.

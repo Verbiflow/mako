@@ -30,6 +30,11 @@ export class SlotFolders {
     this.#resumesElsewhere = resumesElsewhere
   }
 
+  /** Whether this slot takes a move's carry: never while its folder isn't the device's (the carry names the device's paths). */
+  takesCarry(): boolean {
+    return mapping(this.#current()) === undefined
+  }
+
   async ready(input: MoveReadyInput): Promise<MoveReadyInput> {
     const here = mapping(await this.#settled())
     if (!here) return input
