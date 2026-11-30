@@ -33,9 +33,12 @@ and nothing runs as root. Mako then:
 A setup that stops says the one thing that fixes it: for a key the machine
 refuses, the `ssh-copy-id` line to run on the Mac, else Try again, which goes
 on from where it stopped. Running it again on a machine that's set up updates
-its host to the Mac's build. `mako-host machine remove user@host`, or an
-agent's `machine` with `remove`, signs the machine out, removes it from the
-account and takes Mako off it; its data in `~/.mako` stays.
+its host to the Mac's build. Remove beside it in Settings › Devices, on the
+Mac that set it up, `mako-host machine remove user@host`, or an agent's
+`machine` with `remove`, signs the machine out, removes it from the account
+and takes Mako off it (its service and `~/.mako-host`); its data in `~/.mako`
+stays. A machine that's off when you remove it is out of the account at once,
+and Mako stays on it until `mako-host machine remove` reaches it.
 
 Each agent signs in on the machine itself, as below: a machine doesn't take
 the account's shared sign-ins.

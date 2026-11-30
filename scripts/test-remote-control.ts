@@ -72,6 +72,8 @@ try {
       { id: "studio-id", name: "studio", kind: "desktop", platform: "mac", lastSeenAt: new Date(now - 60_000).toISOString(), createdAt: "2026-01-01T00:00:00Z" },
       { id: "air-id", name: "air", kind: "desktop", platform: "mac", lastSeenAt: new Date(now - 2 * 3_600_000).toISOString(), createdAt: "2026-01-01T00:00:00Z" },
       { id: "phone-id", name: "phone", kind: "browser", lastSeenAt: new Date(now).toISOString(), createdAt: "2026-01-01T00:00:00Z" },
+      // A Linux machine of the person's own, set up as a device (`mako-host join`, or over SSH from a Mac).
+      { id: "box-id", name: "build-box", kind: "runtime", platform: "Linux arm64 · Ubuntu 24.04", lastSeenAt: new Date(now - 30_000).toISOString(), createdAt: "2026-01-01T00:00:00Z" },
     ]
     let tier: "full" | "ask" = "full"
     const sent: { device: string; args: readonly JsonValue[] }[] = []
@@ -95,6 +97,7 @@ try {
       { name: "here", kind: "mac", online: true, you: true },
       { name: "studio", kind: "mac", online: true },
       { name: "air", kind: "mac", online: false, lastSeen: "2h" },
+      { name: "build-box", kind: "Linux arm64 · Ubuntu 24.04", online: true },
     ], "every desktop and machine of the account, this one first; a phone or browser isn't one to control")
     const signal = new AbortController().signal
 
@@ -105,6 +108,9 @@ try {
     assert.equal(started.length, 1, "the same session for the next call, the name read in any case")
     assert.equal(sent.at(-1)!.device, "studio-id")
     assert.equal(listReads, 1, "operations on a device the list just named online don't read the account's list again")
+    // A machine of the person's own is reached the same way: its host runs the call, as a desktop's.
+    assert.deepEqual(await caller.call("c1", "build-box", { action: "targets", kind: "apps" }, signal), { ok: true, action: "targets" })
+    assert.equal(sent.at(-1)!.device, "box-id")
 
     // A finished recording comes back into this Thread's data folder.
     const receipt = Answer.parse(await caller.call("c1", "studio", { action: "recording", op: "stop", id: "r1" }, signal))

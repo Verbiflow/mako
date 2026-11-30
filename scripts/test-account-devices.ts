@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -497,6 +497,7 @@ case "$*" in
   *"'join'"*) echo '{"code":"BCDF-GHJK","page":"https://cloud.example.com/device?code=BCDF-GHJK","codePage":"https://cloud.example.com/device","expiresAt":"2026-11-30T00:10:00Z"}'; sleep 0.3; echo '{"joined":{"id":"d-box","name":"box","kind":"runtime"},"already":false}' ;;
   *"'start'"*) echo 'MAKO-STARTED {"service":"systemd","linger":true}' ;;
   *"'agents'"*) echo '{"harness":"claude","outcome":"installed"}' ;;
+  *"'leave'"*) echo 'MAKO-LEFT {"left":true}' ;;
 esac
 `
     )
@@ -512,6 +513,12 @@ esac
     while (setups.get(setup.id)?.state.step !== "ready") await new Promise((resolve) => setTimeout(resolve, 50))
     assert.deepEqual(setups.get(setup.id)?.state, { step: "ready", device: { id: "d-box", name: "box" }, already: false, service: "systemd", linger: true, agents: [{ harness: "claude", outcome: "installed" }] })
     assert.deepEqual([...new Set(seen)], ["send", "install", "approve", "start", "agents", "ready"])
+    // Ready, it's recorded by its device: Remove in Settings takes Mako off it, over the same SSH, and forgets it.
+    const known = () => JSON.parse(readFileSync(join(folder, "cache", "machines.json"), "utf8"))
+    assert.deepEqual(known(), { "d-box": "ada@box" })
+    assert.equal(await setups.uninstall("d-other"), undefined, "a device this Mac didn't set up isn't touched")
+    assert.deepEqual(await setups.uninstall("d-box"), { left: true })
+    assert.deepEqual(known(), {}, "once it's off, the record goes")
     const refused = setups.start({ ssh: "refuse@box" })
     const stopped = await setups.settled(refused.id)
     assert.equal(stopped?.state.step === "failed" && stopped.state.problem, "ssh-key")
