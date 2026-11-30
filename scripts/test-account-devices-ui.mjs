@@ -152,6 +152,8 @@ async function checkWindow() {
   assert.match(await deviceRow("gpu-rig"), /\nLinux machine · x64 · Debian 13 · Mako 0\.4\.0\nQuiet since (?:[A-Z][a-z]{2} \d{1,2}, )?\d{1,2}[:.]\d{2}/)
   assert.match(await deviceRow("nas"), /^nas\nNeeds Mako's update\nLinux machine · arm64 · Alpine 3\.22 · Mako 0\.1\.37\nOnline now/)
   assert.match(await deviceRow("Studio"), /\nMac · macOS 15\.5 · Mako 0\.3\.9\nQuiet since /)
+  // What it holds of the account's sign-ins, each one taken back from there with one click.
+  assert.match(await deviceRow("Studio"), /\nSigned in to\s+Claude Code ×/)
   assert.match(await deviceRow("ada-terminal"), /\nTerminal · Linux\nNever connected/)
   assert.deepEqual(
     await evaluate(`Object.fromEntries([...document.querySelectorAll('${DEVICES} [data-device-row]')].map((each) => [each.querySelector('[data-device-name]').textContent, each.dataset.deviceFamily]))`),

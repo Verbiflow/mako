@@ -206,6 +206,16 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     },
     cloudSignInCancel: async () => (account.state.status === "signing-in" ? signedOut() : account),
     cloudDevices: async () => ({ devices: [thisMac, ...others], current: thisMac.id }),
+    cloudSignInHolders: async () => ({
+      holders: [
+        { harness: "claude", kind: "sign-in" as const, devices: [thisMac.id, ...others.filter((device) => device.name === "Studio").map((device) => device.id)], state: "connected" },
+        { harness: "codex", kind: "sign-in" as const, devices: [thisMac.id], state: "connected" },
+      ],
+      events: [],
+    }),
+    cloudSignInTakeBack: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    },
     cloudDeviceRemove: async (id: string) => {
       await new Promise((resolve) => setTimeout(resolve, 400))
       if (removalsFail) throw new Error("Mako Cloud couldn't be reached. Try again in a moment.")

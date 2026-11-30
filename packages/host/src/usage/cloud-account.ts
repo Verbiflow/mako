@@ -93,6 +93,7 @@ import { CloudCarriedFileSchema, type CloudCarriedFile } from "../contracts/clou
 import { GitHubTokenAnswerSchema, GitHubTokenListingSchema, type GitHubTokenListing } from "../contracts/github-person.js"
 import { GitHubAuthorshipSchema, type CommitAuthor, type GitHubAuthorship } from "../contracts/github-authorship.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
+import { SignInHoldersSchema, type SignInHolders } from "../contracts/sign-in-holders.js"
 import type { CloudRoute, DiagnosticEvents } from "../contracts/telemetry.js"
 import { CloudHarnessesSchema, type CloudHarnesses } from "../contracts/cloud-harnesses.js"
 import { errorMessage } from "../base/error-message.js"
@@ -964,6 +965,17 @@ export class CloudAccounts {
   /** A webhook made in the account, or its secret rotated: the secret is in this answer only. */
   async automationHook(input: { name: string; provider: "webhook" | "linear" | "sentry"; rotate?: boolean; secret?: string }): Promise<CloudHook> {
     return CloudHookSchema.parse(await (await this.#call("automations.hook", "POST", `${AUTOMATIONS_PATH}/hooks`, input)).json())
+  }
+
+  /** Which device holds each harness's sign-in or key, and what happened to them lately; an older cloud has none. */
+  async signInHolders(): Promise<SignInHolders> {
+    const response = await this.#call("sign-ins.holders", "GET", `${this.#accountPath()}/sign-in-holders`, undefined, false, [404])
+    return response.status === 404 ? { holders: [], events: [] } : SignInHoldersSchema.parse(await response.json())
+  }
+
+  /** Takes a shared sign-in back from one of the account's devices: it's rotated, so the pair that device holds stops working. */
+  async takeSignInBack(harness: CloudSignInHarness, deviceId: string): Promise<void> {
+    await this.#call("sign-ins.take-back", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}/devices/${encodeURIComponent(deviceId)}`)
   }
 
   async devices(): Promise<{ devices: CloudDevice[]; current: string }> {
