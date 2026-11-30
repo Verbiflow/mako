@@ -35,7 +35,7 @@ import {
   ClaudeTuningSchema,
   claudeInputContent,
 } from "./input.js"
-import { ClaudeDecoder } from "./decoder.js"
+import { ClaudeDecoder, claudeRestores } from "./decoder.js"
 import { claudeContextBreakdown } from "./context-breakdown.js"
 import { mergeWindows } from "../../contracts/account-usage.js"
 import { deliverDecoded, type DecodedSink } from "../../contracts/native-decoding.js"
@@ -876,7 +876,7 @@ export function createClaudeSdkDriver(
       }, { ...options.resume && !options.fork && options.threadPath !== undefined && { path: options.threadPath }, cwd })
       const decoder = new ClaudeDecoder({
         get state() { return live.state },
-        restores: options.resume && !options.fork ? { totals: options.observedUsage } : undefined,
+        restores: claudeRestores(options),
       })
       const permissions = new ClaudePermissions(
         options.conversationId,

@@ -32,6 +32,16 @@ export interface ClaudeDecoderView {
   readonly restores?: { totals?: NativeTotals }
 }
 
+/**
+ * What a process may have restored of its session's totals. A resume may start them from the totals Mako kept; a fork
+ * is a new session whose totals Claude may still have restored from whichever session last exited in the folder, so it
+ * has none kept and its first result is judged as unknown (`startingTotals`); only a new session's are all its own.
+ */
+export function claudeRestores(launch: { resume?: string; fork?: unknown; observedUsage?: NativeTotals }): ClaudeDecoderView["restores"] {
+  if (!launch.resume) return undefined
+  return launch.fork ? {} : { totals: launch.observedUsage }
+}
+
 export class ClaudeDecoder {
   private readonly projection = new ClaudeProjection()
   private readonly notices: ClaudeNotices
