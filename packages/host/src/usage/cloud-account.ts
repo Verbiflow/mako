@@ -10,6 +10,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createReadStream, createWriteStream } from "node:fs"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { setTimeout as delay } from "node:timers/promises"
@@ -88,6 +90,7 @@ import {
   type CloudSignInListing,
 } from "../contracts/cloud-sign-ins.js"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
+import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
 import { clipReason, CloudRepositorySchema, type CloudRepository, type GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudCarriedFileSchema, type CloudCarriedFile } from "../contracts/cloud-carried-files.js"
@@ -389,6 +392,9 @@ const GitHubAccessAnswerSchema = z.object({
 })
 
 /** A saved key the account gives a desktop to keep (`POST …/sign-ins/:harness/take`): a key account's key alone. */
+/** The account's skills as a device reads them (`GET …/skills`). */
+const SkillListSchema = z.object({ skills: z.array(z.object({ name: z.string(), description: z.string(), hash: z.string(), files: z.array(z.object({ path: z.string(), sha256: z.string(), bytes: z.number() })) })), revision: z.number().int() })
+
 /** The person's GitHub token as a desktop takes it (`POST …/github-token/take`). */
 const TakenGitHubTokenSchema = z.object({ token: z.string().min(1), login: z.string().min(1) })
 
@@ -1058,6 +1064,36 @@ export class CloudAccounts {
   }
 
   /** "Open pull requests as me": who the account's own GitHub token belongs to, or null while it's off. Never the token. */
+  /** The skills that follow the account; undefined from a cloud without them, or with no account here. */
+  async skillList(): Promise<AccountSkillList | undefined> {
+    if ((await this.signInsBlocked()) !== undefined) return undefined
+    const response = await this.#call("skills.list", "GET", `${this.#accountPath()}/skills`, undefined, false, [404])
+    return response.status === 404 ? undefined : SkillListSchema.parse(await response.json())
+  }
+
+  /** Writes the account's skills over the revision read; false when another device wrote them since. */
+  async writeSkillList(skills: AccountSkill[], expected: number): Promise<boolean> {
+    const response = await this.#call("skills.write", "PUT", `${this.#accountPath()}/skills`, { skills, expected }, false, [409])
+    return response.status !== 409
+  }
+
+  /** A skill's file, sent as a file body is: its bytes from a file of their own, gone after. */
+  async putSkillFile(sha256: string, bytes: Uint8Array): Promise<void> {
+    const folder = await mkdtemp(join(tmpdir(), "mako-skill-"))
+    try {
+      const file = join(folder, sha256)
+      await writeFile(file, bytes)
+      await this.#call("skills.file-put", "PUT", `${this.#accountPath()}/skill-files/${sha256}`, new FileBody(file, bytes.length))
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+  }
+
+  async skillFile(sha256: string): Promise<Uint8Array> {
+    const response = await this.#call("skills.file", "GET", `${this.#accountPath()}/skill-files/${sha256}`)
+    return new Uint8Array(await response.arrayBuffer())
+  }
+
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none it can take. */
   async takeGitHubToken(): Promise<{ token: string; login: string } | null> {
     if ((await this.signInsBlocked()) !== undefined) return null

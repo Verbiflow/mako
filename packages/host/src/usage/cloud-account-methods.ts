@@ -27,6 +27,7 @@ import type { CommitAuthor } from "../contracts/github-authorship.js"
 import type { CloudAccount as CloudAccountView } from "../contracts/cloud-account.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudSignInHarnessSchema } from "../contracts/cloud-sign-ins.js"
+import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import type { CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState } from "../contracts/cloud-sign-ins.js"
 import type { DiagnosticEvents } from "../contracts/telemetry.js"
@@ -56,7 +57,17 @@ export type AccountListGap = { gap: { after: number; seq: number; why: "skipped"
  */
 export type AccountListNotice = AccountListHeard | "account-changed" | "linked" | AccountListGap
 
+/** The account's skills as a device keeps them in step (`tools/skill-account.ts` names the same shape). */
+export interface SkillAccountStore {
+  list(): Promise<AccountSkillList | undefined>
+  write(skills: AccountSkill[], expected: number): Promise<boolean>
+  put(sha256: string, bytes: Uint8Array): Promise<void>
+  get(sha256: string): Promise<Uint8Array>
+}
+
 export interface CloudAccount {
+  /** The skills that follow the account (`tools/skill-account.ts`), through this device's sign-in. */
+  skills?: SkillAccountStore
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
   githubTokenForDevice?(): Promise<{ token: string; login: string } | null>
   /** Internal control transport; no caller-selected URL or clone authority. */
@@ -525,6 +536,12 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:cloud-sign-ins-share", (sharing: boolean) => sync?.share(sharing) ?? unsharable())
   methods.handle("mako:cloud-sign-ins-take", (harness: string) => sync?.take(CloudSignInHarnessSchema.parse(harness)) ?? unsharable())
   return {
+    skills: {
+      list: () => cloud.skillList(),
+      write: (skills, expected) => cloud.writeSkillList(skills, expected),
+      put: (sha256, bytes) => cloud.putSkillFile(sha256, bytes),
+      get: (sha256) => cloud.skillFile(sha256),
+    },
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     token: () => cloud.optionalConnectionToken(),
     gateway: () => cloud.gateway(),
