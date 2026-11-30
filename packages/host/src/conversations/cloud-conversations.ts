@@ -1911,6 +1911,16 @@ export class CloudConversations {
         // A cloud conversation this Mac started or moved: its machine's row says when the person last wrote to it, from
         // any device, which every rail ranks its project by. Its windows hear that in its batches while it's followed.
         const promptedAt = laterPrompt(known.summary?.promptedAt, listedPromptedAt(row))
+        // And where its machine runs: one of the person's own machines, by its name, which its place shows.
+        const placedOn = this.#placedName(row)
+        if (known.summary && placedOn !== known.summary.placedOn) {
+          const next: LiveSummary = { ...known.summary }
+          if (placedOn) next.placedOn = placedOn
+          else delete next.placedOn
+          known.summary = next
+          if (!this.#following.has(known.threadId)) listed.push(known.summary)
+          this.#saveSoon()
+        }
         if (known.summary && promptedAt !== undefined && promptedAt !== known.summary.promptedAt) {
           known.summary = { ...known.summary, promptedAt }
           if (!this.#following.has(known.threadId)) listed.push(known.summary)
@@ -1918,7 +1928,7 @@ export class CloudConversations {
         }
         continue
       }
-      const summary = listedSummary(row, where, quietSince, row.runsOn.kind === "device" ? this.#deviceKinds.get(row.runsOn.deviceId) : undefined, listedApexOf(row, everyRow))
+      const summary = listedSummary(row, where, quietSince, row.runsOn.kind === "device" ? this.#deviceKinds.get(row.runsOn.deviceId) : undefined, listedApexOf(row, everyRow), this.#placedName(row))
       if (quietSince !== undefined) summary.cloudContinue = listedContinueChoice(row, everyRow, quiet)
       // What its change says, by the rule the account's notices use: only of a row heard here before (the first
       // listing is where things stand, which a window marks without announcing), never of an archive's rows (listed
@@ -2001,6 +2011,11 @@ export class CloudConversations {
   #keptHere(row: ListedSession): boolean | undefined {
     if (row.nativeId === undefined || !this.#options.keepsNative) return false
     return this.#options.keepsNative(row.harness, row.nativeId, row.folder)
+  }
+
+  /** The name of the person's machine a cloud row's machine runs on (`placedOn`), where the account's devices say it. */
+  #placedName(row: ListedSession): string | undefined {
+    return row.runsOn.kind === "cloud" && row.placedOn ? (this.#deviceNames.get(row.placedOn) ?? "your machine") : undefined
   }
 
   /** One of the account's devices as its list says it: its name, and its kind where the list says one. */

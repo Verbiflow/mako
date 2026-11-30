@@ -85,7 +85,7 @@ function DeviceRunPlace({ name, kind }: { name: string; kind: string | undefined
 function ThreadRunPlace({ thread }: { thread: string }) {
   const live = useAcp((state) => {
     const active = activeLiveAcp(state)
-    return active ? { key: active.key, cwd: active.cwd, elsewhere: Boolean(active.elsewhere), running: active.session.status === "running", background: conversationWork(state, active) !== null, started: Boolean(active.session.nativeId) } : null
+    return active ? { key: active.key, cwd: active.cwd, elsewhere: Boolean(active.elsewhere), placedOn: active.placedOn, running: active.session.status === "running", background: conversationWork(state, active) !== null, started: Boolean(active.session.nativeId) } : null
   }, shallowEqual)
   // Its place in a tree of agents, as this window holds it (`TreePlace`): how each Fin its Thread leads stands, by its
   // roster, and the Apex it's filed under, if it's a Fin. Each a line, so the chip wakes only when one of them changes.
@@ -120,7 +120,14 @@ function ThreadRunPlace({ thread }: { thread: string }) {
       setOpen(false)
       void bringBack(live.key)
     }
-    const why = live.running ? "Threads come back between turns: wait for this turn to end, or stop it." : localWords("What it did in the cloud comes into its worktree here, and every session picks up on this Mac. The cloud machine ends.")
+    // On one of the person's own machines, it's named as that machine, never as the cloud.
+    const machine = live.placedOn
+    const why = live.running
+      ? "Threads come back between turns: wait for this turn to end, or stop it."
+      : machine
+        ? localWords(`What it did on ${machine} comes into its worktree here, and every session picks up on this Mac. Its place on ${machine} is cleared.`)
+        : localWords("What it did in the cloud comes into its worktree here, and every session picks up on this Mac. The cloud machine ends.")
+    const runsOn = machine ? `Runs on ${machine}` : "Runs on a cloud machine"
     return (
       <Popover
         open={open}
@@ -130,10 +137,10 @@ function ThreadRunPlace({ thread }: { thread: string }) {
         }}
       >
         <PopoverTrigger asChild>
-          <button type="button" data-run-place="cloud" disabled={returning} aria-label={returning ? localWords("Coming back to this Mac") : localWords("Runs on a cloud machine. Bring it back to this Mac")} title={returning ? localWords("Coming back to this Mac") : "Runs on a cloud machine, at the same folder"} className={cn(triggerClass, "text-foreground")}>
-            {returning ? <Spinner className="size-3 shrink-0" /> : <CloudIcon className="size-3 shrink-0" />}
+          <button type="button" data-run-place={machine ? "machine" : "cloud"} disabled={returning} aria-label={returning ? localWords("Coming back to this Mac") : localWords(`${runsOn}. Bring it back to this Mac`)} title={returning ? localWords("Coming back to this Mac") : machine ? runsOn : "Runs on a cloud machine, at the same folder"} className={cn(triggerClass, "text-foreground")}>
+            {returning ? <Spinner className="size-3 shrink-0" /> : machine ? <ServerIcon className="size-3 shrink-0" /> : <CloudIcon className="size-3 shrink-0" />}
             <span data-collapse="1" className="truncate">
-              {returning ? "Coming back…" : "Cloud"}
+              {returning ? "Coming back…" : (machine ?? "Cloud")}
             </span>
           </button>
         </PopoverTrigger>

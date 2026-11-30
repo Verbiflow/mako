@@ -94,10 +94,12 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   // In a browser every computer is elsewhere: the cloud and a machine of the person's own are marked, as the places
   // apart from their Macs. The row's tip names the place.
   const routed = useWindowRoutes((state) => state.routes !== null)
-  const place = runPlace(presence.elsewhere === CLOUD_WHERE, presence.elsewhereKind)
+  // A cloud Thread on one of the person's own machines is marked, and named, as that machine.
+  const place = presence.placedOn ? runPlace(false, "runtime") : runPlace(presence.elsewhere === CLOUD_WHERE, presence.elsewhereKind)
   // Its device can't be heard: nothing there is shown at work, and the row says when it was last seen instead.
   const lastSeen = presence.quietSince === undefined ? undefined : `last seen ${copyAge(presence.quietSince)}`
-  const where = presence.elsewhere ? `on ${presence.elsewhere}${lastSeen ? `, ${lastSeen}` : ""}` : undefined
+  const placeName = presence.placedOn ?? presence.elsewhere
+  const where = placeName ? `on ${placeName}${lastSeen ? `, ${lastSeen}` : ""}` : undefined
   const label =
     presence.status === "needs-permission"
       ? attentionLine("approval", presence.waitingOn)

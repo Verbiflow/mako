@@ -90,6 +90,8 @@ export const CLOUD_WHERE = "the cloud"
 
 /** The words for where a Session runs: its device's name, or the cloud. */
 export function whereOf(row: ListedSession, devices: ReadonlyMap<string, WebDevice>): string {
+  // A cloud Thread on one of the person's own machines is where that machine is.
+  if (row.runsOn.kind === "cloud" && row.placedOn) return devices.get(row.placedOn)?.name ?? "your machine"
   if (row.runsOn.kind === "cloud") return CLOUD_WHERE
   return devices.get(row.runsOn.deviceId)?.name ?? "another computer"
 }
@@ -116,13 +118,13 @@ export function sessionOf(row: ListedSession, list: Pick<AccountListState, "rows
   const session: WebSession = {
     row,
     owner: listedOwner(row),
-    summary: listedSummary(row, row.runsOn.kind === "cloud" ? CLOUD_FOLDER_WHERE : where, quietSince, deviceKind, listedApexOf(row, list.rows)),
+    summary: listedSummary(row, row.runsOn.kind === "cloud" ? CLOUD_FOLDER_WHERE : where, quietSince, deviceKind, listedApexOf(row, list.rows), row.runsOn.kind === "cloud" && row.placedOn ? (list.devices.get(row.placedOn)?.name ?? "your machine") : undefined),
     where,
     waiting: list.waiting.get(row.session) ?? [],
     facts: listedFacts(row, quietSince !== undefined),
   }
   if (quietSince) session.quietSince = quietSince
-  if (runPlace(row.runsOn.kind === "cloud", deviceKind) === "machine") session.machine = true
+  if (row.placedOn || runPlace(row.runsOn.kind === "cloud", deviceKind) === "machine") session.machine = true
   return session
 }
 

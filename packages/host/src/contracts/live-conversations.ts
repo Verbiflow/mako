@@ -544,6 +544,11 @@ export interface LiveSummary {
    * machine of the person's own is marked apart from a Mac. Absent for the cloud, and from a host before it.
    */
   elsewhereKind?: string
+  /**
+   * A cloud conversation whose machine runs on one of the person's own machines (`ListedSession.placedOn`): that
+   * machine's name, which its place shows in place of the cloud's.
+   */
+  placedOn?: string
   /** `ReportedSession.order`: its Session's place among its Thread's Sessions as its owner keeps them, from a row listed from elsewhere. */
   order?: number
   /**
