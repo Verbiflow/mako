@@ -17,26 +17,32 @@ export type MoveWay = "cloud" | "device"
  */
 type Span = { from: number; to: number; typicalMs: number; bytes?: number }
 
+/**
+ * The spans and waits as moves measured on 2026-11-29 (a 6,000-file worktree, one Claude session): sending ahead 4 s
+ * with a machine standing by, about 9 s more when one has to start (staging, p50 8.9 s); the hand-over, while nothing
+ * runs the Thread, 8 s on a local machine and about half on a cloud one; resuming at once. The way back packed in the
+ * cloud in under 15 s and was brought here in 8. A step's span is wide where the person waits longest.
+ */
 const SPANS = {
   cloud: new Map<string, Span>([
-    ["asking", { from: 0, to: 0.04, typicalMs: 3_000 }],
-    ["own-branch", { from: 0.04, to: 0.1, typicalMs: 8_000 }],
+    ["asking", { from: 0, to: 0.04, typicalMs: 2_000 }],
+    ["own-branch", { from: 0.04, to: 0.1, typicalMs: 5_000 }],
     // Its checkout and records go ahead while its machine starts: the upload fills most of the span, the machine the rest.
-    ["packing", { from: 0.1, to: 0.62, typicalMs: 45_000, bytes: 0.7 }],
-    ["pausing", { from: 0.62, to: 0.68, typicalMs: 8_000 }],
-    ["handing-over", { from: 0.68, to: 0.84, typicalMs: 15_000 }],
+    ["packing", { from: 0.1, to: 0.5, typicalMs: 8_000, bytes: 0.7 }],
+    ["pausing", { from: 0.5, to: 0.56, typicalMs: 4_000 }],
+    ["handing-over", { from: 0.56, to: 0.9, typicalMs: 6_000 }],
     // The row says `moving` without a step once the Thread is in transit: as far as the hand-over.
-    ["moving", { from: 0.68, to: 0.84, typicalMs: 15_000 }],
-    ["resuming", { from: 0.84, to: 0.98, typicalMs: 20_000 }],
+    ["moving", { from: 0.56, to: 0.9, typicalMs: 6_000 }],
+    ["resuming", { from: 0.9, to: 0.98, typicalMs: 2_000 }],
     // A continue: the account makes the cloud Thread and copies the Session's records, then its machine clones and resumes.
     ["making", { from: 0.04, to: 0.3, typicalMs: 6_000 }],
     ["arriving", { from: 0.3, to: 0.98, typicalMs: 40_000 }],
   ]),
   device: new Map<string, Span>([
-    ["asking", { from: 0, to: 0.04, typicalMs: 3_000 }],
-    ["packing", { from: 0.04, to: 0.4, typicalMs: 30_000 }],
-    ["moving", { from: 0.4, to: 0.9, typicalMs: 30_000 }],
-    ["bringing", { from: 0.4, to: 0.96, typicalMs: 30_000 }],
+    ["asking", { from: 0, to: 0.04, typicalMs: 2_000 }],
+    ["packing", { from: 0.04, to: 0.5, typicalMs: 8_000 }],
+    ["moving", { from: 0.5, to: 0.9, typicalMs: 6_000 }],
+    ["bringing", { from: 0.5, to: 0.96, typicalMs: 6_000 }],
   ]),
 } satisfies Record<MoveWay, ReadonlyMap<string, Span>>
 
