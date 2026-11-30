@@ -165,7 +165,9 @@ export class AccountUsageReadings {
       if (later && !this.trailing.has(harness)) {
         const timer = setTimeout(() => {
           this.trailing.delete(harness)
-          if (this.spent(harness, throttleMs)) later()
+          // A timer can fire a millisecond before `Date.now()` says the throttle ended; handing `later` on waits out
+          // that millisecond, where without it the turn's read was lost.
+          if (this.spent(harness, throttleMs, later)) later()
         }, wait)
         timer.unref?.()
         this.trailing.set(harness, timer)

@@ -164,6 +164,9 @@ async function checkWindow() {
     await chord("k", 75, process.platform === "darwin" ? 4 : 2)
     await until(`Boolean(document.querySelector('[aria-label="Command palette"] input'))`, "Cmd+K palette")
     await replaceInput('[aria-label="Command palette"] input', term)
+    // The results trail the field (`useDeferredValue`): on a busy runner two frames after typing they were still the
+    // last query's, and "drive" read as not finding Project setup. They're read once they're the term's.
+    await until(`document.querySelector('[aria-label="Command palette"] [role="listbox"]')?.dataset.searched === ${JSON.stringify(term)}`, `the palette's results for ${term}`)
     const index = await evaluate(`[...document.querySelectorAll('[aria-label="Command palette"] [data-palette-row]')].find((row) => row.querySelector('[data-palette-title]')?.textContent === 'Project setup')?.dataset.index ?? null`)
     if (index === null) searchFailures.push(`Cmd+K ${term} omits Project setup`)
     if (term === "drive" && index !== null) {

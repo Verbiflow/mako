@@ -401,7 +401,8 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
             </div>
           )}
 
-          <div id="palette-results" role="listbox" ref={listRef} className="palette-list max-h-[min(420px,60vh)] scroll-py-1.5 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
+          {/* `data-searched`: the query these results are for, which trails what's typed (`useDeferredValue`); tests wait on it. */}
+          <div id="palette-results" role="listbox" data-searched={searched} ref={listRef} className="palette-list max-h-[min(420px,60vh)] scroll-py-1.5 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
             {rows.length === 0 ? (
               <p data-palette-empty className="px-2 py-10 text-center text-ui text-faint">
                 {emptyLine}
