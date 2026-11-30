@@ -21,19 +21,17 @@ export interface PersonAsk {
 /** Every ask of these Fins that's the person's, a done Fin's decision too, in the roster's order. */
 export function personAsks(children: readonly NativeAgent[]): PersonAsk[] {
   const asks: PersonAsk[] = []
-  // A limit's notice follows every Fin's own question, as the host's `personAsk` orders them.
-  const notices: PersonAsk[] = []
   for (const agent of children) {
     if (agent.child?.limitNotice) {
       const notice = agent.child.limitNotice
-      notices.push({ fin: agent.child.thread, title: "Usage", harness: notice.harness, question: notice.line, limit: notice,
+      asks.unshift({ fin: agent.child.thread, title: "Usage", harness: notice.harness, question: notice.line, limit: notice,
         ask: { kind: "report", id: notice.id, options: notice.waiting ? [] : [{ label: "Got it" }] } })
     }
     const open = agent.child?.state && openAsk(agent.child.state)
     if (!agent.child || !open || open.on === "lead" || !open.ask) continue
     asks.push({ fin: agent.child.thread, title: agent.title, harness: agent.provider, question: open.question, ask: open.ask, ...(open.done && { done: true as const }) })
   }
-  return [...asks, ...notices]
+  return asks
 }
 
 /**

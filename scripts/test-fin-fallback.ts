@@ -412,18 +412,9 @@ try {
       assert.match(agent.child?.moved ?? "", /^Moved to Codex/, "a moved Fin reads moved")
       assert.notEqual(agent.child?.state?.kind === "ended" ? agent.child.state.outcome : undefined, "failed", "never failed")
     }
-    // A Fin's own question to the person comes before the notice, as the desk's row and Inbox order them.
-    const asked = await r.world.agents.report(r.world.caller(second.conversation!), { status: "blocked", summary: "Two label sets disagree.", question: "Keep the old labels?", options: [{ label: "Keep" }, { label: "Replace" }], clientKey: "labels-ask" })
-    assert.ok(!("refused" in asked), JSON.stringify(asked))
-    const passed = await r.world.agents.answer(r.caller, { to: "checks", person: true, clientKey: "to-person" })
-    assert.ok(!("refused" in passed), JSON.stringify(passed))
-    await until("the Fin's question", () => r.world.agents.personAsk(r.apex.conversation)?.name === "checks", 8_000)
-    const first = r.world.agents.personAsk(r.apex.conversation)!
-    assert.match(first.line, /Keep the old labels\?/, "the Fin's question, not the notice")
-    assert.equal(first.more, 1, "the notice waits behind it")
     const seen = await r.world.agents.respond(r.apex.conversation, { fin: said.fin, ask: said.ask.id, request: "seen", option: 0 })
     assert.ok(!("refused" in seen), JSON.stringify(seen))
-    assert.equal(r.world.agents.personAsk(r.apex.conversation)?.more, 0, "seen, the notice is gone from every surface")
+    assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "seen, it's gone from every surface")
     assert.equal(r.world.prompts.filter((prompt) => prompt.text.includes("Got it")).length, 0, "and no Fin was told anything")
     await r.world.close()
   }

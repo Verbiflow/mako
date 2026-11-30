@@ -224,10 +224,8 @@ try {
     if (choice === "ask") {
       assert.ok(notice, "ask: one notice for the episode")
       assert.match(notice.line, /1 Fin waits for you or the reset/, notice.line)
-      // Its Fin waits for the reset by itself: the notice's own card offers the next place, and the row's ask line says
-      // no question, as the desk's rail line does (`finAskLine`).
-      assert.equal(w.agents.personAsk(apex.conversation), undefined, "no question in the row's line")
-      assert.ok(w.agents.roster(apex.conversation).some((agent) => agent.child?.limitNotice?.waiting), "the notice stands, waiting, for its card")
+      const asked = w.agents.personAsk(apex.conversation)
+      assert.equal(asked?.name, "Usage", "in Needs you")
       assert.equal((await w.agents.nextPlace(apex.conversation, notice.id))?.label, "Codex", "with the next tool to continue on")
     } else assert.equal(notice, undefined, "wait: nothing asks")
     await w.close()
