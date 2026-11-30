@@ -17,6 +17,7 @@ import {
 } from "../contracts/recovery.js"
 import type { LiveAccess, Resident } from "./live-runtime.js"
 import { errorMessage } from "../base/error-message.js"
+import { HARNESS_TURN } from "../contracts/live-actions.js"
 import { hostLog } from "../base/host-log.js"
 import { stagedCall } from "../base/live-steps.js"
 import { heldSubmission, STEER_LANDS_MS } from "../harnesses/index.js"
@@ -35,11 +36,17 @@ export class LiveActions {
   private readonly deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   /** Stops the running turn `running` and sends the steer's words as the next message (`LiveConversations.steerByRestart`). */
   private readonly restart: (id: string, running: string, input: SteerInput) => void
+  /**
+   * The queued message goes next, first in line; `stop`: the turn its harness started by itself is stopped for it, as
+   * a steer that restarts stops a Mako turn (`LiveConversations.steerHarnessTurn`).
+   */
+  private readonly harnessTurn: (id: string, queued: string, stop: boolean) => void
   private readonly compactions: () => LiveCompactions
-  constructor(host: LiveAccess, restart: (id: string, running: string, input: SteerInput) => void, compactions: () => LiveCompactions) {
+  constructor(host: LiveAccess, restart: (id: string, running: string, input: SteerInput) => void, compactions: () => LiveCompactions, harnessTurn: (id: string, queued: string, stop: boolean) => void = () => {}) {
     this.compactions = compactions
     this.host = host
     this.restart = restart
+    this.harnessTurn = harnessTurn
   }
 
   blocks(resident: Resident): boolean {
@@ -295,14 +302,36 @@ export class LiveActions {
       const request = resident.snapshot.requests.find(
         (item) => item.id === input.requestId && item.status === "dispatching"
       )
+      // A turn its harness started by itself has no Mako message running: "send now" goes into it all the same.
+      if (input.kind === "steer-queued" && input.requestId === HARNESS_TURN) {
+        const queuedNow = resident.snapshot.requests.find((item) => item.id === input.queuedRequestId)
+        if (!queuedNow || (queuedNow.status !== "queued" && queuedNow.status !== "held"))
+          throw new Error("This queued message is no longer available for steering")
+        const ownTurn = resident.snapshot.session.status === "running" && !resident.snapshot.requests.some((item) => item.status === "dispatching")
+        const landing = steering.kind === "supported" ? (sender === "person" ? steering.landing ?? "native" : "native") : undefined
+        const runId = resident.snapshot.session.nativeRunId
+        if (ownTurn && landing === "restart") {
+          this.harnessTurn(id, input.queuedRequestId, true)
+          hostLog("live", "a queued message went next, the harness's own turn stopped for it", { conversation: id, provider: this.provider(resident) })
+          return this.receipt(resident, { input, digest, bindingId, createdAt: Date.now(), sender, state: { kind: "accepted" } })
+        }
+        if (!ownTurn || landing !== "native" || !runId || steering.kind !== "supported") {
+          // It can't go into the turn now: it goes first once the turn ends, by itself.
+          this.harnessTurn(id, input.queuedRequestId, false)
+          const why = !ownTurn ? "no turn is running" : landing === undefined ? "this harness can't steer a running turn" : "the harness's own turn names no run to steer"
+          hostLog("live", "a queued message waits for the turn to end, first in line", { conversation: id, provider: this.provider(resident), why })
+          return this.receipt(resident, { input, digest, bindingId, createdAt: Date.now(), sender, state: { kind: "not-accepted", reason: `Sends when this step finishes: ${why}.` } })
+        }
+      }
       if (steering.kind !== "supported")
         throw new Error(`This provider can't steer an active turn: ${steering.reason}`)
       const steer = steering.steer
-      if (
+      const harnessRun = input.kind === "steer-queued" && input.requestId === HARNESS_TURN ? resident.snapshot.session.nativeRunId : undefined
+      if (harnessRun === undefined && (
         resident.snapshot.session.status !== "running" ||
         !request?.nativeRun ||
         request.nativeRun.bindingId !== bindingId
-      )
+      ))
         throw new Error(
           "The selected turn is no longer running or has not started yet"
         )
@@ -316,14 +345,15 @@ export class LiveActions {
           throw new Error("This queued message changed. Review it before steering")
       }
       const landing = sender === "person" ? steering.landing ?? "native" : "native"
-      const running = request.id
-      if (landing === "restart") {
+      const running = request?.id
+      if (landing === "restart" && running) {
         // Its words go as a message of their own, which retains its attachments; the receipt is the retry's answer.
         this.restart(id, running, input)
         hostLog("live", "a steer went as the next message, its turn stopped for it", { conversation: id, landing, provider: this.provider(resident) })
         return this.receipt(resident, { input, digest, bindingId, createdAt: Date.now(), sender, state: { kind: "accepted" } })
       }
-      const expectedRunId = request.nativeRun.runId
+      const expectedRunId = harnessRun ?? request?.nativeRun?.runId
+      if (!expectedRunId) throw new Error("The selected turn is no longer running or has not started yet")
       const attachments = this.host.retainAttachments(input.attachments, input.id)
       retained = { ...input, attachments }
       const send = () => stagedCall(id, "driver.steer", () =>
@@ -350,7 +380,7 @@ export class LiveActions {
         // The harness still holds it: its answer comes when the stopped turn ends, and finds this receipt settled.
         answer.catch(() => {})
         const current = this.host.control(resident).actions?.find((item) => item.input.id === input.id)
-        if (current?.state.kind !== "dispatching" || resident.snapshot.session.status !== "running") return await answer
+        if (current?.state.kind !== "dispatching" || resident.snapshot.session.status !== "running" || !running) return await answer
         restarted = true
         this.restart(id, running, input)
         hostLog("live", "a steer went as the next message, its turn stopped for it", { conversation: id, landing, provider: this.provider(resident), heldMs: Date.now() - started })

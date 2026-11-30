@@ -28,6 +28,7 @@ import { reviewTargetLabel, type ReviewTarget } from "@mako/host/contracts/live-
 import type { SideQuestionCommand } from "@mako/host/contracts/live-side-questions"
 import { submitTransfer } from "@/state/live-transfers"
 import { performLiveAction } from "@/state/live-actions"
+import { HARNESS_TURN } from "@mako/host/contracts/live-actions"
 import { hydrateLive, readContinuation, readLive, readLives } from "@/state/live-recovery"
 import { letGoLive } from "@/state/live-door"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -159,11 +160,13 @@ export const acp = {
     )
     if (!live || !queued) return false
     const running = live.requests?.find((item) => item.status === "dispatching")
-    if (!running) return false
+    // A turn its harness started by itself (Claude Code woken by a background command) has no message of Mako's
+    // running: the host steers into it all the same, or sends this first once it ends.
+    if (!running && live.session.status !== "running") return false
     return performLiveAction(live.key, {
       kind: "steer-queued",
       id: crypto.randomUUID(),
-      requestId: running.id,
+      requestId: running?.id ?? HARNESS_TURN,
       queuedRequestId: queued.id,
       text: queued.text,
       attachments: queued.attachments,
