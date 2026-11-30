@@ -334,9 +334,65 @@ interface PromptDelivery {
 }
 
 /** The requests whose user turn the transcript holds, loaded or not. */
+/** Where each user turn stands in a list of blocks, by request: kept per list, so a list is read once. */
+interface UserTurns {
+  at: number[]
+  ids: string[]
+  set: Set<string>
+}
+const userTurns = new WeakMap<readonly Entry[], UserTurns>()
+/** The lists last read, newest last: a batch's list shares its head, block for block, with the one before it. */
+const readLists: Array<readonly Entry[]> = []
+
+/**
+ * The requests whose user turn `blocks` holds. A streamed batch makes a new list whose blocks are the same objects as
+ * the list before it but for its tail (`reconcile`), so the turns of the head they share are taken from that list's
+ * reading and only the rest is read: a 13,000-block conversation read every block into a set for every batch.
+ */
+function userTurnsOf(blocks: readonly Entry[]): UserTurns {
+  const kept = userTurns.get(blocks)
+  if (kept) return kept
+  let from = 0
+  let base: UserTurns | undefined
+  for (const list of readLists) {
+    const read = userTurns.get(list)
+    if (!read) continue
+    const end = Math.min(list.length, blocks.length)
+    let same = 0
+    while (same < end && list[same] === blocks[same]) same++
+    if (same > from) {
+      from = same
+      base = read
+    }
+  }
+  const at: number[] = []
+  const ids: string[] = []
+  if (base) {
+    for (let index = 0; index < base.at.length && base.at[index]! < from; index++) {
+      at.push(base.at[index]!)
+      ids.push(base.ids[index]!)
+    }
+  } else from = 0
+  for (let index = from; index < blocks.length; index++) {
+    const block = blocks[index]!
+    if (block.type === "user" && block.requestId) {
+      at.push(index)
+      ids.push(block.requestId)
+    }
+  }
+  const turns = { at, ids, set: new Set(ids) }
+  userTurns.set(blocks, turns)
+  readLists.push(blocks)
+  if (readLists.length > 4) readLists.shift()
+  return turns
+}
+
 function transcribedRequests(input: Pick<DeliveryInput, "blocks" | "history">): Set<string> {
-  const ids = new Set(input.history?.earlierRequests)
-  for (const block of input.blocks) if (block.type === "user" && block.requestId) ids.add(block.requestId)
+  const turns = userTurnsOf(input.blocks).set
+  const earlier = input.history?.earlierRequests
+  if (!earlier?.length) return turns
+  const ids = new Set(earlier)
+  for (const id of turns) ids.add(id)
   return ids
 }
 
@@ -354,23 +410,44 @@ function transcribes(input: Pick<DeliveryInput, "blocks" | "history">, id: strin
   return false
 }
 
+/** What of a list of requests can need recovering, kept per list: the requests stay the same list through a turn's batches. */
+interface RecoveryCandidates {
+  /** Each request that ends on a failure row, or is unconfirmed or interrupted, less those a later one continues. */
+  candidates: LiveRequest[]
+  waiting: ReadonlySet<string>
+}
+const recoveryCandidates = new WeakMap<readonly LiveRequest[], RecoveryCandidates>()
+
+function candidatesOf(requests: readonly LiveRequest[]): RecoveryCandidates {
+  const kept = recoveryCandidates.get(requests)
+  if (kept) return kept
+  const continuing = new Set(requests.filter(request => request.continues?.reason === "compaction-failed" &&
+    (request.status === "queued" || request.status === "held" || request.status === "dispatching" || request.status === "completed")).map(request => request.continues!.requestId))
+  const candidates = requests.filter((request) => !continuing.has(request.id) &&
+    (endsOnFailureRow(request) || request.status === "uncertain" || request.status === "interrupted"))
+  const made = { candidates, waiting: usageLimitSources(requests) }
+  recoveryCandidates.set(requests, made)
+  return made
+}
+
 export function recoverableRequests(input: Pick<DeliveryInput, "blocks" | "history" | "requests" | "copy">): LiveRequest[] {
+  const { candidates, waiting } = candidatesOf(input.requests ?? NO_REQUESTS)
+  if (!candidates.length) return []
   // Read only when a request needs it: most conversations hold none of these.
   let visible: Set<string> | undefined
   const shown = (id: string) => (visible ??= transcribedRequests(input)).has(id)
-  const continuing = new Set((input.requests ?? []).filter(request => request.continues?.reason === "compaction-failed" &&
-    (request.status === "queued" || request.status === "held" || request.status === "dispatching" || request.status === "completed")).map(request => request.continues!.requestId))
-  const waiting = input.copy ? new Set<string>() : usageLimitSources(input.requests ?? [])
   // A turn the transcript shows carries its own stopped marker (`turnStops`);
   // only a stopped or unconfirmed message with no turn on screen needs a panel,
   // and a turn Mako couldn't save its failure row.
-  return (input.requests ?? []).filter(
-    (request) => !waiting.has(request.id) && !continuing.has(request.id) && (
+  return candidates.filter(
+    (request) => (input.copy || !waiting.has(request.id)) && (
       endsOnFailureRow(request) ||
       (request.status === "uncertain" && !shown(request.id)) ||
       (request.status === "interrupted" && !shown(request.id)))
   )
 }
+
+const NO_REQUESTS: LiveRequest[] = []
 
 /**
  * Where each recoverable request is said. One whose turn the transcript
@@ -406,20 +483,28 @@ export function recoveriesByPlace(input: Pick<DeliveryInput, "blocks" | "history
  * never drawn here, even when the loaded history page does not reach back to
  * its prompt. While one is dispatching, every other message waits behind it.
  */
+/**
+ * What a list of requests says of delivery, kept per list: the composer, the queue, the live step and the panel each
+ * ask on every batch, and the requests are the same list through a turn's words.
+ */
+const deliveries = new WeakMap<readonly LiveRequest[], { ids: Set<string>; waiting: LiveRequest[]; delivering: boolean }>()
+
+function deliveryOf(requests: readonly LiveRequest[]) {
+  const kept = deliveries.get(requests)
+  if (kept) return kept
+  const made = {
+    ids: new Set(requests.map((request) => request.id)),
+    waiting: requests.filter((request) => request.status === "queued" || request.status === "held"),
+    delivering: requests.some((request) => request.status === "dispatching"),
+  }
+  deliveries.set(requests, made)
+  return made
+}
+
 export function promptDelivery(input: DeliveryInput): PromptDelivery {
-  const requests = input.requests ?? []
-  const accepted = new Set(requests.map((request) => request.id))
-  const waiting = [
-    ...requests.filter(
-      (request) => request.status === "queued" || request.status === "held"
-    ),
-    ...(input.pendingPrompts ?? []).filter(
-      (prompt) => !accepted.has(prompt.id)
-    ),
-  ]
-  const delivering = requests.some(
-    (request) => request.status === "dispatching"
-  )
+  const { ids: accepted, waiting: held, delivering } = deliveryOf(input.requests ?? NO_REQUESTS)
+  const pending = input.pendingPrompts?.length ? input.pendingPrompts.filter((prompt) => !accepted.has(prompt.id)) : []
+  const waiting: PendingPrompt[] = pending.length ? [...held, ...pending] : held
   const canStart =
     !input.copy && (input.session.status === "ready" || input.session.status === "starting")
   const first = delivering

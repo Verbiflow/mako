@@ -110,8 +110,8 @@ export function agentActivity({ blocks, waiting, connecting, starting, switching
   if (preparing) return { kind: "connecting", label: checkingOwner ? "Checking with your account" : (switching ?? "Sending") }
   if (native) return nativeAgentActivity(native)
   const quiet = quietForMs >= QUIET_AFTER_MS ? `No output for ${quietDuration(quietForMs)}` : undefined
-  const tool = blocks.findLast((block) => block.type === "tool" && block.status === "pending")
-  if (tool?.type === "tool") {
+  const tool = pendingTool(blocks)
+  if (tool) {
     const identity = entryToolIdentity(tool, harness)
     const label = identity.running ?? (!identity.target ? identity.label : identity.kind === "shell" ? identity.target : `${identity.label} · ${identity.target}`)
     return { kind: toolKindActivity(identity.kind), label: quiet ? `${quiet} · ${label}` : label }
@@ -120,6 +120,20 @@ export function agentActivity({ blocks, waiting, connecting, starting, switching
   if (last?.type === "thinking" && last.text.length > 0) return { kind: "reasoning", label: quiet ?? "Reasoning" }
   if (last?.type === "text" && last.text.length > 0) return quiet ? { kind: "working", label: quiet } : { kind: "responding", label: "Responding" }
   return { kind: "working", label: quiet ?? "Working" }
+}
+
+/**
+ * The call still running in the turn at the end: read back only to that turn's prompt, since an earlier turn's call is
+ * never still running, and reading back through a long conversation's every block was much of what a batch cost.
+ */
+function pendingTool(blocks: readonly Entry[]): Extract<Entry, { type: "tool" }> | undefined {
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index]!
+    if (block.type === "tool" && block.status === "pending") return block
+    // A steer lands inside the running turn; any other prompt began the turn.
+    if (block.type === "user" && !block.steeringFor) return undefined
+  }
+  return undefined
 }
 
 function nativeAgentActivity(activity: NativeActivity): AgentActivity {
