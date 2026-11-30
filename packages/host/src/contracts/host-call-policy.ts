@@ -194,6 +194,8 @@ const reads = [
   "mako:accounts",
   /** Answers from memory once a saved sign-in has been read back. */
   "mako:cloud-account",
+  /** Reads every place's usage from the account; asked twice, read twice. */
+  "mako:account-usage-places",
   /** How this device's Sessions stand in the account, as last read. */
   "mako:sync-status",
   /** How this device's sync goes, from memory. */

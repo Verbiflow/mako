@@ -2,6 +2,7 @@ import { cloudFinLimits, type AccountApex } from "./conversations/index.js"
 import type { HostStopping } from "./base/host-stopping.js"
 import { randomBytes } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
+import { machineUsagePath } from "@mako/protocol/account-usage"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
 import { decodeRuntimeValue, encodeRuntimeValue, type EncodedValue, type RuntimeEvent } from "./contracts/runtime-value.js"
@@ -55,7 +56,7 @@ import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capa
 import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
-import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, RecordRepacks, spendWatch, describeThisDevice, Lending, LEND_BEAT_MS } from "./usage/index.js"
+import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, RecordRepacks, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS } from "./usage/index.js"
 import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, callGateAnswer, CallNotes, heldAnswer, HookCall, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudSignIn, CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile } from "./contracts/machine-agent.js"
@@ -223,6 +224,8 @@ const trace = (stage: string) => {
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 interface LateParts {
   conversations?: Conversations
+  /** What tells the account this place's usage (`UsageDigestUpload`). */
+  usageDigest?: UsageDigestUpload
   /** `thread_history`'s tools, which `agents_read`'s search uses. */
   history?: ThreadHistoryTools
   /** This Mac's Sessions' uploads look again now: changed rows went to the account (`SessionPublisher.rowsSent`). */
@@ -370,6 +373,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     }
     const limits = spent(event)
     if (limits) emit(limits)
+    if (event.type === "account-usage-spent") late.usageDigest?.spent()
     // A row's change can move only its own session's file: only conversations bound to it look again.
     if (event.type === "threads") late.conversations?.live.discoverNativePaths()
     else if (event.type === "thread-ref") late.conversations?.live.discoverNativePaths({ harness: event.ref.harness, nativeId: event.ref.nativeId })
@@ -2519,6 +2523,31 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     worker: new URL("./usage-worker.js", import.meta.url),
     strictStores: fixtureDesk,
   })
+  // What this place spent, told to the account so every device shows every place: a cloud machine on its credential.
+  const usageDigest = new UsageDigestUpload({
+    read: () => usage.read(),
+    limits: () => providerHost.accounts.usage.held(),
+    name: async () => machineLink ? "Cloud machine" : (await describeThisDevice(environment.version)).name,
+    send: async (digest) => {
+      const linked = machineLink
+      if (linked) {
+        const response = await fetch(new URL(machineUsagePath(linked.machine), linked.gatewayUrl), {
+          method: "PUT",
+          headers: { authorization: `Bearer ${linked.credential}`, "content-type": "application/json" },
+          body: JSON.stringify(digest),
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        })
+        if (response.status === 404) return "unserved"
+        if (!response.ok) throw new Error(`The account answered ${response.status}`)
+        return "sent"
+      }
+      return (await late.cloud?.putUsageDigest?.(digest)) ?? "unserved"
+    },
+    log: (message, fields) => hostLog("usage", message, fields),
+  })
+  late.usageDigest = usageDigest
+  providerHost.accounts.usage.onChange(() => usageDigest.spent())
   const storageRoots = [environment.userRoot, environment.dataRoot]
   const makoCollectors = [new RecordRepacks(records), new LeftoverFiles(storageRoots)]
   const storage = new MakoStorage({
@@ -2971,7 +3000,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         sleepHandOff?.stop()
         keepAwake?.stop()
         step = "waiting for the calls under way and the providers' drains"
-        const drained = await Promise.allSettled([callsDrained, outsideDrained, telemetry.close(), usage.close()])
+        const drained = await Promise.allSettled([callsDrained, outsideDrained, telemetry.close(), (usageDigest.close(), usage.close())])
         // Turn-end marks, effects and bounds still arrive while outside work and host calls drain.
         unfollowEffects?.()
         unfollowBounds?.()

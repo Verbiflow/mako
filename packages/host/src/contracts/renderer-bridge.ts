@@ -1,3 +1,4 @@
+import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
 import type { LimitNoticeChoice } from "./agents.js"
 import type { ThreadScratchReport, ThreadScratchSettings } from "./thread-scratch.js"
@@ -648,6 +649,8 @@ export function createMakoBridge(transport: BridgeTransport) {
 
     /* This Mac's Mako account; the host pushes `cloud-account` events as it changes. */
     cloudAccount: () => invokeTrustedHost<CloudAccount>("mako:cloud-account"),
+    /* What every place of the account spent, and its plans, as each last said; null with no account or a cloud without them. */
+    accountUsagePlaces: () => invokeTrustedHost<AccountUsageAnswer | null>("mako:account-usage-places"),
     /* How this device's Sessions stand in the account: what's there, what's catching up, and what failed. */
     syncStatus: () => invokeTrustedHost<SyncStatus>("mako:sync-status"),
     syncReadings: () => invokeTrustedHost<SyncReadings>("mako:sync-readings"),

@@ -1,6 +1,17 @@
 import { z } from "zod"
 import { UsageSummarySchema } from "../contracts/automations-usage-updates.js"
 
+/**
+ * A summary as the worker answers it, with the longest window by the hour and source, as this place's digest to the
+ * account says it (`@mako/protocol/account-usage`): `[hour, index in hourSources, tokens, cost, estimated part, calls]`.
+ * The host's own; a window reads the summary without them.
+ */
+export const HostUsageSummarySchema = z.lazy(() => UsageSummarySchema.and(z.object({
+  hours: z.array(z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])).optional(),
+  hourSources: z.array(z.string()).optional(),
+})))
+export type HostUsageSummary = z.infer<typeof HostUsageSummarySchema>
+
 export const UsageWorkerDataSchema = z.lazy(() => z.object({
   ledgerPath: z.string().min(1),
   /** The host's `NativeStores` mode: the fixture desk's worker opens every store strictly too. */
@@ -17,7 +28,7 @@ export const UsageWorkerDataSchema = z.lazy(() => z.object({
 export type UsageWorkerData = z.infer<typeof UsageWorkerDataSchema>
 
 export const UsageWorkerReplySchema = z.lazy(() => z.discriminatedUnion("type", [
-  z.object({ type: z.literal("summary"), summary: UsageSummarySchema }),
+  z.object({ type: z.literal("summary"), summary: HostUsageSummarySchema }),
   z.object({ type: z.literal("error"), error: z.string() }),
 ]))
 export type UsageWorkerReply = z.infer<typeof UsageWorkerReplySchema>

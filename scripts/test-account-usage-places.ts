@@ -1,0 +1,91 @@
+import assert from "node:assert/strict"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { mock } from "node:test"
+import { AccountUsageAnswerSchema, latestLimits, placeTotals, usageWindowSince, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
+import { usageSummary } from "@mako/host/usage/summary"
+import { usageWindow } from "@mako/host/contracts/automations-usage-updates"
+import { DIGEST_EVERY_MS, DIGEST_SETTLE_MS, digestOf, UsageDigestUpload } from "@mako/host/usage/account-digest"
+
+/**
+ * Account-wide usage: a place's summary says its hours, its digest is what the account keeps, and every viewer cuts
+ * every place's hours into the same rows: a cloud machine's turn shows beside the Mac's, on the desk and the phone.
+ */
+const NOW = Date.parse("2026-11-29T18:30:00Z")
+const HOUR = 3_600_000
+const scratch = await mkdtemp(join(tmpdir(), "mako-account-usage-"))
+try {
+  // A place's own records: two calls an hour apart, one with the harness's cost, one priced by nothing (an unknown model).
+  const user = join(scratch, "user")
+  await mkdir(join(user, "sessions"), { recursive: true })
+  const message = (id: string, at: number, input: number, output: number, cost?: number) =>
+    JSON.stringify({ type: "message", id, timestamp: new Date(at).toISOString(), message: { role: "assistant", model: "a-model-without-a-price", usage: { input, output, cacheRead: 0, cacheWrite: 0, ...cost !== undefined && { cost: { total: cost } } } } })
+  await writeFile(join(user, "sessions", "s.jsonl"), [
+    JSON.stringify({ type: "session", id: "s", cwd: "/work" }),
+    message("a", NOW - 2 * HOUR, 1_000, 200, 0.5),
+    message("b", NOW - HOUR + 60_000, 3_000, 100),
+  ].join("\n") + "\n")
+  const summary = await usageSummary([], user, join(scratch, "home"), undefined, { now: NOW, env: {} })
+  assert.deepEqual(summary.hourSources, ["Mako"])
+  const hour = Math.floor(NOW / HOUR)
+  assert.deepEqual(summary.hours, [[hour - 2, 0, 1_200, 0.5, 0, 1], [hour - 1, 0, 3_100, 0, 0, 1]], "each hour, by source, priced as the windows price it")
+  assert.equal(usageWindow(summary, "month").total.messages, 2)
+
+  // The digest the account keeps: its hours, its limits, its name.
+  const limits = [{ harness: "claude", account: "you@example.com", plan: "max", readAt: NOW - 60_000, windows: [{ usedPercent: 42, windowMinutes: 10_080, resetsAt: NOW + 86_400_000 }] }]
+  const mac = digestOf(summary, limits, "Studio Mac", NOW)
+  assert.equal(mac.hours.length, 2)
+  const old = digestOf({ ...summary, hours: [[hour - 40 * 24, 0, 9, 0, 0, 1], ...summary.hours ?? []] }, [], "Studio Mac", NOW)
+  assert.equal(old.hours.length, 2, "hours past the longest window aren't sent")
+
+  // A cloud machine's turn, told on its own credential, and a phone's read of both: the same rows as the desk's.
+  const machine: UsageDigest = { name: "Cloud machine", at: NOW, sources: ["Claude Code"], hours: [[hour - 1, 0, 50_000, 0.75, 0.75, 4]], limits: [{ ...limits[0]!, readAt: NOW - 1_000, windows: [{ usedPercent: 47, windowMinutes: 10_080, resetsAt: NOW + 86_400_000 }] }] }
+  const answer: AccountUsageAnswer = AccountUsageAnswerSchema.parse({ places: [
+    { id: "device-1", kind: "device", digest: mac },
+    { id: "machine:m-0000000000000001", kind: "machine", digest: machine },
+    { id: "machine:m-0000000000000002", kind: "machine", digest: { ...machine, hours: [[hour - 3, 0, 10_000, 0.25, 0, 1]], limits: [] } },
+  ] })
+  const rows = placeTotals(answer, usageWindowSince("day", NOW), NOW + 1)
+  assert.deepEqual(rows.map((row) => [row.name, row.tokens, row.calls, Number(row.cost.toFixed(2))]), [["Cloud machines", 60_000, 5, 1], ["Studio Mac", 4_300, 2, 0.5]], "every cloud machine as one row, beside the Mac")
+  assert.equal(rows[0]!.estimated, 0.75)
+  assert.deepEqual(latestLimits(answer).map((reading) => reading.windows[0]!.usedPercent), [47], "each account's latest reading, wherever it was read")
+  assert.deepEqual(placeTotals(answer, NOW - HOUR / 2, NOW + 1), [], "a span with nothing spent has no rows")
+
+  // Sending: once a spend settles, at most every ten minutes, and nothing to a cloud without the route for an hour.
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW })
+  try {
+    const sent: UsageDigest[] = []
+    let served = true
+    const upload = new UsageDigestUpload({ read: async () => summary, limits: () => limits, name: async () => "Studio Mac", send: async (digest) => { sent.push(digest); return served ? "sent" : "unserved" } })
+    for (let turn = 0; turn < 5; turn += 1) upload.spent()
+    mock.timers.tick(DIGEST_SETTLE_MS - 1)
+    assert.equal(sent.length, 0, "a run of turns waits to settle")
+    mock.timers.tick(1)
+    await upload.sendNow()
+    assert.equal(sent.length, 1, "and sends once")
+    upload.spent()
+    mock.timers.tick(DIGEST_SETTLE_MS)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(sent.length, 1, "not again inside ten minutes")
+    mock.timers.tick(DIGEST_EVERY_MS)
+    await upload.sendNow()
+    assert.equal(sent.length, 2)
+    served = false
+    upload.spent()
+    mock.timers.tick(DIGEST_EVERY_MS)
+    await upload.sendNow()
+    const asked = sent.length
+    upload.spent()
+    mock.timers.tick(DIGEST_EVERY_MS)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(sent.length, asked, "a cloud without the route isn't asked again within the hour")
+    upload.close()
+  } finally {
+    mock.timers.reset()
+  }
+} finally {
+  await rm(scratch, { recursive: true, force: true })
+}
+
+console.log("Account usage: a place's hours by source, its digest, every place's rows as the desk and the phone show them, and a digest sent once a spend settles")

@@ -22,3 +22,8 @@ export async function loadUsage(): Promise<UsageSummary | null> {
 export function loadChangeUsage(): Promise<ChangeUsage | null> {
   return hasBridge() ? getMako().changeUsage() : Promise.resolve(null)
 }
+
+/** What every place of the account spent, and its plans, as each last said; null with no account, or a cloud that doesn't keep them. */
+export function loadAccountUsage(): Promise<import("@mako/protocol/account-usage").AccountUsageAnswer | null> {
+  return hasBridge() ? getMako().accountUsagePlaces() : Promise.resolve(null)
+}

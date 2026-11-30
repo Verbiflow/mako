@@ -21,6 +21,7 @@
     "./account-events": "./dist/account-events.js",
     "./access-choices": "./dist/access-choices.js",
     "./preferences": "./dist/preferences.js",
+    "./account-usage": "./dist/account-usage.js",
     "./thread-listing": "./dist/thread-listing.js",
     "./attention": "./dist/attention.js",
     "./account-sessions": "./dist/account-sessions.js",
