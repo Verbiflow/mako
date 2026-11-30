@@ -115,6 +115,8 @@ export interface ApexesDeps {
   agents(): ApexAgents | undefined
   /** Starts a conversation as `mako:live-start` does. */
   startLive(harness: string, cwd: string, options: LiveStartOptions): Promise<void>
+  /** The harness an Apex starts on when nobody named one: the first signed in for `cwd` in the person's order (`defaultHarness`). */
+  defaultHarness?(cwd: string): Promise<string | undefined>
   archived?(conversation: string): boolean
   /** The person's data: each Apex's files are in `apexes/<thread>`, the layered rules in `rule-layers.json`. */
   userRoot: string
@@ -1100,11 +1102,13 @@ export class Apexes {
         const cwd = input.folder ?? session?.cwd
         if (!cwd || !input.name) return { refused: "invalid", why: `create needs a name${cwd ? "" : " and a folder"}.` }
         const description = input.description
+        const harness = input.harness ?? session?.harness ?? (await this.deps.defaultHarness?.(cwd))
+        if (!harness) return { refused: "invalid", why: "create needs a harness: none runs here." }
         const created = await this.create({
           name: input.name,
           ...(description && { description }),
           cwd,
-          harness: input.harness ?? session?.harness ?? "claude",
+          harness,
           ...(input.model && { model: input.model }),
           ...(session?.launchMode && { modeId: session.launchMode }),
           clientKey: `${own.thread}:${input.clientKey}`,

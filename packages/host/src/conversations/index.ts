@@ -91,7 +91,7 @@ import type { KeepAwakeSettings, KeepAwakeState } from "../contracts/keep-awake.
 import type { ThreadHarnessCheck } from "../contracts/cloud-harnesses.js"
 import { z } from "zod"
 import { archivedByKeys, liveArchiveKeys } from "../contracts/thread-lifecycle.js"
-import { harnessOrder } from "../contracts/harness-defaults.js"
+import { defaultHarness, harnessOrder } from "../contracts/harness-defaults.js"
 
 export { CloudConversations, folderRepository } from "./cloud-conversations.js"
 export { cloudFinLimits } from "./fin-capacity.js"
@@ -492,6 +492,10 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   // The checks each repository's branches require, read once and kept: a pull request wait settles only once they ran.
   const requiredChecks = new RequiredChecks()
+  const personHarnessOrder = async (): Promise<string[]> => {
+    const saved = await deps.invoke("mako:harness-order-saved", [])
+    return harnessOrder(z.array(z.string()).catch([]).parse(decodeRuntimeValue(saved)), host.profiles.list().map((loader) => loader.provider))
+  }
   if (threads.store) {
     agents = new Agents({
       ...(deps.history && { history: deps.history }),
@@ -539,10 +543,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       },
       accountContinuation: (harness) => host.liveDrivers.get(harness)?.accountContinuation,
       runOut: () => deps.finDefaults?.reading().onRunOut ?? "continue",
-      harnessOrder: async () => {
-        const saved = await deps.invoke("mako:harness-order-saved", [])
-        return harnessOrder(z.array(z.string()).catch([]).parse(decodeRuntimeValue(saved)), host.profiles.list().map((loader) => loader.provider))
-      },
+      harnessOrder: personHarnessOrder,
       ...(deps.lent && { lent: deps.lent }),
       ...(deps.finCapacity && {
         finLimit: () => deps.finCapacity!.atOnce(),
@@ -581,6 +582,13 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       agents: () => engine,
       startLive: async (harness, cwd, options) => {
         await deps.invoke("mako:live-start", [harness, cwd, options])
+      },
+      defaultHarness: async (cwd) => {
+        const live = new Set(host.liveDrivers.list().map((driver) => driver.provider))
+        const order = (await personHarnessOrder().catch(() => [...live])).filter((harness) => live.has(harness))
+        for (const harness of order)
+          if ((await harnesses.profiles.forSend(harness, cwd).catch(() => undefined))?.available) return harness
+        return defaultHarness(order)
       },
       worktrees: async (conversation, cwd, name) => (await workspaces.worktrees?.plannedCheckout(conversation, cwd, name)) !== undefined,
       ...(deps.archived && { archived: deps.archived }),

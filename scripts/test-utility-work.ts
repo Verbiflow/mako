@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ModelOption, SessionModel } from "@mako/sessions/settings"
 import { agentOrder, harnessesByRecency } from "@mako/host/contracts/agent-order"
-import { harnessOrder, isDefaultOrder, workDefault } from "@mako/host/contracts/harness-defaults"
+import { defaultHarness, harnessOrder, isDefaultOrder, workDefault } from "@mako/host/contracts/harness-defaults"
 import type { UtilityConnection, UtilityModelSettings } from "@mako/host/contracts/utility-models"
 import type { UtilityWorkChoices } from "@mako/host/contracts/utility-work"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
@@ -30,6 +30,12 @@ assert.deepEqual(harnessOrder(["gone", "codex"], ["claude", "codex"]), ["codex",
 assert.equal(isDefaultOrder(["claude", "codex", "grok"], ["claude", "codex", "grok"]), true)
 assert.equal(isDefaultOrder(["codex", "claude"], ["claude", "codex"]), false)
 assert.equal(isDefaultOrder(["claude"], ["claude", "codex"]), false, "an order missing a harness is not Mako's")
+assert.equal(defaultHarness(MAKO_ORDER, MAKO_ORDER), "claude", "with every harness signed in, Mako's first")
+assert.equal(defaultHarness(MAKO_ORDER, ["codex"]), "codex", "with only Codex signed in, Codex, not an absent Claude Code")
+assert.equal(defaultHarness(["grok", "codex", "claude"], ["claude", "codex"]), "codex", "the first signed in, in the person's order")
+assert.equal(defaultHarness(MAKO_ORDER), "claude", "before anyone knows which are signed in, the first in the order")
+assert.equal(defaultHarness(["codex", "claude"], []), "codex", "with none signed in, the first in the order")
+assert.equal(defaultHarness([], ["codex"]), undefined, "no order, no harness")
 assert.deepEqual(agentOrder({ signedIn: ["codex", "claude"], order: MAKO_ORDER }), ["claude", "codex"])
 assert.deepEqual(agentOrder({ signedIn: ["codex", "claude"], order: ["codex", "claude"] }), ["codex", "claude"])
 assert.deepEqual(agentOrder({ signedIn: ["codex", "claude"], order: MAKO_ORDER, recent: ["cursor", "codex"] }), ["codex", "claude"], "a recent harness that isn't signed in is skipped")

@@ -55,6 +55,16 @@ export function harnessOrder(saved: readonly string[] | undefined, known: readon
   return order
 }
 
+/**
+ * The harness Mako starts on when nobody named one: the first in `order`
+ * that is `available` (installed and signed in), or the first in `order`
+ * when none is or nobody knows yet. `order` is the person's (`harnessOrder`)
+ * or Mako's own; undefined only when it is empty.
+ */
+export function defaultHarness(order: readonly string[], available?: readonly string[]): string | undefined {
+  return order.find((harness) => available?.includes(harness)) ?? order[0]
+}
+
 /** True when `order` is Mako's own order over `known`. */
 export function isDefaultOrder(order: readonly string[], known: readonly string[]): boolean {
   const own = harnessOrder(undefined, known)
