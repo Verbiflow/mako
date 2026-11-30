@@ -39,6 +39,22 @@ export function unchangedSince(base: MoveCheckpoint, mine: MoveCheckpoint): bool
 }
 
 /**
+ * Whether `mine`, a capture of `checkout` here with its trees, reads as `base`: the same HEAD, index and files, whoever
+ * its commits name. A cloud machine's Git names every commit as the Thread's person (its wrapper sets the identity on
+ * each call, Mako's own captures too), so a checkout laid from the machine and captured here again differs by commit,
+ * never by tree: compared by commit alone, every lay read as the person's edit, following stopped, and the way back
+ * merged for nothing. `base`'s objects are read here (a checkpoint laid here has them); one that can't be read differs.
+ */
+export async function sameCheckout(git: Git, checkout: string, base: MoveCheckpoint, mine: { checkpoint: MoveCheckpoint; trees?: { index: string; work: string } }): Promise<boolean> {
+  if (unchangedSince(base, mine.checkpoint)) return true
+  if (!mine.trees || base.head !== mine.checkpoint.head) return false
+  const read = await git.run({ cwd: checkout, args: ["rev-parse", `${base.index}^{tree}`, `${base.work}^{tree}`], codes: [0, 128], timeoutMs: TIMEOUT_MS })
+  if (read.code !== 0) return false
+  const [index, work] = read.stdout.toString("utf8").trim().split("\n")
+  return index === mine.trees.index && work === mine.trees.work
+}
+
+/**
  * The branch the person's commits at `head` are kept on: `name`, unless it holds commits `head` doesn't (an earlier way
  * back's), then `name-2`, `name-3`… the first that's free or that `head` only moves forward. A branch is never moved
  * off a commit it had.

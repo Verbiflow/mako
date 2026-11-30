@@ -7,7 +7,7 @@ import { MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
-import { applyMoveCheckpoint, captureMoveCheckpoint, unchangedSince } from "../workspaces/index.js"
+import { applyMoveCheckpoint, captureMoveCheckpoint, sameCheckout } from "../workspaces/index.js"
 import { MovePlanSchema, onBranchHere } from "./cloud-moves.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 
@@ -168,7 +168,7 @@ export class CloudFollow {
     for (const [path, sent] of bases) {
       const was = state.laid[path] ?? sent
       const now = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(scratch, "here-")), undefined, was)
-      if (!unchangedSince(was, now.checkpoint)) edited.push(path)
+      if (!(await sameCheckout(this.#options.git, path, was, now))) edited.push(path)
     }
     if (!edited.length) return state
     state.edited = { at: Date.now(), folders: edited }
