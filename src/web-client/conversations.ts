@@ -32,6 +32,7 @@ import type { WebSession } from "./threads"
 import { webHarnessDescriptors } from "./descriptors"
 import type { CopyAnswer } from "@mako/host/contracts/copy-history"
 import { WebCopies } from "./copies"
+import { note } from "./probe"
 import { heardWebPlan, webApexesStore, webPlanOf } from "./apexes"
 
 /** What `mako:resolve-file-references` names first: the conversation whose transcript's words are being resolved. */
@@ -188,9 +189,29 @@ export class WebConversations {
    * its copy for `ASLEEP_MS`, then asked again.
    */
   async #answerFor(conversation: string, channel: string, args: unknown[]): Promise<Json | CopyAnswer | null | undefined> {
+    if (channel !== "mako:live-prompt") return this.#answerOf(conversation, channel, args)
+    // A message sent: how long until the device that runs its Thread took it, or the account kept it (`web.send`).
+    const began = performance.now()
+    const ackMs = () => Math.round(performance.now() - began)
+    const how = { copy: false }
+    try {
+      const answer = await this.#answerOf(conversation, channel, args, how)
+      note("web.send", { ackMs: ackMs(), outcome: how.copy ? "waiting" : "ok" })
+      return answer
+    } catch (error) {
+      note("web.send", { ackMs: ackMs(), outcome: "failed" })
+      throw error
+    }
+  }
+
+  /** `how.copy`: the answer was its copy's, its Mac off. */
+  async #answerOf(conversation: string, channel: string, args: unknown[], how = { copy: false }): Promise<Json | CopyAnswer | null | undefined> {
     const row = this.#row(conversation)
     const mac = row?.runsOn.kind === "device" ? row.runsOn.deviceId : undefined
-    if (row && mac && this.#isOff(mac)) return this.#fromCopy(row, channel, args)
+    if (row && mac && this.#isOff(mac)) {
+      how.copy = true
+      return this.#fromCopy(row, channel, args)
+    }
     try {
       if (channel === "mako:read-live-file") return await this.#readable(conversation, await this.call(conversation, channel, args))
       return await this.call(conversation, channel, args)
@@ -199,6 +220,7 @@ export class WebConversations {
       this.#asleep.set(mac, Date.now() + ASLEEP_MS)
       CONSOLE_LOG.info("a Mac is off; its conversation is read from its copy", { conversation, mac, channel })
       this.#watchForWaking(mac)
+      how.copy = true
       return this.#fromCopy(row, channel, args)
     }
   }
@@ -679,6 +701,7 @@ export class WebConversations {
     const told = event as Extract<HostEvent, { type: "live-batch" }>
     for (const listener of this.#listeners) listener(told)
     if (event.batch.trace) CONSOLE_LOG.info("traced update heard", { trace: event.batch.trace, conversation: head.conversation, ...(event.batch.emittedAt !== undefined && { lagMs: Date.now() - event.batch.emittedAt }) })
+    if (event.batch.trace && event.batch.emittedAt !== undefined) liveLag(event.batch.emittedAt, (event.batch.requests?.length ?? 0) > 0, isCompactBatch(event.batch))
     return { ...(event.batch.emittedAt !== undefined && { emittedAt: event.batch.emittedAt }), compact: isCompactBatch(event.batch) }
   }
 
@@ -707,4 +730,14 @@ export class WebConversations {
     this.#gateway.wake()
     for (const done of this.#waits) done()
   }
+}
+
+/**
+ * A traced update heard in view: how long after its owner emitted it, and when the next frame after it was applied
+ * painted (`web.live-lag`). The owner traces a few a second at most; the probe keeps a few a minute.
+ */
+function liveLag(emittedAt: number, prompt: boolean, compact: boolean): void {
+  if (document.visibilityState !== "visible") return
+  const heardMs = Math.max(0, Date.now() - emittedAt)
+  requestAnimationFrame(() => requestAnimationFrame(() => note("web.live-lag", { heardMs, paintedMs: Math.max(heardMs, Date.now() - emittedAt), prompt, compact })))
 }

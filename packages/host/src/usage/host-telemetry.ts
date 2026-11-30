@@ -1,6 +1,6 @@
 import type { HarnessUpdates } from "../contracts/harness-updates.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
-import type { DiagnosticEvents, ProductEvents, TelemetryFeature } from "../contracts/telemetry.js"
+import { LIVE_LAG_PER_MINUTE, type DiagnosticEvents, type ProductEvents, type TelemetryFeature } from "../contracts/telemetry.js"
 import type { CrashReport } from "../contracts/crash-report.js"
 import type { UnknownKind } from "../base/native-unknown.js"
 import type { Telemetry } from "./telemetry.js"
@@ -121,6 +121,16 @@ export class HostTelemetry {
   /** A call to the Mako cloud ended. Its correlation ID finds the cloud's side of it. */
   cloudRequest(call: DiagnosticEvents["cloud.request"]): void {
     this.telemetry.report("cloud.request", call)
+  }
+
+  readonly #lagAt: number[] = []
+  /** A traced update from another device heard here (`sync.live-lag`), a few a minute at most. */
+  liveLag(heard: DiagnosticEvents["sync.live-lag"]): void {
+    const now = Date.now()
+    while (this.#lagAt.length && now - this.#lagAt[0]! >= 60_000) this.#lagAt.shift()
+    if (this.#lagAt.length >= LIVE_LAG_PER_MINUTE) return
+    this.#lagAt.push(now)
+    this.telemetry.report("sync.live-lag", heard)
   }
 
   /** Crash reports and unknown native records since the last sweep, and the heartbeat when it is due. */
