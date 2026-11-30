@@ -1,3 +1,4 @@
+import type { PeerAgent } from "./transport/index.js"
 import { cloudFinLimits, type AccountApex } from "./conversations/index.js"
 import type { HostStopping } from "./base/host-stopping.js"
 import { randomBytes } from "node:crypto"
@@ -161,6 +162,10 @@ export interface Core {
   /** What the gateway's link reads: only a file whose signed URL this host issued (`readSignedFile`). */
   signedFile(request: Request): Promise<Response>
   disconnected(client: string): void
+  /** The conversations whose harness processes are among `pids`, with the access each runs on (`peerRefusal`). */
+  peerAgents(pids: readonly number[]): PeerAgent[]
+  /** The conversation a Session of this host's runs in. */
+  conversationOfSession(session: string): string | undefined
   desktop: NonNullable<Parameters<typeof startWebHost>[7]>
   /** Builds browser and computer use and declares its methods: the control domain's load, once (`CoreShell.control`). */
   openControl(): Promise<Control>
@@ -2947,6 +2952,16 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     presentHistory: (value) => opened.history.present(value),
     file: (request, client = "web") => withHostClient(client, () => readWindowFile(request, withHost, renditions, owned)),
     signedFile: (request) => withHostClient("gateway:files", () => readSignedFile(request, renditions, owned)),
+    peerAgents: (pids) => {
+      const lineage = new Set(pids)
+      return children.processes().flatMap((child) => {
+        if (!lineage.has(child.pid)) return []
+        const session = live.session(child.owner)
+        // A harness process of a conversation this host runs, at its access; one it can't read is held to asking.
+        return session ? [{ conversation: child.owner, access: sessionAccessTier(session) ?? "ask" }] : []
+      })
+    },
+    conversationOfSession: (session) => threads.store?.conversationsOf(session).at(-1),
     disconnected: (client) => {
       workspaceMovers.outputHints?.reconcile()
       shell.terminals.current()?.release(client)

@@ -7,7 +7,7 @@ import { lstat, mkdir, unlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import type { HostConfig } from "./host-config.js"
-import { HostMethods, publishHostPipe, retractHostPipe, runtimeIdentity, runtimeInfo, runtimeLocation, startWebHost } from "./transport/index.js"
+import { HostMethods, peerMatters, peerRefusal, publishHostPipe, retractHostPipe, runtimeIdentity, runtimeInfo, runtimeLocation, SocketPeers, startWebHost } from "./transport/index.js"
 import { ensurePrivateDirectory } from "./base/private-directory.js"
 import { makoLocalFolder } from "./base/kept-pipe.js"
 import { HostJobs, type JobDemand } from "./base/host-jobs.js"
@@ -303,9 +303,21 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
         artifacts: () => core.current()?.machineArtifacts?.state(),
       })
     }
+    const peers = new SocketPeers()
     web = await listen(config, methods, fixtureDesk ? undefined : secrets.handover, { domains, jobs, subscribed, loop }, {
       outlet: machine && ((channel, event) => machine?.event(channel, event)),
       madeDirectory: () => { runtimeDirectoryMade = true },
+      peerGate: async (socket, channel, args) => {
+        if (!peerMatters(channel)) return
+        const peer = await peers.of(socket)
+        // Before the core has loaded no harness runs here, so no caller is a Thread's agent of this host.
+        const loaded = core.current()
+        if (!peer || !loaded) return
+        const refusal = peerRefusal(channel, args, loaded.peerAgents(peer.lineage), (session) => loaded.conversationOfSession(session))
+        if (!refusal) return
+        hostWarn("socket", "refused a call from a Thread's agent", { channel, pid: peer.pid })
+        throw new Error(refusal)
+      },
       file: async (request, client) => {
         const done = loop.begin("a file preview")
         try {
@@ -430,6 +442,7 @@ interface ListenHandlers {
   disconnected(client: string): void
   desktop: Parameters<typeof startWebHost>[7]
   outlet?: Parameters<typeof startWebHost>[10]
+  peerGate?: Parameters<typeof startWebHost>[13]
   /** The socket's folder wasn't there and this start made it. */
   madeDirectory(): void
 }
@@ -490,7 +503,8 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     subscribed,
     handlers.outlet,
     (args, client) => methods.invokeVideo(args, client),
-    pipe?.proof
+    pipe?.proof,
+    handlers.peerGate
   )
   // Clients find this start's pipe, and its secret, only now that it listens; a launcher waiting reads it next.
   if (pipe) publishHostPipe(config.runtimeDirectory, pipe)
