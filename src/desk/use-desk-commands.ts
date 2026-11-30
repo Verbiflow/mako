@@ -40,7 +40,7 @@ import { chatPanes, engageWorkbenchPane, splitOnScreenSession } from "@/state/se
 import { search } from "@/state/search"
 import { cycleComposerRole } from "@/state/composer-settings"
 import { togglePlanMode } from "@/state/plan-mode"
-import { applyLoadoutEntry } from "@/state/model-loadout"
+import { applyModelSlot } from "@/state/model-order"
 import { AGENT_TAB_ID, viewer, viewerStore } from "@/state/viewer"
 import { markAllSeen } from "@/state/notifications"
 import { inboxShortcut } from "@/components/inbox/open-inbox"
@@ -456,11 +456,12 @@ const DESK_COMMANDS: DeskCommand[] = [
     },
   },
   ...[1, 2, 3, 4, 5].map((slot) => ({
+    // The ID keeps its old name, so a chord the person rebound stays theirs.
     id: `composer.loadout-${slot}`,
-    title: `Pick loadout model ${slot}`,
+    title: `Use your model ${slot}`,
     section: "Model" as const,
     keys: `mod+ctrl+${slot}`,
-    run: () => applyLoadoutEntry(slot - 1),
+    run: () => applyModelSlot(slot),
   })),
   {
     id: "model.refresh",
@@ -776,7 +777,7 @@ export function useDeskCommands() {
 
       // ⌘⇧1 shows the chat; ⌘⇧2…⌘⇧9 open the reading surfaces in strip order.
       // ⌘1–9 open the rail's first nine Threads (`AgentThreads`), and ⌃⌘1–5
-      // the model loadout. Terminal is a dock with its own ⌘J command. Bound
+      // your first five models (Settings › Models). Terminal is a dock with its own ⌘J command. Bound
       // here rather than as nine palette commands nobody would search for.
       // Both `key` and `code` are consulted: `code` is layout-independent,
       // `key` is what synthetic events actually carry. Attached sessions cycle

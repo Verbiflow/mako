@@ -48,7 +48,10 @@ export interface Prefs {
   /** `provider/id` keys, most recent first. */
   favoriteModels: string[]
   recentModels: string[]
-  /** The ordered pick list ⌃⌘1–5 selects — provider and model id, ≤5. */
+  /**
+   * The five models a build before Your models (Settings › Models, `model-order.ts`) kept in this window. Read only to
+   * merge them into that list once (`mergeLoadout`), then cleared.
+   */
   modelLoadout: { harness: string; model: string }[]
   showThinking: boolean
   denseTools: boolean

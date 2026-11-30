@@ -38,13 +38,17 @@ import {
   replaceUnusableModel,
 } from "@/state/composer-settings"
 import {
-  addToLoadout,
-  availableLoadoutModel,
-  loadoutAvailability,
-  LOADOUT_LIMIT,
-  removeFromLoadout,
-  type LoadoutEntry,
-} from "@/state/model-loadout"
+  listedModel,
+  pinModel,
+  readyModel,
+  rowAvailability,
+  unpinModel,
+  useModelOrder,
+  useModelRows,
+  type ModelRow as ListedRow,
+} from "@/state/model-order"
+import { SHORTCUT_SLOTS } from "@mako/host/contracts/model-order"
+import { useHarnessOrder } from "@/state/harness-order"
 import { accounts, usageKey, useAccounts } from "@/state/accounts"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { accountIdentity } from "@/lib/account-identity"
@@ -74,8 +78,9 @@ import { Skeleton } from "@/components/ui/skeleton"
  *
  * The chip reads what the next turn runs on: the harness's mark, the model
  * and its reasoning, and a bolt while the fast lane is on. Opening it puts
- * the loadout first (the five models a chord away), then every harness with
- * its models a hover away, then the selected model's own options. Choosing a
+ * your models first (Settings › Models, the first five a chord away), then
+ * every harness with its models a hover away, then the selected model's own
+ * options. Choosing a
  * model in another harness moves the conversation there on send, exactly as
  * choosing the harness alone did when these were three controls.
  */
@@ -117,7 +122,7 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
         </button>
       </MenuTrigger>
       <MenuContent side="top" align="start" className="w-[20rem]">
-        <LoadoutRows view={view} />
+        <YourModelRows view={view} />
         <MenuSeparator />
         <HarnessRows view={view} />
         <ModelOptionRows choice={composerChoice(view)} />
@@ -131,7 +136,7 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
           className="text-muted-foreground"
         >
           <Settings2Icon className="size-3.5 shrink-0" />
-          <span className="flex-1">Edit loadout and defaults</span>
+          <span className="flex-1">Edit your models</span>
         </MenuItem>
       </MenuContent>
     </Menu>
@@ -203,45 +208,43 @@ function chooseHarnessModel(view: ComposerSettingsView, harness: string, model: 
   )
 }
 
-/* ------------------------------------------------------------ loadout */
+/* --------------------------------------------------------- your models */
 
-function LoadoutRows({ view }: { view: ComposerSettingsView }) {
-  const loadout = usePrefs((prefs) => prefs.modelLoadout)
+function YourModelRows({ view }: { view: ComposerSettingsView }) {
+  const rows = useModelRows()
+  const list = useModelOrder()
   const current = view.model?.id
   const harness = view.target.harness
-  const pinned = loadout.some((entry) => entry.harness === harness && entry.model === current)
+  const listed = current ? listedModel(list, harness, current) : undefined
   return (
     <>
-      <MenuLabel>Loadout</MenuLabel>
-      {loadout.map((entry, index) => (
-        <LoadoutRow
-          key={`${entry.harness}:${entry.model}`}
-          entry={entry}
-          index={index}
+      <MenuLabel>Your models</MenuLabel>
+      {rows.map((row) => (
+        <YourModelRow
+          key={`${row.entry.harness}:${row.entry.model ?? ""}`}
+          row={row}
           cwd={view.target.cwd}
-          active={entry.harness === harness && entry.model === current}
-          effort={
-            entry.harness === harness && entry.model === current
-              ? currentEffort(view)
-              : undefined
-          }
+          current={row.entry.harness === harness ? current : undefined}
+          effort={row.entry.harness === harness ? currentEffort(view) : undefined}
           onChoose={() => {
-            const model = availableLoadoutModel(entry, view.target.cwd)
-            if (model) chooseHarnessModel(view, entry.harness, model)
+            const ready = readyModel(row.entry, view.target.cwd)
+            if (!ready) return
+            if (ready.model) chooseHarnessModel(view, row.entry.harness, ready.model)
+            else if (row.entry.harness !== harness) setComposerHarness(row.entry.harness)
           }}
         />
       ))}
-      {current && !pinned && loadout.length < LOADOUT_LIMIT ? (
+      {current && !listed ? (
         <MenuItem
           onSelect={(event) => {
             event.preventDefault()
-            addToLoadout(harness, current)
+            pinModel(harness, current)
           }}
           className="text-muted-foreground"
         >
           <PinIcon className="size-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Pin {view.modelLabel}</span>
-          <Keys keys={["⌃", "⌘", String(loadout.length + 1)]} />
+          <span className="min-w-0 flex-1 truncate">Add {view.modelLabel}</span>
+          {rows.length < SHORTCUT_SLOTS ? <Keys keys={["⌃", "⌘", String(rows.length + 1)]} /> : null}
         </MenuItem>
       ) : null}
     </>
@@ -253,46 +256,49 @@ function currentEffort(view: Pick<ModelChoice, "resolved" | "options">) {
   return reasoning ? knownValueLabel(view, reasoning) : undefined
 }
 
-function LoadoutRow({
-  entry,
-  index,
+function YourModelRow({
+  row,
   cwd,
-  active,
+  current,
   effort,
   onChoose,
 }: {
-  entry: LoadoutEntry
-  index: number
+  row: ListedRow
   cwd: string
-  active: boolean
+  /** The composer's model, when it's on this row's harness. */
+  current: string | undefined
   effort?: string
   onChoose(): void
 }) {
   useHarnessIdentity()
+  const { entry, slot } = row
   const profile = useProviders((state) => state.contexts[providerProfileKey(entry.harness, cwd)] ?? state.profiles[entry.harness])
-  const availability = loadoutAvailability(entry, profile)
+  const availability = rowAvailability(entry, profile)
   const label = availability.label
+  const active = current !== undefined && availability.kind === "ready" && availability.model === current
   return (
-    <MenuItem onSelect={onChoose} title={availability.kind === "ready" ? undefined : availability.reason} className="group/loadout">
+    <MenuItem onSelect={onChoose} title={availability.kind === "ready" ? undefined : availability.reason} className="group/listed">
       <HarnessIcon harness={entry.harness} className="size-3.5" />
       <span className={cn("min-w-0 truncate", active ? "font-medium text-foreground" : "text-foreground/90")}>
-        {label ?? entry.model}
+        {label}
       </span>
       <span className="min-w-0 flex-1 truncate text-label text-faint">
-        {availability.kind === "ready" ? (effort ?? harnessLabel(entry.harness)) : availability.kind === "loading" ? "Checking…" : "Unavailable"}
+        {availability.kind === "ready" ? ((active && effort) || harnessLabel(entry.harness)) : availability.kind === "loading" ? "Checking…" : "Unavailable"}
       </span>
-      <button
-        type="button"
-        aria-label={`Remove ${label ?? entry.model} from the loadout`}
-        onClick={(event) => {
-          event.stopPropagation()
-          removeFromLoadout(index)
-        }}
-        className="p-0.5 text-faint opacity-0 transition-opacity duration-150 group-data-[highlighted]/loadout:opacity-100 hover:text-foreground"
-      >
-        <PinOffIcon className="size-3" />
-      </button>
-      {active ? <CheckIcon className="size-3.5 shrink-0" /> : <Keys keys={["⌃", "⌘", String(index + 1)]} />}
+      {entry.model !== undefined ? (
+        <button
+          type="button"
+          aria-label={`Remove ${label} from your models`}
+          onClick={(event) => {
+            event.stopPropagation()
+            unpinModel(entry)
+          }}
+          className="p-0.5 text-faint opacity-0 transition-opacity duration-150 group-data-[highlighted]/listed:opacity-100 hover:text-foreground"
+        >
+          <PinOffIcon className="size-3" />
+        </button>
+      ) : null}
+      {active ? <CheckIcon className="size-3.5 shrink-0" /> : slot ? <Keys keys={["⌃", "⌘", String(slot)]} /> : <span className="w-3.5 shrink-0" />}
     </MenuItem>
   )
 }
@@ -300,7 +306,10 @@ function LoadoutRow({
 /* ----------------------------------------------------------- harnesses */
 
 function HarnessRows({ view }: { view: ComposerSettingsView }) {
-  const harnesses = useProviders((state) => Object.keys(state.profiles), shallowEqual)
+  const listed = useProviders((state) => Object.keys(state.profiles), shallowEqual)
+  // In the person's order, as Your models lists them.
+  const order = useHarnessOrder()
+  const harnesses = [...order.filter((harness) => listed.includes(harness)), ...listed.filter((harness) => !order.includes(harness))]
   return (
     <>
       <MenuLabel>Harnesses</MenuLabel>
@@ -414,7 +423,7 @@ function HarnessModels({
 
 /**
  * A harness's models, searchable once there are many, each with its
- * description, context window and a pin for the loadout.
+ * description, context window and a pin for your models.
  *
  * Its list is the part of the menu that gives way: the panel is bounded by the
  * window (`MenuContent`), and the list shrinks inside it and scrolls, so its
@@ -442,7 +451,7 @@ export function ModelList({
   useHarnessIdentity()
   const [query, setQuery] = useState("")
   const favorites = usePrefs((prefs) => prefs.favoriteModels)
-  const loadout = usePrefs((prefs) => prefs.modelLoadout)
+  const yours = useModelOrder()
   const models = useMemo(
     () => rankModels(profile?.models ?? [], query, favorites, harness),
     [favorites, harness, profile?.models, query]
@@ -533,17 +542,16 @@ export function ModelList({
       {failure ? <p className="px-2 pb-1.5 text-label text-caution">{failure}</p> : null}
       <div ref={list} data-model-list="" style={floor ? { minHeight: floor } : undefined} className="max-h-[22rem] min-h-16 overflow-y-auto overscroll-contain">
         {models.map((model) => {
-          const index = loadout.findIndex(
-            (entry) => entry.harness === harness && entry.model === model.id
-          )
+          const listed = listedModel(yours, harness, model.id)
           return (
             <ModelRow
               key={model.id}
               model={model}
+              harness={harness}
               selected={selected === model.id}
-              loadoutIndex={index}
+              listed={listed}
               onChoose={() => onChoose(model.id)}
-              onLoadout={() => (index >= 0 ? removeFromLoadout(index) : addToLoadout(harness, model.id))}
+              onPin={() => (listed === "pinned" ? unpinModel({ harness, model: model.id }) : pinModel(harness, model.id))}
             />
           )
         })}
@@ -577,18 +585,20 @@ export function ModelList({
 
 function ModelRow({
   model,
+  harness,
   selected,
-  loadoutIndex,
+  listed,
   onChoose,
-  onLoadout,
+  onPin,
 }: {
   model: HarnessModel
+  harness: string
   selected: boolean
-  loadoutIndex: number
+  listed: "pinned" | "default" | undefined
   onChoose(): void
-  onLoadout(): void
+  onPin(): void
 }) {
-  const pinned = loadoutIndex >= 0
+  const pinned = listed !== undefined
   const note = model.unavailable ?? model.description
   return (
     <MenuItem
@@ -613,14 +623,15 @@ function ModelRow({
       ) : null}
       <button
         type="button"
-        aria-label={pinned ? `Remove ${model.label} from the loadout` : `Add ${model.label} to the loadout`}
-        title={pinned ? `In the loadout, ⌃⌘${loadoutIndex + 1}` : "Add to the loadout"}
+        disabled={listed === "default"}
+        aria-label={listed === "default" ? `${model.label} is ${harnessLabel(harness)}'s default` : pinned ? `Remove ${model.label} from your models` : `Add ${model.label} to your models`}
+        title={listed === "default" ? `${harnessLabel(harness)}'s default, in your models` : pinned ? "In your models" : "Add to your models"}
         onClick={(event) => {
           event.stopPropagation()
-          onLoadout()
+          onPin()
         }}
         className={cn(
-          "p-0.5 text-faint transition-opacity duration-150 hover:text-foreground",
+          "p-0.5 text-faint transition-opacity duration-150 hover:text-foreground disabled:hover:text-faint",
           pinned ? "text-foreground/70" : "opacity-0 group-data-[highlighted]/model:opacity-100"
         )}
       >

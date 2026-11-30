@@ -30,6 +30,7 @@ import { Group, Row, Switch } from "./settings-rows"
 import { Fins } from "./fins"
 import { WebDevices } from "./devices"
 import { AgentsSettings } from "./agents-settings"
+import { ModelsSettings } from "./models-settings"
 import { UsageSettings } from "./usage-settings"
 
 const DEFAULT_QUIET: QuietHours = { start: "22:00", end: "07:00" }
@@ -52,6 +53,7 @@ export function Settings({ onBack, onSetup }: { onBack: (() => void) | undefined
         <div className="mx-auto flex max-w-[560px] flex-col gap-7 pt-3">
           <AccountGroup />
           <AgentsSettings />
+          <ModelsSettings />
           <UsageSettings />
           {onSetup ? <Setups onOpen={onSetup} /> : null}
           <Notifications />

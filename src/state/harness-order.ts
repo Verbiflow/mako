@@ -5,10 +5,9 @@ import { createHook, createStore, shallowEqual } from "./store"
 import { threadsStore, useThreads } from "./thread-store"
 
 /**
- * The order Mako tries harnesses in when it picks one itself: setting a
- * project up, drafting commit messages. The host keeps the person's order,
- * so every window reads the same one; until it answers, and until the
- * person reorders, it is Mako's own.
+ * The order Mako tries harnesses in when it picks one itself (setting a project up, where work goes when a plan runs
+ * out): each harness at its first row in Settings › Models (`model-order.ts`). The host keeps the person's order, so
+ * every window reads the same one; until it answers, and until the person reorders, it is Mako's own.
  */
 const saved = createStore<{ order: string[] }>({ order: [] })
 const useSaved = createHook(saved)
@@ -39,6 +38,11 @@ function inMakoOrder(known: readonly string[], descriptors: readonly { provider:
 /** Every registered harness in Mako's order, the host's descriptor order, listed before its catalog arrives. */
 function knownHarnesses(profiles: readonly string[], descriptors: readonly { provider: string }[]): string[] {
   return [...new Set([...descriptors.map((entry) => entry.provider), ...profiles])]
+}
+
+/** Every harness Mako knows, in Mako's own order. */
+export function knownHarnessOrder(): string[] {
+  return knownHarnesses(Object.keys(providerStore.get().profiles), threadsStore.get().descriptors)
 }
 
 /** The order the person saved; empty while it is Mako's own. */

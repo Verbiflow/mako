@@ -12,7 +12,7 @@ import { providers, useProviders } from "@/state/providers"
 /**
  * The one onboarding question Mako asks: what happens when a harness's plan runs out in the middle of work. Asked once
  * the person is signed in to two harnesses or more (with one there's nothing to continue on), and never again once
- * they choose, here or in Settings › Fins. Skipping chooses Continue, which comes back at the reset, so it's undone by
+ * they choose, here or in Settings › Models. Skipping chooses Continue, which comes back at the reset, so it's undone by
  * itself.
  */
 export function RunOutQuestion() {
@@ -48,7 +48,7 @@ export function RunOutQuestion() {
       }}>
         <div className="px-5 pt-5 pb-4">
           <DialogTitle>When a plan runs out in the middle of work</DialogTitle>
-          <p className="mt-1 text-label text-faint">For every Thread, Apex and Fin. You can change it in Settings › Fins.</p>
+          <p className="mt-1 text-label text-faint">For every Thread, Apex and Fin. You can change it in Settings › Models.</p>
           <div role="radiogroup" aria-label="When a plan runs out" className="mt-4 flex flex-col gap-px">
             {options.map((option) => {
               const on = picked === option.value

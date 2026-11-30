@@ -470,7 +470,7 @@ export interface AgentsDeps {
   connections?(harness: string): Promise<readonly FallbackConnection[]>
   /** Whether `harness`'s session goes on under another account (`ProviderLiveDriver.accountContinuation`). */
   accountContinuation?(harness: string): AccountContinuation | undefined
-  /** When a plan runs out mid-work (`RunOut`, Settings › Fins); absent, continue. */
+  /** When a plan runs out mid-work (`RunOut`, Settings › Models); absent, continue. */
   runOut?(): RunOut
   budget?: Partial<TreeBudget>
   /** How many of the person's Fins run at once on this device, every tree's: its capacity or their own number (`FinCapacity`); `FIN_LIMIT` without it. */

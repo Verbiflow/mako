@@ -23,6 +23,7 @@ const { beginStart } = await import("../src/state/acp-start.ts")
 const { acpStore } = await import("../src/state/acp-state.ts")
 const { threadsStore } = await import("../src/state/thread-store.ts")
 type HarnessProfile = import("../src/lib/types.ts").HarnessProfile
+type JsonValue = import("../packages/host/src/contracts/json.ts").JsonValue
 type ThreadRef = import("../src/lib/types.ts").ThreadRef
 
 const cwd = "/repo"
@@ -327,40 +328,92 @@ console.log("composer settings: starting conversations keep their send target")
 }
 console.log("composer settings: role cycling walks only reported options")
 
-// The loadout orders its five picks, refuses duplicates and overflow, and a
-// same-provider pick writes the model the picker would.
+// The list in effect over the harness order (`model-order.ts`): a harness gone is dropped, a missing default row is
+// put ahead of its pins or where the order places it, and a list an older build reordered by harness alone is regrouped.
 {
-  const { addToLoadout, applyLoadoutEntry, moveLoadoutEntry, removeFromLoadout, LOADOUT_LIMIT } =
-    await import("../src/state/model-loadout.ts")
+  const { modelOrder, savedModelOrder, withPins, entryFromWords, entryWords } = await import("../packages/host/src/contracts/model-order.ts")
+  const order = ["claude", "codex", "cursor"]
+  assert.deepEqual(modelOrder(undefined, order), [{ harness: "claude" }, { harness: "codex" }, { harness: "cursor" }])
+  assert.deepEqual(
+    modelOrder([{ harness: "gone" }, { harness: "codex", model: "gpt" }, { harness: "claude" }, { harness: "claude" }], ["codex", "claude", "cursor"]),
+    [{ harness: "codex" }, { harness: "codex", model: "gpt" }, { harness: "claude" }, { harness: "cursor" }]
+  )
+  assert.deepEqual(
+    modelOrder([{ harness: "codex" }, { harness: "claude", model: "opus" }, { harness: "claude" }], order),
+    [{ harness: "claude", model: "opus" }, { harness: "claude" }, { harness: "codex" }, { harness: "cursor" }],
+    "the harness order wins, and a pin may stand above its default"
+  )
+  assert.deepEqual(savedModelOrder(modelOrder(undefined, order), order), { harnessOrder: null, models: null })
+  assert.deepEqual(savedModelOrder([{ harness: "codex" }, { harness: "claude" }], order), { harnessOrder: ["codex", "claude", "cursor"], models: null })
+  assert.deepEqual(withPins([{ harness: "claude" }, { harness: "codex" }], [{ harness: "nobody", model: "x" }, { harness: "codex", model: "a" }, { harness: "claude", model: "b" }], () => false), [{ harness: "claude" }, { harness: "codex" }, { harness: "codex", model: "a" }, { harness: "claude", model: "b" }])
+  assert.deepEqual(entryFromWords("opencode:anthropic/claude:1"), { harness: "opencode", model: "anthropic/claude:1" })
+  assert.equal(entryWords({ harness: "claude" }), "claude")
+}
+console.log("composer settings: your models read over the harness order")
+
+// Your models: each signed-in harness's default, the person's pins after them, one order; a pin lands once and never
+// repeats a default, a drag moves it, ⌃⌘ takes the row in that place, and a same-harness pick writes the model the
+// picker would. A window's loadout from before merges in once, after its harness's first row.
+{
+  const { applyModelOrder, applyModelSlot, currentModelOrder, modelRows, moveModel, pinModel, unpinModel } = await import("../src/state/model-order.ts")
   const { providerStore, providerProfileKey } = await import("../src/state/providers.ts")
   const { prefsStore, setPref } = await import("../src/state/prefs.ts")
-  providerStore.set({
-    profiles: { claude: profile },
-    contexts: { [providerProfileKey("claude", cwd)]: profile },
+  const writes: Array<[string, unknown]> = []
+  // The stub window at the top holds `mako` as a plain object; this fills in the bridge calls the list makes.
+  const bridge = globalThis.window.mako
+  assert.ok(bridge)
+  Object.assign(bridge, {
+    savedHarnessOrder: async () => [],
+    saveHarnessOrder: async (order: string[]) => void writes.push(["harnessOrder", order]),
+    setPreference: async (name: string, value: JsonValue | null) => {
+      writes.push([name, value])
+      return {}
+    },
   })
+  const both: HarnessProfile = { ...profile, models: [{ id: "opus", label: "Opus 5", options: [] }, { id: "sonnet", label: "Sonnet 5", options: [] }] }
+  const codex: HarnessProfile = { ...profile, id: "codex", label: "Codex", models: [{ id: "gpt", label: "GPT", options: [] }], settings: { model: "gpt" } }
+  providerStore.set({ profiles: { claude: both, codex }, contexts: { [providerProfileKey("claude", cwd)]: both } })
   acpStore.set({ conversations: {}, activeKey: null })
   threadsStore.set({ composerHarness: "claude", viewing: null, opening: null })
   setPref("modelLoadout", [])
   setPref("settingsOverrides", {})
   setPref("providerSettings", {})
-  addToLoadout("claude", "opus")
-  addToLoadout("claude", "sonnet")
-  addToLoadout("claude", "opus")
-  assert.equal(prefsStore.get().modelLoadout.length, 2, "a duplicate never repeats a slot")
-  for (let i = 0; i < LOADOUT_LIMIT + 2; i++) addToLoadout("codex", `model-${i}`)
-  assert.equal(prefsStore.get().modelLoadout.length, LOADOUT_LIMIT)
-  setPref("modelLoadout", [{ harness: "claude", model: "opus" }, { harness: "claude", model: "sonnet" }])
-  moveLoadoutEntry(1, -1)
-  assert.equal(prefsStore.get().modelLoadout[0]?.model, "sonnet")
-  applyLoadoutEntry(1)
+  applyModelOrder(undefined)
+  const settle = () => new Promise((done) => setTimeout(done, 0))
+  assert.deepEqual(currentModelOrder(), [{ harness: "claude" }, { harness: "codex" }], "never empty: each signed-in harness's default")
+  pinModel("claude", "sonnet")
+  pinModel("claude", "sonnet")
+  pinModel("claude", "opus")
+  await settle()
+  assert.deepEqual(currentModelOrder(), [{ harness: "claude" }, { harness: "codex" }, { harness: "claude", model: "sonnet" }], "a pin lands once, and a default is never pinned")
+  assert.deepEqual(writes.at(-1), ["models.order", currentModelOrder()])
+  assert.deepEqual(modelRows(currentModelOrder(), providerStore.get().profiles).map((row) => row.slot), [1, 2, 3])
+  moveModel(2, 0)
+  await settle()
+  assert.deepEqual(currentModelOrder(), [{ harness: "claude", model: "sonnet" }, { harness: "claude" }, { harness: "codex" }])
+  assert.ok(writes.some(([name, value]) => name === "harnessOrder" && JSON.stringify(value) === "[]"), "Mako's own harness order is saved as none")
+  moveModel(2, 0)
+  await settle()
+  assert.ok(writes.some(([name, value]) => name === "harnessOrder" && JSON.stringify(value) === JSON.stringify(["codex", "claude"])), "a harness counts at its first row")
+  moveModel(0, 2)
+  await settle()
+  applyModelSlot(1)
   const { resolveComposerSettings, currentSettingsTarget } = await import("../src/state/composer-settings.ts")
-  assert.equal(resolveComposerSettings(currentSettingsTarget()).settings.model, "opus", "a same-provider pick is the composer's model")
+  assert.equal(resolveComposerSettings(currentSettingsTarget()).settings.model, "sonnet", "a same-harness pick is the composer's model")
   assert.deepEqual(prefsStore.get().providerSettings, {}, "and only that conversation's: the harness's default is Settings' to change")
-  removeFromLoadout(0)
-  assert.equal(prefsStore.get().modelLoadout.length, 1)
+  unpinModel({ harness: "claude", model: "sonnet" })
+  await settle()
+  assert.equal(currentModelOrder().length, 2)
+  assert.deepEqual(writes.at(-1), ["models.order", null], "with nothing pinned, the harness order alone says the list")
+  // A loadout from before: merged after each harness's first row, in its own order; its default isn't added twice.
+  setPref("modelLoadout", [{ harness: "codex", model: "gpt-mini" }, { harness: "claude", model: "opus" }, { harness: "claude", model: "sonnet" }])
+  applyModelOrder(undefined)
+  for (let i = 0; i < 20 && prefsStore.get().modelLoadout.length; i++) await settle()
+  assert.deepEqual(currentModelOrder(), [{ harness: "claude" }, { harness: "codex" }, { harness: "codex", model: "gpt-mini" }, { harness: "claude", model: "sonnet" }])
+  assert.deepEqual(prefsStore.get().modelLoadout, [], "the loadout is merged once")
   providerStore.set({ contexts: {} })
 }
-console.log("composer settings: the loadout orders, bounds, and applies its picks")
+console.log("composer settings: your models fill, pin, order and apply, and a loadout merges in")
 
 // A default chosen in Settings is kept; choosing the recommendation again
 // saves nothing, so the harness follows Mako's next recommendation.
@@ -389,40 +442,42 @@ console.log("composer settings: the loadout orders, bounds, and applies its pick
 }
 console.log("composer settings: choosing the recommended default keeps following it")
 
-// Stale saved entries remain removable, but neither shortcut nor picker may
-// change intent using a model absent from the current workspace discovery.
+// Stale pinned models remain removable, but neither shortcut nor picker may change intent using a model absent from
+// the current workspace discovery.
 {
-  const { loadoutAvailability, availableLoadoutModel, applyLoadoutEntry, removeFromLoadout } = await import("../src/state/model-loadout.ts")
+  const { applyModelOrder, applyModelSlot, currentModelOrder, readyModel, rowAvailability, unpinModel } = await import("../src/state/model-order.ts")
   const { providerStore, providerProfileKey } = await import("../src/state/providers.ts")
-  const { prefsStore, setPref } = await import("../src/state/prefs.ts")
+  const { prefsStore } = await import("../src/state/prefs.ts")
   const { registeredHarnessIds } = await import("./registered-harnesses.ts")
+  const settle = () => new Promise((done) => setTimeout(done, 0))
   for (const harness of registeredHarnessIds()) {
     const entry = { harness, model: "native-variant" }
     const ready: HarnessProfile = { ...profile, id: harness, models: [{ id: "current", label: "Current model", options: [], variants: [{ id: "native-variant", label: "Native variant", values: {} }] }] }
-    assert.equal(loadoutAvailability(entry, ready).kind, "ready")
-    assert.equal(loadoutAvailability(entry, { ...ready, models: [], pending: true }).kind, "loading")
-    assert.equal(loadoutAvailability(entry, { ...ready, stale: true }).kind, "ready", "a held list switches while the harness is asked again")
-    assert.equal(loadoutAvailability(entry, { ...ready, available: false }).kind, "unavailable")
-    assert.equal(loadoutAvailability(entry, { ...ready, configurationError: "Defaults unreported." }).kind, "ready", "a catalog that sends also switches")
+    assert.equal(rowAvailability(entry, ready).kind, "ready")
+    assert.equal(rowAvailability(entry, { ...ready, models: [], pending: true }).kind, "loading")
+    assert.equal(rowAvailability(entry, { ...ready, stale: true }).kind, "ready", "a held list switches while the harness is asked again")
+    assert.equal(rowAvailability(entry, { ...ready, available: false }).kind, "unavailable")
+    assert.equal(rowAvailability(entry, { ...ready, configurationError: "Defaults unreported." }).kind, "ready", "a catalog that sends also switches")
     const refusing = { ...ready, models: ready.models.map((model) => ({ ...model, unavailable: "Needs an update." })) }
-    assert.deepEqual(loadoutAvailability(entry, refusing), { kind: "unavailable", label: "Current model", reason: "Needs an update." })
+    assert.deepEqual(rowAvailability(entry, refusing), { kind: "unavailable", label: "Current model", reason: "Needs an update." })
     const missing = { ...ready, models: [] }
     providerStore.set({ profiles: { [harness]: ready }, contexts: { [providerProfileKey(harness, "")]: missing } })
-    assert.equal(availableLoadoutModel(entry, ""), undefined, "workspace discovery wins over a stale global list")
+    assert.equal(readyModel(entry, ""), undefined, "workspace discovery wins over a stale global list")
     threadsStore.set({ composerHarness: harness, viewing: null, opening: null })
-    setPref("modelLoadout", [entry])
+    applyModelOrder([entry, { harness }])
     const before = prefsStore.get().providerSettings
-    applyLoadoutEntry(0)
-    assert.deepEqual(prefsStore.get().providerSettings, before, "unavailable shortcut leaves the chosen model unchanged")
-    assert.deepEqual(prefsStore.get().modelLoadout, [entry], "a vanished model is not silently removed")
+    applyModelSlot(1)
+    assert.deepEqual(prefsStore.get().providerSettings, before, "an unavailable shortcut leaves the chosen model unchanged")
+    assert.deepEqual(currentModelOrder()[0], entry, "a vanished model is not silently removed")
     providerStore.set({ contexts: { [providerProfileKey(harness, "")]: ready } })
-    assert.equal(availableLoadoutModel(entry, ""), entry.model, "valid native variants retain their identity")
-    removeFromLoadout(0)
-    assert.deepEqual(prefsStore.get().modelLoadout, [])
+    assert.deepEqual(readyModel(entry, ""), { model: entry.model }, "valid native variants retain their identity")
+    unpinModel(entry)
+    await settle()
+    assert.deepEqual(currentModelOrder(), [{ harness }])
   }
   providerStore.set({ profiles: {}, contexts: {} })
 }
-console.log("composer settings: all registered loadouts refuse stale workspace models and preserve native variants")
+console.log("composer settings: every registered harness's pinned models refuse stale workspace models and preserve native variants")
 
 // A remembered option the default model can't take yields to that model's
 // defaults: Devin's default moved to Adaptive, which has no Fast mode, and a

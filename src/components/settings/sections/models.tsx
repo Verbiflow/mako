@@ -7,6 +7,6 @@ export const section = {
   title: "Models",
   group: "Agents",
   icon: CpuIcon,
-  keywords: ["model", "loadout", "effort", "reasoning", "fast", "default", "recommended", "picker", "harness", "order", "setup", "connection", "subscription", "gateway", "api key", "openrouter", "bedrock", "local", "ollama", "lm studio", "endpoint"],
+  keywords: ["model", "your models", "loadout", "pin", "shortcut", "run out", "runs out", "limit", "wait", "continue", "next", "effort", "reasoning", "fast", "default", "recommended", "picker", "harness", "order", "setup", "connection", "subscription", "gateway", "api key", "openrouter", "bedrock", "local", "ollama", "lm studio", "endpoint"],
   Component: ModelsSection,
 } as const satisfies SettingsSection

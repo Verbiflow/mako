@@ -872,10 +872,11 @@ one whose Apex named no harness or model starts on the person's next harness
 with room (`harnessOrder`), its answer's `limited` and its row's note saying
 until when and which other account of that harness has room; a named one,
 or one with nowhere to go, is refused (`limited`) with the same. That is the
-rule when the person chose wait or ask for "When a plan runs out"
+rule when the person chose wait or ask for "When a model runs out"
 (`limits.onRunOut`, `RunOut`: continue, wait or ask; one onboarding question,
 `RunOutQuestion`, asked once two harnesses are signed in, a skip choosing
-continue; one row in Settings › Fins on the desk and the web). Older builds read
+continue; one control under Your models in Settings › Models on the desk and
+the web). Older builds read
 `fins.moveOnLimit`, written beside it (false for wait and ask) and read with it
 (`runOutOf`), so an older build's switch still counts. Under continue, the
 default, a Fin goes on at the first step of one harness-blind order with room
@@ -4068,8 +4069,8 @@ and a chosen key that's gone becomes Reconnect key, both opening
 `git#commit-messages`. Settings › Git › Commit messages holds it all: the
 connected keys as one radio group (the checked key writes, Automatic being
 the first), the Fast/Deep depth (the `commitAnalysis` preference), and the
-instructions. Settings › Models keeps only the loadout and the harness order,
-and the commit card only Generate and Commit. The button is
+instructions. Settings › Models keeps only Your models (with when a model runs
+out) and the connections, and the commit card only Generate and Commit. The button is
 Commit, or Commit all when nothing is staged; the count is the Changes
 header's to show.
 `test-commit-model-status.ts` covers the resolution.
@@ -4077,6 +4078,23 @@ On macOS with a local certificate, every new build is a new keychain partition
 (`cdhash:`, since only Apple-issued certificates carry a Team ID), so the first
 keychain access after an install asks once for Always Allow; that is macOS,
 not a lost connection.
+
+Settings › Models opens on Your models (`contracts/model-order.ts`,
+`src/state/model-order.ts`): one ordered list, filled by default with each
+signed-in harness's default model (Settings › Models' choice, else Mako's
+recommendation), and any model the person pins from the composer's picker or
+Add a model, a second of the same harness included. Its order is the harness
+order: a harness counts at its first row for the harness Mako picks and the
+next one work moves to when a model runs out, and the first five rows the
+person can use are ⌃⌘1–5 and the picker's first rows. A harness that isn't
+signed in keeps its rows, out of sight. It's kept as `harnessOrder`, which every
+build reads, and `models.order`, the whole list, only while a row is pinned;
+every writer writes both (`savedModelOrder`), and where an older build changed
+the harness order alone, the list is read regrouped by it (`modelOrder`). A
+window's loadout from before (`Prefs.modelLoadout`) is merged in once, each
+pin after its harness's first row, so the harness order stays. Agents read and
+change it, and when a model runs out, with the `settings` tool (`models`,
+`run-out`). The web's and phone's Settings › Models show the same list.
 
 Settings › Models › Connections is every way the person pays for models, and
 Add a connection lists them in four groups (`MODEL_CONNECTION_PROVIDERS` in
@@ -4636,7 +4654,7 @@ A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as u
 a link negotiated at 28 drops them in `rowsForLink`, and the marks stay on the Mac).
 A merged pull request of a Thread's worktree marks it Done once per pull request (`markPullMerged`), and a Done
 Thread folds into its project's "N done" after three days. Opening a Thread reads it. ⌘1–9 open the first nine rows
-(holding ⌘ 200 ms shows the keys); ⌘⇧1–9 are the strip's surfaces and ⌃⌘1–5 the model loadout. ⌘- and ⇧-click pick
+(holding ⌘ 200 ms shows the keys); ⌘⇧1–9 are the strip's surfaces and ⌃⌘1–5 the first five of Your models. ⌘- and ⇧-click pick
 rows (`rail-selection.ts`); the footer is then the selection's bar: Mark read (U), Archive (E), Esc. Turn into
 project… moves a chat's folder out of Chats, `git init`s it and moves its conversations with it
 (`mako:chat-make-project`), or nothing moves. The footer is one row: the identity and, while anything wants a look,
@@ -5190,8 +5208,9 @@ The person's preferences that follow them across Macs, the web and the phone
 have the same one owner, the account (`@mako/protocol/preferences`,
 `GET`/`PATCH /v1/preferences`, a `preferences-changed` event carrying only
 what changed, at a revision): the theme, the Fin settings (each harness's
-choice, the rules, the role rules, the ceiling, move-on-limit) and the
-harness order, named and typed in `contracts/preferences.ts`. Each key holds
+choice, the rules, the role rules, the ceiling, move-on-limit) and Your models
+(the harness order, and the list with any pinned models), named and typed in
+`contracts/preferences.ts`. Each key holds
 its value with when the person made that edit (`at`) and the edit's ID (`op`),
 and the later edit wins (`laterEdit`): the account keeps a write only if it's
 later than the one it holds, clamping a device's clock that runs ahead to its

@@ -201,13 +201,13 @@ async function runProof() {
   check("answered, the ask is gone", !(await snapshot(ask.conversation)).control?.asks?.length)
 
   // settings
-  const Read = z.object({ settings: z.object({ handOff: z.looseObject({}), conversations: z.object({ continueAfterRestart: z.boolean() }), harnessOrder: z.array(z.string()) }) }).loose()
+  const Read = z.object({ settings: z.object({ handOff: z.looseObject({}), conversations: z.object({ continueAfterRestart: z.boolean() }), models: z.array(z.string()) }) }).loose()
   const before = Read.parse(await tool(full.conversation, "settings", { action: "read" }))
   check("settings read answers what Settings reads", true)
   const flipped = !before.settings.conversations.continueAfterRestart
   check("settings set continue-after-restart", outcomeOf(await tool(full.conversation, "settings", { action: "set", setting: "continue-after-restart", value: flipped })).outcome === "set")
   check("the host reads the new value", z.object({ continueAfterRestart: z.boolean() }).parse(await call("mako:conversation-settings", [])).continueAfterRestart === flipped)
-  check("settings set harness-order", outcomeOf(await tool(full.conversation, "settings", { action: "set", setting: "harness-order", value: ["opencode", "codex"] })).outcome === "set")
+  check("settings set models", outcomeOf(await tool(full.conversation, "settings", { action: "set", setting: "models", value: ["opencode", "codex"] })).outcome === "set")
   check("the host reads the new order", z.array(z.string()).parse(await call("mako:harness-order-saved", []))[0] === "opencode", await call("mako:harness-order-saved", []))
   check("a bad value is refused", outcomeOf(await tool(full.conversation, "settings", { action: "set", setting: "continue-after-restart", value: "yes" })).refused === "bad-value")
   const setting = outcomeOf(await tool(ask.conversation, "settings", { action: "set", setting: "continue-after-restart", value: !flipped }))

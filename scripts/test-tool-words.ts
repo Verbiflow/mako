@@ -97,7 +97,7 @@ const WORDS: readonly { tool: string; args: ToolArguments; answer?: string; labe
   { tool: "harness", args: { action: "install", harness: "codex" }, label: "Install codex", running: "Installing codex", done: "Installed codex" },
   { tool: "harness", args: { action: "read" }, label: "Read the harnesses' versions", running: "Reading the harnesses' versions", done: "Read the harnesses' versions" },
   { tool: "settings", args: { action: "read" }, label: "Read Settings", running: "Reading Settings", done: "Read Settings" },
-  { tool: "settings", args: { action: "set", setting: "harness-order" }, label: "Change the setting harness-order", running: "Changing the setting harness-order", done: "Changed the setting harness-order" },
+  { tool: "settings", args: { action: "set", setting: "models" }, label: "Change the setting models", running: "Changing the setting models", done: "Changed the setting models" },
   { tool: "thread", args: { action: "archive" }, label: "Archive this Thread", running: "Archiving this Thread", done: "Archived this Thread" },
   { tool: "thread", args: { action: "restore" }, label: "Restore this Thread", running: "Restoring this Thread", done: "Restored this Thread" },
   { tool: "workspace_status", args: {}, label: "Read the worktree", running: "Reading the worktree", done: "Read the worktree" },

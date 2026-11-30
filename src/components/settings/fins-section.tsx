@@ -2,7 +2,6 @@ import { useEffect, type ReactNode } from "react"
 import { notSaved } from "@/lib/quiet-retry"
 import { targetLine } from "./agent-reads"
 import { FinRules } from "./fin-rules"
-import { RunOutRow } from "./run-out"
 import { RoleRules } from "./role-rules"
 import { AlertCircleIcon, CheckIcon, ChevronDownIcon, MinusIcon, PlusIcon, ZapIcon } from "lucide-react"
 import type { ResolvedSetting, SessionSettings } from "@mako/sessions/settings"
@@ -57,7 +56,6 @@ export function FinsSection() {
       </div>
       {failed ? <p className="text-label text-caution">{localWords("This Mac's choices for Fins couldn't be read. Reopen Settings to try again.")}</p> : null}
       </section>
-      <RunOutRow />
     </div>
   )
 }

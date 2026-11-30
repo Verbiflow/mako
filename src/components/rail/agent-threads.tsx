@@ -311,7 +311,7 @@ export function AgentThreads() {
       const mod = event.metaKey || event.ctrlKey
       if (mod) {
         hide()
-        // ⌘1–9 alone: ⌘⇧ digits are the strip's surfaces, ⌃⌘ digits the model loadout.
+        // ⌘1–9 alone: ⌘⇧ digits are the strip's surfaces, ⌃⌘ digits your first five models.
         if (event.shiftKey || event.altKey || (event.metaKey && event.ctrlKey) || !/^Digit[1-9]$/.test(event.code)) return
         const row = railThreadRows()[Number(event.code.slice(5)) - 1]
         if (!row) return

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { CheckIcon, ChevronRightIcon, MinusIcon, PlusIcon } from "lucide-react"
 import { errorMessage } from "@mako/host/contracts/error-message"
-import { cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULES_LIMIT, finTuningLine, finTuningWords, resolveFinTuning, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type RunOut, type FinChoicesReading, type FinPolicy, type FinRule, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
+import { cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULES_LIMIT, finTuningLine, finTuningWords, resolveFinTuning, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { ROLE_FIELDS, roughTokens } from "@/lib/role-rules"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
 import { modelByIdentity, optionDefault, settingsWithVariant, type ModelOption, type SessionSettings, type SettingValue } from "@mako/sessions/settings"
@@ -17,8 +17,6 @@ import { Sheet, SheetScroll } from "./sheet"
 import { macCall } from "./start"
 import { useWebPreferences, type WebPreferences, type WebPreferencesState } from "./account-preferences"
 import { SEA_MARK } from "@/lib/sea-mark"
-import { Segmented } from "@/components/ui/kit"
-import { RUN_OUT_OPTIONS, RUN_OUT_TITLE, runOutWords } from "@/lib/run-out-words"
 
 type Mac = Extract<Place, { kind: "mac" }>
 
@@ -111,11 +109,6 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
   const savePolicy = ({ rules, otherwise }: FinPolicy) => void preferences.set("fins.rules", rules.length || otherwise ? { rules, ...(otherwise && { otherwise }) } : null)
   const saveRoleRules = (role: RoleRules, text: string) => void preferences.set(role === "forFins" ? "fins.forFins" : "fins.forApexes", text.trim() || null)
   const setCeiling = (ceiling: number) => void preferences.set("fins.ceiling", ceiling === FIN_CEILING ? null : ceiling)
-  // The choice, and beside it the switch builds before it read (`runOutOf`).
-  const setRunOut = (choice: RunOut) => {
-    void preferences.set("limits.onRunOut", choice)
-    void preferences.set("fins.moveOnLimit", choice === "continue" ? null : false)
-  }
 
   // A Mac's own number of Fins at once is its own, changed on it.
   const setLimit = (limit: number | null) => {
@@ -155,11 +148,6 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
           />
           {reading.cloud ? <Row label="Cloud" detail="A machine per Fin, so your plan sets it" end={<span className="shrink-0 text-ui text-faint">{cloudWords(reading.cloud)}</span>} /> : null}
           <Row label="Across every place" detail="A safety net over each place's own" end={<WebStepper label="Fins at once across every place" value={reading.ceiling ?? FIN_CEILING} most={FIN_CEILING_MAX} onChange={setCeiling} />} />
-        </Group>
-      ) : null}
-      {reading ? (
-        <Group>
-          <Row label={RUN_OUT_TITLE} detail={runOutWords(reading.onRunOut)} end={<Segmented label={RUN_OUT_TITLE} value={reading.onRunOut} options={RUN_OUT_OPTIONS} onChange={setRunOut} />} />
         </Group>
       ) : null}
       {reading ? <RulesGroup policy={reading.policy} profiles={profiles} signedIn={signedIn} onSave={savePolicy} {...(opened?.startsWith("rule:") && { opened: opened.slice(5) })} /> : null}
