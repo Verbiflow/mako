@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils"
 import type { RewindWriter } from "@mako/host/contracts/workspace-snapshots"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { acp, useAcp } from "@/state/acp"
+import { requestOf } from "@/state/acp-state"
 import { scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreadTitles } from "@/state/thread-titles"
 import type { RewindPreview } from "@/lib/types"
@@ -30,12 +31,7 @@ export function RewindButton({
   iconOnly?: boolean
 }) {
   const scope = useConversationScope()
-  const snapshots = useAcp(
-    (state) =>
-      scopedLiveAcp(state, scope)?.requests?.find(
-        (request) => request.id === requestId
-      )?.snapshots
-  )
+  const snapshots = useAcp((state) => requestOf(scopedLiveAcp(state, scope), requestId)?.snapshots)
   const thread = useAcp((state) => scopedLiveAcp(state, scope)?.threadId)
   const [open, setOpen] = useState(false)
   const [state, setState] = useState<PreviewState>({ kind: "loading" })

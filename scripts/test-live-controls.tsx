@@ -654,8 +654,8 @@ const typedMarkup = renderToStaticMarkup(
 )
 assert.match(typedMarkup, /Keep this original question/)
 assert.doesNotMatch(typedMarkup, /data-turn-continued/)
-conversation.requests.push({id:"unsent",text:"Do not lose a pre-dispatch stop",attachments:[],status:"interrupted"})
-conversation.requests.push({id:"failed",text:"Failed input remains recoverable",attachments:[],status:"failed"})
+conversation.requests = [...conversation.requests, {id:"unsent",text:"Do not lose a pre-dispatch stop",attachments:[],status:"interrupted"}]
+conversation.requests = [...conversation.requests, {id:"failed",text:"Failed input remains recoverable",attachments:[],status:"failed"}]
 publish()
 assert.deepEqual(recoverableRequests(conversation).map(request => request.id), ["unsent", "failed"], "both saved messages remain recoverable, each as its row")
 // Neither reached the transcript, so both are drawn after its last turn, quoting their words.
@@ -665,8 +665,8 @@ assert.match(apart, /Failed input remains recoverable/)
 assert.match(apart, /data-recovery-primary="resend"[^>]*>Send another copy</, "no delivery evidence: a repeat is another copy")
 // A classified failure is described for the provider and offers Send again
 // only when a repeat can work.
-conversation.requests.push({id:"rejected",text:"Once more",attachments:[],status:"failed",failure:"transcript-rejected",error:"reasoning encrypted_content was not issued to this caller"})
-conversation.requests.push({id:"quit-unsent",text:"Cut short before it ran",attachments:[],status:"interrupted",interruption:{reason:"host-quit",at:1}})
+conversation.requests = [...conversation.requests, {id:"rejected",text:"Once more",attachments:[],status:"failed",failure:"transcript-rejected",error:"reasoning encrypted_content was not issued to this caller"}]
+conversation.requests = [...conversation.requests, {id:"quit-unsent",text:"Cut short before it ran",attachments:[],status:"interrupted",interruption:{reason:"host-quit",at:1}}]
 publish()
 const classified = renderToStaticMarkup(<FailureRow conversationId={id} request={conversation.requests.find((request) => request.id === "rejected")!} />)
 assert.match(classified, /Session history was rejected/)
@@ -674,7 +674,7 @@ assert.match(classified, /data-recovery-primary="fresh"[^>]*>Use in new thread</
 assert.doesNotMatch(classified, /Send again/)
 assert.doesNotMatch(classified, /encrypted_content was not issued/, "the provider's words wait behind Details, mounted when opened")
 assert.deepEqual(recoverableRequests(conversation).map(request => request.id), ["unsent", "failed", "rejected", "quit-unsent"])
-conversation.requests.splice(-2, 2)
+conversation.requests = conversation.requests.slice(0, -2)
 publish()
 const savedDescriptors = threadsStore.get().descriptors
 threadsStore.set({ descriptors: [{ provider: "claude", displayName: "Claude Code", resumable: true, live: true, ...fixtureDeclarations("claude") }] })

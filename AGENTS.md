@@ -2753,7 +2753,10 @@ Four rules hold this together, and each has a specific failure it prevents:
   transcript's rows read their own conversation through `useAcpConversation`
   (`keyedSubscriptions` in `store.ts`), which another conversation's batch
   doesn't wake, and find a turn's request with `requestOf`, a map made once
-  for the requests as they stand; the maps a row is handed from the requests
+  for the requests as they stand; what delivery and recovery read of the requests is kept per list too
+  (`deliveryOf`, `candidatesOf` in `prompt-delivery.ts`), and which requests the transcript holds is read from the
+  blocks a batch changed, its head taken from the list before (`userTurnsOf`): on a 13,000-block Thread those reads
+  were 1 to 1.4 ms a batch at the median and 16 to 88 ms at the 95th percentile, and are 0.15 and 0.8; the maps a row is handed from the requests
   keep the values that say the same (`keptEntries`).
 - **Reconcile message identity** (`src/lib/reconcile.ts`). The host rebuilds
   the entire message array whenever a tool returns, so every object arrives
