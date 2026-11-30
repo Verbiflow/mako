@@ -304,6 +304,17 @@ assert.equal(accounts.usage.spent("not-a-provider"), false)
   } finally {
     mock.timers.reset()
   }
+  // On real timers, which can fire a millisecond before `Date.now()` says the throttle ended (#1339): every use inside
+  // the throttle is still read, once, however early its timer fires.
+  let read = 0
+  for (let run = 0; run < 60; run += 1) {
+    const before = read
+    while (!accounts.usage.spent("grok", 5)) await new Promise((resolve) => setTimeout(resolve, 1))
+    assert.equal(accounts.usage.spent("grok", 5, () => { read += 1 }), false)
+    for (const deadline = performance.now() + 1_000; read === before; await new Promise((resolve) => setTimeout(resolve, 1)))
+      assert.ok(performance.now() < deadline, `run ${run}: the use inside the throttle was read when it ended`)
+  }
+  assert.equal(read, 60, "each run's trailing read, once")
   const ended: unknown[] = []
   let allowed = false
   const watch = spendWatch(() => "codex", (_harness, _throttle, read) => { if (!allowed) read?.(); return allowed }, undefined, (event) => ended.push(event))
