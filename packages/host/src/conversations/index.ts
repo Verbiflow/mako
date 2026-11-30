@@ -1190,8 +1190,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const ready = await readyForMove(arrival, await slot.ready(parsed))
     // A slot whose folder isn't the device's takes no carry, so the device sends the checkout alone.
     if (slot.takesCarry()) return ready
-    const { carry: _carry, ...rest } = ready
-    return rest
+    const alone: Awaited<ReturnType<typeof readyForMove>> = { ...ready }
+    delete alone.carry
+    return alone
   })
   /** Before a device releases a Thread: on a cloud machine, what was sent ahead staged here, so the hand-over is short. */
   methods.handle("mako:move-stage", async (input: MoveStageInput) => {

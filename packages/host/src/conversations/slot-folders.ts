@@ -66,8 +66,9 @@ export class SlotFolders {
   async depart(input: MoveDepartureInput): Promise<MoveDepartureInput> {
     const here = mapping(this.#current())
     if (!here) return input
-    const { carry: _carry, ...rest } = input
-    return { ...rest, folder: here(input.folder) }
+    const back: MoveDepartureInput = { ...input, folder: here(input.folder) }
+    delete back.carry
+    return back
   }
 
   async follow(input: MoveFollowInput): Promise<MoveFollowInput> {
