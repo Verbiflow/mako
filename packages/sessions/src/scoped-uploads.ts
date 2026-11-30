@@ -205,6 +205,12 @@ export class ScopedUploads {
   #through = 0
   #pushed: Map<string, { capture: number; at: number }> | null = null
   readonly #flights = new Map<string, { busy: boolean; done: Promise<void> }>()
+  /**
+   * Pushes ended, counted, and the count at each Session's last: a comparison passes over one whose push ended after it
+   * asked the account its list, which the list may not hold while the store believes it pushed.
+   */
+  #landings = 0
+  readonly #landed = new Map<string, number>()
   readonly #retries = new Map<string, Retry>()
   /** Each Session's last failure, while its pushes fail in a row: gone once one goes. */
   readonly #failures = new Map<string, SyncFailure>()
@@ -304,6 +310,8 @@ export class ScopedUploads {
   async #reconcile(): Promise<void> {
     this.#reconciledAt = this.#now()
     let listed: Map<string, number>
+    // A push that ends after this, its own versions taken or not when the account answered, isn't set against the list.
+    const asked = this.#landings
     try {
       listed = new Map((await this.#remote.sessions()).map((session) => [keyOf(session), session.versions]))
       this.#heard(true)
@@ -328,7 +336,7 @@ export class ScopedUploads {
       const key = keyOf(session)
       const thought = this.#store.remoteVersionCount(this.#remote.id, session.harness, session.nativeId)
       const holds = listed.get(key) ?? 0
-      if (this.#stopped || thought === 0 || holds >= thought || this.#flights.has(key)) continue
+      if (this.#stopped || thought === 0 || holds >= thought || this.#flights.has(key) || (this.#landed.get(key) ?? 0) > asked) continue
       try {
         const holdings: RecordHoldings = {}
         for (let after = ""; ;) {
@@ -485,6 +493,7 @@ export class ScopedUploads {
     // The capture this push is sure to carry whole: whatever lands while it runs is behind it, and goes next.
     const head = this.#heads?.get(key) ?? 0
     const done = namedWork(this.#work, `push ${session.harness} ${session.nativeId.slice(0, 8)}`, () => this.#push(session, key, head)).finally(() => {
+      this.#landed.set(key, ++this.#landings)
       this.#flights.delete(key)
       this.#pump()
     })

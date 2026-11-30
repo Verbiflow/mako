@@ -6,6 +6,7 @@ import { STEPS_FOLDER_VARIABLE, type CheckStep } from "./check-steps.js"
 import type { RecipeProofSummary, RecipeVersionView } from "../contracts/project-app.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironment } from "../contracts/thread-environments.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
+import { remoteKey } from "../conversations/placed-checkouts.js"
 import type { Git } from "@mako/git"
 import { RECIPE_REASON_MAX, RecipeProofSchema, RecipeProofStepSchema, RecipeVersionRecordSchema, type RecipeAuthority, type RecipeSave, type RecipeVersionRecord } from "@mako/protocol/recipes"
 
@@ -991,11 +992,16 @@ export class RecipeAccounts {
 
   /**
    * The account said `repository`'s recipe versions changed (`recipes-changed`), or, with none, that any store's may
-   * have unheard (a gap, a new link, another account): each such store asks its authority at its next read.
+   * have unheard (a gap, a new link, another account): each such store asks its authority at its next read. Matched by
+   * the repository's identity (`remoteKey`), not its spelling: a machine names its Thread's repository as its link says
+   * (`.git`, a trailing slash, another case), and a store passed over would hear of the change only at its safety read.
    */
   heard(repository?: string): void {
-    for (const state of this.#stores.values())
-      if (repository === undefined || repositoryOf(state.authority)?.toLowerCase() === repository.toLowerCase()) state.heard += 1
+    const said = repository === undefined ? undefined : remoteKey(repository)
+    for (const state of this.#stores.values()) {
+      const mirrored = repositoryOf(state.authority)
+      if (said === undefined || (mirrored !== undefined && remoteKey(mirrored) === said)) state.heard += 1
+    }
   }
 
   /** The authority `file`'s store mirrors, kept fresh for a read; undefined for a project the account doesn't keep. */

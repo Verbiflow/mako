@@ -114,6 +114,26 @@ test("an account that lost a Session's records is caught up at the next comparis
     uploads.look()
     await uploads.reconciled()
     assert.equal(remote.pushes - pushes, 1)
+
+    // A turn's push lands while the account's list is on its way, read before it: the list is short of what the Mac now
+    // believes it pushed, and that Session is passed over, not taken as lost and sent again.
+    await capture("s2", 99)
+    const list = remote.sessions.bind(remote)
+    remote.sessions = async () => {
+      const answer = await list()
+      const at = remote.pushes
+      for (let waited = 0; remote.pushes === at && waited < 400; waited++) await new Promise((resolve) => setTimeout(resolve, 5))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return answer
+    }
+    const warned = lines.length
+    now += 30 * 60_000
+    uploads.look()
+    await uploads.reconciled()
+    await uploads.settled()
+    assert.equal(remote.pushes - pushes, 2, "the turn's push, once")
+    assert.deepEqual(lines.slice(warned).filter((entry) => entry.message.startsWith("the account held less")), [], "nothing taken as lost")
+    assert.deepEqual((await remote.holdings("synthetic", "s2")).holdings, store.holdings("synthetic", "s2"))
     uploads.stop()
     await store.close()
   } finally {

@@ -102,7 +102,8 @@ async function recipesHour(says: boolean, name: string): Promise<number> {
     for (let tick = 0; tick < 80; tick += 1) {
       if (tick && tick % 20 === 0) {
         change += 1
-        accounts.heard("https://github.com/ACME/app")
+        // Said as the writer names it: a machine's link may spell its repository with `.git`, a slash, another case.
+        accounts.heard(tick === 40 ? "https://github.com/acme/app.git/" : "https://github.com/ACME/app")
       }
       if (tick === 30) accounts.heard("https://github.com/acme/other")
       await accounts.forRead(file, "/checkout")

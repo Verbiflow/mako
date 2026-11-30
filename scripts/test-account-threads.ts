@@ -3,9 +3,9 @@ import type { Waiting } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { z } from "zod"
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
-import { LastMovedStamps } from "@mako/host/conversations/last-moved"
+import { LAST_MOVED_FILE, LastMovedStamps, SETTLE_MS } from "@mako/host/conversations/last-moved"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -148,11 +148,13 @@ test("when a conversation moved is its journal's last write at a new revision: a
     // A starting host's job opened it read-only just now: SQLite left an empty log beside it.
     writeFileSync(join(root, "c-1.sqlite-wal"), "")
     // A host, as far as `lastMoved` reads one: the journals' folder, and the stamps it keeps (`moved`).
-    const host = () => ({ dependencies: { root }, moved: new LastMovedStamps(root) })
+    const clock = { now: NOW }
+    const host = () => ({ dependencies: { root }, moved: new LastMovedStamps(root, () => clock.now) })
     // SAFETY: `lastMoved` reads only the stamps it keeps (`moved`) and the journals' folder (`dependencies.root`).
     const lastMoved = (on: ReturnType<typeof host>, id: string, revision: number) => LiveConversations.prototype.lastMoved.call(on as never, id, revision)
     const first = host()
     assert.equal(lastMoved(first, "c-1", 1), written, "the journal's own write, ten days ago: out of the window")
+    clock.now += SETTLE_MS
     first.moved.save()
     // The host starts again, and a job of its reads the journal in: rows written ahead, a checkpoint at its close.
     utimesSync(join(root, "c-1.sqlite"), new Date(NOW), new Date(NOW))
@@ -167,6 +169,52 @@ test("when a conversation moved is its journal's last write at a new revision: a
     await LiveConversations.prototype.stop.call({ ...restarted, accounts: { stop() {} }, closing: { stop: async () => {} } } as never)
     for (const name of ["c-1.sqlite", "c-1.sqlite-wal"]) utimesSync(join(root, name), new Date(NOW + 3_600_000), new Date(NOW + 3_600_000))
     assert.equal(lastMoved(host(), "c-1", 2), NOW, "a stamp kept moments before the host stopped is there at its next start")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a stamp read before its turn's write landed is read again for a moment, and once after a restart; a conversation forgotten leaves the stamps", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mako-last-moved-settle-"))
+  try {
+    const journal = (id: string, at: number) => {
+      writeFileSync(join(root, `${id}.sqlite`), "journal")
+      utimesSync(join(root, `${id}.sqlite`), new Date(at), new Date(at))
+    }
+    const before = NOW - 10 * 86_400_000
+    journal("c-1", before)
+    journal("c-2", before)
+    const clock = { now: NOW }
+    const host = () => ({ dependencies: { root }, moved: new LastMovedStamps(root, () => clock.now) })
+    // SAFETY: `lastMoved` reads only the stamps it keeps (`moved`) and the journals' folder (`dependencies.root`).
+    const lastMoved = (on: ReturnType<typeof host>, id: string, revision: number) => LiveConversations.prototype.lastMoved.call(on as never, id, revision)
+    const first = host()
+    // A turn moves the revision; the list is worked out before the journal's writer has written it.
+    assert.equal(lastMoved(first, "c-1", 2), before, "the write before, for now")
+    journal("c-1", NOW + 200)
+    clock.now += 1_000
+    assert.equal(lastMoved(first, "c-1", 2), NOW + 200, "the turn's write, read again within the moment")
+    clock.now += SETTLE_MS
+    assert.equal(lastMoved(first, "c-1", 2), NOW + 200)
+    journal("c-1", clock.now)
+    assert.equal(lastMoved(first, "c-1", 2), NOW + 200, "past it, a read of the journal at that revision isn't a move")
+
+    // The host stops moments after a turn's revision was read, its write landing between.
+    assert.equal(lastMoved(first, "c-2", 5), before)
+    const landed = clock.now + 100
+    journal("c-2", landed)
+    clock.now += 200
+    first.moved.save()
+    // The second conversation's write is read once at the next start; what the starting host reads after isn't a move.
+    rmSync(join(root, "c-1.sqlite"))
+    clock.now += 3_600_000
+    const restarted = host()
+    assert.equal(lastMoved(restarted, "c-2", 5), landed, "the write that landed after the stamp, read at the start")
+    journal("c-2", clock.now)
+    assert.equal(lastMoved(restarted, "c-2", 5), landed, "and then it holds")
+    restarted.moved.save()
+    const kept = JSON.parse(readFileSync(join(root, LAST_MOVED_FILE), "utf8")) as { moved: Record<string, unknown> }
+    assert.deepEqual(Object.keys(kept.moved), ["c-2"], "the forgotten conversation's stamp went with its journal")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
