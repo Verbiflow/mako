@@ -22,6 +22,8 @@ export { MachineWorkspace, WORKSPACE_RETRY_MS, type MachineWorkspaceOutcome } fr
 export const loadDeviceCommands = () => import("./device-cli.js")
 export { MachineSetups, hostBuildCheckout, machineSetupCache } from "./machine-setup.js"
 export { declareMachineSetupMethods } from "./machine-setup-methods.js"
+export { DeviceSlots } from "./device-slots.js"
+export { declareDeviceSlotMethods } from "./device-slot-methods.js"
 /** `mako-host machine`, loaded only for it. */
 export const loadMachineSetupCommand = () => import("./machine-setup-cli.js")
 /** A cloud machine's runtime, loaded only by a host its machine's agent started. */
