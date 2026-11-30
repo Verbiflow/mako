@@ -1,4 +1,4 @@
-import { resumes, verifyRecoveredSession, departedBinding, restorableTotals } from "../harnesses/index.js"
+import { resumes, verifyRecoveredSession, departedBinding, restorableTotals, ProviderProcessOutlivedError } from "../harnesses/index.js"
 import { retireQuestionsForInput } from "../contracts/live-questions.js"
 import { knownApprovalOccurrences } from "./live-approvals.js"
 import { disconnectNativeAgents } from "../contracts/native-agents.js"
@@ -25,6 +25,7 @@ import { LiveRequestSchema } from "./live-journal.js"
 import { prepareLiveContext } from "./live-context.js"
 import { bindingPath, launchAccount, launchCalls, launchFinStop, launchRouting, neverRan, noteCarriedFolders, noteStartedWith } from "./live-runtime.js"
 import { errorMessage } from "../base/error-message.js"
+import type { FailureBoundary } from "../contracts/error-message.js"
 import type {
   LiveAccess,
   Resident,
@@ -72,7 +73,16 @@ export interface SwitchMove {
   reconnects?: true
 }
 
-const CLOSE_RETIRED_MOVE = "Its harness wouldn't let go of it. Nothing changed; ask again to move it."
+/**
+ * Why a move didn't happen when the harness it leaves couldn't be closed, in words its asker can act on. The usual
+ * cause is a process that didn't end even when killed, which nothing more from the asker changes; anything else is said
+ * as it was. "Ask again" was the old answer, and an Apex asked five times over the same stuck process.
+ */
+function closeRetiredMove({ error }: FailureBoundary): string {
+  if (error instanceof ProviderProcessOutlivedError)
+    return `Its harness's process${error.pid ? ` (pid ${error.pid})` : ""} didn't end even when Mako killed it, so no other harness may take its session while it could still write to it. Nothing changed; Mako's log has the process, and the move works once it's gone.`
+  return `Its harness couldn't be closed: ${errorMessage({ error })} Nothing changed.`
+}
 
 /** Durable switch acceptance and provider preparation, separate from token ingestion. */
 export class LiveTransfers {
@@ -757,7 +767,8 @@ export class LiveTransfers {
         // Back before its commit: only what this switch did to the binding is undone, on the state as it is now, so
         // whatever else was accepted meanwhile (a Stop, an edit, a removal, another switch behind it) stands. Its
         // message stays in the queue, and the switch waits with it under whatever hold it has.
-        resident.snapshot = undoSwitch(resident.snapshot, this.host.control(resident), previous, previousControl, transfer.input.id, nextSnapshot.requests)
+        hostWarn("transfer", "a move was taken back: the harness it leaves couldn't be closed", { conversation: source.session.id, from: previous.session.harness, error: errorMessage({ error }) })
+        resident.snapshot = undoSwitch(resident.snapshot, this.host.control(resident), previous, previousControl, transfer.input.id, nextSnapshot.requests, closeRetiredMove({ error }))
         phase.phase = "opening"
         try {
           this.host.flush(resident)
@@ -968,7 +979,7 @@ function supersedeMoves(snapshot: LiveSnapshot, id: string): LiveSnapshot {
  * keeps its words, its place and its holds, losing only the destination's context, and the switch waits with it to go
  * again (`withdrawGone`: one whose message was removed goes with it).
  */
-function undoSwitch(current: LiveSnapshot, control: ConversationControl, before: LiveSnapshot, beforeControl: ConversationControl, id: string, landed: LiveSnapshot["requests"]): LiveSnapshot {
+function undoSwitch(current: LiveSnapshot, control: ConversationControl, before: LiveSnapshot, beforeControl: ConversationControl, id: string, landed: LiveSnapshot["requests"], why: string): LiveSnapshot {
   const was = beforeControl.transfers.find((transfer) => transfer.input.id === id)
   return {
     ...current,
@@ -984,7 +995,7 @@ function undoSwitch(current: LiveSnapshot, control: ConversationControl, before:
       merges: control.merges.filter((merge) => merge.id !== id),
       transfers: control.transfers.map((transfer) => {
         if (transfer.input.id !== id || !was) return transfer
-        return quietSwitch(was) ? retiredMove(was, CLOSE_RETIRED_MOVE) : { ...was, behind: undefined, state: { kind: "queued" as const } }
+        return quietSwitch(was) ? retiredMove(was, why) : { ...was, behind: undefined, state: { kind: "queued" as const } }
       }),
     },
   }

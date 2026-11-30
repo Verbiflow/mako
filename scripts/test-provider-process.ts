@@ -89,6 +89,14 @@ try {
   await closeProviderProcess(stays, "SIGTERM", 20)
   assert.equal(stays.signalCode, "SIGTERM", "after giving up, the next end signals again rather than repeating the last answer")
 
+  // A provider that ended holds nothing, whatever its group's cleanup says: a cleanup that failed refused the close,
+  // and a Fin whose harness had run out never moved off it (2026-11-30). Its process here is one Mako doesn't own the
+  // group of, so the cleanup fails as a stuck group's did.
+  const ended = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" })
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  await closeProviderProcess(ended, "SIGTERM", 20)
+  assert.ok(providerProcessGone(ended), "an ended provider closes though what it left couldn't be cleaned up yet")
+
   // The Cursor child acknowledges `close` and then stays: its client can't call that closed.
   const closeEntry = join(root, "cursor-child.cjs")
   writeFileSync(closeEntry, `
