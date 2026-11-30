@@ -94,6 +94,7 @@ export const fixtureDeskHostCalls: ReadonlySet<string> = new Set<string>(fixture
  */
 export const fixtureCloudHostCalls: ReadonlySet<string> = new Set<string>([
   "mako:cloud-account",
+  "mako:account-usage-places",
   "mako:cloud-sign-in",
   "mako:cloud-sign-in-cancel",
   "mako:cloud-devices",

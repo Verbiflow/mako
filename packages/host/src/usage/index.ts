@@ -4,6 +4,7 @@ import type { MethodTable } from "../base/methods.js"
 import { UsageReader } from "./reader.js"
 import { helperRunsRoot } from "./helper-runs.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
+import type { UsageSummary } from "../contracts/automations-usage-updates.js"
 import { classifyProviderFailure, type ProviderFailureKind } from "../contracts/provider-failure.js"
 
 export { declareTelemetryMethods } from "./telemetry-methods.js"
@@ -24,6 +25,7 @@ export const loadMachineRuntime = () => import("./machine-runtime.js")
 export type { HostTelemetry } from "./host-telemetry.js"
 export { usageSummary, type UsageHarness } from "./summary.js"
 export { UsageLedger } from "./ledger.js"
+export { UsageDigestUpload } from "./account-digest.js"
 export { HelperRuns, helperRunsRoot, helperSource } from "./helper-runs.js"
 export { UsageWorkerDataSchema, type UsageWorkerReply } from "./worker-contract.js"
 export { priceEstimate, type UsageTokenCounts } from "./pricing.js"
@@ -47,6 +49,8 @@ const STORE_SPEND_THROTTLE_MS = 60_000
 
 /** The usage ledger, opened by the first `mako:usage` call. */
 export interface Usage {
+  /** This place's summary, from the same reader `mako:usage` answers from. */
+  read(): Promise<UsageSummary>
   close(): Promise<void>
 }
 
@@ -62,7 +66,7 @@ export interface UsageDeps {
 
 export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, worker, strictStores }: UsageDeps): Usage {
   let reader: UsageReader | undefined
-  methods.handle("mako:usage", () => {
+  const read = () => {
     reader ??= new UsageReader(worker, {
       ledgerPath: join(dataRoot, "usage-ledger.sqlite"),
       strictStores,
@@ -72,8 +76,9 @@ export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, 
       helperRuns: helperRunsRoot(dataRoot),
     })
     return reader.read()
-  })
-  return { close: async () => reader?.close() }
+  }
+  methods.handle("mako:usage", read)
+  return { read, close: async () => reader?.close() }
 }
 
 /**

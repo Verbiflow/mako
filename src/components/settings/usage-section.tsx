@@ -3,12 +3,14 @@ import { Eyebrow } from "@/components/ui/kit"
 import { AccountLimits } from "@/components/identity/account-usage"
 import { accounts } from "@/state/accounts"
 import { SpendOverview } from "./usage-spend"
+import { AccountSpend } from "./usage-account"
 
 export function UsageSection() {
   return (
     <div className="flex flex-col gap-8">
       <PlanLimits />
       <SpendOverview />
+      <AccountSpend />
     </div>
   )
 }

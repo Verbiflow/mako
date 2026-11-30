@@ -1,3 +1,4 @@
+import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
 import { mockBoard, mockPullDetail } from "@/dev/mock-board"
 import type { LimitNoticeChoice } from "@mako/host/contracts/agents"
@@ -2404,6 +2405,7 @@ export function installMockBridge() {
       personalReset = true
       return "reset"
     },
+    accountUsagePlaces: async () => mockAccountUsage(Date.now()),
     accountUsage: async (harness: string, name: string): Promise<AccountUsage> => {
       // Each provider answers at its own pace; Grok starts a process to ask.
       await new Promise((resolve) => setTimeout(resolve, harness === "grok" ? 1_400 : 350))
@@ -4547,4 +4549,15 @@ function mockFileIndex(): FileIndexCore {
 }
 function mockGrep(query: string): FileGrepResults {
   return { query, files: [{ path: "src/state/session.ts", lines: [{ line: 1, text: `// ${query}` }], more: 0 }], total: 1, more: false, ms: 1 }
+}
+
+/** Every place of the account, as a fixture account keeps them: this Mac, a cloud machine a Fin ran on, and plans. */
+export function mockAccountUsage(now: number): AccountUsageAnswer {
+  const hour = Math.floor(now / 3_600_000)
+  return {
+    places: [
+      { id: "device-mac", kind: "device", digest: { name: "Studio Mac", at: now - 120_000, sources: ["Claude Code", "Codex"], hours: [[hour - 30, 0, 4_200_000, 3.12, 0, 41], [hour - 2, 1, 1_900_000, 1.4, 1.4, 12]], limits: [{ harness: "claude", account: "you@example.com", plan: "max", readAt: now - 120_000, windows: [{ usedPercent: 38, windowMinutes: 300, resetsAt: now + 2 * 3_600_000 }, { usedPercent: 61, windowMinutes: 10_080, resetsAt: now + 3 * 86_400_000 }] }] } },
+      { id: "machine:m-0123456789abcdef", kind: "machine", digest: { name: "Cloud machine", at: now - 600_000, sources: ["Claude Code"], hours: [[hour - 5, 0, 2_600_000, 2.05, 0, 23]], limits: [] } },
+    ],
+  }
 }

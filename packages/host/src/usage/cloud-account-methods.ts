@@ -10,6 +10,7 @@ import type { Advertisement, ClientSessionOverSockets } from "@mako/protocol"
 import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
 import { FileAccountEventCursors, memoryAccountEventCursors } from "./account-event-cursor.js"
+import type { UsageDigest } from "@mako/protocol/account-usage"
 import { CLOUD_FIN_LIMITS_MS, CloudAccounts, cloudLegacyFiles, cloudSignInName, type BorrowArtifact, type CloudAccountOptions, type CloudThreadMaking, type WaitingClaim } from "./cloud-account.js"
 import { isAccountListEvent, type AccountListHeard } from "@mako/protocol/account-sessions"
 import type { SessionListings } from "@mako/protocol/thread-listing"
@@ -159,6 +160,8 @@ export interface CloudAccount {
   cloudHarnesses?(): Promise<CloudHarnesses | null>
   cloudFinLimits?(): Promise<CloudFinStatus | null>
   heldCloudFinLimits?(): CloudFinStatus | undefined
+  /** This device's usage digest, told to the account (`CloudAccounts.putUsageDigest`). */
+  putUsageDigest?(digest: UsageDigest): Promise<"sent" | "unserved">
   reserveCloudFin?(input: CloudFinStart): Promise<CloudFinAnswer>
   cancelCloudFin?(input: CloudFinStart): Promise<CloudFinAnswer>
   startCloudFin?(input: CloudFinPlace): Promise<CloudFinPlaced>
@@ -474,6 +477,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   jobs.every("read the account's cloud Fin limits", CLOUD_FIN_LIMITS_MS, () => cloud.cloudFinLimits(CLOUD_FIN_LIMITS_MS).then(() => {}, () => {}), { firstAfterMs: 0, ...(watched && { needs: [watched] }) })
   attention?.start(jobs, watched)
 
+  methods.handle("mako:account-usage-places", () => cloud.accountUsage())
   methods.handle("mako:cloud-account", () => cloud.ready())
   methods.handle("mako:cloud-sign-in", () => cloud.signIn())
   methods.handle("mako:cloud-sign-in-cancel", () => cloud.cancelSignIn())
@@ -544,6 +548,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     cloudHarnesses: () => cloud.cloudHarnesses(),
     cloudFinLimits: () => cloud.cloudFinLimits(),
     heldCloudFinLimits: () => cloud.currentCloudFinLimits(),
+    putUsageDigest: (digest) => cloud.putUsageDigest(digest),
     reserveCloudFin: (input) => cloud.reserveCloudFin(input),
     cancelCloudFin: (input) => cloud.cancelCloudFin(input),
     startCloudFin: (input) => cloud.startCloudFin(input),

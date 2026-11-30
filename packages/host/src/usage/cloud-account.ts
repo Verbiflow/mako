@@ -1,5 +1,6 @@
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
 import { AUTOMATIONS_PATH, CloudClaimSchema, CloudHookSchema, CloudRunsSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
+import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
@@ -783,6 +784,22 @@ export class CloudAccounts {
   /** The person's revoke of a grant the account's broker holds: every lease under it ends. */
   async revokeBorrowGrant(grant: string): Promise<void> {
     await this.#call("borrow.revoke", "DELETE", `${BORROW_PATHS.grants}/${encodeURIComponent(grant)}`)
+  }
+
+  /** What this device spent, told to the account (`@mako/protocol/account-usage`); `unserved` from a cloud that doesn't keep it, or signed out. */
+  async putUsageDigest(digest: UsageDigest): Promise<"sent" | "unserved"> {
+    await this.#ready
+    if (this.#state.status !== "signed-in") return "unserved"
+    const response = await this.#call("usage.put", "PUT", ACCOUNT_USAGE_PATH, digest, false, [404])
+    return response.status === 404 ? "unserved" : "sent"
+  }
+
+  /** Every place's usage as the account keeps it; null from a cloud that doesn't keep it, or signed out. */
+  async accountUsage(): Promise<AccountUsageAnswer | null> {
+    await this.#ready
+    if (this.#state.status !== "signed-in") return null
+    const response = await this.#call("usage.read", "GET", ACCOUNT_USAGE_PATH, undefined, false, [404])
+    return response.status === 404 ? null : AccountUsageAnswerSchema.parse(await response.json())
   }
 
   /** The person's access choice per harness, as the account keeps them; null from a cloud that doesn't keep them yet. */

@@ -16,7 +16,7 @@ type Reading = { kind: "asking" } | { kind: "read"; profile: HarnessProfile } | 
 
 /**
  * Settings › Agents on the phone and in the browser: each harness as every Mac that's on runs it, signed in or not and
- * with how many models it offers, as the desk's Settings › Agents lists it, one group a Mac. Its sign-in, keys and usage
+ * with how many models it offers, as the desk's Settings › Agents lists it, one group a Mac. Its sign-in and keys
  * are kept on the Mac (a credential never crosses the gateway), so a harness that isn't signed in says where to sign in.
  */
 export function AgentsSettings() {
@@ -46,7 +46,7 @@ function MacAgents({ mac }: { mac: Mac }) {
     }
   }, [client, mac.deviceId])
   return (
-    <Group title={`Agents on ${mac.name}`} footer={`Sign in, keys and usage are on ${mac.name}, in Settings › Agents there.`}>
+    <Group title={`Agents on ${mac.name}`} footer={`Sign in and keys are on ${mac.name}, in Settings › Agents there. Plans and spend are in Usage.`}>
       {WEB_HARNESSES.map((harness) => {
         const reading = readings[harness] ?? { kind: "asking" }
         return (
