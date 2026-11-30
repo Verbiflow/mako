@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema } from "./fin-tuning.js"
 import type { JsonValue } from "./json.js"
+import { SettingsPreferenceSchema } from "@mako/sessions/settings"
 
 /**
  * The preferences that follow the person's account (`@mako/protocol/preferences`), and the value each holds. The
@@ -8,7 +9,8 @@ import type { JsonValue } from "./json.js"
  * build can't read (a newer Mako's, say) is read as none, never as an error, and never written over unread.
  *
  * Each device keeps the rest for itself: its own number of Fins at once, the model it last used on each harness, its
- * keyboard, editor, layout and the like.
+ * editor, layout and the like. The keyboard's chords and each harness's model defaults follow the account (2026-11-29:
+ * a second Mac shouldn't need setting up again).
  */
 export const PREFERENCE_SCHEMAS = {
   /** The look on every surface: the system's, or one of Mako's two. */
@@ -36,6 +38,10 @@ export const PREFERENCE_SCHEMAS = {
    * in the order they were last worked in (`rail-ranks`); a folder no longer listed is passed over.
    */
   "rail.projectOrder": z.array(z.string().min(1).max(4096)).max(400),
+  /** Settings › Keyboard: each command's chord the person set, by command ID; a command not named keeps Mako's. */
+  keybindings: z.record(z.string().min(1).max(120), z.string().max(120)).refine((map) => Object.keys(map).length <= 300),
+  /** Settings › Models: the defaults a new conversation on each harness starts with, by harness. */
+  "models.defaults": z.record(z.string().min(1).max(64), SettingsPreferenceSchema).refine((map) => Object.keys(map).length <= 32),
 } as const
 
 export type PreferenceName = keyof typeof PREFERENCE_SCHEMAS

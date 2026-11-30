@@ -1,46 +1,87 @@
+import type { JsonValue } from "@mako/host/contracts/json"
 import type { PreferenceValues } from "@mako/host/contracts/preferences"
 import { getMako, hasBridge } from "@/lib/bridge"
-import { prefsStore, setPref } from "@/state/prefs"
+import { prefsStore, setPref, type Prefs } from "@/state/prefs"
 import { applyProjectOrder } from "@/state/project-order"
 
 /**
  * The preferences that follow the person's account (`contracts/preferences.ts`) as this window shows them. The host
- * keeps them for the account; this window applies what it says and hands it the person's changes: the theme, chosen
- * here, is every window's, the web app's and the phone's, and so is the order the rail's projects were dragged to.
+ * keeps them for the account; this window applies what it says and hands it the person's changes: the theme, the
+ * keyboard's chords and each harness's model defaults, chosen here, are every window's and every Mac's, the web app's
+ * and the phone's too, and so is the order the rail's projects were dragged to.
  */
 
-/** The theme the host said last: a change to `prefs.theme` that only applies it isn't the person's, and isn't sent. */
-let applied: string | undefined
+/** One preference this window keeps in its own prefs and the account keeps for every device. */
+type Followed = {
+  name: "theme" | "keybindings" | "models.defaults"
+  read: () => JsonValue
+  apply: (values: PreferenceValues) => void
+  /** Whether this window's value is the person's to offer the account: an empty one is Mako's defaults. */
+  chosen: () => boolean
+}
+
+const FOLLOWED: Followed[] = [
+  {
+    name: "theme",
+    read: () => prefsStore.get().theme,
+    apply: (values) => values.theme !== undefined && setIfChanged("theme", values.theme),
+    chosen: () => true,
+  },
+  {
+    name: "keybindings",
+    read: () => prefsStore.get().keybindings,
+    apply: (values) => values.keybindings !== undefined && setIfChanged("keybindings", values.keybindings),
+    chosen: () => Object.keys(prefsStore.get().keybindings).length > 0,
+  },
+  {
+    name: "models.defaults",
+    read: () => prefsStore.get().providerSettings,
+    apply: (values) => values["models.defaults"] !== undefined && setIfChanged("providerSettings", values["models.defaults"]),
+    chosen: () => Object.keys(prefsStore.get().providerSettings).length > 0,
+  },
+]
+
+/** What the host said last of each, as JSON: a change to prefs that only applies it isn't the person's, and isn't sent. */
+const applied = new Map<string, string>()
 let following = false
+
+function setIfChanged<K extends keyof Prefs>(key: K, value: Prefs[K]): void {
+  if (JSON.stringify(prefsStore.get()[key]) !== JSON.stringify(value)) setPref(key, value)
+}
 
 export function applyPreferences(values: PreferenceValues): void {
   applyProjectOrder(values["rail.projectOrder"])
-  // The account holds no theme: this window keeps its own until the person chooses one somewhere.
-  if (values.theme === undefined) return
-  applied = values.theme
-  if (prefsStore.get().theme !== values.theme) setPref("theme", values.theme)
+  // One the account holds none of: this window keeps its own until the person chooses one somewhere.
+  for (const followed of FOLLOWED) {
+    if (values[followed.name] === undefined) continue
+    applied.set(followed.name, JSON.stringify(values[followed.name]))
+    followed.apply(values)
+  }
 }
 
 /**
- * Reads the host's preferences, after offering it this window's theme once (edited at an unknown time, so the account
- * keeps any theme the person chose anywhere else over it), and from then on sends the person's changes.
+ * Reads the host's preferences, after offering it this window's choices once (edited at an unknown time, so the
+ * account keeps any the person made anywhere else over them), and from then on sends the person's changes.
  */
 export async function loadPreferences(): Promise<void> {
   if (!hasBridge()) return
   const mako = getMako()
-  applyPreferences(await mako.offerPreference("theme", prefsStore.get().theme, 0))
+  // The theme is always offered, so its answer is every preference the account holds.
+  for (const followed of FOLLOWED) if (followed.chosen()) applyPreferences(await mako.offerPreference(followed.name, followed.read(), 0))
   if (following) return
   following = true
-  let theme = prefsStore.get().theme
+  const last = new Map(FOLLOWED.map((followed) => [followed.name, JSON.stringify(followed.read())]))
   prefsStore.subscribe(() => {
-    const next = prefsStore.get().theme
-    if (next === theme) return
-    theme = next
-    if (next === applied) return
-    applied = next
-    void mako.setPreference("theme", next).then(applyPreferences, () => {
-      // A fixture desk refuses the write, and a host that went away is asked again by the bridge once it's back: the
-      // window shows the choice either way, and the host's next word on the preferences replaces it.
-    })
+    for (const followed of FOLLOWED) {
+      const next = JSON.stringify(followed.read())
+      if (next === last.get(followed.name)) continue
+      last.set(followed.name, next)
+      if (next === applied.get(followed.name)) continue
+      applied.set(followed.name, next)
+      void mako.setPreference(followed.name, followed.read()).then(applyPreferences, () => {
+        // A fixture desk refuses the write, and a host that went away is asked again by the bridge once it's back: the
+        // window shows the choice either way, and the host's next word on the preferences replaces it.
+      })
+    }
   })
 }
