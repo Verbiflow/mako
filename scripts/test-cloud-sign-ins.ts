@@ -480,6 +480,7 @@ else process.exit(1);
   // A second Mac: Grok isn't signed in here, and the account shares it from another device. This Mac takes it, so
   // Grok runs signed in the moment it's installed, and from then on mirrors it as the first Mac does.
   {
+    const mine = await readFile(join(mac, ".grok", "auth.json"), "utf8")
     await rm(join(mac, ".grok", "auth.json"))
     const elsewhere = { auth: { "https://auth.x.ai::client": { key: "grok-key-elsewhere", refresh_token: "grok-refresh-elsewhere", oidc_issuer: "https://auth.x.ai", oidc_client_id: "client" } } }
     const token = chainFingerprint(tokenOf("grok", elsewhere))
@@ -520,7 +521,8 @@ else process.exit(1);
     assert.equal(row(state, "grok")?.status, "sent")
     assert.equal((await readStores()).grok["https://auth.x.ai::client"].refresh_token, "grok-refresh-elsewhere")
     second.stop()
-    await rm(join(mac, ".grok", "auth.json"))
+    // This Mac's own Grok sign-in back as it was, for what follows.
+    await write(join(mac, ".grok", "auth.json"), mine)
     cloud.delete("grok")
   }
   console.log("ok  a second Mac takes the account's sign-in rather than signing in again, follows it, and a sign-out there stands")
