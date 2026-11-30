@@ -7,7 +7,7 @@ import { GROK_TICKS_PER_USD, inclusiveTokens } from "@mako/sessions/harnesses"
 import { SessionUsage, carriedUsage, departedBinding, restorableTotals, spendBetween } from "@mako/host/harnesses/session-usage"
 import { CodexDecoder } from "@mako/host/harnesses/codex/decoder"
 import { OpenCodeDecoder } from "@mako/host/harnesses/opencode/decoder"
-import { ClaudeDecoder } from "@mako/host/harnesses/claude/decoder"
+import { ClaudeDecoder, claudeRestores } from "@mako/host/harnesses/claude/decoder"
 import { parseNotification } from "@mako/host/harnesses/codex-app-parse"
 import { grokModelWindow, grokUsage } from "@mako/host/harnesses/grok/usage"
 import { grokNotification } from "@mako/host/harnesses/grok/notifications"
@@ -275,6 +275,17 @@ const breakdown = (input: number, cached: number, output: number) =>
 
   const unresumed = spentBy(new ClaudeDecoder({ state: { currentMode: null } }), result({ input: 2, read: 11_586, write: 14_483, output: 5 }, { input: 2, read: 11_586, write: 14_483, output: 5 }, 0.2928))
   assert.equal(unresumed.cost, 0.2928, "A new session's totals are all its own")
+
+  // A fork of a resumed session is a new session, and Claude may still start its totals from the one that last exited
+  // in the folder: 300M tokens and $97 from a fork's first turn of 10M were the folder's, not the turn's.
+  assert.equal(claudeRestores({}), undefined, "A new session restores nothing")
+  assert.deepEqual(claudeRestores({ resume: "s", observedUsage: kept }), { totals: kept })
+  assert.deepEqual(claudeRestores({ resume: "s", fork: { from: "s" }, observedUsage: kept }), {}, "A fork has no totals kept, and isn't known to start at nothing")
+  const forked = spentBy(new ClaudeDecoder({ state: { currentMode: null }, restores: claudeRestores({ resume: "s", fork: { from: "s" }, observedUsage: kept }) }), result({ input: 900, read: 303_309_479, write: 3_394_087, output: 506_090 }, { input: 2, read: 9_000_000, write: 800_000, output: 40_000 }, 97.67))
+  assert.deepEqual(forked.tokens, { input: 2, cacheRead: 9_000_000, cacheWrite: 800_000, output: 40_000 }, "A fork's first result past its own turn counts the turn alone")
+  assert.equal(forked.cost, undefined, "and no cost it can't tell apart")
+  const forkedFresh = spentBy(new ClaudeDecoder({ state: { currentMode: null }, restores: claudeRestores({ resume: "s", fork: { from: "s" } }) }), result({ input: 2, read: 11_586, write: 14_483, output: 5 }, { input: 2, read: 11_586, write: 14_483, output: 5 }, 0.2928))
+  assert.equal(forkedFresh.cost, 0.2928, "A fork whose totals are its turn's alone started at nothing")
 }
 
 // A new process for the same conversation: the context holds, the spend was the old process's.
