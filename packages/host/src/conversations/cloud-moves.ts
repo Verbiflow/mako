@@ -106,6 +106,14 @@ function within<Value>(ms: number, work: Promise<Value>): Promise<Value | undefi
   ]).finally(() => clearTimeout(timer))
 }
 
+/** A carry's inputs by hash: its manifest's parts, its file history and tree, and each outside file's bytes. */
+function carryKey(input: { folder: string; repositories: readonly MoveCarryRepository[]; outside: ReadonlyArray<{ entry: unknown; bytes: Buffer | string }>; left: readonly unknown[]; history?: unknown; tree?: unknown }): string {
+  const hash = createHash("sha256")
+  hash.update(JSON.stringify({ folder: input.folder, repositories: input.repositories, outside: input.outside.map((each) => each.entry), left: input.left, history: input.history ?? null, tree: input.tree ?? null }))
+  for (const each of input.outside) hash.update("\0").update(each.bytes)
+  return hash.digest("hex")
+}
+
 /** What a sleeping Mac's handoff must leave for the release and the hand-over after the pause. */
 const RELEASE_TAKES_MS = 4_000
 /** How long a handoff with a deadline waits for the attribution journal as its Thread goes onto its own branch. */
@@ -209,6 +217,8 @@ export const MovePlanSchema = z.lazy(() => z.object({
   held: z.string().optional(),
   /** What else the move carries (`MoveCarry`, without its bytes), as last sent: the way back reads from it what left here. */
   carry: z.object({ ref: MoveCarryRefSchema, manifest: MoveCarrySchema }).optional(),
+  /** What `carry` was made from, by hash (`carryKey`): the same again makes none. */
+  carryKey: z.string().optional(),
   /** Whether the machine takes a carry, as its `mako:move-ready` answered: one before carries is sent the checkout alone. */
   takesCarry: z.boolean().optional(),
   /** Whether the machine's `mako:live-prompt` takes Mako's actor, as its `mako:move-ready` answered: Mako's own note goes only to one that does. */
@@ -1006,6 +1016,10 @@ export class CloudMoves {
         hostWarn("moves", "a move couldn't be staged ahead; its hand-over does it whole", { move: plan.move, error: errorMessage({ error }) })
       }
     }
+    // Right before the release: a checkout the history heard nothing of since it went ahead takes a fresh mark, so the
+    // check after the release reads only the release's own moment; one it heard a change in (or can't tell) goes
+    // ahead again, its change sent while the Thread still runs here.
+    await this.#refreshAhead(plan).catch((error: Error) => hostWarn("moves", "a move's checkout wasn't brought up to date before the release", { move: plan.move, error: error.message }))
     plan.timings.ahead = Date.now() - plan.began
     await this.#write(plan)
   }
@@ -1248,13 +1262,37 @@ export class CloudMoves {
       const { read, left } = await readOutside(this.#options.outside?.(plan.thread) ?? [], plan.project ?? plan.folder)
       const history = this.#options.history?.(plan.thread)
       const tree = this.#options.carriesTree?.() ? this.#options.carriedTree?.(plan.thread) : undefined
-      const carry = await captureCarry(this.#options.git, { folder: plan.project ?? plan.folder, repositories, outside: read, left, ...history && { history }, ...tree && { tree } }, scratch)
-      if (carry.ref.sha256 !== plan.carry?.ref.sha256) await send(carry.ref, carry.file)
-      progress?.done()
-      plan.carry = { ref: carry.ref, manifest: carry.carry }
+      // What the carry would hold, by hash: the same as the one that went ahead stands, with no bundle made again.
+      const key = carryKey({ folder: plan.project ?? plan.folder, repositories, outside: read, left, history, tree })
+      if (plan.carry && plan.carryKey === key) {
+        progress?.done()
+      } else {
+        const carry = await captureCarry(this.#options.git, { folder: plan.project ?? plan.folder, repositories, outside: read, left, ...history && { history }, ...tree && { tree } }, scratch)
+        if (carry.ref.sha256 !== plan.carry?.ref.sha256) await send(carry.ref, carry.file)
+        progress?.done()
+        plan.carry = { ref: carry.ref, manifest: carry.carry }
+        plan.carryKey = key
+      }
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
+  }
+
+  async #refreshAhead(plan: Plan): Promise<void> {
+    if (!this.#options.fileHistory?.() || !plan.checkpoint) return
+    const paths = [plan.folder, ...plan.others.map((other) => other.path)]
+    const quiet = await Promise.all(paths.map(async (path, at) => {
+      const checkpoint = at === 0 ? plan.checkpoint : plan.others[at - 1]?.checkpoint
+      return checkpoint ? this.#untouched(path, plan.quiet?.[path], checkpoint) : false
+    }))
+    if (quiet.every(Boolean)) {
+      for (const path of paths) {
+        const mark = await this.#quietMark(path)
+        if (mark) plan.quiet = { ...plan.quiet, [path]: mark }
+      }
+      return
+    }
+    await this.#sendCheckout(plan)
   }
 
   /** Where `path`'s file history stands now, with its HEAD, branch and index as they are: what `#untouched` weighs. */
