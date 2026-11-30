@@ -413,7 +413,12 @@ try {
   // again; one it heard a change in, or lost events for, is.
   {
     let reads = 0
-    const counted = new Proxy(git, { get: (target, key) => key === "run" ? (options: Parameters<Git["run"]>[0]) => { if (options.args.includes("add") && options.args.includes("--all")) reads++; return target.run(options) } : Reflect.get(target, key) })
+    const counted = new Git()
+    const run = counted.run.bind(counted)
+    counted.run = (options) => {
+      if (options.args.includes("add") && options.args.includes("--all")) reads++
+      return run(options)
+    }
     const history = (heard: { paths: string[]; lost: string[] }) => ({ mark: async () => ({ id: "1", at: "1" }), since: async () => ({ ...heard, ignored: [] }) })
     for (const [name, heard, after] of [["quiet-untouched", { paths: [], lost: [] }, 0], ["quiet-heard", { paths: ["/somewhere/a.txt"], lost: [] }, 1], ["quiet-lost", { paths: [], lost: ["/somewhere"] }, 1]] as const) {
       const s = setup(name, { make: (base) => ({ ...base, git: counted, fileHistory: () => history({ paths: [...heard.paths], lost: [...heard.lost] }) }) })
