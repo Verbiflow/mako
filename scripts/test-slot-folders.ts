@@ -47,6 +47,8 @@ const back = await folders.depart({ move, folder: mac, conversations: [conversat
 assert.equal(back.folder, slot)
 assert.equal("carry" in back, false, "nothing came with it, so nothing goes back with it")
 assert.equal((await folders.follow({ folder: mac })).folder, slot)
+assert.equal(folders.here(`${mac}/src`), `${slot}/src`, "a tab begun in the cloud starts in the slot's folder")
+assert.equal(folders.here("/tmp/elsewhere"), "/tmp/elsewhere")
 
 // A cloud machine's agent names no folder: its clone is at the Mac's path, and every call goes on as it came.
 const cloud = new MachineWorkspace(() => false)

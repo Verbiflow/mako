@@ -898,7 +898,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (result.transport === "unavailable") throw new RuntimeDisconnectedError(false)
     return result.transport === "attached" ? result.snapshot : null
   })
-  methods.handle("mako:live-start", async (harness: string, cwd: string, options: LiveStartOptions) => {
+  methods.handle("mako:live-start", async (harness: string, asked: string, options: LiveStartOptions) => {
+    // On a slot, a conversation begun in the cloud (a new tab of the Thread) names the device's folder: it's the slot's.
+    const cwd = deps.slotFolders?.here(asked) ?? asked
     const began = performance.now()
     const trace = (stage: string) => {
       if (process.env.MAKO_STARTUP_TRACE === "1")
