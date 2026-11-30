@@ -490,6 +490,17 @@ export function answeredLine(question: string, answer: string): string {
 export const DIGEST_SECTIONS = ["needs", "new", "progress"] as const
 export type DigestSection = (typeof DIGEST_SECTIONS)[number]
 export const DIGEST_HEADINGS = { needs: "Needs you", new: "New", progress: "In progress" } as const satisfies Record<DigestSection, string>
+/**
+ * What the person sees of the plan's open Waiting on you lines, apart from the Fins that need them: "Needs you"
+ * counts Fins everywhere (the rail, the Shiver card, the Overview's line), so a plan's to-dos and questions counted
+ * under it made the same words say two numbers on one screen ("11 need you" over "9 need you").
+ */
+export const PLAN_NEEDS_HEADING = "On your list"
+
+/** A digest's needs, split as every surface shows them: the Fins that need the person, and the plan's lines for them. */
+export function needsSplit(needs: readonly DigestItem[]): { fins: DigestItem[]; list: DigestItem[] } {
+  return { fins: needs.filter((item) => item.fin), list: needs.filter((item) => !item.fin) }
+}
 
 export interface DigestItem {
   /** Stable while the fact stands: the Fin and its ask, its report, or the plan's line. */

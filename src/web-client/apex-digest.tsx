@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
-import { DIGEST_HEADINGS, parsePlan, type DigestItem } from "@mako/host/contracts/apexes"
+import { DIGEST_HEADINGS, needsSplit, parsePlan, PLAN_NEEDS_HEADING, type DigestItem } from "@mako/host/contracts/apexes"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { finsWord } from "@mako/host/contracts/agents"
@@ -47,7 +47,9 @@ export function PhoneApexDigest({ thread, session, onOpenFin }: { thread: WebThr
   const [shown, setOpen] = useState(false)
   if (!apex) return null
   // Its Mac off, the line also counts its Fins as last listed: a laptop's pane has no Fin count in its bar to say it.
-  const rest = [digest.new.length ? `${digest.new.length} new` : undefined, digest.progress.length ? `${digest.progress.length} in progress` : undefined, lastKnown && fins.length ? finsWord(fins.length) : undefined].filter(Boolean).join(" · ")
+  // Needs you counts Fins, as the Shiver card under it does; the plan's lines for the person are counted apart.
+  const { fins: finNeeds, list } = needsSplit(digest.needs)
+  const rest = [list.length ? `${list.length} ${PLAN_NEEDS_HEADING.toLowerCase()}` : undefined, digest.new.length ? `${digest.new.length} new` : undefined, digest.progress.length ? `${digest.progress.length} in progress` : undefined, lastKnown && fins.length ? finsWord(fins.length) : undefined].filter(Boolean).join(" · ")
   const check = (item: DigestItem) => {
     if (!deviceId || !plan) return
     const found = locate(plan, item.line)
@@ -62,21 +64,24 @@ export function PhoneApexDigest({ thread, session, onOpenFin }: { thread: WebThr
           {apex.purpose ? <span className="text-muted-foreground">{apex.purpose}</span> : <span className="text-muted-foreground">{apex.name}</span>}
         </span>
         <span className="shrink-0 text-label tabular">
-          {digest.needs.length ? <span className="font-medium text-attention">{digest.needs.length} need{digest.needs.length === 1 ? "s" : ""} you</span> : null}
-          {digest.needs.length && rest ? <span className="text-faint"> · </span> : null}
+          {finNeeds.length ? <span className="font-medium text-attention">{finNeeds.length} need{finNeeds.length === 1 ? "s" : ""} you</span> : null}
+          {finNeeds.length && rest ? <span className="text-faint"> · </span> : null}
           {rest ? <span className="text-faint">{rest}</span> : digest.needs.length ? null : <span className="text-faint">Nothing needs you</span>}
         </span>
         <ChevronRightIcon className={cn("size-3.5 shrink-0 text-faint transition-transform duration-150", shown && "rotate-90")} />
       </button>
       <Collapse open={shown}>
         <div className="flex max-h-[45dvh] flex-col overflow-y-auto overscroll-contain pb-2">
-          <Part heading={DIGEST_HEADINGS.needs} items={digest.needs} shown={5} attention render={(item) => {
-            if (item.kind === "plan") return <PlanLine key={item.key} item={item} {...(!lastKnown && { onDone: () => check(item) })} />
-            if (item.kind === "question" && item.planAt && deviceId)
-              return <QuestionLine key={item.key} item={item} {...(!lastKnown && { onAnswer: (answer: string) => checkWebAnswer(client, deviceId, apex.thread, item.planAt!.section, item.planAt!.index, answer) })} />
+          <Part heading={DIGEST_HEADINGS.needs} items={finNeeds} shown={5} attention render={(item) => {
             const agent = fin(item)
             if (agent && lastKnown) return <FinLine key={item.key} item={item} onOpen={() => onOpenFin(agent)} needs />
             return agent ? <FinAskLine key={item.key} item={item} agent={agent} apex={session.row.conversation} apexTitle={apex.name} onOpen={() => onOpenFin(agent)} /> : null
+          }} />
+          <Part heading={PLAN_NEEDS_HEADING} items={list} shown={5} attention render={(item) => {
+            if (item.kind === "plan") return <PlanLine key={item.key} item={item} {...(!lastKnown && { onDone: () => check(item) })} />
+            if (item.kind === "question" && item.planAt && deviceId)
+              return <QuestionLine key={item.key} item={item} {...(!lastKnown && { onAnswer: (answer: string) => checkWebAnswer(client, deviceId, apex.thread, item.planAt!.section, item.planAt!.index, answer) })} />
+            return null
           }} />
           <Part heading={DIGEST_HEADINGS.new} items={digest.new} folds render={(item) => <FinLine key={item.key} item={item} onOpen={() => { const agent = fin(item); if (agent) onOpenFin(agent) }} />} />
           <Part heading={DIGEST_HEADINGS.progress} items={digest.progress} folds render={(item) => <FinLine key={item.key} item={item} onOpen={() => { const agent = fin(item); if (agent) onOpenFin(agent) }} />} />
