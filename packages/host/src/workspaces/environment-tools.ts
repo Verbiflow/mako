@@ -1751,7 +1751,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     async probe(cwd) {
       if (!deps.folder) throw new Error("This Mako can't run apps from the desk.")
       const found = await deps.folder(cwd, false)
-      if (!found.environment) throw new Error("This app hasn't run here yet, so there's nothing to look at.")
+      if (!found.environment) throw new Error("This app hasn't run here yet, so there's nothing to look at. app_start starts it; probe it while it runs.")
       return probe({ environment: found.environment, checkout: found.checkout })
     },
     async marks() {

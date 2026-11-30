@@ -32,6 +32,9 @@ export const AgentAskWantSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("rename"), op: z.string(), title: z.string() }),
   z.object({ kind: z.literal("archive"), op: z.string() }),
   z.object({ kind: z.literal("restore"), op: z.string() }),
+  /** Part of an Apex on the Thread's menu, and its Undo. `apex`: the Apex's Thread; `name`: as the card says it. */
+  z.object({ kind: z.literal("file"), op: z.string(), apex: z.string(), name: z.string() }),
+  z.object({ kind: z.literal("unfile"), op: z.string() }),
   /** A change in Settings. */
   z.object({ kind: z.literal("setting"), setting: SettingSchema }),
   /** Install or Update in Settings › Harnesses: software on the person's machine. */
@@ -75,6 +78,10 @@ export function agentAskLine(want: AgentAskWant): string {
       return "Wants to archive this Thread"
     case "restore":
       return "Wants to restore this Thread"
+    case "file":
+      return `Wants to file this Thread under ${want.name}`
+    case "unfile":
+      return "Wants to take this Thread back out of its Apex"
     case "setting":
       return settingLine(want.setting)
     case "harness":
@@ -170,5 +177,9 @@ export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
       }
     case "restore":
       return { title, description: "back in the list", detail: "It comes back to the list as it was.", allow: "Restore", keep: "Leave it archived" }
+    case "file":
+      return { title, description: "as one of its Fins", detail: `It becomes one of ${want.name}'s Fins, history and all, and works under its rules. Undo takes it back out.`, allow: "File it", keep: "Keep it on its own" }
+    case "unfile":
+      return { title, description: "a Thread of its own again", detail: "It leaves its Apex and keeps its history and reports.", allow: "Take it out", keep: "Keep it filed" }
   }
 }

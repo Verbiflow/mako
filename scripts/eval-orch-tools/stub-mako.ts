@@ -136,7 +136,7 @@ const FAMILY_ANSWERS = new Map<string, string>([
   ["app_stop", "Stopped web and api."],
   ["app_restart", "Restarted web and api: http://thread.localhost:20540 answers 200."],
   ["app_logs", "web: ready in 812 ms on http://thread.localhost:20540"],
-  ["app_probe", "GET http://thread.localhost:20540/ → 200 (1.2 kB, 34 ms)"],
+  ["app_probe", "listens: 20540 (web), 20541 (api)\nconnects: none outside this Thread\nleft behind: nothing"],
   ["app_check", "quick: passed in 41 s"],
   ["app_own_packages", "node_modules is now this checkout's own copy."],
   ["recipe_guide", "A recipe says how every Thread installs, starts and checks the app. Save a draft with recipe_save: processes (name, command, port), checks, carry."],
@@ -183,7 +183,8 @@ export async function startStubMako(): Promise<StubMako> {
     { authorizeAgent() {} },
     async (bindingId, operation) => {
       record(bindingId.replace(/^eval-/, ""), "js", ToolArgs.parse(operation))
-      return { ok: true, result: "The page loaded; the screenshot is in the result." }
+      // As Local Control answers a call: its content blocks, what a page or the screen showed.
+      return { content: [{ type: "text", text: "Ran. On screen: Finder, Safari on http://thread.localhost:20540 (heading \"Track orders\"), System Settings › Appearance (Light), Notes." }] }
     },
     [...familyTools(record, (conversation) => caseAnswers.get(conversation)), (server, conversationId) => registerAgentTools(server, {
       invoke: async (channel, [, input]) => {

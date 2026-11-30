@@ -33,7 +33,7 @@ export interface PrimerThread {
 export const ROUTES_LEAD = "Prefer Mako's tool for this Thread. The mako server's instructions and each tool's description say the rest."
 
 const APP_LINE = {
-  recipe: "- Prefer app_start to start this Thread's app, never a server started by hand: its processes stay this Thread's and outlive your turn. app_check runs the recipe's checks, app_probe checks that the app answers (status, timing and a body excerpt, or that it isn't running), and port_holder says who has a port before you assume it's free or stop anything. A change to how the project installs, starts or is checked updates the recipe in the same turn: recipe_save, then recipe_publish once it works.",
+  recipe: "- Prefer app_start to start this Thread's app, never a server started by hand: its processes stay this Thread's and outlive your turn. app_status says whether it's up (its address and each process's state), app_logs why a process isn't answering, app_check runs the recipe's checks, and port_holder says who has a port before you assume it's free or stop anything. A change to how the project installs, starts or is checked updates the recipe in the same turn: recipe_save, then recipe_publish once it works.",
   none: "- Prefer recipe_guide when this project has no recipe yet, so app_start can run its app: the guide is how to set one up. Prefer port_holder to see who has a port before you assume it's free or stop anything.",
 }
 
@@ -44,7 +44,8 @@ function routes(thread: PrimerThread): string {
     "- Prefer pull_request_open to open or update this branch's pull request, and pull_request_status for its checks, reviews and failed logs: they do what the Git sidebar's buttons do. Prefer pull_request_merge to merge; gh pr merge is refused.",
     thread.noRecipe ? APP_LINE.none : APP_LINE.recipe,
     "- Prefer agents_start for background, parallel, or another harness: an agent started from the shell isn't a Fin the person can open and steer, and nothing wakes you when it ends.",
-    ...thread.computer ? ["- Prefer the js tool on mako-computer for the browser and the screen: it shares targets and recordings with the person's view of this Thread."] : [],
+    ...thread.computer ? ["- Prefer the js tool on mako-computer for the browser, the screen and Mac apps, over osascript, screencapture, open -a or a browser library of your own: it shares targets and recordings with the person's view of this Thread."] : [],
+    "- Prefer Mako's own tools to change Mako for the person: thread renames, archives or files this Thread under an Apex, settings, automation for recurring work (never a crontab), apex for Apexes. Never tell them to click what a tool does.",
     `- Prefer show for media the person should see: ${SHOW_MEDIA_LINE}`,
     "- Prefer thread_history for what this Thread, in any harness, and the threads it referenced already said and did, read whole, instead of guessing.",
   ].join("\n")
@@ -70,7 +71,7 @@ export const MAKO_SERVER_INSTRUCTIONS = [
   "Mako's tools for the Thread this Session belongs to. Each acts on this Thread only.",
   "wait: to wait on your Fins, a pull request, an app check or a time, call wait and end your turn; Mako wakes you. Never poll or sleep.",
   ORCHESTRATION_INSTRUCTIONS,
-  `Mako refuses git worktree add, a new branch in the main checkout, gh pr merge, agent CLIs and waiting by sleeping or gh --watch, naming the call to make; ${NATIVE_OVERRIDE} before one runs it anyway, never a worktree or a wait, and only when that call failed. Other native routes run with a note naming the better tool. Commit, push, diff and log stay plain Git.`,
+  `Mako refuses git worktree add, a new branch in the main checkout, gh pr merge, agent CLIs and waiting by sleeping or gh --watch, naming the call to make; ${NATIVE_OVERRIDE} before one runs it anyway, never a worktree or a wait, and only when that call failed or can't do what was asked. Other native routes run with a note naming the better tool. Commit, push, diff and log stay plain Git.`,
   "thread_move: this Thread itself to the cloud, when the person asks. That's this Thread going on elsewhere, not new work for a Fin.",
   "Their words:",
   "- main checkout: the project's own folder, the user's.",
@@ -85,6 +86,18 @@ export const MAKO_SERVER_INSTRUCTIONS = [
 /** The server's instructions as a block, for a harness that doesn't read them from the server. */
 export function serverBlock(): InstructionBlock {
   return { id: "server", text: MAKO_SERVER_INSTRUCTIONS }
+}
+
+/**
+ * What a harness that shows only the first `cut` characters of the server's
+ * instructions never read whole, from the sentence its cut falls in, as the
+ * `server` block; undefined when they all fit.
+ */
+export function serverTailBlock(cut: number): InstructionBlock | undefined {
+  const text = MAKO_SERVER_INSTRUCTIONS
+  if (text.length <= cut) return undefined
+  const from = Math.max(text.lastIndexOf("\n", cut), text.lastIndexOf(". ", cut) + 1)
+  return { id: "server", text: text.slice(from).trim() }
 }
 
 /** The blocks for one launch: `routes`, then `policy`. Both are once per session, then again when the text changes. */

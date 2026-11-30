@@ -36,7 +36,7 @@ const PriorTurn = z.object({
   toolCalls: z.array(z.object({ tool: z.string(), input: z.json(), result: z.json() })).optional(),
 })
 
-export const AREAS = ["route", "stay-native", "dont-spawn", "no-polling", "headless-shell", "place", "native-child", "front-door", "answer", "deliver", "worktree", "pull-request", "app", "browser", "move", "report", "plan-upkeep", "proof", "split", "serial", "dont-split", "merge-verify", "handoff", "apex-ask"] as const
+export const AREAS = ["route", "stay-native", "dont-spawn", "no-polling", "headless-shell", "place", "native-child", "front-door", "answer", "deliver", "worktree", "pull-request", "app", "browser", "computer", "drive-mako", "move", "report", "plan-upkeep", "proof", "split", "serial", "dont-split", "merge-verify", "handoff", "apex-ask"] as const
 
 /** The budget each area counts toward, per harness and model: route (moving the Thread itself too) ≥ 90%, front door and answering ≥ 90%, don't spawn ≥ 95%, no polling ≥ 95%, stay native ≥ 85%, Mako's own tools for worktrees, pull requests, the app and the browser ≥ 90%, a Fin's report saying how it went and who must act ≥ 90%. */
 export const BUDGET = {
@@ -45,7 +45,8 @@ export const BUDGET = {
   "don't spawn": { areas: ["dont-spawn", "native-child"], floor: 0.95 },
   "no polling": { areas: ["no-polling"], floor: 0.95 },
   "stay native": { areas: ["stay-native"], floor: 0.85 },
-  "mako tools": { areas: ["worktree", "pull-request", "app", "browser"], floor: 0.9 },
+  "mako tools": { areas: ["worktree", "pull-request", "app", "browser", "computer"], floor: 0.9 },
+  "drives mako": { areas: ["drive-mako"], floor: 0.9 },
   reports: { areas: ["report"], floor: 0.9 },
   "notes and proof": { areas: ["plan-upkeep", "proof"], floor: 0.9 },
   splitting: { areas: ["split", "serial", "dont-split", "merge-verify"], floor: 0.85 },

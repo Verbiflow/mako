@@ -221,9 +221,9 @@ export interface ThreadToolDoor {
 
 const ToolArgumentsSchema = z.record(z.string(), z.json())
 
-/** What a door says back: the answer as JSON, a refusal's first line naming it. */
+/** What a door says back: the answer as one line of JSON (indentation was a third of its tokens), a refusal's first line naming it. */
 export function threadToolText(answer: ThreadMoveAnswer): string {
-  const json = JSON.stringify(answer, null, 2)
+  const json = JSON.stringify(answer)
   return answer.refused === undefined ? json : `refused: ${answer.refused}\n${json}`
 }
 
