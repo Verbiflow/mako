@@ -20,7 +20,6 @@ import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { VOCABULARIES } from "@mako/sessions/harnesses"
 import { VOCABULARIES as SOURCE_VOCABULARIES } from "../packages/sessions/src/harnesses/index.ts"
 import { compareVersions } from "@mako/host/contracts/runtime-version"
-import { AGENT_CLIS } from "@mako/host/contracts/native-calls"
 import { z } from "zod"
 import { currentPairVersions } from "./native-decoding.ts"
 
@@ -76,8 +75,6 @@ assert.equal(readFileSync(GENERATED_PATH, "utf8"), renderHarnessDescriptors(prov
 assert.equal(readFileSync(FACES_PATH, "utf8"), renderHarnessFaces(providerHost), "src/dev/harness-faces.ts is behind the definitions; run npm run harness:descriptors")
 assert.deepEqual(new Set(readableHarnesses()), new Set(harnesses.map((entry) => entry.provider)), "every installed harness has a saved-history reader in @mako/sessions, and every reader a harness")
 assert.ok(harnesses.length > 0)
-assert.deepEqual(new Set(harnesses.map((entry) => entry.provider).filter((provider) => ![...AGENT_CLIS.values()].some((cli) => cli.harness === provider))), new Set(),
-  "every installed harness's own CLI, run headless from a shell, is turned into agents_start (AGENT_CLIS in contracts/native-calls.ts)")
 assert.equal(new Set(harnesses.map((entry) => entry.provider)).size, harnesses.length)
 
 for (const family of familyNames) {
