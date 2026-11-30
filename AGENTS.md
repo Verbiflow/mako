@@ -4070,7 +4070,7 @@ and a chosen key that's gone becomes Reconnect key, both opening
 connected keys as one radio group (the checked key writes, Automatic being
 the first), the Fast/Deep depth (the `commitAnalysis` preference), and the
 instructions. Settings › Models keeps only Your models (with when a model runs
-out) and the connections, and the commit card only Generate and Commit. The button is
+out), and the commit card only Generate and Commit. The button is
 Commit, or Commit all when nothing is staged; the count is the Changes
 header's to show.
 `test-commit-model-status.ts` covers the resolution.
@@ -4096,10 +4096,17 @@ pin after its harness's first row, so the harness order stays. Agents read and
 change it, and when a model runs out, with the `settings` tool (`models`,
 `run-out`). The web's and phone's Settings › Models show the same list.
 
-Settings › Models › Connections is every way the person pays for models, and
-Add a connection lists them in four groups (`MODEL_CONNECTION_PROVIDERS` in
-`contracts/model-connections.ts`). A subscription is a harness's own sign-in:
-its row starts that harness's account sign-in (`accounts.signIn`), or, for
+Each harness's accounts live in one place, its row in Settings › Agents &
+accounts (`provider-table.tsx`, section id `agents`): signing in, adding
+another, switching, signing in again, installing and updating. Usage's plan
+limits are meters only, each harness with Manage accounts, and Your models,
+the composer and Usage open that row with `openAccountRow`
+(`src/state/account-row.ts`, deep link `agents#account-<harness>`). Under the
+harnesses, Gateways and local models lists what the person kept, and Add a
+connection lists every way to pay for models in four groups
+(`MODEL_CONNECTION_PROVIDERS` in `contracts/model-connections.ts`). A
+subscription there is a harness's own sign-in, never listed again as a row:
+choosing one starts that harness's account sign-in (`accounts.signIn`), or, for
 GitHub Copilot and ChatGPT through OpenCode, names `opencode auth login` and
 reads OpenCode's login back. Mako never asks for, reads or keeps a
 subscription's token; Claude connects only through the `claude` CLI's own

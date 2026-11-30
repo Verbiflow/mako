@@ -14,7 +14,7 @@ import type { ComposerNotice } from "@/extend/notices"
  * that wrote them, or one another program wrote that the build here would
  * import and may not read: the host's restore plan (`RestorePlan`), said
  * before a reply rather than by one. Update runs the update the runtime's plan has,
- * as Settings › Agents does; once the host reads the new version the plan
+ * as Settings › Agents & accounts does; once the host reads the new version the plan
  * turns native and the line goes. A reply meanwhile goes on from the
  * session's transcript, which the second line says. Nothing shows for a
  * session its harness still has, or when the versions allow the restore.

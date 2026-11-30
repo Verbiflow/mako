@@ -15,7 +15,7 @@ import { AccountGroup, Appearance, Conversation, Diagnostics, Notifications, Pul
  */
 export function webSettingsSections(onSetup: (project: string) => void): readonly SettingsSection[] {
   return [
-    { id: "agents", title: "Agents", group: "Agents", icon: BotIcon, keywords: ["harness", "sign in", "signed in", "models", "mac"], perHarness: true, Component: AgentsSettings },
+    { id: "agents", title: "Agents & accounts", group: "Agents", icon: BotIcon, keywords: ["harness", "sign in", "signed in", "models", "mac"], perHarness: true, Component: AgentsSettings },
     { id: "models", title: "Models", group: "Agents", icon: CpuIcon, keywords: ["model", "your models", "order", "default", "pin", "run out", "runs out", "limit", "wait", "continue", "next"], perHarness: true, Component: ModelsSettings },
     { id: "usage", title: "Usage", group: "Agents", icon: GaugeIcon, keywords: ["cost", "spend", "tokens", "limits", "plan"], Component: UsageSettings },
     { id: "fins", title: "Fins", group: "Agents", icon: WorkflowIcon, keywords: ["apex", "rules", "at once", "model"], Component: Fins },

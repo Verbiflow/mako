@@ -3139,7 +3139,7 @@ export function installMockBridge() {
         const refused: LiveRequest = {
           id: requestId, text, attachments, status: "failed", failure: "wrong-account",
           nativeDelivery: { attemptId: crypto.randomUUID(), bindingId: id, ownerEpoch: "fixture", evidence: { kind: "not-accepted", source: "preflight", reason: "signed in as someone else" } },
-          error: `This agent is signed in as ${confirmation.principal}, not ${confirmation.expected}, the account this session started with. Nothing was sent. Sign ${confirmation.expected} in again in Settings › Agents, or choose the account it is signed in as.`,
+          error: `This agent is signed in as ${confirmation.principal}, not ${confirmation.expected}, the account this session started with. Nothing was sent. Sign ${confirmation.expected} in again in Settings › Agents & accounts, or choose the account it is signed in as.`,
         }
         const next = { ...snapshot, revision: snapshot.revision + 1, requests: [...snapshot.requests, refused] }
         liveSnapshots.set(id, next)

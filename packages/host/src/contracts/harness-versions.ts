@@ -8,7 +8,7 @@ import { compareVersions } from "./runtime-version.js"
  *
  * Mako runs the version a person has, from `oldest` up, and never moves
  * anyone back. Its installs and its Update go to `tested`; a newer install
- * is kept and run, and Settings › Agents notes it quietly in the row's
+ * is kept and run, and Settings › Agents & accounts notes it quietly in the row's
  * secondary text. Below `oldest` is the only case that stops a session, and
  * a version Mako couldn't read never stops one.
  */

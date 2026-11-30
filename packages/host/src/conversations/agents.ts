@@ -5240,7 +5240,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const label = this.deps.harnessLabel(asked)
     const until = limit.until ?? undefined
     const spent = this.spentWords(asked, limit)
-    const switchTo = limit.instead ? `${limit.instead}, another ${label} account, has room: the person can switch to it in Settings › Agents.` : ""
+    const switchTo = limit.instead ? `${limit.instead}, another ${label} account, has room: the person can switch to it in Settings › Agents & accounts.` : ""
     const next = await this.nextHarness(asked, tier, input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined))
     if (input.harness !== undefined || input.model !== undefined || !next) {
       const elsewhere = next ? `Leave harness and model out to start it on ${this.deps.harnessLabel(next)}, the person's next harness, or name another.` : "No other harness here has room either."
@@ -8366,7 +8366,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const intents = new Map(edges.map((edge) => [edge.child, this.intentOf(edge)]))
     const limit = await this.limitOf(input.harness)
     if (limit) {
-      const instead = limit.instead ? ` ${limit.instead}, another ${this.deps.harnessLabel(input.harness)} account, has room: the person can switch to it in Settings › Agents.` : ""
+      const instead = limit.instead ? ` ${limit.instead}, another ${this.deps.harnessLabel(input.harness)} account, has room: the person can switch to it in Settings › Agents & accounts.` : ""
       return this.refuse(op, "limited", `${this.spentWords(input.harness, limit)}, so a ${FIN_WORD} moved there would stop at once.${instead} Name another harness, or move it after the reset.`)
     }
     if (!input.all) {

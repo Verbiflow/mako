@@ -20,16 +20,16 @@ import {
   type ModelRow,
 } from "@/state/model-order"
 import { useSetupAgent } from "@/state/project-setup"
+import { openAccountRow } from "@/state/account-row"
 import { providers, useProviders } from "@/state/providers"
 import { HarnessDefaultPicker } from "./harness-default-picker"
-import { ModelConnections } from "./model-connection-list"
 import { RunOutRow } from "./run-out"
 
 const DRAG_TYPE = "application/x-mako-model"
 
 /**
  * Settings › Models: Your models, the one list of what Mako runs in the order it picks them, with when a model runs
- * out under it; then the connections that pay for them.
+ * out under it. Accounts and connections are Agents & accounts'.
  */
 export function ModelsSection() {
   useEffect(() => {
@@ -49,7 +49,6 @@ export function ModelsSection() {
         <YourModels />
         <RunOutRow />
       </section>
-      <ModelConnections />
     </>
   )
 }
@@ -114,7 +113,7 @@ function YourModels() {
         {hidden.length ? (
           <span className="flex min-w-0 items-center gap-2 text-label text-faint">
             <span className="truncate">{hiddenWords(hidden)}</span>
-            <Action size="xs" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))}>
+            <Action size="xs" onClick={() => (hidden.length === 1 ? openAccountRow(hidden[0]!) : window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" })))}>
               Sign in
             </Action>
           </span>

@@ -91,7 +91,7 @@ export class ExecutionAccountChanged extends HostFailureError {
 /** The native process reported a different identity than the account it was launched with. */
 export class ExecutionIdentityMismatch extends HostFailureError {
   constructor(principal: string, expected: string) {
-    super("wrong-account", `This agent is signed in as ${principal}, not ${expected}, the account this session started with. Nothing was sent. Sign ${expected} in again in Settings › Agents, or choose the account it is signed in as.`)
+    super("wrong-account", `This agent is signed in as ${principal}, not ${expected}, the account this session started with. Nothing was sent. Sign ${expected} in again in Settings › Agents & accounts, or choose the account it is signed in as.`)
     this.name = "ExecutionIdentityMismatch"
   }
 }

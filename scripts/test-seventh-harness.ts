@@ -170,7 +170,7 @@ assert.deepEqual(described.unique, seventh.unique)
 assert.deepEqual(described.features, resolved)
 assert.equal(described.capabilities.questions.state === "implemented" && described.capabilities.questions.asks, "session")
 
-// Settings › Agents draws what it declares, and where a declaration is absent, its reason in the same place.
+// Settings › Agents & accounts draws what it declares, and where a declaration is absent, its reason in the same place.
 // What only it has among the harnesses Mako knows is drawn as its own, under Mako's names.
 const declared = renderToStaticMarkup(createElement(HarnessCapabilityList, { descriptor: described, all: everyone }))
 const onlyHere = /aria-label="Only in Seventh Agent">((?:(?!<\/section>).)*)<\/section>/s.exec(declared)?.[1] ?? ""

@@ -498,8 +498,8 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
       sessionId: live.state.id,
       kind: "authentication",
       title: problem
-        ? `${problem} Sign in with your Cursor account in the browser to continue, or paste an API key under Settings › Agents.`
-        : "Cursor needs a sign-in before this thread can open. Sign in with your Cursor account in the browser, or paste an API key under Settings › Agents.",
+        ? `${problem} Sign in with your Cursor account in the browser to continue, or paste an API key under Settings › Agents & accounts.`
+        : "Cursor needs a sign-in before this thread can open. Sign in with your Cursor account in the browser, or paste an API key under Settings › Agents & accounts.",
       options: [{ optionId: "browser", name: "Sign in in the browser", kind: "allow_once" }],
     }))
     if (live.closed) throw new Error("Cursor was closed while waiting for sign-in")

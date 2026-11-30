@@ -49,7 +49,7 @@ export function runtimeFloor(
     if (!declared?.versions || !version) return undefined
     const standing = runtimeVersions(version, declared.versions, declared.belowOldest)
     return standing?.standing === "below-oldest"
-      ? `${belowOldestText(label(provider), version, declared.versions.oldest)} Update it in Settings › Agents, then send again.`
+      ? `${belowOldestText(label(provider), version, declared.versions.oldest)} Update it in Settings › Agents & accounts, then send again.`
       : undefined
   }
   return {

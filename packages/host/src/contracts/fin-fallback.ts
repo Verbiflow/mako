@@ -23,9 +23,9 @@ export type AccountContinuation =
   | { kind: "resumes"; via: string }
   | { kind: "new-session"; reason: string }
 
-/** One of the harness's accounts as the order reads it, in the person's order (Settings › Agents). */
+/** One of the harness's accounts as the order reads it, in the person's order (Settings › Agents & accounts). */
 export interface FallbackAccount {
-  /** Its name in Settings › Agents; `default` is the CLI's own login. */
+  /** Its name in Settings › Agents & accounts; `default` is the CLI's own login. */
   name: string
   /** As the person reads it in a row: its name, or the CLI's own login's email. */
   label: string

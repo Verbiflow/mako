@@ -117,7 +117,7 @@ async function review() {
   )
   await until("document.body.textContent.includes('2.0.1')")
   assert.equal(
-    await evaluate("document.querySelectorAll('[role=list]').length"),
+    await evaluate("document.querySelectorAll('[role=list][aria-label=\"Agent connections\"]').length"),
     1
   )
   assert.equal(
@@ -158,7 +158,7 @@ async function review() {
   await until("document.querySelector('#provider-opencode-accounts')?.textContent.includes('opencode auth login')")
   assert.equal(await evaluate("document.querySelector('#provider-opencode-accounts').textContent.includes('/Users/developer/.opencode/bin/opencode')"), false, "a path is a detail")
   assert.equal(
-    await evaluate("document.querySelectorAll('[role=list]').length"),
+    await evaluate("document.querySelectorAll('[role=list][aria-label=\"Agent connections\"]').length"),
     1
   )
   await evaluate(

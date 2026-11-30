@@ -1,4 +1,4 @@
-// Isolated fixture for Settings › Models › Connections; never an app entry.
+// Isolated fixture for Gateways and local models in Settings › Agents & accounts; never an app entry.
 import { createRoot } from "react-dom/client"
 import { ModelConnections } from "@/components/settings/model-connection-list"
 import { TooltipProvider } from "@/components/ui/tooltip"
