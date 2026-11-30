@@ -1587,7 +1587,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return { slots: { used: opened.agents?.workingHere() ?? 0, of: capacity.atOnce }, load: capacity.why }
       },
       sinks: [
-        (advertisement) => late.cloud?.advertise?.(linkAdvertisement(advertisement)) ?? false,
+        (advertisement) => late.cloud?.advertise?.(linkAdvertisement(advertisement, late.deviceSlots ? [late.deviceSlots.capability()] : [])) ?? false,
         async ({ capabilities, slots }) => {
           await Promise.all((await brokers()).map((broker) => broker.advertise(capabilities, slots)))
         },
@@ -1894,11 +1894,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   // A Linux machine of the person's set up to take cloud Threads: each runs in a slot here (`DeviceSlots`), never on a
   // Mac or a cloud machine, and nowhere unless its setup turned it on.
-  const slotsHostRoot = onLinux() && config.machineAgentFd === undefined && process.env.MAKO_DEVICE_SLOTS === "1" ? hostBuildCheckout(environment.dataRoot) : undefined
+  // On where Mako set the machine up (`MAKO_DEVICE_SLOTS=1`, written by its setup), and wherever its person turns it on.
+  const slotsHostRoot = onLinux() && config.machineAgentFd === undefined ? hostBuildCheckout(environment.dataRoot) : undefined
   if (slotsHostRoot) {
-    const slots = new DeviceSlots({ home: join(homedir(), ".mako-host"), hostRoot: slotsHostRoot, log: (message, fields) => hostLog("device-slots", message, fields) })
+    const slots = new DeviceSlots({ home: join(homedir(), ".mako-host"), hostRoot: slotsHostRoot, byDefault: process.env.MAKO_DEVICE_SLOTS === "1", log: (message, fields) => hostLog("device-slots", message, fields) })
     late.deviceSlots = slots
-    void slots.restore().catch((error: Error) => hostWarn("device-slots", "the slots didn't start again", { error: error.message }))
+    void slots.load().then(() => slots.restore()).catch((error: Error) => hostWarn("device-slots", "the slots didn't start again", { error: error.message }))
     shell.stopping.register("device slots", () => slots.stop())
   }
   late.automationTool = new AutomationTool({
@@ -2790,7 +2791,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareHarnessToolMethods(methods, () => late.harnessTool)
   declareMachineToolMethods(methods, () => late.machineTool)
   declareMachineSetupMethods(methods, () => late.machineSetups)
-  declareDeviceSlotMethods(methods, () => late.deviceSlots)
+  declareDeviceSlotMethods(methods, () => late.deviceSlots, () => late.advertiser?.again())
   declareAutomationToolMethods(methods, () => late.automationTool)
   declareAgentAskMethods(methods, () => late.agentAsks)
   const application: Application = declareApplicationMethods(methods, {

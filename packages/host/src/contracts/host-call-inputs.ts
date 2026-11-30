@@ -2293,6 +2293,8 @@ const inputs = {
         ),
       }),
     ]),
+  "mako:machine-slots-set": () => z.tuple([z.boolean()]),
+  "mako:machine-slots-setting": () => z.tuple([]),
   "mako:machine-woke": () =>
     z.tuple([z.union([z.literal("resume"), z.literal("unlock-screen")])]),
   "mako:machines-act": () =>
@@ -3830,6 +3832,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:machine-slot-resume", "usage"],
   ["mako:machine-slot-status", "usage"],
   ["mako:machine-slot-take", "usage"],
+  ["mako:machine-slots-set", "usage"],
+  ["mako:machine-slots-setting", "usage"],
   ["mako:machine-woke", "application"],
   ["mako:machines-act", "conversations"],
   ["mako:mako-footprint", "usage"],

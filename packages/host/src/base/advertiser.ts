@@ -43,9 +43,10 @@ const FRAME_CAPABILITIES = 64
  * each link's own frames and carries it to no other link, and a frame without it takes it back, so every frame on
  * every link says it. This device's own brokers are told what's lent alone.
  */
-export function linkAdvertisement(advertisement: Advertisement): Advertisement {
-  const lent = advertisement.capabilities.filter((each) => each.capability !== TREE_NOTICES_CAPABILITY.capability && each.capability !== APEX_MAIL_CAPABILITY.capability)
-  return { ...advertisement, capabilities: [...lent.slice(0, FRAME_CAPABILITIES - 2), TREE_NOTICES_CAPABILITY, APEX_MAIL_CAPABILITY] }
+export function linkAdvertisement(advertisement: Advertisement, own: readonly Capability[] = []): Advertisement {
+  const said = new Set([TREE_NOTICES_CAPABILITY.capability, APEX_MAIL_CAPABILITY.capability, ...own.map((each) => each.capability)])
+  const lent = advertisement.capabilities.filter((each) => !said.has(each.capability))
+  return { ...advertisement, capabilities: [...lent.slice(0, FRAME_CAPABILITIES - 2 - own.length), TREE_NOTICES_CAPABILITY, APEX_MAIL_CAPABILITY, ...own] }
 }
 
 /** How often a device says what it can serve though nothing changed, so a broker never holds a stale picture of it. */
@@ -92,6 +93,11 @@ export class Advertiser {
   /** The room may have changed (a Fin started or ended, a lease came or went): said only when it did. */
   roomChanged(): void {
     if (this.#capabilities) this.#say(false)
+  }
+
+  /** Said again now: what a link adds to every frame of its own (`linkAdvertisement`'s `own`) changed. */
+  again(): void {
+    if (this.#capabilities) this.#say(true)
   }
 
   /** The hourly word: probed again if an hour has passed, and said whether or not anything changed. */

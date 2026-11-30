@@ -65,7 +65,8 @@ if [ "$step" = install ]; then
   cat >"$M/bin/mako-host" <<WRAPPER
 #!/bin/sh
 # Mako's host, as Mako set it up from a Mac: an installed host, its harnesses in ~/.local as Settings installs them.
-export MAKO_PROD=1 NPM_CONFIG_PREFIX="\$HOME/.local"
+# Set up by Mako: it runs cloud Threads in its slots unless its person turns that off (Settings › Devices).
+export MAKO_PROD=1 MAKO_DEVICE_SLOTS=1 NPM_CONFIG_PREFIX="\$HOME/.local"
 export PATH="\$HOME/.local/bin:$node/bin:\$PATH"
 exec "$node/bin/node" "$M/current/packages/host/dist/mako-host.js" "\$@"
 WRAPPER
