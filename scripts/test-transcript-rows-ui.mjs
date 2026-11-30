@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
+/** One frame of a 60 Hz display, the most a compositor's scroll can run ahead of a main-thread read. */
+const DISPLAY_FRAME_MS = 1000 / 60
+
 /**
  * A long Apex's rows stand apart in every frame it paints, whether or not the virtualizer's resize observer hears
  * them: on the desk, in a laptop's browser and on a phone, Fin reports start turns that grow by a tool and an answer,
@@ -784,7 +787,10 @@ async function check() {
     assert.ok(seen.crossed, `${form}: the turns crossed into a window`)
     assert.ok(crossing, `${form}: the crossing came during the gesture`)
     assert.deepEqual(moved.slice(0, 3), [], `${form}: what's read goes with the gesture across the crossing, in frames of any length`)
-    assert.ok(Math.abs(crossing.step) <= fastest * crossing.ms + 2, `${form}: at the crossing, what's read moved ${crossing.step} px in ${crossing.ms} ms, past the gesture's ${Math.round(fastest * 1000)} px/s`)
+    // A frame's time is the main thread's, read where it painted, while a fling moves on the compositor: the offset a
+    // long frame reads can hold up to a display frame's travel more than its own span (a fling's crossing frame of 39 ms
+    // read 253 px against 5,167 px/s, once in about a thousand runs). A row that leaps moves hundreds of pixels past that.
+    assert.ok(Math.abs(crossing.step) <= fastest * (crossing.ms + DISPLAY_FRAME_MS) + 2, `${form}: at the crossing, what's read moved ${crossing.step} px in ${crossing.ms} ms, past the gesture's ${Math.round(fastest * 1000)} px/s`)
   }
 
   // Only a crossing waits for the reader's input: a Thread opened while a finger still moves another draws nothing

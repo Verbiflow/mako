@@ -76,22 +76,26 @@ export function watchLiveResidency(budget = WINDOW_MEMORY, conversationBytes = C
     const pinned = inUse()
     if (active) pinned.add(active)
     const candidates = []
+    // Each conversation is weighed once a sweep: the plan and what stays after it read the same weights, where a
+    // second walk of every block of every conversation followed each streamed batch.
+    const weighed = new Map<string, number>()
     for (const conversation of Object.values(acpStore.get().conversations)) {
       if (!conversation.hydrated) continue
-      candidates.push({
-        id: conversation.key,
-        usedAt: shownAt.get(conversation.key) ?? 0,
-        weight: weights.of({ blocks: conversation.blocks, base: conversation.base, requests: conversation.requests }),
-        pinned: pinned.has(conversation.key),
-      })
+      const weight = weights.of(conversation)
+      weighed.set(conversation.key, weight)
+      candidates.push({ id: conversation.key, usedAt: shownAt.get(conversation.key) ?? 0, weight, pinned: pinned.has(conversation.key) })
     }
-    for (const key of residencyPlan(candidates, budget).evict) unloadLive(key)
+    const evicted = new Set(residencyPlan(candidates, budget).evict)
+    for (const key of evicted) unloadLive(key)
     // Whole inactive conversations go first. If their removal was insufficient, or one conversation holds more than
     // its own share, release finished cold turns inside the conversations the panes still read.
     const now = Date.now()
     const held = new Map<string, number>()
-    for (const conversation of Object.values(acpStore.get().conversations))
-      if (conversation.hydrated) held.set(conversation.key, weights.of(conversation))
+    for (const conversation of Object.values(acpStore.get().conversations)) {
+      if (!conversation.hydrated) continue
+      const kept = weighed.get(conversation.key)
+      held.set(conversation.key, kept !== undefined && !evicted.has(conversation.key) ? kept : weights.of(conversation))
+    }
     let bytes = [...held.values()].reduce((total, weight) => total + weight, 0)
     const over = bytes > budget.bytes
     const heavy = new Set([...held].filter(([key, weight]) =>
