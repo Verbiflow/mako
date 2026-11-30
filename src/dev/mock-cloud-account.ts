@@ -64,8 +64,11 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     createdAt: minutesAgo(60 * 24 * 6),
     ...device,
   })
+  const threadsSaid = params.get("threads")
+  const threadsLink: Partial<CloudDevice> = threadsSaid === "on" || threadsSaid === "off" ? { link: { up: true, at: minutesAgo(2), quiet: false, threads: threadsSaid } } : {}
   let others: CloudDevice[] = params.get("devices") === "one" ? [] : [
-    machine({ id: MOCK_MACHINES.online, name: "build-box", platform: "Linux x64 · Ubuntu 24.04", lastSeenAt: minutesAgo(2) }),
+    // `?threads=on|off`: set up by Mako, it runs cloud Threads (or its person turned that off), on a link that's up.
+    machine({ id: MOCK_MACHINES.online, name: "build-box", platform: "Linux x64 · Ubuntu 24.04", lastSeenAt: minutesAgo(2), ...threadsLink }),
     machine({ id: MOCK_MACHINES.quiet, name: "gpu-rig", platform: "Linux x64 · Debian 13", createdAt: minutesAgo(60 * 24 * 21), lastSeenAt: minutesAgo(60 * 3) }),
     machine({ id: MOCK_MACHINES.behind, name: "nas", platform: "Linux arm64 · Alpine 3.22", appVersion: "0.1.37", enrolledFrom: { city: "San Francisco", region: "California", country: "US" }, createdAt: minutesAgo(60 * 24 * 70), lastSeenAt: minutesAgo(4) }),
     { ...thisMac, id: "d2", name: "Studio", platform: "macOS 15.5", appVersion: "0.3.9", lastSeenAt: minutesAgo(60 * 5) },
@@ -219,6 +222,12 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     }),
     cloudSignInTakeBack: async () => {
       await new Promise((resolve) => setTimeout(resolve, 400))
+    },
+    deviceThreadsSet: async (id: string, on: boolean) => {
+      const machine = others.find((device) => device.id === id)
+      if (!machine?.link?.threads) return null
+      machine.link = { ...machine.link, threads: on ? "on" : "off" }
+      return { on, byDefault: true }
     },
     cloudDeviceRemove: async (id: string) => {
       await new Promise((resolve) => setTimeout(resolve, 400))

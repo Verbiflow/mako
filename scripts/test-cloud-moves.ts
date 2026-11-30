@@ -53,7 +53,7 @@ let clock = 1_000
 
 /** The gateway as a move sees it: checkpoints by hash, records sent, and one answer per move, the first. */
 class Gateway {
-  readonly made: Array<{ threadId: string; folder: string | undefined; harness: string | undefined }> = []
+  readonly made: Array<{ threadId: string; folder: string | undefined; harness: string | undefined; placeOn?: string }> = []
   readonly checkpoints = new Map<string, number>()
   /** Each checkpoint the move asked the cloud about, by its hash: whether it keeps it, and its bytes if not. */
   readonly asked: string[] = []
@@ -125,7 +125,7 @@ function setup(name: string, options: { worktree?: boolean; harnesses?: CloudMov
     },
     deviceId: async () => randomUUID(),
     createThread: async (threadId, _repository, making) => {
-      gateway.made.push({ threadId, folder: making?.folder, harness: making?.harness })
+      gateway.made.push({ threadId, folder: making?.folder, harness: making?.harness, ...making?.placeOn && { placeOn: making.placeOn } })
       return { ready: false }
     },
     askBases: async () => undefined,
@@ -342,6 +342,17 @@ try {
     assert.deepEqual(await s.moves.move(s.conversation, move()), { kind: "kept-here", reason: "This Thread runs in the cloud already. Bring it back to this Mac first to move it again." }, "a new move of a Thread in the cloud says where it is")
     assert.equal(s.gateway.made.length, made, "and makes nothing")
     assert.equal(s.gateway.calls.filter((call) => call.channel === "mako:live-start").length, 1)
+  }
+
+  // To one of the person's own machines: its cloud Thread is made on that device, never one kept ready in the cloud.
+  {
+    const s = setup("to-a-machine", { ready: { cloudThread: "t-ready000000000d" } })
+    const device = randomUUID()
+    const outcome = await s.moves.move(s.conversation, move(), undefined, { to: { device } })
+    assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
+    assert.notEqual(outcome.kind === "moved" && outcome.cloudThread, "t-ready000000000d", "not the cloud's Thread kept ready")
+    assert.deepEqual(s.gateway.made.map((made) => made.placeOn), [device], "made on the device, by its ID")
+    assert.deepEqual(s.gateway.made.map((made) => made.folder), [s.checkout], "named with this Mac's folder, which the device's slot reads as its own clone")
   }
 
   // A move that throws after the release (following it here failed) sends no last step, and still says it stopped

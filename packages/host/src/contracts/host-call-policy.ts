@@ -426,6 +426,7 @@ const replays = [
   "mako:machine-slot-open",
   /** Setting the choice to what it is changes nothing. */
   "mako:machine-slots-set",
+  "mako:device-threads-set",
   /** Pausing a paused slot, resuming a running one and closing a closed one change nothing. */
   "mako:machine-slot-pause",
   "mako:machine-slot-resume",

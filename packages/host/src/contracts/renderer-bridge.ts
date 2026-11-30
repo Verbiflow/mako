@@ -103,7 +103,7 @@ import type { GitHubTokenListing } from "./github-person.js"
 import type { CommitAuthor, GitHubAuthorship } from "./github-authorship.js"
 import type { GitHubAccessAnswer } from "./cloud-threads.js"
 import type { ThreadHarnessCheck } from "./cloud-harnesses.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
+import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
 import type { ContinueReading } from "./cloud-continues.js"
 import type { TelemetryChoice, TelemetryState } from "./telemetry.js"
 import type { HarnessUpdateInfo } from "./harness-updates.js"
@@ -614,7 +614,7 @@ export function createMakoBridge(transport: BridgeTransport) {
      * Moves the Thread of `conversationId` to the cloud under `move`, a fresh id; asked again with the same id it
      * answers how that move went. Its steps arrive as `thread-move-step` events.
      */
-    threadMove: (conversationId: string, move: string, handOff?: ThreadHandOff) => invokeTrustedHost<ThreadMoveOutcome>("mako:thread-move", conversationId, move, handOff),
+    threadMove: (conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget) => invokeTrustedHost<ThreadMoveOutcome>("mako:thread-move", conversationId, move, handOff, to),
     /** What the agent of a conversation asked the person (`AgentAsk`) is answered on the host running it. */
     answerAgentAsk: (conversationId: string, id: string, allow: boolean) => invokeTrustedHost<AgentAskAnswer>("mako:agent-ask-answer", conversationId, id, allow),
     /** What the Thread of a conversation's harnesses here and in the cloud mean for moving it either way, before it moves. */
@@ -694,6 +694,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudSignInCancel: () => invokeTrustedHost<CloudAccount>("mako:cloud-sign-in-cancel"),
     cloudDevices: () => invokeTrustedHost<{ devices: CloudDevice[]; current: string }>("mako:cloud-devices"),
     cloudDeviceRemove: (id: string) => invokeTrustedHost<CloudAccount>("mako:cloud-device-remove", id),
+    deviceThreadsSet: (device: string, on: boolean) => invokeTrustedHost<{ on: boolean; byDefault: boolean } | null>("mako:device-threads-set", device, on),
     /** `mako:machine-setups`, `-setup-start` and `-setup-stop`, one member so the desk's start set carries one line. */
     // SAFETY: `MachineSetupCall` pairs each call with its channel's argument and answer, and the host's schema checks both.
     machineSetup: ((call = "setups", arg?: MachineSetupInput | string) => invokeTrustedHost(`mako:machine-${call}`, ...(arg === undefined ? [] : [arg]))) as MachineSetupCall,
