@@ -1743,3 +1743,23 @@ test("a mark asked of a Thread's owner shows at once, and the rows speak again o
   settleAskedMarks(listed())
   assert.deepEqual(askedMarksStore.get(), { status: {}, unread: {} }, "once they say it, they speak")
 })
+
+test("a cloud Thread on one of the person's own machines is named, marked and summarized as that machine", async () => {
+  const { ListedSessionSchema } = await import("@mako/protocol/thread-listing")
+  const { sessionOf } = await import("../src/web-client/threads")
+  const { listedSummary } = await import("@mako/host/contracts/listed-conversations")
+  const machine = "00000000-0000-4000-8000-0000000000d1"
+  const row = ListedSessionSchema.parse({
+    session: "00000000-0000-4000-8000-0000000000d2", thread: "00000000-0000-4000-8000-0000000000d3", conversation: "00000000-0000-4000-8000-0000000000d4",
+    harness: "codex", state: "idle", folder: "/Users/ada/work/app", createdAt: new Date(1).toISOString(), activityAt: new Date(2).toISOString(), generation: 2,
+    runsOn: { kind: "cloud", threadId: "t-0123456789abcdef" }, listedAt: new Date(3).toISOString(), placedOn: machine,
+  })
+  assert.equal(row.placedOn, machine)
+  assert.equal(ListedSessionSchema.parse({ ...row, placedOn: "not-a-device" }).placedOn, undefined, "a placement this build can't read is passed over, never the row")
+  const devices = new Map([[machine, { id: machine, kind: "runtime", name: "build-box", platform: "Linux x64" }]])
+  const session = sessionOf(row, { rows: [row], devices, quiet: new Map(), waiting: new Map() })
+  assert.equal(session.where, "build-box")
+  assert.equal(session.machine, true)
+  assert.equal(session.summary.placedOn, "build-box")
+  assert.equal(listedSummary({ ...row, placedOn: undefined }, "a cloud machine", undefined).placedOn, undefined, "the cloud's own stays the cloud's")
+})

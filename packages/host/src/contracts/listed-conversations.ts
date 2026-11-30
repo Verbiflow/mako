@@ -25,7 +25,7 @@ export const QUIET_STATUS = { ...LISTED_STATUS, working: "ready", waiting: "read
  * that takes its owner. Opening it reads the rest there, as it would any cloud conversation's. A row of a quiet device
  * is listed as that device left it, but not at work. `deviceKind`: its device's kind, where the account's devices say.
  */
-export function listedSummary(row: ListedSession, where: string, quietSince: string | undefined, deviceKind?: string, apex?: ListedApex): LiveSummary {
+export function listedSummary(row: ListedSession, where: string, quietSince: string | undefined, deviceKind?: string, apex?: ListedApex, placedName?: string): LiveSummary {
   const quiet = quietSince !== undefined
   // At work only on what its ended turn left running: its turn is over, and the rail says what it waits on.
   const background = !quiet && row.state === "working" && row.background !== undefined
@@ -48,6 +48,7 @@ export function listedSummary(row: ListedSession, where: string, quietSince: str
     movedAt: Date.parse(row.activityAt),
   }
   if (deviceKind && row.runsOn.kind === "device") summary.elsewhereKind = deviceKind
+  if (placedName && row.runsOn.kind === "cloud") summary.placedOn = placedName
   if (row.order !== undefined) summary.order = row.order
   const promptedAt = listedPromptedAt(row)
   if (promptedAt !== undefined) summary.promptedAt = promptedAt

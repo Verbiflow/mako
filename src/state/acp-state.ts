@@ -53,6 +53,8 @@ interface AcpConversationBase {
   elsewhere?: string
   /** `LiveSummary.elsewhereKind`: the kind of device `elsewhere` names, for its mark. */
   elsewhereKind?: string
+  /** `LiveSummary.placedOn`: a cloud conversation's machine runs on this machine of the person's, by its name. */
+  placedOn?: string
   /** `LiveSummary.order`: its Session's place in its Thread as its owner keeps it, which ranks a Thread's rows this window holds no group of. */
   order?: number
   /** What a conversation listed from another device waits on there, while it waits on a person ("Approve: npm test"). */

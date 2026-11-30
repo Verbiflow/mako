@@ -35,6 +35,11 @@ export class SlotFolders {
     return mapping(this.#current()) === undefined
   }
 
+  /** A folder a call names, as this slot has it: the slot's clone for the device's folder, and the same below it. */
+  here(path: string): string {
+    return mapping(this.#current())?.(path) ?? path
+  }
+
   async ready(input: MoveReadyInput): Promise<MoveReadyInput> {
     const here = mapping(await this.#settled())
     if (!here) return input

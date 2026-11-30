@@ -7,6 +7,7 @@ import { useWebClient } from "./client"
 import { deviceReadings } from "./device-readings"
 import { useForm } from "./route"
 import { Sheet, SheetScroll } from "./sheet"
+import { macCall } from "./start"
 
 /** How often the devices' records are read again while Settings › Account › Devices shows. */
 const DEVICES_EVERY_MS = 60_000
@@ -60,6 +61,20 @@ export function WebDevices() {
     return () => lease.release()
   }, [client])
   const list = useMemo(() => [...devices.values()], [devices])
+  // "Run cloud Threads here", said to that machine's host through the account, then the list read again.
+  const [threadsBusy, setThreadsBusy] = useState<string>()
+  const setThreads = async (id: string, on: boolean): Promise<void> => {
+    setThreadsBusy(id)
+    setFailure(undefined)
+    try {
+      await macCall(client.gateway, client.deviceId, id, "mako:machine-slots-set", [on])
+      await client.list.refreshDevices(() => true)
+    } catch (error) {
+      setFailure({ device: id, message: errorMessage({ error }) })
+    } finally {
+      setThreadsBusy(undefined)
+    }
+  }
   const remove = async (id: string): Promise<boolean> => {
     setRemoving(id)
     setFailure(undefined)
@@ -88,6 +103,8 @@ export function WebDevices() {
       unread={undefined}
       eyebrow
       onRemove={remove}
+      onThreads={(id, on) => void setThreads(id, on)}
+      threadsBusy={threadsBusy}
       cloud={cloud}
       joined={joined}
       openUrl={(url) => void window.open(url, "_blank", "noopener")}

@@ -36,9 +36,12 @@ const TERMINAL = "a0000000-0000-4000-8000-0000000000c1"
 const frankfurt = { city: "Frankfurt", region: "Hesse", country: "DE" }
 const home = { city: "San Francisco", region: "California", country: "US" }
 
+const threadsLink = (said: string | null): Pick<WebDevice, "link"> | Record<string, never> => (said === "on" || said === "off" ? { link: { up: true, at: minutesAgo(2), quiet: false, threads: said } } : {})
+
 const devices: WebDevice[] = [
   { id: BROWSER, kind: "browser", name: "Safari on iPhone", platform: "iOS 26.0", appVersion: null, enrolledBy: "browser", enrolledFrom: home, createdAt: minutesAgo(60 * 24 * 2), lastSeenAt: minutesAgo(1) },
-  { id: ONLINE, kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", appVersion: "0.4.0", enrolledBy: "device-code", enrolledFrom: frankfurt, createdAt: minutesAgo(60 * 24 * 6), lastSeenAt: minutesAgo(2) },
+  // `?threads=on|off`: set up by Mako, it runs cloud Threads (or its person turned that off).
+  { id: ONLINE, kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", appVersion: "0.4.0", enrolledBy: "device-code", enrolledFrom: frankfurt, createdAt: minutesAgo(60 * 24 * 6), lastSeenAt: minutesAgo(2), ...threadsLink(search.get("threads")) },
   { id: QUIET, kind: "runtime", name: "gpu-rig", platform: "Linux x64 · Debian 13", appVersion: "0.4.0", enrolledBy: "device-code", enrolledFrom: frankfurt, createdAt: minutesAgo(60 * 24 * 21), lastSeenAt: minutesAgo(60 * 3) },
   { id: BEHIND, kind: "runtime", name: "nas", platform: "Linux arm64 · Alpine 3.22", appVersion: "0.1.37", enrolledBy: "device-code", enrolledFrom: home, createdAt: minutesAgo(60 * 24 * 70), lastSeenAt: minutesAgo(4) },
   { id: MAC, kind: "desktop", name: "Ada's MacBook Pro", platform: "macOS 26.0", appVersion: "0.4.0", enrolledBy: "browser", enrolledFrom: home, createdAt: minutesAgo(60 * 24 * 9), lastSeenAt: minutesAgo(1) },
