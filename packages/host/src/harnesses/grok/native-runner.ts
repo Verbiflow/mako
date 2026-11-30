@@ -32,26 +32,24 @@ export const grokNativeRunner: NativeRunner = {
     return {
       command: "grok",
       args: [
-        "-p",
-        prompt,
         "--resume",
         id,
         "--always-approve",
         ...tuningArgs(options ?? {}),
       ],
       env: { ...GROK_OWN_PERMISSIONS },
+      prompt: { text: prompt, fileFlag: "--prompt-file" },
     }
   },
   fresh(prompt, options) {
     return {
       command: "grok",
       args: [
-        "-p",
-        prompt,
         "--always-approve",
         ...tuningArgs(options),
       ],
       env: { ...GROK_OWN_PERMISSIONS },
+      prompt: { text: prompt, fileFlag: "--prompt-file" },
     }
   },
   describe({ args }) {

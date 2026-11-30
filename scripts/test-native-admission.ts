@@ -3,7 +3,10 @@ import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { existsSync, statSync } from "node:fs"
+import { z } from "zod"
+import { handOffPrompt } from "@mako/host/conversations/native-prompt"
 import { randomUUID } from "node:crypto"
 import { NativeRuns } from "@mako/host/conversations/native-runs"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
@@ -33,6 +36,9 @@ let credential = "admitted-fixture-credential"
 let refuseCredential = false
 let prepareStarted = () => {}
 let dropping: string[] = []
+/** The fixture as a CLI that takes its prompt from standard input, or from the file a flag names. */
+let promptMode: "stdin" | "file" | undefined
+const PROMPT_ECHO = "const fs = require('node:fs'); const at = process.argv.indexOf('--prompt-file'); const text = fs.readFileSync(at >= 0 ? process.argv[at + 1] : 0, 'utf8'); console.log(JSON.stringify({ text, argv: process.argv }))"
 const unregister = providerHost.nativeRunners.register({
   provider, transport: "fixture-headless", available: () => true, fastMode: "unsupported", carries: [],
   launchCredentials: { kind: "resolved", resolve: async env => {
@@ -41,8 +47,9 @@ const unregister = providerHost.nativeRunners.register({
     return { env: { ...env, NATIVE_FIXTURE_CREDENTIAL: credential }, credential: { kind: "configured", source: "fixture-record", revision: { kind: "reported", value: "fixture-revision", via: "fixture record" } } }
   } },
   prepare: async (options, env) => { preparations++; assert.equal(env.NATIVE_FIXTURE_CREDENTIAL, "admitted-fixture-credential"); prepareStarted(); await prepareGate; return { options, dropped: dropping } },
-  resume: (_id, _prompt, _options, env) => {
+  resume: (_id, prompt, _options, env) => {
     assert.equal(env?.NATIVE_FIXTURE_CREDENTIAL, "admitted-fixture-credential", "command construction retains the prepared credential snapshot")
+    if (promptMode) return { command: process.execPath, args: ["-e", PROMPT_ECHO, "--"], prompt: { text: prompt, ...promptMode === "file" && { fileFlag: "--prompt-file" } } }
     return { command: process.execPath, args: pipeDescendant
     ? [fileURLToPath(new URL("./fixtures/native-pipe-child.mjs", import.meta.url)), "leader", root]
     : ["-e", "if (process.env.NATIVE_FIXTURE_CREDENTIAL !== 'admitted-fixture-credential') process.exit(1); console.log('own-native-fixture'); setTimeout(() => {}, 40)"] }
@@ -197,7 +204,32 @@ try {
   dropping = []
   assert.equal((await saying.resume(ref, "a reply that carries everything", { captureOutput: true })).dropped, undefined)
   await saying.wait(ref.path)
-  console.log("Native admission: refusal, concurrent preparation, exact claims, leader exit with inherited pipes and lossless descendant output verified")
+  // The prompt reaches the CLI, and never its command line, which every user of the machine can read.
+  const Echo = z.object({ text: z.string(), argv: z.array(z.string()) })
+  const words = "private words for the harness\nover two lines"
+  for (const mode of ["stdin", "file"] as const) {
+    promptMode = mode
+    await runs.resume(ref, words, { captureOutput: true })
+    const { state, text } = await runs.wait(ref.path)
+    assert.equal(state.status, "done", `${mode}: ${state.error ?? ""}`)
+    const echo = Echo.parse(JSON.parse(text))
+    assert.equal(echo.text, words, `${mode}: the CLI reads the prompt`)
+    assert.ok(!echo.argv.some((argument) => argument.includes("private words")), `${mode}: the command line carries no prompt`)
+    if (mode === "file" && process.platform === "darwin") assert.deepEqual(echo.argv.slice(-2), ["--prompt-file", "/dev/stdin"], "a file-reading CLI is named its standard input")
+    else if (mode === "file") assert.equal(existsSync(echo.argv.at(-1)!), false, "its prompt file is gone once the run ends")
+  }
+  promptMode = undefined
+  // Off macOS, a file only this user reads, gone once the run ends.
+  const handoff = handOffPrompt({ text: words, fileFlag: "--prompt-file" }, false, root)
+  const file = handoff.args[1]!
+  assert.equal(handoff.args[0], "--prompt-file")
+  assert.equal(handoff.stdin, undefined)
+  assert.equal(await readFile(file, "utf8"), words)
+  assert.equal(statSync(file).mode & 0o777, 0o600, "only this user can read the prompt file")
+  assert.equal(statSync(dirname(file)).mode & 0o777, 0o700, "nor list its folder")
+  handoff.release()
+  assert.equal(existsSync(dirname(file)), false, "the prompt file is removed when the run ends")
+  console.log("Native admission: refusal, concurrent preparation, exact claims, leader exit with inherited pipes and lossless descendant output, prompts outside the command line verified")
 } finally {
   await writeFile(join(root, "release-pipes"), "release").catch(() => {})
   unregister()

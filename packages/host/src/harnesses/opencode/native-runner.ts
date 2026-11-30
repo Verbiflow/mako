@@ -37,8 +37,8 @@ export function openCodeNativeRunner(stores: NativeStores, versions = new OpenCo
           "--session",
           id,
           ...tuningArgs(commandTuning(options)),
-          prompt,
         ],
+        prompt: { text: prompt },
       }
     },
     async fresh(prompt, options, env = process.env) {
@@ -49,8 +49,8 @@ export function openCodeNativeRunner(stores: NativeStores, versions = new OpenCo
           "run",
           "--auto",
           ...tuningArgs(commandTuning(options)),
-          prompt,
         ],
+        prompt: { text: prompt },
       }
     },
     describe({ args }) {

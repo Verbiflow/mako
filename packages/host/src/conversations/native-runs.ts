@@ -27,8 +27,10 @@ import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 import { randomUUID } from "node:crypto"
 import type { ChildProcess } from "node:child_process"
 import { existsSync } from "node:fs"
+import { handOffPrompt, type PromptHandoff } from "./native-prompt.js"
 import { homedir } from "node:os"
 import type { ThreadRef } from "@mako/sessions"
+import { endChildInput } from "@mako/sessions/child-input"
 import type { SessionSettings } from "@mako/sessions/settings"
 import { type AccountLaunch, type AccountHold, type ProviderHost, dropUncarried, type NativeCommand, type NativeRunOptions, type NativeRunner } from "../harnesses/index.js"
 import { resumable, type ResumeVerdict } from "../contracts/conversation-control.js"
@@ -275,6 +277,7 @@ export class NativeRuns {
     let command: string
     let args: string[]
     let commandEnv: Record<string, string> | undefined
+    let prompt: NativeCommand["prompt"]
     let releaseSession: (() => void) | undefined
     let executionContext: ExecutionContext
     let accountLaunch: AccountLaunch
@@ -305,7 +308,7 @@ export class NativeRuns {
         dropped = prepared.dropped
         hostWarn("native", "settings dropped", { harness, key, dropped: dropped.join(", ") })
       }
-      ;({ command, args, env: commandEnv } = await build(prepared.options, env))
+      ;({ command, args, env: commandEnv, prompt } = await build(prepared.options, env))
       assertPreparation()
       if (ref) {
         const verdict = await hooks.assessResume?.(ref)
@@ -324,21 +327,28 @@ export class NativeRuns {
     }
     let executable: string | null
     let child: ChildProcess
+    let handoff: PromptHandoff | undefined
     try {
       if (commandEnv) env = { ...env, ...commandEnv }
       executable = resolveExecutable(command, env)
       if (!executable) throw new Error(`${harness} is not installed`)
       await this.host.accounts.assertLaunch(harness, accountLaunch)
       assertPreparation()
-      child = hostSpawn(executable, args, {
+      // The prompt never rides the command line, which every user of this machine can read.
+      handoff = handOffPrompt(prompt)
+      child = hostSpawn(executable, [...args, ...handoff.args], {
         cwd,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [handoff.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
         env: environmentForExecutable(executable, env),
       })
     } catch (error) {
+      handoff?.release()
       failedPreparation()
       throw error
     }
+    const release = handoff.release
+    // A CLI that exits before reading all of it closes the pipe; its exit says why.
+    if (handoff.stdin !== undefined) endChildInput(child, handoff.stdin)
 
     executionContext.executable = executable
     const state: ThreadRunState = { path: key, harness, status: "running", executionContext, ...dropped.length && { dropped } }
@@ -402,7 +412,7 @@ export class NativeRuns {
     // Exit is not output/child cleanup: a descendant can still hold these
     // pipes. Retain this exact claim until close drains them, including spawn
     // errors. Never admit a replacement using the leader's exit alone.
-    child.once("close", (code, signal) => { void closeHostChild(child).then(() => {
+    child.once("close", (code, signal) => { void closeHostChild(child).finally(release).then(() => {
       if (run.state.status !== "running") return
       if (processError) {
         this.finish(run, {

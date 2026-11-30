@@ -30,9 +30,11 @@ try {
   const settings = { model: 'provider/model', options: { effort: 'high' } }
   const fresh = await runner.fresh('hello', settings, env)
   assert.equal(fresh.command, binary)
-  assert.deepEqual(fresh.args, ['run', '--auto', '--model', 'provider/model#high', 'hello'])
+  assert.deepEqual(fresh.args, ['run', '--auto', '--model', 'provider/model#high'])
+  assert.deepEqual(fresh.prompt, { text: 'hello' }, 'the message goes over standard input, never the command line')
   const resumed = await runner.resume('ses_fixture', 'next', { ...settings, nativePath: `${current}#ses_fixture` }, env)
-  assert.deepEqual(resumed.args, ['run', '--auto', '--session', 'ses_fixture', '--model', 'provider/model#high', 'next'])
+  assert.deepEqual(resumed.args, ['run', '--auto', '--session', 'ses_fixture', '--model', 'provider/model#high'])
+  assert.deepEqual(resumed.prompt, { text: 'next' })
   await assert.rejects(runner.resume('ses_fixture', 'next', { nativePath: `${legacy}#ses_fixture` }, env), /different native store/)
   await assert.rejects(runner.resume('ses_fixture', 'next', { nativePath: `${legacy}#ses_fixture` }, { ...env, OPENCODE_DB: legacy }), /v1 sessions are no longer supported/)
   await writeFile(binary, '#!/bin/sh\nprintf "1.4.11\\n"\n')

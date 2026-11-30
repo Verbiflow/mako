@@ -31,9 +31,23 @@ export interface NativeRunOptions extends SessionSettings {
 
 export interface NativeCommand {
   command: string
+  /** Never the person's prompt: every user of this machine can read a command line (`ps`). */
   args: string[]
   /** Settings the CLI reads from its environment rather than its arguments. */
   env?: Record<string, string>
+  /** The person's prompt, handed over as `NativePrompt` says. */
+  prompt?: NativePrompt
+}
+
+/**
+ * How a CLI takes the prompt, outside its arguments. Without `fileFlag` it
+ * reads its standard input. With one, it reads the file that flag names: the
+ * run names the standard input's own path on macOS, and elsewhere a file
+ * only this user can read, removed when the run ends (`native-prompt.ts`).
+ */
+export interface NativePrompt {
+  text: string
+  fileFlag?: string
 }
 
 /**

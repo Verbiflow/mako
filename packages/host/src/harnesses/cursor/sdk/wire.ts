@@ -231,7 +231,9 @@ export const SdkOpenParamsSchema = z.object({
 
 /**
  * The child's one-shot mode, `child.js --headless <spec>`: open the agent,
- * run one prompt, print the reply's text, and exit 0 when the run finished.
+ * run the prompt its standard input carries to its end (never the command
+ * line, which every user of the machine can read), print the reply's text,
+ * and exit 0 when the run finished.
  * Any other ending exits 1 with its reason as the last stderr line; SIGTERM
  * cancels the run first. Mako's headless replies and automations run this.
  * The agent's workspace is the folder the process starts in.
@@ -239,7 +241,7 @@ export const SdkOpenParamsSchema = z.object({
 export const CURSOR_SDK_HEADLESS = "--headless"
 export const SdkHeadlessSpecSchema = SdkOpenParamsSchema.pick({
   stateRoot: true, agentId: true, create: true, model: true, importFrom: true, strictStores: true,
-}).extend({ prompt: z.string() })
+})
 export type SdkHeadlessSpec = z.infer<typeof SdkHeadlessSpecSchema>
 
 export const SdkSendParamsSchema = z.lazy(() => z.object({

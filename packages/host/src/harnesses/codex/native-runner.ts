@@ -61,8 +61,9 @@ export const codexNativeRunner: NativeRunner = {
         ...tuningArgs(options ?? {}),
         "resume",
         id,
-        prompt,
+        "-",
       ],
+      prompt: { text: prompt },
     }
   },
   fresh(prompt, options) {
@@ -70,12 +71,13 @@ export const codexNativeRunner: NativeRunner = {
       command: "codex",
       args: [
         "exec",
-        prompt,
+        "-",
         "--sandbox",
         "workspace-write",
         "--skip-git-repo-check",
         ...tuningArgs(options),
       ],
+      prompt: { text: prompt },
     }
   },
   describe({ args }) {

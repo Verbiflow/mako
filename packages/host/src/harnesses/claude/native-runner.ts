@@ -31,12 +31,12 @@ function freshCommand(prompt: string, options: Parameters<NativeRunner["fresh"]>
       command: claudeRuntime()?.executable ?? "claude",
       args: [
         "-p",
-        prompt,
         "--dangerously-skip-permissions",
         ...(tuning.model ? ["--model", tuning.model] : []),
         ...(tuning.effort ? ["--effort", tuning.effort] : []),
         ...(tuning.fast !== undefined ? ["--settings", JSON.stringify({ fastMode: tuning.fast })] : []),
       ],
+      prompt: { text: prompt },
     },
     agentTeamsEnv(options)
   )
@@ -57,7 +57,6 @@ export const claudeNativeRunner: NativeRunner = {
         command: claudeRuntime()?.executable ?? "claude",
         args: [
           "-p",
-          prompt,
           "--resume",
           id,
           "--dangerously-skip-permissions",
@@ -65,6 +64,7 @@ export const claudeNativeRunner: NativeRunner = {
           ...(tuning.effort ? ["--effort", tuning.effort] : []),
           ...(tuning.fast !== undefined ? ["--settings", JSON.stringify({ fastMode: tuning.fast })] : []),
         ],
+        prompt: { text: prompt },
       },
       agentTeamsEnv(options)
     )
