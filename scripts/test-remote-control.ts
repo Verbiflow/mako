@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { controlClient } from "@mako/control/control"
 import { z } from "zod"
+import { CLOUD_CALL_UNCONFIRMED_MESSAGE, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import { RemoteControl, RemoteControlHost, RemoteCallerSchema, type AccountDevice, type RemoteSessions } from "@mako/host/control/remote-control"
 
@@ -75,8 +76,12 @@ try {
     let tier: "full" | "ask" = "full"
     const sent: { device: string; args: readonly JsonValue[] }[] = []
     const data = join(root, "thread-data")
+    let listReads = 0
     const caller = new RemoteControl({
-      devices: async () => ({ devices, current: "here-id" }),
+      devices: async () => {
+        listReads++
+        return { devices, current: "here-id" }
+      },
       // The account's link, in memory: the call arrives at studio's host as a desktop's, as `mako:control-remote` takes it.
       call: async (device, _channel, args) => {
         sent.push({ device: device.id, args })
@@ -99,6 +104,7 @@ try {
     await caller.call("c1", "Studio", { action: "observe" }, signal)
     assert.equal(started.length, 1, "the same session for the next call, the name read in any case")
     assert.equal(sent.at(-1)!.device, "studio-id")
+    assert.equal(listReads, 1, "operations on a device the list just named online don't read the account's list again")
 
     // A finished recording comes back into this Thread's data folder.
     const receipt = Answer.parse(await caller.call("c1", "studio", { action: "recording", op: "stop", id: "r1" }, signal))
@@ -135,6 +141,43 @@ try {
     await assert.rejects(caller.call("c1", "here", { action: "status" }, signal), /here is this device: use control itself/)
     assert.equal(existsSync(join(data, "devices", "air")), false)
     studio.close()
+  }
+
+  // ── A device's link in the device's words: off (nothing ran), dropped mid-call (unknown), silent past the deadline.
+  {
+    const now = Date.parse("2026-11-29T12:00:00Z")
+    const devices: AccountDevice[] = [{ id: "here-id", name: "Mobile", kind: "desktop" }, { id: "studio-id", name: "studio", kind: "desktop", lastSeenAt: new Date(now - 60_000).toISOString() }]
+    let answer: () => Promise<JsonValue> = async () => ({ ok: true })
+    let listReads = 0
+    let quiet: string | undefined
+    const caller = new RemoteControl({
+      devices: async () => {
+        listReads++
+        return { devices, current: "here-id" }
+      },
+      call: () => answer(),
+      caller: () => ({ thread: "thread-1", label: "Mobile", tier: "full" }),
+      dataDir: () => root,
+      quietSince: (id) => (id === "studio-id" ? quiet : undefined),
+      now: () => now,
+    })
+    const signal = new AbortController().signal
+    answer = async () => { throw new OwnerUnavailableError(false, undefined, "That runtime isn't connected") }
+    await assert.rejects(caller.call("c1", "studio", { action: "observe" }, signal), /^Error: studio isn't connected to your account now \(asleep, offline or Mako closed there\), so nothing ran\. Choose another device, or start a Fin for it with place: device:studio/)
+    answer = async () => { throw new OwnerUnavailableError(true, undefined, CLOUD_CALL_UNCONFIRMED_MESSAGE) }
+    await assert.rejects(caller.call("c1", "studio", { action: "dispatch" }, signal), (error: Error) => !error.message.includes("cloud Thread") && error.message.startsWith("studio's connection dropped before it answered; whether it ran there isn't known"))
+    assert.equal(listReads, 2, "a device found off has the account's list read again for the next operation")
+    // The account's stream says it went quiet five minutes ago: its record, seen a minute ago, doesn't make it online.
+    quiet = new Date(now - 5 * 60_000).toISOString()
+    assert.deepEqual((await caller.list()).find((device) => device.name === "studio"), { name: "studio", kind: "mac", online: false, lastSeen: "5m" })
+    answer = async () => assert.fail("nothing is sent to a device the account holds quiet")
+    await assert.rejects(caller.call("c1", "studio", { action: "observe" }, signal), /^Error: studio is offline \(last seen 5m ago\)/)
+    quiet = undefined
+    const cancel = new AbortController()
+    answer = () => new Promise(() => undefined)
+    const hung = caller.call("c1", "studio", { action: "observe" }, cancel.signal)
+    cancel.abort()
+    await assert.rejects(hung, /^Error: Cancelled before studio answered; whether it ran there isn't known/)
   }
   console.log("two hosts: one session per calling Thread, looking at any access and acting at full, a recording and files back here, an offline device answered at once")
 } finally {

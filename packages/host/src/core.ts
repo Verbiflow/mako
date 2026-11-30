@@ -2362,6 +2362,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return { thread, label: threads.store?.apex(thread)?.name ?? threads.store?.thread(thread)?.title ?? session.title ?? "a Thread", tier: sessionAccessTier(session) ?? "ask" }
       },
       dataDir: (conversationId) => workspaces.environments?.launchedWith(conversationId)?.threadDataDir,
+      quietSince: (deviceId) => cloudConversations?.deviceQuietSince(deviceId),
     })
     late.controlService = await opened.startService((conversationId, bindingId) => live.authorizeAgent(conversationId, bindingId), remoteControl && {
       devices: () => remoteControl.list().then((devices) => devices.map((device) => ({ ...device }))),

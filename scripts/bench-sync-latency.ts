@@ -74,10 +74,13 @@ const { values } = parseArgs({
     pace: { type: "string", default: "20" },
     words: { type: "string", default: "150" },
     turns: { type: "string", default: "5" },
+    sends: { type: "string", default: "6" },
     keep: { type: "boolean", default: false },
   },
 })
 const PACE = Number(values.pace)
+/** Messages sent one at a time from each of the phone and B (`sent` in the report). */
+const SENDS = Number(values.sends)
 const WORDS = Number(values.words)
 const TURNS = Number(values.turns)
 const QUIET_WAIT_MS = Number(values["quiet-wait"]) * 1000
@@ -135,10 +138,16 @@ const notes: Note[] = []
 const note = (src: string, kind: string, data: Omit<Note, "t" | "src" | "kind"> = {}) => void notes.push({ t: Math.round(now() * 100) / 100, src, kind, ...data })
 
 /** Which part of the run it is: live content and cost are read from the steady turns only. */
-type Phase = "setup" | "first" | "steady" | "approval" | "concurrent" | "title" | "disturb" | "archive" | "quiet"
+type Phase = "setup" | "first" | "steady" | "approval" | "concurrent" | "sends" | "title" | "disturb" | "archive" | "quiet"
 let phase: Phase = "setup"
 
 const TOKEN = /\b(t\d+w\d+)\b/g
+/** A sent message's own mark (`m<n>q`), in its text: when each device first showed the message itself. */
+const MARK = /\b(m\d+q)\b/g
+/** By device: when each sent message's mark first reached it. */
+const marked = new Map<string, Map<string, number>>()
+/** When the model first heard each sent message: the harness's turn under way. */
+const heardAt = new Map<string, number>()
 const sentAt = new Map<string, number>()
 /** By device: when each word first reached it live. */
 const seen = new Map<string, Map<string, number>>()
@@ -156,6 +165,11 @@ function scan(into: Map<string, Map<string, number>>, device: string, text: stri
       map.set(match[1]!, at)
       fresh.push(match[1]!)
     }
+  if (into === seen) {
+    let marks = marked.get(device)
+    if (!marks) marked.set(device, (marks = new Map()))
+    for (const match of text.matchAll(MARK)) if (!marks.has(match[1]!)) marks.set(match[1]!, at)
+  }
   if (into !== seen || !fresh.length) return fresh.length
   let list = arrivals.get(device)
   if (!list) arrivals.set(device, (list = []))
@@ -474,6 +488,7 @@ const model = await scriptedModel({
   },
   /** Each request's latest `BENCH-<tag>` says what to stream: `T<n>` a paced answer, `ASK<n>` a command needing approval first. */
   reply: (heard): ScriptedReply | undefined => {
+    for (const match of heard.matchAll(MARK)) if (!heardAt.has(match[1]!)) heardAt.set(match[1]!, now())
     const last = [...heard.matchAll(/BENCH-(T\d+|ASK\d+)/g)].at(-1)
     if (!last) return { text: "Done." }
     const tag = last[1]!
@@ -830,6 +845,21 @@ try {
   await until("both sends answered on A", () => saw("A", `t40w${WORDS}`) && saw("A", `t41w${WORDS}`), 120_000)
   await sleep(2_500)
 
+  /* -- 6b. messages sent one at a time from A itself, the phone and B: send to the owner's showing, its harness's turn, the reply */
+  phase = "sends"
+  progress("sends")
+  const oneByOne: Array<{ from: "A" | "phone" | "B"; n: number; mark: string; at: number; acked: number }> = []
+  for (let index = 0; index < SENDS; index++)
+    for (const from of ["A", "phone", "B"] as const) {
+      const n = 60 + oneByOne.length
+      const mark = `m${n}q`
+      const at = now()
+      await turn(n, from, `BENCH-T${n} from ${from} ${mark}`)
+      oneByOne.push({ from, n, mark, at, acked: now() })
+      await until(`send ${n} answered on ${from}`, () => saw(from, `t${n}w${WORDS}`), 60_000)
+      await sleep(1_000)
+    }
+
   /* -- 7. the Thread renamed on A, three times */
   phase = "title"
   const thread = z.object({ thread: z.string() }).loose().parse((await phone.rest("GET", "/v1/sessions").then((answer) => Listing.parse(answer).sessions.find((item) => item.conversation === C)))).thread
@@ -1069,7 +1099,25 @@ try {
     return [[hop, { messages: held.length, bytes, messagesPerToken: round((messages / tokens) * 100) / 100, bytesPerToken: round(bytes / watchers / tokens), frames, beyondFrames: Math.round(messages - frames), bytesPerTokenAtPlan, parts, envelope, wholeMessages }]]
   }))
 
-  const measured = { ...head, live, paint, status, reconnect, quiet: values.quiet && cloud.presence ? quiet : undefined, cost, skipped, seconds: Math.round((now() - started) / 1000) }
+  // A message sent from the phone or B, from the send: answered, shown on the owner (A) and the other device, heard by
+  // the model (the harness's turn under way), and the reply's first word back on the sender.
+  const sent = Object.fromEntries((["A", "phone", "B"] as const).map((from) => {
+    const mine = oneByOne.filter((send) => send.from === from)
+    const other = from === "phone" ? "B" : "phone"
+    const after = (pick: (send: (typeof mine)[number]) => number | undefined) => stats(mine.flatMap((send) => { const t = pick(send); return t === undefined ? [] : [t - send.at] }))
+    return [from, {
+      acked: after((send) => send.acked),
+      ownerShown: after((send) => marked.get("A")?.get(send.mark)),
+      otherShown: after((send) => marked.get(other)?.get(send.mark)),
+      senderShown: after((send) => marked.get(from)?.get(send.mark)),
+      modelHeard: after((send) => heardAt.get(send.mark)),
+      firstWordOnOwner: after((send) => at("A", `t${send.n}w1`)),
+      firstWordOnSender: after((send) => at(from, `t${send.n}w1`)),
+      missed: mine.filter((send) => !marked.get("A")?.has(send.mark)).length,
+    }]
+  }))
+
+  const measured = { ...head, live, paint, status, sent, reconnect, quiet: values.quiet && cloud.presence ? quiet : undefined, cost, skipped, seconds: Math.round((now() - started) / 1000) }
 
   const check = (kind: Check["kind"]) => (name: string, value: number | null | undefined, limit: number) =>
     checks.push({ name, kind, value: value ?? null, limit, ok: value !== null && value !== undefined && value <= limit })
