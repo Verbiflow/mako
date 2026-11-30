@@ -1275,7 +1275,7 @@ async function handle(line: string): Promise<void> {
 }
 
 /** `--headless`: one prompt, its reply's text on stdout, and an exit code that says how the run ended. */
-async function runHeadless(spec: SdkHeadlessSpec): Promise<number | "stopped"> {
+async function runHeadless(spec: SdkHeadlessSpec, prompt: string): Promise<number | "stopped"> {
   let stopped = false
   let run: Run | undefined
   let cancellation: Promise<void> | undefined
@@ -1295,7 +1295,7 @@ async function runHeadless(spec: SdkHeadlessSpec): Promise<number | "stopped"> {
     await openAgent({ ...spec, cwd: process.cwd() })
     const open = agent!
     if (stopped) return "stopped"
-    run = await startRun(open, { text: spec.prompt }, {
+    run = await startRun(open, { text: prompt }, {
       model: spec.model,
       mode: "agent",
       onDelta: ({ update }) => {
@@ -1316,6 +1316,14 @@ async function runHeadless(spec: SdkHeadlessSpec): Promise<number | "stopped"> {
   }
 }
 
+/** The prompt, all of standard input: the host writes it and closes the pipe. */
+async function headlessPrompt(): Promise<string> {
+  process.stdin.setEncoding("utf8")
+  let prompt = ""
+  for await (const chunk of process.stdin) prompt += String(chunk)
+  return prompt
+}
+
 function headlessMain(raw: string | undefined): void {
   headless = true
   const spec = SdkHeadlessSpecSchema.safeParse(parseLine(raw ?? ""))
@@ -1327,7 +1335,7 @@ function headlessMain(raw: string | undefined): void {
   process.on("unhandledRejection", (cause) => fatal("rejection", cause))
   configureRipgrep()
   guardShellFolder(() => agent?.cwd, () => undefined)
-  void runHeadless(spec.data).then((code) => {
+  void headlessPrompt().then((prompt) => runHeadless(spec.data, prompt)).then((code) => {
     // Signal after cleanup, without racing a synchronous process.exit(0).
     // Failed cancellation remains failed rather than claiming a clean Stop.
     if (code === "stopped") process.kill(process.pid, "SIGTERM")

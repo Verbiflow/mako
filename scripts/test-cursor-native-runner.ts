@@ -35,8 +35,14 @@ const fresh = await runner.fresh("hello", {})
 assert.equal(fresh.args[1], CURSOR_SDK_HEADLESS)
 assert.match(fresh.args[0]!, /child\.(js|ts)$/)
 assert.deepEqual(fresh.env, { ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "", CURSOR_API_KEY: "key" }, "only what the child needs rides the command")
-assert.deepEqual({ ...spec(fresh), agentId: "new" }, { agentId: "new", create: true, prompt: "hello", stateRoot: "/state", strictStores: false, model: { id: fallback } },
+assert.deepEqual({ ...spec(fresh), agentId: "new" }, { agentId: "new", create: true, stateRoot: "/state", strictStores: false, model: { id: fallback } },
   "local agents need a model, so none selected is the account's default")
+assert.deepEqual(fresh.prompt, { text: "hello" }, "the prompt goes to the child's standard input")
+const privateWords = "the person's private words"
+for (const command of [await runner.fresh(privateWords, {}), await runner.resume("agent-1", privateWords, {})]) {
+  assert.ok(!command.args.some((argument) => argument.includes(privateWords)), "no prompt on the child's command line, which every user of the machine can read")
+  assert.equal(command.prompt?.text, privateWords)
+}
 
 const plain = spec(await runner.resume("agent-1", "again", { nativePath: "/state/agents/agent-1/store.db" }))
 assert.equal(plain.create, false)

@@ -25,7 +25,6 @@ export const devinNativeRunner: NativeRunner = {
       command: devinExecutable() ?? "devin",
       args: [
         "-p",
-        prompt,
         "--resume",
         id,
         "--permission-mode",
@@ -34,6 +33,7 @@ export const devinNativeRunner: NativeRunner = {
         "false",
         ...(tuning.model ? ["--model", tuning.model] : []),
       ],
+      prompt: { text: prompt, fileFlag: "--prompt-file" },
     }
   },
   fresh(prompt, options) {
@@ -42,13 +42,13 @@ export const devinNativeRunner: NativeRunner = {
       command: devinExecutable() ?? "devin",
       args: [
         "-p",
-        prompt,
         "--permission-mode",
         "smart",
         "--respect-workspace-trust",
         "false",
         ...(tuning.model ? ["--model", tuning.model] : []),
       ],
+      prompt: { text: prompt, fileFlag: "--prompt-file" },
     }
   },
   describe({ args }) {

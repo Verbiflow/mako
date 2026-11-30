@@ -37,7 +37,7 @@ export function cursorSdkNativeRunner(dependencies: CursorNativeRunnerDependenci
     return resolved
   }
 
-  async function command(spec: Omit<SdkHeadlessSpec, "stateRoot" | "model" | "strictStores">, options: NativeRunOptions | undefined, launchEnv?: NodeJS.ProcessEnv): Promise<NativeCommand> {
+  async function command(prompt: string, spec: Omit<SdkHeadlessSpec, "stateRoot" | "model" | "strictStores">, options: NativeRunOptions | undefined, launchEnv?: NodeJS.ProcessEnv): Promise<NativeCommand> {
     const env = launchEnv ?? (await dependencies.childLaunch()).env
     const full: SdkHeadlessSpec = { ...spec, stateRoot: dependencies.stateRoot(), model: (await selection(options, env)).selection, strictStores: dependencies.stores.strict }
     const childEnv: NonNullable<NativeCommand["env"]> = { ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "" }
@@ -46,6 +46,7 @@ export function cursorSdkNativeRunner(dependencies: CursorNativeRunnerDependenci
       command: headlessNodeExecutable(),
       args: [cursorSdkChildEntry(), CURSOR_SDK_HEADLESS, JSON.stringify(full)],
       env: childEnv,
+      prompt: { text: prompt },
     }
   }
 
@@ -72,9 +73,9 @@ export function cursorSdkNativeRunner(dependencies: CursorNativeRunnerDependenci
     async resume(id, prompt, options, env) {
       const release = await dependencies.checkpoints?.hold([id])
       release?.()
-      return command({ agentId: id, create: false, prompt, importFrom: importFrom(id, options?.nativePath) }, options, env)
+      return command(prompt, { agentId: id, create: false, importFrom: importFrom(id, options?.nativePath) }, options, env)
     },
-    fresh: (prompt, options, env) => command({ agentId: randomUUID(), create: true, prompt }, options, env),
+    fresh: (prompt, options, env) => command(prompt, { agentId: randomUUID(), create: true }, options, env),
     describe({ args }, catalog) {
       let raw: unknown
       try {

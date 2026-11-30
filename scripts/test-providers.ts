@@ -941,7 +941,6 @@ assert.deepEqual(
     command: claudeRuntime()?.executable ?? "claude",
     args: [
       "-p",
-      "continue",
       "--resume",
       "session",
       "--dangerously-skip-permissions",
@@ -950,6 +949,7 @@ assert.deepEqual(
       "--effort",
       "high",
     ],
+    prompt: { text: "continue" },
   }
 )
 
@@ -974,8 +974,9 @@ assert.deepEqual(
       'service_tier="priority"',
       "resume",
       "session",
-      "continue",
+      "-",
     ],
+    prompt: { text: "continue" },
   }
 )
 
@@ -985,8 +986,6 @@ assert.deepEqual(
   {
     command: "grok",
     args: [
-      "-p",
-      "continue",
       "--resume",
       "session",
       "--always-approve",
@@ -994,13 +993,14 @@ assert.deepEqual(
       "high",
     ],
     env: { _GROK_CLAUDE_MARKER_OVERRIDE: "1" },
+    prompt: { text: "continue", fileFlag: "--prompt-file" },
   }
 )
 
 const devin = providerHost.nativeRunners.get("devin")!
-assert.deepEqual((await devin.fresh("start", { model: "adaptive" })).args, [
+const devinFresh = await devin.fresh("start", { model: "adaptive" })
+assert.deepEqual(devinFresh.args, [
   "-p",
-  "start",
   "--permission-mode",
   "smart",
   "--respect-workspace-trust",
@@ -1008,6 +1008,7 @@ assert.deepEqual((await devin.fresh("start", { model: "adaptive" })).args, [
   "--model",
   "adaptive",
 ])
+assert.deepEqual(devinFresh.prompt, { text: "start", fileFlag: "--prompt-file" })
 
 const openCode = providerHost.nativeRunners.get("opencode")!
 // The runner's arguments, whatever is installed: it resolves an installation first, so a stand-in answers its version
@@ -1024,8 +1025,17 @@ const openCodeFresh = await Promise.resolve(openCode.fresh("start", { model: "op
 })
 await rm(openCodeHome, { recursive: true, force: true })
 assert.equal(openCodeFresh.args[0], "run")
-assert.equal(openCodeFresh.args.at(-1), "start")
+assert.deepEqual(openCodeFresh.prompt, { text: "start" })
 assert.ok(openCodeFresh.args.includes("openai/gpt"))
+
+// No runner puts the person's words on its command line, which every user of the machine can read.
+const SECRET = "the person's private words"
+for (const [harness, runner] of [["claude", claude], ["codex", codex], ["grok", grok], ["devin", devin]] as const) {
+  for (const command of [await runner.fresh(SECRET, {}), await runner.resume("session", SECRET, {})]) {
+    assert.ok(!command.args.some((argument) => argument.includes(SECRET)), `${harness}'s command line carries no prompt`)
+    assert.equal(command.prompt?.text, SECRET, `${harness} is handed the prompt outside its arguments`)
+  }
+}
 
 const grokAcp = await providerHost.acpSources.get("grok")!.launch({
   appPath: process.cwd(),
