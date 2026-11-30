@@ -346,4 +346,5 @@ const SCRUB_PROPS: DiagnosticScrubs = {
   "records.unread": (props) => props,
   "stream.mismatch": (props) => props,
   "cloud.request": (props) => props,
+  "sync.live-lag": (props) => props,
 }

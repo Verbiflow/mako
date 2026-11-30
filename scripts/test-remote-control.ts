@@ -173,6 +173,15 @@ try {
     answer = async () => assert.fail("nothing is sent to a device the account holds quiet")
     await assert.rejects(caller.call("c1", "studio", { action: "observe" }, signal), /^Error: studio is offline \(last seen 5m ago\)/)
     quiet = undefined
+    // Its record last written two hours ago, its link up as the account holds it: online, and the call goes.
+    devices[1] = { ...devices[1]!, lastSeenAt: new Date(now - 2 * 3_600_000).toISOString(), link: { up: true, at: new Date(now - 3 * 3_600_000).toISOString(), quiet: false } }
+    assert.deepEqual((await caller.list()).find((device) => device.name === "studio"), { name: "studio", kind: "mac", online: true }, "a live link is online whatever the record says")
+    answer = async () => ({ ok: true })
+    assert.deepEqual(await caller.call("c1", "studio", { action: "observe" }, signal), { ok: true })
+    // Its link down and said quiet: offline since the link went, though the record was written a minute ago.
+    devices[1] = { ...devices[1]!, lastSeenAt: new Date(now - 60_000).toISOString(), link: { up: false, at: new Date(now - 7 * 60_000).toISOString(), quiet: true } }
+    await assert.rejects(caller.call("c1", "studio", { action: "observe" }, signal), /^Error: studio is offline \(last seen 7m ago\)/)
+    devices[1] = { ...devices[1]!, link: { up: true, at: new Date(now).toISOString(), quiet: false } }
     const cancel = new AbortController()
     answer = () => new Promise(() => undefined)
     const hung = caller.call("c1", "studio", { action: "observe" }, cancel.signal)

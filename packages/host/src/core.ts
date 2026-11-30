@@ -1214,6 +1214,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     : new CloudConversations({
         account: () => late.cloud,
         readings: syncReadings,
+        liveLag: (heard) => telemetry.liveLag(heard),
         file: join(environment.dataRoot, "cloud", "conversations.json"),
         emit: (event) => {
           if (!shell.closing()) web()?.conversationEvent(event)
