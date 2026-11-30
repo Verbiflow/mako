@@ -149,6 +149,21 @@ export const github = {
     return statusLoad
   },
 
+  /** Starts `gh`'s sign-in on this Mac: the one-time code, and GitHub's page to enter it on. */
+  startSignIn: () => getMako().githubSignIn(),
+  /** Resolves once the sign-in started here ends, confirmed by GitHub or not. */
+  signInFinished: () => getMako().githubSignInFinished(),
+  cancelSignIn: () => getMako().githubSignInCancel(),
+  openPage: (url: string) => getMako().openUrl(url),
+
+  /** Reads who `gh` is signed in as again, past what was read before: after a sign-in here. */
+  async reloadStatus() {
+    const { statusRoot } = githubStore.get()
+    githubStore.set({ status: undefined })
+    statusLoad = null
+    await github.ensureStatus(statusRoot)
+  },
+
   /** Best effort and quiet: no avatar means a monogram, never a toast. */
   async ensureUserAvatar() {
     if (!hasBridge()) return

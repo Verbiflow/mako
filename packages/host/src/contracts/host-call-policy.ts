@@ -428,6 +428,8 @@ const replays = [
   "mako:account-login-cancel",
   /** Cancelling a Mako sign-in that has ended cancels nothing. */
   "mako:cloud-sign-in-cancel",
+  /** Cancelling a GitHub sign-in that has ended cancels nothing. */
+  "mako:github-sign-in-cancel",
   /** Signing out a Mac that is signed out is a no-op. */
   "mako:cloud-sign-out",
   /** Sharing, or not, a second time is the same choice. */

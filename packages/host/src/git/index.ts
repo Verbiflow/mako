@@ -5,7 +5,8 @@ import type { DomainSecrets } from "../base/host-secrets.js"
 import { installGitIpc, openUtilityModels, type GitTab, type HarnessOrderPreference } from "./methods.js"
 import { UtilityWork } from "./utility-work.js"
 import type { RecordHelperRun } from "./helper-tally.js"
-import { githubApi, githubStatus, githubViewer, listPulls, listRemoteBranches, pullForBranch, repoAvatar, userAvatar, type CreatePullOptions } from "./github.js"
+import { GitHubSignIn } from "./github-sign-in.js"
+import { forgetGitHubReads, githubApi, githubStatus, githubViewer, listPulls, listRemoteBranches, pullForBranch, repoAvatar, userAvatar, type CreatePullOptions } from "./github.js"
 import { mergePullRequest, openPullRequest, rerunFailedChecks, type PersonOf } from "./pull-requests.js"
 import type { MergeMethod } from "../contracts/git-actions.js"
 import type { PullRequestSearchRequest } from "../contracts/pull-request-search.js"
@@ -51,6 +52,11 @@ export function declareGitMethods(methods: MethodTable, { worktrees, withHost, g
   const work = new UtilityWork({ models })
   installGitIpc(methods, { withHost, git, models, work, record: recordHelperRun, ...(harnessOrder && { harnessOrder }) })
   methods.handle("mako:github-status", () => withHost((h) => githubStatus(h.gitWorkspace)))
+  // Connect GitHub finishes here: gh's own device sign-in, its code shown in Mako, GitHub's page in the browser.
+  const signIn = new GitHubSignIn({ done: () => forgetGitHubReads() })
+  methods.handle("mako:github-sign-in", () => signIn.start())
+  methods.handle("mako:github-sign-in-finished", () => signIn.finished())
+  methods.handle("mako:github-sign-in-cancel", () => signIn.cancel())
   methods.handle("mako:pull-request", () => withHost((h) => pullForBranch(h.gitWorkspace)))
   methods.handle("mako:pull-requests", (limit?: number) => withHost((h) => listPulls(h.gitWorkspace, limit)))
   /** Any pull request of the repository by number, title, head branch or author, for the composer's `#`. */
