@@ -230,6 +230,7 @@ const reads = [
   "mako:machine-slot-has",
   "mako:machine-slot-list",
   "mako:machine-slot-status",
+  "mako:machine-slots-setting",
   /** Reads every harness's sign-in and sends what changed; a repeat finds nothing changed. */
   "mako:cloud-sign-ins",
   /** A project's carried files and where each stands in the cloud, read, never sent. */
@@ -423,6 +424,8 @@ const replays = [
   "mako:machine-slot-take",
   /** `DeviceSlots.open`: the gateway's machine and generation; a repeat answers the slot opened for them. */
   "mako:machine-slot-open",
+  /** Setting the choice to what it is changes nothing. */
+  "mako:machine-slots-set",
   /** Pausing a paused slot, resuming a running one and closing a closed one change nothing. */
   "mako:machine-slot-pause",
   "mako:machine-slot-resume",

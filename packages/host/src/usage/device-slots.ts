@@ -7,6 +7,7 @@ import type { ChildProcess } from "node:child_process"
 import { z } from "zod"
 import { hostSpawn } from "../base/host-command.js"
 import type { HostLogFields } from "../base/host-log.js"
+import type { Capability } from "@mako/protocol/borrow"
 
 /**
  * Cloud Threads placed on this machine, a Linux machine of the person's own set up as one of their devices: each in a
@@ -18,7 +19,11 @@ import type { HostLogFields } from "../base/host-log.js"
  * closed (its folder goes), and its agent's port called on the loopback.
  *
  * The agent is the gateway's: sent once by its sha256 (`take`), kept under `~/.mako-host/slot-agents/<sha256>`, and
- * checked against that hash before it's kept. Nothing here runs unless this machine was set up to take Threads.
+ * checked against that hash before it's kept, and each slot's start logs the hash it runs.
+ *
+ * Whether this machine takes Threads is the person's (`set`, Settings › Devices' "Run cloud Threads here"): on by
+ * default where Mako set the machine up (`byDefault`), off elsewhere until they turn it on. Turned off, it opens no
+ * slot; what runs goes on until it's moved back or closed. Its host says which in every advertise (`capability`).
  */
 
 /** What a cloud machine's agent listens on (`AGENT_PORT` in the gateway's compute contract): the one port a slot serves. */
@@ -103,7 +108,17 @@ const SlotRecordSchema = z.object({
 })
 type SlotRecord = z.infer<typeof SlotRecordSchema>
 
+/** What a host that runs slots says in its `advertise`: that it does, and whether the person has it on (`on`). */
+export const CLOUD_THREADS_CAPABILITY = "cloud-threads"
+
+/** The person's choice, kept beside the slots: absent, the machine's default. */
+const SettingSchema = z.object({ on: z.boolean() }).strict()
+
+export type SlotsSetting = { on: boolean; byDefault: boolean }
+
 export interface DeviceSlotsDeps {
+  /** Whether this machine takes Threads until the person says otherwise: Mako set it up (`MAKO_DEVICE_SLOTS=1`). */
+  byDefault?: boolean
   /** `~/.mako-host`: slots go under `slots/`, agents under `slot-agents/`. */
   home: string
   /** This machine's host install, which each slot's agent starts its host from (`MAKO_AGENT_HOST_ROOT`). */
@@ -128,11 +143,49 @@ export class DeviceSlots {
   /** One change at a time per slot: an open, pause, resume or close waits for the one before. */
   readonly #turns = new Map<string, Promise<unknown>>()
   #opening: Promise<unknown> = Promise.resolve()
+  /** The person's choice as last read or set: undefined, the default. */
+  #chosen: boolean | undefined
 
   constructor(deps: DeviceSlotsDeps) {
     this.#deps = deps
     this.#root = join(deps.home, "slots")
     this.#agents = join(deps.home, "slot-agents")
+  }
+
+  /** Reads the person's choice, kept across restarts. */
+  async load(): Promise<void> {
+    const text = await readFile(this.#settingFile(), "utf8").catch(() => undefined)
+    const parsed = text === undefined ? undefined : SettingSchema.safeParse(JSON.parse(text))
+    this.#chosen = parsed?.success ? parsed.data.on : undefined
+  }
+
+  /** Whether this machine takes Threads now. */
+  get on(): boolean {
+    return this.#chosen ?? this.#deps.byDefault === true
+  }
+
+  setting(): SlotsSetting {
+    return { on: this.on, byDefault: this.#deps.byDefault === true }
+  }
+
+  /** The person turns taking Threads on or off here; kept, so it holds across restarts. */
+  async set(on: boolean): Promise<SlotsSetting> {
+    await mkdir(this.#deps.home, { recursive: true, mode: 0o700 })
+    const file = this.#settingFile()
+    await writeFile(`${file}.tmp`, JSON.stringify({ on }), { mode: 0o600 })
+    await rename(`${file}.tmp`, file)
+    this.#chosen = on
+    this.#deps.log?.(on ? "this machine takes cloud Threads" : "this machine takes no cloud Threads", {})
+    return this.setting()
+  }
+
+  /** What this host's advertise says of it (`CLOUD_THREADS_CAPABILITY`): the gateway places a Thread here only while it says on. */
+  capability(): Capability {
+    return { capability: CLOUD_THREADS_CAPABILITY, version: "1", attributes: { on: this.on ? "yes" : "no" } }
+  }
+
+  #settingFile(): string {
+    return join(this.#deps.home, "slots-setting.json")
   }
 
   /** Whether the agent with this sha256 is kept here. */
@@ -177,6 +230,7 @@ export class DeviceSlots {
       const same = records.find((record) => record.deployment === request.deployment && record.key.machine === request.key.machine && record.key.generation === request.key.generation)
       // The gateway asked again: the slot it opened, started again only if it should run and doesn't.
       if (same) return this.#turn(same.id, async () => (same.want === "running" ? this.#start(same) : undefined)).then(() => this.#slotOf(same.id, request.deployment))
+      if (!this.on) throw new Error("This machine doesn't run cloud Threads now: its person turned it off.")
       if (!this.has(request.agent)) throw new Error("This machine doesn't have the slot's agent yet: send it first.")
       const running = records.filter((record) => record.want === "running").length
       if (running >= SLOTS_RUNNING_MAX) throw new Error(`This machine runs ${SLOTS_RUNNING_MAX} cloud Threads already.`)
@@ -327,6 +381,7 @@ export class DeviceSlots {
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
     await this.#write({ ...record, port, startedAt: new Date((this.#deps.now ?? Date.now)()).toISOString() })
+    this.#deps.log?.("a slot's agent started", { slot: record.id, agent: record.agent, port })
   }
 
   async #stop(id: string): Promise<void> {

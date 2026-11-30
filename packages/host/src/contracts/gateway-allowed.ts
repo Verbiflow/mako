@@ -162,7 +162,13 @@ const SLOT_CALLS = [
   "mako:machine-slot-pause", "mako:machine-slot-resume", "mako:machine-slot-close", "mako:machine-slot-fetch",
 ]
 
-export const GATEWAY_ALLOWED: ReadonlySet<string> = new Set([...ALLOWED, ...SLOT_CALLS])
+export const GATEWAY_ALLOWED: ReadonlySet<string> = new Set([
+  ...ALLOWED,
+  ...SLOT_CALLS,
+  // "Run cloud Threads here" in Settings › Devices on another of the person's devices: the handler takes no runtime's call.
+  "mako:machine-slots-setting",
+  "mako:machine-slots-set",
+])
 
 /**
  * What a runtime caller (`gateway:runtime:…`) may call. The gateway refuses any connection that names an actor but

@@ -7,6 +7,8 @@ import { declareDeviceSlotMethods } from "@mako/host/usage/device-slot-methods"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { linkAdvertisement } from "@mako/host/base/advertiser"
+import { MACHINE_SETUP_SCRIPT } from "@mako/host/usage/machine-setup-script"
 
 /**
  * Cloud Threads on a person's own Linux machine, each in a slot this host runs (`DeviceSlots`): the gateway's agent
@@ -42,7 +44,9 @@ const modeOf = (path: string) => statSync(path).mode & 0o777
 const size = { vcpu: 2, memoryMiB: 4096 }
 const open = (machine: string, generation = 1, deployment = "staging") => ({ deployment, key: { machine, generation }, image: "mako-machine-test", size, labels: { thread: machine }, agent: sha256 })
 
-const slots = new DeviceSlots({ home, hostRoot })
+const logged: Array<{ message: string; agent?: string }> = []
+const slots = new DeviceSlots({ home, hostRoot, byDefault: true, log: (message, fields) => void logged.push({ message, agent: String(fields?.agent) }) })
+await slots.load()
 let second: DeviceSlots | undefined
 try {
   // The agent: refused when its files aren't what it says; kept once, the person's alone.
@@ -54,8 +58,9 @@ try {
   assert.equal(modeOf(join(home, "slot-agents", sha256, "agent.mjs")), 0o600)
   assert.equal(modeOf(join(home, "slot-agents", sha256, "git")), 0o700)
 
-  // Opened: the slot's folder the person's alone, its agent started with it and this machine's install.
+  // Opened: the slot's folder the person's alone, its agent started with it and this machine's install, its hash logged.
   const first = await slots.open(open("m-1"))
+  assert.deepEqual(logged.find((line) => line.message === "a slot's agent started")?.agent, sha256, "each slot's start names the agent it runs")
   assert.equal(first.state, "running")
   assert.ok(first.startedAt)
   const folder = join(home, "slots", first.id)
@@ -100,7 +105,8 @@ try {
 
   // The host stops: every agent stops; started again, the slots the gateway left running run again, a paused one stays paused.
   await slots.stop()
-  second = new DeviceSlots({ home, hostRoot })
+  second = new DeviceSlots({ home, hostRoot, byDefault: true })
+  await second.load()
   await second.restore()
   const again = await second.list("staging")
   assert.equal(again.find((slot) => slot.id === first.id)?.state, "running")
@@ -113,12 +119,32 @@ try {
   await second.close({ deployment: "staging", id: first.id })
   assert.equal(await second.status({ deployment: "staging", id: first.id }), null)
 
+  // The person turns it off: no slot opens, what runs goes on, the choice holds across a restart and is said in the advertise.
+  assert.deepEqual(second.capability(), { capability: "cloud-threads", version: "1", attributes: { on: "yes" } })
+  assert.deepEqual(await second.set(false), { on: false, byDefault: true })
+  await assert.rejects(second.open(open("m-off")), /turned it off/)
+  assert.equal(second.capability().attributes?.on, "no")
+  const third = new DeviceSlots({ home, hostRoot, byDefault: true })
+  await third.load()
+  assert.equal(third.on, false, "kept across a restart")
+  await third.set(true)
+  // A machine joined some other way: off until its person turns it on.
+  const joined = new DeviceSlots({ home: join(root, "other"), hostRoot })
+  await joined.load()
+  assert.deepEqual(joined.setting(), { on: false, byDefault: false })
+
   // Only the gateway's own `slots` caller reaches them; a person's device, a Thread on a machine and another gateway caller don't.
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
   declareDeviceSlotMethods(methods, () => second)
   const call = (client: string) => methods.invoke("mako:machine-slot-has", [sha256], client).then((value) => decodeRuntimeValue(value), (error: Error) => error.message)
   assert.equal(await call("gateway:runtime:gateway:slots"), true)
   for (const client of ["web", "gateway:device:d-1", "gateway:runtime:m-1.g1", "gateway:runtime:gateway:thread-1"]) assert.match(String(await call(client)), /Only Mako's cloud opens a slot|A machine runs no Thread here/, client)
+  // "Run cloud Threads here" is the person's, from this machine or another of their devices; never the gateway's or a machine's.
+  const choose = (client: string, on: boolean) => methods.invoke("mako:machine-slots-set", [on], client).then((value) => decodeRuntimeValue(value), (error: Error) => error.message)
+  assert.deepEqual(await choose("web", false), { on: false, byDefault: true })
+  assert.deepEqual(await choose("gateway:device:d-1", true), { on: true, byDefault: true })
+  for (const client of ["gateway:runtime:gateway:slots", "gateway:runtime:m-1.g1"]) assert.match(String(await choose(client, false)), /Only the person|A machine runs no Thread here/, client)
+  assert.equal(second.on, true)
 } finally {
   await slots.stop()
   await second?.stop()
@@ -131,6 +157,15 @@ try {
   declareDeviceSlotMethods(methods, () => undefined)
   const refused = await methods.invoke("mako:machine-slot-list", ["staging"], "gateway:runtime:gateway:slots").then(() => "ran", (error: Error) => error.message)
   assert.match(refused, /doesn't take cloud Threads/)
+}
+
+{
+  // Every frame on the device's link says it, whatever it lends; a lent capability of the same name never stands in for it.
+  const said = linkAdvertisement({ capabilities: [{ capability: "cloud-threads", version: "9" }, { capability: "gpu" }], slots: { used: 0, of: 1 }, at: 1 }, [{ capability: "cloud-threads", version: "1", attributes: { on: "yes" } }])
+  assert.deepEqual(said.capabilities.filter((each) => each.capability === "cloud-threads"), [{ capability: "cloud-threads", version: "1", attributes: { on: "yes" } }])
+  assert.ok(said.capabilities.some((each) => each.capability === "gpu"))
+  // A machine Mako sets up runs Threads unless its person turns that off.
+  assert.match(MACHINE_SETUP_SCRIPT, /export MAKO_PROD=1 MAKO_DEVICE_SLOTS=1 /)
 }
 
 console.log("device slots: ok")
