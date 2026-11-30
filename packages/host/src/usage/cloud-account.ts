@@ -1194,9 +1194,25 @@ export class CloudAccounts {
    */
   async sendCheckpoint(threadId: string, checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string, sent?: (bytes: number) => void): Promise<{ sent: boolean }> {
     const path = `/v1/threads/${encodeURIComponent(threadId)}/records/checkpoints/${checkpoint.sha256}`
-    if ((await this.#call("moves.checkpoint", "HEAD", path, undefined, false, [404])).status === 200) return { sent: false }
-    await this.#call("moves.checkpoint", "PUT", path, new FileBody(file, checkpoint.bytes, sent))
+    // Kept by its hash, so asking or sending again is the same: a store's passing failure (a 5xx, as the record store's "internal
+    // error" once failed a released move, 2026-11-30) is tried again before the move is given up.
+    const held = await this.#againOn5xx(() => this.#call("moves.checkpoint", "HEAD", path, undefined, false, "any"))
+    if (held.status === 200) return { sent: false }
+    if (held.status !== 404) throw new CloudAccountError(await problemOf(held, "The Mako cloud refused that."))
+    const put = await this.#againOn5xx(() => this.#call("moves.checkpoint", "PUT", path, new FileBody(file, checkpoint.bytes, sent), false, "any"))
+    if (!put.ok) throw new CloudAccountError(await problemOf(put, "The Mako cloud refused that."))
     return { sent: true }
+  }
+
+  /** A call whose repeat is the same, made again after a 5xx: three more times at most, half a second, one and two apart. */
+  async #againOn5xx(call: () => Promise<CloudResponse>): Promise<CloudResponse> {
+    for (const waitMs of [500, 1_000, 2_000]) {
+      const response = await call()
+      if (response.status < 500) return response
+      await response.arrayBuffer().catch(() => undefined)
+      await new Promise((resolve) => setTimeout(resolve, waitMs))
+    }
+    return call()
   }
 
   /** The cloud's promise never to take a move, or its claim if that came first. */
