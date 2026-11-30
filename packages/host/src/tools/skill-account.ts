@@ -36,8 +36,14 @@ export interface SkillAccountDeps {
   file: string
 }
 
-/** A file whose name says it holds a secret. */
-const SECRET_NAME = /(^|\/)(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|\.npmrc|\.netrc|\.pypirc)$/i
+const SECRET_NAMES = new Set([".env", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", "credentials.json", ".npmrc", ".netrc", ".pypirc"])
+const SECRET_EXTENSIONS = [".pem", ".key", ".p12", ".pfx", ".keystore"]
+
+/** Whether a file's name says it holds a secret: an env file, a private key, a credentials or registry file. */
+function secretName(path: string): boolean {
+  const name = (path.split("/").pop() ?? path).toLowerCase()
+  return SECRET_NAMES.has(name) || name.startsWith(".env.") || SECRET_EXTENSIONS.some((extension) => name.endsWith(extension))
+}
 /** What a credential looks like inside a file: provider keys, tokens and private keys. */
 const CREDENTIAL_TEXT = /(-----BEGIN [A-Z ]*PRIVATE KEY-----|\bsk-ant-[A-Za-z0-9_-]{20}|\bsk-(proj-)?[A-Za-z0-9_-]{32}|\bgh[pousr]_[A-Za-z0-9]{30}|\bgithub_pat_[A-Za-z0-9_]{30}|\bxai-[A-Za-z0-9]{30}|\bAKIA[0-9A-Z]{16}|\bAIza[0-9A-Za-z_-]{30}|\bmako_(dc|sc|dvc|bs|pt)_[A-Za-z0-9_-]{20}|\bxox[abp]-[A-Za-z0-9-]{20})/
 const MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -61,7 +67,7 @@ export async function readSkillFolder(folder: string, name: string, description:
         continue
       }
       if (!entry.isFile()) continue
-      if (SECRET_NAME.test(inside)) return `${inside} looks like it holds a secret`
+      if (secretName(inside)) return `${inside} looks like it holds a secret`
       if ((await lstat(path)).size > MAX_FILE_BYTES) return `${inside} is larger than the account keeps`
       const bytes = new Uint8Array(await readFile(path))
       if (CREDENTIAL_TEXT.test(new TextDecoder().decode(bytes))) return `${inside} looks like it holds a secret`
