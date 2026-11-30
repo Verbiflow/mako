@@ -42,9 +42,8 @@ export interface NativeCommand {
 /**
  * How a CLI takes the prompt, outside its arguments. Without `fileFlag` it
  * reads its standard input. With one, it reads the file that flag names: the
- * run names the standard input's own path where the system has one, and
- * otherwise a file only this user can read, removed when the run ends
- * (`native-prompt.ts`).
+ * run names the standard input's own path on macOS, and elsewhere a file
+ * only this user can read, removed when the run ends (`native-prompt.ts`).
  */
 export interface NativePrompt {
   text: string

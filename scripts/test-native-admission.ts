@@ -215,11 +215,12 @@ try {
     const echo = Echo.parse(JSON.parse(text))
     assert.equal(echo.text, words, `${mode}: the CLI reads the prompt`)
     assert.ok(!echo.argv.some((argument) => argument.includes("private words")), `${mode}: the command line carries no prompt`)
-    if (mode === "file") assert.deepEqual(echo.argv.slice(-2), ["--prompt-file", "/dev/stdin"], "a file-reading CLI is named its standard input")
+    if (mode === "file" && process.platform === "darwin") assert.deepEqual(echo.argv.slice(-2), ["--prompt-file", "/dev/stdin"], "a file-reading CLI is named its standard input")
+    else if (mode === "file") assert.equal(existsSync(echo.argv.at(-1)!), false, "its prompt file is gone once the run ends")
   }
   promptMode = undefined
-  // Without a standard input path (Windows), a file only this user reads, gone once the run ends.
-  const handoff = handOffPrompt({ text: words, fileFlag: "--prompt-file" }, true, root)
+  // Off macOS, a file only this user reads, gone once the run ends.
+  const handoff = handOffPrompt({ text: words, fileFlag: "--prompt-file" }, false, root)
   const file = handoff.args[1]!
   assert.equal(handoff.args[0], "--prompt-file")
   assert.equal(handoff.stdin, undefined)
