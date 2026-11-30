@@ -33,8 +33,11 @@ import {
   stringValue,
   valueFields,
   writeKeychain,
+  readKeychain,
+  keychainUnchangedSince,
   type AccountRoot,
 } from "../accounts-common.js"
+import { unheld, type CredentialHold } from "../credential-revisions.js"
 import { childProcessEnv } from "../../base/child-environment.js"
 import { publishFile, publisherFile } from "../../base/published-files.js"
 import type { JsonValue } from "../../contracts/json.js"
@@ -387,6 +390,29 @@ async function useResetCredit(root: AccountRoot, processes: DiscoveryProcesses, 
 
 /** Codex rewrites its tokens and `last_refresh` on every refresh; the account and the API key name the login. */
 /** `auth.json` with its API key, when it holds one, replaced by its token, so a fingerprint is never made of a key. */
+/**
+ * Who a Keychain-stored Codex sign-in is for, as `credentialRevision` compares it. The item costs a `security`
+ * process to read, once before every prompt and steer: that read alone goes through `hold`, kept as whether it was
+ * found and its fingerprint, never the tokens, as Claude Code's is. The file it falls back to is read every time.
+ */
+async function keychainFingerprint(store: Extract<NonNullable<Awaited<ReturnType<typeof codexCredentialStore>>>, { kind: "keychain" }>, fingerprint: (raw: string | null) => string, hold: CredentialHold): Promise<string> {
+  const held = await hold(`keychain\0${store.service}\0${store.account}`, async () => {
+    const keychain = await readKeychain(store.service, store.account, "required")
+    return { found: keychain !== null, fingerprint: fingerprint(keychain) }
+  }, (read, readAt) => keychainUnchangedSince(store.service, store.account, read.found, readAt))
+  if (held.found || !store.fallback) return held.fingerprint
+  return fingerprint(await optionalFile(store.fallback))
+}
+
+async function optionalFile(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, "utf8")
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
+    throw error
+  }
+}
+
 function withKeyToken(raw: string | null, keyTokens: KeyTokens): string | null {
   if (raw === null) return null
   try {
@@ -519,15 +545,13 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
       ({ name: selection ?? "default", dir: codexHome(env) }),
     accountUsage: (name) => isApiKeyAccount(name) ? Promise.resolve({ status: "unavailable", detail: "Usage is billed to your API key." }) : accountUsage(root, processes, name, executables),
     cloudSignIn: codexCloudSignIn,
-    credentialRevision: async (name) => {
+    credentialRevision: async (name, _env, hold = unheld) => {
       const home = name === "default" ? join(homedir(), HOME) : null
-      const raw = home
-        ? await readCodexCredentials(home)
-        : await readFile(join(root.dir("codex", name), "auth.json"), "utf8").catch((error) => {
-          if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
-          throw error
-        })
-      return credentialFingerprint([home, principalFingerprint(withKeyToken(raw, keyTokens), CodexPrincipal)])
+      const fingerprint = (raw: string | null) => principalFingerprint(withKeyToken(raw, keyTokens), CodexPrincipal)
+      if (!home) return credentialFingerprint([home, fingerprint(await optionalFile(join(root.dir("codex", name), "auth.json")))])
+      const store = await codexCredentialStore(home)
+      if (store?.kind !== "keychain") return credentialFingerprint([home, fingerprint(await readCodexCredentials(home))])
+      return credentialFingerprint([home, await keychainFingerprint(store, fingerprint, hold)])
     },
     useResetCredit: (name, attempt) => useResetCredit(root, processes, name, attempt),
   }

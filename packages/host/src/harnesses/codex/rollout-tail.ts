@@ -1,5 +1,5 @@
 import { closeSync, fstatSync, openSync, readSync, statSync, watch, type FSWatcher } from "node:fs"
-import { open } from "node:fs/promises"
+import { open, stat, type FileHandle } from "node:fs/promises"
 import { isJsonObject } from "../../base/json-values.js"
 import type { JsonObject, JsonValue } from "../../contracts/json.js"
 
@@ -13,6 +13,8 @@ export type RolloutRecord = {
 
 /** What one read takes from the file at most; the rest waits for the next read. */
 const CHUNK = 512 * 1024
+/** What a `load` reads at a time from the file it holds open: most loads find one record or a few. */
+const LOAD_READ = 64 * 1024
 /** A record longer than this is skipped, as every reader skips one (`@mako/sessions/jsonl`). */
 const MAX_RECORD = 16 * 1024 * 1024
 
@@ -48,6 +50,13 @@ export class CodexRolloutTail {
   private ahead: { ino: number; size: number; from: number; chunks: Buffer[] } | null | undefined
   private loading: Promise<void> | undefined
   private queued: Promise<void> | undefined
+  /**
+   * The rollout `load` reads, held open with the file it is (`ino`) while the thread runs. Opened, read and closed
+   * for each load, it took four of the host's thread-pool requests per record Codex wrote, beside every streaming
+   * conversation's; held, a load that finds what was written is one read, and one that finds nothing asks the path
+   * once whether the rollout was replaced or cut short.
+   */
+  private held: { handle: FileHandle; ino: number } | undefined
 
   constructor(path: string) {
     this.path = path
@@ -80,6 +89,13 @@ export class CodexRolloutTail {
     this.changed = undefined
     this.watcher?.close()
     this.watcher = undefined
+    void this.release()
+  }
+
+  private async release(): Promise<void> {
+    const held = this.held
+    this.held = undefined
+    await held?.handle.close().catch(() => undefined)
   }
 
   private watchFile(): void {
@@ -123,25 +139,43 @@ export class CodexRolloutTail {
     return loading
   }
 
-  private async loadAhead(): Promise<void> {
-    let handle: Awaited<ReturnType<typeof open>> | undefined
+  private async loadAhead(again = true): Promise<void> {
     try {
-      handle = await open(this.path, "r")
-      const { size, ino } = await handle.stat()
-      const from = this.file !== undefined && (ino !== this.file || size < this.offset) ? 0 : this.offset
-      const chunks: Buffer[] = []
-      for (let at = from; at < size;) {
-        const chunk = Buffer.allocUnsafe(Math.min(CHUNK, size - at))
-        const { bytesRead } = await handle.read(chunk, 0, chunk.length, at)
-        if (bytesRead === 0) break
-        chunks.push(chunk.subarray(0, bytesRead))
-        at += bytesRead
+      if (!this.held) {
+        const handle = await open(this.path, "r")
+        try {
+          this.held = { handle, ino: (await handle.stat()).ino }
+        } catch (error) {
+          await handle.close().catch(() => undefined)
+          throw error
+        }
       }
+      const { handle, ino } = this.held
+      const from = this.file !== undefined && ino !== this.file ? 0 : this.offset
+      const chunks: Buffer[] = []
+      for (let at = from; ;) {
+        const chunk = Buffer.allocUnsafe(LOAD_READ)
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, at)
+        if (bytesRead) chunks.push(chunk.subarray(0, bytesRead))
+        at += bytesRead
+        if (bytesRead < chunk.length) break
+      }
+      if (!chunks.length) {
+        // Nothing past where this tail stands in the file held: the path says whether it was replaced or cut short.
+        const now = await stat(this.path)
+        if (now.ino !== ino || now.size < this.offset) {
+          await this.release()
+          if (now.ino !== ino && again) return await this.loadAhead(false)
+          // Cut short in place: the next read finds it so where it stands, and reads it from its start.
+          this.ahead = undefined
+          return
+        }
+      }
+      const size = from + chunks.reduce((sum, chunk) => sum + chunk.length, 0)
       this.ahead = { ino, size, from, chunks }
     } catch {
       this.ahead = null
-    } finally {
-      await handle?.close().catch(() => undefined)
+      await this.release()
     }
   }
 

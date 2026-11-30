@@ -357,6 +357,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
       // its first turn, so a new process doesn't hand them to the model again.
       if (live.instructions)
         live.primer = new CodexPrimer(live.instructions, response.thread.path ? await rolloutHoldsPrimer(response.thread.path, live.instructions) : false)
+      live.rollout?.close()
       live.rollout = response.thread.path ? new CodexRolloutTail(response.thread.path) : undefined
       live.rollout?.follow(() => {
         // Read off the thread, then drawn: the watcher's word waits on no message.
