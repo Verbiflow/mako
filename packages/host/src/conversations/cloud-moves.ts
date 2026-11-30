@@ -90,6 +90,22 @@ function named<Value>(what: string, work: Promise<Value>): Promise<Value> {
 /** What a machine answers when it's ready for a move: `carry`, that it takes one (`MoveCarry`). */
 const ReadyAnswerSchema = z.object({ folder: z.string(), carry: z.boolean().optional(), promptActor: z.boolean().optional() }).loose()
 
+/**
+ * How long a move waits on the file system's history before Git reads the checkout instead, as a turn's checkpoint
+ * does. fseventsd can run minutes behind (126 s once, 2026-11-30, when a staging move's hand-over waited 121 s on it);
+ * Git's read of a checkout is about half a second.
+ */
+const HISTORY_WAIT_MS = 500
+
+/** `work`'s answer if it comes within `ms`, else undefined; a failure is undefined too. */
+function within<Value>(ms: number, work: Promise<Value>): Promise<Value | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    work.catch(() => undefined),
+    new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms) }),
+  ]).finally(() => clearTimeout(timer))
+}
+
 /** What a sleeping Mac's handoff must leave for the release and the hand-over after the pause. */
 const RELEASE_TAKES_MS = 4_000
 /** How long a handoff with a deadline waits for the attribution journal as its Thread goes onto its own branch. */
@@ -1245,7 +1261,7 @@ export class CloudMoves {
   async #quietMark(path: string): Promise<z.infer<typeof QuietSchema> | undefined> {
     const history = this.#options.fileHistory?.()
     if (!history) return undefined
-    const [mark, state] = await Promise.all([history.mark().catch(() => undefined), this.#checkoutState(path)])
+    const [mark, state] = await Promise.all([within(HISTORY_WAIT_MS, history.mark()), this.#checkoutState(path)])
     return mark && state ? { mark, state } : undefined
   }
 
@@ -1267,7 +1283,7 @@ export class CloudMoves {
     const history = this.#options.fileHistory?.()
     if (!history || !quiet) return false
     const [read, state] = await Promise.all([
-      history.since(quiet.mark, [path], { exclude: [join(path, ".git")] }).catch(() => undefined),
+      within(HISTORY_WAIT_MS, history.since(quiet.mark, [path], { exclude: [join(path, ".git")] })),
       this.#checkoutState(path),
     ])
     return Boolean(read && !read.lost.length && !read.paths.length && state === quiet.state && state.startsWith(`${checkpoint.head} `))

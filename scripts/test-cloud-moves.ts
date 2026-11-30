@@ -428,6 +428,12 @@ try {
       else assert.equal(reads, 2, `${name}: read again after the release`)
       reads = 0
     }
+    // A history that doesn't answer (fseventsd minutes behind) is waited on half a second, then Git reads it.
+    const stuck = setup("quiet-stuck", { make: (base) => ({ ...base, git: counted, fileHistory: () => ({ mark: async () => ({ id: "1", at: "1" }), since: () => new Promise<never>(() => undefined) }) }) })
+    const began = Date.now()
+    assert.equal((await stuck.moves.move(stuck.conversation, move())).kind, "moved", "quiet-stuck")
+    assert.equal(reads, 2, "quiet-stuck: read again after the release")
+    assert.ok(Date.now() - began < 30_000, "and the move didn't wait on the history")
   }
 
   // A Thread in a tree of agents moves only when that wouldn't cut the tree (`treeCut`). A Fin stays where its Apex is,
