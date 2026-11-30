@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils"
 
 /**
  * An Apex's Fins under its rail row, as Capy hangs a captain's crew: a 1 px line from the Apex's fin and a square
- * elbow into each. Folded (the default) only the Fins that wait on the person show, each with its ask beside its
+ * elbow into each. Folded (the default) only the Fins that wait on the person show, each with its ask under its
  * title; open, every Fin still in play shows, those that need the person first, then the finished as one line. A row
  * opens its Fin in place in the Apex's Thread, as the Agents panel does. The counts are the Apex's tip and Overview.
  */
@@ -54,11 +54,13 @@ const FinRow = memo(function FinRow({ apex, apexTitle, agent, needs, last }: { a
   const line = ask ? askWords(ask) : childLine(state)
   // Beside the title there's room for a few words: the question itself, without the "Done · needs you" the fin already shows.
   const beside = ask ? ask.question : line
+  const asked = needs && Boolean(beside)
   return (
     <button
       type="button"
       data-asking-fin={needs ? thread : undefined}
       data-fin-row={thread}
+      data-asked={asked || undefined}
       data-fin-place={where}
       data-active={lit || undefined}
       data-openable={openable}
@@ -67,17 +69,21 @@ const FinRow = memo(function FinRow({ apex, apexTitle, agent, needs, last }: { a
       data-tip={[agent.title, needs ? `Needs you${line ? `: ${line}` : ""}` : line, where ? (agent.child?.placedBecause ? `Ran ${agent.child.placedBecause}` : `On ${where}`) : undefined, openable ? undefined : NOT_OPENABLE].filter(Boolean).join("\n")}
       onClick={() => openFinInApex(apex, apexTitle, agent)}
       className={cn(
-        "rail-calm group relative flex h-7 w-full items-center gap-2 pr-1.5 pl-[30px] text-left transition-colors duration-100 hover:bg-fill-hover data-active:bg-raised data-active:hover:bg-raised",
+        "rail-calm group relative flex w-full items-center gap-2 pr-1.5 pl-[30px] text-left transition-colors duration-100 hover:bg-fill-hover data-active:bg-raised data-active:hover:bg-raised",
+        asked ? "min-h-7 py-1" : "h-7",
         !openable && "cursor-default opacity-60 hover:bg-transparent",
       )}
     >
       <span aria-hidden className="rail-branch" data-last={last || undefined} />
       <FinMark agent={agent} state={state} lit={lit} cut={lit ? "var(--raised)" : undefined} size={16} />
-      <span data-asking-title className={cn("rail-fade min-w-0 flex-1 text-ui", lit ? "font-medium text-foreground" : needs ? "text-foreground" : "text-foreground/65")}>
-        {agent.title}
+      {/* What it needs goes under its name, never beside it: beside, a question took the row and left the name a few
+          letters. "Needs you" is never the whole of it, and the fin already says it needs you. */}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span data-asking-title className={cn("rail-fade min-w-0 text-ui", lit ? "font-medium text-foreground" : needs ? "text-foreground" : "text-foreground/65")}>
+          {agent.title}
+        </span>
+        {asked ? <span data-asking-line className="min-w-0 truncate text-label leading-4 text-faint">{beside}</span> : null}
       </span>
-      {/* What it needs, beside its name: "Needs you" is never the whole of it, and the fin already says it needs you. */}
-      {needs && beside ? <span data-asking-line className="max-w-[48%] shrink truncate text-label text-faint">{beside}</span> : null}
     </button>
   )
 })

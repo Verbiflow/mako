@@ -181,6 +181,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
           </button>
         </header>
       )}
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={scroller} className="web-scroll relative min-h-0 flex-1 overflow-y-auto">
         <PullIndicator pulled={pull.pulled} refreshing={pull.refreshing} />
         <div ref={content} className="pb-[calc(var(--dock,0px)+24px)]">
@@ -219,6 +220,9 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
             </section>
           ) : null}
         </div>
+      </div>
+      {/* On an iPad, as on the desk's rail: a row the list cuts above Finish setting up fades out whole. */}
+      {wide ? <span aria-hidden className="scroll-fade-bottom [--fade-from:var(--shell)]" style={{ height: 28 }} /> : null}
       </div>
       {/* What floats at the foot of the list, stacked so nothing covers anything: on a phone New, and under it the
           install offer while it shows, above the Home indicator. */}
@@ -439,12 +443,11 @@ function FinRow({ agent, ask, last, onOpen }: { agent: NativeAgent; ask: HungAsk
           <WebHarnessIcon harness={agent.provider} />
         </LiveMark>
       </span>
-      <span data-asking-title className={cn("min-w-0 flex-1 truncate text-ui", ask ? "text-foreground" : "text-foreground/65")}>{agent.title}</span>
-      {ask ? (
-        <span data-asking-line className="max-w-[48%] shrink truncate text-label text-faint">
-          {ask.question}
-        </span>
-      ) : null}
+      {/* Its ask under its name, as the desk's rail draws it: beside, a question left the name a few letters. */}
+      <span className="flex min-w-0 flex-1 flex-col py-1">
+        <span data-asking-title className={cn("min-w-0 truncate text-ui", ask ? "text-foreground" : "text-foreground/65")}>{agent.title}</span>
+        {ask ? <span data-asking-line className="min-w-0 truncate text-label text-faint">{ask.question}</span> : null}
+      </span>
     </button>
   )
 }
@@ -462,13 +465,15 @@ function PlacedFinRow({ thread, last, onOpen }: { thread: WebThread; last: boole
           <WebHarnessIcon harness={thread.sessions[0]?.row.harness ?? webDefaultHarness()} />
         </LiveMark>
       </span>
-      <span className={cn("min-w-0 flex-1 truncate text-ui", asks ? "text-foreground" : "text-foreground/65")}>{shownTitle(thread)}</span>
-      {asks ? (
-        <span data-asking-line className="max-w-[48%] shrink truncate text-label text-faint">
-          {detail.where ? <span data-row-where>{detail.where} · </span> : null}
-          {detail.text}
-        </span>
-      ) : null}
+      <span className="flex min-w-0 flex-1 flex-col py-1">
+        <span className={cn("min-w-0 truncate text-ui", asks ? "text-foreground" : "text-foreground/65")}>{shownTitle(thread)}</span>
+        {asks ? (
+          <span data-asking-line className="min-w-0 truncate text-label text-faint">
+            {detail.where ? <span data-row-where>{detail.where} · </span> : null}
+            {detail.text}
+          </span>
+        ) : null}
+      </span>
     </button>
   )
 }

@@ -3197,3 +3197,10 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   width: 10px;
   height: 1px;
 }
+/* A Fin with its ask under its name: the elbow meets the name's line, the row's top 28 px. */
+[data-asked] > .rail-branch::after {
+  top: 14px;
+}
+[data-asked] > .rail-branch[data-last]::before {
+  height: 14px;
+}

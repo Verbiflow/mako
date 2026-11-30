@@ -4603,7 +4603,8 @@ unread, and one the person placed by hand stay listed; a search or a filter list
 
 An Apex is a captain (Capy's pattern): its avatar is its Thread's hue with the fin cut out, turning into the fold's
 chevron under the pointer; its Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the default)
-only the Fins that need the person show, with their asks; open (`prefs.openApexes`, ←/→ on the row) every Fin in
+only the Fins that need the person show, each ask on a line under its name (beside it, a question left the
+name a few letters); open (`prefs.openApexes`, ←/→ on the row) every Fin in
 play, then "N finished". A ring in the trailing slot says its Fins work; their counts are the tip.
 
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's

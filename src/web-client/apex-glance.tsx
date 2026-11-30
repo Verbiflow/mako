@@ -84,7 +84,7 @@ export function ApexGlance({ threads, planAsks, onOpen, onNewApex, now }: { thre
           <ul role="list">
             {group.rows.slice(0, group.id === "done" ? 3 : 5).map((row) => (
               <li key={row.key}>
-                <button type="button" disabled={!row.thread} onClick={() => row.thread && onOpen(row.thread)} className="web-row flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left">
+                <button type="button" disabled={!row.thread} onClick={() => row.thread && onOpen(row.thread)} className="web-row flex w-full items-center gap-3 px-4 py-2 text-left">
                   <ApexMark className="size-4 shrink-0 text-faint" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-ui">{row.apex}</span>

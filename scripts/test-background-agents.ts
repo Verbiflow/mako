@@ -163,6 +163,13 @@ function storeKeeps(): void {
   assert.ok("report" in again && again.deduped, "a report's key makes a repeat the same report")
   assert.throws(() => threads.keepReport({ ...told, summary: "Something else." }), /conflict|different/i, "one key never names two reports")
   assert.deepEqual(threads.ancestors(first.child), [apex.thread])
+  // A Fin nobody named reads as the name its Apex started it under, on every surface; its own name wins once it has one.
+  assert.deepEqual(threads.titleEntry(first.child), { thread: first.child, title: "review-the-sidebar", source: "frozen" }, "a Fin is named by its start")
+  assert.equal(threads.thread(first.child)?.title, "review-the-sidebar")
+  assert.ok(threads.titles().some((entry) => entry.thread === first.child && entry.title === "review-the-sidebar"))
+  assert.equal(threads.titleEntry(apex.thread)?.title, null, "a Thread that isn't a Fin still has no name of its own")
+  threads.renameThread({ operationId: randomUUID(), thread: first.child, title: "Sidebar review", actor: threads.person() })
+  assert.equal(threads.titleEntry(first.child)?.title, "Sidebar review", "a rename wins over the Fin's name")
   threads.close()
   const reopened = new ThreadStore(path, { now: () => Date.now() })
   assert.equal(reopened.edges().of(first.child)?.op, first.op, "edges are kept across hosts")
