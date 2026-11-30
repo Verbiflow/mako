@@ -88,6 +88,11 @@ export async function claudeSdkOptions(
     systemPrompt: { type: "preset", preset: "claude_code", ...appended && { append: appended } },
     ...primer && tools?.makoUrl && { agents: { [CLAUDE_FIN_AGENT]: CLAUDE_FIN_DEFINITION } },
     mcpServers,
+    // Over stdin, in the initialize request: on the command line (`--mcp-config`) every user of the machine could read
+    // a server's env and headers, the Authorization of Mako's own computer server among them. The SDK's own build and
+    // the one Mako installs are the SDK's version, which reads it; a configured executable may be older, and an older
+    // one exits at an option it doesn't know, so it keeps the command line.
+    mcpServersDelivery: runtime?.kind === "configured" ? "argv" : "initialize",
     includePartialMessages: true,
     // Claude Code names a session itself only when it is given no title, and
     // a title it is given reads back as a rename that no later name replaces.
