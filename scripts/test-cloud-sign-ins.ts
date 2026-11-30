@@ -349,6 +349,7 @@ else process.exit(1);
       cloud.set(harness, { ...kept, mine: true })
       return { harness, label: kept.label, token: kept.token!, expiresAt: kept.expiresAt, payload: kept.payload }
     },
+    takeKey: async () => null,
     put: async (signIn: CloudSignIn) => {
       for (const secret of REFRESH) assert.ok(!JSON.stringify(signIn).includes(secret), "a key sent as it is carries no refresh token")
       calls.push(`put ${signIn.harness}`)

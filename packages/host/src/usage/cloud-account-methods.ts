@@ -253,6 +253,7 @@ export interface HarnessSignInStore {
   pull(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
   refresh(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
   join(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
+  takeKey(harness: CloudSignInHarness): Promise<Record<string, JsonValue> | null>
   disconnect(harness: CloudSignInHarness): Promise<void>
 }
 
@@ -352,6 +353,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       pull: (harness) => cloud.pullSignIn(harness),
       refresh: (harness) => cloud.refreshSignIn(harness),
       join: (harness) => cloud.joinSignIn(harness),
+      takeKey: (harness) => cloud.takeKeySignIn(harness),
       disconnect: (harness) => cloud.disconnectSignIn(harness),
     },
     onChange: (signIns) => emit({ type: "cloud-sign-ins", signIns }),

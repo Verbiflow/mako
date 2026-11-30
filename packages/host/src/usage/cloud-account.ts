@@ -1011,6 +1011,12 @@ export class CloudAccounts {
     return response.status === 404 ? null : CloudSharedChainSchema.parse(await response.json())
   }
 
+  /** A saved API key another device gave the account's machines, for this Mac to keep; null when there's none. */
+  async takeKeySignIn(harness: CloudSignInHarness): Promise<Record<string, JsonValue> | null> {
+    const response = await this.#call("sign-ins.take", "POST", `${this.#signInsPath()}/${harness}/take`, undefined, false, [404])
+    return response.status === 404 ? null : z.object({ payload: z.record(z.string(), z.json()) }).parse(await response.json()).payload
+  }
+
   /** This Mac no longer keeps the sign-in: the account's other devices that hold it keep it, and the last takes it away. */
   async disconnectSignIn(harness: CloudSignInHarness): Promise<void> {
     await this.#call("sign-ins.disconnect", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}`)
