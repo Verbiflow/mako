@@ -3,6 +3,7 @@ import { errorMessage } from "../base/error-message.js"
 import { findExecutable } from "../base/executable.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { hostCommand, hostSpawn } from "../base/host-command.js"
+import { localWords } from "@mako/protocol/computer-words"
 import type { GitHubSignInEnd, GitHubSignInStart } from "../contracts/github-sign-in.js"
 
 /**
@@ -45,7 +46,7 @@ export class GitHubSignIn {
 
   async #launch(): Promise<GitHubSignInStart> {
     const executable = await this.#executable()
-    if (!executable) throw new Error("GitHub CLI isn't installed on this Mac")
+    if (!executable) throw new Error(localWords("GitHub CLI isn't installed on this Mac"))
     const child = hostSpawn(executable, ["auth", "login", "--web", "--hostname", "github.com", "--git-protocol", "https", "--skip-ssh-key"], {
       stdio: ["pipe", "pipe", "pipe"],
       // Mako shows the page itself; gh opening its own browser too would open it twice.

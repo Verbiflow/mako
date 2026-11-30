@@ -50,7 +50,7 @@ export function GitHubOnThisMac() {
           : localWords("Sign in once and Mako opens pull requests, pushes and clones as you.")
   return (
     <section className="flex flex-col gap-3" data-github-on-this-mac>
-      <h3 className="text-ui font-medium">GitHub on this Mac</h3>
+      <h3 className="text-ui font-medium">{localWords("GitHub on this Mac")}</h3>
       <ListCard>
         <SettingRow title={signedIn ? "Connected" : "Not connected"} description={description}>
           {signedIn || status?.installed === false ? null : step.kind === "code" ? (
