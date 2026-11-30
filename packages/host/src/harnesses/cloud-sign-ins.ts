@@ -22,7 +22,7 @@ import {
 import type { ProviderAccountCapability } from "./account-capability.js"
 import type { HarnessAccounts } from "./accounts.js"
 import { credentialFingerprint } from "./accounts-common.js"
-import { chainFingerprint, type CloudSignInCapability, type CloudSignInMirror, type CloudSignInPayload, type CloudSignInPlace } from "./cloud-sign-in.js"
+import { chainFingerprint, type CloudSignInCapability, type CloudSignInMirror, type CloudSignInPlace } from "./cloud-sign-in.js"
 import type { ProviderRegistry } from "./registry.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -130,10 +130,10 @@ export interface CloudSignInStore {
    */
   join(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
   /**
-   * A saved API key another device of the account gave its machines (`{ savedApiKey }`), for this Mac to keep as a key
-   * account of its own; null when the account keeps none for the harness.
+   * The saved API key another device of the account gave its machines, for this Mac to keep as a key account of its
+   * own; null when the account keeps none for the harness.
    */
-  takeKey(harness: CloudSignInHarness): Promise<CloudSignInPayload | null>
+  takeKey(harness: CloudSignInHarness): Promise<string | null>
   /** This Mac no longer keeps the sign-in; the account's other devices that hold it keep it. */
   disconnect(harness: CloudSignInHarness): Promise<void>
 }
@@ -852,8 +852,7 @@ export class CloudSignInSync {
         if (this.#keysTaken.delete(harness)) this.#declined.add(harness)
         const theirs = this.#listedNow?.signIns.find((listing) => listing.harness === harness && !listing.mine)
         if (theirs && !this.#declined.has(harness)) {
-          const payload = await this.#store.takeKey(harness)
-          const key = payload && typeof payload.savedApiKey === "string" ? payload.savedApiKey : undefined
+          const key = await this.#store.takeKey(harness)
           if (key) {
             await this.#accounts.addApiKey(harness, key)
             this.#keysTaken.add(harness)

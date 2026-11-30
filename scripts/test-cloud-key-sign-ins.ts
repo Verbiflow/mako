@@ -211,7 +211,7 @@ try {
     const store = {
       ...elsewhere.store,
       list: async () => ({ signIns: [...elsewhere.put.values()].map((signIn) => ({ harness: signIn.harness, label: signIn.label, expiresAt: signIn.expiresAt, savedAt: "", mine: elsewhere.calls.includes(`put ${signIn.harness}`) })), kept: [] }),
-      takeKey: async (harness: CloudSignInHarness) => { elsewhere.calls.push(`take ${harness}`); return elsewhere.put.get(harness)?.payload ?? null },
+      takeKey: async (harness: CloudSignInHarness) => { elsewhere.calls.push(`take ${harness}`); return elsewhere.put.has(harness) ? AGY_KEY : null },
     }
     const secondSync = new CloudSignInSync({ accounts: there.accounts, capabilities: there.registry, store, dataRoot: join(second, "data"), onChange: () => {} })
     let taken = await secondSync.check()

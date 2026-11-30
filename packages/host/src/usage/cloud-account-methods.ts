@@ -253,7 +253,7 @@ export interface HarnessSignInStore {
   pull(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
   refresh(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
   join(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
-  takeKey(harness: CloudSignInHarness): Promise<Record<string, JsonValue> | null>
+  takeKey(harness: CloudSignInHarness): Promise<string | null>
   disconnect(harness: CloudSignInHarness): Promise<void>
 }
 
