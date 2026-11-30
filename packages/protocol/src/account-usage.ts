@@ -24,24 +24,24 @@ const Count = z.number().int().nonnegative().safe()
 const Usd = z.number().nonnegative().finite()
 
 /** One hour's spend by one source: [the hour (epoch ms / 3,600,000), index in `sources`, tokens, cost USD, the estimated part of it USD, calls]. */
-export const UsageHourSchema = z.tuple([Count, Count, Count, Usd, Usd, Count])
+export const UsageHourSchema = z.lazy(() => z.tuple([Count, Count, Count, Usd, Usd, Count]))
 export type UsageHour = z.infer<typeof UsageHourSchema>
 
-export const UsageLimitWindowSchema = z.object({
+export const UsageLimitWindowSchema = z.lazy(() => z.object({
   usedPercent: z.number().finite().min(0).max(10_000),
   windowMinutes: Count,
   resetsAt: Count.nullable(),
   scope: z.string().max(64).optional(),
-})
+}))
 
 /** A harness account's plan limits as the place last read them. `account` is its sign-in as Settings names it. */
-export const UsageLimitReadingSchema = z.object({
+export const UsageLimitReadingSchema = z.lazy(() => z.object({
   harness: z.string().min(1).max(64),
   account: z.string().min(1).max(256),
   plan: z.string().max(64).optional(),
   readAt: Count,
   windows: z.array(UsageLimitWindowSchema).max(16),
-})
+}))
 export type UsageLimitReading = z.infer<typeof UsageLimitReadingSchema>
 
 /** What one place sends of itself. */
