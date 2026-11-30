@@ -249,7 +249,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
                   disabled={blocked !== undefined || behind.length > 0}
                   onClick={() => {
                     setOpen(false)
-                    void moveToCloud(live.key, handOff, { device })
+                    void moveToCloud(live.key, handOff, { device, name })
                   }}
                 />
               )
