@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DeviceSlots, SLOTS_RUNNING_MAX, agentHash } from "@mako/host/usage/device-slots"
@@ -77,6 +78,18 @@ try {
   assert.equal(JSON.parse(Buffer.from(booted.body, "base64").toString()).body, '{"machine":"m-1"}', "a request's body reaches the agent")
   await assert.rejects(slots.fetch({ deployment: "staging", id: first.id, port: 22, method: "GET", path: "/" }), /agent's port/, "the agent's port alone")
 
+  // A slot kept warm once one is taken: its agent started already, never listed; the next open takes it as it is.
+  await slots.settled()
+  const warm = (await readdir(join(home, "slots"))).filter((name) => name.startsWith("s-") && name !== first.id)
+  assert.equal(warm.length, 1, "one slot kept warm")
+  assert.deepEqual((await slots.list("staging")).map((slot) => slot.id), [first.id], "and it's no machine's yet")
+  assert.equal(readFileSync(join(home, "slots", warm[0]!, "starts"), "utf8"), "start\n", "its agent started")
+  const fromWarm = await slots.open(open("m-warm"))
+  assert.equal(fromWarm.id, warm[0], "taken as it is")
+  assert.equal(readFileSync(join(home, "slots", warm[0]!, "starts"), "utf8"), "start\n", "its agent not started again")
+  await slots.settled()
+  await slots.close({ deployment: "staging", id: fromWarm.id })
+
   // A gateway's retry of the same machine and generation answers the same slot; another generation is another slot.
   assert.equal((await slots.open(open("m-1"))).id, first.id)
   const next = await slots.open(open("m-1", 2))
@@ -116,6 +129,7 @@ try {
   // Closed: its folder gone; closed again, nothing.
   await second.close({ deployment: "staging", id: first.id })
   assert.ok(!existsSync(folder))
+  assert.ok(existsSync(join(home, "slot-logs", first.id, "agent.log")), "its agent's log is kept past the close")
   await second.close({ deployment: "staging", id: first.id })
   assert.equal(await second.status({ deployment: "staging", id: first.id }), null)
 
@@ -123,6 +137,7 @@ try {
   assert.deepEqual(second.capability(), { capability: "cloud-threads", version: "1", attributes: { on: "yes" } })
   assert.deepEqual(await second.set(false), { on: false, byDefault: true })
   await assert.rejects(second.open(open("m-off")), /turned it off/)
+  assert.ok(!(await readdir(join(home, "slots"))).some((name) => name.startsWith("s-") && JSON.parse(readFileSync(join(home, "slots", name, "slot.json"), "utf8")).want === "spare"), "off: none kept warm")
   assert.equal(second.capability().attributes?.on, "no")
   const third = new DeviceSlots({ home, hostRoot, byDefault: true })
   await third.load()
