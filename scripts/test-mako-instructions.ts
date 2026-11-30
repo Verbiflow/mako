@@ -154,7 +154,8 @@ process.stdout.write(`mako instructions: ${MAKO_INSTRUCTIONS.length} of ${CLAUDE
   const harnesses = { claude: claudeLayer.capabilities, codex: codexLayer.capabilities, cursor: cursorLayer.capabilities, opencode: opencodeLayer.capabilities, grok: GROK_LAYER, devin: DEVIN_LAYER, antigravity: antigravityAcp.layer }
   // Antigravity's ACP offers no hook before a call: its refusals are words, the unchecked block.
   const KNOWN_GAPS = new Set<string>()
-  assert.match(oirCarriers(antigravityAcp.layer).calls.kind === "missing" ? "" : String((oirCarriers(antigravityAcp.layer).calls as { how: string }).how), /unchecked block/)
+  const agyCalls = oirCarriers(antigravityAcp.layer).calls
+  assert.match(agyCalls.kind === "missing" ? "" : agyCalls.how, /unchecked block/)
   for (const [harness, capabilities] of Object.entries(harnesses)) {
     const carriers = oirCarriers(capabilities)
     for (const layer of OIR_LAYERS) {
