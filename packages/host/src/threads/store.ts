@@ -1441,16 +1441,6 @@ export class ThreadStore {
     })
   }
 
-  /** A said notice put away comes back: something waits on it again. False when it isn't said, or stands already. */
-  standLimitNotice(root: string, id: string): boolean {
-    return this.write(() => {
-      const notice = this.keptLimitNotice(root, id)
-      if (!notice || notice.gathering || !notice.seen) return false
-      this.sql("UPDATE limit_notices SET record = ? WHERE root_thread = ? AND id = ?").run(JSON.stringify({ ...notice, seen: undefined }), root, id)
-      return true
-    })
-  }
-
   /**
    * Claims the move for `wait` for host generation `owner`: refused (undefined) when the turn moved for it already or
    * a newer host holds a move; an older host's claim, left by an exit, gives way. The turn as claimed.

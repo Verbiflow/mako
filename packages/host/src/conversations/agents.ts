@@ -14,7 +14,7 @@ import type { AgentToolRole, WaitSubscription } from "../contracts/agent-tools.j
 import type { Waiting } from "../contracts/notifications.js"
 import { finMovedText, finResumedText, worktreeRemadeText, worktreeRemadeWords } from "../contracts/resume-account.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
-import { isLimitAsk, limitNoticeId, limitNoticeLine, limitNoticeWords, movedLine, movedWords, outOfAccountsLine, placeKey, sameReset, stepKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackStep, type FinMove } from "../contracts/fin-fallback.js"
+import { isLimitAsk, limitNoticeId, limitNoticeLine, limitNoticeWords, movedLine, movedWords, outOfAccountsLine, placeKey, stepKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackStep, type FinMove } from "../contracts/fin-fallback.js"
 import { errorMessage } from "../base/error-message.js"
 import { insideOf, under, within } from "../base/path-style.js"
 import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } from "../contracts/fin-overlap.js"
@@ -602,6 +602,8 @@ function waitsOnLimit(request: LiveRequest): boolean {
 
 /** A notice gathers what one limit does across its tree for this long, so it says it all at once. */
 const NOTICE_GATHER_MS = 3_000
+/** A notice's only answer. */
+const SEEN_OPTIONS = [{ label: "Got it" }]
 
 /** A notice gathering what a limit does to its tree: kept in the store, this is only its time to go. */
 interface LimitEpisode {
@@ -1035,7 +1037,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly backs = new Map<string, NodeJS.Timeout | "due">()
   /** Each stacked Fin's base tip it was last told of (`baseMoved`): told once a tip. */
   private readonly baseTold = new Map<string, string>()
-  /** Fins held for their reset this episode (`holdLimit`): on its notice once, however often their snapshot moves. */
+  /** Fins whose wait the person was asked about this episode (`askLimit`): asked once, however often their snapshot moves. */
   private readonly limitAsked = new Set<string>()
   /** The waits for a limit a move of this host is taking now (`limitMove`). */
   private readonly moving = new Set<string>()
@@ -3808,11 +3810,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const conversation = this.conversationOf(root)
     const held = conversation ? this.noticeWaits(conversation, notice.id) : []
     const first = held.map(({ wait }) => wait.retry!).sort((a, b) => (a.until ?? a.at) - (b.until ?? b.at))[0]
-    // Shown only while work waits on it: what moved or stopped is the transcript's line, which asks nothing of anyone.
-    if (!first) return undefined
     return { id: notice.id, line: notice.line, harness: notice.harness,
-      waiting: { count: held.length, at: first.until ?? first.at, resets: first.until !== undefined,
-        version: namedUuid(held.map(({ edge, wait }) => `${edge.parent}:${edge.child}:${edge.op}:${edge.asked.access}:${wait.id}`).sort().join("|")) } }
+      ...(first && { waiting: { count: held.length, at: first.until ?? first.at, resets: first.until !== undefined,
+        version: namedUuid(held.map(({ edge, wait }) => `${edge.parent}:${edge.child}:${edge.op}:${edge.asked.access}:${wait.id}`).sort().join("|")) } }) }
   }
 
   /** Only current, local, Mako-owned usage waits in this exact tree episode. Closed/Stop/external work never joins. */
@@ -3826,7 +3826,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const heldIn = this.conversationOf(edge.child)
       if (!heldIn || !edge.asked.access || edge.closedAt !== undefined || (edge.run && !edge.run.ended) || this.inTurn(heldIn)) return []
       if (this.deps.live.session(heldIn)?.harness !== notice.harness) return []
-      const wait = this.deps.live.held(heldIn)?.requests.find(request => waitsOnLimit(request) && sameReset(request.retry?.until, notice.until))
+      const wait = this.deps.live.held(heldIn)?.requests.find(request => waitsOnLimit(request) && request.retry?.until === notice.until)
       return wait ? [{ edge, conversation: heldIn, wait, mark: this.deps.live.stopMark(heldIn) }] : []
     })
   }
@@ -3891,9 +3891,13 @@ export class Agents implements AgentOperations, ConversationChildren {
     const placed = store?.journalPlacement(conversation)
     if (!store || !placed || !store.edges().children(placed.thread).length) return undefined
     if (this.frontOf(placed.thread, placed.session) !== conversation) return undefined
-    // A limit's notice asks nothing of the person: what moved is a line of the transcript, and what waits for the reset
-    // goes on by itself, with the next place a press away. The same skip as the renderer's `personAsks`/`finAskLine`.
-    return this.treeAsk(store, placed.thread)
+    // A Fin's own question comes before a limit's notice, and a notice whose Fins wait for the reset by themselves asks
+    // nothing of the person at all: the same order and the same skip as the renderer's `personAsks`/`finAskLine`.
+    const notice = placed.thread === this.rootOf(placed.thread) ? this.standingNotice(placed.thread) : undefined
+    const seen = notice && !this.noticeWaits(conversation, notice.id).length ? notice : undefined
+    const asked = this.treeAsk(store, placed.thread)
+    if (asked) return seen ? { ...asked, more: asked.more + 1 } : asked
+    return seen && { fin: ThreadIdSchema.parse(seen.fin), name: "Usage", line: seen.line, ask: { kind: "report", id: seen.id, options: SEEN_OPTIONS }, more: 0 }
   }
 
   /** The first of the person's asks under `thread`, a Fin's own, and how many more: `walkAsks`, kept while its tree stands. */
@@ -5918,12 +5922,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     const requests = this.deps.live.held(conversation)?.requests ?? []
     const wait = requests.find((request) => waitsOnLimit(request) && (ended ? request.continues?.requestId === ended.id : request.continues === undefined))
     // Whether Fins move on is the person's setting, read from its file: asked only of a Fin that waits on a limit, not
-    // at every batch of every Fin. Under wait or ask it waits, and its tree's one notice says so with the reset.
+    // at every batch of every Fin. Under ask, the person hears it once for the episode; under wait, nothing is said.
     if (!wait || this.moving.has(wait.id)) return false
     const origin = wait.continues ? requests.find((request) => request.id === wait.continues!.requestId) : wait
     if (!origin || origin.actor?.kind === "person") return false
     if (!moves.on()) {
-      this.holdLimit(edge, conversation, wait)
+      if (moves.runOut() === "ask") this.askLimit(edge, conversation, wait)
       return false
     }
     const harness = this.deps.live.session(conversation)?.harness
@@ -6091,15 +6095,12 @@ export class Agents implements AgentOperations, ConversationChildren {
       // the wait back leaves no trace of it.
       const decided = () => claimed !== undefined && !stoppedSince() && (!chosen || chosen.valid()) && this.stillDecided(conversation, thread, claimed, wait?.id)
       let worded = false
-      const retire = (why: string, landed = true): undefined => {
+      const retire = (why: string): undefined => {
         // Only what the move wrote is its to take back: words edited since stand.
         if (wait && said !== undefined && worded) this.deps.live.rewordWaiting(conversation, wait.id, said, wait.text, wait.displayText)
         moved = store.finishFinMove(thread, this.generation, "retired")
         hostLog("agents", "a move was retired", { thread, harness, why })
         report()
-        // A switch that didn't land leaves the Fin waiting for its reset: its tree's notice says so, with the next place
-        // a press away, rather than nothing until the reset. A Stop or a person's own turn decided otherwise: it's theirs.
-        if (!landed && edge && wait && !chosen && !this.stopped) this.holdLimit(edge, conversation, wait)
       }
       if (decided() && wait && said !== undefined) worded = this.deps.live.rewordWaiting(conversation, wait.id, wait.text, said)
       if (!decided() || (said !== undefined && !worded)) return retire("what it was decided on no longer holds")
@@ -6111,7 +6112,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const switching = snapshot.control?.transfers.some((transfer) => transfer.input.id === id && unsettled(transfer))
       const settled = switching ? await this.deps.live.switchSettled(id) : undefined
       if (this.stopped) return
-      if (settled && settled.state.kind !== "accepted") return retire(settled.state.kind === "failed" ? settled.state.error : settled.state.kind, false)
+      if (settled && settled.state.kind !== "accepted") return retire(settled.state.kind === "failed" ? settled.state.error : settled.state.kind)
       const rerouted = edge && (store.rerouteEdge(edge.child, { from: harness, ...(until !== undefined && { until }), ...(from && { account: from.label }), to: step, at: now, line }) ?? edge)
       moved = store.finishFinMove(thread, this.generation, { visited: [placeKey(place), stepKey(step)] })
       if (until !== undefined) this.keepBack(thread, { harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }), words: step.why === "harness" || !from ? label(harness) : `${label(harness)} (${from.label})`, to: stepKey(step), until })
@@ -6143,12 +6144,10 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * A Fin that waits for its plan's reset: under wait or ask (`RunOut`), or when the move Mako made for it under
-   * continue didn't land. Its tree's one notice for the episode says when the reset is, that it goes on by itself then,
-   * and the next place a press takes it to now (`LimitNoticeRow`): that press is the person's whole answer. Once per
-   * Fin and wait.
+   * Under ask (`RunOut`), a Fin held by its plan's limit is the person's to decide: its tree's one notice for the
+   * episode says so, with the next place to continue on and Wait (`LimitNoticeRow`). Asked once per Fin and wait.
    */
-  private holdLimit(edge: ThreadParent, conversation: string, wait: LiveRequest): void {
+  private askLimit(edge: ThreadParent, conversation: string, wait: LiveRequest): void {
     const key = `${edge.child}:${wait.id}`
     const harness = this.deps.live.session(conversation)?.harness
     if (!harness || this.limitAsked.has(key)) return
@@ -6176,11 +6175,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const now = this.now()
     const id = this.limits.get(root)?.id ?? limitNoticeId(limit, now)
     const first = { id, fin, harness, line: "", at: now, ...(until !== undefined && { until }), gathering: { ...(account && { account }), moved: [], stopped: 0 } }
-    if (!store.gatherLimitNotice(root, first, to, apex, held)) {
-      // Said already, and put away when nothing waited on it: a Fin that waits now brings it back, with the reset.
-      if (held && store.standLimitNotice(root, id)) this.noticeChanged(store.edges().of(store.limitNotice(root)?.fin ?? fin))
-      return false
-    }
+    if (!store.gatherLimitNotice(root, first, to, apex, held)) return false
     this.gatherNotice(root, id)
     return true
   }
@@ -6214,12 +6209,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const words = limitNoticeWords({ harness, ...(account && { account }), ...(until !== undefined && { until }), ...(apex && { apex }), moved, stopped, ...(paused && { paused }), waiting }, (name) => this.deps.harnessLabel(name), now)
     const line = limitNoticeLine(words)
     if (!store.sayLimitNotice(root, id, line)) return
-    // `moved` counts Fins: an Apex's own move is `apex`, so one that moved alone logs moved=0.
-    hostLog("agents", "a limit's notice", { root, harness, moved: moved.length, ...(apex && { apex }), stopped, paused: paused ?? 0 })
+    hostLog("agents", "a limit's notice", { root, harness, moved: moved.length, stopped })
     // One a host came back to past its reset is no news: it's kept as said, so the episode isn't said again.
     if (conversation && (until === undefined || until > now)) this.deps.live.recordNote(conversation, words.ran, words.did)
-    // What moved or stopped is that line alone: nothing waits for the person to see it. A Fin that waits keeps it up.
-    if (!paused && !stopped && !(conversation && this.noticeWaits(conversation, id).length)) store.seeLimitNotice(root, id)
     // Its end first: a reset that falls between them leaves no timer to say so.
     this.endNotice(root)
     this.noticeChanged(store.edges().of(fin))
@@ -6281,12 +6273,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const store = this.store()
     const placed = store?.journalPlacement(conversation)
-    if (!store || !placed || store.edges().of(placed.thread)) return undefined
-    // Under continue Mako moves it by itself; only a move of its that didn't land leaves the press to the person.
-    if (this.moves?.on()) {
-      const wait = this.deps.live.held(conversation)?.requests.find(waitsOnLimit)
-      if (!wait || !store.finTurn(placed.thread)?.handled.includes(wait.id)) return undefined
-    }
+    if (!store || !placed || store.edges().of(placed.thread) || this.moves?.on()) return undefined
     return this.nextForWait(conversation, this.tierOfConversation(conversation) ?? "ask", [])
   }
 

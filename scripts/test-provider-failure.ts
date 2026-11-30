@@ -57,10 +57,6 @@ const cases: [string, string][] = [
   // Text-only refusals: an older Claude CLI's line, and an org's plan.
   ["5-hour limit reached · resets 3:45 PM", "rate-limited"],
   ["Weekly limit reached · resets Nov 8 at 1pm", "rate-limited"],
-  // Claude Code 2.1's own wording of a refused request, its status bracketed (a real CLI against a 429, 2026-11-30).
-  ["API Error: Request rejected (429) · You've hit your weekly limit · resets Dec 1 at 1pm (America/Los_Angeles)", "rate-limited"],
-  ["API Error: Request rejected (429) · Too many requests", "rate-limited"],
-  ["API Error: Request rejected (503) · Service unavailable", "provider-unavailable"],
   ["You've hit your org's monthly usage limit", "rate-limited"],
   ["You’ve hit your organization’s usage limit. Try again later.", "rate-limited"],
   ["Context limit reached", "context-exhausted"],

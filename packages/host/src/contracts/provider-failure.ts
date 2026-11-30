@@ -74,20 +74,13 @@ const USAGE_LIMIT = /^(?:(?:API Error|Error):\s*)?(?:(?:Claude(?: Code| AI)?|Cod
 /** HTTP/JSON-RPC and the providers' native rate-error headings, not suggestions such as “retry after”. */
 const RATE_LIMIT = /^(?:(?:API Error|HTTP(?: Error)?|Error):?\s*)?(?:429\b|rate_limit(?:_error|_exceeded|ed)\b|rate limit (?:reached|exceeded)\b|rate limited(?:[.:]|$)|too many requests\b|overloaded_error\b|resource_exhausted\b|\[resource_exhausted\])/i
 
-const REJECTED = /^API Error:\s*Request rejected \((\d{3})\)\s*(?:·\s*)?/i
-
 /**
  * Claude prefixes temporary failures from its authentication request with "Failed to authenticate". Classify the
  * actual response, without checking or changing credentials. Explicit invalid-key/revocation text inside it still
  * wins under the ordinary rules. Unknown failures and ordinary 401/403 responses keep their authentication reading.
  */
 function failureText(message: string | undefined): string {
-  const said = message ?? ""
-  // Claude Code 2.1 words an API's refusal "API Error: Request rejected (429) · You've hit your weekly limit · resets
-  // …": the status bracketed before the provider's own words, which read as a plain API error otherwise.
-  const rejected = REJECTED.exec(said)
-  const rest = rejected ? said.slice(rejected[0].length) : said
-  const text = rejected ? (USAGE_LIMIT.test(rest) ? rest : `API Error: ${rejected[1]} ${rest}`) : said
+  const text = message ?? ""
   const response = text.replace(/^Failed to authenticate[.:]\s*/i, "")
   if (response === text) return text
   const transient = /^(?:API Error:\s*)?(?:429|50[0234]|529)\b|^(?:fetch failed|(?:read )?ECONNRESET\b|ECONNREFUSED\b|ETIMEDOUT\b|ENOTFOUND\b|EAI_AGAIN\b|socket hang up)/i.test(response)

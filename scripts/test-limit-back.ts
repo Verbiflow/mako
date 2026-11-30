@@ -8,8 +8,8 @@ import { AgentsWorld, type ScriptedTurn, type WorldAccount } from "./lib/agents-
 
 /**
  * When a plan runs out mid-work (`RunOut`), for a Thread with no Fins and for a Fin (`npm run test:fin-fallback`):
- * continue moves it on by itself and back at the reset, at a turn boundary and never mid-turn; wait and ask hold a Fin
- * with one quiet notice of the reset and the next place, and ask nothing. It doesn't go back if the person moved it meanwhile, if the
+ * continue moves it on by itself and back at the reset, at a turn boundary and never mid-turn; wait holds it and asks
+ * nothing; ask holds a Fin and asks once for the episode. It doesn't go back if the person moved it meanwhile, if the
  * plan it left is at its limit again, or if the Fin finished.
  */
 
@@ -218,18 +218,21 @@ try {
     await pause(1_500)
     assert.deepEqual(prompts(w, fin), ["claude"], `${choice}: the Fin stays`)
     const root = w.store.journalPlacement(apex.conversation)!.thread
-    // Wait and ask alike: one quiet notice with the reset, its card offering the next place; nothing else is asked.
-    await until("the episode's notice, once gathered", () => w.store.limitNotice(root) !== undefined, 10_000)
-    const notice = w.store.limitNotice(root)!
-    assert.match(notice.line, /1 Fin waits for the reset/, `${choice}: ${notice.line}`)
-    // Its Fin waits for the reset by itself: the notice's own card offers the next place, and the row's ask line says
-    // no question, as the desk's rail line does (`finAskLine`).
-    assert.equal(w.agents.personAsk(apex.conversation), undefined, `${choice}: no question in the row's line`)
-    assert.ok(w.agents.roster(apex.conversation).some((agent) => agent.child?.limitNotice?.waiting), `${choice}: the notice stands, waiting, for its card`)
-    assert.equal((await w.agents.nextPlace(apex.conversation, notice.id))?.label, "Codex", `${choice}: with the next tool to continue on`)
+    if (choice === "ask") await until("the episode's notice, once gathered", () => w.store.limitNotice(root) !== undefined, 10_000)
+    else await pause(3_500)
+    const notice = w.store.limitNotice(root)
+    if (choice === "ask") {
+      assert.ok(notice, "ask: one notice for the episode")
+      assert.match(notice.line, /1 Fin waits for you or the reset/, notice.line)
+      // Its Fin waits for the reset by itself: the notice's own card offers the next place, and the row's ask line says
+      // no question, as the desk's rail line does (`finAskLine`).
+      assert.equal(w.agents.personAsk(apex.conversation), undefined, "no question in the row's line")
+      assert.ok(w.agents.roster(apex.conversation).some((agent) => agent.child?.limitNotice?.waiting), "the notice stands, waiting, for its card")
+      assert.equal((await w.agents.nextPlace(apex.conversation, notice.id))?.label, "Codex", "with the next tool to continue on")
+    } else assert.equal(notice, undefined, "wait: nothing asks")
     await w.close()
   }
-  console.log("a Fin: wait and ask both hold it, with one quiet notice of the reset and the next place, and ask nothing")
+  console.log("a Fin: ask holds it and asks once in Needs you; wait holds it and asks nothing")
 
   // A Fin that finished before the reset stays where it ended.
   {

@@ -24,10 +24,11 @@ export function personAsks(children: readonly NativeAgent[]): PersonAsk[] {
   // A limit's notice follows every Fin's own question, as the host's `personAsk` orders them.
   const notices: PersonAsk[] = []
   for (const agent of children) {
-    // A notice stands while work waits for the reset, and asks nothing: no "Got it", whatever an older host sends.
-    const notice = agent.child?.limitNotice
-    if (agent.child && notice?.waiting)
-      notices.push({ fin: agent.child.thread, title: "Usage", harness: notice.harness, question: notice.line, limit: notice, ask: { kind: "report", id: notice.id, options: [] } })
+    if (agent.child?.limitNotice) {
+      const notice = agent.child.limitNotice
+      notices.push({ fin: agent.child.thread, title: "Usage", harness: notice.harness, question: notice.line, limit: notice,
+        ask: { kind: "report", id: notice.id, options: notice.waiting ? [] : [{ label: "Got it" }] } })
+    }
     const open = agent.child?.state && openAsk(agent.child.state)
     if (!agent.child || !open || open.on === "lead" || !open.ask) continue
     asks.push({ fin: agent.child.thread, title: agent.title, harness: agent.provider, question: open.question, ask: open.ask, ...(open.done && { done: true as const }) })

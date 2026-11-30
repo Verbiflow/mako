@@ -1,13 +1,11 @@
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { resetWords } from "@mako/host/contracts/account-usage"
-import { fallbackOrder, limitNoticeId, modelFamily, movedLine, sameReset, stepKey, type FallbackInput } from "@mako/host/contracts/fin-fallback"
+import { fallbackOrder, modelFamily, movedLine, stepKey, type FallbackInput } from "@mako/host/contracts/fin-fallback"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
-import type { AccessTier } from "@mako/host/contracts/access"
 import type { AgentCaller } from "@mako/host/contracts/agents"
 import { AgentsWorld, type Script, type ScriptedEnd, type WorldAccount, type WorldOptions } from "./lib/agents-world.ts"
 
@@ -104,8 +102,6 @@ const clockSays: number[] = []
 const clock = () => clockSays.shift() ?? NOW + Math.round(performance.now() - began)
 const RESET = NOW + 3 * 3_600_000
 const LIMIT = "You've hit your usage limit"
-/** Claude Code's own words on 2026-11-30, as its Fins stopped on them. */
-const WEEKLY = "You've hit your weekly limit · resets Dec 1 at 1pm (America/Los_Angeles)"
 /** Every harness signed in: its catalog lists a model. */
 const CATALOGS = Object.fromEntries(["claude", "codex", "cursor", "grok", "opencode", "devin"].map((harness) => [harness, [{ id: `${harness}-model`, label: `${harness} model`, options: [] }]]))
 
@@ -122,7 +118,7 @@ interface Run {
 /** A Fin's scripted turn: its reply, after `end` says how a limit refused it, if one did. */
 type FinScript = (turn: number, end: (how: ScriptedEnd) => void) => string | Promise<string>
 
-async function run(name: string, options: Partial<WorldOptions> & { fin: FinScript; start?: { harness?: string; model?: string }; apexOn?: string; apexAccess?: AccessTier }): Promise<Run | { refused: string }> {
+async function run(name: string, options: Partial<WorldOptions> & { fin: FinScript; start?: { harness?: string; model?: string }; apexOn?: string }): Promise<Run | { refused: string }> {
   const wakes: string[] = []
   let finConversation = ""
   let turns = 0
@@ -136,7 +132,7 @@ async function run(name: string, options: Partial<WorldOptions> & { fin: FinScri
     return "ok"
   }
   const world = new AgentsWorld({ root: join(root, name), script, now: clock, catalogs: CATALOGS, order: ["claude", "cursor", "codex", "grok", "opencode", "devin"], ladders: { cursor: [{ id: "full", name: "Full", access: "full" }] }, ...options })
-  const apex = await world.apex(options.apexOn ?? "claude", options.apexAccess ?? "auto")
+  const apex = await world.apex(options.apexOn ?? "claude", "auto")
   const started = await world.agents.start(apex.caller, { brief: { objective: "Label the snippets" }, name: "labels", clientKey: "labels", cwd: world.root, ...options.start })
   if ("refused" in started) {
     await world.close()
@@ -383,138 +379,7 @@ try {
   }
   console.log("Cursor's exact words, with no limit marked and no reading: it moves, until the date they name")
 
-  // One episode, one notice, whatever reading names its reset: on 2026-11-30 the Fins' read 1:00:00 PM from Claude
-  // Code's words and the Apex's 1:00:00.978 from its account, and the one episode was said twice.
-  {
-    const at = Date.UTC(2026, 11, 1, 21)
-    assert.equal(limitNoticeId({ harness: "claude", account: "you", until: at + 978 }, 0), limitNoticeId({ harness: "claude", account: "you", until: at }, 0), "the same notice for the same reset")
-    assert.notEqual(limitNoticeId({ harness: "claude", account: "you", until: at + 3_600_000 }, 0), limitNoticeId({ harness: "claude", account: "you", until: at }, 0), "another reset is another episode")
-    assert.ok(sameReset(at, at + 978) && !sameReset(at, at + 3_600_000) && sameReset(undefined, undefined) && !sameReset(at, undefined))
-    const held = { claude: named("personal"), codex: named("default") }
-    let finLimited = false
-    let spent!: () => void
-    const out = new Promise<void>((resolve) => (spent = resolve))
-    const r = await run("one-episode", {
-      accounts: held,
-      selected: { claude: "personal" },
-      start: { harness: "claude" },
-      fin: () => "unused",
-      script: async (turn) => {
-        // The Apex at work when its Fins run out, so it meets the limit itself, later, with its own reading.
-        if (turn.text.includes("HOLD")) {
-          await turn.world.hold(turn.conversation)
-          turn.world.endWith(turn.conversation, { limit: { resetsAt: RESET + 978 }, fail: WEEKLY })
-          return ""
-        }
-        if (turn.harness === "claude" && turn.text.includes("You're fin:") && !finLimited) {
-          finLimited = true
-          await out
-          held.claude[0]!.spentUntil = RESET
-          turn.world.endWith(turn.conversation, { limit: { resetsAt: RESET }, fail: WEEKLY })
-          return "Partial labels."
-        }
-        return "Done."
-      },
-    })
-    assert.ok(!("refused" in r))
-    const apex = r.apex.conversation
-    r.world.say(apex, "HOLD")
-    await until("the Apex at work", () => r.world.live.session(apex)?.status === "running")
-    spent()
-    const ran = () => (r.world.live.snapshot(apex)?.blocks ?? []).filter((block) => block.type === "event" && block.label.includes("ran out")).length
-    await until("the Fin's move, said", () => r.world.live.session(r.fin())?.harness === "codex" && ran() === 1, 12_000)
-    r.world.release(apex)
-    await until("the Apex's own move", () => r.world.live.session(apex)?.harness === "codex", 12_000)
-    await pause(3_500)
-    assert.equal(ran(), 1, "the episode is said once, though the Apex read its reset to the millisecond")
-    const tree = r.world.store.journalPlacement(apex)!.thread
-    assert.equal(r.world.store.limitNotices().filter(({ root }) => root === tree).length, 1, "one notice for the tree")
-    const events = (r.world.live.snapshot(apex)?.blocks ?? []).flatMap((block) => (block.type === "event" ? [block.label] : []))
-    assert.ok(events.includes("Moved to Codex"), `the Apex's move is its own line: ${JSON.stringify(events)}`)
-    await r.world.close()
-  }
-  console.log("one episode, one notice: a reset read to the second and to the millisecond is the same reset")
-
-  // Continue, and the move Mako made doesn't land (its harness wouldn't let go of the session, as on 2026-11-30): the
-  // Fin isn't left silent until the reset. The tree's notice says it waits, when it goes on by itself, and offers the
-  // next place; the press moves it, and nothing more is asked.
-  {
-    const held = { claude: named("personal"), codex: named("default") }
-    let stuck = true
-    const r = await run("unlanded", {
-      accounts: held,
-      selected: { claude: "personal" },
-      start: { harness: "claude" },
-      closing: (_binding, harness) => {
-        if (stuck && harness === "claude") throw new Error("The session's process didn't exit")
-      },
-      fin: (turn, end) => {
-        if (turn === 1) {
-          held.claude[0]!.spentUntil = RESET
-          end({ limit: { resetsAt: RESET }, fail: WEEKLY })
-          return "Partial labels."
-        }
-        return "Done."
-      },
-    })
-    assert.ok(!("refused" in r))
-    const notice = () => r.world.agents.roster(r.apex.conversation).find((agent) => agent.child?.limitNotice)?.child?.limitNotice
-    await until("the Fin held on the tree's notice", () => notice()?.waiting?.count === 1, 15_000)
-    assert.equal(r.world.live.session(r.fin())?.harness, "claude", "its move didn't land: it's where it was")
-    assert.deepEqual([notice()!.waiting!.at, notice()!.waiting!.resets], [RESET, true], "the notice names its reset, and that it goes on by itself then")
-    assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "nothing asks the person")
-    const next = await r.world.agents.nextPlace(r.apex.conversation, notice()!.id)
-    assert.equal(next?.label, "Codex", "the next place, a press away")
-    stuck = false
-    assert.equal(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), next!.choice), true, "the press is the answer")
-    await until("it moved", () => r.world.live.session(r.fin())?.harness === "codex", 12_000)
-    await until("the notice gone", () => notice() === undefined)
-    await r.world.close()
-  }
-  console.log("continue, a move that didn't land: the Fin waits on the tree's notice with its reset and the next place, a press away")
-
-  // An Apex's own agents_move is never held for an approval: below full access, under every setting, on a Fin its
-  // limit holds, it moves at once and the notice goes with it.
-  for (const choice of ["wait", "ask", "continue"] as const) {
-    const held = { claude: named("personal"), codex: named("default") }
-    let stuck = choice === "continue"
-    const r = await run(`apex-move-${choice}`, {
-      runOut: () => choice,
-      apexAccess: "ask",
-      accounts: held,
-      selected: { claude: "personal" },
-      start: { harness: "claude" },
-      // Under continue Mako's own move doesn't land here, so the Fin is still held for the Apex to move.
-      closing: (_binding, harness) => {
-        if (stuck && harness === "claude") throw new Error("The session's process didn't exit")
-      },
-      fin: (turn, end) => {
-        if (turn === 1) {
-          held.claude[0]!.spentUntil = RESET
-          end({ limit: { resetsAt: RESET }, fail: WEEKLY })
-          return "Partial labels."
-        }
-        return "Done."
-      },
-    })
-    assert.ok(!("refused" in r))
-    const notice = () => r.world.agents.roster(r.apex.conversation).find((agent) => agent.child?.limitNotice)?.child?.limitNotice
-    await until(`${choice}: the Fin held`, () => notice()?.waiting?.count === 1, 15_000)
-    stuck = false
-    // The Apex, at "ask" access, moves its own Fin: nothing is raised for the person to allow.
-    const moved = await r.world.agents.move(r.caller, { child: "labels", harness: "codex", clientKey: `move-${choice}` })
-    assert.ok(!("refused" in moved), JSON.stringify(moved))
-    assert.ok(moved.moved[0] && ["moved", "moving"].includes(moved.moved[0].state), JSON.stringify(moved))
-    await until(`${choice}: it moved`, () => r.world.live.session(r.fin())?.harness === "codex", 12_000)
-    await until(`${choice}: the notice gone`, () => notice() === undefined)
-    assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, `${choice}: nothing asked the person`)
-    assert.equal(r.world.live.snapshot(r.apex.conversation)?.permissions?.length ?? 0, 0, `${choice}: no approval card on the Apex`)
-    await r.world.close()
-  }
-  console.log("an Apex's own agents_move: never held for an approval, under wait, ask and continue")
-
-  // Continue: a limit that moves a whole tree says so once, for all of it, as a line of the Apex's transcript. Nothing
-  // asks the person anything: no card, no "Got it", no Needs you; the setting was the answer.
+  // A limit that moves a whole tree says so once, for all of it, in the Apex's row, and "Got it" ends it for good.
   {
     const held = { claude: named("personal"), codex: named("default") }
     let out = () => {}
@@ -526,7 +391,7 @@ try {
       fin: async (turn, end) => {
         if (turn > 2) return "Done."
         await spent
-        end({ limit: { resetsAt: RESET }, fail: WEEKLY })
+        end({ limit: { resetsAt: RESET }, fail: LIMIT })
         return "Partial labels."
       },
     })
@@ -536,39 +401,41 @@ try {
     await until("both to be at work", () => r.world.prompts.filter((prompt) => prompt.text.includes("You're fin:")).length === 2)
     held.claude[0]!.spentUntil = RESET
     out()
-    const tree = r.world.store.journalPlacement(r.apex.conversation)!.thread
-    const lines = () => (r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).flatMap((block) => (block.type === "event" && block.label.includes("ran out") ? [`${block.label}. ${block.detail}`] : []))
-    await until("the transcript's line", () => lines().length > 0, 8_000)
-    assert.deepEqual(lines(), [`Claude (personal) ran out until ${resetWords(RESET, clock())}. This Thread and 2 Fins moved to Codex.`], "what ran out, until when and what moved where, in one line, once")
-    assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "nothing asks the person")
-    assert.equal(r.world.agents.roster(r.apex.conversation).filter((agent) => agent.child?.limitNotice).length, 0, "no card on any Fin's entry")
-    assert.equal(r.world.store.limitNotice(tree), undefined, "and none stands for the Inbox or the phone")
+    await until("the notice", () => r.world.agents.personAsk(r.apex.conversation) !== undefined, 8_000)
+    const said = r.world.agents.personAsk(r.apex.conversation)!
+    assert.equal(said.line, `Claude (personal) ran out until ${resetWords(RESET, clock())}. This Thread and 2 Fins moved to Codex.`, "what ran out, until when and what moved where, in one line")
+    assert.deepEqual(said.ask.options?.map((option) => option.label), ["Got it"])
+    assert.equal(r.world.agents.roster(r.apex.conversation).find((agent) => agent.child?.limitNotice)?.child?.limitNotice?.harness, "claude", "it names the harness that ran out, though the Fin carrying it has left")
+    const carrying = r.world.agents.roster(r.apex.conversation).filter((agent) => agent.child?.limitNotice)
+    assert.equal(carrying.length, 1, "one notice for the tree, not a card per Fin")
     for (const agent of r.world.agents.roster(r.apex.conversation)) {
       assert.match(agent.child?.moved ?? "", /^Moved to Codex/, "a moved Fin reads moved")
       assert.notEqual(agent.child?.state?.kind === "ended" ? agent.child.state.outcome : undefined, "failed", "never failed")
     }
-    // A Fin's own question to the person is the only thing that asks.
+    // A Fin's own question to the person comes before the notice, as the desk's row and Inbox order them.
     const asked = await r.world.agents.report(r.world.caller(second.conversation!), { status: "blocked", summary: "Two label sets disagree.", question: "Keep the old labels?", options: [{ label: "Keep" }, { label: "Replace" }], clientKey: "labels-ask" })
     assert.ok(!("refused" in asked), JSON.stringify(asked))
     const passed = await r.world.agents.answer(r.caller, { to: "checks", person: true, clientKey: "to-person" })
     assert.ok(!("refused" in passed), JSON.stringify(passed))
     await until("the Fin's question", () => r.world.agents.personAsk(r.apex.conversation)?.name === "checks", 8_000)
     const first = r.world.agents.personAsk(r.apex.conversation)!
-    assert.match(first.line, /Keep the old labels\?/, "the Fin's question")
-    assert.equal(first.more, 0, "and no notice behind it")
+    assert.match(first.line, /Keep the old labels\?/, "the Fin's question, not the notice")
+    assert.equal(first.more, 1, "the notice waits behind it")
+    const seen = await r.world.agents.respond(r.apex.conversation, { fin: said.fin, ask: said.ask.id, request: "seen", option: 0 })
+    assert.ok(!("refused" in seen), JSON.stringify(seen))
+    assert.equal(r.world.agents.personAsk(r.apex.conversation)?.more, 0, "seen, the notice is gone from every surface")
+    assert.equal(r.world.prompts.filter((prompt) => prompt.text.includes("Got it")).length, 0, "and no Fin was told anything")
     await r.world.close()
   }
-  console.log("continue: a limit that moves a whole tree is one line of its transcript, what ran out, until when and what moved where, and asks nothing")
+  console.log("a limit that moves a whole tree: one notice saying what ran out, until when and what moved where; a moved Fin reads moved; Got it ends it")
 
-  // A host that stops while a notice gathers leaves it kept: the next says it once, and it still ends at its reset. Under
-  // wait its Fin is held for the reset, and the notice stands while it waits.
+  // A host that stops while a notice gathers leaves it kept: the next says it once, and it still ends at its reset.
   {
     const reset = clock() + 15_000
     const held = { claude: named("personal"), codex: named("default") }
     let spent!: () => void
     const out = new Promise<void>((resolve) => (spent = resolve))
     const r = await run("notice-restart", {
-      runOut: () => "wait",
       accounts: held,
       selected: { claude: "personal" },
       start: { harness: "claude" },
@@ -582,14 +449,13 @@ try {
     assert.ok(!("refused" in r))
     held.claude[0]!.spentUntil = reset
     spent()
-    await until("the hold", () => r.world.store.limitNotices().some(({ notice }) => notice.gathering))
+    await until("the move", () => r.finTurns().some((turn) => turn.harness === "codex"))
     const tree = r.world.store.journalPlacement(r.apex.conversation)!.thread
     assert.equal(r.world.store.limitNotice(tree), undefined, "said to nobody yet: it gathers")
     assert.equal(r.world.store.limitNotices().filter(({ notice }) => notice.gathering).length, 1, "and is kept already")
     await r.world.restart()
-    await until("the notice after a restart", () => r.world.agents.roster(r.apex.conversation).some((agent) => agent.child?.limitNotice?.waiting), 8_000)
-    assert.match(r.world.agents.roster(r.apex.conversation).find((agent) => agent.child?.limitNotice)!.child!.limitNotice!.line, /ran out until .*1 Fin waits for the reset\.$/)
-    assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "a notice asks nothing")
+    await until("the notice after a restart", () => r.world.agents.personAsk(r.apex.conversation) !== undefined, 8_000)
+    assert.match(r.world.agents.personAsk(r.apex.conversation)!.line, /ran out until .*1 Fin moved to Codex\.$/)
     assert.equal((r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).filter((block) => block.type === "event" && block.label.includes("ran out")).length, 1, "the transcript says it once")
     const shown = () => r.world.live.snapshot(r.apex.conversation)?.nativeAgents?.agents.filter((agent) => agent.child?.limitNotice).length
     await until("the Apex's snapshot to hold it", () => r.world.agents.roster(r.apex.conversation).some((agent) => agent.child?.limitNotice))
@@ -607,7 +473,6 @@ try {
     let spent!: () => void
     const out = new Promise<void>((resolve) => (spent = resolve))
     const r = await run("notice-ends", {
-      runOut: () => "wait",
       accounts: held,
       selected: { claude: "personal" },
       start: { harness: "claude" },
@@ -644,7 +509,6 @@ try {
     let spent!: () => void
     const out = new Promise<void>((resolve) => (spent = resolve))
     const r = await run("notice-early-timer", {
-      runOut: () => "wait",
       accounts: held,
       selected: { claude: "personal" },
       start: { harness: "claude" },
@@ -691,7 +555,6 @@ try {
     const out = new Promise<void>((resolve) => (spent = resolve))
     const r = await run("notice-reset", {
       now: () => now,
-      runOut: () => "wait",
       accounts: held,
       selected: { claude: "personal" },
       start: { harness: "claude" },
@@ -705,9 +568,10 @@ try {
     assert.ok(!("refused" in r))
     held.claude[0]!.spentUntil = RESET
     spent()
-    await until("the notice", () => r.world.agents.roster(r.apex.conversation).some((agent) => agent.child?.limitNotice?.waiting), 8_000)
+    await until("the notice", () => r.world.agents.personAsk(r.apex.conversation) !== undefined, 8_000)
     assert.equal(r.world.agents.roster(r.apex.conversation).filter((agent) => agent.child?.limitNotice).length, 1)
     now = RESET + 1
+    assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined)
     assert.equal(r.world.agents.roster(r.apex.conversation).filter((agent) => agent.child?.limitNotice).length, 0, "the Inbox and the phone read the roster")
     await r.world.close()
   }
@@ -718,7 +582,6 @@ try {
     const out = new Promise<void>((resolve) => (spent = resolve))
     const r = await run("notice-late", {
       now: () => now,
-      runOut: () => "wait",
       accounts: held,
       selected: { claude: "personal" },
       start: { harness: "claude" },
@@ -732,7 +595,7 @@ try {
     assert.ok(!("refused" in r))
     held.claude[0]!.spentUntil = RESET
     spent()
-    await until("the hold", () => r.world.store.limitNotices().some(({ notice }) => notice.gathering))
+    await until("the move", () => r.finTurns().some((turn) => turn.harness === "codex"))
     now = RESET + 1
     await r.world.restart()
     await until("it said", () => !r.world.store.limitNotices().some(({ notice }) => notice.gathering), 8_000)

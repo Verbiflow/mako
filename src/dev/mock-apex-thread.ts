@@ -133,11 +133,8 @@ const CHILDREN: ChildFixture[] = ([
 ] satisfies ChildFixture[]).map((fixture): ChildFixture => (QUIET_APEX ? { ...fixture, state: { kind: "ended", outcome: "done", reason: "Finished, with its PR on your branch." } } : DECISIONS_SCENE && DECIDED.has(fixture.name) ? { ...fixture, state: DECIDED.get(fixture.name)! } : QUIET_SCENE && fixture.name === "outbox" ? { ...fixture, state: QUIET_STATE } : OVERVIEW_STATES.has(fixture.name) ? { ...fixture, state: OVERVIEW_STATES.get(fixture.name)! } : fixture)).concat(PLACED_SCENE ? [PLACED_FIXTURE] : [])
 
 /**
- * `&fins=limit`: the tree on 2026-11-05, as the host says it under continue. Cursor ran out: three of its Fins moved to
- * Claude Code, one had nowhere to go and stopped with its work unfinished. The Apex's transcript says it in one line,
- * and nothing asks the person. Its Apex moved a Fin itself too (`agents_move`): once refused, then moved.
- * `&runout=wait` (or ask): the same tree with the person's wait. Two Fins wait for Cursor's reset, and the first carries
- * the tree's one notice, with the reset and the next place.
+ * `&fins=limit`: the tree on 2026-11-05, as the host says it. Cursor ran out: three of its Fins moved to Claude Code,
+ * one had nowhere to go and stopped with its work unfinished, and the first moved carries the tree's one notice.
  */
 /**
  * `&ask=move` or `&ask=back`: the Apex's own agent asks, below full access, to move its Thread or bring it back;
@@ -145,33 +142,20 @@ const CHILDREN: ChildFixture[] = ([
  */
 const ASK_SCENE = new URLSearchParams(globalThis.location?.search).get("ask")
 const LIMIT_SCENE = new URLSearchParams(globalThis.location?.search).get("fins") === "limit"
-const LIMIT_WAITS = LIMIT_SCENE && ["wait", "ask"].includes(new URLSearchParams(globalThis.location?.search).get("runout") ?? "")
 /** `&shiver=moves`: the Shiver changed outside the Apex's turns, said as lines in its transcript (`membershipLine`). */
 const MOVES_SCENE = new URLSearchParams(globalThis.location?.search).get("shiver") === "moves"
 const LIMIT_UNTIL = "Sun 12:00 AM PST"
 const LIMIT_MOVED = `Moved to Claude Code: Cursor is at its limit until ${LIMIT_UNTIL}`
 const LIMIT_OUT = `Out of accounts until ${LIMIT_UNTIL}: Cursor and Claude Code (work)`
 const LIMIT_RAN = `Cursor ran out until ${LIMIT_UNTIL}`
-const LIMIT_DID = LIMIT_WAITS ? "2 Fins wait for the reset." : "3 Fins moved to Claude Code. 1 Fin has nowhere to go. 7 reports are waiting for their Apex."
-/** Sunday's midnight, three days on: the reset the waiting Fins go on at by themselves. */
-const LIMIT_RESET = Date.now() + 3 * 24 * 60 * 60_000
-const LIMIT_NOTICE = { id: "limit:cursor::1793923200000", harness: "cursor", line: `${LIMIT_RAN}. ${LIMIT_DID}`, waiting: { count: 2, at: LIMIT_RESET, resets: true, version: "1ead1ead-7a00-4000-8000-000000000001" } }
+const LIMIT_DID = "3 Fins moved to Claude Code. 1 Fin has nowhere to go. 7 reports are waiting for their Apex."
+const LIMIT_NOTICE = { id: "limit:cursor::1793923200000", harness: "cursor", line: `${LIMIT_RAN}. ${LIMIT_DID}` }
 /** What each Fin of the scene becomes: a moved one runs on Claude Code now, and the one that couldn't stays on Cursor. */
-const LIMIT_FINS = new Map<string, (entry: NativeAgent) => NativeAgent>(LIMIT_WAITS ? [
-  ["sheet-motion", (entry) => ({ ...entry, provider: "cursor", model: "composer-2.5", child: { ...entry.child!, limitNotice: LIMIT_NOTICE, state: { kind: "idle" } } })],
-  ["share-sheet", (entry) => ({ ...entry, provider: "cursor", model: "composer-2.5", child: { ...entry.child!, state: { kind: "idle" } } })],
-] : [
-  ["sheet-motion", (entry) => ({ ...entry, provider: "claude", model: "claude-opus-5-5", child: { ...entry.child!, moved: LIMIT_MOVED, state: { kind: "working", step: "Edit src/web-client/sheet.tsx" } } })],
+const LIMIT_FINS = new Map<string, (entry: NativeAgent) => NativeAgent>([
+  ["sheet-motion", (entry) => ({ ...entry, provider: "claude", model: "claude-opus-5-5", child: { ...entry.child!, moved: LIMIT_MOVED, limitNotice: LIMIT_NOTICE, state: { kind: "working", step: "Edit src/web-client/sheet.tsx" } } })],
   ["share-sheet", (entry) => ({ ...entry, provider: "claude", model: "claude-opus-5-5", child: { ...entry.child!, moved: LIMIT_MOVED, state: { kind: "working", step: "Read src/web-client/share.tsx" } } })],
   ["hunks", (entry) => ({ ...entry, provider: "cursor", model: "composer-2.5", child: { ...entry.child!, moved: LIMIT_OUT, state: { kind: "ended", outcome: "stopped", reason: LIMIT_OUT, unfinished: true } } })],
 ])
-/** The Apex's own moves of a Fin: once refused, in the words a harness that wouldn't let go said on 2026-11-30, then moved. */
-const APEX_MOVES = [
-  { type: "tool" as const, id: "apex-move-refused", name: "mcp__mako__agents_move", toolKind: "other" as const, title: "mako: agents move", input: JSON.stringify({ child: "dictation", harness: "codex", clientKey: "dictation-codex" }),
-    output: `refused: unavailable\n${JSON.stringify({ refused: "unavailable", why: "dictation stayed on Claude Code: Its harness wouldn't let go of it. Nothing changed; ask again to move it." })}`, status: "failed" as const },
-  { type: "tool" as const, id: "apex-move-moved", name: "mcp__mako__agents_move", toolKind: "other" as const, title: "mako: agents move", input: JSON.stringify({ child: "dictation", harness: "codex", clientKey: "dictation-codex-2" }),
-    output: JSON.stringify({ moved: [{ child: "dictation", name: "dictation", from: "claude", harness: "codex", state: "moved", hears: "dictation takes what waited for it there now, with its whole conversation." }] }), status: "completed" as const },
-]
 
 function childThread(index: number): string {
   return CHILDREN[index]?.placed ? PLACED_THREAD : `1ead1ead-3000-4000-8000-${String(index + 1).padStart(12, "0")}`
@@ -619,7 +603,7 @@ export function apexSnapshot(): LiveSnapshot {
       ...afternoon.flatMap((wake) => wake.blocks),
       { type: "user", text: wake.text, requestId: wake.id },
       { type: "text", text: "Push wording's tone is yours to pick; Thread list swipe finished with its PR." },
-      ...(LIMIT_SCENE ? [{ type: "event" as const, label: LIMIT_RAN, detail: LIMIT_DID }, ...(LIMIT_WAITS ? [] : APEX_MOVES)] : []),
+      ...(LIMIT_SCENE ? [{ type: "event" as const, label: LIMIT_RAN, detail: LIMIT_DID }] : []),
       ...(MOVES_SCENE
         ? [
             { type: "event" as const, ...membershipLine({ kind: "moved", fin: "Composer chips on iPad", to: "Moved to Claude Code (work)", why: "personal is at its limit until 12:31 AM" }) },

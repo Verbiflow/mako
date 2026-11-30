@@ -150,8 +150,6 @@ export interface WorldOptions {
   stopping?: () => boolean
   /** Test override for the wait before Mako continues a turn its exit cut short. */
   autoContinueDelayMs?: number
-  /** A harness's real driver in place of its scripted one: a proof that runs that harness's own CLI (`prove-run-out.ts`). */
-  real?: Partial<Record<string, ProviderLiveDriver>>
   /** A harness closing a session, awaited before it's closed (a switch retiring its source, say). */
   closing?: (binding: string, harness: string) => Promise<void> | void
   /** Each scripted harness keeps its own transcript on disk, a user entry for each prompt it takes, which `history` reads. */
@@ -351,7 +349,7 @@ export class AgentsWorld {
     this.jobs = this.options.noRoomWatch ? new WithoutRoomWatch() : new HostJobs()
     const admission = this.options.accounts ? this.admission() : undefined
     const drivers = new Map<string, AdmittedLiveDriver>(HARNESSES.map((harness) => {
-      const driver = this.options.real?.[harness] ?? this.driver(harness)
+      const driver = this.driver(harness)
       return [harness, admission ? withExecutionAdmission(driver, admission) : driver]
     }))
     const live = new LiveConversations({
@@ -361,8 +359,6 @@ export class AgentsWorld {
       appPath: this.root,
       root: join(this.root, "journals"),
       driver: (provider) => drivers.get(provider),
-      // A real harness's launch reads the person's MCP servers: a sealed home has none.
-      ...(this.options.real && { mcpSnapshot: async (cwd: string) => ({ cwd, generatedAt: Date.now(), servers: [], providers: [] }) }),
       history: async (path) => {
         const ref = this.options.catalog?.ref(path)
         if (ref) return this.options.catalog!.page(path)
