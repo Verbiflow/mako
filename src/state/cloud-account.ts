@@ -1,5 +1,6 @@
 import { toast } from "sonner"
 import type { JoinedDevice } from "@mako/host/contracts/account-devices"
+import type { SignInHolders } from "@mako/host/contracts/sign-in-holders"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { createHook, createStore } from "@/state/store"
@@ -29,10 +30,13 @@ type Action =
   | `end-browser:${string}`
   | "end-browsers"
   | "share-sign-ins"
+  | `take-back:${string}`
 
 interface CloudAccountState {
   account?: CloudAccount
   devices?: { list: CloudDevice[]; current: string }
+  /** Which device holds each harness's sign-in or key: what each device's row says it holds. */
+  holders?: SignInHolders
   browsers?: CloudBrowserSession[]
   /** Whether this Mac's harness sign-ins are shared with the cloud; the host pushes `cloud-sign-ins` as each is sent. */
   signIns?: CloudSignInsState
@@ -115,6 +119,20 @@ export const cloudAccount = {
         cloudAccountStore.set({ failure: { action: "devices", message: error instanceof Error ? error.message : String(error) } })
     }
   },
+
+  /** Quietly, like the devices: what each device holds, for its row. */
+  async loadHolders() {
+    if (!hasBridge()) return
+    const holders = await getMako().cloudSignInHolders().catch(() => undefined)
+    if (holders) cloudAccountStore.set({ holders })
+  },
+
+  /** Takes a harness's sign-in back from one device: rotated, so what that device holds stops working there. */
+  takeSignInBack: (harness: string, deviceId: string) =>
+    run(`take-back:${harness}:${deviceId}`, async () => {
+      await getMako().cloudSignInTakeBack(harness, deviceId)
+      await cloudAccount.loadHolders()
+    }),
 
   removeDevice: (id: string) =>
     run(`remove:${id}`, async () => {

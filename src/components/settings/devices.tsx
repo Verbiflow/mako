@@ -1,3 +1,4 @@
+import { localWords } from "@mako/protocol/computer-words"
 import { Fragment, useEffect, useState, type ComponentType, type ReactNode } from "react"
 import { everyWhileShown } from "@/lib/window-shown"
 import { ArrowUpRightIcon, CheckIcon, CopyIcon, GlobeIcon, LaptopIcon, MonitorSmartphoneIcon, PlusIcon, ServerIcon, TerminalIcon } from "lucide-react"
@@ -73,6 +74,10 @@ export interface DevicesProps {
   onAdding?(adding: boolean): void
   openUrl(url: string): void
   Sheet: ComponentType<MachineSheetProps>
+  /** What each device holds of the account's harness sign-ins, by device: names to show, and whether it can be taken back. */
+  holds?: ReadonlyMap<string, ReadonlyArray<{ harness: string; name: string; kind: "sign-in" | "key" }>>
+  /** Takes a sign-in back from a device (a lost one, or one that isn't the person's any more). */
+  onTakeBack?(harness: string, deviceId: string): void
 }
 
 /** What holds Add a machine: a dialog in a window, a sheet from the bottom on a phone. It draws the title. */
@@ -128,6 +133,8 @@ export function Devices(props: DevicesProps) {
       key={device.id}
       form={form}
       device={device}
+      holds={props.holds?.get(device.id)}
+      onTakeBack={props.onTakeBack ? (harness) => props.onTakeBack!(harness, device.id) : undefined}
       current={device.id === current}
       currentLabel={props.currentLabel}
       reach={device.id === current ? props.currentReach : undefined}
@@ -284,6 +291,8 @@ function DeviceRow({
   busy,
   onConfirm,
   onRemove,
+  holds,
+  onTakeBack,
 }: {
   form: DevicesProps["form"]
   device: DeviceRecord
@@ -298,6 +307,8 @@ function DeviceRow({
   busy: boolean
   onConfirm: (confirming: boolean) => void
   onRemove: () => void
+  holds?: ReadonlyArray<{ harness: string; name: string; kind: "sign-in" | "key" }>
+  onTakeBack?: (harness: string) => void
 }) {
   const family = deviceFamily(device.kind)
   const Icon = FAMILY_ICONS[family]
@@ -342,6 +353,29 @@ function DeviceRow({
             <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", touch && "mt-[5px]", HEALTH_DOTS[health.state])} />
             <span className={touch ? "min-w-0 text-pretty" : "truncate"}>{standing}</span>
           </p>
+          {holds?.length ? (
+            <p data-device-holds className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-label text-faint">
+              <span>{localWords("Signed in to")}</span>
+              {holds.map((held) =>
+                current || held.kind === "key" || !onTakeBack ? (
+                  <span key={held.harness} title={held.kind === "key" ? localWords(`${held.name}'s key came from this device. Revoke it with ${held.name} to cut it.`) : undefined}>
+                    {held.name}
+                  </span>
+                ) : (
+                  <button
+                    key={held.harness}
+                    type="button"
+                    data-take-back={held.harness}
+                    className="px-1 hover:bg-fill-hover hover:text-foreground"
+                    title={localWords(`Take ${held.name}'s sign-in back from ${device.name}: it stops working there, and your other devices keep it`)}
+                    onClick={() => onTakeBack(held.harness)}
+                  >
+                    {held.name} ×
+                  </button>
+                )
+              )}
+            </p>
+          ) : null}
           {joined ? (
             <p data-device-joined className={cn("text-label text-faint", touch ? "text-pretty" : "truncate")} title={joined}>
               {joined}

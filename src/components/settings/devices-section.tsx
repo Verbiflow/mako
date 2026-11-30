@@ -1,3 +1,4 @@
+import { useThreads } from "@/state/thread-store"
 import { useEffect, useMemo } from "react"
 import { XIcon } from "lucide-react"
 import { Devices, type MachineSheetProps } from "@/components/settings/devices"
@@ -55,6 +56,23 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
     return watchAccountDetail("devices", state.account.id)
   }, [connection, state.account.id])
   useEffect(() => () => cloudAccount.addingMachine(false), [])
+  const holders = useCloudAccount((store) => store.holders)
+  const names = useThreads((store) => store.descriptors)
+  useEffect(() => {
+    if (connection === "connected") void cloudAccount.loadHolders()
+  }, [connection, devices])
+  // What each device holds, by name: a sign-in more than one device holds is offered back from each but this Mac.
+  const holds = useMemo(() => {
+    const byDevice = new Map<string, Array<{ harness: string; name: string; kind: "sign-in" | "key" }>>()
+    for (const holder of holders?.holders ?? [])
+      for (const device of holder.devices) {
+        const name = names.find((entry) => entry.provider === holder.harness)?.displayName ?? holder.harness
+        const list = byDevice.get(device) ?? []
+        if (!list.some((held) => held.harness === holder.harness)) list.push({ harness: holder.harness, name, kind: holder.kind })
+        byDevice.set(device, list)
+      }
+    return byDevice
+  }, [holders, names])
   const counts = usePlaceCounts()
   const list = useMemo<CloudDevice[]>(() => devices?.list ?? [current], [devices, current])
   // The account's word on each device counts only while this Mac's link to the account is up (`deviceEvidence`).
@@ -80,6 +98,8 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       onAdding={(adding) => cloudAccount.addingMachine(adding)}
       openUrl={(url) => void desktop.openUrl(url)}
       Sheet={MachineDialog}
+      holds={holds}
+      onTakeBack={(harness, deviceId) => void cloudAccount.takeSignInBack(harness, deviceId)}
     />
   )
 }

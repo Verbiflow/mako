@@ -436,6 +436,8 @@ const replays = [
   "mako:cloud-sign-ins-share",
   /** Taking the account's sign-in a second time finds it taken. */
   "mako:cloud-sign-ins-take",
+  /** Taking a sign-in back from a device a second time finds it gone. */
+  "mako:cloud-sign-in-take-back",
   /** The same word for a project twice is one: a sync after sends only what changed, by its hash. */
   "mako:cloud-carried-files-decide",
   /** Keeping a file on this Mac, or copying it again, a second time is the same end state. */
