@@ -44,7 +44,7 @@ function routes(thread: PrimerThread): string {
     "- Prefer pull_request_open to open or update this branch's pull request, and pull_request_status for its checks, reviews and failed logs: they do what the Git sidebar's buttons do. Prefer pull_request_merge to merge; gh pr merge is refused.",
     thread.noRecipe ? APP_LINE.none : APP_LINE.recipe,
     "- Prefer agents_start for background, parallel, or another harness: an agent started from the shell isn't a Fin the person can open and steer, and nothing wakes you when it ends.",
-    ...thread.computer ? ["- Prefer the js tool on mako-computer for the browser, the screen and Mac apps, here or on the person's other devices (control.device), over osascript, screencapture, open -a or a browser library of your own: it shares targets and recordings with the person's view of this Thread."] : [],
+    ...thread.computer ? ["- Prefer the js tool on mako-computer for the browser, the screen and Mac apps, over osascript, screencapture, open -a or a browser library of your own: it shares targets and recordings with the person's view of this Thread."] : [],
     "- Prefer Mako's own tools to change Mako for the person: thread renames, archives or files this Thread under an Apex, settings, automation for recurring work (never a crontab), apex for Apexes. Never tell them to click what a tool does.",
     `- Prefer show for media the person should see: ${SHOW_MEDIA_LINE}`,
     "- Prefer thread_history for what this Thread, in any harness, and the threads it referenced already said and did, read whole, instead of guessing.",

@@ -1332,7 +1332,7 @@ export function apexSystem(peers: readonly Peer[], devices: readonly PlaceDevice
       ? `The person's other ${APEX_WORD}es (agents_list scope apexes has what each covers and doesn't): ${named.join("; ")}${more}. Work that's theirs goes to them with agents_send kind handoff, everything they need in one message; a question only they can answer, kind ask; news that changes their work, kind fyi, which wakes nobody.`
       : `You're the person's only ${APEX_WORD} here.`,
     devices.length
-      ? `Their other devices: ${devices.map((device) => (device.platform ? `${device.name} (${device.platform})` : device.name)).join(", ")}. To look at one, record or briefly drive something there, run a command or move a file, call js on mako-computer with control.device("<name>") yourself (control.devices() lists them; looking needs no more access, acting needs full access). Its error says whether anything ran: when it says that isn't known, look (observe, status) before repeating it. Start a ${FIN_WORD} there with agents_start place: device:<name> only for work that runs on its own, such as a build or a suite.`
+      ? `Their other devices: ${devices.map((device) => (device.platform ? `${device.name} (${device.platform})` : device.name)).join(", ")}. Start a ${FIN_WORD} on one with agents_start place: device:<name> only when the work needs that device.`
       : undefined,
     PROOF_OF_DONE,
   ].filter(Boolean).join("\n")
