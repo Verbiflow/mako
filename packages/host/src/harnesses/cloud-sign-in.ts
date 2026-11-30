@@ -49,6 +49,12 @@ export interface CloudSignInCapability {
    * that stays on this Mac, and what does go to the cloud instead.
    */
   unshared?: string
+  /**
+   * On a Mac with no sign-in of this harness, writes a key the account holds (its own shape, a key that doesn't rotate)
+   * where the harness reads it under `env`, and true once it's there; false, writing nothing, when a sign-in is
+   * there already or the payload isn't this harness's.
+   */
+  adopt?(payload: CloudSignInPayload, env: NodeJS.ProcessEnv): Promise<boolean>
   /** Writes `payload` where the harness reads it, replacing what an earlier install wrote. */
   install(payload: CloudSignInPayload, place: CloudSignInPlace): Promise<void>
   /** Takes back what `install` wrote, signing the harness out; true when there was something to take. */

@@ -160,6 +160,12 @@ export const github = {
   /** Resolves once the sign-in started here ends, confirmed by GitHub or not. */
   signInFinished: () => getMako().githubSignInFinished(),
   cancelSignIn: () => getMako().githubSignInCancel(),
+  /** Signs gh in with the account's GitHub token, then reads gh's standing again. */
+  async signInFromAccount() {
+    const end = await getMako().githubSignInAccount()
+    if (end.signedIn) await github.reloadStatus()
+    return end
+  },
   openPage: (url: string) => getMako().openUrl(url),
 
   /** Reads who `gh` is signed in as again, past what was read before: after a sign-in here. */

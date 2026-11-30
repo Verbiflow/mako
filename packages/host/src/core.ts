@@ -74,7 +74,7 @@ import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
 import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf } from "./conversations/index.js"
-import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, type ConversationMcp } from "./tools/index.js"
+import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -1067,6 +1067,18 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     log: (message, fields) => hostLog("preferences", message, fields),
   })
   declarePreferenceMethods(methods, preferences)
+  // The MCP servers that carry no secret follow the account: what this Mac has goes up, what it lacks is installed in
+  // each harness that takes MCP writes. Never on a cloud machine, whose harnesses come from its image.
+  if (config.machineAgentFd === undefined) {
+    const mcpAccount = new McpAccount({
+      sync: tools.mcpSync,
+      editable: (provider) => harnesses.tools.mcpEditing.get(provider)?.imports === true,
+      read: () => preferences.value("mcp.servers") ?? [],
+      write: async (servers) => void (await preferences.set("mcp.servers", servers)),
+      file: join(environment.userRoot, "mcp-account.json"),
+    })
+    shell.jobs.every("follow the account's MCP servers", 10 * 60_000, async () => void (await mcpAccount.follow(await tools.mcp.discover(homedir()))), { firstAfterMs: 90_000 })
+  }
   // What the person's Fins run on, by harness, and what they use there themselves: read by every window and the web
   // app. What follows the account comes from it; this device's own number of Fins and last-used models stay here.
   const finDefaults = new FinDefaultsStore(join(environment.userRoot, "fin-defaults.json"), preferences)
@@ -2464,6 +2476,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     secrets,
     recordHelperRun: helperRuns.record,
     person: shell.machineGitHubPerson,
+    accountGitHub: async () => (await late.cloud?.githubTokenForDevice?.()) ?? null,
     harnessOrder: {
       read: () => preferences.value("harnessOrder"),
       has: () => preferences.has("harnessOrder"),

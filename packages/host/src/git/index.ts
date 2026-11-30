@@ -5,6 +5,7 @@ import type { DomainSecrets } from "../base/host-secrets.js"
 import { installGitIpc, openUtilityModels, type GitTab, type HarnessOrderPreference } from "./methods.js"
 import { UtilityWork } from "./utility-work.js"
 import type { RecordHelperRun } from "./helper-tally.js"
+import { localWords } from "@mako/protocol/computer-words"
 import { GitHubSignIn } from "./github-sign-in.js"
 import { installGitHubCli } from "./github-cli-install.js"
 import { forgetGitHubReads, githubApi, githubStatus, githubViewer, listPulls, listRemoteBranches, pullForBranch, repoAvatar, userAvatar, type CreatePullOptions } from "./github.js"
@@ -40,12 +41,14 @@ export interface GitMethodsDeps {
   recordHelperRun?: RecordHelperRun
   /** On a cloud machine: whether its pull requests go as its person, asked before each write (`pull-requests.ts`). */
   person?: PersonOf
+  /** The person's GitHub token from their account, for this Mac's gh: what a new Mac signs gh in with in one click. */
+  accountGitHub?: () => Promise<{ token: string; login: string } | null>
   /** The harness order as it follows the person's account (`HarnessOrderPreference`). */
   harnessOrder?: HarnessOrderPreference
 }
 
 /** Status, staging, commits and their drafts, and the pull requests of the tab in front. Its utility models' work, for what else asks a fast model (`UtilityRunWhen`). */
-export function declareGitMethods(methods: MethodTable, { worktrees, withHost, git, environment, secrets, recordHelperRun, person, harnessOrder }: GitMethodsDeps): UtilityWork {
+export function declareGitMethods(methods: MethodTable, { worktrees, withHost, git, environment, secrets, recordHelperRun, person, harnessOrder, accountGitHub }: GitMethodsDeps): UtilityWork {
   const models = openUtilityModels(environment, secrets, recordHelperRun)
   const avatars = join(environment.dataRoot, "avatars")
   const pullSearch = new PullRequestSearch()
@@ -64,6 +67,12 @@ export function declareGitMethods(methods: MethodTable, { worktrees, withHost, g
   })
   methods.handle("mako:github-sign-in-finished", () => signIn.finished())
   methods.handle("mako:github-sign-in-cancel", () => signIn.cancel())
+  // A new Mac signs gh in with the GitHub token the person already gave their account: one click, no code to enter.
+  methods.handle("mako:github-sign-in-account", async () => {
+    const taken = await accountGitHub?.()
+    if (!taken) throw new Error(localWords("Your account keeps no GitHub token for this Mac to use"))
+    return signIn.withToken(taken.token)
+  })
   methods.handle("mako:pull-request", () => withHost((h) => pullForBranch(h.gitWorkspace)))
   methods.handle("mako:pull-requests", (limit?: number) => withHost((h) => listPulls(h.gitWorkspace, limit)))
   /** Any pull request of the repository by number, title, head branch or author, for the composer's `#`. */

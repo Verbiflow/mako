@@ -87,6 +87,7 @@ import {
   type CloudSignInHarness,
   type CloudSignInListing,
 } from "../contracts/cloud-sign-ins.js"
+import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import { clipReason, CloudRepositorySchema, type CloudRepository, type GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudCarriedFileSchema, type CloudCarriedFile } from "../contracts/cloud-carried-files.js"
@@ -388,7 +389,16 @@ const GitHubAccessAnswerSchema = z.object({
 })
 
 /** A saved key the account gives a desktop to keep (`POST …/sign-ins/:harness/take`): a key account's key alone. */
-const TakenKeySchema = z.object({ payload: z.object({ savedApiKey: z.string().min(1).max(4096) }) })
+/** The person's GitHub token as a desktop takes it (`POST …/github-token/take`). */
+const TakenGitHubTokenSchema = z.object({ token: z.string().min(1), login: z.string().min(1) })
+
+const TakenKeySchema = z.object({
+  payload: z.union([
+    z.object({ savedApiKey: z.string().min(1).max(4096) }).strict(),
+    z.object({ apiKey: z.string().min(1).max(4096), expiresAt: z.string().optional(), email: z.string().optional() }).strict(),
+    z.object({ credentials: z.string().min(1).max(16_384) }).strict(),
+  ]),
+})
 
 export class CloudAccountError extends Error {
   constructor(message: string) {
@@ -1027,9 +1037,11 @@ export class CloudAccounts {
   }
 
   /** A saved API key another device gave the account's machines, for this Mac to keep; null when there's none. */
-  async takeKeySignIn(harness: CloudSignInHarness): Promise<string | null> {
+  async takeKeySignIn(harness: CloudSignInHarness): Promise<TakenKey | null> {
     const response = await this.#call("sign-ins.take", "POST", `${this.#signInsPath()}/${harness}/take`, undefined, false, [404])
-    return response.status === 404 ? null : TakenKeySchema.parse(await response.json()).payload.savedApiKey
+    if (response.status === 404) return null
+    const { payload } = TakenKeySchema.parse(await response.json())
+    return "savedApiKey" in payload ? { kind: "saved", key: payload.savedApiKey } : { kind: "native", payload }
   }
 
   /** This Mac no longer keeps the sign-in: the account's other devices that hold it keep it, and the last takes it away. */
@@ -1046,6 +1058,13 @@ export class CloudAccounts {
   }
 
   /** "Open pull requests as me": who the account's own GitHub token belongs to, or null while it's off. Never the token. */
+  /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none it can take. */
+  async takeGitHubToken(): Promise<{ token: string; login: string } | null> {
+    if ((await this.signInsBlocked()) !== undefined) return null
+    const response = await this.#call("github-token.take", "POST", `${this.#accountPath()}/github-token/take`, undefined, false, [404])
+    return response.status === 404 ? null : TakenGitHubTokenSchema.parse(await response.json())
+  }
+
   async githubToken(): Promise<GitHubTokenListing | null> {
     const response = await this.#call("github-token.read", "GET", `${this.#accountPath()}/github-token`)
     return GitHubTokenAnswerSchema.parse(await response.json()).token

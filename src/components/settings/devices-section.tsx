@@ -67,7 +67,7 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
     const byDevice = new Map<string, Array<{ harness: string; name: string; kind: "sign-in" | "key" }>>()
     for (const holder of holders?.holders ?? [])
       for (const device of holder.devices) {
-        const name = names.find((entry) => entry.provider === holder.harness)?.displayName ?? holder.harness
+        const name = holder.harness === "github" ? "GitHub" : (names.find((entry) => entry.provider === holder.harness)?.displayName ?? holder.harness)
         const list = byDevice.get(device) ?? []
         if (!list.some((held) => held.harness === holder.harness)) list.push({ harness: holder.harness, name, kind: holder.kind })
         byDevice.set(device, list)

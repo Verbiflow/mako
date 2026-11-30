@@ -362,6 +362,15 @@ export const devinCloudSignIn: CloudSignInCapability = {
     return { label: null, expiresAt: null, payload: { credentials: contents } }
   },
   remove: (place) => removeSecret(place, join(".local", "share", "devin", "credentials.toml")),
+  /** A new Mac's Devin, from the account: its credentials file written as Devin writes it, only where there's none. */
+  async adopt(payload, env) {
+    const signIn = DevinSignInSchema.safeParse(payload)
+    if (!signIn.success || !devinCredential(signIn.data.credentials, "windsurf_api_key")) return false
+    const path = credentialsPath(env)
+    if ((await readFile(path, "utf8").catch(() => null)) !== null) return false
+    await publishFile(path, signIn.data.credentials, { mode: 0o600, dirMode: 0o700 })
+    return true
+  },
   async install(payload, place) {
     const signIn = DevinSignInSchema.safeParse(payload)
     if (!signIn.success || !devinCredential(signIn.data.credentials, "windsurf_api_key")) throw new Error("Devin's sign-in has no key")

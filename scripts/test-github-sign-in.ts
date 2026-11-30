@@ -49,6 +49,28 @@ ${outcome === "confirm" ? "exit 0" : outcome === "refuse" ? 'echo "authenticatio
   assert.equal((await cancelled.finished()).signedIn, false)
   await assert.rejects(new GitHubSignIn({ executable: async () => null, done: async () => {} }).start(), /isn't installed/)
   console.log("ok  a sign-in can be cancelled, and without gh it says so")
+
+  // A new Mac: gh signed in with the token the person's account holds, on its input, never on its command line.
+  const tokens = join(root, "tokens")
+  const withToken = join(root, "gh-token")
+  await writeFile(withToken, `#!/bin/sh
+echo "$*" >> ${JSON.stringify(runs)}
+if [ "$1 $2" = "auth setup-git" ]; then exit 0; fi
+read token
+echo "$token" > ${JSON.stringify(tokens)}
+exit 0
+`)
+  await chmod(withToken, 0o755)
+  await writeFile(runs, "")
+  let read = 0
+  const account = new GitHubSignIn({ executable: async () => withToken, done: async () => void (read += 1) })
+  assert.deepEqual(await account.withToken("github_pat_test_fixture_token"), { signedIn: true })
+  assert.equal((await readFile(tokens, "utf8")).trim(), "github_pat_test_fixture_token")
+  const lines = (await readFile(runs, "utf8")).trim().split("\n")
+  assert.deepEqual(lines, ["auth login --with-token --hostname github.com --git-protocol https", "auth setup-git --hostname github.com"])
+  assert.ok(!lines.join("\n").includes("github_pat_"), "never an argument")
+  assert.equal(read, 1)
+  console.log("ok  the account's GitHub token signs gh in on its input, and Git uses it")
 } finally {
   await rm(root, { recursive: true, force: true })
 }
