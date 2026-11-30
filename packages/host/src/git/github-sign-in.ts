@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process"
+import { endChildInput } from "@mako/sessions/child-input"
 import { errorMessage } from "../base/error-message.js"
 import { findExecutable } from "../base/executable.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -68,7 +69,7 @@ export class GitHubSignIn {
     child.stdout?.on("data", read)
     child.stderr?.on("data", read)
     // It waits for Enter before opening the page; nothing here presses it but this.
-    child.stdin?.end("\n")
+    endChildInput(child, "\n")
     const lapse = setTimeout(() => child.kill(), CODE_LIFETIME_MS)
     lapse.unref()
     const ended = new Promise<GitHubSignInEnd>((resolve) => {
