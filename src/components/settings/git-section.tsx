@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { RotateCcwIcon } from "lucide-react"
 import { Action, Keys, ListCard, Segmented, SettingRow, Toggle } from "@/components/ui/kit"
 import { commitAttribution, useCommitAttribution } from "@/state/commit-attribution"
@@ -13,9 +13,7 @@ import { PullRequestsAsMe } from "./pull-requests-as-me"
 import { desktopGitHubTokens } from "@/state/github-token"
 import { desktopGitHubAuthorships } from "@/state/github-authorship"
 import { useGitHub } from "@/state/github"
-
-/** GitHub on this Mac, loaded as Settings › Git opens rather than with the window. */
-const GitHubOnThisMac = lazy(() => import("./github-sign-in").then((module) => ({ default: module.GitHubOnThisMac })))
+import { GitHubOnThisMac } from "./github-sign-in"
 
 /** Settings › Git: GitHub on this Mac, what writes commit messages, who cloud commits and pull requests are from, and worktrees. How Changes looks is its own panel's menu. */
 export function GitSection() {
@@ -23,9 +21,7 @@ export function GitSection() {
   const repository = useGitHub((state) => state.status?.repo)
   return (
     <div className="flex flex-col gap-8">
-      <Suspense fallback={null}>
-        <GitHubOnThisMac />
-      </Suspense>
+      <GitHubOnThisMac />
       <CommitMessages />
       <AgentCommits />
       <PullRequestsAsMe tokens={desktopGitHubTokens} authorships={desktopGitHubAuthorships} repository={repository} />

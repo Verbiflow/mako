@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { Action, ListCard, SettingRow } from "@/components/ui/kit"
 import { Spinner } from "@/components/ui/spinner"
 import { github, useGitHub } from "@/state/github"
+import { githubConnect } from "@/state/github-connect"
 import { desktopGitHubTokens, useGitHubToken } from "@/state/github-token"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -25,11 +26,11 @@ export function GitHubOnThisMac() {
   const start = async () => {
     setStep({ kind: "starting" })
     try {
-      const { code, url } = await github.startSignIn()
+      const { code, url } = await githubConnect.startSignIn()
       await navigator.clipboard.writeText(code).catch(() => undefined)
       setStep({ kind: "code", code, url, copied: true })
-      await github.openPage(url)
-      const end = await github.signInFinished()
+      await githubConnect.openPage(url)
+      const end = await githubConnect.signInFinished()
       if (end.signedIn) {
         setStep({ kind: "idle" })
         await github.reloadStatus()
@@ -42,7 +43,7 @@ export function GitHubOnThisMac() {
   const install = async () => {
     setStep({ kind: "installing" })
     try {
-      await github.installCli()
+      await githubConnect.installCli()
       setStep({ kind: "idle" })
     } catch (error) {
       setStep({ kind: "failed", reason: error instanceof Error ? error.message : String(error) })
@@ -51,7 +52,7 @@ export function GitHubOnThisMac() {
   const fromAccount = async () => {
     setStep({ kind: "starting" })
     try {
-      const end = await github.signInFromAccount()
+      const end = await githubConnect.signInFromAccount()
       if (end.signedIn) {
         setStep({ kind: "idle" })
         toast.success(localWords("GitHub is connected on this Mac"))
@@ -61,7 +62,7 @@ export function GitHubOnThisMac() {
     }
   }
   const cancel = async () => {
-    await github.cancelSignIn().catch(() => undefined)
+    await githubConnect.cancelSignIn().catch(() => undefined)
     setStep({ kind: "idle" })
   }
   const description = signedIn
@@ -98,7 +99,7 @@ export function GitHubOnThisMac() {
               >
                 {step.copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
               </Action>
-              <Action size="xs" tone="outline" onClick={() => void github.openPage(step.url)}>
+              <Action size="xs" tone="outline" onClick={() => void githubConnect.openPage(step.url)}>
                 Open GitHub
               </Action>
               <Spinner className="size-3.5 text-faint" />
