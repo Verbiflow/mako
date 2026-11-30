@@ -66,7 +66,7 @@ export interface FallbackInput {
   from: { harness: string; account?: string; model?: string }
   /** At a Fin's start, or mid-run after its turn failed on the limit. */
   when: "start" | "mid-run"
-  /** Settings › Fins: "When an account runs out, continue on the next one". */
+  /** Settings › Models: "When a model runs out, continue with the next". */
   on: boolean
   /** `from.harness`'s accounts, in the person's order. */
   accounts: readonly FallbackAccount[]

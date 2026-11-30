@@ -6,7 +6,7 @@ import { fallbackOrder, fallbackSpent, placeKey, type AccountContinuation, type 
 
 /** What a Fin's fallback order reads of the host (`contracts/fin-fallback.ts`), each through its existing store. */
 export interface FinMovesDeps {
-  /** When a plan runs out mid-work (Settings › Fins): continue, wait or ask. */
+  /** When a plan runs out mid-work (Settings › Models): continue, wait or ask. */
   runOut(): RunOut
   /** The harness's accounts in the person's order; `on` is the one the Fin runs on, `all` reads every one's room. */
   accounts(harness: string, on?: string, all?: boolean): Promise<readonly FallbackAccount[]>

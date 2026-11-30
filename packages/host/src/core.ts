@@ -1855,6 +1855,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     tier: (id) => sessionAccessTier(live.session(id)),
     // Most of Settings' changes answer nothing.
     invoke: async (channel, args) => z.json().optional().parse(decodeRuntimeValue(await methods.invoke(channel, args))),
+    harnesses: () => providerHost.profiles.list().map((loader) => loader.provider),
     gate: late.agentAsks,
   })
   late.harnessTool = new HarnessTool({

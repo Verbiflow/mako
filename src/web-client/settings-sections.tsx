@@ -1,6 +1,7 @@
-import { ActivityIcon, BellIcon, BotIcon, GaugeIcon, CircleUserRoundIcon, FolderGit2Icon, GitPullRequestIcon, MessagesSquareIcon, PaletteIcon, WorkflowIcon } from "lucide-react"
+import { ActivityIcon, BellIcon, BotIcon, CpuIcon, GaugeIcon, CircleUserRoundIcon, FolderGit2Icon, GitPullRequestIcon, MessagesSquareIcon, PaletteIcon, WorkflowIcon } from "lucide-react"
 import type { SettingsSection } from "@/components/settings/sections/manifest"
 import { AgentsSettings } from "./agents-settings"
+import { ModelsSettings } from "./models-settings"
 import { UsageSettings } from "./usage-settings"
 import { WebDevices } from "./devices"
 import { Fins } from "./fins"
@@ -15,8 +16,9 @@ import { AccountGroup, Appearance, Conversation, Diagnostics, Notifications, Pul
 export function webSettingsSections(onSetup: (project: string) => void): readonly SettingsSection[] {
   return [
     { id: "agents", title: "Agents", group: "Agents", icon: BotIcon, keywords: ["harness", "sign in", "signed in", "models", "mac"], perHarness: true, Component: AgentsSettings },
+    { id: "models", title: "Models", group: "Agents", icon: CpuIcon, keywords: ["model", "your models", "order", "default", "pin", "run out", "runs out", "limit", "wait", "continue", "next"], perHarness: true, Component: ModelsSettings },
     { id: "usage", title: "Usage", group: "Agents", icon: GaugeIcon, keywords: ["cost", "spend", "tokens", "limits", "plan"], Component: UsageSettings },
-    { id: "fins", title: "Fins", group: "Agents", icon: WorkflowIcon, keywords: ["apex", "rules", "at once", "limit", "model"], Component: Fins },
+    { id: "fins", title: "Fins", group: "Agents", icon: WorkflowIcon, keywords: ["apex", "rules", "at once", "model"], Component: Fins },
     { id: "notifications", title: "Notifications", group: "App", icon: BellIcon, keywords: ["push", "quiet hours", "alerts"], Component: Notifications },
     { id: "transcript", title: "Conversation", group: "App", icon: MessagesSquareIcon, keywords: ["steer", "queue", "send"], Component: Conversation },
     { id: "appearance", title: "Appearance", group: "App", icon: PaletteIcon, keywords: ["theme", "dark", "light"], Component: Appearance },

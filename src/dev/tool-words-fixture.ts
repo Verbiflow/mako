@@ -55,7 +55,7 @@ export const MAKO_CALLS: readonly { tool: string; args: ToolArguments; output: s
   { tool: "wait", args: { description: "Waiting for CI on #412", on: [{ pull: "#412", until: "checks" }], clientKey: "k9" }, output: "{\"outcome\":\"armed\"}" },
   { tool: "automation", args: { action: "run", id: "nightly-audit", clientKey: "k12" }, output: "done" },
   { tool: "harness", args: { action: "update", harness: "codex", clientKey: "k11" }, output: "started" },
-  { tool: "settings", args: { action: "set", setting: "harness-order", value: ["claude", "codex"], clientKey: "k10" }, output: "set" },
+  { tool: "settings", args: { action: "set", setting: "models", value: ["claude", "codex"], clientKey: "k10" }, output: "set" },
   { tool: "thread", args: { action: "rename", title: "Ship the importer", clientKey: "k9" }, output: "renamed" },
 ]
 

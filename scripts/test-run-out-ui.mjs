@@ -5,8 +5,8 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 // When a plan runs out mid-work, on the mock bridge: the one onboarding question (asked while nothing is chosen and two
-// harnesses are signed in; Skip chooses Continue; Done the one picked), Settings › Fins' three-way row on the desk
-// (`scripts/role-rules.html`) and on the phone's Fins page (`scripts/phone-fins.html`), and the Thread's own lines:
+// harnesses are signed in; Skip chooses Continue; Done the one picked), the three-way control under Your models in
+// Settings › Models on the desk and on the phone's Models page (`scripts/phone-models.html`), and the Thread's own lines:
 // "Moved to Codex", "Back on Claude", and under wait or ask, "Back to Claude" between turns once the plan reset.
 // Light and dark, into <out>.
 //
@@ -140,29 +140,34 @@ async function shoot() {
       await until("!document.querySelector('[data-limit-back]')", "the line gone once back")
     }
 
-    // 3. Settings › Fins, the desk's row.
-    await page.loadURL(`${base}scripts/role-rules.html?theme=${theme}`)
-    await until("Boolean(document.querySelector('[data-run-out]'))", "Settings › Fins")
+    // 3. Settings › Models, the desk's control under Your models; gone from Settings › Fins.
+    await page.loadURL(`${base}?mock&app=apex&idle=1&theme=${theme}`)
+    await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk once more")
+    await evaluate("window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'fins' })); true")
+    await until("document.body.innerText.includes('Fins at once')", "Settings › Fins")
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-run-out]'))"), false, "Fins no longer holds it")
+    await evaluate("window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'models' })); true")
+    await until("Boolean(document.querySelector('[data-run-out]')) && document.querySelectorAll('[data-model-row]').length > 0", "Settings › Models")
     await evaluate("document.querySelector('[data-run-out]').scrollIntoView({ block: 'center' }); true")
-    assert.match(await text("[data-run-out]"), /When a plan runs out.*Continue Wait Ask/)
+    assert.match(await text("[data-run-out]"), /When a model runs out.*Continue with the next Wait for the reset Ask me/)
     assert.equal(await evaluate("document.querySelectorAll('[data-fin-move-on-limit]').length"), 0, "the old switch is gone")
-    await evaluate("[...document.querySelectorAll('[data-run-out] button')].find((b) => b.innerText === 'Ask').click(); true")
+    await evaluate("[...document.querySelectorAll('[data-run-out] button')].find((b) => b.innerText === 'Ask me').click(); true")
     await until("document.querySelector('[data-run-out]').dataset.runOut === 'ask'", "ask chosen")
-    assert.match(await text("[data-run-out]"), /Mako asks you once/)
-    await capture(`settings-fins-${theme}.png`, "[data-run-out]")
+    assert.deepEqual(await reading(), { onRunOut: "ask", chosen: true })
+    await capture(`settings-models-${theme}.png`, "[data-run-out]")
 
-    // 4. The phone's Fins page: the same row, written to the account.
+    // 4. The phone's Models page: the same choice, written to the account.
     window.setSize(400, 860)
-    await page.loadURL(`${base}scripts/phone-fins.html?theme=${theme}`)
-    await until("[...document.querySelectorAll('[role=group]')].some((g) => g.getAttribute('aria-label') === 'When a plan runs out')", "the phone's row")
-    await evaluate("[...document.querySelectorAll('[role=group]')].find((g) => g.getAttribute('aria-label') === 'When a plan runs out').closest('section').setAttribute('data-phone-run-out', ''); document.querySelector('[data-phone-run-out]').scrollIntoView({ block: 'center' }); true")
-    await evaluate("[...document.querySelectorAll('[data-phone-run-out] button')].find((b) => b.innerText === 'Wait').click(); true")
+    await page.loadURL(`${base}scripts/phone-models.html?theme=${theme}`)
+    await until("Boolean(document.querySelector('[data-run-out]'))", "the phone's choice")
+    await evaluate("document.querySelector('[data-run-out]').closest('section').setAttribute('data-phone-run-out', ''); document.querySelector('[data-phone-run-out]').scrollIntoView({ block: 'center' }); true")
+    await evaluate("[...document.querySelectorAll('[data-phone-run-out] button')].find((b) => b.innerText === 'Wait for the reset').click(); true")
     await until("window.accountPreferences()['limits.onRunOut'] === 'wait'", "the account's choice")
     assert.equal(await evaluate("window.accountPreferences()['fins.moveOnLimit']"), false, "and the switch older builds read")
     assert.match(await text("[data-phone-run-out]"), /Work pauses until the plan resets/)
-    await capture(`phone-fins-${theme}.png`, "[data-phone-run-out]")
+    await capture(`phone-models-${theme}.png`, "[data-phone-run-out]")
   }
-  console.log("PASS: the question, the Thread's lines and way back, Settings › Fins on the desk and the phone")
+  console.log("PASS: the question, the Thread's lines and way back, Settings › Models on the desk and the phone")
   const { app: done } = await import("electron")
   done.exit(0)
 }
