@@ -27,6 +27,8 @@ import { MoveNotQuietError, type MoveScope } from "./live-moves.js"
 import { logMoveDiagnostic, moveDiagnosticReason } from "./move-diagnostics.js"
 import { checkMoveAccess, MoveAccessError, publicOnGitHub } from "./move-access.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { HistoryMarkSchema } from "../contracts/watcher-child.js"
+import type { FileHistory } from "../workspaces/index.js"
 
 /**
  * A Thread of this Mac's moving to the cloud, natively: its checkout carried to a machine that clones the repository
@@ -160,6 +162,8 @@ type PlanSession = z.infer<typeof PlanSessionSchema>
 const PhaseSchema = z.enum(["preparing", "released", "handed", "claimed", "started", "kept-here"])
 
 /** A move's plan as it's kept on disk: the way back reads a moved Thread's from it. */
+const QuietSchema = z.object({ mark: HistoryMarkSchema, state: z.string() })
+
 export const MovePlanSchema = z.lazy(() => z.object({
   move: MoveIdSchema,
   thread: ThreadIdSchema,
@@ -174,10 +178,14 @@ export const MovePlanSchema = z.lazy(() => z.object({
   /** The Thread's own folder, when it isn't `folder`: a project of several repositories, one worktree each. */
   project: z.string().optional(),
   /** The Thread's other repositories: each cloned beside the first by the machine, and carried by its own checkpoint. */
-  others: z.array(z.object({ path: z.string(), url: z.string(), branch: z.string().optional(), checkpoint: MoveCheckpointSchema.optional() })).default([]),
+  others: z.array(z.object({ path: z.string(), url: z.string(), branch: z.string().optional(), checkpoint: MoveCheckpointSchema.optional(), trees: z.object({ index: z.string(), work: z.string() }).optional() })).default([]),
   sessions: z.array(PlanSessionSchema).min(1),
   phase: PhaseSchema,
   checkpoint: MoveCheckpointSchema.optional(),
+  /** Per repository, where its file history and its HEAD and index stood as it went ahead (`#untouched`). */
+  quiet: z.record(z.string(), QuietSchema).optional(),
+  /** `checkpoint`'s trees: the capture after the release finds the same and sends nothing again (`CapturedBefore`). */
+  trees: z.object({ index: z.string(), work: z.string() }).optional(),
   /**
    * The checkpoint the cloud keeps already, by its hash: the one sent while the Thread was kept ready, then each this
    * move sent. One the same isn't asked about again.
@@ -308,6 +316,8 @@ export type CloudMovesOptions = {
   repositoryOf(folder: string): Promise<CloudRepository>
   /** Whether anyone can clone a GitHub repository (`publicOnGitHub` by default): a public one needs no access. */
   repositoryIsPublic?(url: string): Promise<boolean>
+  /** The file system's history (`FileHistory`): a checkout it heard nothing of since it went ahead isn't read again. */
+  fileHistory?(): FileHistory | undefined
   /** Sends Sessions' records to the cloud Thread now (`SessionCatalog.sendRecords`). */
   sendRecords(link: RecordsLink, paths: string[]): Promise<SentRecords[]>
   cloud: {
@@ -1193,15 +1203,29 @@ export class CloudMoves {
       const send = (checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string) => account.sendCheckpoint(plan.cloudThread, checkpoint, file, progress?.adding(checkpoint.bytes))
       const repositories: MoveCarryRepository[] = []
       for (const [at, path] of [plan.folder, ...plan.others.map((other) => other.path)].entries()) {
-        const { checkpoint, file } = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(scratch, "checkout-")))
         const other = at === 0 ? undefined : plan.others[at - 1]
+        // What went ahead, if nothing changed since: the capture then only reads the index and the files' stat.
+        const before = other ? (other.checkpoint && other.trees && { checkpoint: other.checkpoint, trees: other.trees }) : (plan.checkpoint && plan.trees && { checkpoint: plan.checkpoint, trees: plan.trees })
+        const ahead = plan.phase === "preparing"
+        // Ahead, where the file system's history stands first, so a change during the capture is never missed. After
+        // the release, a checkout the history heard nothing of since (and whose HEAD and index are as they were) is
+        // what went ahead, and Git doesn't read it again; any doubt (events lost, no history, a stopped reader) reads it.
+        const mark = ahead ? await this.#quietMark(path) : undefined
+        const quiet = !ahead && before ? await this.#untouched(path, plan.quiet?.[path], before.checkpoint) : false
+        const { checkpoint, file, trees, reused } = quiet && before
+          ? { ...before, file: "", reused: true as const }
+          : await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(scratch, "checkout-")), undefined, undefined, before || undefined)
+        if (mark) plan.quiet = { ...plan.quiet, [path]: mark }
+        if (!ahead) hostLog("moves", "a move's checkout after the release", { move: plan.move, path, read: quiet ? "untouched, by the file system's history" : reused ? "read, unchanged" : "read, changed" })
         if (other) {
-          if (checkpoint.sha256 !== other.checkpoint?.sha256) await send(checkpoint, file)
+          if (!reused && checkpoint.sha256 !== other.checkpoint?.sha256) await send(checkpoint, file)
           other.checkpoint = checkpoint
+          other.trees = trees
         } else {
-          if (checkpoint.sha256 !== plan.held) await send(checkpoint, file)
+          if (!reused && checkpoint.sha256 !== plan.held) await send(checkpoint, file)
           plan.held = checkpoint.sha256
           plan.checkpoint = checkpoint
+          plan.trees = trees
         }
         repositories.push({ path, ...other && { url: other.url }, ...other?.branch && { branch: other.branch }, checkpoint })
       }
@@ -1215,6 +1239,38 @@ export class CloudMoves {
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
+  }
+
+  /** Where `path`'s file history stands now, with its HEAD, branch and index as they are: what `#untouched` weighs. */
+  async #quietMark(path: string): Promise<z.infer<typeof QuietSchema> | undefined> {
+    const history = this.#options.fileHistory?.()
+    if (!history) return undefined
+    const [mark, state] = await Promise.all([history.mark().catch(() => undefined), this.#checkoutState(path)])
+    return mark && state ? { mark, state } : undefined
+  }
+
+  /** HEAD, its branch and the index file's stat, in one Git call: what changes without touching the working tree. */
+  async #checkoutState(path: string): Promise<string | undefined> {
+    const read = await this.#options.git.run({ cwd: path, args: ["rev-parse", "--path-format=absolute", "--git-path", "index", "HEAD", "--abbrev-ref", "HEAD"], codes: [0, 128], timeoutMs: 30_000 }).catch(() => undefined)
+    if (!read || read.code !== 0) return undefined
+    const [index = "", head = "", branch = ""] = read.stdout.toString("utf8").trim().split("\n")
+    const stats = await stat(index).catch(() => undefined)
+    return `${head} ${branch} ${stats ? `${stats.size}:${stats.mtimeMs}:${stats.ino}` : "no-index"}`
+  }
+
+  /**
+   * Whether `path` is as it was when `quiet` was taken, without Git reading its files: the file system's history heard
+   * no change under it (Git's own folder aside) and lost nothing, and its HEAD, branch and index are as they were.
+   * False whenever that can't be told.
+   */
+  async #untouched(path: string, quiet: z.infer<typeof QuietSchema> | undefined, checkpoint: MoveCheckpoint): Promise<boolean> {
+    const history = this.#options.fileHistory?.()
+    if (!history || !quiet) return false
+    const [read, state] = await Promise.all([
+      history.since(quiet.mark, [path], { exclude: [join(path, ".git")] }).catch(() => undefined),
+      this.#checkoutState(path),
+    ])
+    return Boolean(read && !read.lost.length && !read.paths.length && state === quiet.state && state.startsWith(`${checkpoint.head} `))
   }
 
   /** Each Session's records to the cloud Thread, noting what went so the machine can tell it took all of it. */

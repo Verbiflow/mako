@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
@@ -570,7 +571,11 @@ export class CloudReturns {
       // Weighed against what was laid here last (or sent), so files laid here that this Mac ignores read as untouched.
       const like = async (path: string) => (await this.#options.followed?.laid(plan.cloudThread, path)) ?? (path === plan.folder ? forward?.checkpoint : forward?.others.find((other) => other.path === path)?.checkpoint)
       const copy = async (path: string, at: number): Promise<{ checkpoint: MoveCheckpoint; file: string; trees: CheckpointTrees }> => {
-        const taken = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(into, "repository-")), undefined, await like(path))
+        // The copy kept as the return began, if nothing changed since: it stands, and no bundle is written again.
+        const was = at === 0 ? plan.kept : plan.kept?.others?.find((other) => other.path === path)
+        const before = was?.trees && existsSync(was.file) ? { checkpoint: was.checkpoint, trees: was.trees } : undefined
+        const taken = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(into, "repository-")), undefined, await like(path), before)
+        if (taken.reused && was) return { checkpoint: was.checkpoint, file: was.file, trees: taken.trees }
         const file = join(this.#options.folder, `${plan.move}.kept-${at}-${taken.checkpoint.sha256.slice(0, 16)}.bundle`)
         await rename(taken.file, file)
         made.push(file)

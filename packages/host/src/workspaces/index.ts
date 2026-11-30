@@ -77,7 +77,7 @@ export { planAutomationStart, standingTarget, type AutomationStartInput, type Au
 export { parseAutomationFile, readAutomationFile } from "./automation-file.js"
 export { checkoutConversations } from "./checkout-conversations.js"
 export { WorkspaceClients } from "./clients.js"
-export { applyMoveCheckpoint, captureMoveCheckpoint, MoveCheckpointError, verifyMoveCheckpoint, type CheckpointTrees } from "./move-checkpoint.js"
+export { applyMoveCheckpoint, captureMoveCheckpoint, MoveCheckpointError, verifyMoveCheckpoint, type CapturedBefore, type CheckpointTrees } from "./move-checkpoint.js"
 export { CheckoutLeave, cloudHasAll, type LeaveLedger, type LeaveOutcome, type LeftRepository } from "./leave-checkout.js"
 export { captureThreadCheckpoint, threadFingerprint, ThreadCheckpointRefused, type ThreadCheckpoint, type ThreadCheckpointInput } from "./thread-checkpoint.js"
 export { captureCarry, cloneRepository, openCarry, placeOutside, planOutsideReturn, readOutside, returnOutside, type OpenedCarry, type OutsideCandidate, type OutsideReturned } from "./move-carry.js"

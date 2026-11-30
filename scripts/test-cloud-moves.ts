@@ -409,6 +409,22 @@ try {
     assert.equal((await granted.moves.move(granted.conversation, move())).kind, "moved", "a private one the App reads moves")
   }
 
+  // After the release, a checkout the file system's history heard nothing of since it went ahead isn't read by Git
+  // again; one it heard a change in, or lost events for, is.
+  {
+    let reads = 0
+    const counted = new Proxy(git, { get: (target, key) => key === "run" ? (options: Parameters<Git["run"]>[0]) => { if (options.args.includes("add") && options.args.includes("--all")) reads++; return target.run(options) } : Reflect.get(target, key) })
+    const history = (heard: { paths: string[]; lost: string[] }) => ({ mark: async () => ({ id: "1", at: "1" }), since: async () => ({ ...heard, ignored: [] }) })
+    for (const [name, heard, after] of [["quiet-untouched", { paths: [], lost: [] }, 0], ["quiet-heard", { paths: ["/somewhere/a.txt"], lost: [] }, 1], ["quiet-lost", { paths: [], lost: ["/somewhere"] }, 1]] as const) {
+      const s = setup(name, { make: (base) => ({ ...base, git: counted, fileHistory: () => history({ paths: [...heard.paths], lost: [...heard.lost] }) }) })
+      assert.equal((await s.moves.move(s.conversation, move())).kind, "moved", name)
+      assert.ok(reads >= 1, `${name}: read ahead`)
+      if (after === 0) assert.equal(reads, 1, `${name}: not read again after the release`)
+      else assert.equal(reads, 2, `${name}: read again after the release`)
+      reads = 0
+    }
+  }
+
   // A Thread in a tree of agents moves only when that wouldn't cut the tree (`treeCut`). A Fin stays where its Apex is,
   // and an Apex stays with its Fins that haven't ended, idle ones too: refused by the plan in words that say what is so
   // and what clears it, before anything is made, and a handoff (a quit, a sleep) is refused the same, at once, rather

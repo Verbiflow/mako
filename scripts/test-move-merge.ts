@@ -163,6 +163,16 @@ try {
   await writeFile(join(mac, "mine.txt"), "an edit after the lay\n")
   const edited = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "kept-")), undefined, fromMachine)
   assert.ok(!(await sameCheckout(git, mac, fromMachine, edited)), "an edit is still an edit")
+  // A capture that finds nothing changed since an earlier one answers with it, writing no bundle; a change makes a new one.
+  const first = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "sent-")))
+  const same = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "sent-")), undefined, undefined, first)
+  assert.equal(same.reused, true)
+  assert.deepEqual(same.checkpoint, first.checkpoint, "the earlier checkpoint stands")
+  assert.equal(same.file, "", "and no bundle is written again")
+  await writeFile(join(mac, "mine.txt"), "changed after it went ahead\n")
+  const changed = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "sent-")), undefined, undefined, first)
+  assert.equal(changed.reused, undefined)
+  assert.notEqual(changed.checkpoint.work, first.checkpoint.work, "a change makes a checkpoint of its own")
   console.log("move merge: the person's edits meanwhile kept, the cloud's laid over, a shared file's conflict marked, their commits kept, never over an earlier way back's; a laid file this Mac ignores, and one laid under the machine's own commits, read as untouched: ok")
 } finally {
   await rm(root, { recursive: true, force: true })
