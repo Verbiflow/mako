@@ -100,6 +100,9 @@ export async function retryFailedMove(conversationId: string, move: string): Pro
   return moveToCloud(conversationId, failed.handOff)
 }
 
+/** The App's page that gives it a move's repository; the move goes on by itself once the cloud can clone it. */
+export const giveMoveAccess = (install: string): void => void getMako().openUrl(install)
+
 /** Dismissing an old notice cannot dismiss the failure of a newer attempt. */
 export function dismissFailedMove(conversationId: string, move: string): void {
   cloudMovesStore.set((state) => state.failedMoves[conversationId]?.move === move ? { ...state, failedMoves: without(state.failedMoves, conversationId) } : state)
