@@ -87,7 +87,7 @@ import {
   type CloudSignInHarness,
   type CloudSignInListing,
 } from "../contracts/cloud-sign-ins.js"
-import { clipReason, CloudRepositorySchema, type CloudRepository } from "../contracts/cloud-threads.js"
+import { clipReason, CloudRepositorySchema, type CloudRepository, type GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudCarriedFileSchema, type CloudCarriedFile } from "../contracts/cloud-carried-files.js"
 import { GitHubTokenAnswerSchema, GitHubTokenListingSchema, type GitHubTokenListing } from "../contracts/github-person.js"
@@ -379,6 +379,12 @@ export type CloudAccountOptions = {
   /** This device's runtime is enrolled on a new link: from now its account's other devices' calls reach it again. */
   onRuntimeLinked?: () => void
 }
+
+/** What the cloud says of a machine's GitHub access to a repository (`githubAccess`): `install` fixes `not-installed`. */
+const GitHubAccessAnswerSchema = z.object({
+  state: z.enum(["granted", "not-installed", "denied", "no-github", "none"]),
+  install: z.string().regex(/^https:\/\/github\.com\//).optional(),
+})
 
 export class CloudAccountError extends Error {
   constructor(message: string) {
@@ -1042,6 +1048,17 @@ export class CloudAccounts {
   async saveGitHubAuthorship(as: CommitAuthor): Promise<GitHubAuthorship> {
     const response = await this.#call("github-authorship.save", "PUT", `${this.#accountPath()}/github-authorship`, { as })
     return GitHubAuthorshipSchema.parse(await response.json())
+  }
+
+  /**
+   * Whether a cloud machine of the account could clone `repository` (`https://github.com/<owner>/<name>`), asked
+   * before a move boots anything; undefined from a cloud that can't say yet. Never a token.
+   */
+  async githubAccess(repository: string): Promise<GitHubAccessAnswer | undefined> {
+    const response = await this.#call("github-access.read", "GET", `${this.#accountPath()}/github-access?repository=${encodeURIComponent(repository)}`, undefined, false, [404])
+    if (response.status === 404) return undefined
+    const { state, install } = GitHubAccessAnswerSchema.parse(await response.json())
+    return { state, ...install && { install } }
   }
 
   /** A project's carried files the account's store keeps (`?repository=`), listed without their values. */

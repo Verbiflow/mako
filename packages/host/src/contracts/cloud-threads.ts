@@ -89,7 +89,7 @@ export type ThreadMoveStep =
    * `continued`: a turn the handoff had paused goes on here. `tree`: its tree of agents keeps it (`treeCut`), which
    * no asking again changes: a window says the reason once, and offers no retry.
    */
-  | { kind: "kept-here"; reason: string; continued?: boolean; tree?: TreeCut["kind"] }
+  | { kind: "kept-here"; reason: string; continued?: boolean; tree?: TreeCut["kind"]; access?: MoveAccess }
   | { kind: "unsettled"; reason: string }
 
 /**
@@ -154,7 +154,16 @@ export type HandOffSettings = {
  * What `mako:thread-move` came to. `conversation`: the conversation that went, when it isn't the one asked (a Thread in
  * the main checkout whose harness forked onto its own branch).
  */
-export type ThreadMoveOutcome = { kind: "moved"; cloudThread: string; conversation?: string } | { kind: "released"; cloudThread: string } | { kind: "kept-here"; reason: string; tree?: TreeCut["kind"] } | { kind: "unsettled"; reason: string }
+export type ThreadMoveOutcome = { kind: "moved"; cloudThread: string; conversation?: string } | { kind: "released"; cloudThread: string } | { kind: "kept-here"; reason: string; tree?: TreeCut["kind"]; access?: MoveAccess } | { kind: "unsettled"; reason: string }
+
+/**
+ * A move kept here because a cloud machine couldn't clone one of its repositories: which (`owner/name`), and the page of
+ * Mako's GitHub App that gives it access, when that's what fixes it. Asking again once access lands moves it.
+ */
+export type MoveAccess = { repository: string; install?: string }
+
+/** What the cloud says of a machine's GitHub access to a repository: `install` is the page that fixes `not-installed`. */
+export type GitHubAccessAnswer = { state: "granted" | "not-installed" | "denied" | "no-github" | "none"; install?: string }
 
 /**
  * Continue in the cloud pressed on this Mac for another device's Thread while that device is off

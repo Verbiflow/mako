@@ -1,5 +1,5 @@
 import { toast } from "sonner"
-import type { MoveCarried, ReturnLanded, ReturnProjectMissing, ThreadMoveOutcome, ThreadMoveStep, ThreadReturnOptions, ThreadReturnOutcome, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
+import type { MoveAccess, MoveCarried, ReturnLanded, ReturnProjectMissing, ThreadMoveOutcome, ThreadMoveStep, ThreadReturnOptions, ThreadReturnOutcome, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import type { OutdatedRestore } from "@mako/host/contracts/restore-plan"
 import type { ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
 import { providers } from "@/state/providers"
@@ -36,7 +36,8 @@ interface CloudMovesState {
   /** A Thread the cloud took while this Mac was away, whose own files stayed in the project folder (`checkout-stayed`). */
   checkoutStayed: Record<string, { paths: string[]; unpushed: number }>
   /** Confirmed refusals stay with the conversation until dismissed or another move starts. */
-  failedMoves: Record<string, { move: string; reason: string; handOff: boolean; continued: boolean }>
+  /** `access`: kept because a cloud machine couldn't clone one of its repositories; it moves by itself once it can. */
+  failedMoves: Record<string, { move: string; reason: string; handOff: boolean; continued: boolean; access?: MoveAccess }>
   /** A Thread coming back from the cloud, by the conversation it was asked from (`thread-return-step`). */
   returning: Record<string, { move: string; step: ThreadReturnStep }>
   /**
@@ -97,6 +98,37 @@ export async function retryFailedMove(conversationId: string, move: string): Pro
   const failed = cloudMovesStore.get().failedMoves[conversationId]
   if (failed?.move !== move) return undefined
   return moveToCloud(conversationId, failed.handOff)
+}
+
+/** How often a move kept for a repository's access asks whether it can go now, and for how long. */
+const ACCESS_LOOK_MS = 5_000
+const ACCESS_WATCH_MS = 15 * 60_000
+
+/**
+ * A move kept here because a cloud machine couldn't clone `access.repository`: asked again every few seconds while its
+ * notice stands, and moved as soon as the cloud says it can, whether the person gave the App access from the notice's
+ * button or anywhere else. A notice dismissed or replaced stops it.
+ */
+function watchAccess(conversationId: string, move: string, access: MoveAccess): void {
+  if (!hasBridge()) return
+  const until = Date.now() + ACCESS_WATCH_MS
+  const look = async (): Promise<void> => {
+    if (cloudMovesStore.get().failedMoves[conversationId]?.move !== move || Date.now() >= until) return
+    const answer = await getMako().githubAccess(`https://github.com/${access.repository}`).catch(() => undefined)
+    if (cloudMovesStore.get().failedMoves[conversationId]?.move !== move) return
+    if (answer?.state === "granted") {
+      void retryFailedMove(conversationId, move)
+      return
+    }
+    setTimeout(() => void look(), ACCESS_LOOK_MS)
+  }
+  setTimeout(() => void look(), ACCESS_LOOK_MS)
+}
+
+/** Opens the page of Mako's GitHub App that gives it the repository; the move goes on by itself once it can. */
+export function giveMoveAccess(conversationId: string): void {
+  const install = cloudMovesStore.get().failedMoves[conversationId]?.access?.install
+  if (install) void getMako().openUrl(install)
 }
 
 /** Dismissing an old notice cannot dismiss the failure of a newer attempt. */
@@ -258,9 +290,11 @@ export function threadMoveStepped(conversationId: string, move: string, step: Th
         reason: step.reason,
         handOff: state.moving[conversationId]?.handOff === true || step.continued === true,
         continued: step.continued === true,
+        ...step.access && { access: step.access },
       } },
       moving: without(state.moving, conversationId),
     }))
+    if (step.access) watchAccess(conversationId, move, step.access)
     toast.message(localWords("It stayed on this Mac"), { id: `move:${move}`, description: step.continued ? `${step.reason} Its turn goes on here.` : step.reason })
     return
   }

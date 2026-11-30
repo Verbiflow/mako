@@ -21,7 +21,7 @@ import type { SessionPublishing } from "./machine-runtime.js"
 import type { ContinueState } from "@mako/protocol/continues"
 import type { MoveAnswer, MoveCheckpoint, MoveHandOverRequest, MoveHandOverState, ReturnDeparture, ReturnState } from "@mako/protocol/moves"
 import type { RecordsLink } from "@mako/sessions/record-sync"
-import type { CloudRepository } from "../contracts/cloud-threads.js"
+import type { CloudRepository, GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { CloudCarriedFile } from "../contracts/cloud-carried-files.js"
 import type { CommitAuthor } from "../contracts/github-authorship.js"
 import type { CloudAccount as CloudAccountView } from "../contracts/cloud-account.js"
@@ -57,6 +57,8 @@ export type AccountListNotice = AccountListHeard | "account-changed" | "linked" 
 export interface CloudAccount {
   /** Internal control transport; no caller-selected URL or clone authority. */
   sourceProjectControl?(input: SourceProjectCommand): Promise<SourceProjectReceipt>
+  /** A cloud machine's GitHub access to a repository, asked before a move boots anything; undefined from a cloud that can't say. */
+  githubAccess?(repository: string): Promise<GitHubAccessAnswer | undefined>
   /** A connection token while this Mac is signed in to Mako. */
   token(): Promise<string | undefined>
   /** The cloud's address this Mac reaches, such as `https://api.example.com`; undefined in a build without one. */
@@ -493,6 +495,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:github-token-remove", () => cloud.removeGitHubToken())
   // Who cloud commits and pull requests are authored as: the person or Mako's bot, kept by the account.
   methods.handle("mako:github-authorship", () => cloud.githubAuthorship())
+  methods.handle("mako:github-access", (repository: string) => cloud.githubAccess(repository))
   methods.handle("mako:github-authorship-save", (as: CommitAuthor) => cloud.saveGitHubAuthorship(as))
 
   sync?.start()

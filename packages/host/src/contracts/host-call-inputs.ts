@@ -1559,6 +1559,7 @@ const inputs = {
   "mako:git-status": () => z.tuple([]),
   "mako:git-unstage": () => z.tuple([z.array(z.string())]),
   "mako:git-unstage-all": () => z.tuple([]),
+  "mako:github-access": () => z.tuple([z.string()]),
   "mako:github-authorship": () => z.tuple([]),
   "mako:github-authorship-save": () =>
     z.tuple([z.union([z.literal("you"), z.literal("mako")])]),
@@ -4280,6 +4281,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:git-status", "git"],
   ["mako:git-unstage", "git"],
   ["mako:git-unstage-all", "git"],
+  ["mako:github-access", "usage"],
   ["mako:github-authorship", "usage"],
   ["mako:github-authorship-save", "usage"],
   ["mako:github-status", "git"],

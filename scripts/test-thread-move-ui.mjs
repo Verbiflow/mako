@@ -1015,6 +1015,23 @@ async function checkWindow() {
   await phases("run")
   await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "owner confirms the move after lost reply")
 
+  // 4d. A private repository Mako's GitHub App can't read is said before anything boots, with the App's page as the one
+  // action; once the cloud can clone it, the move goes on by itself, with no Retry pressed.
+  await startThread("&move=access")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await recordMoves()
+  await phases("run")
+  await pressMove()
+  await until(`document.querySelector('[data-thread-move-access]') !== null`, "kept for its repository's access")
+  assert.match(await evaluate(`document.querySelector('[data-thread-move-access]').innerText`), /Still on this Mac[\s\S]*acme\/shop-private[\s\S]*Give Mako access/)
+  assert.doesNotMatch(await evaluate(`document.querySelector('[data-thread-move-access]').innerText`), /Retry move/, "one action: the one that fixes it")
+  await both("move-access-needed", ['[data-thread-move-failed]', '[data-composer]'])
+  await clickText('[data-thread-move-access]', "Give Mako access")
+  await until(`document.querySelector('[data-thread-move="packing"]') !== null || document.querySelector('[data-run-place="cloud"]') !== null`, "moved by itself once access landed")
+  assert.equal(await evaluate(`window.moveCalls.length`), 2, "asked again once, by itself")
+  await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "moved after access")
+  await both("move-access-moved", ['[data-run-place]', '[data-composer]'])
+
   // 5. A Thread at work is handed off: its chip offers it, the strip says its turn pauses, and it goes on in the cloud.
   await startThread("")
   await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")

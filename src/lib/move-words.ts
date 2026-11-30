@@ -56,6 +56,7 @@ export const MOVE_WORDS = {
   checkStatus: "Check status",
   checking: "Checking status…",
   retry: "Retry move",
+  giveAccess: "Give Mako access",
   cloudAnswer: "Waiting for the cloud's answer",
 } as const
 
