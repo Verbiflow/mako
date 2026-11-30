@@ -2444,8 +2444,56 @@ const inputs = {
     ]),
   "mako:machine-leaving": () =>
     z.tuple([z.union([z.literal("suspend"), z.literal("shutdown")])]),
+  "mako:machine-setup-start": () =>
+    z.tuple([
+      z.object({
+        ssh: z.string(),
+        name: z.string().optional(),
+        harnesses: z.array(z.string()).optional(),
+      }),
+    ]),
+  "mako:machine-setup-stop": () => z.tuple([z.string()]),
+  "mako:machine-setups": () => z.tuple([]),
   "mako:machine-woke": () =>
     z.tuple([z.union([z.literal("resume"), z.literal("unlock-screen")])]),
+  "mako:machines-act": () =>
+    z.tuple([
+      z.union([
+        z.object({ kind: z.literal("agent"), session: z.string() }),
+        z.object({ kind: z.literal("person") }),
+        z.object({
+          kind: z.literal("apex"),
+          device: z.string(),
+          thread: z.string(),
+          session: z.string(),
+          conversation: z.string().optional(),
+          access: z.union([
+            z.literal("ask"),
+            z.literal("auto"),
+            z.literal("full"),
+            z.literal("deny"),
+            z.literal("plan"),
+            z.literal("edits"),
+            z.literal("chat"),
+          ]),
+          forwards: z.string().optional(),
+          epoch: z.number().optional(),
+          records: z.literal(true).optional(),
+        }),
+      ]),
+      z.object({
+        action: z.union([
+          z.literal("read"),
+          z.literal("remove"),
+          z.literal("add"),
+        ]),
+        ssh: z.string().optional(),
+        name: z.string().optional(),
+        harnesses: z.array(z.string()).optional(),
+        conversation: z.string().optional(),
+        clientKey: z.string(),
+      }),
+    ]),
   "mako:mako-footprint": () => z.tuple([]),
   "mako:mcp-discover": () => z.tuple([]),
   "mako:mcp-sign-in": () => z.tuple([z.string(), z.string()]),
@@ -4398,7 +4446,11 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-wait-stop", "conversations"],
   ["mako:lost-versions", "attribution"],
   ["mako:machine-leaving", "application"],
+  ["mako:machine-setup-start", "usage"],
+  ["mako:machine-setup-stop", "usage"],
+  ["mako:machine-setups", "usage"],
   ["mako:machine-woke", "application"],
+  ["mako:machines-act", "conversations"],
   ["mako:mako-footprint", "usage"],
   ["mako:mcp-discover", "tools"],
   ["mako:mcp-sign-in", "tools"],

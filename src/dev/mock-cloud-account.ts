@@ -1,3 +1,4 @@
+import type { MachineSetup, MachineSetupCall, MachineSetupInput } from "@mako/host/contracts/machine-setups"
 import type { SyncFailureView, SyncStatus, SyncTier } from "@mako/host/contracts/sync-status"
 import { JOIN_WAIT_MS } from "@mako/host/contracts/account-devices"
 import { advanceFixtureClock } from "./fixture-clock"
@@ -159,8 +160,11 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     emit({ type: "cloud-account-event", seq: ++seq, at: new Date().toISOString(), mine: false, event: { type: "device-joined", device: { id: device.id, kind: "runtime", name, platform: device.platform, enrolledBy: "device-code", from: { city: "Frankfurt", region: "Hesse", country: "DE" } } } })
   }
   let removalsFail = false
+  const setups = new Map<string, MachineSetup>()
+  let approving: (() => void) | undefined
   Reflect.set(globalThis, "makoMockAccount", {
     join,
+    approve: () => approving?.(),
     lapse: () => advanceFixtureClock(JOIN_WAIT_MS + 60_000),
     failRemovals: (fail: boolean) => {
       removalsFail = fail
@@ -235,6 +239,45 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
       return ended
     },
     cloudSignOut: async () => signedOut(),
+    // Add a machine over SSH: a target with "denied" in it stops at the key; any other installs, shows a code, and
+    // joins when the mock's `approve()` is called (or after a few seconds, unless `hold-approval`), as the person approving it would.
+    // SAFETY: each call carries the argument its channel takes (`MachineSetupCall`), as the bridge's own member does.
+    machineSetup: ((call: string, arg?: MachineSetupInput | string) => (call === "setups" ? Promise.resolve([...setups.values()]) : call === "setup-start" ? startSetup(arg as MachineSetupInput) : stopSetup(arg as string))) as MachineSetupCall,
+  }
+
+  async function startSetup(input: MachineSetupInput) {
+    const setup: MachineSetup = { id: crypto.randomUUID(), ssh: input.ssh, startedAt: Date.now(), state: { step: "reach" } }
+    setups.set(setup.id, setup)
+    const step = (state: MachineSetup["state"], after: number) =>
+      setTimeout(() => {
+        if (setups.get(setup.id)?.state.step === "failed") return
+        setup.state = state
+        emit({ type: "machine-setup", setup: { ...setup } })
+      }, after)
+    if (/denied/.test(input.ssh)) {
+      step({ step: "failed", at: "reach", problem: "ssh-key", message: `${input.ssh} didn't accept this Mac's SSH key.`, fix: { kind: "run", line: `ssh-copy-id ${input.ssh}`, why: "Adds this Mac's key there. It asks for the machine's password once." } }, 700)
+      return setup
+    }
+    step({ step: "send" }, 600)
+    step({ step: "install" }, 1_400)
+    step({ step: "approve", code: "BCDF-GHJK", page: "http://127.0.0.1:8787/device?code=BCDF-GHJK", expiresAt: new Date(Date.now() + 600_000).toISOString() }, 2_400)
+    approving = () => {
+      approving = undefined
+      const name = input.ssh.replace(/^.*@/, "").replace(/:\d+$/, "")
+      step({ step: "start" }, 0)
+      setTimeout(() => join(name), 700)
+      step({ step: "ready", device: { id: crypto.randomUUID(), name }, already: false, service: "systemd", linger: true, agents: [{ harness: "claude", outcome: "installed" }] }, 900)
+    }
+    if (!params.has("hold-approval")) setTimeout(() => approving?.(), 8_400)
+    return setup
+  }
+
+  async function stopSetup(id: string) {
+    const setup = setups.get(id)
+    if (!setup) return null
+    setup.state = { step: "failed", at: setup.state.step === "failed" ? setup.state.at : setup.state.step === "ready" ? "start" : setup.state.step, problem: "stopped", message: "Stopped.", fix: { kind: "retry" } }
+    emit({ type: "machine-setup", setup: { ...setup } })
+    return setup
   }
 }
 

@@ -225,6 +225,8 @@ const reads = [
   /** May refresh the connection token, which another caller would have refreshed the same way. */
   "mako:cloud-devices",
   "mako:cloud-browser-sessions",
+  /** This Mac's machine setups, from memory. */
+  "mako:machine-setups",
   /** Reads every harness's sign-in and sends what changed; a repeat finds nothing changed. */
   "mako:cloud-sign-ins",
   /** A project's carried files and where each stands in the cloud, read, never sent. */
@@ -410,6 +412,10 @@ const replays = [
   "mako:settings-act",
   /** `HarnessTool.act`: a repeat under its key gets the first outcome (`OnceByKey`), and after a restart an install under way refuses a second and one done is the same end state. */
   "mako:harnesses-act",
+  /** An add while its machine's setup runs answers that setup; a later one goes on from what's installed. */
+  "mako:machines-act",
+  "mako:machine-setup-start",
+  "mako:machine-setup-stop",
   /** `AgentAskGate.answer`: the ask's id; an answered ask ignores a repeat. */
   "mako:agent-ask-answer",
   /** Whether a machine has its folder for a move only reads. */

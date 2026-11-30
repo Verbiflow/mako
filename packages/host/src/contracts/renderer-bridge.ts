@@ -1,3 +1,4 @@
+import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
 import type { LimitNoticeChoice } from "./agents.js"
@@ -693,6 +694,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudSignInCancel: () => invokeTrustedHost<CloudAccount>("mako:cloud-sign-in-cancel"),
     cloudDevices: () => invokeTrustedHost<{ devices: CloudDevice[]; current: string }>("mako:cloud-devices"),
     cloudDeviceRemove: (id: string) => invokeTrustedHost<CloudAccount>("mako:cloud-device-remove", id),
+    /** `mako:machine-setups`, `-setup-start` and `-setup-stop`, one member so the desk's start set carries one line. */
+    // SAFETY: `MachineSetupCall` pairs each call with its channel's argument and answer, and the host's schema checks both.
+    machineSetup: ((call: string, arg?: MachineSetupInput | string) => invokeTrustedHost(`mako:machine-${call}`, ...(arg === undefined ? [] : [arg]))) as MachineSetupCall,
     /* The browsers signed in to the account on the cloud's pages, and signing them out. */
     cloudBrowserSessions: () => invokeTrustedHost<CloudBrowserSession[]>("mako:cloud-browser-sessions"),
     cloudBrowserSessionEnd: (id: string) => invokeTrustedHost<void>("mako:cloud-browser-session-end", id),

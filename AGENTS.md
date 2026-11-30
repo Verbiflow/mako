@@ -3336,7 +3336,25 @@ when the window comes to the front; copying a line starts the wait again) and
 says how to get a new code (the join line again; in a container
 `CONTAINER_START_COMMAND`, since a container whose code ran out has stopped
 and keeps its name, so its run line can't run twice); a machine that joins
-after still turns it. On a phone a row's facts break between facts and its
+after still turns it. Over SSH, the first way a Mac's sheet offers (`ssh` on `Devices`,
+`machine-ssh-setup.tsx`), is a setup the Mac's host runs itself
+(`usage/machine-setup.ts`, `MachineSetups`): the person's own `ssh` with
+`BatchMode` and `StrictHostKeyChecking=accept-new`, one POSIX script on its
+stdin (`machine-setup-script.ts`) that lays the host out as the Linux image
+does (Node, `MACHINE_NODE`, runtime/host/Dockerfile's on x64; the Mac's own
+build from `hostBuildCheckout`, `npm ci --omit=dev --workspace @mako/host`
+there, pruned), joins with `mako-host join --json` and runs it as
+`mako-host.service` does. The code is the person's to approve on the account's
+page, which opens once; nothing on the Mac approves it. Every stop is a state
+with its one fix (`MachineSetupFix`: a line to run here, or retry, which goes
+on from what's installed). Settings (`mako:machine-setup-start`, the
+`machine-setup` event), the agents' `machine` tool (`mako:machines-act`,
+`MachineTool`: on full access it runs; below it a machine is the person's, and
+the refusal names the one field in Settings; never another device's Apex's) and
+`mako-host machine add` are its three doors; the bridge carries Settings' calls
+as one member (`machineSetup`) and the store follows the events once Settings
+loads it, so none of it weighs on the desk's start;
+`scripts/test-account-devices.ts` drives it through a stand-in `ssh`. On a phone a row's facts break between facts and its
 lines wrap, so nothing runs into Remove or is cut; the web UI test measures
 that at 393 and 320 wide. A
 removal pressed in the sheet fails in the sheet (`failure.device`), never

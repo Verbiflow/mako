@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { mkdir } from "node:fs/promises"
 import { join as joinPath } from "node:path"
 import { parseArgs } from "node:util"
+import { z } from "zod"
 import { cloudUrl } from "../base/build-identity.js"
 import { errorMessage } from "../base/error-message.js"
 import { processHostEnvironment, type HostEnvironment } from "../base/host-environment.js"
@@ -25,26 +26,30 @@ import { readJoinedCloud, writeJoinedCloud } from "../base/joined-cloud.js"
  * saved sign-in is read here, and the cloud isn't asked, since the credential is a lock holder's to use.
  */
 const USAGE = `Usage:
-  mako-host join [--name <name>] [--cloud <url>]   add this machine to your Mako account with a code you confirm on another device
-  mako-host status [--json]                       this machine's device, account and links
-  mako-host leave                                 sign this machine out and remove it from the account
+  mako-host join [--name <name>] [--cloud <url>] [--json]   add this machine to your Mako account with a code you confirm on another device
+  mako-host status [--json]                                this machine's device, account and links
+  mako-host leave                                          sign this machine out and remove it from the account
+  mako-host harness install <harness> [--json]             install a harness through the running host, as Settings › Harnesses does
 
-The data root is MAKO_DATA_ROOT's, else the default; --cloud is kept for the host that runs after it.`
+The data root is MAKO_DATA_ROOT's, else the default; --cloud is kept for the host that runs after it. join --json says
+each code and the outcome as one JSON line each, for a Mac setting this machine up over SSH.`
 
-type Command = "join" | "status" | "leave"
+type Command = "join" | "status" | "leave" | "harness"
 
 export async function deviceCommand(command: Command, args: string[]): Promise<number> {
   let values: { name?: string; cloud?: string; json?: boolean; help?: boolean }
+  let positionals: string[]
   try {
-    values = parseArgs({
+    ;({ values, positionals } = parseArgs({
       args,
+      allowPositionals: command === "harness",
       options: {
         name: { type: "string" },
         cloud: { type: "string" },
         json: { type: "boolean", default: false },
         help: { type: "boolean", default: false },
       },
-    }).values
+    }))
   } catch (error) {
     console.error(`mako-host ${command}: ${errorMessage({ error })}\n${USAGE}`)
     return 64
@@ -58,6 +63,7 @@ export async function deviceCommand(command: Command, args: string[]): Promise<n
     return 64
   }
   const environment = processHostEnvironment()
+  if (command === "harness") return installHarness(environment, positionals, values.json === true)
   const { dataRoot } = environment
   const cloud = values.cloud ?? (process.env.MAKO_CLOUD_URL || readJoinedCloud(dataRoot) || cloudUrl(environment))
   if (!cloud) {
@@ -83,7 +89,7 @@ export async function deviceCommand(command: Command, args: string[]): Promise<n
       links: false,
     })
     try {
-      if (command === "join") return await join(accounts, environment, values.name)
+      if (command === "join") return await join(accounts, environment, values.name, values.json === true)
       return await leave(await accounts.ready(), () => accounts.signOut())
     } finally {
       await accounts.close()
@@ -152,9 +158,10 @@ function reportHeld(cloud: string, holder: number, dataRoot: string, json: boole
   return 0
 }
 
-async function join(accounts: CloudAccounts, environment: HostEnvironment, name: string | undefined): Promise<number> {
+async function join(accounts: CloudAccounts, environment: HostEnvironment, name: string | undefined, json: boolean): Promise<number> {
   const before = await accounts.ready()
   if (before.state.status === "signed-in") {
+    if (json) return joinedJson(before, true)
     console.log(`Already joined: ${describeJoined(before)}.${name && name !== before.state.device.name ? ` (--name ${name} is for a new join; run mako-host leave first to rename it.)` : ""}`)
     return 0
   }
@@ -163,18 +170,22 @@ async function join(accounts: CloudAccounts, environment: HostEnvironment, name:
   process.once("SIGINT", interrupted)
   process.once("SIGTERM", interrupted)
   try {
-    const after = await accounts.join(showCode, stop.signal)
+    const after = await accounts.join(json ? showCodeLine : showCode, stop.signal)
     if (after.state.status !== "signed-in") {
-      console.error(after.state.status === "signed-out" && after.state.notice ? after.state.notice.message : "This machine didn't join.")
+      const why = after.state.status === "signed-out" && after.state.notice ? after.state.notice.message : "This machine didn't join."
+      if (json) console.log(JSON.stringify({ failed: why }))
+      else console.error(why)
       return 1
     }
     const origin = accounts.gateway()?.origin
     if (origin) await writeJoinedCloud(environment.dataRoot, origin)
+    if (json) return joinedJson(after, false)
     console.log(`\nJoined: ${describeJoined(after)}. Run \`mako-host\` to serve it to the account.`)
     return 0
   } catch (error) {
     if (stop.signal.aborted) {
-      console.error("\nStopped waiting; this machine didn't join.")
+      if (json) console.log(JSON.stringify({ failed: "Stopped waiting; this machine didn't join." }))
+      else console.error("\nStopped waiting; this machine didn't join.")
       return 130
     }
     throw error
@@ -193,6 +204,57 @@ function showCode(code: DeviceCode): void {
 and confirm the code ${code.code} there (or go to ${code.verificationUri} and type it in). It expires in ${minutes} minutes.
 
 Waiting for the code to be confirmed…`)
+}
+
+/** A code as one JSON line, for a Mac reading the join over SSH (`machine-setup.ts`). */
+function showCodeLine(code: DeviceCode): void {
+  console.log(JSON.stringify({ code: code.code, page: code.verificationUriComplete, codePage: code.verificationUri, expiresAt: code.expiresAt }))
+}
+
+/** The device it joined as, as one JSON line; `already` when it was joined before this ran. */
+function joinedJson(account: CloudAccount, already: boolean): number {
+  if (account.state.status !== "signed-in") return 1
+  const { device } = account.state
+  console.log(JSON.stringify({ joined: { id: device.id, name: device.name, kind: device.kind }, already, cloud: account.cloud }))
+  return 0
+}
+
+/** What `mako:harness-updates` and `mako:harness-install` answer, as far as an install reads them. */
+const InstalledSchema = z.record(z.string(), z.object({ installed: z.string().optional() }).loose())
+const InstallReceiptSchema = z.object({ result: z.object({ outcome: z.string(), message: z.string().optional() }).loose().optional() }).loose()
+
+/**
+ * `mako-host harness install <harness>`: Install as Settings › Harnesses presses it, through the running host (the
+ * one call `mako:harness-install`), which installs it into this user's home at the version the harness declares tested.
+ */
+async function installHarness(environment: HostEnvironment, positionals: string[], json: boolean): Promise<number> {
+  const [verb, harness, ...rest] = positionals
+  if (verb !== "install" || !harness || rest.length) {
+    console.error(`mako-host harness: install <harness>\n${USAGE}`)
+    return 64
+  }
+  const socket = hostSocket(environment)
+  const client = randomUUID()
+  try {
+    // One there already is said as present, never as a failed install.
+    const installed = InstalledSchema.catch({}).parse(await invokeRuntime(socket, client, "mako:harness-updates", []))[harness]?.installed
+    if (installed) {
+      if (json) console.log(JSON.stringify({ harness, outcome: "present", version: installed }))
+      else console.log(`${harness}: ${installed} is installed`)
+      return 0
+    }
+    // An install downloads its harness, which on a slow machine outlasts a call's usual wait.
+    const answer = InstallReceiptSchema.catch({}).parse(await invokeRuntime(socket, client, "mako:harness-install", [harness], 1, { timeoutMs: 20 * 60_000 }))
+    const outcome = answer.result?.outcome ?? "installed"
+    const failed = outcome === "failed"
+    if (json) console.log(JSON.stringify({ harness, outcome, ...(answer.result?.message && { message: answer.result.message }) }))
+    else console.log(failed ? `${harness} didn't install: ${answer.result?.message ?? "its installer said nothing"}` : `${harness}: ${outcome}`)
+    return failed ? 1 : 0
+  } catch (error) {
+    if (json) console.log(JSON.stringify({ harness, outcome: "failed", message: errorMessage({ error }) }))
+    else console.error(`mako-host harness install ${harness}: the host on ${socket}: ${errorMessage({ error })}`)
+    return 1
+  }
 }
 
 async function leave(before: CloudAccount, signOut: () => Promise<CloudAccount>): Promise<number> {
@@ -218,6 +280,7 @@ async function throughHost(command: Command, environment: HostEnvironment, json:
     if (command === "status") return report(account, json, { host: `running, on ${socket}`, kept: "the host's secret store" })
     if (command === "leave") return await leave(account, () => call("mako:cloud-sign-out"))
     if (account.state.status === "signed-in") {
+      if (json) return joinedJson(account, true)
       console.log(`Already joined: ${describeJoined(account)}.`)
       return 0
     }

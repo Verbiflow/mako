@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -25,6 +25,8 @@ import {
   runPlace,
 } from "@mako/host/contracts/account-devices"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
+import { answerOf } from "@mako/host/conversations/machine-tool"
+import { deviceNameOk, MACHINE_NODE, machineArch, MachineSetups, packedBuild, shellWord, sshDestination, sshProblem } from "@mako/host/usage/machine-setup"
 import { deviceEvidence, placeCounts } from "../src/lib/device-places"
 import { selectAcpPresence } from "../src/state/acp-presence"
 import { acpStore } from "../src/state/acp-state"
@@ -444,6 +446,79 @@ test("the lines a browser shows name the cloud its gateway says of itself, and e
     assert.equal(/--name (\S+) /.exec(containerCommand(said))?.[1], CONTAINER_START_COMMAND.split(" ").at(-1), "it starts the container the run line named")
     assert.notEqual(CONTAINER_START_COMMAND, containerCommand(said))
     assert.deepEqual(run(CONTAINER_START_COMMAND).stdout.trim().split("\n"), ["docker", "start", "mako-device"])
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+test("a machine set up over SSH: the destination as ssh takes it, each line quoted, ssh's failures each with their fix", () => {
+  assert.deepEqual(sshDestination("ada@build-box"), { destination: "ada@build-box" })
+  assert.deepEqual(sshDestination(" build-box "), { destination: "build-box" })
+  assert.deepEqual(sshDestination("ada@10.0.0.4:2222"), { destination: "ada@10.0.0.4", port: 2222 })
+  assert.deepEqual(sshDestination("ssh://ada@[fe80::1]:22"), { destination: "ada@[fe80::1]", port: 22 })
+  // Never one ssh would read as an option, nor a second word.
+  for (const refused of ["-oProxyCommand=touch /tmp/x", "ada@box; rm -rf ~", "ada@box other", "", "ada@box:0", "ada@box:70000", "@box"]) assert.equal(sshDestination(refused), undefined, refused)
+  for (const word of ["plain", "it's", "a b", "$(touch /tmp/x)", "`x`", "'"]) assert.equal(spawnSync("/bin/sh", ["-c", `printf %s ${shellWord(word)}`], { encoding: "utf8" }).stdout, word)
+  assert.equal(machineArch("x86_64"), "x64")
+  assert.equal(machineArch("aarch64"), "arm64")
+  assert.equal(machineArch("armv7l"), undefined)
+  assert.ok(deviceNameOk("build box 2") && !deviceNameOk("-x") && !deviceNameOk("a\nb"))
+  assert.deepEqual(sshProblem("ada@box: Permission denied (publickey,password).", "ada@box").fix, { kind: "run", line: "ssh-copy-id ada@box", why: "Adds this Mac's key there. It asks for the machine's password once." })
+  assert.equal(sshProblem("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.", "box").problem, "ssh-host-key")
+  assert.deepEqual(sshProblem("ssh: Could not resolve hostname nobox: nodename nor servname provided", "nobox"), { problem: "unreachable", message: "This Mac can't find nobox.", fix: { kind: "retry" } })
+  assert.equal(sshProblem("ssh: connect to host box port 22: Connection refused", "box").fix.kind, "retry")
+})
+
+test("a machine's setup goes from SSH to its approval to ready, and a key it refuses stops with the line that adds it", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "mako-machine-setup-"))
+  try {
+    // A built checkout as small as a setup reads it.
+    const root = join(folder, "build")
+    for (const file of ["package.json", "package-lock.json", "scripts/patch-cursor-sdk.mjs", "scripts/lib/anchored-patch.mjs", "scripts/patch-sdk-schemas.mjs", "scripts/linux-host/prune-install.mjs", "packages/host/dist/mako-host.js", "packages/web-client/dist/app.js"]) {
+      mkdirSync(join(root, file, ".."), { recursive: true })
+      writeFileSync(join(root, file), "{}")
+    }
+    writeFileSync(join(root, "packages/host/package.json"), JSON.stringify({ name: "@mako/host", files: ["dist"] }))
+    writeFileSync(join(root, "packages/web-client/package.json"), JSON.stringify({ name: "@mako/web-client", files: ["dist"] }))
+    const packed = await packedBuild(root)
+    assert.ok(packed.paths.includes("packages/host/dist") && !packed.paths.includes("packages/web-client/dist"), "the host's files go, the browser's stay behind")
+    // ssh as the machine's script answers it: what each step prints, and stdin read to its end.
+    const ssh = join(folder, "ssh")
+    writeFileSync(
+      ssh,
+      `#!/bin/sh
+cat >/dev/null
+case "$*" in
+  *refuse@box*) echo "refuse@box: Permission denied (publickey)." >&2; exit 255 ;;
+esac
+case "$*" in
+  *"'probe'"*) echo 'MAKO-PROBE {"os":"Linux","arch":"aarch64","glibc":"2.39","systemd":true,"build":"","node":"${MACHINE_NODE.version}","host":"box","user":"ada"}' ;;
+  *"'install'"*) echo 'MAKO-HAVE {}' ;;
+  *"'join'"*) echo '{"code":"BCDF-GHJK","page":"https://cloud.example.com/device?code=BCDF-GHJK","codePage":"https://cloud.example.com/device","expiresAt":"2026-11-30T00:10:00Z"}'; sleep 0.3; echo '{"joined":{"id":"d-box","name":"box","kind":"runtime"},"already":false}' ;;
+  *"'start'"*) echo 'MAKO-STARTED {"service":"systemd","linger":true}' ;;
+  *"'agents'"*) echo '{"harness":"claude","outcome":"installed"}' ;;
+esac
+`
+    )
+    chmodSync(ssh, 0o755)
+    const seen: string[] = []
+    const setups = new MachineSetups({ buildRoot: () => root, cloud: () => "https://cloud.example.com", cacheRoot: join(folder, "cache"), harnesses: async () => ["claude"], changed: (setup) => seen.push(setup.state.step), ssh })
+    const setup = setups.start({ ssh: "ada@box" })
+    assert.equal(setups.start({ ssh: "ada@box" }).id, setup.id, "a second add while it runs is the same setup")
+    const approving = await setups.settled(setup.id)
+    assert.deepEqual(approving?.state, { step: "approve", code: "BCDF-GHJK", page: "https://cloud.example.com/device?code=BCDF-GHJK", expiresAt: "2026-11-30T00:10:00Z" })
+    assert.equal(answerOf(approving!).outcome, "approve", "the tool tells the agent to send the person to the page")
+    while (setups.get(setup.id)?.state.step !== "ready") await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.deepEqual(setups.get(setup.id)?.state, { step: "ready", device: { id: "d-box", name: "box" }, already: false, service: "systemd", linger: true, agents: [{ harness: "claude", outcome: "installed" }] })
+    assert.deepEqual([...new Set(seen)], ["send", "install", "approve", "start", "agents", "ready"])
+    const refused = setups.start({ ssh: "refuse@box" })
+    const stopped = await setups.settled(refused.id)
+    assert.equal(stopped?.state.step === "failed" && stopped.state.problem, "ssh-key")
+    assert.deepEqual(stopped?.state.step === "failed" && stopped.state.fix, { kind: "run", line: "ssh-copy-id refuse@box", why: "Adds this Mac's key there. It asks for the machine's password once." })
+    // What a setup can't start without is its first state, never a throw.
+    const signedOut = new MachineSetups({ buildRoot: () => root, cloud: () => undefined, cacheRoot: join(folder, "cache"), changed: () => {}, ssh })
+    const unsigned = await signedOut.settled(signedOut.start({ ssh: "ada@box" }).id)
+    assert.equal(unsigned?.state.step === "failed" && unsigned.state.problem, "no-cloud")
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }

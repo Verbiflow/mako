@@ -202,6 +202,8 @@ export type HostEventBody =
   /** Turning Mako Cloud on moved: a step done, stuck or under way (`CloudTurnOn`). */
   | { type: "cloud-turn-on"; turnOn: import("./cloud-turn-on.js").CloudTurnOn }
   | { type: "simulator-setup"; setup: import("./simulator-setup.js").SimulatorSetup }
+  /** A machine's setup over SSH moved a step (`contracts/machine-setups.ts`); window-wide. */
+  | { type: "machine-setup"; setup: import("./machine-setups.js").MachineSetup }
   /** The person's choice about handing agents to the cloud as this Mac sleeps changed. */
   | { type: "handoff-settings"; settings: import("./cloud-threads.js").HandOffSettings }
   /** Keeping this Mac awake while agents work: the person's choice, or what's held, changed (`KeepAwake`). */

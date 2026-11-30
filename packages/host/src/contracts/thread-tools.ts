@@ -180,7 +180,7 @@ export type TurnWaitResult =
 
 /** What the MCP door shows the model of an operation; its input schema is the host call's. */
 export interface ThreadToolDefinition {
-  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:harnesses-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save"
+  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save"
   replay: HostCallReplay
   /** Inputs the MCP door leaves out: an agent moves its own Thread. */
   filled: readonly "conversation"[]
@@ -259,6 +259,27 @@ export const HARNESS_TOOL: ThreadToolDefinition = {
     fields: {
       action: "read, install or update.",
       harness: "install, update: its id, as read lists them.",
+      clientKey: "Your own key for this: a repeat with it is the same action.",
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+}
+
+/** Settings › Devices › Add a machine, over SSH (`contracts/machine-setups.ts`). */
+export const MACHINE_TOOL: ThreadToolDefinition = {
+  channel: "mako:machines-act",
+  replay: "replay",
+  filled: ["conversation"],
+  mcp: {
+    name: "machine",
+    description: localWords(
+      "Set up a Linux machine the person has (a server, a VM) as one of their Mako devices, as Settings › Devices does: from this Mac over SSH it installs Mako's host there as that machine's user, joins it to their account and runs it, so Threads and Fins run there (agents_start place: device:<name>). add needs only that this Mac can ssh there with a key; run again, it updates it. It joins only once the person approves its code on their account's page: tell them the page and code; you can't approve it. read says how each setup stands; remove takes it out of the account and Mako off it. On full access add and remove start now; otherwise it says how the person does it."
+    ),
+    fields: {
+      action: "read, add or remove.",
+      ssh: "add, remove: how this Mac reaches it, as you'd ssh there: user@host, host, user@host:port or a name from ~/.ssh/config.",
+      name: "add: its name in the account; its hostname by default.",
+      harnesses: "add: harnesses to install there (claude, codex, opencode…); by default the ones on this Mac.",
       clientKey: "Your own key for this: a repeat with it is the same action.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -368,7 +389,7 @@ export const MEMORY_TOOL: ThreadToolDefinition = {
 }
 
 /** Every tool on a `mako` server that acts for the person through one host call. */
-export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, HARNESS_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL]
+export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL]
 
 /** What a wait's answer tells an agent to do next. */
 export const AFTER_WAIT = {

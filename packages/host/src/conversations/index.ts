@@ -1230,3 +1230,4 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-wait-stop", (conversation: string, wait: string) =>
     conversations.agents?.stopWaiting(conversation, wait) ?? false)
 }
+export { MachineTool, declareMachineToolMethods } from "./machine-tool.js"
