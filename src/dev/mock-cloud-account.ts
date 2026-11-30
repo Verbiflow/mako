@@ -208,7 +208,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     cloudDevices: async () => ({ devices: [thisMac, ...others], current: thisMac.id }),
     cloudSignInHolders: async () => ({
       holders: [
-        { harness: "claude", kind: "sign-in" as const, devices: [thisMac.id, ...others.slice(0, 1).map((device) => device.id)], state: "connected" },
+        { harness: "claude", kind: "sign-in" as const, devices: [thisMac.id, ...others.filter((device) => device.name === "Studio").map((device) => device.id)], state: "connected" },
         { harness: "codex", kind: "sign-in" as const, devices: [thisMac.id], state: "connected" },
       ],
       events: [],
