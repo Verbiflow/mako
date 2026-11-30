@@ -3,7 +3,7 @@ import { VOCABULARIES } from "./harnesses/index.js"
 import type { ArgumentWrapper, FieldKeys, McpNaming, NativeTool, ScriptWrapper, ToolField } from "./harnesses/vocabulary.js"
 import { makoToolWords } from "./mako-tools.js"
 
-export { isWordedMakoTool, MAKO_TOOL_NAMES, makoToolGroup, makoToolWords, type HarnessName, type MakoToolGroup, type MakoToolWords } from "./mako-tools.js"
+export { isWordedMakoTool, MAKO_TOOL_NAMES, makoRefusal, makoToolGroup, makoToolWords, type HarnessName, type MakoToolGroup, type MakoToolWords } from "./mako-tools.js"
 
 /**
  * What a tool call is, whichever harness made it.

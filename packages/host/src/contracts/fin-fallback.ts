@@ -205,7 +205,7 @@ export interface LimitFacts {
   /** Where each Fin went, as the person reads it ("Claude Code"), and what stopped with nowhere to go. */
   moved: readonly string[]
   stopped: number
-  /** Fins held for the reset because the person chose to be asked (`RunOut`). */
+  /** Fins held for the reset: the person chose wait or ask (`RunOut`), or a move Mako made for them didn't land. */
   paused?: number
   /** Fins' reports waiting for an Apex that can't run yet. */
   waiting: number
@@ -213,9 +213,20 @@ export interface LimitFacts {
 
 const LIMIT_ASK = "limit:"
 
-/** The episode's key: one notice per account and reset, however many Fins it stopped. */
+/**
+ * The episode's key: one notice per account and reset, however many Fins it stopped. The reset to its minute: a
+ * harness's words name it to the second and its account's reading to the millisecond, and on 2026-11-30 the Apex's
+ * move read 13:00:00.978 where its Fins' read 13:00:00, which said the one episode as a second notice.
+ */
 export function limitNoticeId(facts: Pick<LimitFacts, "harness" | "account" | "until">, now: number): string {
-  return `${LIMIT_ASK}${facts.harness}:${facts.account ?? ""}:${facts.until ?? new Date(now).toDateString()}`
+  return `${LIMIT_ASK}${facts.harness}:${facts.account ?? ""}:${facts.until === undefined ? new Date(now).toDateString() : Math.round(facts.until / RESET_MINUTE) * RESET_MINUTE}`
+}
+
+const RESET_MINUTE = 60_000
+
+/** Whether two readings name the one reset (`limitNoticeId`): within a minute of each other, or both none. */
+export function sameReset(a: number | undefined, b: number | undefined): boolean {
+  return a === b || (a !== undefined && b !== undefined && Math.abs(a - b) < RESET_MINUTE)
 }
 
 /** Whether an ask's id is a limit's notice, which asks nothing: "Got it" says it was seen. */
@@ -240,7 +251,7 @@ export function limitNoticeWords(facts: LimitFacts, label: (harness: string) => 
       ...(facts.apex ? [`This Thread ${by.has(facts.apex) ? `and ${count(by.get(facts.apex)!, "Fin", "Fins")} ` : ""}moved to ${facts.apex}.`] : []),
       ...[...by].filter(([to]) => to !== facts.apex).map(([to, n]) => `${count(n, "Fin", "Fins")} moved to ${to}.`),
       ...(facts.stopped ? [`${count(facts.stopped, "Fin has", "Fins have")} nowhere to go.`] : []),
-      ...(facts.paused ? [`${count(facts.paused, "Fin waits", "Fins wait")} for you or the reset.`] : []),
+      ...(facts.paused ? [`${count(facts.paused, "Fin waits", "Fins wait")} for the reset.`] : []),
       ...(facts.waiting ? [`${count(facts.waiting, "report is waiting for its Apex", "reports are waiting for their Apex")}.`] : []),
     ].join(" "),
   }
