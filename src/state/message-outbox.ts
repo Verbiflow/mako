@@ -2,15 +2,23 @@ import { z } from "zod"
 import { clientStorageScope } from "@/lib/client-storage-scope"
 import { SessionSettingsSchema } from "@mako/sessions/settings"
 import { PromptAttachmentSchema } from "@mako/host/contracts/prompt-attachments"
-import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
+import type { HostArguments } from "@mako/host/contracts/host-call-inputs"
 
+/**
+ * A kept start's arguments, as far as the outbox reads them: the harness, the folder and the start's IDs. The host
+ * checks the whole call when it's sent again (`host-call-inputs.ts`); reading that table here put every host call's
+ * schema, about 94 KB, in what the desk loads before it draws.
+ */
+const StartArgsRead = z.tuple([z.string(), z.string(), z.looseObject({ conversationId: z.string(), initialRequest: z.looseObject({ id: z.string() }).optional() })])
+  .rest(z.unknown())
+const StartArgsSchema = z.custom<HostArguments<"mako:live-start">>((value) => StartArgsRead.safeParse(value).success)
 const QueuedSchema = z.object({ kind: z.literal("queued"), startId: z.string(), requestId: z.string(),
   text: z.string(), attachments: z.array(PromptAttachmentSchema), tuning: SessionSettingsSchema.optional() })
 const CommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("prompt"), conversationId: z.string(), requestId: z.string(),
     text: z.string(), attachments: z.array(PromptAttachmentSchema), bindingId: z.string().optional(),
     tuning: SessionSettingsSchema.optional() }),
-  z.object({ kind: z.literal("start"), args: hostCallSchema("mako:live-start"), draftKey: z.string() }),
+  z.object({ kind: z.literal("start"), args: StartArgsSchema, draftKey: z.string() }),
   QueuedSchema,
   // A message into the running turn, under the composer's request ID (`steerTo`): the steer's action takes that ID.
   z.object({ kind: z.literal("steer"), conversationId: z.string(), requestId: z.string(),

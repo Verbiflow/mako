@@ -11,8 +11,13 @@ import { build } from "vite"
  * change to this number, never a side effect of an import.
  *
  * It builds the renderer in memory (`write: false`), about a minute.
+ *
+ * Lowered from 1,320,500 to the start set's 1,144,167 bytes and about 20 KB of room (2026-11-30): the Markdown parser
+ * loads with the first anchored file link (`anchorLine`), the whole media type table in the shell's first idle moment
+ * (`media-types.ts`; `file-preview.ts` carries only the types that say a preview), and the outbox reads a kept start's
+ * arguments without every host call's schema (`message-outbox.ts`).
  */
-const START_BYTES = 1_320_500
+const START_BYTES = 1_165_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 
 const result = await build({ logLevel: "error", build: { write: false, reportCompressedSize: false } })

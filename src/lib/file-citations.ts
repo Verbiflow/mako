@@ -1,4 +1,3 @@
-import { markdownAnchorLine } from "./markdown-headings"
 import { z } from "zod"
 import { filePreviewFormat } from "@mako/host/contracts/file-preview"
 
@@ -131,7 +130,11 @@ export function markdownFileTarget(
  * GitHub-style slug matches. Returns `undefined` when nothing matches, so the
  * file still opens at the top rather than failing.
  */
-export const anchorLine = markdownAnchorLine
+export async function anchorLine(contents: string, anchor: string): Promise<number | undefined> {
+  // The Markdown parser (about 130 KB) loads with the first anchored link, not with the desk.
+  const { markdownAnchorLine } = await import("./markdown-headings")
+  return markdownAnchorLine(contents, anchor)
+}
 
 /**
  * Inline code that's a bare file name (`tracker.ts`, `notes.md:12`): a link

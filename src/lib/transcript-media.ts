@@ -6,8 +6,8 @@ import type { MediaCheck, MediaConfirmation } from "@mako/host/contracts/turn-me
 
 // Preserve the public helper while sharing maintained MIME lookup with composer
 // and preview routing. No renderer-owned list of media extensions.
-export { fileMimeTypeForPath as mediaTypeForPath } from "@mako/host/contracts/file-preview"
-import { fileMimeTypeForPath as mediaTypeForPath } from "@mako/host/contracts/file-preview"
+export { mediaTypeForPath } from "@/lib/media-types"
+import { mediaTypeForPath } from "@/lib/media-types"
 
 export function markdownMedia(
   source: string,

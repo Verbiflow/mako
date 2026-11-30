@@ -1,3 +1,4 @@
+import { loadMediaTypes } from "@/lib/media-types"
 import { HostConnectionNotice } from "./host-connection-notice"
 import { ApexDialog } from "@/components/apexes/apex-dialog"
 import { FileEventsNotice } from "./file-events-notice"
@@ -60,7 +61,10 @@ export function AppShell() {
 
   useEffect(() => bindTheme(), [])
   useEffect(() => {
-    const idle = requestIdleCallback(() => void loadSettings(), { timeout: 5_000 })
+    const idle = requestIdleCallback(() => {
+      void loadSettings()
+      void loadMediaTypes()
+    }, { timeout: 5_000 })
     return () => cancelIdleCallback(idle)
   }, [])
   useEffect(() => followFirstRunAgent(), [])

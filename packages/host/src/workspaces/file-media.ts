@@ -1,4 +1,4 @@
-import { fileMimeTypeForPath } from "../contracts/file-preview.js"
+import { fileMimeTypeForPath } from "../contracts/file-mime.js"
 import type { FileContents } from "../contracts/git-workspace-search.js"
 import { heavy } from "../base/heavy-packages.js"
 
