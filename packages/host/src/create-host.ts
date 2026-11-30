@@ -272,7 +272,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
         build: runtimeBuild(environment),
         dataRoot: environment.dataRoot,
         installSignIns: async (signIns, secrets) => (await core.load("the machine's sign-ins")).installCloudSignIns(signIns, { home: homedir(), secrets }),
-        openWorkspace: async (path) => (await core.load("the machine's workspace")).openMachineWorkspace(path),
+        openWorkspace: async (path, folder) => (await core.load("the machine's workspace")).openMachineWorkspace(path, folder),
         carriedFiles: (files) => void core.load("the machine's carried files").then((loaded) => loaded.machineCarriedFiles(files)),
         workspaceFailed: (problem, reason) => void core.load("the machine's workspace").then((loaded) => loaded.machineWorkspaceFailed(problem, reason)),
         prepareFolder: async (path) => (await core.load("prepare a base's folder")).prepareFolder(path),

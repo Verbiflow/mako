@@ -84,6 +84,7 @@ import type { LivePermissionResponse, PromptAttachment } from "../contracts/prov
 import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyInput, type MoveStageInput } from "./move-arrival.js"
+import type { SlotFolders } from "./slot-folders.js"
 import { departMove, followMove, MoveDepartureInputSchema, MoveFollowInputSchema, MoveStayInputSchema, stayMove, type MoveDepartureDeps, type MoveDepartureInput, type MoveFollowInput, type MoveStayInput } from "./move-departure.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import type { FileReadPurpose } from "../contracts/git-workspace-search.js"
@@ -100,6 +101,7 @@ import { defaultHarness, harnessOrder } from "../contracts/harness-defaults.js"
 export { CloudConversations, folderRepository } from "./cloud-conversations.js"
 export { cloudFinLimits } from "./fin-capacity.js"
 export { placeLink } from "./place-link.js"
+export { SlotFolders, type SlotFolder } from "./slot-folders.js"
 export { MachinePeers, machineLand } from "./apex-cloud.js"
 export { FinCapacity } from "./fin-capacity-host.js"
 export { FinCostModel } from "./fin-cost.js"
@@ -853,6 +855,8 @@ export interface ConversationMethodsDeps {
   arrival?: MoveArrivalDeps
   /** On a cloud machine: what a Thread going back to its device needs (`mako:move-depart`). */
   departure?: MoveDepartureDeps
+  /** On a slot of a person's own machine: the folders moves name, read as the slot's own (`SlotFolders`). */
+  slotFolders?: SlotFolders
 }
 
 const FINS_UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Fins need the Thread store, which didn't open on this host." }
@@ -1177,34 +1181,46 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   const returnNowhere: (conversationId: string, move: string, options?: ThreadReturnOptions) => ThreadReturnOutcome = () => ({ kind: "stayed", reason: "This Mako doesn't bring Threads back from the cloud." })
   methods.handle("mako:thread-return", returnNowhere)
   /** Before a device releases a Thread: on a cloud machine, once its folder is cloned. */
-  methods.handle("mako:move-ready", (input: MoveReadyInput) => {
+  methods.handle("mako:move-ready", async (input: MoveReadyInput) => {
     const arrival = deps.arrival
     if (!arrival) throw new Error("Only a cloud machine's host takes a Thread's move.")
-    return readyForMove(arrival, MoveReadyInputSchema.parse(input))
+    const parsed = MoveReadyInputSchema.parse(input)
+    const slot = deps.slotFolders
+    if (!slot) return readyForMove(arrival, parsed)
+    const ready = await readyForMove(arrival, await slot.ready(parsed))
+    // A slot whose folder isn't the device's takes no carry, so the device sends the checkout alone.
+    if (slot.takesCarry()) return ready
+    const alone: Awaited<ReturnType<typeof readyForMove>> = { ...ready }
+    delete alone.carry
+    return alone
   })
   /** Before a device releases a Thread: on a cloud machine, what was sent ahead staged here, so the hand-over is short. */
-  methods.handle("mako:move-stage", (input: MoveStageInput) => {
+  methods.handle("mako:move-stage", async (input: MoveStageInput) => {
     const arrival = deps.arrival
     if (!arrival) throw new Error("Only a cloud machine's host takes a Thread's move.")
-    return stageMove(arrival, MoveStageInputSchema.parse(input))
+    const parsed = MoveStageInputSchema.parse(input)
+    return stageMove(arrival, deps.slotFolders ? await deps.slotFolders.stage(parsed) : parsed)
   })
   /** A Thread arriving from a device: on a cloud machine, its checkout applied and its sessions' records written here. */
-  methods.handle("mako:move-arrive", (input: MoveArrivalWire) => {
+  methods.handle("mako:move-arrive", async (input: MoveArrivalWire) => {
     const arrival = deps.arrival
     if (!arrival) throw new Error("Only a cloud machine's host takes a Thread's move.")
-    return arriveMove(arrival, MoveArrivalInputSchema.parse(input))
+    const parsed = MoveArrivalInputSchema.parse(input)
+    return arriveMove(arrival, deps.slotFolders ? await deps.slotFolders.arrive(parsed) : parsed)
   })
   /** A Thread going back to its device: on a cloud machine, paused, its checkout and its sessions' records sent up. */
-  methods.handle("mako:move-depart", (input: MoveDepartureInput) => {
+  methods.handle("mako:move-depart", async (input: MoveDepartureInput) => {
     const departure = deps.departure
     if (!departure) throw new Error("Only a cloud machine's host sends a Thread back.")
-    return departMove(departure, MoveDepartureInputSchema.parse(input))
+    const parsed = MoveDepartureInputSchema.parse(input)
+    return departMove(departure, deps.slotFolders ? await deps.slotFolders.depart(parsed) : parsed)
   })
   /** A Thread's checkout on its cloud machine as it stands, for its device's worktree to follow: read, never released. */
-  methods.handle("mako:move-follow", (input: MoveFollowInput) => {
+  methods.handle("mako:move-follow", async (input: MoveFollowInput) => {
     const departure = deps.departure
     if (!departure) throw new Error("Only a cloud machine's host sends a Thread's checkout to follow.")
-    return followMove(departure, MoveFollowInputSchema.parse(input))
+    const parsed = MoveFollowInputSchema.parse(input)
+    return followMove(departure, deps.slotFolders ? await deps.slotFolders.follow(parsed) : parsed)
   })
   /** A Thread staying on its cloud machine after its departure: the device cancelled the return or gave it back. */
   methods.handle("mako:move-stay", (input: MoveStayInput) => {

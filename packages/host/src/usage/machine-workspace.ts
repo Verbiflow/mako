@@ -4,7 +4,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
  * The Thread's folder on a cloud machine, as its agent last said: made at `path`, or why it couldn't be: `problem` for
  * the host's own messages (the step, the path and the agent's words), `reason` the agent's words alone.
  */
-export type MachineWorkspaceOutcome = { path: string } | { problem: string; reason: string }
+export type MachineWorkspaceOutcome = { path: string; asked?: string } | { problem: string; reason: string }
 
 /** How long a move or a start waits for the agent to make the folder again: a clone that's tried again, with room. */
 export const WORKSPACE_RETRY_MS = 90_000
@@ -41,9 +41,14 @@ export class MachineWorkspace {
     this.#isClone = isClone
   }
 
-  /** The agent made the folder. */
-  opened(path: string): void {
-    this.#settle({ path })
+  /** The agent made the folder; `asked`, on a slot, the folder moves name for it. */
+  opened(path: string, asked?: string): void {
+    this.#settle(asked === undefined ? { path } : { path, asked })
+  }
+
+  /** The folder as the agent last said it made it, with the folder moves name for it; undefined while it isn't made. */
+  get made(): { path: string; asked?: string } | undefined {
+    return this.#outcome && "path" in this.#outcome ? this.#outcome : undefined
   }
 
   /** The agent said why it couldn't make the folder: `reason` in its own words, `problem` with where it failed. */

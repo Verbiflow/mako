@@ -167,7 +167,7 @@ export type MoveReadyInput = z.infer<typeof MoveReadyInputSchema>
 export async function readyForMove(
   deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm"> & Partial<Pick<MoveArrivalDeps, "records" | "stage" | "ahead" | "clone">>,
   input: MoveReadyInput
-): Promise<{ folder: string; carry: true; promptActor: true }> {
+): Promise<{ folder: string; carry?: true; promptActor: true }> {
   const settled = await deps.workspaceSettled()
   if ("problem" in settled) throw new Error(`The cloud machine couldn't make this Thread's folder: ${settled.problem}`)
   if (settled.path !== input.folder) throw new Error(`This machine's folder is ${settled.path}, not the move's ${input.folder}.`)
