@@ -4,9 +4,9 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-// A Thread that leads Fins but isn't a deliberate Apex, on the mock bridge: its Overview's last line says it keeps no
-// plan or rules between sessions, with Make it an Apex, which opens Make this an Apex for it; a deliberate Apex's
-// Overview has its Plan and Rules instead, and no such line. No border on the line. Light and dark, into <out>.
+// A Thread that leads Fins but isn't a deliberate Apex, on the mock bridge: it keeps a plan and rules from its first
+// Fin, so its Overview shows its Plan as a deliberate Apex's does, and offers nothing to promote it for. Light and
+// dark, into <out>.
 //
 //   node scripts/test-led-apex-notes-ui.mjs <out> [--port 20041]
 if (process.versions.electron) {
@@ -89,27 +89,15 @@ async function shoot() {
     await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(APEX)}); return true })`)
     await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => prefsStore.set({ theme: ${JSON.stringify(theme)} }))`)
     await until("Boolean(document.querySelector('.companion-panel [data-apex-fins]'))", "the Overview")
-    await until("Boolean(document.querySelector('.companion-panel [data-apex-keep-notes]'))", "the line in a led Thread's Overview")
+    await until("Boolean(document.querySelector('.companion-panel [data-plan-empty]'))", "a led Thread's plan in its Overview")
     assert.equal(await evaluate("document.querySelector('.companion-panel [data-apex-fins]').hasAttribute('data-deliberate-apex')"), false, "a Thread that leads Fins, not a deliberate Apex")
-    assert.equal(await text(".companion-panel [data-apex-keep-notes]"), "No plan or rules kept between sessions Make it an Apex")
-    assert.equal(await bordered(".companion-panel [data-apex-keep-notes]"), 0, "no border")
-    await evaluate("document.querySelector('.companion-panel [data-apex-keep-notes]').previousElementSibling?.setAttribute('data-shot', ''); true")
-    await capture(`led-apex-notes-${theme}.png`, ".companion-panel [data-apex-keep-notes]")
-    await evaluate("document.querySelector('.companion-panel [data-apex-keep-notes-promote]').click(); true")
-    await until("Boolean(document.querySelector('[data-apex-field=name]'))", "Make this an Apex")
-    assert.match(await evaluate("document.body.innerText"), /Make this an Apex/)
-    await capture(`led-apex-promote-${theme}.png`)
-    await evaluate("import('/src/state/apexes.ts').then(({ closeApexDialog }) => { closeApexDialog(); return true })")
+    assert.match(await text(".companion-panel [data-plan-empty]"), /writes its plan as it works: what's on now, what waits on you, what's decided\.$/)
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-apex-keep-notes]'))"), false, "nothing to promote it for: it keeps them already")
+    await evaluate("document.querySelector('.companion-panel [data-plan-empty]').parentElement.setAttribute('data-shot', ''); true")
+    await capture(`led-apex-plan-${theme}.png`, ".companion-panel [data-shot]")
 
-    // A deliberate Apex has its plan and rules: no such line.
-    await page.loadURL(`${base}?mock&app=apex&fins=overview&theme=${theme}`)
-    await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk again")
-    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(APEX)}); return true })`)
-    await until("Boolean(document.querySelector('.companion-panel [data-deliberate-apex]'))", "a deliberate Apex's Overview")
-    await pause(300)
-    assert.equal(await evaluate("Boolean(document.querySelector('[data-apex-keep-notes]'))"), false, "a deliberate Apex keeps its own")
   }
-  console.log("PASS: a led Thread's Overview offers it a plan and rules, and a deliberate Apex's doesn't")
+  console.log("PASS: a Thread that leads Fins shows its plan in its Overview, as an Apex does, with nothing to promote it for")
   const { app: done } = await import("electron")
   done.exit(0)
 }

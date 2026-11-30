@@ -140,7 +140,7 @@ export type RuleLayer = (typeof RULE_LAYERS)[number]
  * Apexes, plans and rules, and an Apex writing its own plan, rules and lessons. Making, promoting, demoting an Apex and
  * moving Threads ask as any act for the person does.
  */
-export const APEX_BOOKKEEPING = new Set(["list", "get", "plan", "plan_write", "plan_edit", "plan_check", "rules", "rules_write", "describe"])
+export const APEX_BOOKKEEPING = new Set(["list", "get", "plan", "plan_write", "plan_edit", "plan_check", "rules", "rules_write", "rules_edit", "describe"])
 
 /**
  * What a tree says inside itself through Mako's tools, which nobody approves either: a Fin's report to its Apex, and
@@ -785,7 +785,7 @@ export interface ApexPlanReading {
 
 // ── The tools an agent calls ──
 
-export type ApexAction = "create" | "promote" | "demote" | "update" | "list" | "get" | "plan" | "plan_write" | "plan_edit" | "plan_check" | "rules" | "rules_write" | "describe" | "gather" | "hand"
+export type ApexAction = "create" | "promote" | "demote" | "update" | "list" | "get" | "plan" | "plan_write" | "plan_edit" | "plan_check" | "rules" | "rules_write" | "rules_edit" | "describe" | "gather" | "hand"
 
 export interface ApexActInput {
   action: ApexAction
@@ -806,14 +806,14 @@ export interface ApexActInput {
   confirm?: boolean
   /** plan_write: the whole plan; rules_write: the whole layer. */
   text?: string
-  /** plan_edit: the exact text to replace, and what replaces it. */
+  /** plan_edit, rules_edit: the exact text to replace, and what replaces it. */
   old?: string
   new?: string
   /** plan_check: the section, the item's place in it from 0, and whether it's done (default true). */
   section?: string
   item?: number
   done?: boolean
-  /** rules_write: apex (yours) or fins (every Fin's). */
+  /** rules_write, rules_edit: apex (yours) or fins (every Fin's). */
   layer?: "apex" | "fins"
   /** describe: why the description should change, in a sentence the person reads beside it. */
   why?: string
@@ -854,17 +854,21 @@ export type ApexPlanResult =
   | ApexRefused
 
 export interface ApexRulesInput {
-  /** read (default): every layer as you and your Fins read them; write: your own or your Fins'. */
-  action?: "read" | "write"
+  /** read (default): every layer as you and your Fins read them; write: your own or your Fins' whole; edit: swap old for new in one. */
+  action?: "read" | "write" | "edit"
   /** write: apex, your own; fins, every Fin of yours reads them. */
   layer?: "apex" | "fins"
   text?: string
+  /** edit: the exact text to replace, as the layer reads now, and what replaces it (empty removes it). */
+  old?: string
+  new?: string
   conversation?: string
   clientKey: string
 }
 export type ApexRulesResult =
   | { outcome: "read"; apex: RulePart[]; fins: RulePart[] }
   | { outcome: "written"; layer: "apex" | "fins"; chars: number; next: string }
+  | { outcome: "edited"; layer: "apex" | "fins"; replacements: number; chars: number }
   | ApexRefused
 
 export interface MemorySaveInput {

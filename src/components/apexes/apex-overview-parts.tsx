@@ -162,8 +162,11 @@ function leaveField(): void {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
 }
 
+/** Who keeps a plan and rules: a deliberate Apex, or a Thread that leads Fins, by its Thread and the name it's shown by. */
+export type NotesKeeper = Pick<ApexEntry, "thread" | "name">
+
 /** The plan as the Overview last read it, read once it's shown and kept by the host's `apex-plan`. */
-function usePlan(apex: ApexEntry): string | undefined {
+function usePlan(apex: NotesKeeper): string | undefined {
   const plan = useApexes((state) => state.plans[apex.thread])
   useEffect(() => {
     if (plan === undefined) void readPlan(apex.thread).catch(() => undefined)
@@ -288,7 +291,7 @@ function NewRow({ item, agent, onOpen }: { item: DigestItem; agent?: NativeAgent
  * The Apex's plan, its six sections as it keeps them: items checked in place, the whole edited as text. It's the
  * Apex's to keep true; what the person changes here it reads at its next turn.
  */
-export function PlanSection({ apex }: { apex: ApexEntry }) {
+export function PlanSection({ apex }: { apex: NotesKeeper }) {
   const plan = usePlan(apex)
   // Another device's plan is its to write: a browser checks its lines while that device answers, and edits none.
   const elsewhere = useApexElsewhere(apex.thread)
@@ -388,13 +391,13 @@ const FIT_WORDS = { cut: "Cut to fit", "left-out": "Left out to fit" } as const
  * was cut to fit, and its words edited in place. Preview as the Apex, or as one of its Fins, which reads its Fins'
  * rules and never its own.
  */
-export function RulesSection({ apex }: { apex: ApexEntry }) {
+export function RulesSection({ apex }: { apex: NotesKeeper }) {
   // An Apex's rules stay on the device that keeps it: another device's window has none of them to show.
   if (useApexElsewhere(apex.thread)) return null
   return <OwnRulesSection apex={apex} />
 }
 
-function OwnRulesSection({ apex }: { apex: ApexEntry }) {
+function OwnRulesSection({ apex }: { apex: NotesKeeper }) {
   const [as, setAs] = useState<"apex" | "fin">("apex")
   const [reading, setReading] = useState<ApexRulesReading | undefined>()
   const changed = useApexes((state) => state.rulesAt)

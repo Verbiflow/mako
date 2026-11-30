@@ -15,7 +15,7 @@ import { threadEnvironmentInstructions } from "@mako/host/workspaces/thread-envi
 import { digest } from "@mako/host/conversations/agent-wakes"
 import { briefText } from "@mako/host/contracts/children"
 import { namedUuid } from "@mako/host/conversations/cloud-moves"
-import { apexRole, apexSystem } from "@mako/host/conversations/apexes"
+import { apexRole, apexSystem, LED_FRESH, ledRole } from "@mako/host/conversations/apexes"
 import { planNote } from "@mako/host/contracts/apexes"
 
 /**
@@ -139,6 +139,11 @@ export const OrchCase = z.object({
      * A deliberate Apex's profile and files: the note carries what the host says to one at a turn's start, its role
      * and briefing (`apexRole`, `apexSystem`), its own rules and its plan (`planNote`), with its peers by name and line.
      */
+    /**
+     * A Thread that leads Fins without being made an Apex, and the notes files Mako keeps for it from its first Fin:
+     * the note carries its role (`ledRole`), its rules, and its plan or, with none yet, the first-turn line (`LED_FRESH`).
+     */
+    led: z.object({ name: z.string(), plan: z.string().optional(), rules: z.string().optional() }).optional(),
     deliberate: z.object({
       name: z.string(),
       description: z.string().optional(),
@@ -316,10 +321,21 @@ export function deliberateText(orchCase: OrchCase): string | undefined {
   ].filter(Boolean))
 }
 
+/** What a Thread that leads Fins reads at a turn's start, as the host says it: its notes role, rules and plan. */
+export function ledText(orchCase: OrchCase): string | undefined {
+  const led = orchCase.setup.led
+  if (!led) return undefined
+  return controlNote([
+    ledRole(led.name),
+    ...(led.rules ? [`Rules · ${led.name} (what ${led.name} itself follows):\n${led.rules}`] : []),
+    led.plan?.trim() ? planNote(led.name, led.plan)! : led.rules ? "" : LED_FRESH,
+  ].filter(Boolean))
+}
+
 /** What the graded turn opens with: a Fin's brief, the wake its Fins send, or the person's message behind the note an Apex's Fins send ahead of it. */
 export function turnText(orchCase: OrchCase): string {
   if (orchCase.setup.role === "fin") return briefText({ objective: orchCase.prompt }, FIN_NAME)
-  const deliberate = deliberateText(orchCase)
+  const deliberate = deliberateText(orchCase) ?? ledText(orchCase)
   const wake = wakeText(orchCase)
   if (wake) return deliberate ? `${deliberate}\n\n${wake}` : wake
   const note = [threadNote(orchCase), deliberate, frontDoorText(orchCase)].filter(Boolean).join("\n\n")

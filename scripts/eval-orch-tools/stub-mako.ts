@@ -63,6 +63,7 @@ export function stubAnswer(tool: string, args: ToolArgs, started: AgentsStarted[
   // An Apex's own files, as a deliberate Apex's case writes them: saved, as the host answers.
   if (tool === "apex") {
     const action = ApexAction.parse(args).action
+    if (action === "rules_edit") return { outcome: "edited", layer: "apex", replacements: 1, chars: 400 }
     if (action === "plan_write" || action === "rules_write") return { outcome: "written", chars: 400, next: action === "plan_write" ? AFTER_APEX.planWritten : AFTER_APEX.rulesWritten }
     if (action === "plan_edit" || action === "plan_check") return { outcome: "edited", replacements: 1, chars: 400 }
     if (action === "plan") return { outcome: "read", plan: "", chars: 0 }
