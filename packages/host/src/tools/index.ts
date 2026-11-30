@@ -163,3 +163,4 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
   )
 }
 export { McpAccount, portableUserServers } from "./mcp-account.js"
+export { SkillAccount } from "./skill-account.js"
