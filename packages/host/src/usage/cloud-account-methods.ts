@@ -67,7 +67,7 @@ export interface CloudAccount {
   /** The signed-in Mako account's ID, or undefined while signed out. */
   id(): Promise<string | undefined>
   /** This device's name in the account (what it joined as), or undefined while signed out. */
-  deviceName(): Promise<string | undefined>
+  deviceName?(): Promise<string | undefined>
   /**
    * Calls through the cloud as this Mac, to a Thread, another device's runtime or the account, for
    * `gatewayHostCalls`; throws in a build without a cloud. Signing out closes it.

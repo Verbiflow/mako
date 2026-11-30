@@ -2567,7 +2567,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     read: () => usage.read(),
     limits: () => providerHost.accounts.usage.held(),
     // A device says the name it has in the account: a machine set up as `build-box` is that, not its hostname.
-    name: async () => machineLink ? "Cloud machine" : ((await late.cloud?.deviceName().catch(() => undefined)) ?? (await describeThisDevice(environment.version)).name),
+    name: async () => machineLink ? "Cloud machine" : ((await late.cloud?.deviceName?.().catch(() => undefined)) ?? (await describeThisDevice(environment.version)).name),
     send: async (digest) => {
       const linked = machineLink
       if (linked) {
