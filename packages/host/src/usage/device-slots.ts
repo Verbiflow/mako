@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto"
 import { createWriteStream, existsSync } from "node:fs"
-import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { dirname, join } from "node:path"
 import type { ChildProcess } from "node:child_process"
@@ -30,6 +30,8 @@ import type { Capability } from "@mako/protocol/borrow"
 export const SLOT_AGENT_PORT = 7070
 /** A device holds this many running slots at most: its person's machine runs their own work too (`DEVICE_CAPABILITIES`). */
 export const SLOTS_RUNNING_MAX = 4
+/** Closed slots whose logs are kept (`slot-logs/`). */
+const SLOT_LOGS_KEPT = 10
 /** How long a starting agent has to answer on its port. */
 const AGENT_READY_MS = 15_000
 /** How long a stopping agent has to stop its host and leave before it's killed. */
@@ -101,8 +103,11 @@ const SlotRecordSchema = z.object({
   size: SizeSchema,
   labels: z.record(z.string(), z.string()),
   agent: z.string().regex(SHA256),
-  /** What the gateway last asked: running, or paused. A slot that ran when this host stopped runs again as it starts. */
-  want: z.enum(["running", "paused"]),
+  /**
+   * What the gateway last asked: running, or paused; `spare`, a slot kept warm for the next one the gateway opens (its
+   * agent started, its host loaded), none of the gateway's yet. A slot that ran when this host stopped runs again as it starts.
+   */
+  want: z.enum(["running", "paused", "spare"]),
   port: z.number().int().positive(),
   startedAt: z.string().optional(),
 })
@@ -145,6 +150,8 @@ export class DeviceSlots {
   /** One change at a time per slot: an open, pause, resume or close waits for the one before. */
   readonly #turns = new Map<string, Promise<unknown>>()
   #opening: Promise<unknown> = Promise.resolve()
+  /** The spare being made (`#spareSoon`), one at a time. */
+  #sparing: Promise<void> = Promise.resolve()
   /** The person's choice as last read or set: undefined, the default. */
   #chosen: boolean | undefined
 
@@ -170,13 +177,14 @@ export class DeviceSlots {
     return { on: this.on, byDefault: this.#deps.byDefault === true }
   }
 
-  /** The person turns taking Threads on or off here; kept, so it holds across restarts. */
+  /** The person turns taking Threads on or off here; kept, so it holds across restarts. Off, no slot is kept warm. */
   async set(on: boolean): Promise<SlotsSetting> {
     await mkdir(this.#deps.home, { recursive: true, mode: 0o700 })
     const file = this.#settingFile()
     await writeFile(`${file}.tmp`, JSON.stringify({ on }), { mode: 0o600 })
     await rename(`${file}.tmp`, file)
     this.#chosen = on
+    if (!on) for (const record of await this.#records()) if (record.want === "spare") await this.#closeSpare(record.id)
     this.#deps.log?.(on ? "this machine takes cloud Threads" : "this machine takes no cloud Threads", {})
     return this.setting()
   }
@@ -236,12 +244,23 @@ export class DeviceSlots {
       if (!this.has(request.agent)) throw new Error("This machine doesn't have the slot's agent yet: send it first.")
       const running = records.filter((record) => record.want === "running").length
       if (running >= SLOTS_RUNNING_MAX) throw new Error(`This machine runs ${SLOTS_RUNNING_MAX} cloud Threads already.`)
-      const record: SlotRecord = { id: `s-${randomBytes(8).toString("hex")}`, deployment: request.deployment, key: request.key, image: request.image, size: request.size, labels: request.labels, agent: request.agent, want: "running", port: await this.#freePort() }
+      const asked = { deployment: request.deployment, key: request.key, image: request.image, size: request.size, labels: request.labels, agent: request.agent, want: "running" as const }
+      // The slot kept warm for it, its agent running the same build: taken as it is, its host loaded already.
+      const spare = records.find((record) => record.want === "spare" && record.deployment === request.deployment && record.agent === request.agent && this.#running.has(record.id))
+      if (spare) {
+        const taken: SlotRecord = { ...spare, ...asked }
+        await this.#write(taken)
+        this.#deps.log?.("a slot opened from the one kept warm", { slot: taken.id, deployment: taken.deployment, machine: taken.key.machine, generation: taken.key.generation })
+        this.#spareSoon(request.deployment, request.agent)
+        return this.#slotOf(taken.id, request.deployment)
+      }
+      const record: SlotRecord = { id: `s-${randomBytes(8).toString("hex")}`, ...asked, port: await this.#freePort() }
       await mkdir(this.#folder(record.id), { recursive: true, mode: 0o700 })
       await chmod(this.#root, 0o700)
       await this.#write(record)
       this.#deps.log?.("a slot opened", { slot: record.id, deployment: record.deployment, machine: record.key.machine, generation: record.key.generation })
       await this.#turn(record.id, () => this.#start(record))
+      this.#spareSoon(request.deployment, request.agent)
       return this.#slotOf(record.id, request.deployment)
     })
     this.#opening = opened.catch(() => undefined)
@@ -250,9 +269,9 @@ export class DeviceSlots {
     return slot
   }
 
-  /** The deployment's slots: another deployment's are never named. */
+  /** The deployment's slots: another deployment's are never named, nor one kept warm, which is no machine's yet. */
   async list(deployment: string): Promise<DeviceSlot[]> {
-    const records = (await this.#records()).filter((record) => record.deployment === deployment)
+    const records = (await this.#records()).filter((record) => record.deployment === deployment && record.want !== "spare")
     return records.map((record) => this.#shown(record))
   }
 
@@ -294,6 +313,7 @@ export class DeviceSlots {
       const record = await this.#read(ref.id)
       if (!record || record.deployment !== ref.deployment) return
       await this.#stop(record.id)
+      await this.#keepLogs(record.id)
       await rm(this.#folder(record.id), { recursive: true, force: true })
       this.#deps.log?.("a slot closed", { slot: record.id })
     })
@@ -320,7 +340,12 @@ export class DeviceSlots {
   /** As this host starts: every slot the gateway left running runs again; one whose agent this host lost is said in the log. */
   async restore(): Promise<void> {
     for (const record of await this.#records()) {
-      if (record.want !== "running") continue
+      if (record.want === "paused") continue
+      // One kept warm only while the person has Threads on here.
+      if (record.want === "spare" && !this.on) {
+        await this.#closeSpare(record.id)
+        continue
+      }
       await this.#turn(record.id, () => this.#start(record)).catch((error: Error) => this.#deps.log?.("a slot didn't start again", { slot: record.id, error: error.message }))
     }
   }
@@ -332,6 +357,56 @@ export class DeviceSlots {
 
   #folder(id: string): string {
     return join(this.#root, id)
+  }
+
+  /**
+   * A slot kept warm for the deployment's next machine, made in the background once one is taken (`open`): its agent
+   * started, which starts and loads its host, so the next open takes it as it is. One at most, only while the person
+   * has Threads on here, and never past the running limit. Never fails anything: a spare that doesn't start goes.
+   */
+  #spareSoon(deployment: string, agent: string): void {
+    this.#sparing = this.#sparing.then(async () => {
+      if (!this.on || !this.has(agent)) return
+      const records = await this.#records()
+      if (records.some((record) => record.want === "spare" && record.deployment === deployment && record.agent === agent)) return
+      for (const stale of records.filter((record) => record.want === "spare")) await this.#closeSpare(stale.id)
+      if (records.filter((record) => record.want === "running").length >= SLOTS_RUNNING_MAX) return
+      const spare: SlotRecord = { id: `s-${randomBytes(8).toString("hex")}`, deployment, key: { machine: "spare", generation: 0 }, image: "spare", size: { vcpu: 1, memoryMiB: 1 }, labels: {}, agent, want: "spare", port: await this.#freePort() }
+      await mkdir(this.#folder(spare.id), { recursive: true, mode: 0o700 })
+      await this.#write(spare)
+      await this.#turn(spare.id, () => this.#start(spare))
+      this.#deps.log?.("a slot kept warm", { slot: spare.id, deployment })
+    }).catch((error: Error) => this.#deps.log?.("a slot couldn't be kept warm", { error: error.message }))
+  }
+
+  async #closeSpare(id: string): Promise<void> {
+    await this.#turn(id, async () => {
+      await this.#stop(id)
+      await rm(this.#folder(id), { recursive: true, force: true })
+    })
+  }
+
+  /** Waits for the spare being made, if one is: for tests and a host that stops. */
+  async settled(): Promise<void> {
+    await this.#sparing
+  }
+
+  /**
+   * A closed slot's agent and host logs, kept under `slot-logs/<id>` (the newest `SLOT_LOGS_KEPT`), so what it did can
+   * be read after its folder is gone. Never fails the close.
+   */
+  async #keepLogs(id: string): Promise<void> {
+    const kept = join(this.#deps.home, "slot-logs")
+    try {
+      await mkdir(join(kept, id), { recursive: true, mode: 0o700 })
+      for (const [from, name] of [[join(this.#folder(id), "agent.log"), "agent.log"], [join(this.#folder(id), "data", "logs", "host.log"), "host.log"]] as const)
+        await copyFile(from, join(kept, id, name)).catch(() => undefined)
+      const all = await readdir(kept)
+      const dated = await Promise.all(all.map(async (name) => ({ name, at: (await stat(join(kept, name)).catch(() => undefined))?.mtimeMs ?? 0 })))
+      for (const old of dated.sort((left, right) => right.at - left.at).slice(SLOT_LOGS_KEPT)) await rm(join(kept, old.name), { recursive: true, force: true })
+    } catch (error) {
+      this.#deps.log?.("a closed slot's logs weren't kept", { slot: id, error: error instanceof Error ? error.message : String(error) })
+    }
   }
 
   async #turn<Value>(id: string, work: () => Promise<Value>): Promise<Value> {
@@ -362,6 +437,8 @@ export class DeviceSlots {
       MAKO_AGENT_SLOT: folder,
       MAKO_AGENT_HOST_ROOT: this.#deps.hostRoot,
       MAKO_AGENT_PORT: String(port),
+      // The device's copies of repositories, which a slot clones by reference to and keeps up to date for the next.
+      MAKO_AGENT_REPOS: join(this.#deps.home, "repos"),
     }
     const log = join(folder, "agent.log")
     const child = this.#deps.spawn ? this.#deps.spawn(agent, [], { env, log }) : spawnAgent(node, agent, env, log)
@@ -417,12 +494,12 @@ export class DeviceSlots {
 
   async #slotOf(id: string, deployment: string): Promise<DeviceSlot | undefined> {
     const record = await this.#read(id)
-    return record && record.deployment === deployment ? this.#shown(record) : undefined
+    return record && record.deployment === deployment && record.want !== "spare" ? this.#shown(record) : undefined
   }
 
   async #mine(ref: SlotRef): Promise<SlotRecord> {
     const record = await this.#read(ref.id)
-    if (!record || record.deployment !== ref.deployment) throw new Error("No such slot on this machine.")
+    if (!record || record.deployment !== ref.deployment || record.want === "spare") throw new Error("No such slot on this machine.")
     return record
   }
 
