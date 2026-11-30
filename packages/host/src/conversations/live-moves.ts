@@ -40,8 +40,12 @@ export interface MoveAccess {
 export type MoveScope = "thread" | "provider"
 
 /** Release refused: something in the Thread is still working, and the move waits for it. */
-/** How long a move waits for what passes in a moment (`settledBlockers`), and how often it looks. */
-const PASSING_WAIT_MS = 5_000
+/**
+ * How long a move waits for what passes in a moment (`settledBlockers`), and how often it looks. A turn's checkpoint
+ * of a large worktree on a busy machine outlasted five seconds (a fork's, asked back as its turn ended, 2026-11-29),
+ * and a refusal then is one the person has to ask again for nothing: waiting is the move's step going on.
+ */
+const PASSING_WAIT_MS = 20_000
 const PASSING_STEP_MS = 100
 
 /** A resident busy only with what passes in a moment: its turn's checkpoint, its provider starting or closing. */
