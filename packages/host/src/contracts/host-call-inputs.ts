@@ -2,6 +2,159 @@
 // Regenerate after changing a handler's arguments; never edit this table by hand.
 import { z } from "zod"
 
+/** Argument schemas more than one call takes, each written once. */
+const sharedInput1 = () =>
+  z.union([
+    z.object({ kind: z.literal("agent"), session: z.string() }),
+    z.object({ kind: z.literal("person") }),
+    z.object({
+      kind: z.literal("apex"),
+      device: z.string(),
+      thread: z.string(),
+      session: z.string(),
+      conversation: z.string().optional(),
+      access: z.union([
+        z.literal("ask"),
+        z.literal("auto"),
+        z.literal("full"),
+        z.literal("deny"),
+        z.literal("plan"),
+        z.literal("edits"),
+        z.literal("chat"),
+      ]),
+      forwards: z.string().optional(),
+      epoch: z.number().optional(),
+      records: z.literal(true).optional(),
+    }),
+  ])
+const sharedInput2 = () =>
+  z.object({
+    liveId: z.string().min(1).max(200).optional(),
+    threadPath: z.string().min(1).max(16_384).optional(),
+    asOf: z.number().int().nonnegative().max(8_640_000_000_000_000).optional(),
+  })
+const sharedInput3 = () =>
+  z.object({
+    requestId: z.string(),
+    expectedText: z.string(),
+    change: z.union([
+      z.object({ kind: z.literal("edit"), text: z.string() }),
+      z.object({ kind: z.literal("remove") }),
+      z.object({ kind: z.literal("pause") }),
+      z.object({ kind: z.literal("resume") }),
+    ]),
+  })
+const sharedInput4 = () =>
+  z
+    .array(
+      z.object({
+        callId: z.string().min(1).max(512),
+        path: z
+          .string()
+          .min(2)
+          .max(4_096)
+          .regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/),
+        evidence: z.enum(["shown", "produced", "wrote", "named", "embedded"]),
+        startedAt: z
+          .number()
+          .int()
+          .nonnegative()
+          .max(8_640_000_000_000_000)
+          .optional(),
+        endedAt: z
+          .number()
+          .int()
+          .nonnegative()
+          .max(8_640_000_000_000_000)
+          .optional(),
+        digest: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+      })
+    )
+    .max(200)
+const sharedInput5 = () =>
+  z.union([
+    z.object({
+      kind: z.literal("create"),
+      sourceId: z.string(),
+      draft: z.union([
+        z.object({
+          kind: z.literal("hook"),
+          event: z.string(),
+          matcher: z.string().optional(),
+          type: z.string(),
+          run: z.string(),
+          timeout: z.number().optional(),
+        }),
+        z.object({
+          kind: z.literal("command"),
+          invocation: z.string(),
+          text: z.string(),
+        }),
+        z.object({
+          kind: z.literal("module"),
+          name: z.string(),
+          text: z.string(),
+        }),
+      ]),
+    }),
+    z.object({
+      kind: z.literal("edit"),
+      entryId: z.string(),
+      draft: z.union([
+        z.object({
+          kind: z.literal("hook"),
+          event: z.string(),
+          matcher: z.string().optional(),
+          type: z.string(),
+          run: z.string(),
+          timeout: z.number().optional(),
+        }),
+        z.object({
+          kind: z.literal("command"),
+          invocation: z.string(),
+          text: z.string(),
+        }),
+        z.object({
+          kind: z.literal("module"),
+          name: z.string(),
+          text: z.string(),
+        }),
+      ]),
+    }),
+    z.object({
+      kind: z.literal("enable"),
+      entryId: z.string(),
+      enabled: z.boolean(),
+    }),
+    z.object({ kind: z.literal("remove"), entryId: z.string() }),
+    z.object({ kind: z.literal("trust"), entryId: z.string() }),
+  ])
+const sharedInput6 = () =>
+  z.union([
+    z.object({
+      kind: z.literal("agent"),
+      session: z.string(),
+      via: z.object({ from: z.string() }).optional(),
+      agent: z
+        .object({
+          thread: z.string(),
+          session: z.string(),
+          conversation: z.string().optional(),
+          folder: z.string(),
+          project: z.string().optional(),
+          title: z.string().optional(),
+        })
+        .optional(),
+    }),
+    z.object({
+      kind: z.literal("person"),
+      via: z.object({ from: z.string() }).optional(),
+    }),
+  ])
+
 const inputs = {
   "mako:abort": () => z.tuple([]),
   "mako:access-adopt": () => z.tuple([z.record(z.string(), z.string())]),
@@ -27,29 +180,7 @@ const inputs = {
   "mako:agent-ask-answer": () => z.tuple([z.string(), z.string(), z.boolean()]),
   "mako:agents-answer": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         to: z.string(),
         ask: z.string().optional(),
@@ -129,29 +260,7 @@ const inputs = {
   "mako:agents-go-back": () => z.tuple([z.string()]),
   "mako:agents-link": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         session: z.string(),
         harness: z.string(),
@@ -170,29 +279,7 @@ const inputs = {
     ]),
   "mako:agents-list": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         presentation: z
           .union([z.literal("full"), z.literal("summary")])
@@ -215,29 +302,7 @@ const inputs = {
     ]),
   "mako:agents-move": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         child: z.string().optional(),
         all: z.boolean().optional(),
@@ -444,29 +509,7 @@ const inputs = {
     ]),
   "mako:agents-read": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         child: z.string(),
         view: z
@@ -495,29 +538,7 @@ const inputs = {
     ]),
   "mako:agents-report": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         status: z.union([
           z.literal("failed"),
@@ -593,29 +614,7 @@ const inputs = {
     ]),
   "mako:agents-send": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         to: z.string(),
         forward: z.boolean().optional(),
@@ -642,29 +641,7 @@ const inputs = {
     ]),
   "mako:agents-settle": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         to: z.string(),
         report: z.string(),
@@ -700,29 +677,7 @@ const inputs = {
     ]),
   "mako:agents-start": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         brief: z.object({
           objective: z.string(),
@@ -785,56 +740,12 @@ const inputs = {
     ]),
   "mako:agents-stop": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({ child: z.string(), reason: z.string().optional() }),
     ]),
   "mako:agents-wait": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         children: z.array(z.string()).optional(),
         timeoutMs: z.number().optional(),
@@ -843,29 +754,7 @@ const inputs = {
     ]),
   "mako:apex-act": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         action: z.union([
           z.literal("plan"),
@@ -1136,29 +1025,7 @@ const inputs = {
   "mako:appshot-windows": () => z.tuple([]),
   "mako:automations-act": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         action: z.union([
           z.literal("list"),
@@ -1256,16 +1123,7 @@ const inputs = {
   "mako:checkout-heads": () => z.tuple([z.array(z.string())]),
   "mako:choose-file-reference": () =>
     z.tuple([
-      z.object({
-        liveId: z.string().min(1).max(200).optional(),
-        threadPath: z.string().min(1).max(16_384).optional(),
-        asOf: z
-          .number()
-          .int()
-          .nonnegative()
-          .max(8_640_000_000_000_000)
-          .optional(),
-      }),
+      sharedInput2(),
       z.string().min(1).max(4_096),
       z
         .string()
@@ -1608,29 +1466,7 @@ const inputs = {
   "mako:harness-updates": () => z.tuple([z.boolean().optional()]),
   "mako:harnesses-act": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         action: z.union([
           z.literal("update"),
@@ -1775,20 +1611,7 @@ const inputs = {
       }),
     ]),
   "mako:live-earlier": () => z.tuple([z.string()]),
-  "mako:live-edit-queued": () =>
-    z.tuple([
-      z.string(),
-      z.object({
-        requestId: z.string(),
-        expectedText: z.string(),
-        change: z.union([
-          z.object({ kind: z.literal("edit"), text: z.string() }),
-          z.object({ kind: z.literal("remove") }),
-          z.object({ kind: z.literal("pause") }),
-          z.object({ kind: z.literal("resume") }),
-        ]),
-      }),
-    ]),
+  "mako:live-edit-queued": () => z.tuple([z.string(), sharedInput3()]),
   "mako:live-files-find": () =>
     z.tuple([z.string(), z.string(), z.number().optional()]),
   "mako:live-files-folders": () =>
@@ -2377,45 +2200,7 @@ const inputs = {
       z.string(),
       z.object({ context: z.number().optional() }).optional(),
     ]),
-  "mako:live-turn-media": () =>
-    z.tuple([
-      z.string(),
-      z
-        .array(
-          z.object({
-            callId: z.string().min(1).max(512),
-            path: z
-              .string()
-              .min(2)
-              .max(4_096)
-              .regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/),
-            evidence: z.enum([
-              "shown",
-              "produced",
-              "wrote",
-              "named",
-              "embedded",
-            ]),
-            startedAt: z
-              .number()
-              .int()
-              .nonnegative()
-              .max(8_640_000_000_000_000)
-              .optional(),
-            endedAt: z
-              .number()
-              .int()
-              .nonnegative()
-              .max(8_640_000_000_000_000)
-              .optional(),
-            digest: z
-              .string()
-              .regex(/^[a-f0-9]{64}$/)
-              .optional(),
-          })
-        )
-        .max(200),
-    ]),
+  "mako:live-turn-media": () => z.tuple([z.string(), sharedInput4()]),
   "mako:live-turn-undo": () =>
     z.tuple([
       z.string(),
@@ -2444,8 +2229,34 @@ const inputs = {
     ]),
   "mako:machine-leaving": () =>
     z.tuple([z.union([z.literal("suspend"), z.literal("shutdown")])]),
+  "mako:machine-setup-start": () =>
+    z.tuple([
+      z.object({
+        ssh: z.string(),
+        name: z.string().optional(),
+        harnesses: z.array(z.string()).optional(),
+      }),
+    ]),
+  "mako:machine-setup-stop": () => z.tuple([z.string()]),
+  "mako:machine-setups": () => z.tuple([]),
   "mako:machine-woke": () =>
     z.tuple([z.union([z.literal("resume"), z.literal("unlock-screen")])]),
+  "mako:machines-act": () =>
+    z.tuple([
+      sharedInput1(),
+      z.object({
+        action: z.union([
+          z.literal("read"),
+          z.literal("remove"),
+          z.literal("add"),
+        ]),
+        ssh: z.string().optional(),
+        name: z.string().optional(),
+        harnesses: z.array(z.string()).optional(),
+        conversation: z.string().optional(),
+        clientKey: z.string(),
+      }),
+    ]),
   "mako:mako-footprint": () => z.tuple([]),
   "mako:mcp-discover": () => z.tuple([]),
   "mako:mcp-sign-in": () => z.tuple([z.string(), z.string()]),
@@ -2472,29 +2283,7 @@ const inputs = {
   "mako:memory-forget": () => z.tuple([z.string()]),
   "mako:memory-save": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         scope: z.union([
           z.literal("folder"),
@@ -2719,63 +2508,7 @@ const inputs = {
         ]),
         cwd: z.string(),
       }),
-      z.union([
-        z.object({
-          kind: z.literal("create"),
-          sourceId: z.string(),
-          draft: z.union([
-            z.object({
-              kind: z.literal("hook"),
-              event: z.string(),
-              matcher: z.string().optional(),
-              type: z.string(),
-              run: z.string(),
-              timeout: z.number().optional(),
-            }),
-            z.object({
-              kind: z.literal("command"),
-              invocation: z.string(),
-              text: z.string(),
-            }),
-            z.object({
-              kind: z.literal("module"),
-              name: z.string(),
-              text: z.string(),
-            }),
-          ]),
-        }),
-        z.object({
-          kind: z.literal("edit"),
-          entryId: z.string(),
-          draft: z.union([
-            z.object({
-              kind: z.literal("hook"),
-              event: z.string(),
-              matcher: z.string().optional(),
-              type: z.string(),
-              run: z.string(),
-              timeout: z.number().optional(),
-            }),
-            z.object({
-              kind: z.literal("command"),
-              invocation: z.string(),
-              text: z.string(),
-            }),
-            z.object({
-              kind: z.literal("module"),
-              name: z.string(),
-              text: z.string(),
-            }),
-          ]),
-        }),
-        z.object({
-          kind: z.literal("enable"),
-          entryId: z.string(),
-          enabled: z.boolean(),
-        }),
-        z.object({ kind: z.literal("remove"), entryId: z.string() }),
-        z.object({ kind: z.literal("trust"), entryId: z.string() }),
-      ]),
+      sharedInput5(),
       z.union([z.null(), z.string()]),
     ]),
   "mako:native-authoring-catalog": () => z.tuple([]),
@@ -2790,63 +2523,7 @@ const inputs = {
         ]),
         cwd: z.string(),
       }),
-      z.union([
-        z.object({
-          kind: z.literal("create"),
-          sourceId: z.string(),
-          draft: z.union([
-            z.object({
-              kind: z.literal("hook"),
-              event: z.string(),
-              matcher: z.string().optional(),
-              type: z.string(),
-              run: z.string(),
-              timeout: z.number().optional(),
-            }),
-            z.object({
-              kind: z.literal("command"),
-              invocation: z.string(),
-              text: z.string(),
-            }),
-            z.object({
-              kind: z.literal("module"),
-              name: z.string(),
-              text: z.string(),
-            }),
-          ]),
-        }),
-        z.object({
-          kind: z.literal("edit"),
-          entryId: z.string(),
-          draft: z.union([
-            z.object({
-              kind: z.literal("hook"),
-              event: z.string(),
-              matcher: z.string().optional(),
-              type: z.string(),
-              run: z.string(),
-              timeout: z.number().optional(),
-            }),
-            z.object({
-              kind: z.literal("command"),
-              invocation: z.string(),
-              text: z.string(),
-            }),
-            z.object({
-              kind: z.literal("module"),
-              name: z.string(),
-              text: z.string(),
-            }),
-          ]),
-        }),
-        z.object({
-          kind: z.literal("enable"),
-          entryId: z.string(),
-          enabled: z.boolean(),
-        }),
-        z.object({ kind: z.literal("remove"), entryId: z.string() }),
-        z.object({ kind: z.literal("trust"), entryId: z.string() }),
-      ]),
+      sharedInput5(),
     ]),
   "mako:native-authoring-view": () =>
     z.tuple([
@@ -2861,19 +2538,7 @@ const inputs = {
       }),
     ]),
   "mako:native-dismiss": () => z.tuple([z.string()]),
-  "mako:native-edit-queued": () =>
-    z.tuple([
-      z.object({
-        requestId: z.string(),
-        expectedText: z.string(),
-        change: z.union([
-          z.object({ kind: z.literal("edit"), text: z.string() }),
-          z.object({ kind: z.literal("remove") }),
-          z.object({ kind: z.literal("pause") }),
-          z.object({ kind: z.literal("resume") }),
-        ]),
-      }),
-    ]),
+  "mako:native-edit-queued": () => z.tuple([sharedInput3()]),
   "mako:native-receipt": () => z.tuple([z.string()]),
   "mako:native-requests": () => z.tuple([]),
   "mako:native-routing": () => z.tuple([]),
@@ -3026,57 +2691,8 @@ const inputs = {
   "mako:request-notification-permission": () => z.tuple([]),
   "mako:rerun-checks": () => z.tuple([]),
   "mako:resolve-file-references": () =>
-    z.tuple([
-      z.object({
-        liveId: z.string().min(1).max(200).optional(),
-        threadPath: z.string().min(1).max(16_384).optional(),
-        asOf: z
-          .number()
-          .int()
-          .nonnegative()
-          .max(8_640_000_000_000_000)
-          .optional(),
-      }),
-      z.array(z.string().min(1).max(4_096)).max(400),
-    ]),
-  "mako:resolve-turn-media": () =>
-    z.tuple([
-      z
-        .array(
-          z.object({
-            callId: z.string().min(1).max(512),
-            path: z
-              .string()
-              .min(2)
-              .max(4_096)
-              .regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/),
-            evidence: z.enum([
-              "shown",
-              "produced",
-              "wrote",
-              "named",
-              "embedded",
-            ]),
-            startedAt: z
-              .number()
-              .int()
-              .nonnegative()
-              .max(8_640_000_000_000_000)
-              .optional(),
-            endedAt: z
-              .number()
-              .int()
-              .nonnegative()
-              .max(8_640_000_000_000_000)
-              .optional(),
-            digest: z
-              .string()
-              .regex(/^[a-f0-9]{64}$/)
-              .optional(),
-          })
-        )
-        .max(200),
-    ]),
+    z.tuple([sharedInput2(), z.array(z.string().min(1).max(4_096)).max(400)]),
+  "mako:resolve-turn-media": () => z.tuple([sharedInput4()]),
   "mako:restart-client": () => z.tuple([]),
   "mako:restore-version": () => z.tuple([z.string(), z.number()]),
   "mako:reveal": () => z.tuple([z.string()]),
@@ -3150,29 +2766,7 @@ const inputs = {
     ]),
   "mako:settings-act": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         action: z.union([z.literal("set"), z.literal("read")]),
         setting: z.string().optional(),
@@ -3234,27 +2828,7 @@ const inputs = {
     ]),
   "mako:simulators-act": () =>
     z.tuple([
-      z.union([
-        z.object({
-          kind: z.literal("agent"),
-          session: z.string(),
-          via: z.object({ from: z.string() }).optional(),
-          agent: z
-            .object({
-              thread: z.string(),
-              session: z.string(),
-              conversation: z.string().optional(),
-              folder: z.string(),
-              project: z.string().optional(),
-              title: z.string().optional(),
-            })
-            .optional(),
-        }),
-        z.object({
-          kind: z.literal("person"),
-          via: z.object({ from: z.string() }).optional(),
-        }),
-      ]),
+      sharedInput6(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -3315,53 +2889,10 @@ const inputs = {
         ]),
       }),
     ]),
-  "mako:simulators-list": () =>
-    z.tuple([
-      z.union([
-        z.object({
-          kind: z.literal("agent"),
-          session: z.string(),
-          via: z.object({ from: z.string() }).optional(),
-          agent: z
-            .object({
-              thread: z.string(),
-              session: z.string(),
-              conversation: z.string().optional(),
-              folder: z.string(),
-              project: z.string().optional(),
-              title: z.string().optional(),
-            })
-            .optional(),
-        }),
-        z.object({
-          kind: z.literal("person"),
-          via: z.object({ from: z.string() }).optional(),
-        }),
-      ]),
-    ]),
+  "mako:simulators-list": () => z.tuple([sharedInput6()]),
   "mako:simulators-open": () =>
     z.tuple([
-      z.union([
-        z.object({
-          kind: z.literal("agent"),
-          session: z.string(),
-          via: z.object({ from: z.string() }).optional(),
-          agent: z
-            .object({
-              thread: z.string(),
-              session: z.string(),
-              conversation: z.string().optional(),
-              folder: z.string(),
-              project: z.string().optional(),
-              title: z.string().optional(),
-            })
-            .optional(),
-        }),
-        z.object({
-          kind: z.literal("person"),
-          via: z.object({ from: z.string() }).optional(),
-        }),
-      ]),
+      sharedInput6(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -3370,27 +2901,7 @@ const inputs = {
     ]),
   "mako:simulators-read": () =>
     z.tuple([
-      z.union([
-        z.object({
-          kind: z.literal("agent"),
-          session: z.string(),
-          via: z.object({ from: z.string() }).optional(),
-          agent: z
-            .object({
-              thread: z.string(),
-              session: z.string(),
-              conversation: z.string().optional(),
-              folder: z.string(),
-              project: z.string().optional(),
-              title: z.string().optional(),
-            })
-            .optional(),
-        }),
-        z.object({
-          kind: z.literal("person"),
-          via: z.object({ from: z.string() }).optional(),
-        }),
-      ]),
+      sharedInput6(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -3404,27 +2915,7 @@ const inputs = {
     ]),
   "mako:simulators-record": () =>
     z.tuple([
-      z.union([
-        z.object({
-          kind: z.literal("agent"),
-          session: z.string(),
-          via: z.object({ from: z.string() }).optional(),
-          agent: z
-            .object({
-              thread: z.string(),
-              session: z.string(),
-              conversation: z.string().optional(),
-              folder: z.string(),
-              project: z.string().optional(),
-              title: z.string().optional(),
-            })
-            .optional(),
-        }),
-        z.object({
-          kind: z.literal("person"),
-          via: z.object({ from: z.string() }).optional(),
-        }),
-      ]),
+      sharedInput6(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -3433,52 +2924,12 @@ const inputs = {
     ]),
   "mako:simulators-release": () =>
     z.tuple([
-      z.union([
-        z.object({
-          kind: z.literal("agent"),
-          session: z.string(),
-          via: z.object({ from: z.string() }).optional(),
-          agent: z
-            .object({
-              thread: z.string(),
-              session: z.string(),
-              conversation: z.string().optional(),
-              folder: z.string(),
-              project: z.string().optional(),
-              title: z.string().optional(),
-            })
-            .optional(),
-        }),
-        z.object({
-          kind: z.literal("person"),
-          via: z.object({ from: z.string() }).optional(),
-        }),
-      ]),
+      sharedInput6(),
       z.object({ simulator: z.string(), host: z.string() }),
     ]),
   "mako:simulators-shot": () =>
     z.tuple([
-      z.union([
-        z.object({
-          kind: z.literal("agent"),
-          session: z.string(),
-          via: z.object({ from: z.string() }).optional(),
-          agent: z
-            .object({
-              thread: z.string(),
-              session: z.string(),
-              conversation: z.string().optional(),
-              folder: z.string(),
-              project: z.string().optional(),
-              title: z.string().optional(),
-            })
-            .optional(),
-        }),
-        z.object({
-          kind: z.literal("person"),
-          via: z.object({ from: z.string() }).optional(),
-        }),
-      ]),
+      sharedInput6(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -3487,27 +2938,7 @@ const inputs = {
     ]),
   "mako:simulators-watch": () =>
     z.tuple([
-      z.union([
-        z.object({
-          kind: z.literal("agent"),
-          session: z.string(),
-          via: z.object({ from: z.string() }).optional(),
-          agent: z
-            .object({
-              thread: z.string(),
-              session: z.string(),
-              conversation: z.string().optional(),
-              folder: z.string(),
-              project: z.string().optional(),
-              title: z.string().optional(),
-            })
-            .optional(),
-        }),
-        z.object({
-          kind: z.literal("person"),
-          via: z.object({ from: z.string() }).optional(),
-        }),
-      ]),
+      sharedInput6(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -3819,29 +3250,7 @@ const inputs = {
     ]),
   "mako:threads-act": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         action: z.union([
           z.literal("file"),
@@ -3869,29 +3278,7 @@ const inputs = {
     ]),
   "mako:threads-move": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         to: z.union([z.literal("cloud"), z.literal("back")]),
         conversation: z.string().optional(),
@@ -3908,29 +3295,7 @@ const inputs = {
     ]),
   "mako:turn-wait": () =>
     z.tuple([
-      z.union([
-        z.object({ kind: z.literal("agent"), session: z.string() }),
-        z.object({ kind: z.literal("person") }),
-        z.object({
-          kind: z.literal("apex"),
-          device: z.string(),
-          thread: z.string(),
-          session: z.string(),
-          conversation: z.string().optional(),
-          access: z.union([
-            z.literal("ask"),
-            z.literal("auto"),
-            z.literal("full"),
-            z.literal("deny"),
-            z.literal("plan"),
-            z.literal("edits"),
-            z.literal("chat"),
-          ]),
-          forwards: z.string().optional(),
-          epoch: z.number().optional(),
-          records: z.literal(true).optional(),
-        }),
-      ]),
+      sharedInput1(),
       z.object({
         action: z
           .union([z.literal("list"), z.literal("cancel"), z.literal("start")])
@@ -4398,7 +3763,11 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-wait-stop", "conversations"],
   ["mako:lost-versions", "attribution"],
   ["mako:machine-leaving", "application"],
+  ["mako:machine-setup-start", "usage"],
+  ["mako:machine-setup-stop", "usage"],
+  ["mako:machine-setups", "usage"],
   ["mako:machine-woke", "application"],
+  ["mako:machines-act", "conversations"],
   ["mako:mako-footprint", "usage"],
   ["mako:mcp-discover", "tools"],
   ["mako:mcp-sign-in", "tools"],

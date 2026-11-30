@@ -17,7 +17,9 @@ const USAGE = `Usage:
   mako-host stop       ask a running host to quit through its own stop (mako-host stop --help)
   mako-host join       add this machine to your Mako account with a code (mako-host join --help)
   mako-host status     this machine's device, account and links
-  mako-host leave      sign this machine out and remove it from the account`
+  mako-host leave      sign this machine out and remove it from the account
+  mako-host harness    install a harness through the running host (mako-host harness --help)
+  mako-host machine    set up a Linux machine of yours over SSH as a device of your account (mako-host machine --help)`
 
 const [command, ...args] = process.argv.slice(2)
 if (command === "inspect") {
@@ -26,9 +28,12 @@ if (command === "inspect") {
 } else if (command === "stop") {
   const { stopHost } = await import("./stop.js")
   process.exitCode = await stopHost(args)
-} else if (command === "join" || command === "status" || command === "leave") {
+} else if (command === "join" || command === "status" || command === "leave" || command === "harness") {
   const { loadDeviceCommands } = await import("./usage/index.js")
   process.exitCode = await (await loadDeviceCommands()).deviceCommand(command, args)
+} else if (command === "machine") {
+  const { loadMachineSetupCommand } = await import("./usage/index.js")
+  process.exitCode = await (await loadMachineSetupCommand()).machineCommand(args)
 } else if (command === undefined) {
   // Children set Node mode themselves; a terminal's shell must not start Electron apps as Node.
   delete process.env.ELECTRON_RUN_AS_NODE

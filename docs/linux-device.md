@@ -7,6 +7,39 @@ the same way they reach a Mac. Mako's host runs there with no window and no
 browser: it signs in with a code you confirm on a device that is already
 signed in.
 
+## From your Mac, over SSH
+
+The quickest way: on a Mac signed in to Mako, open Settings › Account ›
+Devices › Add a machine, keep **Over SSH**, type how you'd ssh there
+(`user@host`, `host`, `user@host:port` or a name from `~/.ssh/config`) and
+press Set up. Or ask an agent in a Thread on that Mac ("set up my VM at
+ada@203.0.113.7 as a machine"): on full access its `machine` tool runs the
+same setup; on other access it tells you to press Set up yourself. From a
+terminal, `mako-host machine add user@host` does too.
+
+It needs only that the Mac can `ssh` there with a key: no password is typed
+and nothing runs as root. Mako then:
+
+1. reads what the machine is (Linux x64 or arm64, glibc 2.28 or later);
+2. sends it Node and the Mac's own build of Mako's host, which it installs
+   under `~/.mako-host` for that machine's system;
+3. joins it to your account with a code: your browser opens the account's
+   page, and the machine joins once you approve the code there, signed in.
+   Neither Mako nor an agent can approve it for you;
+4. runs the host as a systemd user service that starts again when the machine
+   restarts (with no user systemd, a process that cron starts at boot);
+5. installs the agents your Mac has, as Settings › Harnesses does.
+
+A setup that stops says the one thing that fixes it: for a key the machine
+refuses, the `ssh-copy-id` line to run on the Mac, else Try again, which goes
+on from where it stopped. Running it again on a machine that's set up updates
+its host to the Mac's build. `mako-host machine remove user@host`, or an
+agent's `machine` with `remove`, signs the machine out, removes it from the
+account and takes Mako off it; its data in `~/.mako` stays.
+
+Each agent signs in on the machine itself, as below: a machine doesn't take
+the account's shared sign-ins.
+
 ## Join with a code
 
 ```sh

@@ -31,6 +31,7 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import { Group } from "@/web-client/settings-rows"
+import { SshSetup, type SshSetupProps } from "@/components/settings/machine-ssh-setup"
 
 /**
  * Settings › Account › Devices, the one component a Mac's window and the web app both draw: every device of the account, this
@@ -78,6 +79,8 @@ export interface DevicesProps {
   holds?: ReadonlyMap<string, ReadonlyArray<{ harness: string; name: string; kind: "sign-in" | "key" }>>
   /** Takes a sign-in back from a device (a lost one, or one that isn't the person's any more). */
   onTakeBack?(harness: string, deviceId: string): void
+  /** Add a machine over SSH from here, where this window's host can reach one (a Mac's); left out in a browser. */
+  ssh?: SshSetupProps
 }
 
 /** What holds Add a machine: a dialog in a window, a sheet from the bottom on a phone. It draws the title. */
@@ -179,6 +182,7 @@ export function Devices(props: DevicesProps) {
       ) : (
         <AddMachine
           form={form}
+          ssh={props.ssh}
           cloud={props.cloud}
           lapsed={adding !== undefined && now - adding.since >= JOIN_WAIT_MS}
           onCopied={() => setAdding((open) => open && { ...open, since: now })}
@@ -436,7 +440,7 @@ function DeviceRow({
   )
 }
 
-type Way = "host" | "container"
+type Way = "ssh" | "host" | "container"
 
 const WAYS: Array<{ value: Way; label: string }> = [
   { value: "host", label: "Mako's host" },
@@ -450,6 +454,7 @@ const WAYS: Array<{ value: Way; label: string }> = [
  */
 function AddMachine({
   form,
+  ssh,
   cloud,
   lapsed,
   onCopied,
@@ -457,6 +462,7 @@ function AddMachine({
   onClose,
 }: {
   form: DevicesProps["form"]
+  ssh: SshSetupProps | undefined
   cloud: string | undefined
   /** It has waited past a code's life with no machine: it stops saying it waits, and says how to try again. */
   lapsed: boolean
@@ -465,7 +471,9 @@ function AddMachine({
   openUrl: (url: string) => void
   onClose: () => void
 }) {
-  const [way, setWay] = useState<Way>("host")
+  // Over SSH first where this window's host can reach a machine: one field, and Mako does the rest.
+  const ways = ssh ? [{ value: "ssh" as const, label: "Over SSH" }, ...WAYS] : WAYS
+  const [way, setWay] = useState<Way>(ssh ? "ssh" : "host")
   const touch = form === "touch"
   const link = (label: string, url: string) => (
     <button type="button" onClick={() => openUrl(url)} className="pressable inline-flex items-center gap-0.5 text-foreground underline decoration-hairline underline-offset-2">
@@ -480,7 +488,7 @@ function AddMachine({
       </p>
       {touch ? (
         <div role="radiogroup" aria-label="How Mako runs there" className="grid grid-cols-2 gap-1 bg-raised p-1">
-          {WAYS.map((each) => (
+          {ways.map((each) => (
             <button key={each.value} type="button" role="radio" aria-checked={way === each.value} onClick={() => setWay(each.value)} className={cn("pressable h-9 text-ui", way === each.value ? "bg-fill-selected font-medium text-foreground" : "text-muted-foreground")}>
               {each.label}
             </button>
@@ -488,9 +496,12 @@ function AddMachine({
         </div>
       ) : (
         <div className="flex">
-          <Segmented label="How Mako runs there" value={way} options={WAYS} onChange={setWay} />
+          <Segmented label="How Mako runs there" value={way} options={ways} onChange={setWay} />
         </div>
       )}
+      {way === "ssh" && ssh ? (
+        <SshSetup {...ssh} openUrl={openUrl} copy={(line) => void navigator.clipboard.writeText(line).then(() => toast("The line is copied"), () => toast.error("The line wasn't copied"))} onDone={onClose} />
+      ) : (
       <ol className={cn("flex flex-col text-ui", touch ? "gap-5" : "gap-4")}>
         <Step form={form} number={1} title={way === "host" ? "On the machine, join your account" : "On the machine, start the container"}>
           <Command form={form} text={way === "host" ? joinCommand(cloud) : containerCommand(cloud)} label={way === "host" ? "The join line" : "The container's line"} onCopied={onCopied} />
@@ -516,6 +527,8 @@ function AddMachine({
           </p>
         </Step>
       </ol>
+      )}
+      {way === "ssh" ? null : (
       <div className={cn("flex items-center justify-between gap-3", touch ? "pt-1" : "pt-2")}>
         {/* The account says when a machine joins, never that one didn't: past a code's life the wait isn't claimed. */}
         {lapsed ? (
@@ -538,6 +551,7 @@ function AddMachine({
           </Action>
         )}
       </div>
+      )}
     </div>
   )
 }

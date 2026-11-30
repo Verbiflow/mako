@@ -7,6 +7,7 @@ import { IconAction } from "@/components/ui/kit"
 import { useAcp } from "@/state/acp"
 import { cloudAccount, useCloudAccount, watchAccountDetail } from "@/state/cloud-account"
 import { desktop } from "@/state/desktop"
+import { machineSetups, useMachineSetups } from "@/state/machine-setups"
 import { deviceEvidence, placeCounts } from "@/lib/device-places"
 import { shallowEqual } from "@/state/store"
 import type { CloudAccountState, CloudDevice } from "@/lib/types"
@@ -73,6 +74,9 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       }
     return byDevice
   }, [holders, names])
+  const setups = useMachineSetups((store) => store.setups)
+  const refused = useMachineSetups((store) => store.refused)
+  useEffect(() => machineSetups.load(), [])
   const counts = usePlaceCounts()
   const list = useMemo<CloudDevice[]>(() => devices?.list ?? [current], [devices, current])
   // The account's word on each device counts only while this Mac's link to the account is up (`deviceEvidence`).
@@ -100,6 +104,7 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       Sheet={MachineDialog}
       holds={holds}
       onTakeBack={(harness, deviceId) => void cloudAccount.takeSignInBack(harness, deviceId)}
+      ssh={{ setups, refused, start: (input) => machineSetups.start(input), stop: (id) => machineSetups.stop(id) }}
     />
   )
 }

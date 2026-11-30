@@ -140,7 +140,7 @@ async function checkWindow() {
   const pressIn = (name, label) => evaluate(`(() => { const row = [...document.querySelectorAll('${DEVICES} [data-device-name]')].find((each) => each.textContent === ${literal(name)}).closest('[data-device-row]'); [...row.querySelectorAll('button')].find((each) => each.innerText.trim() === ${literal(label)}).click(); return true })()`)
 
   // 1. Settings › Account › Devices: every device of the account, this Mac first, each with its kind, system, Mako, health and how it joined.
-  await openSettings("&cloud=signed-in&invited", "devices")
+  await openSettings("&cloud=signed-in&invited&hold-approval", "devices")
   await until(`document.querySelectorAll('${DEVICES} [data-device-joined]').length >= 6`, "the devices")
   const lines = await evaluate(`[...document.querySelectorAll('[data-device-joined]')].map((line) => line.textContent)`)
   assert.ok(lines.some((line) => /^Joined .+ from San Francisco, United States, through the browser$/.test(line)), JSON.stringify(lines))
@@ -173,9 +173,39 @@ async function checkWindow() {
   await pressIn("gpu-rig", "Remove")
   await until(`![...document.querySelectorAll('${DEVICES} [data-device-name]')].some((each) => each.textContent === 'gpu-rig')`, "the device removed")
 
-  // Add a machine: the lines the guide gives, for the host and for a container, and what happens next.
+  // Add a machine on a Mac: Over SSH first, one field. A key the machine refuses stops at reaching it, with the line
+  // that adds the key; a machine that takes it is set up up to its approval, which shows the code, and joins once the
+  // person approves it on the page.
+  await press(`${DEVICES} [data-add-machine]`)
+  await until(`Boolean(document.querySelector('[data-add-machine-sheet] [data-machine-ssh]'))`, "Add a machine, over SSH")
+  const pressWay = (label) => evaluate(`([...document.querySelectorAll('[data-add-machine-sheet] button')].find((each) => each.innerText.trim() === ${literal(label)}).click(), true)`)
+  const typeTarget = (value) =>
+    evaluate(`(() => { const input = document.querySelector('[data-machine-ssh-target]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${literal(value)}); input.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
+  const setUp = () => evaluate(`(document.querySelector('[data-machine-ssh] form').requestSubmit(), true)`)
+  await both("add-machine-ssh", ["[data-machine-sheet]"])
+  await typeTarget("denied@build-2")
+  await setUp()
+  await until(`document.querySelector('[data-machine-ssh-failed]')?.dataset.machineSshFailed === 'ssh-key'`, "the refused key")
+  assert.match(await evaluate(`document.querySelector('[data-machine-ssh-failed]').innerText`), /^denied@build-2 didn't accept this Mac's SSH key\.\n+Adds this Mac's key there\. It asks for the machine's password once\. Run it in Terminal, then Try again\.\n+ssh-copy-id denied@build-2\n+Copy$/)
+  assert.equal(await evaluate(`[...document.querySelectorAll('[data-machine-ssh] button')].some((each) => each.innerText.trim() === 'Try again')`), true, "the one way on: run the line, then try again")
+  await both("add-machine-ssh-key", ["[data-machine-sheet]"])
+  await typeTarget("ada@build-2")
+  await setUp()
+  await until(`Boolean(document.querySelector('[data-machine-ssh-approve]'))`, "the approval")
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-machine-ssh-step]')].map((each) => each.dataset.machineSshStep + ':' + each.dataset.state)`), ["reach:done", "send:done", "install:done", "approve:working", "start:later"])
+  assert.equal(await evaluate(`document.querySelector('[data-machine-ssh-approve] code').textContent`), "BCDF-GHJK")
+  await both("add-machine-ssh-approve", ["[data-machine-sheet]"])
+  await evaluate(`(globalThis.makoMockAccount.approve(), true)`)
+  await until(`Boolean(document.querySelector('[data-machine-joined]'))`, "the machine set up over SSH, joined")
+  assert.match(await evaluate(`document.querySelector('[data-machine-sheet]').innerText`), /^build-2 joined/)
+  await evaluate(`([...document.querySelectorAll('[data-machine-sheet] button')].find((each) => each.innerText.trim() === 'Done').click(), true)`)
+  await until(`!document.querySelector('[data-machine-sheet]')`, "the sheet closed")
+
+  // Add a machine by hand: the lines the guide gives, for the host and for a container, and what happens next.
   await press(`${DEVICES} [data-add-machine]`)
   await until(`Boolean(document.querySelector('[data-add-machine-sheet]'))`, "Add a machine")
+  await pressWay("Mako's host")
+  await until(`Boolean(document.querySelector('[data-machine-command]'))`, "the host's lines")
   const commands = () => evaluate(`[...document.querySelectorAll('[data-machine-command] pre')].map((each) => each.textContent)`)
   assert.deepEqual(await commands(), ["mako-host join --cloud http://127.0.0.1:8787", "mako-host"])
   assert.match(await evaluate(`document.querySelector('[data-add-machine-sheet]').innerText`), /watch and steer its Threads, and start new ones there[\s\S]*It prints a page and a code[\s\S]*approve it once the code matches[\s\S]*Waiting for a machine to join\s+Close$/)
@@ -203,6 +233,8 @@ async function checkWindow() {
   await openSettings("&cloud=signed-in&invited", "devices")
   await until(`document.querySelectorAll('${DEVICES} [data-device-joined]').length >= 6`, "the devices again")
   await press(`${DEVICES} [data-add-machine]`)
+  await until(`Boolean(document.querySelector('[data-add-machine-sheet]'))`, "Add a machine")
+  await pressWay("Mako's host")
   await until(`document.querySelector('[data-machine-waiting]')?.dataset.machineWaiting === 'waiting'`, "the wait")
   assert.equal(await evaluate(`Boolean(document.querySelector('[data-machine-waiting] .shimmer-text'))`), true, "it shimmers while a code can still be confirmed")
   await evaluate(`(globalThis.makoMockAccount.lapse(), true)`)

@@ -56,7 +56,7 @@ import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capa
 import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
-import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, RecordRepacks, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS } from "./usage/index.js"
+import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, RecordRepacks, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, rememberMachine, declareMachineSetupMethods } from "./usage/index.js"
 import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, callGateAnswer, CallNotes, heldAnswer, HookCall, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudSignIn, CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile } from "./contracts/machine-agent.js"
@@ -73,7 +73,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { AgentAskGate, AutomationTool, HarnessTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf } from "./conversations/index.js"
+import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
@@ -246,6 +246,8 @@ interface LateParts {
   threadActs?: ThreadActTool
   settingsTool?: SettingsTool
   harnessTool?: HarnessTool
+  machineSetups?: MachineSetups
+  machineTool?: MachineTool
   automationTool?: AutomationTool
   agentAsks?: AgentAskGate
   /** The worktrees here of Threads that run in the cloud, following them at each turn's end. */
@@ -1822,6 +1824,35 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     machine: config.machineAgentFd !== undefined,
     gate: late.agentAsks,
   })
+  // Add a machine over SSH, from Settings › Devices or an agent's `machine` tool: from a person's Mac, never a cloud machine.
+  if (config.machineAgentFd === undefined) {
+    const approving = new Set<string>()
+    late.machineSetups = new MachineSetups({
+      buildRoot: () => hostBuildCheckout(environment.dataRoot),
+      cloud: () => late.cloud?.gateway()?.origin,
+      cacheRoot: machineSetupCache(environment.dataRoot),
+      // The harnesses installed on this Mac, which a machine gets unless the person names others.
+      harnesses: async () => {
+        const updates = InstalledHarnessesSchema.catch({}).parse(decodeRuntimeValue(await methods.invoke("mako:harness-updates", [])))
+        return Object.entries(updates).flatMap(([harness, info]) => (info.installed ? [harness] : []))
+      },
+      changed: (setup) => {
+        emit({ type: "machine-setup", setup })
+        // Its approval page opens once, where the person is; the code is on every surface that shows the setup.
+        if (setup.state.step === "approve" && !approving.has(setup.id) && machine.kind !== "absent") {
+          approving.add(setup.id)
+          void presentMachine(machine).openUrl(setup.state.page).catch(() => {})
+        }
+        if (setup.state.step === "ready") void rememberMachine(environment.dataRoot, setup.state.device.id, setup.ssh).catch(() => {})
+      },
+      log: (message, fields) => hostLog("machine-setup", message, fields),
+    })
+    late.machineTool = new MachineTool({
+      conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
+      tier: (id) => sessionAccessTier(live.session(id)),
+      setups: () => late.machineSetups,
+    })
+  }
   late.automationTool = new AutomationTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     tier: (id) => sessionAccessTier(live.session(id)),
@@ -2692,6 +2723,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareThreadActMethods(methods, () => late.threadActs)
   declareSettingsMethods(methods, () => late.settingsTool)
   declareHarnessToolMethods(methods, () => late.harnessTool)
+  declareMachineToolMethods(methods, () => late.machineTool)
+  declareMachineSetupMethods(methods, () => late.machineSetups)
   declareAutomationToolMethods(methods, () => late.automationTool)
   declareAgentAskMethods(methods, () => late.agentAsks)
   const application: Application = declareApplicationMethods(methods, {
@@ -3098,3 +3131,6 @@ function accountApexesOf(cloud: { listedRows(): Iterable<ListedSession>; summari
     }]
   })
 }
+
+/** Each harness's installed version as `mako:harness-updates` reads it, for a machine set up from here. */
+const InstalledHarnessesSchema = z.record(z.string(), z.object({ installed: z.string().optional() }).loose())

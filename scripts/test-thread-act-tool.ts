@@ -6,11 +6,11 @@ import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { agentAskLine, agentAskWords } from "@mako/host/contracts/agent-asks"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
-import { AUTOMATION_TOOL, HARNESS_TOOL, SETTINGS_TOOL, THREAD_ACT_TOOL, type ThreadActResult } from "@mako/host/contracts/thread-tools"
+import { AUTOMATION_TOOL, HARNESS_TOOL, MACHINE_TOOL, SETTINGS_TOOL, THREAD_ACT_TOOL, type ThreadActResult } from "@mako/host/contracts/thread-tools"
 import { AUTOMATION_DEFINITION_GUIDE, AutomationDefinitionSchema, automationFingerprint, CLOUD_TRIGGER_KINDS, LIVE_TRIGGER_KINDS, type AutomationDefinition, type AutomationRun } from "@mako/host/contracts/automations"
 import { z } from "zod"
 import type { AutomationToolApi } from "@mako/host/conversations/automation-tool"
-import { AgentAskGate, AutomationTool, HarnessTool, registerThreadTools, SettingsTool, ThreadActTool, ThreadMoveAnswerSchema } from "@mako/host/conversations"
+import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, registerThreadTools, SettingsTool, ThreadActTool, ThreadMoveAnswerSchema } from "@mako/host/conversations"
 import { automationInput, harnessInput, settingsInput, threadActInput } from "../packages/client/src/thread"
 
 /** What `mako:commit-attribution-set` is given, as the stand-in host reads it back. */
@@ -452,6 +452,38 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
   assert.equal(await new HarnessTool({ ...deps, machine: true }).act(agent("s-mine"), { action: "update", harness: "grok", clientKey: "h13" }).then((answer) => "refused" in answer && answer.refused), "cloud-machine")
   assert.equal(hostCallReplay(HARNESS_TOOL.channel), HARNESS_TOOL.replay)
   assert.ok(HARNESS_TOOL.mcp.description.length < 700, "its description stays short")
+}
+
+{
+  // `machine`: read at any access; add and remove run on full access, and below it are the person's, in one field of
+  // Settings, which the refusal names; never from another device's Apex. A setup it starts answers once it waits on
+  // the person's approval.
+  let tier: "full" | "auto" = "auto"
+  const started: string[] = []
+  const approving = { id: "m1", ssh: "ada@box", startedAt: 1, state: { step: "approve" as const, code: "BCDF-GHJK", page: "https://cloud.example.com/device?code=BCDF-GHJK", expiresAt: "" } }
+  const setups = {
+    list: () => [approving],
+    start: (input: { ssh: string }) => (started.push(input.ssh), approving),
+    settled: async () => approving,
+    remove: async () => ({ left: true }),
+  }
+  // SAFETY: the tool calls only list, start, settled and remove, each given here as a setup that waits on its approval.
+  const tool = new MachineTool({ conversationOf: (session) => (session === "s-mine" ? "mine" : undefined), tier: () => tier, setups: () => setups as never })
+  const agent = (session: string) => ({ kind: "agent" as const, session })
+  assert.deepEqual(await tool.act(agent("s-mine"), { action: "read", clientKey: "m0" }), { outcome: "read", setups: [approving] })
+  const theirs = await tool.act(agent("s-mine"), { action: "add", ssh: "ada@box", clientKey: "m1" })
+  assert.equal("refused" in theirs && theirs.refused, "the-persons")
+  assert.match("refused" in theirs ? theirs.why : "", /Settings › Devices › Add a machine and press Set up with ada@box/, "it says where the person does it")
+  assert.deepEqual(started, [], "nothing reaches the machine below full access")
+  tier = "full"
+  const going = await tool.act(agent("s-mine"), { action: "add", ssh: "ada@box", clientKey: "m2" })
+  assert.equal("outcome" in going && going.outcome === "approve" && going.code, "BCDF-GHJK", "the agent hears the code to tell the person")
+  assert.deepEqual(started, ["ada@box"])
+  assert.equal(await tool.act({ kind: "apex", device: "d", thread: "t", session: "s", access: "full" }, { action: "add", ssh: "ada@box", clientKey: "m3" }).then((answer) => "refused" in answer && answer.refused), "no-thread")
+  assert.equal(await tool.act(agent("s-mine"), { action: "add", clientKey: "m4" }).then((answer) => "refused" in answer && answer.refused), "no-ssh")
+  assert.deepEqual(await tool.act(agent("s-mine"), { action: "remove", ssh: "ada@box", clientKey: "m5" }), { outcome: "removed", left: true })
+  assert.equal(hostCallReplay(MACHINE_TOOL.channel), MACHINE_TOOL.replay)
+  assert.ok(MACHINE_TOOL.mcp.description.length < 700, "its description stays short")
 }
 
 {
