@@ -126,7 +126,28 @@ try {
   const fourthMerge = await mergeReturned(git, mac, { base: fourth.checkpoint, mine: keptFourth.checkpoint, theirs: departedFourth.checkpoint, bundles: { base: fourth.file, mine: keptFourth.file } })
   assert.equal(fourthMerge.mine, "mako/thread-mac-2")
   assert.deepEqual([sh(mac, "rev-parse", "mako/thread-mac"), sh(mac, "rev-parse", "mako/thread-mac-2")], [personHead, nextHead])
-  console.log("move merge: the person's edits meanwhile kept, the cloud's laid over, a shared file's conflict marked, their commits kept, never over an earlier way back's: ok")
+  // A file the machine carried that this Mac's own ignore rules hide (a harness's `.claude/settings.local.json`, which
+  // the person's global excludes name, and a machine has none of): laid here and untouched, the worktree reads as
+  // what was laid, so following goes on and the way back merges nothing; edited by the person, it reads as a change.
+  sh(mac, "reset", "--quiet", "--hard")
+  sh(mac, "clean", "--quiet", "-d", "--force")
+  await writeFile(join(mac, ".git", "info", "exclude"), "**/.claude/settings.local.json\n")
+  // The machine reads no ignore rules of the person's: none of this computer's global ones either.
+  sh(machine, "config", "core.excludesFile", "/dev/null")
+  const fifth = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "sent-")))
+  await applyMoveCheckpoint(git, machine, fifth.file, fifth.checkpoint, { replace: true })
+  await mkdir(join(machine, ".claude"), { recursive: true })
+  await writeFile(join(machine, ".claude", "settings.local.json"), "{\"permissions\":{}}\n")
+  const laid = await captureMoveCheckpoint(git, machine, await mkdtemp(join(root, "departed-")))
+  await applyMoveCheckpoint(git, mac, laid.file, laid.checkpoint, { replace: true })
+  const plain = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "kept-")))
+  assert.ok(!unchangedSince(laid.checkpoint, plain.checkpoint), "weighed alone, the ignored file reads as removed: why the way back merged for nothing")
+  const untouchedLaid = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "kept-")), undefined, laid.checkpoint)
+  assert.ok(unchangedSince(laid.checkpoint, untouchedLaid.checkpoint), "weighed against what was laid, an untouched worktree reads as untouched")
+  await writeFile(join(mac, ".claude", "settings.local.json"), "{\"permissions\":{\"allow\":[\"Bash\"]}}\n")
+  const editedLaid = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "kept-")), undefined, laid.checkpoint)
+  assert.ok(!unchangedSince(laid.checkpoint, editedLaid.checkpoint), "the person's edit to it still reads as a change")
+  console.log("move merge: the person's edits meanwhile kept, the cloud's laid over, a shared file's conflict marked, their commits kept, never over an earlier way back's; a laid file this Mac ignores reads as untouched: ok")
 } finally {
   await rm(root, { recursive: true, force: true })
 }

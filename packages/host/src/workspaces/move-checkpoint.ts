@@ -99,10 +99,29 @@ export async function writeCheckpoint(git: Git, checkout: string, store: Private
 }
 
 /**
+ * Files `like` carried that this checkout's ignore rules hide, added as they stand on disk. A machine has none of the
+ * person's own ignore rules (`core.excludesFile`, `.git/info/exclude`), so what it captures can hold a file, such as a
+ * harness's `.claude/settings.local.json`, that a capture here would leave out: laid here, the worktree then read as
+ * changed though nobody touched it, and following stopped and the way back merged for nothing. A file of `like`'s the
+ * person deleted stays deleted; one whose objects aren't here (never laid) adds nothing.
+ */
+async function addIgnoredOf(git: Git, checkout: string, like: MoveCheckpoint, env: Record<string, string>): Promise<void> {
+  const carried = await git.run({ cwd: checkout, args: ["diff", "--name-only", "--no-renames", "-z", "--diff-filter=AM", like.head, like.work], env, timeoutMs: TIMEOUT_MS, codes: [0, 128] })
+  if (carried.code !== 0) return
+  const paths = carried.stdout.toString("utf8").split("\0").filter(Boolean)
+  if (!paths.length) return
+  const ignored = await git.run({ cwd: checkout, args: ["check-ignore", "-z", "--stdin"], input: `${paths.join("\0")}\0`, env, timeoutMs: TIMEOUT_MS, codes: [0, 1] })
+  const hidden = ignored.stdout.toString("utf8").split("\0").filter((path) => path && existsSync(join(checkout, path)))
+  if (!hidden.length) return
+  await run(git, { cwd: checkout, args: ["add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${hidden.join("\0")}\0`, env })
+}
+
+/**
  * Captures `checkout` into `<folder>/checkpoint.bundle`, `folder` being a directory the caller owns and removes. A
  * repository with no commits, or an index with conflicts, is refused with the reason; so is a bundle past the limit.
+ * `like`: the checkpoint this capture is weighed against (one laid here), whose files this checkout ignores count too.
  */
-export async function captureMoveCheckpoint(git: Git, checkout: string, folder: string, maxBytes = MOVE_CHECKPOINT_MAX_BYTES): Promise<{ checkpoint: MoveCheckpoint; file: string }> {
+export async function captureMoveCheckpoint(git: Git, checkout: string, folder: string, maxBytes = MOVE_CHECKPOINT_MAX_BYTES, like?: MoveCheckpoint): Promise<{ checkpoint: MoveCheckpoint; file: string }> {
   const head = await run(git, { cwd: checkout, args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], codes: [0, 1] })
   if (!head) throw new MoveCheckpointError("no-commits", "This checkout has no commits yet, so there's nothing to start a clone from.")
   const branch = await run(git, { cwd: checkout, args: ["symbolic-ref", "--short", "--quiet", "HEAD"], codes: [0, 1] })
@@ -115,7 +134,10 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
       // A checkout with no index yet reads as HEAD.
       if (existsSync(index)) await copyGitIndex(index, indexFile)
       else await run(git, { cwd: checkout, args: ["read-tree", head], env: at })
-      if (stage) await run(git, { cwd: checkout, args: ["add", "--all", "--", "."], env: at })
+      if (stage) {
+        await run(git, { cwd: checkout, args: ["add", "--all", "--", "."], env: at })
+        if (like) await addIgnoredOf(git, checkout, like, at)
+      }
       const written = await git.run({ cwd: checkout, args: ["-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "write-tree"], env: at, timeoutMs: TIMEOUT_MS, codes: [0, 128] })
       if (written.code !== 0) throw new MoveCheckpointError("conflicts", "This checkout has conflicts to resolve first: Git can't record an index with unmerged files.")
       return written.stdout.toString("utf8").trim()
@@ -180,6 +202,8 @@ export async function verifyMoveCheckpoint(git: Git, checkout: string, checkpoin
     if (existsSync(own)) await copyGitIndex(own, at.GIT_INDEX_FILE)
     await run(git, { cwd: checkout, args: ["read-tree", ...existsSync(own) ? ["--reset"] : [], "HEAD"], env: at })
     await run(git, { cwd: checkout, args: ["add", "--all", "--", "."], env: at })
+    // What the checkpoint carries that this checkout ignores is still the checkpoint's: read as it lies.
+    await addIgnoredOf(git, checkout, checkpoint, at)
     files = await run(git, { cwd: checkout, args: ["write-tree"], env: at })
   } finally {
     await rm(scratch, { recursive: true, force: true })

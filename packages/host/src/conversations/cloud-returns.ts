@@ -564,15 +564,17 @@ export class CloudReturns {
       await mkdir(this.#options.folder, { recursive: true })
       const into = await mkdtemp(join(this.#options.folder, `${plan.move}-kept-`))
       scratch = into
+      const forward = await this.#forward(plan.thread, cloudRuntimeOf(plan.cloudThread)).catch(() => undefined)
+      // Weighed against what was laid here last (or sent), so files laid here that this Mac ignores read as untouched.
+      const like = async (path: string) => (await this.#options.followed?.laid(plan.cloudThread, path)) ?? (path === plan.folder ? forward?.checkpoint : forward?.others.find((other) => other.path === path)?.checkpoint)
       const copy = async (path: string, at: number): Promise<{ checkpoint: MoveCheckpoint; file: string }> => {
-        const taken = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(into, "repository-")))
+        const taken = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(into, "repository-")), undefined, await like(path))
         const file = join(this.#options.folder, `${plan.move}.kept-${at}-${taken.checkpoint.sha256.slice(0, 16)}.bundle`)
         await rename(taken.file, file)
         made.push(file)
         return { checkpoint: taken.checkpoint, file }
       }
       const first = await copy(plan.folder, 0)
-      const forward = await this.#forward(plan.thread, cloudRuntimeOf(plan.cloudThread)).catch(() => undefined)
       const others: NonNullable<Kept["others"]> = []
       for (const [at, other] of (forward?.others ?? []).entries()) others.push({ path: other.path, ...(await copy(other.path, at + 1)) })
       return { kept: { ...first, ...others.length && { others } } }
@@ -814,6 +816,7 @@ export class CloudReturns {
     const file = join(scratch, `${base.sha256}.base.bundle`)
     await this.#account().readCheckpoint(plan.cloudThread, base.sha256, file)
     const merged = await mergeReturned(this.#options.git, folder, { base, mine: kept.checkpoint, theirs, bundles: { base: file, mine: kept.file } })
+    hostLog("returns", "the person's changes here were merged with the cloud's", { move: plan.move, folder, head: base.head === kept.checkpoint.head ? "same" : "moved", index: base.index === kept.checkpoint.index ? "same" : "changed", work: base.work === kept.checkpoint.work ? "same" : "changed", files: merged.merged.slice(0, 20).join(", ").slice(0, 1_000), conflicts: merged.conflicts.length })
     const prefix = folder === plan.folder ? "" : `${folder}: `
     return { merged: merged.merged.map((path) => `${prefix}${path}`), conflicts: merged.conflicts.map((path) => `${prefix}${path}`), ...merged.mine && { mine: merged.mine } }
   }
