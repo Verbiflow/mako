@@ -83,7 +83,7 @@ export interface SettingsInput {
 }
 
 export type SettingsResult =
-  | { outcome: "read"; settings: { handOff: JsonValue; conversations: JsonValue; harnessOrder: JsonValue; keepAwake: JsonValue } }
+  | { outcome: "read"; settings: { handOff: JsonValue; conversations: JsonValue; harnessOrder: JsonValue; keepAwake: JsonValue; commitAttribution: JsonValue } }
   /** `note`: kept, but it can't take effect yet, and why. */
   | { outcome: "set"; setting: string; value: boolean | string | string[]; note?: string }
   | { outcome: "asked"; ask: string; next: string }
@@ -234,7 +234,7 @@ export const SETTINGS_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "settings",
-    description: "Read or change the settings an agent may change for the person, as Settings does: hand-off-on-sleep, continue-after-restart, harness-order, commit-model, keep-awake and keep-awake-lid-closed. Call it when the person asks for one of these. read answers at once; set happens now on full access, and on other access Mako asks the person first. Sign-ins, access and spend are the person's own: this can't change them.",
+    description: "Read or change the settings an agent may change for the person, as Settings does: hand-off-on-sleep, continue-after-restart, harness-order, commit-model, commit-attribution (whether agents' commits and pull requests name the harness, model and Thread), keep-awake and keep-awake-lid-closed. Call it when the person asks for one of these. read answers at once; set happens now on full access, and on other access Mako asks the person first. Sign-ins, access and spend are the person's own: this can't change them.",
     fields: {
       action: "read or set.",
       setting: "set: which one.",

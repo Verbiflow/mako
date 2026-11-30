@@ -192,6 +192,7 @@ function mockKeepAwakeState(): KeepAwakeState {
 }
 /** The fixture's conversation settings, off as on a new Mac. */
 interface MockConversationSettings { value: ConversationSettings }
+const mockCommitAttribution = { value: { on: true } }
 const mockConversationSettings: MockConversationSettings = { value: { continueAfterRestart: false } }
 /**
  * `?return=outdated`: the first way back stays, Codex here being older than the one that wrote it in the cloud;
@@ -3568,6 +3569,11 @@ export function installMockBridge() {
     handOff: async (handOff: string): Promise<HandOffResult[]> => {
       const candidates = (await window.mako!.handOffCandidates()).filter((candidate) => !candidate.refusal)
       return Promise.all(candidates.map(async (candidate) => ({ conversationId: candidate.conversationId, outcome: await window.mako!.threadMove(candidate.conversationId, `${handOff}:${candidate.thread}`, { why: "quit" }) })))
+    },
+    commitAttribution: async () => mockCommitAttribution.value,
+    setCommitAttribution: async (change: { on: boolean }) => {
+      mockCommitAttribution.value = change
+      return change
     },
     conversationSettings: async (): Promise<ConversationSettings> => mockConversationSettings.value,
     setConversationSettings: async (settings: ConversationSettings): Promise<ConversationSettings> => {

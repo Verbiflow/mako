@@ -23,7 +23,7 @@ import { linkedCarry, linkedEntries, missingEntries, missingText } from "./workt
 import type { Recipe, RecipeAccounts, RecipeWhere } from "./thread-recipe.js"
 import { localWords } from "@mako/protocol/computer-words"
 
-const VARIABLES = ["MAKO_SESSION_ID", "MAKO_THREAD_ID", "MAKO_THREAD_HOST", "MAKO_THREAD_PORT", "MAKO_THREAD_PORTS", "MAKO_THREAD_URL", "MAKO_THREAD_DATA_DIR", "MAKO_APP_DATA_DIR", "MAKO_THREAD_SCRATCH_DIR", "MAKO_THREAD_VALUES"] as const
+const VARIABLES = ["MAKO_SESSION_ID", "MAKO_THREAD_ID", "MAKO_THREAD_HOST", "MAKO_THREAD_PORT", "MAKO_THREAD_PORTS", "MAKO_THREAD_URL", "MAKO_THREAD_DATA_DIR", "MAKO_APP_DATA_DIR", "MAKO_THREAD_SCRATCH_DIR", "MAKO_THREAD_VALUES", "MAKO_COMMIT_ATTRIBUTION"] as const
 /** Lists the recipe's names Mako set, so a Mako started inside a Thread can clear them. */
 const RECIPE_NAMES = "MAKO_THREAD_VALUES"
 /** A Thread unused this long gives its ports to a new one when every block is held. */
@@ -51,9 +51,24 @@ export function applyThreadEnvironment(env: NodeJS.ProcessEnv, environment?: Thr
   env.MAKO_APP_DATA_DIR = environment.dataDir
   env.MAKO_THREAD_DATA_DIR = environment.threadDataDir ?? environment.dataDir
   if (environment.scratchDir) env.MAKO_THREAD_SCRATCH_DIR = environment.scratchDir
+  if (environment.commits) applyCommitHooks(env, environment.commits)
   const values = Object.entries(environment.values ?? {})
   for (const [name, value] of values) env[name] = value
   if (values.length) env[RECIPE_NAMES] = values.map(([name]) => name).join(",")
+}
+
+/**
+ * Git in the agent's processes runs Mako's hooks (`commit-attribution.ts`), told as one more command-line setting
+ * after any the environment already has, as `git -c` would be; the hooks run the repository's own first.
+ */
+function applyCommitHooks(env: NodeJS.ProcessEnv, commits: NonNullable<ThreadEnvironment["commits"]>): void {
+  env.MAKO_COMMIT_ATTRIBUTION = commits.file
+  const count = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? "") ? Number(env.GIT_CONFIG_COUNT) : 0
+  for (let index = 0; index < count; index++)
+    if (env[`GIT_CONFIG_KEY_${index}`] === "core.hooksPath" && env[`GIT_CONFIG_VALUE_${index}`] === commits.hooks) return
+  env[`GIT_CONFIG_KEY_${count}`] = "core.hooksPath"
+  env[`GIT_CONFIG_VALUE_${count}`] = commits.hooks
+  env.GIT_CONFIG_COUNT = String(count + 1)
 }
 
 /**

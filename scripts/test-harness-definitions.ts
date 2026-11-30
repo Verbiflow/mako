@@ -140,6 +140,7 @@ const ownless = Object.fromEntries(HARNESS_FEATURE_KEYS.map((key) =>
   [key, { mako: "mako" in HARNESS_FEATURES[key] ? makosOwn() : harnessLacks("test") }])) as FeatureDeclarations
 const definition: HarnessDefinition = {
   provider: "example",
+  commits: { signs: false, name: "Example", email: "example@agents.mako.invalid" },
   presentation: { mark: { viewBox: "0 0 24 24", paths: [{ d: "M0 0h24v24H0z" }], tint: "currentColor" } },
   diagnostics: {},
   usage: { ...providerHost.harnesses.get("codex")!.usage, resetCredits: harnessLacks("test"), limitSwitch: harnessLacks("test") },

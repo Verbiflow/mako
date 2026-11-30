@@ -22,6 +22,7 @@ import type { HostEnvironment } from "../base/host-environment.js"
 import type { HostMethods } from "../transport/index.js"
 import type { MethodTable } from "../base/methods.js"
 import { hostWarn } from "../base/host-log.js"
+import { CommitAttribution } from "../git/commit-attribution.js"
 import { WorktreeThreadState } from "./worktree-thread-state.js"
 import { LiveConversations } from "./live-conversations.js"
 import { listJournals } from "./live-records.js"
@@ -169,6 +170,8 @@ export interface Conversations {
   history: LiveHistoryReader
   /** A call about a conversation another host owns is answered there. */
   route(channel: string, args: unknown[]): Promise<ConversationRoutingResult>
+  /** What names the harness, model and Thread on each agent commit and pull request (`commit-attribution.ts`). */
+  commitAttribution: CommitAttribution
   /** A harness's id as people read it, as the registry labels it. */
   harnessLabel(harness: string): string
   /** Where each harness stands on an Apex's native spawns, for Diagnostics. */
@@ -308,6 +311,23 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const { catalog, memory, store } = threads
   const { host } = harnesses
   const dataRoot = environment.dataRoot
+  // Each agent commit names its harness, model and Thread (`commit-attribution.ts`).
+  const commitAttribution = new CommitAttribution({
+    root: join(dataRoot, "commit-attribution"),
+    harnessLabel: (harness) => harnessLabel(host, harness),
+    commits: (harness) => host.harnesses.get(harness)?.commits,
+    place: (conversation) => {
+      const placed = store?.journalPlacement(conversation)
+      if (!placed) return undefined
+      const apex = store?.edges().of(placed.thread)?.parent
+      return { thread: placed.thread, ...apex && { apex } }
+    },
+  })
+  try {
+    commitAttribution.install()
+  } catch (error) {
+    hostWarn("git", "Mako's commit hooks couldn't be written; agents' commits go without its trailers", { error: error instanceof Error ? error.message : String(error) })
+  }
   // `live` is made below; the reader asks it only once a read arrives.
   const history = new LiveHistoryReader(catalog.page, catalog.entry, deps.streams === undefined ? undefined : { record: catalog.original, streams: deps.streams },
     (id) => live.held(id), (key, id) => live.coldViewReleased(key, id))
@@ -419,13 +439,15 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       workspaces.environments?.forLaunch(conversationId, title, cwd).then(
         (values) => {
           const session = threads.store?.journalPlacement(conversationId)?.session
-          return values && session ? { ...values, session } : values
+          const commits = { hooks: commitAttribution.hooks, file: commitAttribution.file(conversationId) }
+          return values && session ? { ...values, session, commits } : values && { ...values, commits }
         },
         (error) => {
           hostWarn("threads", "a Thread's values could not be assigned; its agent starts without them", { conversation: conversationId, error: error instanceof Error ? error.message : String(error) })
           return undefined
         }
       ) ?? Promise.resolve(undefined),
+    commitMaker: (conversationId, maker) => commitAttribution.note(conversationId, maker),
     controlInstructions: deps.controlInstructions,
     revokeTools: deps.revokeTools,
     suspendTools: deps.suspendTools,
@@ -737,6 +759,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   }) : undefined
   return {
     snapshotBudget: workspaceSnapshots.budget,
+    commitAttribution,
     live,
     finishedThreadAt: (thread) => retirementThreads?.finished(thread),
     scratchQuietSince: (thread) => retirementThreads?.quietSince(thread),
@@ -839,6 +862,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))
   methods.handle("mako:conversation-settings", () => live.conversationSettings())
+  methods.handle("mako:commit-attribution", () => conversations.commitAttribution.settings())
+  methods.handle("mako:commit-attribution-set", (change: { on: boolean }) => conversations.commitAttribution.set(change))
   methods.handle("mako:conversation-settings-set", (settings: ConversationSettings) => live.setConversationSettings(settings))
   methods.handle("mako:thread-owner-resolve", (path: string) => continuation.owner(path))
   methods.handle("mako:thread-continuation-plan", (path: string) => continuation.plan(path))

@@ -358,6 +358,8 @@ export interface Dependencies {
   ): ConversationTools | undefined | Promise<ConversationTools | undefined>
   /** The Thread's values for an agent process about to start; never blocks the start when they can't be had. */
   threadEnvironment?(conversationId: string, title?: string, cwd?: string): Promise<ThreadEnvironment | undefined>
+  /** The harness and model a prompt goes on, which the conversation's next commits name (`CommitAttribution.note`). */
+  commitMaker?(conversationId: string, maker: { harness: string; model?: string }): void
   /** The Threads each conversation's Thread leads (`Agents`). */
   agents?(): ConversationChildren | undefined
   /**

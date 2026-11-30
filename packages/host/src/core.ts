@@ -2250,6 +2250,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     git,
     buildSlots,
     leaseOf: (id) => late.conversations?.agents?.leaseOf(id),
+    pullRequestLine: (id) => late.conversations?.commitAttribution.pullRequestLine(id),
     dataRoot: environment.dataRoot,
     workspaces,
     // On a cloud machine a named secret is met by its environment or by a file the account's store gave the checkout.

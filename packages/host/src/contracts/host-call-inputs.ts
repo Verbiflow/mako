@@ -1371,6 +1371,8 @@ const inputs = {
         })
         .strict(),
     ]),
+  "mako:commit-attribution": () => z.tuple([]),
+  "mako:commit-attribution-set": () => z.tuple([z.object({ on: z.boolean() }).strict()]),
   "mako:conversation-settings": () => z.tuple([]),
   "mako:conversation-settings-set": () =>
     z.tuple([z.object({ continueAfterRestart: z.boolean() })]),
@@ -4227,6 +4229,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:control-video", "conversations"],
   ["mako:conversation-app", "workspaces"],
   ["mako:conversation-app-demand", "workspaces"],
+  ["mako:commit-attribution", "conversations"],
+  ["mako:commit-attribution-set", "conversations"],
   ["mako:conversation-settings", "conversations"],
   ["mako:conversation-settings-set", "conversations"],
   ["mako:crashes", "application"],

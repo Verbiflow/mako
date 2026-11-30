@@ -469,6 +469,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** How the person set conversations to behave: whether Mako continues the turns its own restart cut short. */
     conversationSettings: () => invokeTrustedHost<ConversationSettings>("mako:conversation-settings"),
     setConversationSettings: (settings: ConversationSettings) => invokeTrustedHost<ConversationSettings>("mako:conversation-settings-set", settings),
+    /** Whether agents' commits and pull requests name the harness, model and Thread that made them (Settings › Git). */
+    commitAttribution: () => invokeTrustedHost<{ on: boolean }>("mako:commit-attribution"),
+    setCommitAttribution: (change: { on: boolean }) => invokeTrustedHost<{ on: boolean }>("mako:commit-attribution-set", change),
     liveStart: (harness: string, cwd: string, options: LiveStartOptions) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-start", harness, cwd, options),
     nativeReceipt: (id: string) =>
