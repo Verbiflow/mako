@@ -100,37 +100,6 @@ export async function retryFailedMove(conversationId: string, move: string): Pro
   return moveToCloud(conversationId, failed.handOff)
 }
 
-/** How often a move kept for a repository's access asks whether it can go now, and for how long. */
-const ACCESS_LOOK_MS = 5_000
-const ACCESS_WATCH_MS = 15 * 60_000
-
-/**
- * A move kept here because a cloud machine couldn't clone `access.repository`: asked again every few seconds while its
- * notice stands, and moved as soon as the cloud says it can, whether the person gave the App access from the notice's
- * button or anywhere else. A notice dismissed or replaced stops it.
- */
-function watchAccess(conversationId: string, move: string, access: MoveAccess): void {
-  if (!hasBridge()) return
-  const until = Date.now() + ACCESS_WATCH_MS
-  const look = async (): Promise<void> => {
-    if (cloudMovesStore.get().failedMoves[conversationId]?.move !== move || Date.now() >= until) return
-    const answer = await getMako().githubAccess(`https://github.com/${access.repository}`).catch(() => undefined)
-    if (cloudMovesStore.get().failedMoves[conversationId]?.move !== move) return
-    if (answer?.state === "granted") {
-      void retryFailedMove(conversationId, move)
-      return
-    }
-    setTimeout(() => void look(), ACCESS_LOOK_MS)
-  }
-  setTimeout(() => void look(), ACCESS_LOOK_MS)
-}
-
-/** Opens the page of Mako's GitHub App that gives it the repository; the move goes on by itself once it can. */
-export function giveMoveAccess(conversationId: string): void {
-  const install = cloudMovesStore.get().failedMoves[conversationId]?.access?.install
-  if (install) void getMako().openUrl(install)
-}
-
 /** Dismissing an old notice cannot dismiss the failure of a newer attempt. */
 export function dismissFailedMove(conversationId: string, move: string): void {
   cloudMovesStore.set((state) => state.failedMoves[conversationId]?.move === move ? { ...state, failedMoves: without(state.failedMoves, conversationId) } : state)
@@ -294,7 +263,8 @@ export function threadMoveStepped(conversationId: string, move: string, step: Th
       } },
       moving: without(state.moving, conversationId),
     }))
-    if (step.access) watchAccess(conversationId, move, step.access)
+    // Asked again until the cloud can clone it, from a chunk of its own: only such a move needs it.
+    if (step.access) void import("@/state/move-access-watch").then(({ watchAccess }) => watchAccess(conversationId, move, step.access!))
     toast.message(localWords("It stayed on this Mac"), { id: `move:${move}`, description: step.continued ? `${step.reason} Its turn goes on here.` : step.reason })
     return
   }
