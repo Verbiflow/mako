@@ -711,7 +711,7 @@ export function AgentThreads() {
           onPointerEnter={() => setHold((current) => current ?? { ranks, folderRanks: byProject ? folderRanks : null })}
           onPointerLeave={() => setHold(null)}
           data-rail-scroller
-          className="scroll-fade-scroller min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3 [scrollbar-gutter:stable]"
+          className="scroll-fade-scroller min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-7 [scrollbar-gutter:stable]"
         >
           {!loaded && matched.length === 0 && unboundLiveAgents.length === 0 ? (
             <RailSkeleton />
@@ -815,9 +815,12 @@ export function AgentThreads() {
             </>
           )}
         </div>
+        {/* A row's height: what the list cuts at its foot (above Finish setting up, say) fades out whole, never a line
+            sliced through its words. At the list's end it covers only the scroller's padding. */}
         <span
           aria-hidden
           className="scroll-fade-bottom [--fade-from:var(--shell)]"
+          style={{ height: 28 }}
         />
         <RailTip scroller={scroller} />
       </div>

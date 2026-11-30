@@ -1,6 +1,7 @@
 /**
  * The one rule for what a Thread is called, on every device: its own name, whoever gave it (the person, Mako as it
- * started the Thread, or Mako's generated title); else its first Session's own title (its harness's name for it, or
+ * started the Thread, Mako's generated title, or for a Fin the name its Apex started it under, which the Thread store
+ * reads as its name); else its first Session's own title (its harness's name for it, or
  * the start of the person's first message there, as the catalog and the journal read it); else its agent's name and
  * "session". Never blank, and never a word one screen makes up and another doesn't ("Untitled session", "New thread").
  *

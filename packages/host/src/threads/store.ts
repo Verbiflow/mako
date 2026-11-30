@@ -666,7 +666,16 @@ const TitleRowSchema = z.object({
   title_source: z.enum(["user", "frozen", "auto"]).nullable(),
 })
 type TitleRow = z.infer<typeof TitleRowSchema>
-const TITLE_ROW = "SELECT id, title, title_source FROM threads"
+/**
+ * A Thread's name as every surface reads it: its own, else, for a Fin, the name its Apex started it under
+ * (`agents_start`'s `name`, kept in `thread_parents`), as a name Mako gave it (`frozen`). A Fin's first Session
+ * otherwise named it by the opening words of its brief, the same for every Fin.
+ */
+const NAMED_THREADS = `SELECT threads.id AS id, COALESCE(threads.title, fin.name) AS title,
+  CASE WHEN threads.title IS NULL AND fin.name IS NOT NULL THEN 'frozen' ELSE threads.title_source END AS title_source,
+  threads.merged_into AS merged_into, threads.owner_id AS owner_id, threads.revision AS revision
+  FROM threads LEFT JOIN thread_parents fin ON fin.child_thread = threads.id`
+const TITLE_ROW = `SELECT id, title, title_source FROM (${NAMED_THREADS})`
 /** A Thread without a name of its own; a title Mako generated isn't one, and a person's or a frozen name replaces it. */
 const UNNAMED = "(title IS NULL OR title_source IS 'auto')"
 /** The person decided the Thread's name: no model is asked for one again, and a host asking now has lost its claim. */
@@ -3065,7 +3074,7 @@ export class ThreadStore {
   private readThread(id: ThreadId): ThreadRecord | undefined {
     let current: string | null = id
     for (let hops = 0; current && hops < 64; hops += 1) {
-      const found = this.sql("SELECT id, owner_id, title, title_source, revision, merged_into FROM threads WHERE id = ?").get(current)
+      const found = this.sql(`SELECT id, owner_id, title, title_source, revision, merged_into FROM (${NAMED_THREADS}) WHERE id = ?`).get(current)
       if (!found) return undefined
       const row = ThreadRowSchema.parse(found)
       if (row.merged_into) { current = row.merged_into; continue }

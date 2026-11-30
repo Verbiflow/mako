@@ -374,6 +374,10 @@ export function identifyTool(source: ToolSource): ToolIdentity {
   // every harness but ACP; retained blocks still do.
   const legacy = acpKind && !acp && acpKind !== "other" ? acpKind : undefined
   const name = source.name?.trim() || legacy || nameFromTitle(source.title)
+  if (!name || (!acp && /^(exec|other)$/i.test(name))) {
+    const titled = titledCall(source)
+    if (titled) return titled
+  }
   if (!name) return describe(source, acpKind || "tool", { kind: acp ?? "other" })
   const spec = specFor(source.harness, name)
   if (spec?.wraps) {
@@ -381,9 +385,48 @@ export function identifyTool(source: ToolSource): ToolIdentity {
     if (inner) return inner
   }
   if (spec) return describe(source, name, spec)
-  const mcp = mcpName(name, mcpForms(source.harness))
+  const mcp = mcpName(name, mcpForms(source.harness)) ?? titledMcp(source.title, name)
   if (mcp) return describeMcp(source, name, mcp, sourceArguments(source))
   return describe(source, name, { kind: acp ?? "other", label: acp ? undefined : humanToolName(name) })
+}
+
+/**
+ * What a call recorded before blocks carried a name said only in its title, as the harness wrote it then: Grok's
+ * "Read `src/a.ts`" and "Execute `npm test`", Cursor's "Update TODOs: …" and "Task: …", a toolKind `exec` titled
+ * "Ran python". Read as the call they describe, so an old Thread's rows say what they did rather than "Tool".
+ */
+const TITLED_CALLS: ReadonlyArray<{ pattern: RegExp; kind: ToolKind; key?: "path" | "command" | "pattern" | "description" }> = [
+  { pattern: /^Read `([\s\S]+)`$/, kind: "read", key: "path" },
+  { pattern: /^(?:Edit|Write) `([\s\S]+)`$/, kind: "edit", key: "path" },
+  { pattern: /^Execute `([\s\S]+)`$/, kind: "shell", key: "command" },
+  { pattern: /^\[bg\] ([\s\S]+)$/, kind: "shell", key: "command" },
+  { pattern: /^List `([\s\S]+)`$/, kind: "list", key: "path" },
+  { pattern: /^Search ([\s\S]+)$/, kind: "search", key: "pattern" },
+  { pattern: /^(?:Updating plan|Update TODOs)\b/, kind: "todo" },
+  { pattern: /^Task: ([\s\S]+)$/, kind: "agent", key: "description" },
+  { pattern: /^Ran \S+/, kind: "shell" },
+]
+
+function titledCall(source: ToolSource): ToolIdentity | undefined {
+  const title = source.title?.trim()
+  if (!title) return undefined
+  for (const { pattern, kind, key } of TITLED_CALLS) {
+    const match = pattern.exec(title)
+    if (!match) continue
+    const args = sourceArguments(source)
+    const value = match[1]?.trim()
+    return describe(source, kind, { kind }, key && value && !args?.[key] ? { ...args, [key]: value } : args)
+  }
+  return undefined
+}
+
+/** A legacy call named by its tool alone (`mako_control_exec`) whose title says its server: "mako-control: mako_control_exec". */
+function titledMcp(title: string | undefined, name: string): McpName | undefined {
+  const match = title ? MCP_FORMS["s: t"].exec(title.trim()) : null
+  if (!match) return undefined
+  const server = match[1]!
+  const tool = match[2]!.trim()
+  return tool === name || title?.trim() === name ? { server, tool } : undefined
 }
 
 /** A title is a name only when it reads like one (`read_file`, `mako: app_start`), not a phrase. */

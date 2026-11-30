@@ -64,6 +64,26 @@ for (const [source, kind] of [
 ] satisfies [ToolSource, string][]) assert.equal(identifyTool(source).kind, kind, JSON.stringify(source))
 console.log("tool identity: retained live blocks resolve")
 
+// Calls recorded before blocks carried a name, said in their titles as the harness wrote them then, read as what they did.
+for (const [source, kind, target] of [
+  [{ harness: "grok", title: "Read `/repo/src/a.ts`" }, "read", "/repo/src/a.ts"],
+  [{ harness: "grok", title: "Edit `/repo/src/a.ts`" }, "edit", "/repo/src/a.ts"],
+  [{ harness: "grok", title: "Execute `npm test`" }, "shell", "npm test"],
+  [{ harness: "grok", title: "[bg] npm run dev" }, "shell", "npm run dev"],
+  [{ harness: "grok", title: "List `/repo`" }, "list", "/repo"],
+  [{ harness: "grok", title: "Updating plan" }, "todo", undefined],
+  [{ harness: "grok", acpKind: "exec", title: "Ran python", input: JSON.stringify({ command: "python3 run.py" }) }, "shell", "python3 run.py"],
+  [{ harness: "cursor", acpKind: "other", title: "Update TODOs: Map the code" }, "todo", undefined],
+  [{ harness: "cursor", acpKind: "other", title: "Task: Read the session engine" }, "agent", "Read the session engine"],
+  [{ harness: "cursor", acpKind: "other", title: "mako-local-control: mako_computer_click" }, "computer", undefined],
+  [{ harness: "codex", acpKind: "mako_control_exec", title: "mako-control: mako_control_exec" }, "computer", undefined],
+] satisfies [ToolSource, string, string | undefined][]) {
+  const identity = identifyTool(source)
+  assert.equal(identity.kind, kind, JSON.stringify(source))
+  if (target) assert.equal(identity.target, target, JSON.stringify(source))
+}
+console.log("tool identity: titled calls from before names read as what they did")
+
 // The SDK clips large arguments for live display but keeps its native route in
 // the title. Only a declared wrapper may use that exact route as fallback.
 const clipped = identifyTool({ harness: "cursor", name: "mcp", title: "mako: app_status", input: '{"providerIdentifier":"mako","toolName":"app_status","args":{"large":"' })

@@ -109,7 +109,7 @@ async function check() {
   assert.equal(rail.height, 28, "the Apex's row is one line, 28 px")
   const asking = orderedChildren(roster).filter((agent) => childGroup(childStateOf(agent)) === "needs")
   assert.deepEqual(rail.asking.map((row) => row.thread), asking.map((agent) => agent.child.thread), "the Fins that need you hang under the Apex, oldest first")
-  for (const row of rail.asking) assert.ok(row.text.length > 0 && (await evaluate(`document.querySelector('[data-asking-fin="${row.thread}"] [data-asking-line]')?.textContent ?? ''`)).length > 0, `${row.text}: its ask beside its name`)
+  for (const row of rail.asking) assert.ok(row.text.length > 0 && (await evaluate(`document.querySelector('[data-asking-fin="${row.thread}"] [data-asking-line]')?.textContent ?? ''`)).length > 0, `${row.text}: its ask under its name`)
   for (const agent of roster) if (!asking.includes(agent)) assert.ok(!rail.rail.includes(agent.title), `no other Fin is in the rail: ${agent.title}`)
   await capture("desktop-dark.png")
 
@@ -134,8 +134,9 @@ async function check() {
   const after = rail.rows.filter((row) => row.key !== `fin:${working.child.thread}`)
   assert.deepEqual(after.map((row) => row.key), before.map((row) => row.key), "every other row keeps its order")
   const top = rail.rows[nested].top
-  // An asking Fin's row is one line, its name and what it needs: 28 px.
-  for (const [index, row] of after.entries()) assert.equal(row.top - before[index].top, row.top > top ? 28 : 0, `${row.key} moves by the nested row alone`)
+  // An asking Fin's row is its name with what it needs under it, two lines: 44 px, never the name squeezed beside it.
+  for (const [index, row] of after.entries()) assert.equal(row.top - before[index].top, row.top > top ? 44 : 0, `${row.key} moves by the nested row alone`)
+  assert.ok(await evaluate(`(() => { const row = document.querySelector('[data-asking-fin=${JSON.stringify(working.child.thread)}]'); const title = row.querySelector('[data-asking-title]').getBoundingClientRect(); const line = row.querySelector('[data-asking-line]').getBoundingClientRect(); return line.top >= title.bottom - 1 && title.width > row.getBoundingClientRect().width / 2 })()`), "its ask sits under its name, which keeps the row's width")
   await capture("desktop-asking-dark.png")
 
   // Answered, it leaves the rail and the rows go back.
