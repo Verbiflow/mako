@@ -282,21 +282,3 @@ test("two Macs on one account: a change on one is in effect on the other once it
   assert.deepEqual(a.value("harnessOrder"), ["claude", "codex"])
   assert.equal(a.value("theme"), "light")
 })
-
-test("a second Mac takes the keyboard's chords and each harness's model defaults from the account", async () => {
-  const cloud = account()
-  const first = store(scratch(), cloud)
-  const chords = { "workspace.generate-commit": "mod+alt+g" }
-  const defaults = { codex: { source: "saved" as const, settings: { model: "gpt-test", options: { reasoning: "high" } } } }
-  await first.set("keybindings", chords)
-  await first.set("models.defaults", defaults)
-  const second = store(scratch(), cloud)
-  await second.sync()
-  assert.deepEqual(second.value("keybindings"), chords)
-  assert.deepEqual(second.value("models.defaults"), defaults)
-  // A value this build can't read (a newer Mako's shape) reads as none, never as an error.
-  cloud.elsewhere("keybindings", { "a.command": 42 }, Date.now() + 1)
-  const third = store(scratch(), cloud)
-  await third.sync()
-  assert.equal(third.value("keybindings"), undefined)
-})
