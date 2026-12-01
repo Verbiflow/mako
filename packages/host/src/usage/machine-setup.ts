@@ -243,7 +243,9 @@ export class MachineSetups {
 
   /**
    * Removes the machine from the account and Mako from the machine: `mako-host leave` there (which removes the device,
-   * so the account ends its credential and rotates any sign-in it held), then its service and install. Its data stays.
+   * so the account ends its credential and rotates any sign-in it held), then its service and install, and of its data
+   * everything but the person's history (its Thread store, records, memory and attribution): its secrets, sign-ins,
+   * keys and settings go.
    */
   async remove(ssh: string): Promise<{ left: boolean } | MachineSetupStopped> {
     const target = sshDestination(ssh)

@@ -179,7 +179,7 @@ async function check() {
     // Remove asks first and says what stops, the Sessions the account lists there included.
     await pressIn("build-box", "Remove")
     await until(`Boolean(document.querySelector('${DEVICES} [data-device-stops]'))`, "the confirmation")
-    assert.equal(await evaluate(`document.querySelector('${DEVICES} [data-device-stops]').textContent`), "build-box is signed out within seconds and can't be reached until it joins again. Its 2 Threads leave your other devices and stay on build-box.")
+    assert.equal(await evaluate(`document.querySelector('${DEVICES} [data-device-stops]').textContent`), "build-box is signed out within seconds and can't be reached until it joins again. Its 2 Threads leave your other devices and stay on build-box. If this Mac set it up, Mako comes off it too, and Mako's sign-ins, keys and settings there are deleted. Its Threads' history stays.")
     await both(`${prefix}-remove-confirm`)
     await pressIn("build-box", "Cancel")
     await until(`!document.querySelector('${DEVICES} [data-device-stops]')`, "the confirmation gone")

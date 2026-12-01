@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -519,6 +519,32 @@ esac
     assert.equal(await setups.uninstall("d-other"), undefined, "a device this Mac didn't set up isn't touched")
     assert.deepEqual(await setups.uninstall("d-box"), { left: true })
     assert.deepEqual(known(), {}, "once it's off, the record goes")
+    // The machine's own script, run as ssh would run it there, in a home of the test's: Remove signs the host out and
+    // takes it off, and of its data keeps the person's history alone, never a secret, sign-in, key or setting.
+    const box = join(folder, "box-home")
+    for (const [path, text] of [
+      [".mako-host/bin/mako-host", "#!/bin/sh\nexit 0\n"],
+      [".mako/threads.sqlite", "threads"], [".mako/threads.sqlite-wal", "wal"], [".mako/session-memory.sqlite", "memory"],
+      [".mako/records/r.jsonl", "records"], [".mako/attribution/a.json", "{}"],
+      [".mako/secrets/cloud-credential", "mako_dc_secret"], [".mako/accounts/claude.json", "{}"], [".mako/mcp-account.json", "{}"],
+      [".mako/borrowing/lease.json", "{}"], [".mako/preferences.json", "{}"], [".mako/logs/host.log", "log"], [".mako/.hidden-key", "k"],
+      [".claude/projects/p/s.jsonl", "the person's own session"],
+    ] as const) {
+      mkdirSync(join(box, path, ".."), { recursive: true })
+      writeFileSync(join(box, path), text)
+    }
+    chmodSync(join(box, ".mako-host/bin/mako-host"), 0o755)
+    const realSsh = join(folder, "ssh-real")
+    // The destination is ssh's second-to-last word; the command its last, run with the script on stdin.
+    writeFileSync(realSsh, `#!/bin/sh\nfor last; do :; done\nHOME='${box}' exec sh -c "$last"\n`)
+    chmodSync(realSsh, 0o755)
+    const remover = new MachineSetups({ buildRoot: () => root, cloud: () => "https://cloud.example.com", cacheRoot: join(folder, "cache-real"), changed: () => {}, ssh: realSsh })
+    assert.deepEqual(await remover.remove("ada@box"), { left: true })
+    const kept = (dir: string): string[] => readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((entry) => statSync(join(dir, entry)).isFile()).sort()
+    assert.deepEqual(kept(join(box, ".mako")), ["attribution/a.json", "records/r.jsonl", "session-memory.sqlite", "threads.sqlite", "threads.sqlite-wal"], "only the person's history stays")
+    assert.ok(!existsSync(join(box, ".mako-host")), "the host's install is gone")
+    assert.equal(readFileSync(join(box, ".claude/projects/p/s.jsonl"), "utf8"), "the person's own session", "a harness's own store isn't Mako's to touch")
+
     const refused = setups.start({ ssh: "refuse@box" })
     const stopped = await setups.settled(refused.id)
     assert.equal(stopped?.state.step === "failed" && stopped.state.problem, "ssh-key")
