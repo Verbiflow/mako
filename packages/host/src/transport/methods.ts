@@ -45,6 +45,11 @@ export interface HostMethodsOptions {
   knownUnloaded?(channel: HostChannel, args: unknown[]): EncodedValue | undefined
   /** Each call is work by its channel while it runs, so a call that holds the event loop is named. */
   work: HostWork
+  /**
+   * What a call of the gateway's waits for before it runs, if anything: on a machine whose agent is still placing what
+   * its Thread borrows, a call that may start a turn (`MachineRuntime.held`).
+   */
+  held?(channel: HostChannel, args: unknown[]): Promise<void> | undefined
 }
 
 /** The host's method table: each domain declares its methods here, and the socket calls them. */
@@ -120,6 +125,7 @@ export class HostMethods implements MethodTable {
       if (known !== undefined) return known
     }
     const call = await this.declared(channel)
+    if (client.startsWith(GATEWAY_CLIENT)) await this.options.held?.(channel, args)
     this.repeated.note(client, channel, args, correlationId)
     return withHostClient(client, () => call(args), history, correlationId)
   }

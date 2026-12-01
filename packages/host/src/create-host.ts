@@ -1,3 +1,4 @@
+import { readOnlyHostCalls } from "./contracts/host-call-policy.js"
 import { HostStopping } from "./base/host-stopping.js"
 import { onWindows } from "./base/platform.js"
 import { ExecutableTrust } from "./base/executable-trust.js"
@@ -159,6 +160,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
     nothingShownHere: () => core.current() !== undefined && control.started() === undefined,
     knownUnloaded: (channel, args) => (control.started() === undefined ? core.current()?.knownWithoutControl(channel, args) : undefined),
     work: loop,
+    held: (channel, args) => machine?.held(channel, args, readOnlyHostCalls),
   })
   const terminals: Domain<TerminalClients> = domains.declare("terminals", {
     load: "on-demand",

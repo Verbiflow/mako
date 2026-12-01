@@ -1011,3 +1011,23 @@ test("a machine says it's idle only once its turn's save has landed, so idle mea
   await agent.until("idle once saved", () => cloud.gateway.activity("th-1")?.busy === false)
   assert.deepEqual(settles, ["a turn ended"], "one save per turn's end")
 })
+
+test("linked while what the Thread borrows is placed: a move's steps and reads go on, anything that may start a turn waits for it", async () => {
+  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-borrow-")) })
+  await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello" && message.protocol >= 12))
+  const reads = new Set(["mako:live-snapshot"])
+  assert.equal(agent.runtime.held("mako:live-prompt", ["c-1", "r-1", "hi", []], reads), undefined, "nothing waits before the agent says it's placing")
+  agent.tell({ type: "borrow-placing" })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  for (const [channel, args] of [["mako:move-ready", [{ folder: "/w" }]], ["mako:move-arrive", [{}]], ["mako:live-snapshot", ["c-1"]], ["mako:live-start", ["claude", "/w", { conversationId: "c-1", resume: "n-1" }]]] as const)
+    assert.equal(agent.runtime.held(channel, [...args], reads), undefined, `${channel} goes on`)
+  let prompted = false
+  let started = false
+  void agent.runtime.held("mako:live-prompt", ["c-1", "r-1", "hi", []], reads)?.then(() => (prompted = true))
+  void agent.runtime.held("mako:live-start", ["claude", "/w", { conversationId: "c-2", initialRequest: { id: "r-2", text: "go" } }], reads)?.then(() => (started = true))
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.deepEqual([prompted, started], [false, false], "a message and a start with one wait")
+  agent.tell({ type: "borrow-placed" })
+  await agent.until("both go on once it's placed", () => prompted && started)
+  assert.equal(agent.runtime.held("mako:live-prompt", ["c-1", "r-3", "again", []], reads), undefined, "and nothing waits after")
+})
