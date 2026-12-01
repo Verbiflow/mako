@@ -87,7 +87,7 @@ export interface SettingsInput {
 
 export type SettingsResult =
   /** `models`: Your models top to bottom, as `set` takes them; `runOut`: when a model runs out. */
-  | { outcome: "read"; settings: { handOff: JsonValue; conversations: JsonValue; models: string[]; runOut: JsonValue; keepAwake: JsonValue; commitAttribution: JsonValue; theme: string } }
+  | { outcome: "read"; settings: { handOff: JsonValue; conversations: JsonValue; models: string[]; runOut: JsonValue; keepAwake: JsonValue; commitAttribution: JsonValue; theme: string; storage: JsonValue } }
   /** `note`: kept, but it can't take effect yet, and why. */
   | { outcome: "set"; setting: string; value: boolean | string | string[]; note?: string }
   | { outcome: "asked"; ask: string; next: string }
@@ -239,11 +239,11 @@ export const SETTINGS_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "settings",
-    description: "Read or change the settings an agent may change for the person, as Settings does: hand-off-on-sleep, continue-after-restart, models (Your models: the order Mako picks harnesses in and moves on to when one runs out, and the composer's ⌃⌘1–5), run-out (when a model runs out: continue, wait or ask), commit-model, commit-attribution (whether agents' commits and pull requests name the harness, model and Thread), keep-awake, keep-awake-lid-closed and theme. Call it when the person asks for one of these. read answers at once; set happens now on full access, and on other access Mako asks the person first. Sign-ins, access and spend are the person's own: this can't change them.",
+    description: "Read or change the settings an agent may change for the person, as Settings does: hand-off-on-sleep, continue-after-restart, models (Your models: the order Mako picks and falls back through, and ⌃⌘1–5), run-out (continue, wait or ask when a model runs out), commit-model, commit-attribution (agents' commits and pull requests name harness, model and Thread), keep-awake, keep-awake-lid-closed, theme, hot-days (days Threads stay whole here) and free-space (now: Storage's Free up). Call it when the person asks. read answers at once; set happens now on full access, and on other access Mako asks the person first. Sign-ins, access and spend are the person's own: this can't change them.",
     fields: {
       action: "read or set.",
       setting: "set: which one.",
-      value: "set: true or false; for models, the list top to bottom, each a harness (its default model) or harness:model (an added model), harnesses left out keeping their place after; continue, wait or ask; a model; or system, light or dark.",
+      value: "set: true or false; for models, the list top to bottom, each a harness (its default model) or harness:model (an added model), harnesses left out keeping their place after; continue, wait or ask; a model; system, light or dark; 3, 7, 14 or 30 for hot-days; now for free-space.",
       clientKey: "Your own key for this: a repeat with it is the same change.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },

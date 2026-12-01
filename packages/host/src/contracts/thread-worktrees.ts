@@ -297,6 +297,31 @@ export interface RetiredWorktree {
   head: string
   base: string
   at: number
+  /** A ref of Mako's keeping `head` while it's on no remote (`retiredRef`), deleted once the worktree is made again. */
+  pinned?: string
+  /**
+   * A checkout of several repositories, retired whole: `path` is the checkout's folder, `repoRoot` the project folder,
+   * and each repository's worktree is made again from here.
+   */
+  repositories?: RetiredRepository[]
+}
+
+export interface RetiredRepository {
+  path: string
+  repoRoot: string
+  recorded: string
+  branch?: string
+  head: string
+  base: string
+  pinned?: string
+}
+
+/** How a retired worktree's commits survive it (`retirementRepository`). */
+export type RetiredWork = "remote" | "landed" | "empty" | "local"
+
+/** The ref that keeps a retired worktree's commits that are only on this Mac. */
+export function retiredRef(thread: ThreadId): string {
+  return `refs/mako/retired/${thread}`
 }
 
 /** How a retired worktree came back, or why it couldn't, in words its Fin and the person read. */
@@ -321,6 +346,11 @@ export interface WorktreeRetirement {
   owners: Array<{ path: string; thread: ThreadId; createdAt: number }>
   /** Its Thread is a Fin closed as finished, so its checkout is retired without the person choosing removal. */
   finished?: true
+  /**
+   * Some of its commits are on no remote: a ref of Mako's keeps them once it goes (`retiredRef`), so it goes only when
+   * the person agrees.
+   */
+  localOnly?: true
   /** Null means it is eligible now; an unreadable guard always gives a reason. */
   skip: string | null
 }

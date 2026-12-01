@@ -30,6 +30,19 @@ const ThemeSchema = z.object({ theme: z.enum(["system", "light", "dark"]) }).loo
 const SavedListSchema = z.object({ "models.order": ModelOrderSchema.optional().catch(undefined) }).loose()
 const RunOutReadingSchema = z.object({ onRunOut: RunOutSchema }).loose()
 const KeepAwakeSchema = z.object({ settings: z.object({ on: z.boolean(), lidClosed: z.boolean() }), unavailable: z.string().optional() }).loose()
+const RetentionSchema = z.object({ settings: z.object({ days: z.number() }).loose() }).loose()
+const StorageSchema = z.object({
+  disk: z.object({ freeBytes: z.number(), totalBytes: z.number() }).nullable(),
+  parts: z.array(z.object({ bytes: z.number() }).loose()),
+  plan: z.object({ at: z.string(), items: z.array(z.object({ id: z.string(), class: z.enum(["now", "approve", "keep"]), bytes: z.number().nullable() }).loose()) }).nullable(),
+  planning: z.boolean(),
+  reclaiming: z.boolean(),
+  reclaims: z.array(z.object({ freedBytes: z.number(), removed: z.array(z.unknown()), kept: z.array(z.unknown()) }).loose()),
+}).loose()
+type StorageReading = z.infer<typeof StorageSchema>
+/** How long freeing space waits for Settings › Storage's look at each store, and then for its removal. */
+const STORAGE_WAIT_MS = 5 * 60_000
+const STORAGE_POLL_MS = 1_000
 
 /** The settings an agent may read and change for the person, each by the host calls Settings makes. Their own decisions (sign-ins, access, spend, rules for Fins) aren't here. */
 export class SettingsTool {
@@ -44,7 +57,7 @@ export class SettingsTool {
     const own = caller.kind === "agent" ? this.#deps.conversationOf(caller.session) : undefined
     if (caller.kind === "agent" && !own) return { refused: "no-thread", why: "No conversation here has that Session. Call it from a Thread's mako tools, or its shell, where MAKO_SESSION_ID names it." }
     const parsed = input.setting ? settingValue(input.setting, input.value) : undefined
-    if (!parsed) return { refused: "bad-value", why: "Name a setting and its value: hand-off-on-sleep, continue-after-restart, keep-awake, keep-awake-lid-closed and commit-attribution take true or false, models a list of harness or harness:model, run-out continue, wait or ask, commit-model a model, theme system, light or dark." }
+    if (!parsed) return { refused: "bad-value", why: "Name a setting and its value: hand-off-on-sleep, continue-after-restart, keep-awake, keep-awake-lid-closed and commit-attribution take true or false, models a list of harness or harness:model, run-out continue, wait or ask, commit-model a model, theme system, light or dark, hot-days 3, 7, 14 or 30, free-space now." }
     if (own && this.#deps.tier(own) !== "full") {
       const ask = this.#deps.gate.ask(own, { kind: "setting", setting: parsed })
       return { outcome: "asked", ask: ask.id, next: AFTER_ACT.asked }
@@ -96,6 +109,14 @@ export class SettingsTool {
       await invoke("mako:preference-set", ["theme", setting.value])
       return set
     }
+    if (setting.name === "hot-days") {
+      const current = RetentionSchema.parse(await invoke("mako:worktree-retention", []))
+      const days = Number(setting.value)
+      const kept = RetentionSchema.safeParse(await invoke("mako:worktree-retention-set", [{ ...current.settings, days }])).data
+      if (kept?.settings.days !== days) throw new Error("Mako kept this setting as it was.")
+      return set
+    }
+    if (setting.name === "free-space") return { ...set, note: await this.#freeSpace() }
     // It refuses a model that isn't connected; what it saves it answers nothing about.
     await invoke("mako:utility-choice", ["commit", setting.value])
     return set
@@ -103,9 +124,47 @@ export class SettingsTool {
 
   async #read(): Promise<SettingsResult> {
     const { invoke } = this.#deps
-    const [handOff, conversations, models, fins, awake, commits, preferences] = await Promise.all([invoke("mako:handoff-settings", []), invoke("mako:conversation-settings", []), this.#models(), invoke("mako:fin-defaults", []), invoke("mako:keep-awake", []), invoke("mako:commit-attribution", []), invoke("mako:preferences", [])])
+    const [handOff, conversations, models, fins, awake, commits, preferences, storage, retention] = await Promise.all([invoke("mako:handoff-settings", []), invoke("mako:conversation-settings", []), this.#models(), invoke("mako:fin-defaults", []), invoke("mako:keep-awake", []), invoke("mako:commit-attribution", []), invoke("mako:preferences", []), invoke("mako:storage", [false]).catch(() => undefined), invoke("mako:worktree-retention", []).catch(() => undefined)])
     const keepAwake = KeepAwakeSchema.safeParse(awake).data
-    return { outcome: "read", settings: { handOff: handOff ?? null, conversations: conversations ?? null, models: models.map(entryWords), runOut: RunOutReadingSchema.safeParse(fins).data?.onRunOut ?? null, keepAwake: keepAwake ? { ...keepAwake.settings, ...(keepAwake.unavailable && { unavailable: keepAwake.unavailable }) } : null, commitAttribution: commits ?? null, theme: ThemeSchema.safeParse(preferences).data?.theme ?? "system" } }
+    return { outcome: "read", settings: { handOff: handOff ?? null, conversations: conversations ?? null, models: models.map(entryWords), runOut: RunOutReadingSchema.safeParse(fins).data?.onRunOut ?? null, keepAwake: keepAwake ? { ...keepAwake.settings, ...(keepAwake.unavailable && { unavailable: keepAwake.unavailable }) } : null, commitAttribution: commits ?? null, theme: ThemeSchema.safeParse(preferences).data?.theme ?? "system", storage: await this.#storage(storage, RetentionSchema.safeParse(retention).data?.settings.days) } }
+  }
+
+  /** Settings › Storage in numbers: what Mako keeps, and what can go by itself or with the person's OK, as last looked. */
+  async #storage(value: JsonValue | undefined, hotDays: number | undefined): Promise<JsonValue> {
+    const report = StorageSchema.safeParse(value).data
+    if (!report) return null
+    // Read answers at once; a first look at each store starts behind it, for the next read.
+    if (!report.plan && !report.planning) void this.#deps.invoke("mako:storage-plan", []).catch(() => undefined)
+    const of = (kind: "now" | "approve") => report.plan?.items.reduce((sum, item) => sum + (item.class === kind ? item.bytes ?? 0 : 0), 0) ?? null
+    return {
+      freeBytes: report.disk?.freeBytes ?? null, totalBytes: report.disk?.totalBytes ?? null,
+      makoBytes: report.parts.reduce((sum, part) => sum + part.bytes, 0),
+      canGoNowBytes: of("now"), withPersonsOkBytes: of("approve"), lookedAt: report.plan?.at ?? null,
+      hotDays: hotDays ?? null,
+    }
+  }
+
+  /** Settings › Storage's Free up: a fresh look at each store, then what may go by itself, each looked at again as it goes. */
+  async #freeSpace(): Promise<string> {
+    const { invoke } = this.#deps
+    const settled = async (reading: StorageReading, busy: (report: StorageReading) => boolean): Promise<StorageReading> => {
+      const deadline = Date.now() + STORAGE_WAIT_MS
+      let report = reading
+      while (busy(report)) {
+        if (Date.now() > deadline) throw new Error("Mako is still looking through its folders; read again in a few minutes.")
+        await new Promise((resolve) => setTimeout(resolve, STORAGE_POLL_MS))
+        report = StorageSchema.parse(await invoke("mako:storage", [false]))
+      }
+      return report
+    }
+    const planned = await settled(StorageSchema.parse(await invoke("mako:storage-plan", [])), (report) => report.planning)
+    const ids = planned.plan?.items.filter((item) => item.class === "now").map((item) => item.id) ?? []
+    if (!ids.length) return "Nothing can go by itself now; what's left is in use, holds work, or needs the person's OK in Settings › Storage."
+    const before = planned.reclaims.length
+    const done = await settled(StorageSchema.parse(await invoke("mako:storage-reclaim", ["now", ids])), (report) => report.reclaiming || report.reclaims.length === before)
+    const outcome = done.reclaims[0]
+    const gigabytes = ((outcome?.freedBytes ?? 0) / 1024 ** 3).toFixed(1)
+    return `Freed ${gigabytes} GB: ${outcome?.removed.length ?? 0} folders removed${outcome?.kept.length ? `, ${outcome.kept.length} kept as a fresh look found them in use` : ""}.`
   }
 
   /** Your models as Settings › Models shows them: the saved list over the person's harness order. */

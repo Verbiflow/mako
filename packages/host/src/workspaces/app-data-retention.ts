@@ -33,6 +33,12 @@ interface Deps {
   /** A complete open-file snapshot; rejection is unknown, not an empty list. */
   openFiles(): Promise<string[]>
   idleDays(): Promise<number>
+  /**
+   * Whether the Thread's `scratch` is the registered root Thread scratch retires. One an agent made itself, by that
+   * name, when registering failed is the Thread's data like any other: nothing else would ever remove it, and on
+   * 2026-11-30 one held 21 GB of build output. Without it, every `scratch` is taken as registered, as before.
+   */
+  registered?(thread: ThreadId): boolean
   now?(): number
 }
 
@@ -100,15 +106,16 @@ export class AppDataRetention {
   }
 
   /** The folder's own entries, never its registered scratch or a retirement under way. */
-  async #parts(folder: string): Promise<string[]> {
+  async #parts(folder: string, thread?: ThreadId): Promise<string[]> {
     const info = await lstat(folder)
     if (!info.isDirectory() || info.isSymbolicLink()) return []
-    return (await readdir(folder)).filter((name) => !REGISTERED.has(name) && !RETIRING.test(name) && name !== ".keep" && name !== ".DS_Store").sort().map((name) => join(folder, name))
+    const registered = (name: string) => REGISTERED.has(name) && (thread === undefined || this.#deps.registered?.(thread) !== false)
+    return (await readdir(folder)).filter((name) => !registered(name) && !RETIRING.test(name) && name !== ".keep" && name !== ".DS_Store").sort().map((name) => join(folder, name))
   }
 
   async #threadItem(app: AppKey, thread: ThreadId, open: string[] | undefined): Promise<ReclaimItem | undefined> {
     const path = join(this.#deps.root, thread)
-    const parts = await this.#parts(path)
+    const parts = await this.#parts(path, thread)
     if (!parts.length) return undefined
     const known = this.#deps.known(thread)
     const item: ReclaimItem = {

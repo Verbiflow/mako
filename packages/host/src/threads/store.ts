@@ -565,9 +565,14 @@ const RETIRED_WORKTREE_TABLE = `
 CREATE TABLE IF NOT EXISTS retired_worktrees (
   path TEXT PRIMARY KEY, thread_id TEXT NOT NULL, device_id TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL);
 `
+const RetiredRepositorySchema = z.object({
+  path: z.string().min(1), repoRoot: z.string().min(1), recorded: z.string(), branch: z.string().min(1).optional(),
+  head: z.string().min(1), base: z.string(), pinned: z.string().min(1).optional(),
+})
 const RetiredWorktreeSchema = z.object({
   path: z.string().min(1), thread: ThreadIdSchema, repoRoot: z.string().min(1), project: z.string().min(1), recorded: z.string(),
   branch: z.string().min(1).optional(), head: z.string().min(1), base: z.string(), at: z.number(),
+  pinned: z.string().min(1).optional(), repositories: z.array(RetiredRepositorySchema).min(1).optional(),
 })
 const WorktreeRowSchema = z.object({
   path: z.string(), thread_id: z.string(), repo_root: z.string(), project: z.string(),

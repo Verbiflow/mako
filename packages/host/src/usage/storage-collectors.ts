@@ -137,3 +137,45 @@ export class RecordRepacks implements HarnessStorage {
     return this.#reading
   }
 }
+
+/** A build copy unused this long goes on Mako's schedule; when the person frees space or the disk runs low, sooner. */
+const BUILD_COPY_IDLE_MS = 14 * 86_400_000
+const BUILD_COPY_IDLE_ASKED_MS = 3 * 86_400_000
+
+/**
+ * The private copies updates build from (`updates/`), each a whole source tree with its installed packages: one no
+ * build has used for two weeks goes, and the next build from it makes it again. Never while a build runs.
+ */
+export class UpdateBuildCopies implements HarnessStorage {
+  readonly provider = "mako"
+  readonly part = "updates"
+  readonly #prune: (idleMs: number) => Promise<{ removed: string[]; freedBytes: number; kept: number }>
+  #pass: Promise<StorageCollection> | undefined
+  #last: StorageCollection | undefined
+
+  constructor(prune: (idleMs: number) => Promise<{ removed: string[]; freedBytes: number; kept: number }>) {
+    this.#prune = prune
+  }
+
+  collect(trigger: StorageCollection["trigger"]): Promise<StorageCollection> {
+    this.#pass ??= this.#collect(trigger).finally(() => {
+      this.#pass = undefined
+    })
+    return this.#pass
+  }
+
+  collecting(): boolean {
+    return this.#pass !== undefined
+  }
+
+  last(): StorageCollection | undefined {
+    return this.#last
+  }
+
+  async #collect(trigger: StorageCollection["trigger"]): Promise<StorageCollection> {
+    const started = performance.now()
+    const { removed, freedBytes, kept } = await this.#prune(trigger === "scheduled" ? BUILD_COPY_IDLE_MS : BUILD_COPY_IDLE_ASKED_MS)
+    this.#last = { part: this.part, at: new Date().toISOString(), trigger, freedBytes, collected: removed.length, skipped: kept, ms: Math.round(performance.now() - started) }
+    return this.#last
+  }
+}

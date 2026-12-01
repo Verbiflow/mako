@@ -10,7 +10,7 @@ import { closedFinished } from "../contracts/agents.js"
 import type { GitHubPerson } from "../contracts/github-person.js"
 import type { PullRequestsAs } from "../contracts/github-authorship.js"
 import type { Git } from "@mako/git"
-import { realpathSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { rm, stat } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { declareSessionMethods, type SessionMethodsDeps } from "./session-methods.js"
@@ -401,6 +401,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       },
       openFiles,
       idleDays: scratchDays,
+      registered: (thread) => existsSync(join(shared, "scratch-owners", `${thread}.json`)),
     })
   }
   // Reconsider registered worlds left by a crash once conversations have opened, then hourly.
