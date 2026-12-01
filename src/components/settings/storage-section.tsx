@@ -13,6 +13,7 @@ import { StorageFreeUp } from "./storage-free-up"
 import { readWorktreeRetention, saveWorktreeRetention } from "@/state/worktrees"
 import type { WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
 import { localWords } from "@mako/protocol/computer-words"
+import { syncStatus, useSyncStatus } from "@/state/sync-status"
 
 /** How often the section reads the report while a preview or a removal runs behind it. */
 const FOLLOW_MS = 1500
@@ -64,6 +65,10 @@ export function StorageSection() {
   const follow = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // The hot days are the worktrees' quiet days: one setting, shown here and with each store's below.
   const [retention, setRetention] = useState<WorktreeRetentionSettings | null>(null)
+  // The whole history's upload, which the cold tier waits on: read while the section is open.
+  const sync = useSyncStatus((state) => state.status)
+  useEffect(() => syncStatus.watch(), [])
+  const history = sync && "history" in sync ? sync.history : undefined
   useEffect(() => { void readWorktreeRetention().then((next) => setRetention(next.settings), () => undefined) }, [])
   const setDays = (days: number) => {
     if (!retention) return
@@ -144,7 +149,7 @@ export function StorageSection() {
           </Action>
         </div>
 
-        {report ? <StorageFreeUp parts={parts} plan={report.plan} busy={report.reclaiming || report.planning} days={retention?.days ?? null} onDays={setDays} onFree={(ids) => remove("now", ids)} /> : null}
+        {report ? <StorageFreeUp parts={parts} plan={report.plan} busy={report.reclaiming || report.planning} days={retention?.days ?? null} onDays={setDays} onFree={(ids) => remove("now", ids)} history={history} /> : null}
 
         {!report && !error ? <p className="text-ui text-faint"><Shimmer text="Measuring Mako's folders…" /></p> : null}
       </section>

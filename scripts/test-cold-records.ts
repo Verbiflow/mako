@@ -1,0 +1,109 @@
+import assert from "node:assert/strict"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+import type { ColdOutcome, HeldQuery } from "@mako/sessions/scoped-uploads"
+import type { ReclaimItem } from "@mako/host/contracts/storage"
+import { ColdRecords, type ColdSession } from "@mako/host/usage/cold-records"
+import { MakoStorage, type StorageReclaimer } from "@mako/host/usage/storage"
+
+/**
+ * The cold tier's records in the host (`ColdRecords`): on the cloud plan, a Thread quiet past the hot days and not
+ * leading open Fins offers its Sessions' records, as the catalog finds each ready, and Mako's pass takes a few Threads
+ * an hour, each Session verified again by the catalog as it goes. Nothing without the cloud plan; a Thread at work, or
+ * another app running one of its Sessions, stays whole.
+ */
+const DAY = 86_400_000
+const NOW = 1_800_000_000_000
+const iso = (ms: number) => new Date(ms).toISOString()
+
+function fixture() {
+  let unavailable: string | undefined
+  const asked: Array<{ sessions: HeldQuery[]; evict: boolean }> = []
+  const sessions: ColdSession[] = [
+    // A Thread of Mako's quiet for ten days, with two Sessions; one of them pruned by its harness, listed from its records.
+    { thread: "t-quiet", harness: "claude", nativeId: "q-1", path: "/s/q-1.jsonl", updatedAt: iso(NOW - 12 * DAY) },
+    { thread: "t-quiet", harness: "claude", nativeId: "q-2", path: "/s/q-2.jsonl", updatedAt: iso(NOW - 11 * DAY), archived: true },
+    // A harness's own Session, last written twenty days ago: quiet by its files.
+    { thread: "t-native", harness: "codex", nativeId: "n-1", path: "/s/n-1.jsonl", updatedAt: iso(NOW - 20 * DAY) },
+    // Worked in yesterday; at work; leading an open Fin; run by another app now.
+    { thread: "t-recent", harness: "claude", nativeId: "r-1", path: "/s/r-1.jsonl", updatedAt: iso(NOW - DAY) },
+    { thread: "t-working", harness: "claude", nativeId: "w-1", path: "/s/w-1.jsonl", updatedAt: iso(NOW - 30 * DAY) },
+    { thread: "t-apex", harness: "claude", nativeId: "a-1", path: "/s/a-1.jsonl", updatedAt: iso(NOW - 30 * DAY) },
+    { thread: "t-app", harness: "cursor", nativeId: "c-1", path: "/s/c-1", updatedAt: iso(NOW - 30 * DAY) },
+    // Its records not yet in the account: the catalog keeps them.
+    { thread: "t-behind", harness: "claude", nativeId: "b-1", path: "/s/b-1.jsonl", updatedAt: iso(NOW - 30 * DAY) },
+  ]
+  const quiet = new Map<string, number | null>([["t-quiet", NOW - 10 * DAY], ["t-native", null], ["t-recent", NOW - DAY], ["t-apex", NOW - 30 * DAY], ["t-app", null], ["t-behind", null]])
+  const outcome = (query: HeldQuery, evict: boolean): ColdOutcome =>
+    query.nativeId === "b-1" ? { ...query, state: "kept", bytes: 50, why: "Waiting for the account to hold its history." } : { ...query, state: evict ? "evicted" : "ready", bytes: 1_000 }
+  const cold = new ColdRecords({
+    unavailable: async () => unavailable,
+    hotDays: async () => 7,
+    sessions: () => sessions,
+    // t-working is at work: its state isn't settled.
+    quietAt: (thread) => quiet.get(thread),
+    leadsOpenFins: (thread) => thread === "t-apex",
+    running: (path) => path === "/s/c-1",
+    title: (thread) => `Title of ${thread}`,
+    evict: async (queries, evict) => {
+      asked.push({ sessions: [...queries], evict })
+      return queries.map((query) => outcome(query, evict))
+    },
+    now: () => NOW,
+  })
+  return { cold, asked, block: (why: string | undefined) => (unavailable = why) }
+}
+
+test("without the cloud plan there's no cold tier: no rows, nothing asked, nothing taken", async () => {
+  const { cold, asked, block } = fixture()
+  block("Cold Threads' records go to your Mako cloud on the cloud plan.")
+  assert.deepEqual(await cold.items(), [])
+  assert.equal(await cold.run(), 0)
+  const refused = await cold.reclaim([{ id: "cold-records:t-quiet", store: "cold", path: "/s/q-1.jsonl", label: "x", bytes: 1, class: "now", reason: "" }])
+  assert.match(String(refused.get("cold-records:t-quiet")), /cloud plan/)
+  assert.deepEqual(asked, [])
+})
+
+test("only quiet Threads' Sessions are asked, never one kept only by its records; a row a Thread with something ready", async () => {
+  const { cold, asked } = fixture()
+  const items = await cold.items()
+  assert.deepEqual(asked.map((each) => [each.evict, each.sessions.map((session) => session.nativeId)]), [[false, ["q-1", "n-1", "b-1"]]], "a dry run of the cold Threads' Sessions alone")
+  assert.deepEqual(items.map((item) => [item.id, item.class, item.bytes, item.label]), [
+    ["cold-records:t-quiet", "now", 1_000, "Title of t-quiet"],
+    ["cold-records:t-native", "now", 1_000, "Title of t-native"],
+  ])
+  assert.ok(items.every((item) => cold.owns(item)))
+})
+
+test("Mako's pass takes a few Threads, the longest quiet first, each Session verified as it goes", async () => {
+  const { cold, asked } = fixture()
+  assert.equal(await cold.run(), 2)
+  const evicting = asked.filter((each) => each.evict)
+  assert.deepEqual(evicting.map((each) => each.sessions.map((session) => session.nativeId)), [["n-1"], ["q-1"]], "the native Thread, quiet longest, first")
+})
+
+test("two reclaimers of one store: each item goes to the one that owns it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mako-cold-routing-"))
+  try {
+    const took: string[] = []
+    const reclaimer = (name: string, owns?: (item: ReclaimItem) => boolean): StorageReclaimer => ({
+      store: "cold",
+      ...owns && { owns },
+      items: async () => [{ id: `${name}:one`, store: "cold", path: join(root, name), label: name, bytes: 1, class: "now", reason: "" }],
+      reclaim: async (items) => new Map(items.map((item) => (took.push(`${name} ${item.id}`), [item.id, true] as const))),
+    })
+    const storage = new MakoStorage({
+      roots: [root], collectors: () => [], emit: () => {},
+      reclaimers: () => [reclaimer("cold-records", (item) => item.id.startsWith("cold-records:")), reclaimer("cold")],
+      measureFolder: async () => 1, disk: async () => ({ freeBytes: 1, totalBytes: 2 }),
+    })
+    const plan = await storage.plan()
+    const outcome = await storage.reclaim("now", plan.items.map((item) => item.id))
+    assert.equal(outcome.removed.length, 2)
+    assert.deepEqual(took.sort(), ["cold cold:one", "cold-records cold-records:one"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

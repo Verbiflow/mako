@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Trash2Icon } from "lucide-react"
 import type { ReclaimItem, ReclaimPlan, StoragePart } from "@mako/host/contracts/storage"
+import type { SyncStatus } from "@mako/host/contracts/sync-status"
 import { Action, ListCard, ListCardRow, Select } from "@/components/ui/kit"
 import { formatBytes } from "@/lib/format"
 import { localWords } from "@mako/protocol/computer-words"
@@ -12,13 +13,27 @@ const LISTED = 8
 
 const sum = (items: readonly ReclaimItem[]) => items.reduce((total, item) => total + (item.bytes ?? 0), 0)
 
+type History = NonNullable<Extract<SyncStatus, { tiers: unknown }>["history"]>
+
+/**
+ * The whole history's upload while it runs (`SyncStatus.history`), in one calm line: a Session's records leave this Mac
+ * for the cold tier only once the account holds them whole, so this is what the cold tier waits on. Nothing once every
+ * Session is there, or off the cloud plan, where there's no history to send.
+ */
+function historyLine(history: History | undefined): string | null {
+  if (!history || history.sessions === 0 || history.whole >= history.sessions) return null
+  return `Sending your history to your account: ${history.whole.toLocaleString("en-US")} of ${history.sessions.toLocaleString("en-US")} Sessions`
+}
+
 /**
  * Settings › Storage at a glance: what Mako keeps, split into what stays (Threads worked in within the hot days, and
  * anything in use or holding work), what Mako can make again and removes by itself, and what goes with the person's OK;
  * the hot days; and one Free up that says exactly what goes before it goes.
  */
-export function StorageFreeUp({ parts, plan, busy, days, onDays, onFree }: {
+export function StorageFreeUp({ parts, plan, busy, days, onDays, onFree, history }: {
   parts: readonly StoragePart[]
+  /** The whole history's upload, from `mako:sync-status`; absent off the cloud plan. */
+  history?: History
   plan: ReclaimPlan | null
   busy: boolean
   days: number | null
@@ -55,6 +70,7 @@ export function StorageFreeUp({ parts, plan, busy, days, onDays, onFree }: {
         {localWords("Threads worked in within these days keep everything here. A finished Thread's worktree, scratch and build output go once it's quiet, and come back with its next message.")}
         {cold.length ? localWords(" Older Threads' worktrees go to your Mako cloud as they stand, uncommitted work included, and come back with the next message.") : null}
       </p>
+      {historyLine(history) ? <p className="mt-1 text-label text-faint" data-storage-history>{historyLine(history)}</p> : null}
       {freeable > 0 ? (
         <div className="mt-2">
           {confirming ? (

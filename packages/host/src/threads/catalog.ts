@@ -18,7 +18,7 @@ import { recordWritersAt } from "@mako/sessions/record-store"
 import type { InstalledReading, SessionWriters } from "@mako/sessions/record-writers"
 import type { LinkForm, ReceivedRecords, ReceivingSession, RecordsLink, SentRecords, StagedRecords } from "@mako/sessions/record-sync"
 import type { CopyPage } from "@mako/sessions/reading-copies"
-import { HELD_QUERY_MOST, type CatalogSyncStatus, type HeldQuery, type HeldVerdict, type SyncScope } from "@mako/sessions/scoped-uploads"
+import { HELD_QUERY_MOST, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncScope } from "@mako/sessions/scoped-uploads"
 import { isReplyEntry } from "@mako/sessions/entries"
 import { nativeSessionPath, type NativeSourceIdentity } from "./native-source.js"
 import { existsSync } from "node:fs"
@@ -365,6 +365,11 @@ export interface ThreadCatalog {
    */
   verifyHeld(sessions: readonly HeldQuery[]): Promise<HeldVerdict[]>
   /**
+   * Cold records (`SessionCatalog.evictCold`): which Sessions' records may go from this Mac, the account holding them
+   * whole and their harness's files still here, and with `evict`, they go, each verified again by hash first.
+   */
+  evictCold(sessions: readonly HeldQuery[], evict: boolean): Promise<ColdOutcome[]>
+  /**
    * The catalogued rows the sync window may take: each moved at or after `since`, and each other Session of a Thread
    * one of those is in, placed in their Threads and Sessions; never cut to the rail's length.
    */
@@ -628,7 +633,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   let syncScope: SyncScope | null = null
 
   async function awaitCatalogReady(): Promise<{
-    source: Pick<SessionCatalog, "page" | "open" | "entry" | "original" | "children" | "hold" | "restoreKept" | "syncRecords" | "syncCopies" | "syncOriginals" | "scopeSync" | "syncStatus" | "verifyHeld" | "copyPage" | "sendRecords" | "receiveRecords" | "stageRecords">
+    source: Pick<SessionCatalog, "page" | "open" | "entry" | "original" | "children" | "hold" | "restoreKept" | "syncRecords" | "syncCopies" | "syncOriginals" | "scopeSync" | "syncStatus" | "verifyHeld" | "evictCold" | "copyPage" | "sendRecords" | "receiveRecords" | "stageRecords">
     signal: AbortSignal
   }> {
     const signal = catalogLifetime?.signal
@@ -1573,6 +1578,16 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     return verdicts
   }
 
+  async function evictCold(sessions: readonly HeldQuery[], evict: boolean): Promise<ColdOutcome[]> {
+    const outcomes: ColdOutcome[] = []
+    for (let at = 0; at < sessions.length; at += HELD_QUERY_MOST) {
+      const { source, signal } = await awaitCatalogReady()
+      signal.throwIfAborted()
+      outcomes.push(...(await source.evictCold(sessions.slice(at, at + HELD_QUERY_MOST), evict)))
+    }
+    return outcomes
+  }
+
   function recentThreads(since: string): ThreadRef[] {
     const refs = catalogRefs({})
     const listed = annotateAll(refs.filter((ref) => (ref.updatedAt ?? "") >= since))
@@ -1906,6 +1921,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     scopeSync,
     syncStatus,
     verifyHeld,
+    evictCold,
     recent: recentThreads,
     copyPage,
     sendRecords,

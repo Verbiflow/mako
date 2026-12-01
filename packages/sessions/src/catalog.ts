@@ -63,10 +63,10 @@ import { EVIDENCE_RULES, type WriterEvidence } from "./record-writers.js"
 import { RecordCapture } from "./record-capture.js"
 import { RecordReads, RESTORED, type ReadBack, type RestoredSession } from "./record-reads.js"
 import type { ReaderPlace } from "./readers.js"
-import { RecordStore, type RestoreInput } from "./record-store.js"
+import { RecordStore, type ColdMark, type RestoreInput } from "./record-store.js"
 import type { RecordRoot } from "./harness-records.js"
 import { ReadingCopies, ReceivedCopies, type CopyPage } from "./reading-copies.js"
-import { FAILURES_SAID, HISTORY_PACE, LASTING_MS, ScopedUploads, countTiers, longestFailing, type CatalogSyncStatus, type HeldQuery, type HeldVerdict, type SyncFailure, type SyncScope } from "./scoped-uploads.js"
+import { FAILURES_SAID, HISTORY_PACE, LASTING_MS, ScopedUploads, countTiers, longestFailing, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncFailure, type SyncScope } from "./scoped-uploads.js"
 import { otherWorkBusy } from "./machine-busy.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { onLinux } from "./platform.js"
@@ -85,6 +85,8 @@ import { FolderWatches, type RootWatch } from "./root-watch.js"
 const ORIGINALS_LOOK_MS = 5_000
 /** Capture failures kept. */
 const CAPTURE_FAILURES_KEPT = 200
+/** How often cold sessions are looked at for one whose harness's files went, to pull its records back (`sweepCold`). */
+const COLD_SWEEP_MS = 10 * 60_000
 /** Catching up on originals goes at no more than this, beside the copies' own: a week of records never fills the connection. */
 const ORIGINALS_BYTES_PER_SECOND = 1024 * 1024
 
@@ -429,7 +431,9 @@ export class SessionCatalog {
   /** Copies other devices keep, read here (`copyPage`); made when first read. */
   private receivedCopies: ReceivedCopies | null = null
   /** This device's records of the Sessions in its scope, kept in step at its originals in the account (`syncOriginals`). */
-  private originals: { uploads: ScopedUploads; link: { current: RecordsLink }; timer: ReturnType<typeof setInterval> } | null = null
+  private originals: { uploads: ScopedUploads; link: LinkCredential; timer: ReturnType<typeof setInterval>; cold: ReturnType<typeof setInterval> } | null = null
+  /** Cold sessions' pulls back from the account under way, by `<harness>\n<native id>` (`pullCold`). */
+  private readonly coldPulls = new Map<string, Promise<boolean>>()
   /** The device's sync scope, most wanted first: what both its copies and its originals go up in (`scopeSync`). */
   private syncScope: SyncScope | null = null
   /** The scope's Sessions by `<harness>\n<native id>`, which a capture names. */
@@ -1054,6 +1058,9 @@ export class SessionCatalog {
     const provider = this.ownerOf(path)
     if (this.readOnly || !store || !provider || !this.harnessStores) return refused("Mako keeps no records here it could restore this session from.")
     if (this.byPath.get(path)?.ref && (await nativeFileOf(provider, path))) return { kind: "present", path }
+    // A cold session's records are in the account: they come back first.
+    const cold = store.sessionAt(path) ? undefined : store.coldMarks().find((mark) => mark.paths.includes(path) || mark.children.includes(path))
+    if (cold && !(await this.pullCold(cold))) return refused("This session's records are in your account: Mako brings them back once it can reach it.")
     const session = store.sessionAt(path)
     if (!session || !store.captured(session.harness, session.nativeId)) return refused("Mako holds no finished copy of this session's records.")
     const started = performance.now()
@@ -1781,7 +1788,10 @@ export class SessionCatalog {
       return
     }
     held?.uploads.stop()
-    if (held) clearInterval(held.timer)
+    if (held) {
+      clearInterval(held.timer)
+      clearInterval(held.cold)
+    }
     this.originals = null
     const store = this.recordWriter
     if (!link || !store || this.stopped) return
@@ -1795,9 +1805,133 @@ export class SessionCatalog {
     })
     const timer = setInterval(() => uploads.look(), ORIGINALS_LOOK_MS)
     timer.unref?.()
-    this.originals = { uploads, link: current, timer }
+    // Cold sessions whose harness's files went while nothing heard it (the daemon off) come back from the account.
+    const cold = setInterval(() => this.sweepCold(), COLD_SWEEP_MS)
+    cold.unref?.()
+    this.originals = { uploads, link: current, timer, cold }
     if (this.syncScope) uploads.scope(this.syncScope)
     uploads.look()
+    this.sweepCold()
+  }
+
+  /**
+   * Cold records (docs/storage.md): each session whose records may go from this Mac, the account holding them whole,
+   * and with `evict`, each that goes. A session goes only while its harness's own files are here, read by the catalog
+   * as ever, the store holding them at their current stamp, and its newest capture pushed whole; then, asked again,
+   * the account verifies it holds it by hash (`ScopedUploads.verify`), and the store keeps a cold mark as it forgets it
+   * (`RecordStore.evictCold`), its reading copy and any home it was read back into going too. A session kept only by
+   * its records (its harness pruned it) never goes. `ready` says one would go; `cold`, it went before.
+   */
+  async evictCold(sessions: readonly HeldQuery[], evict: boolean): Promise<ColdOutcome[]> {
+    const store = this.recordWriter
+    const uploads = this.originals?.uploads
+    const pushed = store && uploads ? store.pushed(uploads.remote) : new Map<string, { capture: number }>()
+    const outcomes: ColdOutcome[] = []
+    for (const session of sessions) {
+      outcomes.push(await this.coldOne(session, evict, pushed).catch((error: Error): ColdOutcome => ({ ...session, state: "kept", bytes: 0, why: `Its records couldn't be looked at: ${error.message}` })))
+    }
+    return outcomes
+  }
+
+  private async coldOne({ harness, nativeId }: HeldQuery, evict: boolean, pushed: ReadonlyMap<string, { capture: number }>): Promise<ColdOutcome> {
+    const kept = (why: string, bytes = 0): ColdOutcome => ({ harness, nativeId, state: "kept", bytes, why })
+    const store = this.recordWriter
+    const capture = this.records
+    const uploads = this.originals?.uploads
+    if (!store || !capture || this.readOnly || this.stopped) return kept("Mako keeps no records here.")
+    const mark = store.coldMark(harness, nativeId)
+    if (mark) return { harness, nativeId, state: "cold", bytes: mark.bytes }
+    if (!uploads) return kept("This device keeps no records in the account.")
+    const refs = [...this.byPath.values()].flatMap((entry) => (entry.ref?.harness === harness && entry.ref.nativeId === nativeId ? [entry.ref] : []))
+    if (!refs.length) return kept("Its harness no longer lists it: only its records hold it here.")
+    for (const ref of refs) {
+      const provider = this.ownerOf(ref.path)
+      if (!provider || !(await nativeFileOf(provider, ref.path))) return kept("Its harness's own files are gone: only its records hold it here.")
+      if (capture.busy(ref.path)) return kept("It's being written now.")
+    }
+    const [first, ...twins] = refs
+    const head = store.captureHead(harness, nativeId)
+    const stamp = first ? await capture.stamp(first, twins) : null
+    if (stamp === null || stamp !== store.heldStamp(harness, nativeId)) return kept("Its records here are behind its harness's files.", head.bytes)
+    const mark0 = pushed.get(`${harness}\n${nativeId}`)
+    if (!head.capture || !mark0 || mark0.capture < head.capture) return kept("Waiting for the account to hold its history.", head.bytes)
+    if (!evict) return { harness, nativeId, state: "ready", bytes: head.bytes }
+    // The account's own word, asked now, by hash: what was pushed may have gone since.
+    const [verdict] = await uploads.verify([{ harness, nativeId }])
+    if (verdict?.state !== "held") return kept(`The account doesn't hold it whole${verdict?.why ? ` (${verdict.why})` : ""}.`, head.bytes)
+    if (refs.some((ref) => capture.busy(ref.path)) || (first ? await capture.stamp(first, twins) : null) !== stamp) return kept("It changed while the account was asked.", head.bytes)
+    if (!(await store.evictCold({ harness, nativeId, capture: head.capture, fingerprint: stamp, at: Date.now() }))) return kept("It changed while the account was asked.", head.bytes)
+    // What was drawn or read back from its records goes too: both come again, from the account or from its records.
+    await this.readingCopies?.drop(harness, nativeId).catch((error: Error) => console.warn("Session records: a cold session's reading copy couldn't go", harness, nativeId, error.message))
+    await this.recordReads?.drop(harness, nativeId).catch((error: Error) => console.warn("Session records: a cold session's restored home couldn't go", harness, nativeId, error.message))
+    console.info("Session records: a cold session's records went to the account", JSON.stringify({ harness, nativeId, bytes: head.bytes }))
+    return { harness, nativeId, state: "evicted", bytes: head.bytes }
+  }
+
+  /**
+   * Each cold session the catalog no longer lists from its harness's files, pulled back from the account: its harness
+   * pruned it, so its records are what's left of it. Only once discovery has read every harness (`watching`), and only
+   * with the account's link: without the cloud it stays cold, its mark kept, until the link comes.
+   */
+  private sweepCold(): void {
+    const store = this.recordWriter
+    if (!store || !this.originals || !this.watching || this.stopped || this.readOnly) return
+    let marks: ColdMark[]
+    try {
+      marks = store.coldMarks()
+    } catch (error) {
+      console.warn("Session records: cold sessions couldn't be read", error instanceof Error ? error.message : error)
+      return
+    }
+    if (!marks.length) return
+    const listed = new Set([...this.byPath.values()].flatMap((entry) => (entry.ref ? [`${entry.ref.harness}\n${entry.ref.nativeId}`] : [])))
+    for (const mark of marks) {
+      if (this.undiscovered.has(mark.harness) || listed.has(`${mark.harness}\n${mark.nativeId}`)) continue
+      void this.pullCold(mark)
+    }
+  }
+
+  /**
+   * A cold session's records back from this device's originals in the account (`RecordSync.pull`), made a finished
+   * capture again (`RecordStore.restoredCold`): listed from its records as any session its harness deleted, and
+   * restored into its harness's store by `restoreKept` as before. Its mark goes only with that, in one transaction; a
+   * pull that fails takes what it brought in out again, the mark kept, and changes nothing. Whether it came back.
+   */
+  private pullCold(mark: ColdMark): Promise<boolean> {
+    const key = `${mark.harness}\n${mark.nativeId}`
+    const running = this.coldPulls.get(key)
+    if (running) return running
+    const work = this.pullColdNow(mark).finally(() => this.coldPulls.delete(key))
+    this.coldPulls.set(key, work)
+    return work
+  }
+
+  private async pullColdNow(mark: ColdMark): Promise<boolean> {
+    const store = this.recordWriter
+    const link = this.originals?.link
+    if (!store || !link || this.stopped || this.readOnly) return false
+    const { harness, nativeId } = mark
+    const started = performance.now()
+    try {
+      const sync = new RecordSync(store, recordsOverHttp({ id: link.current.id, base: link.current.base, authorization: () => link.authorization(), renew: () => link.renew() }), { describesStore: (each, key) => this.describesStore(each, key) })
+      const pulled = await sync.pull(harness, nativeId)
+      if (!Object.keys(store.holdings(harness, nativeId)).length) throw new Error("the account holds none of it")
+      if (!(await store.restoredCold(harness, nativeId, Date.now()))) throw new Error("its records weren't in the store after the pull")
+      this.recordRows = null
+      this.orderedRefs = null
+      const rows = this.keptRecordRows()
+      for (const path of mark.paths) {
+        const row = rows.get(path)
+        if (row) this.emit({ type: "added", ref: row })
+      }
+      console.info("Session records: a cold session came back from the account", JSON.stringify({ harness, nativeId, versions: pulled.versions, bytes: pulled.bytes, ms: Math.round(performance.now() - started) }))
+      return true
+    } catch (error) {
+      console.warn("Session records: a cold session couldn't come back from the account; it stays cold", harness, nativeId, error instanceof Error ? error.message : error)
+      // What the pull brought in, but not finished, goes again: the store holds nothing of it but its mark, as before.
+      if (!store.captured(harness, nativeId)) await store.forget(harness, nativeId).catch(() => undefined)
+      return false
+    }
   }
 
   /**
@@ -2022,7 +2156,10 @@ export class SessionCatalog {
   async stop(): Promise<void> {
     this.recordPushes?.stop()
     this.originals?.uploads.stop()
-    if (this.originals) clearInterval(this.originals.timer)
+    if (this.originals) {
+      clearInterval(this.originals.timer)
+      clearInterval(this.originals.cold)
+    }
     this.originals = null
     this.readingCopies?.stop()
     this.receivedCopies?.close()
@@ -2647,6 +2784,10 @@ export class SessionCatalog {
     if (!entry || this.byPath.get(path) !== entry) return false
     this.forget(path)
     if (emitChanges) this.emit({ type: "removed", path })
+    // A cold session's files went: its records come back from the account, and it's listed from them as before.
+    const ref = entry.ref
+    const mark = ref && this.recordWriter && !this.readOnly ? this.recordWriter.coldMark(ref.harness, ref.nativeId) : null
+    if (mark && ref && !this.listsIdentity(threadIdentity(ref), path)) void this.pullCold(mark)
     return true
   }
 

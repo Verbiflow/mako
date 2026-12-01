@@ -28,7 +28,7 @@
 import { connectFamily, drawFamilyPipe, exclusiveFileLock, isPipeFamily, makoLocalFolder, publishFamilyPipe, requireProof, retractFamilyPipe } from "./private-pipe.js"
 import type { ReceivedRecords, ReceivingSession, RecordsLink, SentRecords, StagedRecords } from "./record-sync.js"
 import type { CopyPage } from "./reading-copies.js"
-import type { CatalogSyncStatus, HeldQuery, HeldVerdict, SyncScope } from "./scoped-uploads.js"
+import type { CatalogSyncStatus, ColdOutcome, HeldQuery, HeldVerdict, SyncScope } from "./scoped-uploads.js"
 import type { InstalledReading } from "./record-writers.js"
 import {
   createConnection,
@@ -499,6 +499,9 @@ function catalogService(
           case "verify-held":
             reply({ id: frame.id, ok: true, result: await catalog.verifyHeld(frame.sessions) })
             return
+          case "cold-records":
+            reply({ id: frame.id, ok: true, result: await catalog.evictCold(frame.sessions, frame.evict) })
+            return
           case "send-records":
             reply({ id: frame.id, ok: true, result: await catalog.sendRecords(frame.link, frame.paths) })
             return
@@ -714,6 +717,8 @@ export interface DaemonClient {
   syncStatus(): Promise<CatalogSyncStatus>
   /** Whether the account holds each Session whole, verified by hash (`SessionCatalog.verifyHeld`). */
   verifyHeld(sessions: readonly HeldQuery[]): Promise<HeldVerdict[]>
+  /** Cold records: which Sessions' records may go, and with `evict`, they go (`SessionCatalog.evictCold`). */
+  evictCold(sessions: readonly HeldQuery[], evict: boolean): Promise<ColdOutcome[]>
   /** Sends sessions' records to a remote store now (`SessionCatalog.sendRecords`). */
   sendRecords(link: RecordsLink, paths: string[]): Promise<SentRecords[]>
   /** Takes sessions' records from a remote store into their harnesses' stores here (`SessionCatalog.receiveRecords`). */
@@ -873,6 +878,9 @@ async function connectDaemonLink(
           response.pending.resolve(response.result)
           break
         case "verify-held":
+          response.pending.resolve(response.result)
+          break
+        case "cold-records":
           response.pending.resolve(response.result)
           break
         case "ack":
@@ -1101,6 +1109,15 @@ async function connectDaemonLink(
       send({ id, op: "verify-held", sessions: [...sessions] })
     })
 
+  // Each Session evicted is asked of the account first: a few Threads' Sessions take seconds, a slow account longer.
+  const requestColdRecords = (sessions: readonly HeldQuery[], evict: boolean): Promise<ColdOutcome[]> =>
+    new Promise((resolve, reject) => {
+      const id = nextId++
+      const timer = requestTimer(id, reject, Math.max(timeoutMs, HOLD_TIMEOUT_MS))
+      pending.set(id, { kind: "cold-records", resolve, reject, timer })
+      send({ id, op: "cold-records", sessions: [...sessions], evict })
+    })
+
   const requestAck = (
     frame: (id: number) => DaemonRequestFrame
   ): Promise<void> =>
@@ -1135,6 +1152,7 @@ async function connectDaemonLink(
       scopeSync: (scope) => requestAck((id) => ({ id, op: "sync-scope", scope })),
       syncStatus: requestSyncStatus,
       verifyHeld: requestVerifyHeld,
+      evictCold: requestColdRecords,
       sendRecords: requestSendRecords,
       receiveRecords: requestReceiveRecords,
       stageRecords: requestStageRecords,
