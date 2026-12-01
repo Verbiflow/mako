@@ -209,8 +209,8 @@ export class FinDefaultsStore {
   }
 
   /**
-   * When a plan runs out mid-work (`RunOut`): the Settings › Models row's, on the desk or the web. Kept as chosen even
-   * when it's the default, so an older build's question isn't asked again; `fins.moveOnLimit` is written
+   * When a plan runs out mid-work (`RunOut`): the onboarding question's answer (a skip is `continue`) or the Settings
+   * row's. Kept as chosen even when it's the default, so the question isn't asked again; `fins.moveOnLimit` is written
    * beside it for older builds.
    */
   chooseRunOut(choice: RunOut): FinChoicesReading {
