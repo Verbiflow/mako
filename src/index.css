@@ -611,8 +611,12 @@ diffs-container {
     overscroll-behavior: none;
   }
 
+  /*
+   * The longhand: `background` with a `var()` is parsed again for every element restyled, and `::selection` is
+   * computed for each of them.
+   */
   ::selection {
-    background: var(--fill-selected);
+    background-color: var(--fill-selected);
   }
 
   /*
@@ -2148,25 +2152,31 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 /*
  * A streaming answer's reveal (stream-reveal.ts): the text is in the page as it lands, drawn transparent until its
  * turn in the reveal comes, then at a few steps toward its own colour. Custom highlights over the text nodes that are
- * there: nothing is added to the page for it.
+ * there: nothing is added to the page for it. Only under a root revealing now (`data-stream-reveal`): a highlight rule
+ * for every element made each restyle of the page compute five highlight styles for each element it touched.
  */
-::highlight(mako-reveal-hidden) {
+[data-stream-reveal]::highlight(mako-reveal-hidden),
+[data-stream-reveal] ::highlight(mako-reveal-hidden) {
   color: transparent;
 }
 
-::highlight(mako-reveal-0) {
+[data-stream-reveal]::highlight(mako-reveal-0),
+[data-stream-reveal] ::highlight(mako-reveal-0) {
   color: color-mix(in oklab, var(--foreground) 20%, transparent);
 }
 
-::highlight(mako-reveal-1) {
+[data-stream-reveal]::highlight(mako-reveal-1),
+[data-stream-reveal] ::highlight(mako-reveal-1) {
   color: color-mix(in oklab, var(--foreground) 45%, transparent);
 }
 
-::highlight(mako-reveal-2) {
+[data-stream-reveal]::highlight(mako-reveal-2),
+[data-stream-reveal] ::highlight(mako-reveal-2) {
   color: color-mix(in oklab, var(--foreground) 70%, transparent);
 }
 
-::highlight(mako-reveal-3) {
+[data-stream-reveal]::highlight(mako-reveal-3),
+[data-stream-reveal] ::highlight(mako-reveal-3) {
   color: color-mix(in oklab, var(--foreground) 88%, transparent);
 }
 
