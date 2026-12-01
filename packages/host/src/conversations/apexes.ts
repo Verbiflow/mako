@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import type { ListedApex } from "@mako/protocol/thread-listing"
 import { basename, join } from "node:path"
 import { z } from "zod"
 import { hostLog } from "../base/host-log.js"
-import { publishFileSync } from "../base/published-files.js"
+import { publishFileSync, publisherFile } from "../base/published-files.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import { ACCESS_LADDER, APEX_WORD, FIN_WORD, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
 import {
@@ -18,7 +18,10 @@ import {
   PLAN_FILE,
   RULE_LAYER_CHARS,
   RULES_BUDGET_CHARS,
+  ApexProfileSchema,
   ApexStartSchema,
+  learnedLast,
+  seedPlan,
   apexDescription,
   apexDigest,
   answeredLine,
@@ -39,7 +42,6 @@ import {
   planNote,
   ruleLayerLines,
   ruleParts,
-  seedPlan,
   BETWEEN_APEXES_MS,
   type BetweenRow,
   type ApexActInput,
@@ -85,6 +87,7 @@ import { projectFolder } from "../contracts/worktree-paths.js"
 import { APEX_DECIDE, PROOF_OF_DONE } from "../contracts/children.js"
 import type { PlaceDevice } from "./agent-places.js"
 import type { ThreadStore } from "../threads/index.js"
+import type { CarriedNotes } from "../workspaces/index.js"
 import { namedUuid } from "./cloud-moves.js"
 
 /** Mako's own words to an Apex, never the person's: a Thread moved in, handed over, or let go. */
@@ -237,20 +240,23 @@ export class Apexes {
   }
 
   /**
-   * Who keeps notes files (PLAN.md, RULES.md, FIN-RULES.md) for a Thread: a deliberate Apex, and a top-level Thread
-   * that has led a Fin (`led`), from its first one. The person's coordinating Threads were mostly never made Apexes,
-   * so without this they kept no plan or rules between sessions. Undefined for any other Thread.
+   * Who keeps notes files (PLAN.md, RULES.md, FIN-RULES.md) for a Thread: a deliberate Apex, and any Thread that has
+   * led a Fin (`led`), from its first one, a Fin that leads Fins of its own included. The person's coordinating Threads
+   * were mostly never made Apexes, and two of the four busiest were Fins themselves (139 and 16 Fins), so without this
+   * they kept no plan or rules between sessions. Undefined for any other Thread.
    */
   keeperOf(thread: string): { name: string; led: boolean; profile?: ApexProfile } | undefined {
+    this.adoptArriving()
     const store = this.store()
     const id = ThreadIdSchema.safeParse(thread).data
     if (!store || !id) return undefined
     const profile = store.apex(id)
     if (profile) return { name: profile.name, led: false, profile }
-    if (this.deps.ledNotes === false || store.edges().of(id) || !store.edges().children(id).length) return undefined
+    if (this.deps.ledNotes === false || !store.edges().children(id).length) return undefined
     const conversation = this.deps.agents()?.conversationFor(id)
     const title = store.thread(id)?.title?.trim() || (conversation ? this.deps.live.session(conversation)?.title?.trim() : undefined)
-    return { name: title || "this Thread", led: true }
+    const edge = store.edges().of(id)
+    return { name: title || (edge ? `fin:${edge.name}` : "this Thread"), led: true }
   }
 
   private entryOf(profile: ApexProfile): ApexEntry | undefined {
@@ -365,6 +371,7 @@ export class Apexes {
   migrate(): void {
     const store = this.store()
     if (!store) return
+    this.tidyNotes()
     let described = 0
     let ruled = 0
     for (const profile of store.apexes()) {
@@ -386,6 +393,54 @@ export class Apexes {
       }
     }
     if (described || ruled) hostLog("apexes", "migrated", { described, ruled })
+  }
+
+  /**
+   * What earlier builds left in the notes folders, gone once: the empty placement lock beside each file, an emptied
+   * layer's empty file, and a plan still exactly the headings a new Apex was given, which says nothing; and rules whose
+   * Learned section holds rules, put back above it (`learnedLast`). A plan or rules with anything written in them stay.
+   */
+  private tidyNotes(): void {
+    const root = join(this.deps.userRoot, "apexes")
+    let removed = 0
+    let threads: string[]
+    try {
+      threads = readdirSync(root)
+    } catch {
+      return
+    }
+    for (const thread of threads) {
+      const id = ThreadIdSchema.safeParse(thread).data
+      if (!id) continue
+      const folder = join(root, id)
+      let names: string[]
+      try {
+        names = readdirSync(folder)
+      } catch {
+        continue
+      }
+      const profile = this.store()?.apex(id)
+      const skeleton = profile && seedPlan(profile.name, descriptionParts(apexDescription(profile))?.line)
+      for (const name of names) {
+        const notes = name === PLAN_FILE || name === RULES_FILE || name === FIN_RULES_FILE
+        const text = notes ? this.read(id, name) : undefined
+        // Rules whose Learned section took rules that aren't lessons: put back above it.
+        if (name === RULES_FILE && text?.trim() && learnedLast(text.trim()) !== text.trim()) {
+          this.write(id, name, `${learnedLast(text.trim())}\n`)
+          removed += 1
+          continue
+        }
+        if (publisherFile(name) || (notes && (!text?.trim() || (name === PLAN_FILE && text === skeleton)))) {
+          try {
+            rmSync(join(folder, name), { force: true })
+            removed += 1
+          } catch (error) {
+            hostLog("apexes", "a notes folder's leftover stayed", { thread: id, name, error: error instanceof Error ? error.message : String(error) })
+          }
+        }
+      }
+    }
+    if (removed) hostLog("apexes", "notes folders tidied", { changed: removed })
   }
 
   /**
@@ -513,14 +568,13 @@ export class Apexes {
     return result
   }
 
-  /** A start that makes an Apex wrote its Thread (`LiveStartOptions.apex`): its profile and its files, before it runs. */
+  /** A start that makes an Apex wrote its Thread (`LiveStartOptions.apex`): its profile, before it runs. Its files are its own to write, from its first task. */
   made(thread: string, start: ApexStart): void {
     const store = this.store()
     if (!store) return
     const profile = store.keepApex({ ...ApexStartSchema.parse(start), thread, createdAt: this.now(), owner: { kind: "person", id: store.localPrincipal } })
     const title = store.keepThreadTitle(ThreadIdSchema.parse(thread), profile.name)
     if (title) this.deps.emit({ type: "thread-titles", titles: [title] })
-    this.seedFiles(profile)
     this.changed()
   }
 
@@ -550,7 +604,6 @@ export class Apexes {
       const entry = store.keepThreadTitle(ThreadIdSchema.parse(thread), name)
       if (entry) this.deps.emit({ type: "thread-titles", titles: [entry] })
     }
-    this.seedFiles(profile)
     this.changed()
     hostLog("apexes", before ? "updated" : "promoted", { thread, by })
     return { apex: this.entryOf(profile)! }
@@ -842,13 +895,73 @@ export class Apexes {
     }
   }
 
+  /**
+   * A notes file, whole, or none when there's nothing in it: an emptied layer leaves no empty file behind. The folder
+   * is the person's to open and holds only the notes: this host, which alone writes them and does so synchronously,
+   * leaves no placement lock beside each (`foreignFolder`).
+   */
   private write(thread: string, file: string, text: string): void {
+    const path = join(this.folder(thread), file)
+    if (!text.trim()) {
+      rmSync(path, { force: true })
+      return
+    }
     mkdirSync(this.folder(thread), { recursive: true })
-    publishFileSync(join(this.folder(thread), file), text)
+    publishFileSync(path, text, { foreignFolder: true })
   }
 
-  private seedFiles(profile: ApexProfile): void {
-    if (this.read(profile.thread, PLAN_FILE) === undefined) this.write(profile.thread, PLAN_FILE, seedPlan(profile.name, descriptionParts(apexDescription(profile))?.line))
+  /**
+   * The Thread's notes for a move to carry, there or back (`CarriedNotes`): each notes file it has, and the profile of
+   * the deliberate Apex it is. None when it has neither.
+   */
+  carriedNotes(thread: string): CarriedNotes | undefined {
+    const id = ThreadIdSchema.safeParse(thread).data
+    if (!id) return undefined
+    const files: Record<string, string> = {}
+    for (const name of [PLAN_FILE, RULES_FILE, FIN_RULES_FILE]) {
+      const text = this.read(id, name)
+      if (text?.trim()) files[name] = text
+    }
+    const apex = this.store()?.apex(id)
+    return Object.keys(files).length || apex ? { files, ...(apex && { apex }) } : undefined
+  }
+
+  /**
+   * A move's carry brought the Thread's notes (`carriedNotes` on the other side): they are its notes here now, whole,
+   * and its next turn hears its plan whole. A deliberate Apex's profile is kept once its Thread is in this store, which it
+   * may not be yet as the carry lands; a profile this store has already stands.
+   */
+  adoptNotes(thread: string, notes: CarriedNotes): void {
+    const id = ThreadIdSchema.safeParse(thread).data
+    if (!id) return
+    for (const name of [PLAN_FILE, RULES_FILE, FIN_RULES_FILE]) {
+      const text = notes.files[name]
+      const fits = text !== undefined && text.length <= (name === PLAN_FILE ? PLAN_CHARS : RULE_LAYER_CHARS + 1)
+      this.write(id, name, fits ? text : "")
+    }
+    this.planSeen.delete(id)
+    const profile = ApexProfileSchema.safeParse(notes.apex).data
+    if (profile && profile.thread === id) this.arriving.set(id, profile)
+    this.adoptArriving()
+    hostLog("apexes", "a Thread's notes came with it", { thread: id, files: Object.keys(notes.files).length, apex: profile !== undefined })
+    this.planChanged(id)
+    this.deps.emit({ type: "apex-rules", thread: id })
+  }
+
+  /** Profiles a carry brought, kept as their Threads come into this store. */
+  private readonly arriving = new Map<string, ApexProfile>()
+
+  private adoptArriving(): void {
+    const store = this.store()
+    if (!store || !this.arriving.size) return
+    for (const [thread, profile] of this.arriving) {
+      if (!store.thread(ThreadIdSchema.parse(thread))) continue
+      this.arriving.delete(thread)
+      if (!store.apex(thread)) {
+        store.keepApex(profile)
+        this.changed()
+      }
+    }
   }
 
   plan(thread: string): ApexPlanReading {
@@ -953,9 +1066,12 @@ export class Apexes {
       memories: this.memories(file, folder),
     }
     const apex = thread ? this.keeperOf(thread) : undefined
-    if (apex && thread) return { reading: { ...base, as: "apex", apex: { name: apex.name, ...this.apexRules(thread) } }, ...(folder && { folder }) }
     const edge = thread ? store?.edges().of(thread) : undefined
     const above = edge ? this.keeperOf(edge.parent) : undefined
+    // A Fin that leads Fins of its own reads its own rules, and still follows the Fin rules of the one above it.
+    const aboveRules = above && edge ? this.apexRules(edge.parent).finRules : undefined
+    const follows = above ? { above: { name: above.name, ...(aboveRules && { finRules: aboveRules }) } } : {}
+    if (apex && thread) return { reading: { ...base, ...follows, as: "apex", apex: { name: apex.name, ...this.apexRules(thread) } }, ...(folder && { folder }) }
     if (edge && above) return { reading: { ...base, as: "fin", apex: { name: above.name, ...this.apexRules(edge.parent) } }, ...(folder && { folder }) }
     return { reading: { ...base, as: edge ? "fin" : "thread" }, ...(folder && { folder }) }
   }
@@ -971,6 +1087,9 @@ export class Apexes {
     if (keeper?.led) {
       lines["apex-role"] = ledRole(keeper.name)
       if (read.has("apex-system")) lines["apex-system"] = `What you were told of the other ${APEX_WORD}es no longer applies.`
+      // A Fin of a deliberate Apex that leads Fins of its own is still that Apex's Fin.
+      const parent = this.store()?.edges().of(this.threadOf(conversation) ?? "")?.parent
+      if (parent && reading.above && this.profileOf(parent)) lines["apex-fin-role"] = finRole(reading.above.name)
     }
     else if (reading.as === "apex" && reading.apex) {
       const thread = this.threadOf(conversation)!
@@ -1077,8 +1196,11 @@ export class Apexes {
     const profile = this.keeperOf(thread)
     const conversation = this.deps.agents()?.conversationFor(thread)
     if (!store || !profile || !conversation) return { refused: "not-apex", why: `This Thread keeps no plan or rules on this device.` }
-    const { reading, folder } = this.reading(conversation)
+    const { reading: whole, folder } = this.reading(conversation)
+    const reading: RuleReading = { ...whole }
+    delete reading.above
     const own = this.apexRules(thread)
+    // Only its own layers and the person's: each part here is edited in place, into the file it names.
     const read: RuleReading = { ...reading, as, apex: { name: profile.name, ...own } }
     const file = this.layers()
     const texts = {
@@ -1096,9 +1218,10 @@ export class Apexes {
     if (words.length > RULE_LAYER_CHARS) return { refused: "invalid", why: `A layer is at most ${RULE_LAYER_CHARS} characters; this one is ${words.length}.` }
     if (layer === "apex" || layer === "apex-fins") {
       if (!at.thread || !this.keeperOf(at.thread)) return { refused: "not-apex", why: NO_NOTES }
-      this.write(at.thread, layer === "apex" ? RULES_FILE : FIN_RULES_FILE, words ? `${words}\n` : "")
+      const kept = layer === "apex" ? learnedLast(words) : words
+      this.write(at.thread, layer === "apex" ? RULES_FILE : FIN_RULES_FILE, `${kept}\n`)
       this.deps.emit({ type: "apex-rules", thread: at.thread })
-      return { chars: words.length }
+      return { chars: kept.length }
     }
     const file = this.layers()
     if (layer === "you") file.you = words || undefined
@@ -1163,6 +1286,7 @@ export class Apexes {
     const store = this.store()!
     switch (input.action) {
       case "create": {
+        if (by === "agent" && store.edges().of(own.thread)) return { refused: "not-top-level", why: `A ${FIN_WORD} works for its ${APEX_WORD}: tell it the person wants a new ${APEX_WORD}, and it makes one.` }
         const session = this.deps.live.session(own.conversation)
         const cwd = input.folder ?? session?.cwd
         if (!cwd || !input.name) return { refused: "invalid", why: `create needs a name${cwd ? "" : " and a folder"}.` }

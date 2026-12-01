@@ -44,8 +44,8 @@ const everyAgentTool = AGENT_TOOLS.map((tool) => tool.mcp.name)
 const others = Object.keys(measured["fin-apex"].tools).filter((name) => !name.startsWith("agents_"))
 for (const role of AGENT_TOOL_ROLES) {
   const hidden = new Set(ROLE_HIDES[role].map((verb) => `agents_${verb}`))
-  // A Fin works for an Apex and is never listed `apex` (`registerThreadTools`).
-  const theirs = others.filter((name) => role !== "fin" || name !== "apex")
+  // Every role is listed apex: a Fin's role is read once, and a Fin that starts Fins later keeps notes it writes with it.
+  const theirs = others
   assert.deepEqual(Object.keys(measured[role].tools).sort(), [...theirs, ...everyAgentTool.filter((name) => !hidden.has(name))].sort(), `${role}'s tools`)
 }
 assert.deepEqual(ROLE_HIDES.thread, ["report"], "a top-level Thread never has an Apex to report to")

@@ -1694,6 +1694,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // What it carries besides its checkout: the paths outside it the journal ties to it, and its file history.
     outside: (thread) => late.attribution?.outside(thread).filter((entry) => entry.evidence === "strong").map(({ path, access, secret }) => ({ path, access, secret })) ?? [],
     history: (thread) => late.attribution?.threadHistory(thread),
+    // Its plan and rules, and the profile of the Apex it is: on the machine it keeps and reads the same notes.
+    notes: (thread) => late.conversations?.apexes?.carriedNotes(thread),
     archived: (conversationId) => late.archivedHere?.(conversationId) ?? false,
     repositoryOf: (cwd) => folderRepository(git, cwd),
     sendRecords: (link, paths) => catalog.sendRecords(link, paths),
@@ -1791,6 +1793,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await attribution.carryThreadHistory(history)
       return true
     },
+    carryNotes: (thread, notes) => late.conversations?.apexes?.adoptNotes(thread, notes),
     worktrees: cloudWorktrees,
   })
   late.cloudReturns = cloudReturns
@@ -2412,10 +2415,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       filled: () => ({ cwd: live.session(conversationId())?.cwd }),
     }, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation)),
     // Always as the Thread's agent: a conversation without a Session is refused, never taken for the person.
-    (server, conversationId, conversation) => registerThreadTools(server, {
+    (server, conversationId) => registerThreadTools(server, {
       invoke: async (channel, args) => ThreadMoveAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))),
       caller: () => ({ kind: "agent", session: threads.store?.journalPlacement(conversationId())?.session ?? "" }),
-    }, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation)),
+    }),
     (server, conversationId) => simulatorTools.register(server, {
       invoke: async (channel, args) => decodeRuntimeValue(await methods.invoke(channel, args)),
       caller: () => {
@@ -2705,11 +2708,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       return true
     },
     carryTree: (tree) => late.conversations?.agents?.adoptTree(tree) ?? 0,
+    carryNotes: (thread, notes) => late.conversations?.apexes?.adoptNotes(thread, notes),
     clone: (repository) => cloneRepository(git, repository),
   }
   /** The Thread's files outside its folder that this machine's journal ties to it, with strong evidence: what a carry takes. */
   const threadOutside = (thread: ThreadId) => late.attribution?.outside(thread).filter((entry) => entry.evidence === "strong").map(({ path, access, secret }) => ({ path, access, secret })) ?? []
   const threadHistory = (thread: ThreadId) => late.attribution?.threadHistory(thread)
+  /** The Thread's notes files on this machine, which go back with it. */
+  const threadNotes = (thread: ThreadId) => late.conversations?.apexes?.carriedNotes(thread)
   /** On a cloud machine: its tracker, which saves the Thread as it changes and restores a lost machine's save. */
   const machineTracker = arrival && openMachineTracker({
     git,
@@ -2727,7 +2733,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     store: () => threads.store ?? undefined,
     sendRecords: (link, paths) => catalog.sendRecords(link, paths),
     arrival,
-    carry: { git, scratch: join(environment.dataRoot, "moves"), outside: threadOutside, history: threadHistory },
+    carry: { git, scratch: join(environment.dataRoot, "moves"), outside: threadOutside, history: threadHistory, notes: threadNotes },
   })
   // Mako's own writes to the checkout (a person's edit through Files, a Git action): saved as a tool call's are.
   late.machineTracker = machineTracker
@@ -2794,6 +2800,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         scratch: join(environment.dataRoot, "moves"),
         outside: threadOutside,
         history: threadHistory,
+        notes: threadNotes,
       },
     }),
   })
