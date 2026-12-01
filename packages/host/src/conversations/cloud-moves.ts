@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
+import { sameFolder, withinFolder } from "../base/real-folders.js"
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
@@ -869,10 +870,10 @@ export class CloudMoves {
       const { nativeId, nativePath, harness, cwd } = session ?? {}
       if (!conversation || !session || !nativeId || !nativePath || !harness) throw new Error("Every tab in the Thread needs to have started before it moves: send a first message or close the empty tab.")
       const root = project ?? folder
-      if (own && cwd !== root && !cwd?.startsWith(`${root}/`)) throw new Error(`A tab in this Thread works in ${cwd ?? "another folder"}, outside its worktree, so the Thread can't move.`)
+      if (own && !withinFolder(cwd, root)) throw new Error(`A tab in this Thread works in ${cwd ?? "another folder"}, outside its worktree, so the Thread can't move.`)
       const remembered = this.#options.remembered(harness, nativeId)
       const planned: PlanSession = { session: moving.session, conversationId: conversation, harness, nativeId, path: nativePath }
-      if (own && cwd && cwd !== folder) planned.cwd = cwd
+      if (own && cwd && !sameFolder(cwd, folder)) planned.cwd = cwd
       const modeId = remembered?.modeId ?? session.currentMode ?? undefined
       if (modeId) planned.modeId = modeId
       if (remembered?.settings) planned.tuning = remembered.settings

@@ -1,4 +1,5 @@
 import { setupStep, type SetupConsent, type SimulatorSetup } from "../../contracts/simulator-setup.js"
+import { withinFolder } from "../../base/real-folders.js"
 import type { SimulatorAgent, SimulatorAvailability, SimulatorConsent } from "../../contracts/simulators.js"
 
 // Whether simulators are offered here and to whom, read from the setup line alone: an agent's `mako` server decides
@@ -18,7 +19,7 @@ export function iosAvailability(setup: SimulatorSetup, canDrive = true): Simulat
 /** The person's answer for where an agent works: the nearest folder they answered for, then its worktree's project. */
 export function consentFor(consent: readonly SetupConsent[], agent: Pick<SimulatorAgent, "folder" | "project">): SimulatorConsent {
   const answerFor = (folder: string) =>
-    consent.filter((entry) => folder === entry.folder || folder.startsWith(`${entry.folder}/`)).sort((left, right) => right.folder.length - left.folder.length)[0]
+    consent.filter((entry) => withinFolder(folder, entry.folder)).sort((left, right) => right.folder.length - left.folder.length)[0]
   const answer = answerFor(agent.folder) ?? (agent.project ? answerFor(agent.project) : undefined)
   return answer ? (answer.allowed ? "allowed" : "refused") : "unasked"
 }
