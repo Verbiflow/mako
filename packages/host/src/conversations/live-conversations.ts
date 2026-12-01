@@ -1055,6 +1055,11 @@ export class LiveConversations {
     return this.accounts.signInReadiness(id)
   }
 
+  /** On a machine: the account gave `harness` its sign-in again; work held on its sign-out goes on (`LiveAccounts.signInsRenewed`). */
+  signInsRenewed(harness: string): Promise<void> {
+    return this.accounts.signInsRenewed(harness)
+  }
+
   resumeSignIn(id: string, anyway?: boolean, actor?: Actor): Promise<SignInResume> {
     return this.accounts.resumeSignIn(id, anyway, actor)
   }

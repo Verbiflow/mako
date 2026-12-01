@@ -31,7 +31,12 @@ function sameSignOut(left: SignInHold, right: SignInHold | undefined): boolean {
  * an account signs out and resumed when it is back, sessions letting go of
  * an account being removed, and input waiting for a session to switch.
  */
+/** How many of the account's sign-ins one held sign-out is tried with before it waits for the person. */
+const RENEWED_TRIES = 3
+
 export class LiveAccounts {
+  /** How often each held sign-out was sent on with a sign-in the account gave again (`signInsRenewed`). */
+  private readonly renewedTries = new Map<string, number>()
   private readonly access: AccountsAccess
   private stopped = false
   private readonly signInReads = new Map<string, { resident: Resident; reading: Promise<void> }>()
@@ -251,6 +256,29 @@ export class LiveAccounts {
     return !this.stopped && this.access.resident(resident.snapshot.session.id) === resident && !this.access.admission.closed && !resident.storageFault && !resident.closing && !resident.retireWhenIdle && this.access.moves.executes(resident) &&
       !resident.snapshot.requests.some(request => request.signIn && request.pause === "stop") &&
       this.access.dependencies.signInAllowed?.(resident.snapshot.session.id) !== false
+  }
+
+  /**
+   * On a cloud machine or a device's slot, the account just gave this harness its sign-in again (`installCloudSignIns`):
+   * work its harness held on a sign-out (an access token the account's refresher retired, which a machine can't renew
+   * by itself) goes on with it, as Resume would, never "log in again" while the account holds a working one. Each hold
+   * is tried at most `RENEWED_TRIES` times, a minute's install apart, so a sign-in the account can't renew either stays
+   * held for the person.
+   */
+  async signInsRenewed(harness: string): Promise<void> {
+    if (this.stopped || this.access.admission.closed) return
+    for (const summary of this.access.summaries()) {
+      if (!summary.hasSignInHold || summary.session.harness !== harness) continue
+      const resident = this.access.resident(summary.session.id) ?? await this.access.loadSliced(summary.session.id).catch(() => undefined)
+      const pause = resident && signInPause(resident.snapshot.requests)
+      if (!resident || !pause || pause.hold.harness !== harness || !this.automaticallyResumable(resident)) continue
+      const key = pause.hold.id ?? `${summary.session.id}:${pause.hold.at}`
+      const tries = (this.renewedTries.get(key) ?? 0) + 1
+      if (tries > RENEWED_TRIES) continue
+      this.renewedTries.set(key, tries)
+      hostLog("live", "the account gave the harness its sign-in again; held work goes on", { conversation: summary.session.id, harness, try: tries })
+      await this.resumeSignIn(summary.session.id, true).catch(error => hostWarn("live", "held work didn't go on with the account's sign-in", { conversation: summary.session.id, error: errorMessage({ error }) }))
+    }
   }
 
   /** A login settles an account cohort, not just the tab whose sign-in card is visible. */
