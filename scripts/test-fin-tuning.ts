@@ -227,7 +227,7 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
     assert.throws(() => store.setCeiling(FIN_CEILING_MAX + 1))
     assert.equal(store.setCeiling(FIN_CEILING).ceiling, FIN_CEILING)
     assert.equal("ceiling" in JSON.parse(readFileSync(file, "utf8")), false, "the default ceiling is kept as none chosen")
-    assert.equal(store.reading().onRunOutChosen, undefined, "never chosen: the onboarding question is still to ask")
+    assert.equal(store.reading().onRunOutChosen, undefined, "never chosen: continue applies, and nothing says the person picked it")
     assert.deepEqual([store.chooseRunOut("wait").onRunOut, store.reading().onRunOutChosen], ["wait", true])
     assert.equal(JSON.parse(readFileSync(file, "utf8")).onRunOut, "wait")
     assert.equal(JSON.parse(readFileSync(file, "utf8")).moveOnLimit, false, "an older build reads its switch off: nothing moves")

@@ -198,7 +198,7 @@ export interface FinChoicesReading {
   cloud?: CloudFinLimits
   /** When a plan runs out mid-work (`RunOut`), for every Thread, Apex and Fin alike. */
   onRunOut: RunOut
-  /** The person chose it: answered the question, skipped it (which chooses continue), or changed the row. */
+  /** The person chose it in Settings › Models (or answered the question an older build asked once). Nothing asks when it's absent: continue applies. */
   onRunOutChosen?: true
 }
 
