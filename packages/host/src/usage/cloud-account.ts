@@ -1223,7 +1223,7 @@ export class CloudAccounts {
 
   async #deviceCheckpointPath(sha256: string): Promise<string> {
     const deviceId = await this.deviceId()
-    if (!deviceId) throw new CloudAccountError("This Mac isn't connected to the Mako cloud.")
+    if (!deviceId) throw new CloudAccountError(localWords("This Mac isn't connected to the Mako cloud."))
     return `/v1/devices/${encodeURIComponent(deviceId)}/originals/checkpoints/${sha256}`
   }
 
