@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { randomBytes, randomInt, randomUUID } from "node:crypto"
-import { chmodSync, createWriteStream, mkdirSync, writeFileSync } from "node:fs"
+import { createWriteStream } from "node:fs"
 import { copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { join, resolve } from "node:path"
@@ -61,19 +61,12 @@ const Listening = z.object({ port: z.number() })
 const scratch = seedScratchHome(join(root, "mac"), {}, { keep: values.keep })
 const home = scratch.home
 const dataRoot = join(home, "mako-data")
-// A stand-in `gh` on the device, signed in to github.com with a fake token: what a sign-in's copy takes, never the person's.
-const fakeToken = `FAKE-PROOF-TOKEN-${tag}`
-const bin = join(root, "mac", "bin")
-mkdirSync(bin, { recursive: true })
-writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ "$1 $2" = "auth token" ] && [ "$4" = "github.com" ] && echo ${fakeToken} && exit 0\nexit 1\n`)
-chmodSync(join(bin, "gh"), 0o755)
 const env: NodeJS.ProcessEnv = {
   ...scratch.env,
   MAKO_DATA_ROOT: dataRoot,
   MAKO_PROD: "1",
   MAKO_SCREENLESS: "1",
   MAKO_SECRET_KEY_FILE: join(root, "mac", "host-key"),
-  PATH: `${bin}:${scratch.env.PATH ?? process.env.PATH ?? ""}`,
 }
 assertScratchEnvironment(env, "the proof's device")
 let host: ChildProcess | undefined
@@ -146,7 +139,7 @@ try {
   await mkdir(project, { recursive: true })
   const conversation = randomUUID()
   await call("mako:live-start", ["opencode", project, { conversationId: conversation, modeId: full, initialRequest: { id: randomUUID(), text: "Use your bash tool once, with its timeout set to 600000 milliseconds, to run exactly this command and wait for it to finish: sleep 590", attachments: [] }, cloud: { repository: { url: values.repository } } }])
-  say("READY", { device: name, conversation, fakeToken, folder, bytes: bigCount * bigBytes + smallCount * smallBytes, devPort, devText: `device dev server ${tag}` })
+  say("READY", { device: name, conversation, folder, bytes: bigCount * bigBytes + smallCount * smallBytes, devPort, devText: `device dev server ${tag}` })
 
   // Until the driver is done: END on stdin, or its close.
   const lines = createInterface({ input: process.stdin })
