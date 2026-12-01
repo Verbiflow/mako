@@ -21,6 +21,7 @@ import { Avatar } from "@/components/ui/avatar"
 import { useRowFlip } from "@/components/rail/use-row-flip"
 import { LiveMark } from "@/components/ui/live-mark"
 import { ApexMark } from "@/components/ui/apex-mark"
+import { chooseListView, LIST_VIEWS, LIST_VIEW_WORDS, useListView, type ListView } from "./list-view"
 import type { LiveMarkState } from "@/lib/live-mark-state"
 import { Spinner } from "@/components/ui/spinner"
 import { WebHarnessIcon } from "./harness-icon"
@@ -840,33 +841,6 @@ function TouchSearch({ rows, asked }: { rows: readonly PaletteItem[]; asked: num
     window.dispatchEvent(new CustomEvent("mako:palette", { detail: { category: "threads" } }))
   }, [asked])
   return <CommandPalette threads={rows} settings={loadWebSettings} />
-}
-
-/** How the list is organised, as the desk's rail's view menu does it: Apexes on top, by project, or newest first. */
-export type ListView = "apexes" | "project" | "recent"
-const LIST_VIEWS: readonly ListView[] = ["apexes", "project", "recent"]
-const LIST_VIEW_WORDS = { apexes: "Apexes", project: "Projects", recent: "Recent" } satisfies Record<ListView, string>
-const LIST_VIEW_KEY = "mako:web:list-view"
-
-function keptView(): ListView {
-  try {
-    const kept = localStorage.getItem(LIST_VIEW_KEY)
-    return LIST_VIEWS.find((view) => view === kept) ?? "apexes"
-  } catch {
-    return "apexes"
-  }
-}
-
-const listViewStore = createStore<{ view: ListView }>({ view: keptView() })
-const useListView = createHook(listViewStore)
-
-export function chooseListView(view: ListView): void {
-  listViewStore.set({ view })
-  try {
-    localStorage.setItem(LIST_VIEW_KEY, view)
-  } catch {
-    // A browser that keeps nothing shows the default next visit.
-  }
 }
 
 /** The list's three ways, as one quiet segmented control at a finger's height; the choice is kept in this browser. */

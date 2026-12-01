@@ -23,7 +23,7 @@ export const GENERATED_ICON_IDS = [
 ] as const
 export type GeneratedIconId = (typeof GENERATED_ICON_IDS)[number]
 
-const ICONS: Record<GeneratedIconId, Omit<GeneratedIcon, "id">> = {
+const ICONS = {
   arc: { hue: 250, layers: [["soft", "M3 3h10v10H3z"], ["ink", "M3 13V3a10 10 0 0 1 10 10z"]] },
   split: { hue: 28, layers: [["ink", "M3 3h10L3 13z"], ["soft", "M13 3v10H3z"]] },
   orbit: { hue: 155, layers: [["ink", "M8 3a5 5 0 1 1 0 10A5 5 0 0 1 8 3zm0 2.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z"], ["soft", "M8 6.6a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8z"]] },
@@ -40,12 +40,15 @@ const ICONS: Record<GeneratedIconId, Omit<GeneratedIcon, "id">> = {
   arch: { hue: 300, layers: [["ink", "M3 13V8a5 5 0 0 1 10 0v5h-2.6V8a2.4 2.4 0 0 0-4.8 0v5z"]] },
   dots: { hue: 42, layers: [["soft", "M4.6 9.9a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4zM11.4 2.7a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4z"], ["ink", "M8 6.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6z"]] },
   chevrons: { hue: 266, layers: [["line", "M3.8 4.5 7.3 8l-3.5 3.5"], ["soft-line", "M8.7 4.5 12.2 8l-3.5 3.5"]] },
-}
+} satisfies Record<GeneratedIconId, Omit<GeneratedIcon, "id">>
 
 export const GENERATED_ICONS: readonly GeneratedIcon[] = GENERATED_ICON_IDS.map((id) => ({ id, ...ICONS[id] }))
 
-export function isGeneratedIconId(value: unknown): value is GeneratedIconId {
-  return typeof value === "string" && (GENERATED_ICON_IDS as readonly string[]).includes(value)
+const ICON_IDS: ReadonlySet<string> = new Set(GENERATED_ICON_IDS)
+
+/** Whether a stored choice names an icon this build draws: one from a newer Mako, or none, reads as no choice. */
+export function isGeneratedIconId(value: string | undefined): value is GeneratedIconId {
+  return value !== undefined && ICON_IDS.has(value)
 }
 
 /**
@@ -104,10 +107,12 @@ export function chooseProjectIcon(facts: ProjectIconFacts): ProjectIcon {
   return { kind: "generated", icon: generatedIconFor(facts.identity), chosen: false }
 }
 
+/** The person's icon choices as `rail.projectIcons` keeps them: an icon's id by `projectIdentity`. */
+export interface ProjectIconChoices {
+  readonly [identity: string]: string
+}
+
 /** `rail.projectIcons` with `identity` set to `id`, or back to automatic with null. */
-export function withProjectIcon(map: Readonly<Record<string, string>>, identity: string, id: GeneratedIconId | null): Record<string, string> {
-  const next = { ...map }
-  if (id === null) delete next[identity]
-  else next[identity] = id
-  return next
+export function withProjectIcon(map: ProjectIconChoices, identity: string, id: GeneratedIconId | null): ProjectIconChoices {
+  return id === null ? Object.fromEntries(Object.entries(map).filter(([key]) => key !== identity)) : { ...map, [identity]: id }
 }

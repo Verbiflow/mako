@@ -8,7 +8,7 @@ import { WorkspaceFocusContext } from "@/components/stage/workspace-focus-contex
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { ThreadRef } from "@/lib/types"
 import { apexesStore } from "@/state/apexes"
-import { prefsStore } from "@/state/prefs"
+import { prefsStore, RAIL_GROUPINGS } from "@/state/prefs"
 import { threadsStore } from "@/state/thread-store"
 import { installMockBridge } from "./mock-bridge"
 import "../index.css"
@@ -26,6 +26,7 @@ const PROJECTS = 60
 const DAY = 86_400_000
 const now = Date.now()
 const uuid = (kind: number, n: number) => `${kind.toString(16).padStart(8, "0")}-0000-4000-8000-${n.toString(16).padStart(12, "0")}`
+const titleOf = (n: number) => `Thread ${n}: ${["fix the flaky upload", "wire the billing webhook", "tidy the settings page", "trace the slow start"][n % 4]}`
 const refs: ThreadRef[] = Array.from({ length: COUNT }, (_, n) => {
   const cwd = `/Users/you/code/project-${String(n % PROJECTS).padStart(2, "0")}`
   const at = now - ((n * 7919) % (90 * DAY))
@@ -35,7 +36,7 @@ const refs: ThreadRef[] = Array.from({ length: COUNT }, (_, n) => {
     path: `/mock/scale/${n}.jsonl`,
     cwd,
     workspace: cwd,
-    title: `Thread ${n}: ${["fix the flaky upload", "wire the billing webhook", "tidy the settings page", "trace the slow start"][n % 4]}`,
+    title: titleOf(n),
     startedAt: new Date(at - DAY).toISOString(),
     updatedAt: new Date(at).toISOString(),
     bytes: 1_000 + n,
@@ -44,7 +45,10 @@ const refs: ThreadRef[] = Array.from({ length: COUNT }, (_, n) => {
   }
 })
 const apexes = Object.fromEntries(
-  refs.filter((_, n) => n % 180 === 0).map((ref) => [ref.threadId!, { thread: ref.threadId!, name: ref.title!, handle: `apex-${ref.nativeId}` } as unknown as ApexEntry]),
+  Array.from({ length: Math.ceil(COUNT / 180) }, (_, index): [string, ApexEntry] => {
+    const n = index * 180
+    return [uuid(1, n), { thread: uuid(1, n), name: titleOf(n), handle: `apex-${n}`, createdAt: now, from: "new", by: "person" }]
+  }),
 )
 
 const commits: number[] = []
@@ -72,8 +76,7 @@ function rail() {
 
 async function measure(grouping: string) {
   flushSync(() => root.render(null))
-  // SAFETY: the grouping is a stored choice; a build that doesn't know one reads its default, as a window would.
-  prefsStore.set({ railGrouping: grouping as never })
+  prefsStore.set({ railGrouping: RAIL_GROUPINGS.find((each) => each === grouping) ?? "apexes" })
   apexesStore.set((state) => ({ ...state, byThread: apexes, loaded: true }))
   threadsStore.set({ threads: refs, loaded: true, working: {}, attention: {} })
   await frames()
@@ -85,11 +88,11 @@ async function measure(grouping: string) {
   await frames()
   const working = refs[37]!
   commits.length = 0
-  flushSync(() => threadsStore.set({ working: { [working.path]: { kind: "working", since: Date.now() } as never } }))
+  flushSync(() => threadsStore.set({ working: { [working.path]: { kind: "working", since: Date.now() } } }))
   await frames()
   const start = total()
   commits.length = 0
-  flushSync(() => threadsStore.set({ working: {}, attention: { [working.path]: { kind: "review", at: Date.now(), unread: true } as never } }))
+  flushSync(() => threadsStore.set({ working: {}, attention: { [working.path]: { kind: "review", at: Date.now(), unread: true } } }))
   await frames()
   const finish = total()
   return {

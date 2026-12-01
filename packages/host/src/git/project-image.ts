@@ -19,7 +19,7 @@ const MAX_BYTES = 300_000
 
 const EXTENSIONS = { svg: "image/svg+xml", png: "image/png", webp: "image/webp", jpg: "image/jpeg", jpeg: "image/jpeg", ico: "image/x-icon" } as const
 type Extension = keyof typeof EXTENSIONS
-const EXTENSION_RANK: Record<Extension, number> = { svg: 5, png: 4, webp: 3, jpg: 2, jpeg: 2, ico: 1 }
+const EXTENSION_RANK = { svg: 5, png: 4, webp: 3, jpg: 2, jpeg: 2, ico: 1 } satisfies Record<Extension, number>
 
 /** How good a name is for a project's picture: 3 a logo or icon, 2 an Apple touch icon, 1 a favicon, 0 none. */
 export function imageNameRank(name: string): number {
@@ -88,7 +88,7 @@ async function readSmall(path: string): Promise<Buffer | undefined> {
 }
 
 export async function projectImage(folder: string): Promise<string | undefined> {
-  if (typeof folder !== "string" || !isAbsolute(folder)) return undefined
+  if (!isAbsolute(folder)) return undefined
   const found = (await Promise.all(IMAGE_PLACES.map((place, index) => candidatesIn(folder, place, index)))).flat()
   found.sort(better)
   // The best few by name, read in turn: the first whose bytes are a picture of a size worth drawing.

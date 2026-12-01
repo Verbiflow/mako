@@ -1,6 +1,6 @@
 import { useEffect } from "react"
 import { getMako, hasBridge } from "@/lib/bridge"
-import { chooseProjectIcon, projectIdentity, withProjectIcon, type GeneratedIconId, type ProjectIcon } from "@/lib/project-icons"
+import { chooseProjectIcon, projectIdentity, withProjectIcon, type GeneratedIconId, type ProjectIcon, type ProjectIconChoices } from "@/lib/project-icons"
 import { readProjectSettings } from "@/state/project-settings"
 import { createHook, createStore } from "@/state/store"
 import { windowRoutesStore } from "@/state/window-routes"
@@ -17,7 +17,7 @@ interface ProjectImages {
   /** By folder: what was found, absent while unasked. */
   byFolder: Record<string, { repository: string | null; owner: string | null }>
   /** The person's choices, by `projectIdentity`. */
-  chosen: Readonly<Record<string, string>>
+  chosen: ProjectIconChoices
 }
 
 export const repoAvatarsStore = createStore<ProjectImages>({ byFolder: {}, chosen: {} })
@@ -58,7 +58,7 @@ export function askRepoAvatar(folder: string): void {
 }
 
 /** What the host says the account holds (`rail.projectIcons`); none: every project wears its own or its generated one. */
-export function applyProjectIcons(chosen: Readonly<Record<string, string>> | undefined): void {
+export function applyProjectIcons(chosen: ProjectIconChoices | undefined): void {
   const next = chosen ?? {}
   const held = repoAvatarsStore.get().chosen
   if (JSON.stringify(held) === JSON.stringify(next)) return

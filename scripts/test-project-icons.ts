@@ -33,7 +33,7 @@ for (const icon of GENERATED_ICONS) {
 
 // A project's identity is its name, whatever folder it's in on each Mac.
 assert.equal(projectIdentity("/Users/ada/code/api"), "api")
-assert.equal(projectIdentity("/home/grace/src/API/"), "api")
+assert.equal(projectIdentity("/srv/src/API/"), "api")
 assert.equal(projectIdentity("api.git"), "api")
 assert.equal(projectIdentity("C:\\work\\Api"), "api")
 assert.equal(generatedIconFor(projectIdentity("/Users/ada/code/api")).id, generatedIconFor(projectIdentity("/Volumes/work/api")).id, "the same repository wears the same icon on two Macs")
@@ -65,6 +65,7 @@ assert.deepEqual(chooseProjectIcon({ identity: "api", repositoryImage: null, own
 assert.deepEqual(chooseProjectIcon({ identity: "api", chosen: "an-icon-from-a-newer-mako", repositoryImage: repo }), { kind: "image", src: repo, source: "repository" }, "a choice this build doesn't know is no choice")
 assert.equal(isGeneratedIconId("arc"), true)
 assert.equal(isGeneratedIconId("toString"), false)
+assert.equal(isGeneratedIconId(undefined), false)
 
 // The choice as the account keeps it: set, replaced and cleared by identity, and read by the preference's schema.
 let chosen = withProjectIcon({}, "api", "grid")
