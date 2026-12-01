@@ -8,7 +8,7 @@ import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
 import { decodeRuntimeValue, encodeRuntimeValue, type EncodedValue, type RuntimeEvent } from "./contracts/runtime-value.js"
 import { sessionAccessTier } from "./contracts/access.js"
-import { listedUnderApex } from "./contracts/agents.js"
+import { closedFinished, listedUnderApex } from "./contracts/agents.js"
 import type { LiveStartOptions } from "./contracts/live-conversations.js"
 import { FinTargetSchema } from "./contracts/fin-tuning.js"
 import type { CloudRunStart } from "@mako/protocol/automations-cloud"
@@ -42,7 +42,7 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, projectKey, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, readProjectRecipe, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, projectKey, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, readProjectRecipe, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
 import { hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
@@ -2651,9 +2651,28 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   providerHost.accounts.usage.onChange(() => usageDigest.spent())
   const storageRoots = [environment.userRoot, environment.dataRoot]
   const makoCollectors = [new RecordRepacks(records), new LeftoverFiles(storageRoots), new UpdateBuildCopies((idleMs) => appUpdates.pruneIdleCopies(idleMs))]
+  /**
+   * A Thread whose sessions a collector may take out of their harness's store once Mako's records hold them: archived,
+   * a Fin closed as finished, or finished; the session comes back from the records with its next message.
+   */
+  const endedThread = (thread: ThreadId) => store !== null &&
+    (threadArchived(store, late.archivedHere, thread) || closedFinished(store.edges().of(thread)) || late.conversations?.finishedThreadAt(thread) !== undefined)
   const storage = new MakoStorage({
     roots: storageRoots,
     collectors: () => [...harnesses.host.storage.list(), ...makoCollectors],
+    context: {
+      ended: async (provider) => {
+        // As long as a finished Thread's worktree is kept: the person's one setting for how long ended work stays at hand.
+        const days = (await workspaces.retention?.settings().catch(() => null))?.days ?? DEFAULT_WORKTREE_RETENTION.days
+        const sessions = !store ? [] : catalog.list().flatMap((ref) => {
+          if (ref.harness !== provider || ref.archived || ref.copyOnly) return []
+          const thread = store.placedThread(ref)
+          return thread !== undefined && endedThread(thread) ? [{ nativeId: ref.nativeId, path: ref.path }] : []
+        })
+        return { sessions, quietMs: days * 24 * 60 * 60_000 }
+      },
+      hold: (path) => catalog.hold(path),
+    },
     // Each store judges its own folders; the fixture desk's workspaces have none.
     reclaimers: () => [workspaces.scratch, workspaces.threadData, workspaces.appData, workspaces.retention, late.conversations?.snapshotBudget]
       .filter((reclaimer) => reclaimer !== null && reclaimer !== undefined),

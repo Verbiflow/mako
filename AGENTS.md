@@ -5955,19 +5955,37 @@ The SDK saves a new root after every step and never deletes the one it
 replaced, so an agent's store grows by its whole hash list each step (on
 2026-11-01 one long-used Mac kept 30.85 GB of them, one agent 9.45 GB of
 roots in a 10.63 GB store). Mako collects them
-(`packages/sessions/src/providers/cursor-sdk-collect.ts`): it keeps every
-root a run, the meta row or a kept blob names, and every root the
-compaction search settles on, deletes the other roots of an agent idle for
+(`packages/sessions/src/providers/cursor-sdk-collect.ts`): it keeps the
+newest copy of the conversation (what the agent's latest checkpoint, each
+run's start and latest checkpoint and the store's meta reach) and deletes
+every other root, with what only those roots reached, of an agent idle for
 half an hour (five minutes when the person asks) in short checked
-transactions, and VACUUMs once enough went.
+transactions, then VACUUMs once an eighth of the file went. A prompt's
+record (`agent.v1.UserMessage`) names the conversation it was sent against
+in field 10, and a tool's output can quote a root's id: neither is followed
+to a root, or every prompt kept a superseded root alive (15,756 of them,
+1.7 GB, in one store on 2026-12-01). The fold's compaction readings are kept
+in the store's `meta` (`mako.compaction-readings`) before the roots their
+search read go. A run the index still calls running after a day of nothing
+is a dead process's, and its agent is collected.
 The host runs it in a worker per agent (`harnesses/cursor/sdk/checkpoint-collector.ts`),
 every six hours, on a disk under 10 GB free and from Settings › Storage, and
 stops a sweep of an agent the driver or the native runner is about to open
 (`hold`). A VACUUM holds the store for seconds, so `patch-cursor-sdk.mjs`
-raises the SDK's busy wait to a minute. `packages/sessions/test/cursor-sdk-collect.mjs`
-covers crashes between batches, a write mid-sweep and that every agent reads
-the same after; `scripts/prove-cursor-checkpoints.ts --root <copy>` collects a
-copy of a real store and diffs every agent's read.
+raises the SDK's busy wait to a minute. The same pass removes the agent of a
+Thread that ended (archived, a Fin closed as finished, or finished) and has
+been quiet as long as the worktree retention keeps a finished Thread's
+checkout: only after `SessionCatalog.hold` took it into Mako's records while
+it read the same before and after, and only while it still reads so under
+the index's write lock (`retireCursorSdkAgent`). Its next message restores
+it through `restoringResume`. Last, `index.db` is VACUUMed while no agent is
+open or running: its `run_events` are read for every living agent (the
+fold replays each run from them), so they go only with their agent.
+`packages/sessions/test/cursor-sdk-collect.mjs` covers crashes between
+batches, a write mid-sweep, the retirement's checks and that every agent
+reads the same after; `scripts/test-storage.ts` removes an ended agent and
+restores it on its next message; `scripts/prove-cursor-checkpoints.ts --root
+<copy>/cursor-sdk` collects a copy of a real store and diffs every agent's read.
 
 Settings › Storage (`usage/storage.ts`, `mako:storage`, `mako:storage-free`)
 measures each folder in the user and data roots with `du` off the event

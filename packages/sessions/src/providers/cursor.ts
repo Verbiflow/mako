@@ -98,7 +98,7 @@ import { inSlices, type Steps } from "../slices.js"
 import { recordFile } from "../record-files.js"
 import type { Entry } from "../entries.js"
 import { cursorFork } from "./cursor-fork.js"
-import { cursorCompactionReadings, windowSummary, type CursorCompactionPlace } from "./cursor-compactions.js"
+import { cursorCompactionReadings, savedCompactionReadings, windowSummary, type CursorCompactionPlace } from "./cursor-compactions.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 
 /** Where a user turn begins: its index in the root's hash list and in the entries. */
@@ -1575,9 +1575,16 @@ export class CursorProvider implements SessionProvider {
     }
   }
 
-  /** Gives each archived window what its context held just before, from the runs of the SDK's index. */
+  /**
+   * Gives each archived window what its context held just before, from the runs of the SDK's index; a window a
+   * collection kept the reading of (`savedCompactionReadings`) takes that, since the roots its search read are gone.
+   */
   private placeCompactions(database: DatabaseSync, compactions: Compactions, runs: readonly CursorSdkRun[]): void {
     const wanted = new Set([...compactions.values()].map(({ window }) => window).filter((window) => !this.compactionReadings.has(window)))
+    if (wanted.size) {
+      const saved = savedCompactionReadings(database)
+      for (const [window, place] of saved) if (wanted.delete(window)) this.compactionReadings.set(window, place)
+    }
     if (wanted.size) {
       const found = cursorCompactionReadings(database, runs, wanted)
       for (const window of wanted) this.compactionReadings.set(window, found.get(window) ?? null)
