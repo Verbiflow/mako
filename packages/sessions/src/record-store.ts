@@ -106,6 +106,21 @@ const UnitShiftsSchema = z.object({ key: z.string(), shift: z.number() }).array(
 /** One side of a version where two copies part: what a conflict names. */
 const VersionSideSchema = z.object({ seq: z.number(), kind: z.string(), size: z.number(), chunks: z.instanceof(Uint8Array) }).optional()
 const ExportRowSchema = ExportUnitSchema.extend({ ...EXPORT_VERSION_COLUMNS, shift: z.number(), held: z.number() })
+/** A unit's current version as `RecordStore.heldContentSteps` reads it, its head in the remote's numbers. */
+const HeldContentRowSchema = z.object({ id: z.number(), key: z.string(), head: z.number(), kind: z.enum(["append", "replace", "delete"]), chunks: z.instanceof(Uint8Array) })
+/** A capture's stored bytes and its session (`RecordStore.capturedBytes`). */
+const CapturedBytesRowSchema = z.object({ id: z.number(), harness: z.string(), nativeId: z.string(), bytes: z.number() })
+/** The last unit of one read of `RecordStore.heldContentSteps`, when there are more. */
+const HeldThroughSchema = z.object({ unit: z.number() }).optional()
+/** Units `RecordStore.heldContentSteps` reads at once. */
+const HELD_UNITS_A_READ = 2_000
+/**
+ * A session's units as `remote` should hold them (`RecordStore.heldContentSteps`): each unit's head in the remote's
+ * numbers, and its content's chunk hashes, laid end to end as hex. A unit with no version isn't one.
+ */
+/** The bytes captures stored, by session, and the last capture read (`RecordStore.capturedBytes`); null when none was. */
+export type CapturedBytes = { bytes: Map<string, number>; through: number | null }
+export type HeldContent = { units: Array<{ key: string; head: number; content: string }> }
 
 /** Rows an export reads at once (`RecordStore.exportSteps`): a few ms of the loop, however large its batch. */
 const EXPORT_ROWS_A_READ = 500
@@ -2115,6 +2130,60 @@ export class RecordStore {
       if (session === null) return
       await this.written(() => this.prepared("INSERT INTO remote_pushed (remote, session, capture, at) VALUES (?, ?, ?, ?) ON CONFLICT (remote, session) DO UPDATE SET capture = max(capture, excluded.capture), at = excluded.at").run(remote, session, capture, at))
     })
+  }
+
+  /**
+   * What the session's units hold now, for checking that `remote` holds it whole (`ScopedUploads.verify`): each unit's
+   * head as the remote numbers it (its shift added, `rebased`) and its content's chunks, the hashes of its current
+   * versions (`currentVersions`) laid end to end, which a rebase's one `replace` names alike. Read `HELD_UNITS_A_READ`
+   * units at a time, as an export reads them: a Cursor chat holds 42,000. Null when the store holds none of it.
+   */
+  *heldContentSteps(remote: string, harness: string, nativeId: string): Steps<HeldContent | null> {
+    const found = SessionRowSchema.optional().parse(this.committedRead("SELECT id, layout FROM sessions WHERE harness = ? AND native_id = ?").get(harness, nativeId))
+    if (!found?.layout) return null
+    const units: HeldContent["units"] = []
+    const kept = (unit: { key: string; head: number; versions: Array<{ kind: string; chunks: Uint8Array }> } | undefined) => {
+      if (!unit) return
+      // From the newest `replace` on, as the read starts: what's current, but nothing after a delete that ends it.
+      const content = unit.versions.at(-1)?.kind === "delete" ? "" : unit.versions.filter((version) => version.kind !== "delete").map((version) => Buffer.from(version.chunks).toString("hex")).join("")
+      units.push({ key: unit.key, head: unit.head, content })
+    }
+    for (let after = 0; ;) {
+      const through = HeldThroughSchema
+        .parse(this.committedRead("SELECT unit FROM session_units WHERE session = ? AND unit > ? ORDER BY unit LIMIT 1 OFFSET ?").get(found.id, after, HELD_UNITS_A_READ - 1))?.unit
+      const rows = HeldContentRowSchema.array().parse(this.committedRead(`SELECT u.id, u.key, u.head + coalesce(r.shift, 0) AS head, v.kind, v.chunks
+          FROM session_units su JOIN units u ON u.id = su.unit
+          LEFT JOIN remote_session_units r ON r.remote = ? AND r.session = su.session AND r.unit = u.id
+          JOIN versions v ON v.unit = u.id AND v.seq <= u.head
+            AND v.seq >= coalesce((SELECT max(w.seq) FROM versions w WHERE w.unit = u.id AND w.seq <= u.head AND w.kind = 'replace'), 0)
+          WHERE su.session = ? AND su.unit > ? AND su.unit <= ? ORDER BY su.unit, v.seq`)
+        .all(remote, found.id, after, through ?? Number.MAX_SAFE_INTEGER))
+      let unit: { id: number; key: string; head: number; versions: Array<{ kind: string; chunks: Uint8Array }> } | undefined
+      for (const row of rows) {
+        if (unit?.id !== row.id) {
+          kept(unit)
+          unit = { id: row.id, key: row.key, head: row.head, versions: [] }
+        }
+        unit.versions.push({ kind: row.kind, chunks: row.chunks })
+      }
+      kept(unit)
+      if (through === undefined) break
+      after = through
+      yield
+    }
+    return { units }
+  }
+
+  /**
+   * The bytes each session's captures stored (`captures.stored_bytes`), by `<harness>\n<native id>`, over the captures
+   * past `after`, at most `most` of them: what its records take in packs, and about what pushing them whole sends. With
+   * the last capture read, which the next call passes as `after`; null when none was past it.
+   */
+  capturedBytes(after: number, most: number): CapturedBytes {
+    const rows = CapturedBytesRowSchema.array().parse(this.committedRead("SELECT c.id, s.harness, s.native_id AS nativeId, c.stored_bytes AS bytes FROM captures c JOIN sessions s ON s.id = c.session WHERE c.id > ? ORDER BY c.id LIMIT ?").all(after, most))
+    const bytes = new Map<string, number>()
+    for (const row of rows) bytes.set(`${row.harness}\n${row.nativeId}`, (bytes.get(`${row.harness}\n${row.nativeId}`) ?? 0) + row.bytes)
+    return { bytes, through: rows.at(-1)?.id ?? null }
   }
 
   /**

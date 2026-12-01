@@ -57,7 +57,9 @@ export type UploadSources = {
  * The order a device's Sessions go up in, both forms alike: the ones at work first, since another device is likeliest
  * to open one of those, then each Thread whole, the most recently worked in first, each Session by its native session
  * and where the catalog reads it, with its tier; and whether catching up waits, on a low battery or in Low Power Mode.
- * A Session with no native session yet, or one the catalog doesn't list, waits until it has.
+ * A Session with no native session yet, or one the catalog doesn't list, waits until it has. After them, every other
+ * Session the record store holds goes up as its harness wrote it (`SyncScope.history`), but on battery or in Low Power
+ * Mode: the whole history, which the cloud plan keeps so a Session's records can leave the Mac.
  */
 export function uploadScope(
   rows: readonly ReportedSession[],
@@ -90,7 +92,7 @@ export function uploadScope(
     }
   }
   const paused = power.lowPower || (power.onBattery && (power.percent ?? 100) < UPLOAD_BATTERY_FLOOR)
-  return { sessions, paused }
+  return { sessions, paused, history: power.onBattery || power.lowPower ? "paused" : "on" }
 }
 
 /**
@@ -309,6 +311,7 @@ export function syncStatusOf(scope: SyncScope, catalog: CatalogSyncStatus | null
     ...unreachableSince !== undefined && { unreachableSince },
     ...lastSuccessAt > 0 && { lastSuccessAt },
     ...backfill && { backfill },
+    ...catalog.originals?.history && { history: catalog.originals.history },
   }
   if (status.state === "syncing" && tiers.every((tier) => tier.inCloud === tier.sessions)) status.state = "synced"
   return status

@@ -1,9 +1,10 @@
 import { GatewayHttpError, describeGatewayFailure } from "@mako/protocol/gateway-http"
-import { CHUNK_HEADER_BYTES, type PackedChunk, type RecordHoldings, type RecordRemote } from "@mako/protocol/records"
+import { CHUNK_HEADER_BYTES, RECORD_ASK_HASHES, currentVersions, type PackedChunk, type RecordHoldings, type RecordRemote } from "@mako/protocol/records"
 import { z } from "zod"
-import type { RecordStore } from "./record-store.js"
+import type { CapturedBytes, RecordStore } from "./record-store.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { RecordSync, RecordSyncConflictError, describeSync, refusedBy } from "./record-sync.js"
+import { inSlices } from "./slices.js"
 import type { UploadBudget } from "./upload-budget.js"
 
 /**
@@ -29,8 +30,56 @@ export const SyncScopeSchema = z.object({
   sessions: z.array(SyncScopeSessionSchema).max(SYNC_SCOPE_MOST),
   /** Catching up waits: only Sessions at work go meanwhile. */
   paused: z.boolean(),
+  /**
+   * Every other Session the store holds goes up too, after the scope's, paced (`ScopedUploads`' whole history): `on`,
+   * or `paused` while it waits for power (on battery, Low Power Mode). Absent, only the scope's go: the host decides,
+   * and gives a scope only while the account's plan has the cloud.
+   */
+  history: z.enum(["on", "paused"]).optional(),
 })
 export type SyncScope = z.infer<typeof SyncScopeSchema>
+
+/**
+ * How the whole history's upload stands (`ScopedUploads`): this Mac's Sessions the store captured, and of them those
+ * the account holds whole through their last capture, which the store's own marks say (`RecordStore.notePushed`), so
+ * a restart goes on where it stopped; the bytes their captures stored, once counted; what this process sent of it.
+ */
+export const HistoryProgressSchema = z.lazy(() => z.object({
+  sessions: z.number().int().nonnegative(),
+  whole: z.number().int().nonnegative(),
+  /** The bytes every captured Session's captures stored, and those of the Sessions held whole: absent until counted. */
+  bytes: z.number().nonnegative().optional(),
+  wholeBytes: z.number().nonnegative().optional(),
+  /** Since this process started: the whole history's pushes that sent something, and the bytes they sent. */
+  pushes: z.number().int().nonnegative(),
+  sent: z.number().nonnegative(),
+  /**
+   * Why its next push waits now: `power` (on battery, Low Power Mode, or the scope's catching up paused), `load`
+   * (other work keeps the Mac's cores busy), `account` (it answered busy or not at all: until `until`), `budget` (this
+   * interval's Sessions went: until `until`), `window` (a Session of the window is catching up first).
+   */
+  waiting: z.enum(["power", "load", "account", "budget", "window"]).optional(),
+  until: z.number().optional(),
+}))
+export type HistoryProgress = z.infer<typeof HistoryProgressSchema>
+
+/** A Session to check the account for (`ScopedUploads.verify`). */
+export const HeldQuerySchema = z.lazy(() => z.object({ harness: z.string().min(1), nativeId: z.string().min(1) }))
+export type HeldQuery = z.infer<typeof HeldQuerySchema>
+/** At most this many Sessions in one check. */
+export const HELD_QUERY_MOST = 1_000
+
+/**
+ * Whether the account holds a Session whole, verified by hash (`ScopedUploads.verify`): `held`, its newest capture
+ * pushed, every unit at the version the store holds, every chunk of its content in the account's archive, and the
+ * account's content naming the same chunks; `behind`, the store captured it since its last whole push, or the account
+ * lacks a unit's version or a chunk, or names other ones (`why` says which); `unknown`, the account didn't answer
+ * (or this device keeps no originals there), so nothing is known either way.
+ */
+export const HeldStateSchema = z.enum(["held", "behind", "unknown"])
+export type HeldState = z.infer<typeof HeldStateSchema>
+export const HeldVerdictSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), state: HeldStateSchema, why: z.string().optional() }))
+export type HeldVerdict = z.infer<typeof HeldVerdictSchema>
 
 /**
  * What kind of failure it is, for the words a person reads (the message is an operator's): `refused`, the account
@@ -83,6 +132,8 @@ export const UploadsStatusSchema = z.lazy(() => z.object({
   retrying: z.number().int().nonnegative().optional(),
   /** The latest request the account answered, whatever it said: it was reachable then. */
   answeredAt: z.number().optional(),
+  /** The whole history's upload, while the scope asks for it (`SyncScope.history`). */
+  history: HistoryProgressSchema.optional(),
   /**
    * The account isn't answering: the latest request to it got no answer, none since did, and that has lasted
    * (`LASTING_MS`, tried at least twice). `since`: the first unanswered request since the last answer, or since this
@@ -165,7 +216,32 @@ const RECONCILE_MS = 30 * 60_000
 /** How long the comparison reads what's believed before it lets other work run. */
 const RECONCILE_SLICE_MS = 10
 
+/**
+ * How the whole history goes up (`ScopedUploads`' `history`): at most `bytesPerSecond` on average (`pacedRemote`),
+ * at most `sessions` Sessions started each `intervalMs`, one push at a time, and none while `busy` says other work keeps
+ * the Mac busy (`otherWorkBusy`).
+ */
+export type HistoryPace = { bytesPerSecond: number; sessions: number; intervalMs: number; busy?: () => boolean }
+/**
+ * 2 MiB a second and 20 Sessions a minute: on 2026-12-01 a Mac held 1,829 Sessions, 448 of them in the account, the
+ * other 1,370 about 10 GB of stored chunks, some 80 minutes of sending at this pace while plugged in and quiet. A
+ * turn's push and the window's catching up (1 MiB a second) go beside it, never behind it.
+ */
+export const HISTORY_PACE: HistoryPace = { bytesPerSecond: 2 * 1024 * 1024, sessions: 20, intervalMs: 60_000 }
+/**
+ * The whole history's first wait after the account answered busy or not at all, doubling to the most; never shorter
+ * than its Retry-After (`GatewayHttpError.retryAfterMs`). A Session of the window goes at its own pace meanwhile.
+ */
+const HISTORY_WAIT_MS = 30_000
+const HISTORY_WAIT_MOST_MS = 30 * 60_000
+/** While the Mac is busy, the whole history looks again this soon, if nothing else looked meanwhile. */
+const HISTORY_LOAD_WAIT_MS = 30_000
+/** Captures whose stored bytes one read counts (`RecordStore.capturedBytes`), a few ms of the loop each. */
+const BYTES_A_READ = 5_000
+
 type Wanted = SyncScope["sessions"][number]
+/** A Session pushed: one of the scope's, or the whole history's (`tier` "history", never at work). */
+type Pushing = { harness: string; nativeId: string; busy: boolean; tier: SyncTier | "history" }
 /**
  * A Session's pushes failing in a row: how many, when the next may go, when the first of them failed (`failingSince`,
  * whatever each said), and the time and words of the first that said what the last did, which is logged once.
@@ -192,19 +268,43 @@ type Retry = { failures: number; steps: number; after: number; failedAt: number;
  * Records that went on in two places wait for something new. A failure is logged once, when it starts or its words
  * change, and once more when the Session goes. Idempotent: a push sends only what the remote isn't known to hold, by
  * content-addressed chunks.
+ *
+ * While the scope asks for it (`SyncScope.history`), every other Session the store captured goes after the scope's,
+ * the newest capture first, one at a time beside them at a pace of its own (`HistoryPace`): the whole history, which
+ * the store's marks resume after a restart, and which `verify` answers for, Session by Session, by hash.
  */
 export class ScopedUploads {
   readonly #store: RecordStore
   readonly #remote: RecordRemote
   readonly #urgent: RecordSync
   readonly #paced: RecordSync
+  /** The whole history's pushes and pace, when it's kept; the scope says whether it goes (`SyncScope.history`). */
+  readonly #history: { pace: HistoryPace; sync: RecordSync } | undefined
+  /** The scope's Sessions, by key: the whole history is every other. */
+  #scopeKeys = new Set<string>()
+  /** The whole history's Sessions, the newest capture first; worked out again once a capture or the scope moved. */
+  #historyOrder: string[] | null = null
+  /** When each of the whole history's pushes in the last interval started (`HistoryPace.sessions`). */
+  #historyStarts: number[] = []
+  /** The whole history waits until then: the account answered busy or not at all, `#historySteps` times in a row. */
+  #historyAfter = 0
+  #historySteps = 0
+  #historyWaiting: { why: NonNullable<HistoryProgress["waiting"]>; until?: number } | undefined
+  #historyPushes = 0
+  #historySent = 0
+  /** The bytes each Session's captures stored, counted through capture `#bytesThrough` (`#countBytes`); `#counted` once whole. */
+  readonly #bytesOf = new Map<string, number>()
+  #bytesThrough = 0
+  #counted = false
+  #counting: Promise<void> | undefined
   readonly #log: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void
   readonly #now: () => number
   #scope: SyncScope = { sessions: [], paused: false }
   #heads: Map<string, number> | null = null
   #through = 0
   #pushed: Map<string, { capture: number; at: number }> | null = null
-  readonly #flights = new Map<string, { busy: boolean; done: Promise<void> }>()
+  /** Pushes under way, by Session: `busy` for a Session at work, `history` for the whole history's. */
+  readonly #flights = new Map<string, { busy: boolean; history: boolean; done: Promise<void> }>()
   /**
    * Pushes ended, counted, and the count at each Session's last: a comparison passes over one whose push ended after it
    * asked the account its list, which the list may not hold while the store believes it pushed.
@@ -238,7 +338,7 @@ export class ScopedUploads {
     store: RecordStore,
     remote: RecordRemote,
     log: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void,
-    options: { now?: () => number; bytesPerSecond?: number; work?: WorkUnderWay; budget?: UploadBudget } = {}
+    options: { now?: () => number; bytesPerSecond?: number; work?: WorkUnderWay; budget?: UploadBudget; history?: HistoryPace } = {}
   ) {
     this.#work = options.work
     this.#store = store
@@ -253,6 +353,9 @@ export class ScopedUploads {
     this.#urgent = new RecordSync(store, remote, { ...own, ...budget && { budget } })
     // Paced, one pack in flight: more would only be held in memory waiting for the pace.
     this.#paced = options.bytesPerSecond ? new RecordSync(store, pacedRemote(remote, options.bytesPerSecond), { ...own, uploads: 1, ...budget && { budget } }) : this.#urgent
+    // The whole history at a pace of its own, beside the window's: its bytes never slow a Session someone reaches for.
+    const history = options.history
+    this.#history = history && { pace: history, sync: new RecordSync(store, pacedRemote(remote, history.bytesPerSecond), { ...own, uploads: 1, ...budget && { budget } }) }
     // A budget that sheds holds back new pushes (`#pump`); they start once it stops.
     this.#unhear = budget?.onResumed(() => this.#pump()) ?? (() => {})
   }
@@ -264,6 +367,8 @@ export class ScopedUploads {
   /** The Sessions to keep in step, most wanted first; said again as they change. */
   scope(scope: SyncScope): void {
     this.#scope = scope
+    this.#scopeKeys = new Set(scope.sessions.map(keyOf))
+    this.#historyOrder = null
     this.look()
   }
 
@@ -276,6 +381,7 @@ export class ScopedUploads {
     try {
       if (!this.#pushed) this.#pushed = this.#store.pushed(this.#remote.id)
       const read = this.#store.captureHeads(this.#heads ? this.#through : 0)
+      if (read.heads.size) this.#historyOrder = null
       if (!this.#heads) this.#heads = read.heads
       else
         for (const [key, capture] of read.heads) {
@@ -289,12 +395,39 @@ export class ScopedUploads {
           else if (retry?.unanswered) retry.after = Math.min(retry.after, retry.failedAt + CAPTURED_UNANSWERED_MS)
         }
       this.#through = Math.max(this.#through, read.through)
+      // The bytes of what was captured since, once the first count is whole: a few captures a look.
+      if (this.#history && this.#counted) this.#addBytes(this.#store.capturedBytes(this.#bytesThrough, BYTES_A_READ))
     } catch (error) {
       this.#log("warn", "uploads couldn't read the store", { remote: this.#remote.id, error: error instanceof Error ? error.message : String(error) })
       return
     }
     this.#pump()
+    if (this.#history && this.#scope.history && !this.#counted && !this.#counting) this.#counting = this.#countBytes().finally(() => (this.#counting = undefined))
     if (!this.#reconciling && (this.#reconciledAt === 0 || this.#now() - this.#reconciledAt >= RECONCILE_MS)) this.#reconciling = this.#reconcile().finally(() => (this.#reconciling = undefined))
+  }
+
+  /**
+   * Counts the bytes every capture stored, a read of `BYTES_A_READ` captures at a time between other work: 1.4 million
+   * captures on a Mac with 1,829 Sessions, read whole in 1.1 s, past what the host waits for the daemon's answer.
+   */
+  async #countBytes(): Promise<void> {
+    try {
+      for (;;) {
+        if (this.#stopped) return
+        const read = this.#store.capturedBytes(this.#bytesThrough, BYTES_A_READ)
+        this.#addBytes(read)
+        if (read.through === null) break
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
+      this.#counted = true
+    } catch (error) {
+      this.#log("info", "couldn't count what the records take", { remote: this.#remote.id, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  #addBytes(read: CapturedBytes): void {
+    for (const [key, bytes] of read.bytes) this.#bytesOf.set(key, (this.#bytesOf.get(key) ?? 0) + bytes)
+    if (read.through !== null) this.#bytesThrough = Math.max(this.#bytesThrough, read.through)
   }
 
   /** Once the comparison with the account under way, if any, has ended and the pushes it started have settled. */
@@ -325,7 +458,9 @@ export class ScopedUploads {
     this.#pump()
     let short = 0
     let since = performance.now()
-    for (const session of this.#scope.sessions) {
+    // The scope's Sessions, and while the whole history goes, every other it pushed: one the account lost goes again.
+    const history = this.#history && this.#scope.history ? this.#historyKeys().map(sessionOf) : []
+    for (const session of [...this.#scope.sessions, ...history]) {
       // What's believed, read a session at a time between other work: read for every session at once it held the
       // daemon's loop 1.4 to 2.2 s every half hour on a Mac with 2.4 million units held, past what the host waits for it.
       if (performance.now() - since >= RECONCILE_SLICE_MS) {
@@ -368,6 +503,77 @@ export class ScopedUploads {
     return (this.#heads?.has(key) ?? false) && !this.#behind(key)
   }
 
+  /**
+   * Whether the account holds each Session whole, verified by hash, as cold storage asks before it lets a Session's
+   * records go from the Mac (`HeldVerdict`). The store's mark first: its newest capture pushed whole. Then the account's
+   * own word: its holdings, every page, against each unit's head as the store numbers it for the account; whether its
+   * archive lacks any chunk of the content (`missing`), each chunk checked against its hash as it was taken; and, where
+   * it answers one, its head (`/sessions/head`), each unit's content naming the same chunks in the same order. A version
+   * count alone, as the half-hourly comparison reads, says nothing of which versions. A Session the account holds less
+   * of than the store believed is sent again, as the comparison does. One at a time, each read between other work.
+   */
+  async verify(sessions: readonly HeldQuery[]): Promise<HeldVerdict[]> {
+    if (!this.#stopped) this.look()
+    const pushed = this.#store.pushed(this.#remote.id)
+    const verdicts: HeldVerdict[] = []
+    for (const session of sessions) verdicts.push(await this.#verifyOne(session, pushed))
+    return verdicts
+  }
+
+  async #verifyOne(session: HeldQuery, pushed: ReadonlyMap<string, { capture: number }>): Promise<HeldVerdict> {
+    const { harness, nativeId } = session
+    const key = keyOf(session)
+    const verdict = (state: HeldState, why?: string): HeldVerdict => ({ harness, nativeId, state, ...why !== undefined && { why } })
+    const head = this.#heads?.get(key)
+    if (head === undefined) return verdict("behind", "the store holds no records of it")
+    const mark = pushed.get(key)
+    if (!mark || mark.capture < head) return verdict("behind", mark ? `captured since its last whole push (capture ${head}, pushed ${mark.capture})` : "never pushed whole")
+    if (this.#flights.has(key)) return verdict("behind", "a push of it is under way")
+    const local = await inSlices(this.#store.heldContentSteps(this.#remote.id, harness, nativeId))
+    if (!local) return verdict("behind", "the store holds no records of it")
+    try {
+      const holdings: RecordHoldings = {}
+      for (let after = ""; ;) {
+        const page = await this.#remote.holdings(harness, nativeId, after)
+        Object.assign(holdings, page.holdings)
+        if (page.next === null) break
+        after = page.next
+      }
+      this.#heard(true)
+      const short = local.units.filter((unit) => (holdings[unit.key] ?? -1) < unit.head)
+      const past = local.units.filter((unit) => (holdings[unit.key] ?? -1) > unit.head)
+      if (short.length) {
+        // What it lacks goes again: the store's marks set to what the account holds, as the comparison does.
+        if (!this.#stopped && !this.#flights.has(key)) {
+          await this.#store.remoteHolds(this.#remote.id, harness, nativeId, { holdings })
+          await this.#store.forgetPushed(this.#remote.id, harness, nativeId)
+          this.#pushed?.delete(key)
+          this.#log("warn", "the account held less of a Session than this Mac believed; what it lacks goes again", { remote: this.#remote.id, harness, nativeId, units: short.length, checked: "verify" })
+          this.#pump()
+        }
+        return verdict("behind", `the account lacks versions of ${short.length} of its ${local.units.length} units`)
+      }
+      if (past.length) return verdict("behind", `the account holds versions past the store's of ${past.length} units`)
+      const hashes = [...new Set(local.units.flatMap((unit) => chunkHashes(unit.content)))]
+      for (let at = 0; at < hashes.length; at += RECORD_ASK_HASHES) {
+        const missing = await this.#remote.missing(hashes.slice(at, at + RECORD_ASK_HASHES))
+        if (missing.length) return verdict("behind", `the account lacks ${missing.length} of its chunks, ${missing[0]?.slice(0, 12)} the first`)
+      }
+      const theirs = await this.#remote.head?.(harness, nativeId)
+      if (theirs === null) return verdict("behind", "the account holds none of it")
+      if (theirs) {
+        const content = new Map(theirs.units.map((unit) => [unit.key, currentVersions(unit.versions).map((version) => version.chunks).join("")]))
+        const differ = local.units.filter((unit) => (content.get(unit.key) ?? "") !== unit.content)
+        if (differ.length) return verdict("behind", `the account's content differs in ${differ.length} units, ${differ[0]?.key} the first`)
+      }
+      return verdict("held")
+    } catch (error) {
+      const failed = error instanceof Error ? error : new Error(String(error))
+      this.#heard(kindOf(failed) !== "unreachable")
+      return verdict("unknown", describeGatewayFailure(failed))
+    }
+  }
+
   status(): UploadsStatus {
     let lastSuccessAt: number | undefined
     for (const pushed of this.#pushed?.values() ?? []) lastSuccessAt = Math.max(lastSuccessAt ?? 0, pushed.at)
@@ -398,7 +604,32 @@ export class ScopedUploads {
     if (this.#answeredAt !== undefined) status.answeredAt = this.#answeredAt
     const unanswered = this.#unanswered
     if (unanswered && unanswered.tries >= LASTING_TRIES && now - unanswered.since >= LASTING_MS) status.unreachable = { since: unanswered.since, at: unanswered.at }
+    if (this.#history && this.#scope.history) status.history = this.#progress()
     return status
+  }
+
+  /** The whole history's progress: every Session the store captured, the scope's among them, and why it waits. */
+  #progress(): HistoryProgress {
+    let sessions = 0
+    let whole = 0
+    let bytes = 0
+    let wholeBytes = 0
+    for (const [key, head] of this.#heads ?? []) {
+      // Pulled from another machine, never captured here: not this Mac's to send.
+      if (head === 0) continue
+      const stored = this.#bytesOf.get(key) ?? 0
+      sessions += 1
+      bytes += stored
+      if (this.#behind(key)) continue
+      whole += 1
+      wholeBytes += stored
+    }
+    const waiting = this.#historyWaiting
+    return {
+      sessions, whole, pushes: this.#historyPushes, sent: this.#historySent,
+      ...this.#counted && { bytes, wholeBytes },
+      ...waiting && { waiting: waiting.why, ...waiting.until !== undefined && { until: waiting.until } },
+    }
   }
 
   /** The Session's push under way, settling once it has gone or failed; undefined when none is. */
@@ -462,25 +693,39 @@ export class ScopedUploads {
     return !pushed || pushed.capture < head
   }
 
-  /** Starts the most wanted pushes due, within the flights: a Session at work has a flight of its own. */
+  /**
+   * Starts the most wanted pushes due, within the flights: a Session at work has a flight of its own. Then the whole
+   * history's next, once no Session of the scope is catching up or due to (`#pumpHistory`).
+   */
   #pump(): void {
     if (this.#stopped || !this.#heads || this.#budget?.shedding) return
     const now = this.#now()
     let nextRetry = Number.POSITIVE_INFINITY
+    // A Session of the scope, not at work, behind and due or on its way: the whole history waits for it.
+    let windowWaits = false
     for (const session of this.#scope.sessions) {
-      if (this.#flights.size >= FLIGHTS) break
       const key = keyOf(session)
-      if (this.#flights.has(key) || !this.#behind(key)) continue
+      const flight = this.#flights.get(key)
+      if (flight) {
+        if (!flight.busy && !flight.history) windowWaits = true
+        continue
+      }
+      if (!this.#behind(key)) continue
       const retry = this.#retries.get(key)
       if (retry?.conflictAt !== undefined) continue
       if (retry && retry.after > now) {
         nextRetry = Math.min(nextRetry, retry.after)
         continue
       }
-      const catchingUp = [...this.#flights.values()].some((flight) => !flight.busy)
+      if (!session.busy) windowWaits = true
+      // The whole history's push is beside these, never counted among them.
+      const flying = [...this.#flights.values()].filter((each) => !each.history)
+      if (flying.length >= FLIGHTS) continue
+      const catchingUp = flying.some((each) => !each.busy)
       if (!session.busy && (this.#scope.paused || catchingUp)) continue
       this.#start(session, key)
     }
+    nextRetry = Math.min(nextRetry, this.#pumpHistory(now, windowWaits))
     if (this.#wake) clearTimeout(this.#wake)
     this.#wake = undefined
     if (Number.isFinite(nextRetry)) {
@@ -489,21 +734,79 @@ export class ScopedUploads {
     }
   }
 
-  #start(session: Wanted, key: string): void {
+  /**
+   * The whole history's next push, when the scope asks for it and nothing holds it back: one at a time, after the
+   * window, within the interval's Sessions, and not while the Mac is busy or the account asked to wait. Says why it
+   * waits (`#historyWaiting`), and returns when to look again; infinity when only a change will start it.
+   */
+  #pumpHistory(now: number, windowWaits: boolean): number {
+    const history = this.#history
+    this.#historyWaiting = undefined
+    if (!history || !this.#scope.history) return Number.POSITIVE_INFINITY
+    if (this.#scope.history === "paused" || this.#scope.paused) {
+      this.#historyWaiting = { why: "power" }
+      return Number.POSITIVE_INFINITY
+    }
+    if ([...this.#flights.values()].some((flight) => flight.history)) return Number.POSITIVE_INFINITY
+    if (this.#historyAfter > now) {
+      this.#historyWaiting = { why: "account", until: this.#historyAfter }
+      return this.#historyAfter
+    }
+    if (windowWaits) {
+      this.#historyWaiting = { why: "window" }
+      return Number.POSITIVE_INFINITY
+    }
+    const { pace } = history
+    this.#historyStarts = this.#historyStarts.filter((at) => at > now - pace.intervalMs)
+    const [first] = this.#historyStarts
+    if (first !== undefined && this.#historyStarts.length >= pace.sessions) {
+      this.#historyWaiting = { why: "budget", until: first + pace.intervalMs }
+      return first + pace.intervalMs
+    }
+    let nextRetry = Number.POSITIVE_INFINITY
+    for (const key of this.#historyKeys()) {
+      if (this.#flights.has(key) || !this.#behind(key)) continue
+      const retry = this.#retries.get(key)
+      if (retry?.conflictAt !== undefined) continue
+      if (retry && retry.after > now) {
+        nextRetry = Math.min(nextRetry, retry.after)
+        continue
+      }
+      // Read only with a push to start: the reading is the cores' since the last, over seconds.
+      if (pace.busy?.()) {
+        this.#historyWaiting = { why: "load" }
+        return now + HISTORY_LOAD_WAIT_MS
+      }
+      this.#historyStarts.push(now)
+      this.#start({ ...sessionOf(key), busy: false, tier: "history" }, key, true)
+      return Number.POSITIVE_INFINITY
+    }
+    return nextRetry
+  }
+
+  /** The whole history's Sessions: every one the store captured but the scope's, the newest capture first. */
+  #historyKeys(): string[] {
+    if (this.#historyOrder) return this.#historyOrder
+    const heads = [...(this.#heads ?? [])].filter(([key, head]) => head > 0 && !this.#scopeKeys.has(key))
+    this.#historyOrder = heads.sort((left, right) => right[1] - left[1]).map(([key]) => key)
+    return this.#historyOrder
+  }
+
+  #start(session: Pushing, key: string, history = false): void {
     // The capture this push is sure to carry whole: whatever lands while it runs is behind it, and goes next.
     const head = this.#heads?.get(key) ?? 0
-    const done = namedWork(this.#work, `push ${session.harness} ${session.nativeId.slice(0, 8)}`, () => this.#push(session, key, head)).finally(() => {
+    const done = namedWork(this.#work, `push ${session.harness} ${session.nativeId.slice(0, 8)}`, () => this.#push(session, key, head, history)).finally(() => {
       this.#landed.set(key, ++this.#landings)
       this.#flights.delete(key)
       this.#pump()
     })
-    this.#flights.set(key, { busy: session.busy, done })
+    this.#flights.set(key, { busy: session.busy, history, done })
   }
 
-  async #push(session: Wanted, key: string, head: number): Promise<void> {
+  async #push(session: Pushing, key: string, head: number, history: boolean): Promise<void> {
     const started = this.#now()
     try {
-      const report = await (session.busy ? this.#urgent : this.#paced).push(session.harness, session.nativeId)
+      const report = await (history && this.#history ? this.#history.sync : session.busy ? this.#urgent : this.#paced).push(session.harness, session.nativeId)
       if (this.#stopped) return
       const at = this.#now()
       await this.#store.notePushed(this.#remote.id, session.harness, session.nativeId, head, at)
@@ -513,6 +816,14 @@ export class ScopedUploads {
       this.#failures.delete(key)
       this.#heard(true)
       if (streak) this.#log("info", "pushed after failing", { remote: this.#remote.id, harness: session.harness, nativeId: session.nativeId, failures: streak.failures, failingMs: at - streak.since })
+      if (history) {
+        this.#historySteps = 0
+        this.#historyAfter = 0
+        if (report.versions || report.chunks) {
+          this.#historyPushes += 1
+          this.#historySent += report.bytes
+        }
+      }
       if (report.versions || report.chunks) {
         this.#pushes += 1
         this.#bytes += report.bytes
@@ -538,6 +849,13 @@ export class ScopedUploads {
         retry.after = this.#now() + Math.min(most, RETRY_MS * 2 ** (retry.steps - 1))
       }
       this.#retries.set(key, retry)
+      // The account busy or gone: the whole history waits, as long as it asked at least, longer each time in a row.
+      if (retry.unanswered) {
+        const asked = failed instanceof GatewayHttpError ? (failed.retryAfterMs ?? 0) : 0
+        if (history) this.#historySteps += 1
+        const backoff = history ? Math.min(HISTORY_WAIT_MOST_MS, HISTORY_WAIT_MS * 2 ** (this.#historySteps - 1)) : 0
+        this.#historyAfter = Math.max(this.#historyAfter, this.#now() + Math.max(asked, backoff))
+      }
       this.#heard(!retry.unanswered)
       this.#failed += 1
       // The Session's newest failure stands for the ones before it.
@@ -552,6 +870,16 @@ export class ScopedUploads {
 }
 
 const keyOf = (session: { harness: string; nativeId: string }) => `${session.harness}\n${session.nativeId}`
+const sessionOf = (key: string): HeldQuery => {
+  const at = key.indexOf("\n")
+  return { harness: key.slice(0, at), nativeId: key.slice(at + 1) }
+}
+/** A unit's content's chunk hashes, laid end to end as hex (`HeldContent`), one by one. */
+const chunkHashes = (content: string): string[] => {
+  const hashes: string[] = []
+  for (let at = 0; at < content.length; at += 64) hashes.push(content.slice(at, at + 64))
+  return hashes
+}
 
 /**
  * The order failures are said in, the same at every read: the longest failing first, then by Session. Newest first,
@@ -597,7 +925,7 @@ function failureWords(error: Error): string {
   return error instanceof GatewayHttpError ? `${error.status} ${error.message} ${error.call?.method ?? ""} ${error.call?.path ?? ""}` : error.message
 }
 
-function failureOf(error: Error, session: Wanted, at: number): SyncFailure {
+function failureOf(error: Error, session: HeldQuery, at: number): SyncFailure {
   const failure: SyncFailure = { at, harness: session.harness, nativeId: session.nativeId, message: describeGatewayFailure(error), kind: kindOf(error) }
   if (error instanceof GatewayHttpError && error.call?.correlationId) failure.correlationId = error.call.correlationId
   if (error instanceof RecordSyncConflictError) failure.conflict = true
