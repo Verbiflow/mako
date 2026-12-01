@@ -29,6 +29,21 @@ const MANIFEST = "carry.json"
 const HISTORY = "history.json"
 const TREE = "tree.json"
 const OUTSIDE = "outside"
+/**
+ * The Thread's notes files and its Apex's profile (`CarriedNotes`), each a file under this folder of the carry's tree.
+ * The manifest doesn't name them: a host from before reads none of them and takes the rest as it did, so neither side
+ * needs the other's version.
+ */
+const NOTES = "notes/"
+/** What `NOTES` may hold, and the most each may weigh. */
+const NOTES_FILES = new Set(["PLAN.md", "RULES.md", "FIN-RULES.md", "apex.json"])
+const NOTES_BYTES = 64 * 1024
+
+/**
+ * A Thread's notes as a move carries them, there and back: its PLAN.md, RULES.md and FIN-RULES.md by name, and the
+ * profile of the deliberate Apex it is, which only the way out takes (the device keeps its own).
+ */
+export type CarriedNotes = { files: Record<string, string>; apex?: unknown }
 
 /** The carry's commit is Mako's, at a fixed moment, so the same carry makes the same commit. */
 const FIXED = {
@@ -148,7 +163,7 @@ const GIT_MODE = { file: "100644", executable: "100755", symlink: "120000" } sat
  */
 export async function captureCarry(
   git: Git,
-  input: { folder: string; repositories: MoveCarryRepository[]; outside: readonly ReadOutside[]; left: readonly MoveLeft[]; gone?: readonly string[]; history?: ThreadFileHistory; tree?: MoveTree },
+  input: { folder: string; repositories: MoveCarryRepository[]; outside: readonly ReadOutside[]; left: readonly MoveLeft[]; gone?: readonly string[]; history?: ThreadFileHistory; tree?: MoveTree; notes?: CarriedNotes },
   scratch: string,
 ): Promise<CapturedCarry> {
   const carry = MoveCarrySchema.parse({
@@ -171,6 +186,8 @@ export async function captureCarry(
     entries.push(`100644 ${await blob(`${JSON.stringify(carry, null, 1)}\n`)}\t${MANIFEST}`)
     if (input.history) entries.push(`100644 ${await blob(JSON.stringify(input.history))}\t${HISTORY}`)
     if (input.tree?.fins.length) entries.push(`100644 ${await blob(JSON.stringify(MoveTreeSchema.parse(input.tree)))}\t${TREE}`)
+    for (const [name, text] of Object.entries(input.notes?.files ?? {})) if (NOTES_FILES.has(name)) entries.push(`100644 ${await blob(text)}\t${NOTES}${name}`)
+    if (input.notes?.apex !== undefined) entries.push(`100644 ${await blob(JSON.stringify(input.notes.apex))}\t${NOTES}apex.json`)
     for (const { entry, bytes } of input.outside) entries.push(`${GIT_MODE[entry.kind]} ${await blob(bytes)}\t${OUTSIDE}${entry.path}`)
     await run(git, { cwd: work, args: ["update-index", "--add", "--index-info"], input: `${entries.join("\n")}\n`, env: at })
     const tree = await text(git, { cwd: work, args: ["write-tree"], env: at })
@@ -192,6 +209,8 @@ export type OpenedCarry = {
   history: ThreadFileHistory | undefined
   /** The records of the Fins a moving Apex leads that report through the account (`MoveTreeSchema`), when it carried them. */
   tree?: MoveTree
+  /** The Thread's notes, when a host that carries them packed it; none from a host before. */
+  notes?: CarriedNotes
   bytes(path: string): Promise<Buffer>
 }
 
@@ -208,7 +227,29 @@ export async function openCarry(git: Git, file: string, ref: MoveCarryRef, scrat
   const carry = MoveCarrySchema.parse(JSON.parse((await show(MANIFEST)).toString("utf8")))
   const history = carry.history ? ThreadFileHistorySchema.parse(JSON.parse((await show(HISTORY)).toString("utf8"))) : undefined
   const tree = carry.tree ? MoveTreeSchema.parse(JSON.parse((await show(TREE)).toString("utf8"))) : undefined
-  return { carry, history, ...(tree && { tree }), bytes: (path) => show(`${OUTSIDE}${path}`) }
+  const notes = await openNotes(git, repository)
+  return { carry, history, ...(tree && { tree }), ...(notes && { notes }), bytes: (path) => show(`${OUTSIDE}${path}`) }
+}
+
+/** The notes a carry holds under `NOTES`, each a file it may hold and no larger than one may be; none when it holds none. */
+async function openNotes(git: Git, repository: string): Promise<CarriedNotes | undefined> {
+  const listed = (await run(git, { cwd: repository, args: ["ls-tree", "-l", REF, NOTES] })).toString("utf8").split("\n").filter(Boolean)
+  if (!listed.length) return undefined
+  const notes: CarriedNotes = { files: {} }
+  for (const line of listed) {
+    const match = /^\d+ blob [0-9a-f]+\s+(\d+)\t(.+)$/.exec(line)
+    const name = match?.[2]?.slice(NOTES.length)
+    if (!match || !name || !NOTES_FILES.has(name) || Number(match[1]) > NOTES_BYTES) continue
+    const text = (await run(git, { cwd: repository, args: ["cat-file", "blob", `${REF}:${NOTES}${name}`], maxBytes: NOTES_BYTES })).toString("utf8")
+    if (name === "apex.json") {
+      try {
+        notes.apex = JSON.parse(text)
+      } catch {
+        // Not JSON: no profile came; the files did.
+      }
+    } else notes.files[name] = text
+  }
+  return notes
 }
 
 /** What a file at `path` holds now, as the carry names files: its SHA-256, or undefined when there's none. */

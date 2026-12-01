@@ -18,7 +18,7 @@ import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { executionRefusal, HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal, type RuntimeId, type SessionExecution } from "../contracts/thread-execution.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
-import { captureCarry, captureMoveCheckpoint, readOutside, type OutsideCandidate, type PlannedCheckout } from "../workspaces/index.js"
+import { captureCarry, captureMoveCheckpoint, readOutside, type CarriedNotes, type OutsideCandidate, type PlannedCheckout } from "../workspaces/index.js"
 import type { ReadyPlan, TakenReady } from "./cloud-readiness.js"
 import type { ThreadHarnessCheck } from "../contracts/cloud-harnesses.js"
 import type { MoveHaste } from "../contracts/workspace-moves.js"
@@ -107,9 +107,9 @@ function within<Value>(ms: number, work: Promise<Value>): Promise<Value | undefi
 }
 
 /** A carry's inputs by hash: its manifest's parts, its file history and tree, and each outside file's bytes. */
-function carryKey(input: { folder: string; repositories: readonly MoveCarryRepository[]; outside: ReadonlyArray<{ entry: unknown; bytes: Buffer | string }>; left: readonly unknown[]; history?: unknown; tree?: unknown }): string {
+function carryKey(input: { folder: string; repositories: readonly MoveCarryRepository[]; outside: ReadonlyArray<{ entry: unknown; bytes: Buffer | string }>; left: readonly unknown[]; history?: unknown; tree?: unknown; notes?: unknown }): string {
   const hash = createHash("sha256")
-  hash.update(JSON.stringify({ folder: input.folder, repositories: input.repositories, outside: input.outside.map((each) => each.entry), left: input.left, history: input.history ?? null, tree: input.tree ?? null }))
+  hash.update(JSON.stringify({ folder: input.folder, repositories: input.repositories, outside: input.outside.map((each) => each.entry), left: input.left, history: input.history ?? null, tree: input.tree ?? null, notes: input.notes ?? null }))
   for (const each of input.outside) hash.update("\0").update(each.bytes)
   return hash.digest("hex")
 }
@@ -336,6 +336,8 @@ export type CloudMovesOptions = {
   outside?(thread: ThreadId): OutsideCandidate[]
   /** The Thread's file history (`Attribution.threadHistory`), carried so the side it lands on resolves its files alike. */
   history?(thread: ThreadId): ThreadFileHistory | undefined
+  /** The Thread's notes files and the profile of the Apex it is (`Apexes.carriedNotes`), which its carry takes. */
+  notes?(thread: ThreadId): CarriedNotes | undefined
   /**
    * Whether a conversation of the Thread is archived here: no tab shows it, so it starts nowhere and stays as it is, such
    * as the one a fork onto the Thread's own branch left behind in the main checkout.
@@ -1270,12 +1272,13 @@ export class CloudMoves {
       const { read, left } = await readOutside(this.#options.outside?.(plan.thread) ?? [], plan.project ?? plan.folder)
       const history = this.#options.history?.(plan.thread)
       const tree = this.#options.carriesTree?.() ? this.#options.carriedTree?.(plan.thread) : undefined
+      const notes = this.#options.notes?.(plan.thread)
       // What the carry would hold, by hash: the same as the one that went ahead stands, with no bundle made again.
-      const key = carryKey({ folder: plan.project ?? plan.folder, repositories, outside: read, left, history, tree })
+      const key = carryKey({ folder: plan.project ?? plan.folder, repositories, outside: read, left, history, tree, notes })
       if (plan.carry && plan.carryKey === key) {
         progress?.done()
       } else {
-        const carry = await captureCarry(this.#options.git, { folder: plan.project ?? plan.folder, repositories, outside: read, left, ...history && { history }, ...tree && { tree } }, scratch)
+        const carry = await captureCarry(this.#options.git, { folder: plan.project ?? plan.folder, repositories, outside: read, left, ...history && { history }, ...tree && { tree }, ...notes && { notes } }, scratch)
         if (carry.ref.sha256 !== plan.carry?.ref.sha256) await send(carry.ref, carry.file)
         progress?.done()
         plan.carry = { ref: carry.ref, manifest: carry.carry }

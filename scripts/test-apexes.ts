@@ -222,12 +222,13 @@ try {
   }
   const service = new Apexes(deps)
 
-  // A new Apex: its profile, its title and its plan, before it runs; a repeat of the key is the same Apex.
+  // A new Apex: its profile and its title, before it runs; a repeat of the key is the same Apex.
   const created = await service.create({ name: "Mobile", description: "The iOS and Android apps\nCovers: apps/mobile.\nNot: the API (Backend).", cwd: folder, harness: "claude", clientKey: "k1" }, "person")
   const mobile = accepted(created)
   assert.equal(store.apex(mobile.thread)?.name, "Mobile")
   assert.equal(store.thread(ThreadIdSchema.parse(mobile.thread))?.title, "Mobile", "its Thread is named for it")
-  assert.equal(readFileSync(join(root, "user", "apexes", mobile.thread, "PLAN.md"), "utf8"), seedPlan("Mobile", "The iOS and Android apps"))
+  // No placeholder notes: a plan of empty headings said nothing, and read to the person as an empty file. It writes its own at its first task.
+  assert.equal(existsSync(join(root, "user", "apexes", mobile.thread)), false, "making one writes no notes file")
   assert.equal(submitted.length, 0, "making an Apex runs no turn")
   assert.deepEqual(worktreeStarts, [mobile.conversation], "it starts in its own worktree: its integration branch, the person's checkout left theirs")
   assert.equal(store.apex(mobile.thread)?.owner?.kind, "person", "it is the person's, a seam for teams")

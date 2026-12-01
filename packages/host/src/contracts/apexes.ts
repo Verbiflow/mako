@@ -241,6 +241,8 @@ export interface RuleReading {
   folderName?: string
   memories: readonly Memory[]
   apex?: { name: string; rules?: string; finRules?: string }
+  /** For a Fin that leads Fins of its own, read as an Apex: the one it's a Fin of, whose Fin rules it follows too. */
+  above?: { name: string; finRules?: string }
   as: "apex" | "fin" | "thread"
 }
 
@@ -275,22 +277,24 @@ function memoryLines(memories: readonly Memory[], scope: MemoryScope): string[] 
 export function ruleParts(reading: RuleReading, budget = RULES_BUDGET_CHARS): RulePart[] {
   const folder = reading.folderName ?? "this folder"
   const apex = reading.apex?.name ?? APEX_WORD
-  const wanted: { layer: RuleLayer; text: string; memories: number }[] = []
-  const add = (layer: RuleLayer, rules: string | undefined, scope?: MemoryScope) => {
+  const wanted: { layer: RuleLayer; text: string; memories: number; owner: string }[] = []
+  const add = (layer: RuleLayer, rules: string | undefined, scope?: MemoryScope, owner = apex) => {
     const lessons = scope ? memoryLines(reading.memories, scope) : []
     const text = [rules?.trim(), lessons.length ? `Remembered:\n${lessons.join("\n")}` : undefined].filter(Boolean).join("\n\n")
-    wanted.push({ layer, text, memories: lessons.length })
+    wanted.push({ layer, text, memories: lessons.length, owner })
   }
   add("you", reading.you, "you")
   add("you-folder", reading.youFolder, "you-folder")
   add("folder", reading.folder, "folder")
+  // A Fin that leads Fins: the Fin rules of the one above it, then its own, the more specific.
+  if (reading.as === "apex" && reading.above) add("apex-fins", reading.above.finRules, undefined, reading.above.name)
   if (reading.as === "apex" && reading.apex) add("apex", reading.apex.rules)
   if (reading.as === "fin" && reading.apex) add("apex-fins", reading.apex.finRules)
   let left = budget
   const parts = new Map<RuleLayer, RulePart>()
   // The most specific first: what's left after it goes to the next more general one.
-  for (const { layer, text, memories } of [...wanted].reverse()) {
-    const part: RulePart = { layer, label: LABEL(layer, folder, apex), audience: AUDIENCE(layer, folder, apex), text, memories, chars: text.length, sent: text.length }
+  for (const { layer, text, memories, owner } of [...wanted].reverse()) {
+    const part: RulePart = { layer, label: LABEL(layer, folder, owner), audience: AUDIENCE(layer, folder, owner), text, memories, chars: text.length, sent: text.length }
     if (text.length > left) {
       if (left >= CUT_FLOOR) Object.assign(part, { text: `${text.slice(0, left - 1).trimEnd()}…`, sent: left, fit: "cut" as const })
       else Object.assign(part, { text: "", sent: 0, fit: "left-out" as const })
@@ -299,6 +303,35 @@ export function ruleParts(reading: RuleReading, budget = RULES_BUDGET_CHARS): Ru
     parts.set(layer, part)
   }
   return wanted.map(({ layer }) => parts.get(layer)!)
+}
+
+/** The section of RULES.md where corrections land, one dated line each. */
+export const LEARNED_HEADING = "## Learned"
+
+/**
+ * RULES.md with its Learned section last, holding only its lessons: a real model folding its first correction into the
+ * file's first rule with rules_edit put the heading between that rule and the next two, which then read as lessons.
+ * Every line under the heading that isn't a list item, one's indented continuation or blank goes back above it, in order,
+ * and a second Learned heading joins the first. A file without the heading is as it was.
+ */
+export function learnedLast(rules: string): string {
+  const lines = rules.split("\n")
+  if (!lines.some((line) => line.trim() === LEARNED_HEADING)) return rules
+  const above: string[] = []
+  const learned: string[] = []
+  let under = false
+  for (const line of lines) {
+    if (line.trim() === LEARNED_HEADING) {
+      under = true
+      continue
+    }
+    if (/^#{1,6}\s/.test(line)) under = false
+    if (!under) above.push(line)
+    else if (!line.trim() || /^\s*[-*]\s/.test(line) || (/^\s+\S/.test(line) && learned.length)) learned.push(line)
+    else above.push(line)
+  }
+  const head = above.join("\n").replace(/\n{3,}/g, "\n\n").trim()
+  return `${head ? `${head}\n\n` : ""}${LEARNED_HEADING}\n${learned.join("\n").replace(/\n{3,}/g, "\n\n")}`.trimEnd()
 }
 
 /** Each layer's standing line by its name (`RULE_LAYER_LINES`), where it has something to say. */
@@ -434,7 +467,10 @@ export function planText(plan: Plan): string {
   return `${out.join("\n").trimEnd()}\n`
 }
 
-/** A new Apex's plan: its name, its description's first line when it has one, and the six sections waiting for it to fill. */
+/**
+ * The plan builds before 2026-12 wrote for a new Apex before it wrote its own: its name, its description's first line, and
+ * six empty sections. A new Apex writes its own now; this tells the untouched ones apart, to tidy them away.
+ */
 export function seedPlan(name: string, line?: string): string {
   return planText({ title: name, ...(line && { intro: line }), sections: [] })
 }

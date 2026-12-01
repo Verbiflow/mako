@@ -17,7 +17,7 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { ThreadFileHistory } from "@mako/protocol"
-import { applyMoveCheckpoint, captureMoveCheckpoint, mergeReturned, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CheckpointTrees, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { applyMoveCheckpoint, captureMoveCheckpoint, mergeReturned, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type CheckpointTrees, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -189,6 +189,8 @@ export type CloudReturnsOptions = {
   followed?: { laid(cloudThread: string, path: string): Promise<MoveCheckpoint | undefined>; forget(cloudThread: string): Promise<void> }
   /** This Mac's journal takes the Thread's file history from the cloud (`Attribution.carryThreadHistory`); false while it isn't open. */
   carryHistory?(history: ThreadFileHistory): Promise<boolean>
+  /** This Mac takes the Thread's notes files as the cloud kept them (`Apexes.adoptNotes`): its plan and rules came back with it. */
+  carryNotes?(thread: string, notes: CarriedNotes): void
   /** The owner of the Thread's worktree writes, which the follow writes through too: every write here is one of its. */
   worktrees: CloudWorktrees
 }
@@ -766,6 +768,8 @@ export class CloudReturns {
         : { placed: [], removed: [], waiting: [], unsent: [], failed: [] }
       if (done.failed.length) hostWarn("returns", "files outside the worktree didn't come back to their places", { move: plan.move, failed: done.failed.map((each) => `${each.path}: ${each.why}`).join("; ").slice(0, 2_000) })
       const history = carried?.history ? (await this.#options.carryHistory?.(carried.history)) ?? false : undefined
+      // Its plan and rules as the cloud left them; a machine from before carries none, and those here stand.
+      if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files })
       const mine = landed.find((each) => each.mine)?.mine
       const apart = done.waiting.length + done.unsent.length > 0
       const outside: ReturnLanded["outside"] = {
