@@ -418,6 +418,27 @@ export class DeviceSlots {
     return mine
   }
 
+  /**
+   * The device's copy of the repository a slot last ran (`repos/<owner>/<repo>.git`, whole, most recently brought up
+   * to date), which a slot kept warm clones ahead (`MAKO_AGENT_PRECLONE`). Undefined while the device has none.
+   */
+  async #lastCopy(): Promise<string | undefined> {
+    const repos = join(this.#deps.home, "repos")
+    const owners: string[] = await readdir(repos).catch(() => [])
+    let latest: { path: string; at: number } | undefined
+    for (const owner of owners) {
+      const names: string[] = await readdir(join(repos, owner)).catch(() => [])
+      for (const name of names.filter((each) => each.endsWith(".git"))) {
+        const path = join(repos, owner, name)
+        if (!existsSync(join(path, "mako-ready"))) continue
+        const times = await Promise.all(["FETCH_HEAD", "mako-ready"].map((file) => stat(join(path, file)).then((found) => found.mtimeMs, () => 0)))
+        const at = Math.max(...times)
+        if (!latest || at > latest.at) latest = { path, at }
+      }
+    }
+    return latest?.path
+  }
+
   async #start(record: SlotRecord): Promise<void> {
     if (this.#running.has(record.id)) return
     const agent = join(this.#agents, record.agent, "agent.mjs")
@@ -440,6 +461,9 @@ export class DeviceSlots {
       // The device's copies of repositories, which a slot clones by reference to and keeps up to date for the next.
       MAKO_AGENT_REPOS: join(this.#deps.home, "repos"),
     }
+    // A slot kept warm clones ahead the repository its device last ran, from the device's copy.
+    const copy = record.want === "spare" ? await this.#lastCopy() : undefined
+    if (copy) env.MAKO_AGENT_PRECLONE = copy
     const log = join(folder, "agent.log")
     const child = this.#deps.spawn ? this.#deps.spawn(agent, [], { env, log }) : spawnAgent(node, agent, env, log)
     this.#running.set(record.id, child)
