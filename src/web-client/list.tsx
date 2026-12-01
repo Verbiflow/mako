@@ -12,19 +12,17 @@ import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
 import { RailRow } from "@/components/rail/rail-row"
 import { WorkGlyph } from "@/components/rail/work-status"
-import { finMarkState, motionOf } from "@/lib/live-mark-state"
+import { finMarkState } from "@/lib/live-mark-state"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { threadChildren, useAcp } from "@/state/acp-state"
 import { personAsks } from "@/state/fin-asks"
 import { createHook, createStore, shallowEqual } from "@/state/store"
 import { Avatar } from "@/components/ui/avatar"
 import { useRowFlip } from "@/components/rail/use-row-flip"
-import { LiveMark } from "@/components/ui/live-mark"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { chooseListView, LIST_VIEWS, LIST_VIEW_WORDS, useListView, type ListView } from "./list-view"
 import type { LiveMarkState } from "@/lib/live-mark-state"
 import { Spinner } from "@/components/ui/spinner"
-import { WebHarnessIcon } from "./harness-icon"
 import { MakoMark } from "@/components/ui/mako-mark"
 import { copyAge, formatRelative } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -47,7 +45,7 @@ import { RowMenu } from "./row-menu"
 import { shownTitle } from "./renames"
 import { rowDetail, type RowContext } from "./rows"
 import { foldThreads, projectOf, type ThreadStanding, type WebThread } from "./threads"
-import { webDefaultHarness, webHarnessLabel } from "./labels"
+import { webHarnessLabel } from "./labels"
 import { computerCount } from "./places"
 import { followedWays, listedMove, useMoves } from "./moves"
 import type { MoveWay } from "./move-progress"
@@ -463,9 +461,7 @@ function FinRow({ agent, ask, last, onOpen }: { agent: NativeAgent; ask: HungAsk
     >
       <span aria-hidden className="rail-branch" data-last={last || undefined} />
       <span className="web-row-mark">
-        <LiveMark kind="fin" state={finMarkState(state)} motion={motionOf(childLine(state))} label={childWord(state)}>
-          <WebHarnessIcon harness={agent.provider} />
-        </LiveMark>
+        <StatusDot state={finMarkState(state)} label={childWord(state)} />
       </span>
       {/* Its ask under its name, as the desk's rail draws it: beside, a question left the name a few letters. */}
       <span className="flex min-w-0 flex-1 flex-col py-1">
@@ -485,9 +481,7 @@ function PlacedFinRow({ thread, last, onOpen }: { thread: WebThread; last: boole
     <button ref={exit} type="button" onClick={onOpen} data-thread={thread.id} data-under={thread.apex?.thread} data-standing={thread.standing} aria-label={`${shownTitle(thread)}. ${detail.where ? `On ${detail.where}. ` : ""}${detail.text}.`} className={cn("web-fin-row", thread.quietSince && "opacity-60")}>
       <span aria-hidden className="rail-branch" data-last={last || undefined} />
       <span className="web-row-mark">
-        <LiveMark kind="fin" state={STANDING_MARK[thread.standing]}>
-          <WebHarnessIcon harness={thread.sessions[0]?.row.harness ?? webDefaultHarness()} />
-        </LiveMark>
+        <StatusDot state={STANDING_MARK[thread.standing]} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col py-1">
         <span className={cn("min-w-0 truncate text-ui", asks ? "text-foreground" : "text-foreground/65")}>{shownTitle(thread)}</span>
@@ -747,7 +741,7 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
               <ChevronRightIcon className={cn("size-3.5 transition-transform duration-200 ease-[var(--ease-out)]", apex.open && "rotate-90")} />
             </button>
           ) : null}
-          {apex?.finsWorking ? <span ref={observeVisibleAnimation} data-fins-working className="rail-spin spinner" aria-hidden /> : null}
+          {apex?.finsWorking && thread.standing !== "working" ? <span ref={observeVisibleAnimation} data-fins-working className="rail-spin spinner" aria-hidden /> : null}
           {Place ? <Place aria-hidden data-move-mark={detail.move} data-place={detail.move ? undefined : thread.quietSince ? "quiet" : detail.place} className={cn("size-3.5 shrink-0", detail.move ? "web-move-blink text-foreground" : "text-faint")} /> : null}
           {shown.workStatus ? <WorkGlyph status={shown.workStatus} className="size-3.5" /> : null}
           {flat || apex ? dot : null}

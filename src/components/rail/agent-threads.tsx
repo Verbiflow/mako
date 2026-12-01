@@ -1621,8 +1621,8 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
               <ApexMark className="size-2.5" />
             </span>
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="text-ui text-foreground/80">New Apex</span>
-              <span className="text-label leading-4 text-faint">Runs Fins for you, and says what needs you</span>
+              <span className="truncate text-ui text-foreground/80">New Apex</span>
+              <span className="truncate text-label leading-4 text-faint">Runs Fins and tells you what needs you</span>
             </span>
           </button>
         )}
