@@ -1257,6 +1257,8 @@ const inputs = {
   "mako:daemon-status": () => z.tuple([]),
   "mako:default-commit-prompt": () => z.tuple([]),
   "mako:delete-plugin": () => z.tuple([z.string()]),
+  "mako:device-access": () => z.tuple([]),
+  "mako:device-access-set": () => z.tuple([z.boolean()]),
   "mako:device-threads-set": () => z.tuple([z.string(), z.boolean()]),
   "mako:element-pick-cancel": () => z.tuple([z.string()]),
   "mako:element-pick-start": () =>
@@ -3687,6 +3689,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:daemon-status", "threads"],
   ["mako:default-commit-prompt", "git"],
   ["mako:delete-plugin", "tools"],
+  ["mako:device-access", "control"],
+  ["mako:device-access-set", "control"],
   ["mako:device-threads-set", "usage"],
   ["mako:element-pick-cancel", "control"],
   ["mako:element-pick-start", "control"],

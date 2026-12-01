@@ -2,6 +2,7 @@ import { useThreads } from "@/state/thread-store"
 import { useEffect, useMemo } from "react"
 import { XIcon } from "lucide-react"
 import { Devices, type MachineSheetProps } from "@/components/settings/devices"
+import { DeviceAccessPanel } from "@/components/settings/device-access"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { IconAction } from "@/components/ui/kit"
 import { useAcp } from "@/state/acp"
@@ -26,6 +27,7 @@ export function DevicesSection() {
   return (
     <div className="flex animate-enter flex-col gap-6" data-testid="devices-section">
       <AccountDevices state={account.state} cloud={account.cloud} />
+      <AccessFromElsewhere />
     </div>
   )
 }
@@ -109,6 +111,12 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       ssh={{ setups, refused, start: (input) => machineSetups.start(input), stop: (id) => machineSetups.stop(id) }}
     />
   )
+}
+
+/** This Mac's switch for Threads elsewhere and what they did here, the devices named as the account lists them. */
+function AccessFromElsewhere() {
+  const devices = useCloudAccount((store) => store.devices)
+  return <DeviceAccessPanel devices={devices?.list ?? []} label={localWords("this Mac")} />
 }
 
 /** Add a machine in a window: a dialog over Settings, closed by its cross, Escape or a click outside. */

@@ -151,8 +151,9 @@ const ALLOWED: readonly string[] = [
   "mako:simulators-record",
   "mako:simulators-release",
   "mako:simulators-watch",
-  // A Thread on another of the person's desktops controlling this one (`control.device(name)`, `RemoteControl`): the
-  // handler takes only a desktop's call, and acts only for a Thread the person gave full access.
+  // A Thread on another of the person's desktops, or one in the cloud through the account, controlling this one
+  // (`control.device(name)`, `RemoteControl`): the handler takes only a desktop's call or the account's own for a cloud
+  // Thread, refuses all while the person's switch here is off, and acts only for a Thread the person gave full access.
   "mako:control-remote",
 ]
 

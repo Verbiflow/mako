@@ -1,4 +1,5 @@
 import type { MachineSetup, MachineSetupCall, MachineSetupInput } from "@mako/host/contracts/machine-setups"
+import type { DeviceAccessView } from "@mako/host/contracts/device-access"
 import type { SyncFailureView, SyncStatus, SyncTier } from "@mako/host/contracts/sync-status"
 import { JOIN_WAIT_MS } from "@mako/host/contracts/account-devices"
 import { advanceFixtureClock } from "./fixture-clock"
@@ -64,6 +65,16 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     createdAt: minutesAgo(60 * 24 * 6),
     ...device,
   })
+  // What Threads elsewhere did on this Mac, as Settings › Devices lists it: a cloud Thread's command, pull and forward.
+  let access: DeviceAccessView = {
+    setting: { elsewhere: true },
+    recent: [
+      { at: minutesAgo(1), from: "cloud", via: "c-1", thread: "t-1", label: "Checkout flow", tier: "full", action: "net-open", what: "127.0.0.1:5173", outcome: "done", ms: 41 },
+      { at: minutesAgo(3), from: "cloud", via: "c-1", thread: "t-1", label: "Checkout flow", tier: "full", action: "xfer-manifest", what: "read ~/work/shop/fixtures", outcome: "done", ms: 220, bytes: 1_073_741_824 },
+      { at: minutesAgo(4), from: "cloud", via: "c-1", thread: "t-1", label: "Checkout flow", tier: "full", action: "exec", what: "npm run seed -- --token=***", outcome: "done", ms: 1_830 },
+      { at: minutesAgo(40), from: "cloud", via: "c-2", thread: "t-2", label: "Docs", tier: "auto", action: "exec", what: "ls ~/Downloads", outcome: "refused", why: "access auto", ms: 2 },
+    ],
+  }
   const threadsSaid = params.get("threads")
   const threadsLink: Partial<CloudDevice> = threadsSaid === "on" || threadsSaid === "off" ? { link: { up: true, at: minutesAgo(2), quiet: false, threads: threadsSaid } } : {}
   let others: CloudDevice[] = params.get("devices") === "one" ? [] : [
@@ -228,6 +239,11 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
       if (!machine?.link?.threads) return null
       machine.link = { ...machine.link, threads: on ? "on" : "off" }
       return { on, byDefault: true }
+    },
+    deviceAccess: async () => access,
+    deviceAccessSet: async (elsewhere: boolean) => {
+      access = { ...access, setting: { elsewhere } }
+      return access
     },
     cloudDeviceRemove: async (id: string) => {
       await new Promise((resolve) => setTimeout(resolve, 400))

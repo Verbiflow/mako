@@ -54,6 +54,28 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
   Below full access the person is asked (`AgentAskWant`). Sign-ins, access tiers, spend and sharing stay the
   person's own.
 
+## The person's devices
+
+A Thread here or in the cloud uses the person's other online devices through `control.device(name)` on
+`mako-computer`. Each fact sits in one layer:
+
+- **environment**: on a cloud machine, `CLOUD_MACHINE_INSTRUCTIONS` says the person's computers are reachable while
+  they're online, and what to ask for when one is offline or refuses.
+- **routes**: one line in `contracts/primer.ts` says when to use the device and when to stay put (below).
+- **tools**: `control-agent-docs.ts` says how: `d.run`/`d.start` for commands, `d.pull`/`d.push` for files and
+  folders, `d.forward` for its network, and its browser through `d.openTab`.
+- **the host enforces**: acting needs full access, the device's own switch in Settings › Devices can turn every
+  call from elsewhere off, and every call is written to that device's audit. Words never grant any of it.
+
+When to use the device rather than the cloud:
+
+- Use the device for what exists only there: its localhost, LAN and VPN services, its signed-in browser, its files,
+  and tools only it has (a simulator, a keychain-backed CLI).
+- Do everything else where the Thread runs: builds, tests and edits of the Thread's own checkout.
+- Long or unattended work on the device belongs to a Fin placed there (`agents_start place: device:<name>`), not to a
+  run held open from the cloud.
+- Browse as the person by driving their real browser on the device. Never ask them for cookies.
+
 ## The socket under the tools
 
 Words steer; the host enforces. The host's socket is the person's (mode 0600), so a Thread's agent with a shell
