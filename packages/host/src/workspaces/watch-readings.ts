@@ -25,7 +25,8 @@ export interface DeliveryListener {
  */
 export class WatchReadings {
   private readonly log: (message: string, fields: Record<string, string | number | boolean>) => void
-  private readonly watches = new Map<number, { root: string; ignore: string }>()
+  /** `shared`: a native watch (a Git marker, a folder), which libuv hears through the one FSEvents stream it keeps. */
+  private readonly watches = new Map<number, { root: string; ignore: string; shared: boolean }>()
   private child?: { pid?: number; since: number }
   private historyChild?: { pid?: number; since: number }
   private starts: WatchFootprint["starts"] = { first: 0, crash: 0, silence: 0, recovery: 0 }
@@ -46,8 +47,8 @@ export class WatchReadings {
     this.log = log
   }
 
-  watched(id: number, root: string, ignore: readonly string[]): void {
-    this.watches.set(id, { root, ignore: ignore.join("\0") })
+  watched(id: number, root: string, ignore: readonly string[], shared = false): void {
+    this.watches.set(id, { root, ignore: ignore.join("\0"), shared })
   }
 
   unwatched(id: number): void {
@@ -148,10 +149,16 @@ export class WatchReadings {
     this.log("slow history read", { ms: Math.round(ms), queuedMs: Math.max(0, Math.round(ms) - caughtUpMs - readMs), caughtUpMs, readMs, paths })
   }
 
-  /** FSEvents streams the watcher child holds: one per distinct folder and ignore list, as parcel shares them, and the canary's. */
+  /**
+   * FSEvents streams the watcher child holds: one per distinct folder and ignore list, as parcel shares them, the
+   * canary's, and libuv's one for every native watch. Counting each Git marker as a stream of its own read 124 streams
+   * on a Mac whose child held four.
+   */
   streams(): number {
-    const distinct = new Set([...this.watches.values()].map((watch) => `${watch.root}\u0000${watch.ignore}`)).size
-    return distinct ? distinct + 1 : 0
+    const watches = [...this.watches.values()]
+    const distinct = new Set(watches.filter((watch) => !watch.shared).map((watch) => `${watch.root}\u0000${watch.ignore}`)).size
+    const shared = watches.some((watch) => watch.shared) ? 1 : 0
+    return distinct + shared ? distinct + shared + 1 : 0
   }
 
   reading(): WatchFootprint {
