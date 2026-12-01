@@ -20,16 +20,16 @@ const IDLE_MS = 5 * 60_000
 /** The most connections one caller holds open at once. */
 const PER_CALLER = 128
 
-export const NetOpenSchema = z.object({
+const NetOpenSchema = z.object({
   action: z.literal("net-open"),
   host: z.string().min(1).max(253).default("127.0.0.1"),
   port: z.number().int().min(1).max(65_535),
   /** Bytes to send once connected, base64: a request's first bytes go with the open. */
   data: z.string().max(HELD_BYTES * 2).optional(),
 }).strict()
-export const NetReadSchema = z.object({ action: z.literal("net-read"), id: z.string().min(1).max(64), waitMs: z.number().int().min(0).max(READ_WAIT_MS).optional() }).strict()
-export const NetWriteSchema = z.object({ action: z.literal("net-write"), id: z.string().min(1).max(64), data: z.string().max(HELD_BYTES * 2), end: z.boolean().optional() }).strict()
-export const NetCloseSchema = z.object({ action: z.literal("net-close"), id: z.string().min(1).max(64) }).strict()
+const NetReadSchema = z.object({ action: z.literal("net-read"), id: z.string().min(1).max(64), waitMs: z.number().int().min(0).max(READ_WAIT_MS).optional() }).strict()
+const NetWriteSchema = z.object({ action: z.literal("net-write"), id: z.string().min(1).max(64), data: z.string().max(HELD_BYTES * 2), end: z.boolean().optional() }).strict()
+const NetCloseSchema = z.object({ action: z.literal("net-close"), id: z.string().min(1).max(64) }).strict()
 
 type Held = {
   id: string
@@ -139,7 +139,7 @@ export class TunnelEnds {
   }
 
   #wake(held: Held): void {
-    for (const wake of [...held.waiters]) wake()
+    for (const wake of held.waiters) wake()
   }
 
   #close(held: Held): void {
@@ -150,11 +150,11 @@ export class TunnelEnds {
   }
 
   closeOwner(owner: string): void {
-    for (const held of [...this.#held.values()]) if (held.owner === owner) this.#close(held)
+    for (const held of this.#held.values()) if (held.owner === owner) this.#close(held)
   }
 
   close(): void {
-    for (const held of [...this.#held.values()]) this.#close(held)
+    for (const held of this.#held.values()) this.#close(held)
   }
 }
 
@@ -293,10 +293,10 @@ export class Forwards {
   }
 
   closeOwner(owner: string): void {
-    for (const forward of [...this.#forwards.values()]) if (forward.owner === owner) this.#end(forward)
+    for (const forward of this.#forwards.values()) if (forward.owner === owner) this.#end(forward)
   }
 
   close(): void {
-    for (const forward of [...this.#forwards.values()]) this.#end(forward)
+    for (const forward of this.#forwards.values()) this.#end(forward)
   }
 }

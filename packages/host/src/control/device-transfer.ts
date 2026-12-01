@@ -45,11 +45,11 @@ const GEAR = (() => {
 /** A piece of a file: its SHA-256 (hex) and its size. */
 export type Piece = [hash: string, size: number]
 
-export const EntrySchema = z.discriminatedUnion("kind", [
+export const EntrySchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("dir"), path: z.string(), mode: z.number().int() }).strict(),
   z.object({ kind: z.literal("file"), path: z.string(), mode: z.number().int(), mtime: z.number(), size: z.number().int().min(0), pieces: z.array(z.tuple([z.string().regex(/^[0-9a-f]{64}$/), z.number().int().min(0)])) }).strict(),
   z.object({ kind: z.literal("link"), path: z.string(), target: z.string().max(4096) }).strict(),
-])
+]))
 export type Entry = z.infer<typeof EntrySchema>
 
 /** Cuts one file into pieces, reading it once. */
@@ -399,4 +399,4 @@ export function pageOf(entries: readonly Entry[], cursor: number): ManifestPage 
 }
 
 /** Entries cross as JSON: a manifest's page is read back by its schema. */
-export const EntriesSchema = z.array(EntrySchema).max(MANIFEST_PAGE)
+export const EntriesSchema = z.lazy(() => z.array(EntrySchema).max(MANIFEST_PAGE))

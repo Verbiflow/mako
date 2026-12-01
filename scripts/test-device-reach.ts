@@ -26,12 +26,13 @@ const root = mkdtempSync(join(tmpdir(), "mako-device-reach-"))
 const servers: Server[] = []
 const Answer = z.record(z.string(), z.json())
 const Moved = z.object({ path: z.string(), files: z.number(), bytes: z.number(), sent: z.number(), reused: z.number(), written: z.number(), removed: z.number(), ms: z.number(), mbps: z.number(), wireMbps: z.number() })
+const Listening = z.object({ port: z.number() })
 const Read = z.object({ job: z.string(), next: z.number(), output: z.string(), running: z.boolean(), exitCode: z.number().nullable().optional() })
 
 async function listen(server: Server): Promise<number> {
   servers.push(server)
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
-  return z.object({ port: z.number() }).parse(server.address()).port
+  return Listening.parse(server.address()).port
 }
 
 function same(a: string, b: string): void {

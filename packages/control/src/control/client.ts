@@ -1215,6 +1215,7 @@ const JobReadSchema = z.object({
 type JobRead = z.infer<typeof JobReadSchema>
 const TransferResultSchema = z.object({ path: z.string(), files: z.number(), bytes: z.number(), sent: z.number(), reused: z.number(), written: z.number(), removed: z.number(), ms: z.number(), mbps: z.number(), wireMbps: z.number() })
 const ForwardResultSchema = z.object({ local: z.string(), port: z.number(), to: z.string() })
+const ClosedSchema = z.object({ closed: z.boolean() })
 const ForwardListSchema = z.array(z.object({ local: z.string(), to: z.string(), connections: z.number(), up: z.number(), down: z.number() }))
 
 /** A command on another device: its shell line, folder (`~` is that device's home), extra environment and input. */
@@ -1431,7 +1432,7 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
     /** The forwards this Thread holds here, to any device, with what each carried. */
     forwards: async () => ForwardListSchema.parse(await onlyDevice("forwards")("forwards", {})),
     /** Closes the forward listening on `local` here. */
-    unforward: async (local: number) => z.object({ closed: z.boolean() }).parse(await onlyDevice("unforward")("unforward", { local })),
+    unforward: async (local: number) => ClosedSchema.parse(await onlyDevice("unforward")("unforward", { local })),
     /** Every device on the person's account, this one first (`you`), each with whether it's online now. */
     devices: async (): Promise<ControlDevice[]> => DeviceListSchema.parse(await local("devices", {})),
     /** The same control API on another of the person's devices; an offline one answers at once, never hangs. */

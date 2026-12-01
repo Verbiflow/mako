@@ -4,6 +4,8 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 import { closeHostChild, hostSpawn } from "../base/host-command.js"
+import { onWindows } from "../base/platform.js"
+import { endChildInput, writeChildInput } from "@mako/sessions/child-input"
 import type { JsonObject } from "../contracts/json.js"
 
 /*
@@ -31,7 +33,7 @@ export function onDevice(path: string): string {
   return path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(path)
 }
 
-export const ExecSchema = z.object({
+const ExecSchema = z.object({
   action: z.literal("exec"),
   cmd: z.string().min(1).max(64 * 1024),
   cwd: z.string().max(4096).optional(),
@@ -44,7 +46,7 @@ export const ExecSchema = z.object({
   timeoutMs: z.number().int().positive().max(24 * 3_600_000).optional(),
 }).strict()
 
-export const ExecReadSchema = z.object({
+const ExecReadSchema = z.object({
   action: z.literal("exec-read"),
   job: z.string().min(1).max(64),
   /** The offset in the job's output to read from: the `next` of the last read. */
@@ -52,8 +54,8 @@ export const ExecReadSchema = z.object({
   waitMs: z.number().int().min(0).max(WAIT_MS).optional(),
 }).strict()
 
-export const ExecWriteSchema = z.object({ action: z.literal("exec-write"), job: z.string().min(1).max(64), data: z.string().max(4 * 1024 * 1024), end: z.boolean().optional() }).strict()
-export const ExecStopSchema = z.object({ action: z.literal("exec-stop"), job: z.string().min(1).max(64) }).strict()
+const ExecWriteSchema = z.object({ action: z.literal("exec-write"), job: z.string().min(1).max(64), data: z.string().max(4 * 1024 * 1024), end: z.boolean().optional() }).strict()
+const ExecStopSchema = z.object({ action: z.literal("exec-stop"), job: z.string().min(1).max(64) }).strict()
 
 /** What a read answers: output from `from` to `next`, whether some was dropped before it, and the exit once it ended. */
 export type JobRead = {
@@ -95,7 +97,7 @@ export class DeviceJobs {
       if (!oldestEnded) throw new Error(`${JOBS_PER_CALLER} commands of this Thread are running here; stop one (exec-stop) before starting another.`)
       this.#drop(oldestEnded)
     }
-    const shell = process.platform === "win32" ? { file: process.env.ComSpec ?? "cmd.exe", args: ["/d", "/s", "/c", asked.cmd] } : { file: "/bin/sh", args: ["-c", asked.cmd] }
+    const shell = onWindows() ? { file: process.env.ComSpec ?? "cmd.exe", args: ["/d", "/s", "/c", asked.cmd] } : { file: "/bin/sh", args: ["-c", asked.cmd] }
     const child = hostSpawn(shell.file, shell.args, {
       cwd: asked.cwd ? onDevice(asked.cwd) : homedir(),
       env: { ...process.env, ...asked.env },
@@ -113,7 +115,6 @@ export class DeviceJobs {
     }
     child.stdout?.on("data", take)
     child.stderr?.on("data", take)
-    child.stdin?.on("error", () => undefined)
     const ended = (code: number | null, signalName: string | null) => {
       if (job.ended) return
       job.ended = { code, signal: signalName, at: Date.now() }
@@ -128,10 +129,10 @@ export class DeviceJobs {
       ended(127, null)
     })
     if (asked.timeoutMs) {
-      job.timeout = setTimeout(() => void this.stop(owner, job.id), asked.timeoutMs)
+      job.timeout = setTimeout(() => void this.stop(owner, { action: "exec-stop", job: job.id }), asked.timeoutMs)
       job.timeout.unref()
     }
-    if (asked.stdin !== undefined) child.stdin?.end(asked.stdin)
+    if (asked.stdin !== undefined) endChildInput(child, asked.stdin)
     return this.#read(job, 0, asked.waitMs ?? WAIT_MS, signal)
   }
 
@@ -140,16 +141,17 @@ export class DeviceJobs {
     return this.#read(this.#owned(owner, asked.job), asked.after, asked.waitMs ?? WAIT_MS, signal)
   }
 
-  write(owner: string, command: JsonObject) {
+  async write(owner: string, command: JsonObject) {
     const asked = ExecWriteSchema.parse(command)
     const job = this.#owned(owner, asked.job)
-    if (job.ended || !job.child.stdin || job.child.stdin.destroyed) throw new Error("That command has ended, or its input is closed.")
-    if (asked.end) job.child.stdin.end(asked.data)
-    else job.child.stdin.write(asked.data)
+    if (job.ended) throw new Error("That command has ended.")
+    if (asked.end) endChildInput(job.child, asked.data)
+    else await writeChildInput(job.child, asked.data)
     return { job: job.id, wrote: Buffer.byteLength(asked.data) }
   }
 
-  async stop(owner: string, id: string) {
+  async stop(owner: string, command: JsonObject) {
+    const id = ExecStopSchema.parse(command).job
     const job = this.#owned(owner, id)
     if (job.ended) return { job: id, stopped: false }
     await closeHostChild(job.child)
@@ -163,7 +165,7 @@ export class DeviceJobs {
   }
 
   #wake(job: Job): void {
-    for (const wake of [...job.waiters]) wake()
+    for (const wake of job.waiters) wake()
   }
 
   async #read(job: Job, after: number, waitMs: number, signal: AbortSignal): Promise<JobRead> {
@@ -208,10 +210,10 @@ export class DeviceJobs {
 
   /** Every job of an owner whose session closed. */
   closeOwner(owner: string): void {
-    for (const job of [...this.#jobs.values()]) if (job.owner === owner) this.#drop(job)
+    for (const job of this.#jobs.values()) if (job.owner === owner) this.#drop(job)
   }
 
   close(): void {
-    for (const job of [...this.#jobs.values()]) this.#drop(job)
+    for (const job of this.#jobs.values()) this.#drop(job)
   }
 }

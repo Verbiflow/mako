@@ -220,7 +220,7 @@ export class RemoteControlHost {
       case "exec": return this.#jobs.start(binding, command, signal)
       case "exec-read": return this.#jobs.read(binding, command, signal)
       case "exec-write": return this.#jobs.write(binding, command)
-      case "exec-stop": return this.#jobs.stop(binding, String(command.job))
+      case "exec-stop": return this.#jobs.stop(binding, command)
       case "net-open": return this.#tunnels.open(binding, command)
       case "net-read": return this.#tunnels.read(binding, command, signal)
       case "net-write": return this.#tunnels.write(binding, command)
@@ -306,7 +306,7 @@ export class RemoteControlHost {
 
 /** How much a call carried, for its audit line: a file's or a transfer's bytes. */
 function sizeOf(action: string, value: JsonValue): { bytes?: number } {
-  const bytes = z.object({ bytes: z.number() }).safeParse(value).data?.bytes
+  const bytes = SizedSchema.safeParse(value).data?.bytes
   return (action === "files" || action === "xfer-commit" || action === "xfer-manifest") && bytes !== undefined ? { bytes } : {}
 }
 
@@ -373,6 +373,11 @@ const UnforwardSchema = z.object({ action: z.literal("unforward"), local: z.numb
 const ManifestAnswerSchema = z.object({ id: z.string(), single: z.boolean(), bytes: z.number(), count: z.number(), entries: EntriesSchema, next: z.number().optional() })
 const PageAnswerSchema = z.object({ entries: EntriesSchema, next: z.number().optional() })
 const GotSchema = z.object({ pieces: z.array(z.tuple([z.string(), z.string()])), missing: z.array(z.string()).optional() })
+const PlannedSchema = z.object({ id: z.string() })
+const MissingSchema = z.object({ missing: z.array(z.string()) })
+const CommittedSchema = z.object({ files: z.number(), bytes: z.number(), removed: z.number() })
+/** What a call's answer says it carried, for its audit line. */
+const SizedSchema = z.object({ bytes: z.number() })
 
 /** Runs `work` on each item, `limit` at a time, in order of start; the first failure fails it all. */
 async function eachAtOnce<Item>(items: readonly Item[], limit: number, work: (item: Item) => Promise<void>): Promise<void> {
@@ -521,11 +526,11 @@ export class RemoteControl {
     if (!store) throw new Error("This host doesn't move folders.")
     const began = performance.now()
     const manifest = await store.manifest(this.#local(conversationId, asked.local), asked.exclude)
-    const { id } = z.object({ id: z.string() }).parse(await send({ action: "xfer-plan", dest: asked.path, ...(asked.replace && { replace: true }) }))
+    const { id } = PlannedSchema.parse(await send({ action: "xfer-plan", dest: asked.path, ...(asked.replace && { replace: true }) }))
     const missing = new Set<string>()
     for (let cursor: number | undefined = 0; cursor !== undefined;) {
       const page = store.page(manifest.id, cursor)
-      for (const hash of z.object({ missing: z.array(z.string()) }).parse(await send({ action: "xfer-entries", id, entries: page.entries })).missing) missing.add(hash)
+      for (const hash of MissingSchema.parse(await send({ action: "xfer-entries", id, entries: page.entries })).missing) missing.add(hash)
       cursor = page.next
     }
     const sizes = new Map<string, number>()
@@ -541,7 +546,7 @@ export class RemoteControl {
       }
       await send({ action: "xfer-put", pieces })
     })
-    const written = z.object({ files: z.number(), bytes: z.number(), removed: z.number() }).parse(await send({ action: "xfer-commit", id }))
+    const written = CommittedSchema.parse(await send({ action: "xfer-commit", id }))
     const ms = Math.round(performance.now() - began)
     return { path: asked.path, files: manifest.entries.filter((entry) => entry.kind === "file").length, bytes: manifest.bytes, sent, reused: manifest.bytes - sent, written: written.files, removed: written.removed, ms, mbps: mbps(manifest.bytes, ms), wireMbps: mbps(sent, ms) }
   }
