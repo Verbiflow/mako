@@ -15,6 +15,8 @@ import { liveVerb } from "../src/state/agent-activity"
 import { stoppedWorkWords } from "../src/state/prompt-delivery"
 import { setTurnFoldOpen, turnFoldKey } from "../src/state/turn-folds"
 import { TOOL_KINDS } from "@mako/sessions/tool-identity"
+import { FROM_AGENTS } from "@mako/host/contracts/children"
+import { foldedSeparator } from "@mako/host/contracts/live-conversations"
 
 /**
  * How a turn's work is drawn: one column of rows, a summary of what finished
@@ -304,6 +306,25 @@ assert.equal(relativeTo(undefined, "/work/app/x"), "/work/app/x")
     counts: [{ word: "working", count: 2 }, { word: "done", count: 1 }, { word: "failed", count: 1 }],
   })
   assert.deepEqual(groupAgentCalls(calls.slice(2)).map((item) => item.kind), ["call", "call"], "one agent alone is its own row")
+}
+
+// The person's message that went with Fins' news as one turn (`foldQueued`) is theirs: their own bubble, the Fins'
+// report its own card, never the person's words as plain text above the report as if a Fin had written them.
+{
+  const asked = "Are we running these evals on the remote machines or here?\n\nMainly the remote ones, of course"
+  const report = { report: "report:fin-1:done", fin: "fin-1", name: "render", harness: "codex", status: "done", line: "The comparison records are verified." }
+  const news = `${FROM_AGENTS}\n1 finished:\n  • "render" (Codex) done: The comparison records are verified.\nagents_read gives a report in full.\n\n<mako-reports>\n${JSON.stringify({ version: 1, reports: [report] })}\n</mako-reports>`
+  const sent = `${asked}${foldedSeparator("fins", at(-40))}${news}`
+  const exchange = exchangesOf([{ kind: "user", text: sent, at: at(0) }, text("t", "I'll check where each run went.")], false).at(-1)!
+  const html = draw(exchange)
+  const bubble = html.slice(html.indexOf("group/prompt"), html.indexOf("data-fin-reports"))
+  assert.ok(html.includes("group/prompt") && html.indexOf("group/prompt") < html.indexOf("data-fin-reports"), "the person's message first, as their own bubble")
+  assert.match(bubble, /Mainly the remote ones, of course/, "their words in their bubble")
+  assert.doesNotMatch(bubble, /comparison records/, "and only theirs")
+  assert.doesNotMatch(html, /<p class="whitespace-pre-wrap text-sm text-foreground">Are we running/, "never plain words beside the Fins' report")
+  const reports = html.slice(html.indexOf("data-fin-reports"))
+  assert.match(reports, /render/, "the Fin's report its own card")
+  assert.doesNotMatch(reports, /Mainly the remote ones/, "with none of the person's words")
 }
 
 // Words: every kind has a running verb, and a stop names what else it stopped.
