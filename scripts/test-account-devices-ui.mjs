@@ -165,6 +165,24 @@ async function checkWindow() {
   assert.equal(await evaluate(`document.querySelector('${DEVICES} [data-devices-note]').textContent`), "Removing a device signs it out within seconds, wherever it is.")
   await both("devices", [DEVICES])
 
+  // Use from elsewhere: this Mac's switch for Threads on other devices and in the cloud, and what they did here, newest
+  // first, each from where, which Thread and what, secrets masked, a refusal said.
+  const ACCESS = "[data-device-access]"
+  await until(`document.querySelectorAll('${ACCESS} [data-device-audit]').length === 4`, "what Threads elsewhere did here")
+  assert.match(await evaluate(`document.querySelector('${ACCESS}').innerText.replace(/\\n+/g, '\\n')`), /^Use from elsewhere\nThreads on your other devices and in the cloud can use this Mac\nOnly Threads at full access: commands, files, its network and its browser\. Each use is listed below\./)
+  const audit = await evaluate(`[...document.querySelectorAll('${ACCESS} [data-device-audit]')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())`)
+  const when = String.raw`(?:just now|\d+[mhd] ago)`
+  assert.match(audit[0], new RegExp(`^${when} Cloud · Checkout flow · 127\\.0\\.0\\.1:5173$`), JSON.stringify(audit))
+  assert.match(audit[1], new RegExp(`^${when} Cloud · Checkout flow · read ~/work/shop/fixtures$`), JSON.stringify(audit))
+  assert.match(audit[2], new RegExp(`^${when} Cloud · Checkout flow · npm run seed -- --token=\\*\\*\\*$`), JSON.stringify(audit))
+  assert.match(audit[3], new RegExp(`^${when} Cloud · Docs · ls ~/Downloads refused$`), JSON.stringify(audit))
+  assert.equal(await evaluate(`document.querySelector('${ACCESS} [role="switch"]').getAttribute('aria-checked')`), "true")
+  await both("device-access", [ACCESS])
+  await press(`${ACCESS} [role="switch"]`)
+  await until(`document.querySelector('${ACCESS} [role="switch"]').getAttribute('aria-checked') === 'false'`, "the switch off")
+  await press(`${ACCESS} [role="switch"]`)
+  await until(`document.querySelector('${ACCESS} [role="switch"]').getAttribute('aria-checked') === 'true'`, "the switch on again")
+
   // Remove asks first, and says what stops: the device's sign-in, wherever it is.
   await pressIn("gpu-rig", "Remove")
   await until(`Boolean(document.querySelector('${DEVICES} [data-device-stops]'))`, "the confirmation")
