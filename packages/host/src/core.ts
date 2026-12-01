@@ -593,6 +593,21 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       const quietAt = late.conversations?.scratchQuietSince(thread)
       return quietAt === undefined ? undefined : { quietAt, finishedAt: late.conversations?.finishedThreadAt(thread) }
     },
+    // The account as cold Threads' worktrees reach it: only on the cloud plan, signed in on this device.
+    coldAccount: () => {
+      const cloud = late.cloud
+      const { sendDeviceCheckpoint, deviceCheckpointBytes, readDeviceCheckpoint } = cloud ?? {}
+      if (!cloud || !sendDeviceCheckpoint || !deviceCheckpointBytes || !readDeviceCheckpoint) return undefined
+      return {
+        unavailable: async () => {
+          const blocked = await (cloud.cloudBlocked?.() ?? Promise.resolve("signed-out" as const)).catch(() => "signed-out" as const)
+          return blocked === "no-cloud" ? "Cold Threads go to your Mako cloud on the cloud plan." : blocked ? localWords("This Mac isn't signed in to the Mako cloud.") : undefined
+        },
+        send: async (checkpoint, file) => { await sendDeviceCheckpoint(checkpoint, file) },
+        heldBytes: (sha256) => deviceCheckpointBytes(sha256),
+        read: (sha256, file) => readDeviceCheckpoint(sha256, file),
+      }
+    },
     retirementUsers: async (path, thread) => [
       ...(late.conversations?.live.listed() ?? [])
         .filter(({ session }) => (session.connection === "connected" || session.connection === "starting" || session.status === "running" || session.status === "starting") && (session.cwd === path || session.cwd.startsWith(`${path}/`) || (thread !== undefined && store?.journalPlacement(session.id)?.thread === thread)))
@@ -2655,7 +2670,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     roots: storageRoots,
     collectors: () => [...harnesses.host.storage.list(), ...makoCollectors],
     // Each store judges its own folders; the fixture desk's workspaces have none.
-    reclaimers: () => [workspaces.scratch, workspaces.threadData, workspaces.appData, workspaces.retention, late.conversations?.snapshotBudget]
+    reclaimers: () => [workspaces.scratch, workspaces.threadData, workspaces.appData, workspaces.retention, late.conversations?.snapshotBudget, workspaces.cold]
       .filter((reclaimer) => reclaimer !== null && reclaimer !== undefined),
     budgetFile: join(environment.userRoot, "storage-budget.json"),
     emit,

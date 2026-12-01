@@ -101,7 +101,6 @@
   "packages/host/src/workspaces/app-probe.ts": 1,
   "packages/host/src/workspaces/owned-files.ts": 1,
   "packages/host/src/workspaces/snapshot-git.ts": 1,
-  "packages/host/src/workspaces/snapshots.ts": 1,
   "packages/host/src/workspaces/thread-processes.ts": 4,
   "packages/host/src/workspaces/thread-recipe.ts": 3,
   "packages/host/src/workspaces/watch-backend.ts": 1,

@@ -18,7 +18,7 @@ export function storageLowBytes(totalBytes: number): number {
  * data). `keep`: in use, holding work, or of an owner Mako can't read.
  */
 export type ReclaimClass = "now" | "approve" | "keep"
-export type ReclaimStore = "scratch" | "thread-data" | "app-data" | "worktrees" | "snapshots"
+export type ReclaimStore = "scratch" | "thread-data" | "app-data" | "worktrees" | "snapshots" | "cold"
 
 export interface ReclaimItem {
   /** `<store>:<path>`, stable between a preview and the removal it authorises. */

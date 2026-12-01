@@ -30,6 +30,8 @@ export function StorageFreeUp({ parts, plan, busy, days, onDays, onFree }: {
   const now = plan?.items.filter((item) => item.class === "now") ?? []
   const approve = plan?.items.filter((item) => item.class === "approve") ?? []
   const freeable = sum(now)
+  // The cold tier, on the cloud plan: Threads quiet past the days, whose worktrees go to the account as they stand.
+  const cold = now.filter((item) => item.store === "cold")
   const stays = Math.max(0, total - freeable - sum(approve))
   return (
     <div className="mb-3 bg-raised px-3 py-2.5" data-storage-free-up>
@@ -37,6 +39,7 @@ export function StorageFreeUp({ parts, plan, busy, days, onDays, onFree }: {
         <span className="text-ui text-foreground">{localWords("Kept on this Mac")} <span className="font-mono tabular-nums">{formatBytes(stays)}</span></span>
         <span className="text-label text-muted-foreground">Can go now <span className="font-mono tabular-nums">{plan ? formatBytes(freeable) : "…"}</span></span>
         <span className="text-label text-muted-foreground">With your OK <span className="font-mono tabular-nums">{plan ? formatBytes(sum(approve)) : "…"}</span></span>
+        {cold.length ? <span className="text-label text-muted-foreground" data-storage-cold>To your account <span className="font-mono tabular-nums">{formatBytes(sum(cold))}</span></span> : null}
         <span className="flex-1" />
         {days !== null ? (
           <label className="flex items-center gap-1.5 text-label text-muted-foreground">
@@ -50,6 +53,7 @@ export function StorageFreeUp({ parts, plan, busy, days, onDays, onFree }: {
       </div>
       <p className="mt-1 text-label text-faint">
         {localWords("Threads worked in within these days keep everything here. A finished Thread's worktree, scratch and build output go once it's quiet, and come back with its next message.")}
+        {cold.length ? localWords(" Older Threads' worktrees go to your Mako cloud as they stand, uncommitted work included, and come back with the next message.") : null}
       </p>
       {freeable > 0 ? (
         <div className="mt-2">

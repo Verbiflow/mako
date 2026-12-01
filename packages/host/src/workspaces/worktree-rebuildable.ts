@@ -11,7 +11,7 @@ import { join } from "node:path"
 const GENERATED_FOLDERS = new Set([
   "dist", "dist-electron", "dist-browser-extension", ".vite", ".vite-temp", ".next", ".nuxt", ".svelte-kit", ".turbo",
   ".parcel-cache", ".cache", "coverage", ".nyc_output", "target", "__pycache__", ".pytest_cache", ".mypy_cache",
-  ".ruff_cache", ".tox", ".gradle", "DerivedData", ".build", ".swiftpm",
+  ".ruff_cache", ".tox", ".gradle", "DerivedData", ".build", ".swiftpm", ".venv", "venv",
 ])
 const GENERATED_FILE = /(?:\.tsbuildinfo|\.pyc|\.pyo|^\.DS_Store)$/
 /** Past this many files an ignored folder's copies aren't compared, and it keeps its worktree. */

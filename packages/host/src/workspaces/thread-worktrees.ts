@@ -2,7 +2,8 @@ import { inSlices } from "@mako/sessions/slices"
 import { summaryRows, summaryTips, summaryChanges } from "./worktree-summary-rows.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
@@ -10,6 +11,8 @@ import type { ThreadStore } from "../threads/index.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
 import { WORKTREE_BRANCH_PREFIX as BRANCH_PREFIX, PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, worktreeCheckout, worktreeSlug, type RetiredRepository, type RetiredWork } from "../contracts/thread-worktrees.js"
 import { privateIgnored } from "./worktree-rebuildable.js"
+import { applyMoveCheckpoint, captureMoveCheckpoint } from "./move-checkpoint.js"
+import { MOVE_CHECKPOINT_MAX_BYTES, type MoveCheckpoint } from "@mako/protocol/moves"
 import type { GitDiff } from "../contracts/git-workspace-search.js"
 import type { ThreadWorktree, ThreadWorktrees as ThreadWorktreeList, WorktreeDetail, WorktreeInventory, WorktreeLanding, WorktreeBranch, WorktreeMergeCheck, WorktreeReview, WorktreeReviewFile, WorktreeStart, WorktreeStartPoint, WorktreeStep, WorktreeBranchPull, WorktreeSummary, WorktreeSummariesHeld, WorktreeSummaryChanges, WorktreeRemoval, WorktreeUpdate, RetiredWorktree, WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { inputsDigest, type PrepareStep } from "./thread-recipe.js"
@@ -452,6 +455,7 @@ export class ThreadWorktreeService {
   private readonly threads: ThreadStore
   /** Retired worktrees being made again now, by path (`restoreRetired`): a second asker joins the first. */
   private readonly restoring = new Map<string, Promise<WorktreeRestored | undefined>>()
+  private readCheckpoint: ((sha256: string, file: string) => Promise<void>) | undefined
   private readonly inUse: (path: string) => Promise<string[]>
   private readonly working: (path: string) => Promise<string[]>
   private readonly environment: ThreadEnvironmentEnd | undefined
@@ -2181,9 +2185,12 @@ export class ThreadWorktreeService {
    * conversations stay where they are, asleep in a folder that's gone, because the next thing to reach the Fin makes the
    * worktree again at that path (`restoreRetired`) and it goes on there, on its branch, never in the main checkout.
    */
-  async remove(path: string, retirement: boolean | "finished" = false): Promise<ThreadWorktreeList> {
+  async remove(path: string, retirement: boolean | "finished" = false, checkpoints?: ReadonlyMap<string, MoveCheckpoint>): Promise<ThreadWorktreeList> {
     const { attached, receipts, checkout, home, together } = await this.made(path)
-    const held = await this.held(checkout, together)
+    // A repository whose state the account holds whole (a cold Thread's, `cold-worktrees.ts`) goes even with work in it.
+    if (checkpoints && (retirement !== "finished" || together.some((worktree) => !checkpoints.has(worktree.path))))
+      throw new Error("Every repository of a checkout leaving with checkpoints needs its own; this checkout was kept.")
+    const held = await this.held(checkout, checkpoints ? [] : together)
     if (held) throw new Error(held)
     if (retirement === "finished") {
       if (!attached) throw new Error("Only a Thread's own worktree is made again by itself; this checkout was kept.")
@@ -2192,7 +2199,7 @@ export class ThreadWorktreeService {
       const repositories: RetiredRepository[] = []
       for (const worktree of together) {
         const row = rows.find((each) => each.path === worktree.path)
-        repositories.push(await this.retiredRepository(attached.thread, worktree, row?.branch ?? attached.branch, row?.base ?? attached.base))
+        repositories.push(await this.retiredRepository(attached.thread, worktree, row?.branch ?? attached.branch, row?.base ?? attached.base, checkpoints?.get(worktree.path)))
       }
       const [only] = repositories
       if (!only) throw new Error("The checkout has no repository to keep; it was kept.")
@@ -2328,14 +2335,39 @@ export class ThreadWorktreeService {
       await this.git.output(repoRoot, ["worktree", "remove", "--force", path]).catch(() => "")
       return { kind: "failed", why: `Git couldn't add it to ${repoRoot}: ${error instanceof Error ? error.message : "unknown error"}` }
     }
+    if (member.checkpoint) {
+      // A cold Thread's worktree: as it stood when it went, from the checkpoint the account keeps.
+      const laid = await this.layCheckpoint(path, member.checkpoint)
+      if (laid) {
+        await this.git.output(repoRoot, ["worktree", "remove", "--force", path]).catch(() => "")
+        return { kind: "failed", why: laid }
+      }
+      note = `${note}, with its uncommitted work and files as they were`
+    }
     return { kind: "made", ...(on && { on }), note, head: await this.git.readOutput(path, ["rev-parse", "HEAD"]) }
+  }
+
+  /** The checkpoint read from the account and laid over the worktree just made; why not, in words, when it can't be. */
+  private async layCheckpoint(path: string, checkpoint: MoveCheckpoint): Promise<string | undefined> {
+    if (!this.readCheckpoint) return localWords("its uncommitted work is in the Mako cloud, and this Mac isn't connected to it.")
+    const folder = await mkdtemp(join(tmpdir(), "mako-cold-"))
+    try {
+      const file = join(folder, "checkpoint.bundle")
+      await this.readCheckpoint(checkpoint.sha256, file)
+      await applyMoveCheckpoint(this.git, path, file, checkpoint)
+      return undefined
+    } catch (error) {
+      return `its uncommitted work couldn't be brought back from the Mako cloud: ${error instanceof Error ? error.message : String(error)}`
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
   }
 
   /**
    * One repository's worktree as a retirement keeps it. Its commits that are on no remote ref are kept by a ref of
    * Mako's (`retiredRef`), so neither deleting the branch nor Git's garbage collection takes them while it's gone.
    */
-  private async retiredRepository(thread: ThreadId, worktree: { path: string; repoRoot: string }, recorded: string, base: string): Promise<RetiredRepository> {
+  private async retiredRepository(thread: ThreadId, worktree: { path: string; repoRoot: string }, recorded: string, base: string, checkpoint?: MoveCheckpoint): Promise<RetiredRepository> {
     const head = await this.git.readOutput(worktree.path, ["rev-parse", "HEAD"])
     const branch = await this.git.output(worktree.path, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")
     const remotes = (await this.git.readOutput(worktree.path, ["remote"])).split("\n").filter(Boolean)
@@ -2345,7 +2377,24 @@ export class ThreadWorktreeService {
       pinned = retiredRef(thread)
       await this.git.output(worktree.repoRoot, ["update-ref", pinned, head])
     }
-    return { path: worktree.path, repoRoot: worktree.repoRoot, recorded, ...(branch && { branch }), head, base, ...(pinned && { pinned }) }
+    return { path: worktree.path, repoRoot: worktree.repoRoot, recorded, ...(branch && { branch }), head, base, ...(pinned && { pinned }), ...(checkpoint && { checkpoint }) }
+  }
+
+  /** Where a cold Thread's checkpoints are read back from (the account); without it a checkpointed worktree isn't made again. */
+  followColdCheckpoints(read: (sha256: string, file: string) => Promise<void>): void {
+    this.readCheckpoint = read
+  }
+
+  /**
+   * One repository of a cold Thread's checkout as it stands, as a move's checkpoint (`move-checkpoint.ts`): its commits no
+   * remote has, its index, its files, and the ignored files only it holds (`privateIgnored`), so nothing of it is lost
+   * when it goes. Installs and build output aren't carried; they're made again. Into `folder`, which the caller removes.
+   */
+  async coldCapture(worktree: ThreadWorktree, folder: string): Promise<{ checkpoint: MoveCheckpoint; file: string }> {
+    const entries = (await this.git.readOutput(worktree.path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])).split("\0").slice(0, -1)
+    const own = await privateIgnored(worktree.path, worktree.repoRoot, entries, (files) => this.heldObjects(worktree.path, files))
+    const captured = await captureMoveCheckpoint(this.git, worktree.path, folder, MOVE_CHECKPOINT_MAX_BYTES, undefined, undefined, own.map((entry) => entry.replace(/\/$/, "")))
+    return { checkpoint: captured.checkpoint, file: captured.file }
   }
 
   /** A project checkout's own folder, once its worktrees are set aside: what the recipe carried into it, deleted in the background. */

@@ -38,9 +38,16 @@ Ignored files don't hold a worktree when a build or tool makes them again:
 
 Anything else ignored keeps the worktree.
 
-## Cold, on the cloud plan (next stage, not built yet)
+## Cold, on the cloud plan
 
-This section is the design the next stage builds; today nothing is evicted for being cold.
+Built so far: **worktrees** (`workspaces/cold-worktrees.ts`).
+
+A worktree goes to the account when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and the ignored files only it holds. Installs and build output are not captured; they're made again.
+
+The checkpoint is sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The account's own size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message makes the checkout again from its branch and lays the checkpoint back. If the account can't be read, nothing is made and the record waits.
+
+Records, journals and Cursor stores follow the design below.
+
 
 Mako keeps its own copy of every harness transcript (session records).
 History therefore survives when the harness prunes its own files, and that copy is synced to the account.
@@ -80,7 +87,7 @@ Without the cloud plan nothing is cold: Mako never deletes the only copy of hist
 - Nothing unpushed goes, unless a ref of Mako's keeps it (with the person's OK) or the account holds a checkpoint of it.
 - Every store looks at an item again just before removing it. Removal moves the folder aside first, then deletes it.
 - Every removal is logged, and the last ones are listed in Settings › Storage.
-- A cold eviction will be reversible from the account.
+- A cold eviction is reversible from the account.
 - `npx tsx scripts/storage-dry-run.ts` reads a Mac's real stores and prints what each kind holds and what would go. It writes nothing.
 
 ## Where each store's rules live

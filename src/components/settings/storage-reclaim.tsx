@@ -16,12 +16,13 @@ const STORES = {
   "app-data": "Old data folder",
   worktrees: "Worktree",
   snapshots: "Rewind",
+  cold: "To your account",
 } satisfies Record<ReclaimStore, string>
 
 const CLASSES = {
   now: {
     title: "Safe to remove now",
-    body: "Archived or finished Threads' scratch, data and worktrees, and old rewind checkpoints. Nothing uses them, and they hold no uncommitted or unpushed work. Mako removes these by itself when the disk runs low.",
+    body: "Archived or finished Threads' scratch, data and worktrees, and old rewind checkpoints. Nothing uses them, and they hold no uncommitted or unpushed work. On the cloud plan, quiet Threads' worktrees too, which go to your account as they stand. Mako removes these by itself when the disk runs low.",
   },
   approve: {
     title: "Needs your OK",
