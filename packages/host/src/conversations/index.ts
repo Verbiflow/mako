@@ -1,7 +1,7 @@
 import { cloudFinLimits } from "./fin-capacity.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
-import { readSnapshotSettlement } from "./live-journal.js"
+import { SnapshotSettlementReader } from "./live-journal.js"
 import { edgeStopped, FIN_WORD, type LimitNoticeChoice } from "../contracts/agents.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
@@ -377,7 +377,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   }
   const workspaceSnapshots = new WorkspaceSnapshots(deps.git, join(dataRoot, "workspace-snapshots"))
   workspaceSnapshots.followHistory(workspaces.checkpointHistory)
-  workspaceSnapshots.followSettlement(() => readSnapshotSettlement(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false))
+  const settlement = new SnapshotSettlementReader(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false)
+  workspaceSnapshots.followSettlement(() => settlement.read())
   deps.jobs.every("settled rewind snapshot budget", 60 * 60_000, async () => {
     if ((await workspaceSnapshots.budget.settings()).mode === "evict") await workspaceSnapshots.budget.run()
   })
