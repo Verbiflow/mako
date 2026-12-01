@@ -1218,6 +1218,22 @@ const TransferRunningSchema = z.object({ running: z.literal(true), transfer: z.s
 const TransferAnswerSchema = z.union([TransferResultSchema, TransferRunningSchema])
 const ForwardResultSchema = z.object({ local: z.string(), port: z.number(), to: z.string() })
 const ClosedSchema = z.object({ closed: z.boolean() })
+const ForgotSchema = z.object({ forgot: z.number() })
+const CopySummarySchema = z.object({
+  name: z.string(),
+  kind: z.enum(["cookies", "aws", "gh"]),
+  from: z.string(),
+  expiresAt: z.string(),
+  files: z.record(z.string(), z.string()),
+  env: z.record(z.string(), z.string()).optional(),
+  cookies: z.number().optional(),
+  cookieNames: z.array(z.string()).optional(),
+  localStorage: z.number().optional(),
+  use: z.string(),
+})
+const CopySummariesSchema = z.array(CopySummarySchema)
+/** A copy of a device's sign-in kept for this Thread, as it describes itself: names, counts and paths, never values. */
+export type CopySummary = z.infer<typeof CopySummarySchema>
 const ForwardListSchema = z.array(z.object({ local: z.string(), to: z.string(), connections: z.number(), up: z.number(), down: z.number() }))
 
 /** A command on another device: its shell line, folder (`~` is that device's home), extra environment and input. */
@@ -1436,6 +1452,20 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
      */
     forward: async (options: { port: number; host?: string; listen?: number }): Promise<ForwardResult> =>
       ForwardResultSchema.parse(await onlyDevice("forward")("forward", { port: options.port, ...(options.host && { host: options.host }), ...(options.listen && { listen: options.listen }) })),
+    /**
+     * One site's cookies and local storage from the person's browser on that device, copied into this cloud machine's
+     * memory for this Thread alone: the answer names files and counts, never a value. Deleted after `ttlMinutes`
+     * (60 by default, 480 at most), on forget, or when the machine stops.
+     */
+    cookies: async (site: string, options: { browser?: string; ttlMinutes?: number } = {}): Promise<CopySummary> =>
+      CopySummarySchema.parse(await onlyDevice("cookies")("cookies", { site, ...(options.browser && { browser: options.browser }), ...(options.ttlMinutes && { ttlMinutes: options.ttlMinutes }) })),
+    /** One CLI credential from that device, as its own CLI gives it: an AWS profile ({aws}) or a GitHub host's token ({gh}). */
+    credential: async (which: { aws: string } | { gh: string }, options: { ttlMinutes?: number } = {}): Promise<CopySummary> =>
+      CopySummarySchema.parse(await onlyDevice("credential")("credential", { ...which, ...(options.ttlMinutes && { ttlMinutes: options.ttlMinutes }) })),
+    /** The copies this Thread holds here, by name, with when each is deleted. */
+    copies: async (): Promise<CopySummary[]> => CopySummariesSchema.parse(await onlyDevice("copies")("copies", {})),
+    /** Deletes one copy by name (cookies:github.com, aws:prod, gh:github.com), or every copy of this Thread's. */
+    forget: async (name?: string) => ForgotSchema.parse(await onlyDevice("forget")("forget", { ...(name && { name }) })),
     /** The forwards this Thread holds here, to any device, with what each carried. */
     forwards: async () => ForwardListSchema.parse(await onlyDevice("forwards")("forwards", {})),
     /** Closes the forward listening on `local` here. */

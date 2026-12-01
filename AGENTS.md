@@ -3528,6 +3528,24 @@ transfer's or a connection's steps is written to `<user root>/devices/audit.json
 with who, which Thread, its access, what (secrets masked, `maskSecrets`), the
 outcome, the time and the size, never the bytes (`test-device-reach.ts`).
 
+A cloud Thread may copy one of a device's sign-ins when its work must run in
+the cloud (`device-secrets.ts`): `d.cookies(site)` reads one site's cookies
+(values included) and local storage from the person's browser through Mako's
+browser control on the device (a task tab on `https://<site>`, closed after),
+and `d.credential({aws}|{gh})` takes one AWS profile as `aws configure
+export-credentials` exports it, or one GitHub host's token as `gh auth token`
+prints it; nothing else of either CLI or any credential store is read. The
+device's switch and full access are required, and its audit says "copied
+cookies and local storage of <site>" or the profile or host, never a value.
+The values cross host to host (`secret-cookies`, `secret-credential`, which a
+program can't call itself) into the cloud machine's `Vault`
+(`/dev/shm/mako-vault`, 0700, files 0600): a cookie jar and a storage state, an
+AWS credentials and config file, a token file. The program hears names, counts,
+paths and env names only. A copy is deleted at its time (an hour, at most
+eight), on `d.forget`, and whenever the machine's host starts or stops; a host
+with no vault (a Mac) refuses to copy and points at `d.run` on the device
+(`test-device-copies.ts`).
+
 MCP uses top-level await and persistent lexical bindings; first-use documentation
 comes from the worker, with `control.rewriteDocumentation()` after lost context.
 CLI exec still takes an async body with `return`; keep shared handles in `state`.

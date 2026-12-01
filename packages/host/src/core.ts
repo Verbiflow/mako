@@ -70,7 +70,7 @@ import type { LifecycleWork } from "./contracts/app-lifecycle.js"
 import { conversationNamed, openThreads, declareThreadMethods, declareUnreadRecordMethods, ThreadTitler } from "./threads/index.js"
 import type { Control, ControlService } from "./control/index.js"
 import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
-import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, RemoteControl, SimulatorTools, controlLine, controlLoad, controlVideoMedia, machineDeviceReach, type RemoteControlDeps } from "./control/load.js"
+import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, RemoteControl, SimulatorTools, controlLine, controlLoad, controlVideoMedia, machineDeviceReach, Vault, type RemoteControlDeps } from "./control/load.js"
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
@@ -2485,9 +2485,16 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       },
       call: async (device, channel, args) => (await deviceLink.call({ kind: "device", device: device.id, name: device.name }, channel, args)) ?? null,
     } : config.machineAgentFd !== undefined && !fixtureDesk ? machineDeviceReach(() => machineLink) : undefined
+    // A cloud machine keeps copies of a device's sign-ins in memory alone, none past this host (`Vault`).
+    const vault = config.machineAgentFd !== undefined && onLinux() ? new Vault("/dev/shm/mako-vault") : undefined
+    if (vault) {
+      void vault.wipe()
+      shell.stopping.signal.addEventListener("abort", () => void vault.wipe(), { once: true })
+    }
     const remoteControl = reach && new RemoteControl({
       ...reach,
       store: opened.transfers,
+      ...(vault && { vault }),
       caller: (conversationId) => {
         const thread = threads.store?.journalPlacement(conversationId)?.thread
         const session = live.session(conversationId)

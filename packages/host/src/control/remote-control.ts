@@ -10,6 +10,7 @@ import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { DeviceAuditEntry } from "../contracts/device-access.js"
 import { maskSecrets, type DeviceAccess } from "./device-access.js"
 import { DeviceJobs, onDevice } from "./device-exec.js"
+import { COPY_DEFAULT_MS, COPY_MOST_MS, CredentialCopySchema, exportCredential, exportSite, SiteCopySchema, SiteSchema, type Vault } from "./device-secrets.js"
 import { EntriesSchema, type Entry, type TransferStore } from "./device-transfer.js"
 import { Forwards, TunnelEnds } from "./device-tunnel.js"
 
@@ -103,7 +104,7 @@ const XferPutSchema = z.object({ action: z.literal("xfer-put"), pieces: z.array(
 const XferCommitSchema = z.object({ action: z.literal("xfer-commit"), id: z.string().min(1).max(64) }).strict()
 
 /** The actions this device's host answers itself, never a control session: commands, transfers, connections. */
-const HOST_ACTIONS = new Set(["files", "exec", "exec-read", "exec-write", "exec-stop", "xfer-manifest", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "xfer-commit", "net-open", "net-read", "net-write", "net-close"])
+const HOST_ACTIONS = new Set(["files", "exec", "exec-read", "exec-write", "exec-stop", "xfer-manifest", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "xfer-commit", "net-open", "net-read", "net-write", "net-close", "secret-cookies", "secret-credential"])
 
 /**
  * The actions whose every call is written down. The rest are the steps of one the audit already has (a command's
@@ -120,6 +121,9 @@ const AskedSchema = z.object({
   host: z.string().optional().catch(undefined),
   port: z.number().optional().catch(undefined),
   kind: z.string().optional().catch(undefined),
+  site: z.string().optional().catch(undefined),
+  aws: z.string().optional().catch(undefined),
+  gh: z.string().optional().catch(undefined),
   operation: z.looseObject({ kind: z.string(), language: z.string().optional(), source: z.string().optional() }).optional().catch(undefined),
 })
 
@@ -133,6 +137,8 @@ function asked(command: JsonObject): string | undefined {
     case "xfer-manifest": return `read ${said.path ?? ""}`.slice(0, 300)
     case "xfer-commit": return undefined
     case "net-open": return `${said.host ?? "127.0.0.1"}:${said.port ?? ""}`
+    case "secret-cookies": return `copied cookies and local storage of ${said.site ?? "?"}`
+    case "secret-credential": return said.aws !== undefined ? `copied AWS profile ${said.aws}` : `copied GitHub token for ${said.gh ?? "?"}`
     case "dispatch": {
       const operation = said.operation
       if (!operation) return undefined
@@ -226,6 +232,9 @@ export class RemoteControlHost {
       case "net-read": return this.#tunnels.read(binding, command, signal)
       case "net-write": return this.#tunnels.write(binding, command)
       case "net-close": return this.#tunnels.shut(binding, command)
+      // A sign-in copied to the caller's vault: only what the person's browser or CLI gives, never written down here.
+      case "secret-cookies": return exportSite(command, (each) => this.#session(binding, each, signal))
+      case "secret-credential": return exportCredential(command)
     }
     const store = this.#parts.store
     if (!store) throw new Error(`${this.#device()} doesn't move folders yet: update Mako there.`)
@@ -361,6 +370,8 @@ export interface RemoteControlDeps {
   quietSince?(deviceId: string): string | undefined
   /** The pieces this host keeps for transfers: a folder pulled or pushed is read and written through it. */
   store?: TransferStore
+  /** Where copies of a device's sign-ins are kept for this host's Threads (`Vault`): a cloud machine's, in memory. */
+  vault?: Vault
   /** How long a transfer's call waits before answering where it stands (`TRANSFER_WAIT_MS`); a test's is short. */
   transferWaitMs?: number
   now?(): number
@@ -375,6 +386,15 @@ const TRANSFER_KEPT_MS = 30 * 60_000
 /** Where a transfer stands while it runs: its size once its manifest is read, and the bytes that crossed so far. */
 type Progress = { bytes: number; sent: number }
 type HeldTransfer = { owner: string; what: string; began: number; progress: Progress; done: Promise<Moved>; moved?: Moved; failed?: string }
+const CookiesAskSchema = z.object({ action: z.literal("cookies"), site: SiteSchema, browser: z.string().max(200).optional(), ttlMinutes: z.number().int().positive().optional() }).strict()
+const CredentialAskSchema = z.object({ action: z.literal("credential"), aws: z.string().max(64).optional(), gh: z.string().max(253).optional(), ttlMinutes: z.number().int().positive().optional() }).strict()
+  .refine((asked) => (asked.aws === undefined) !== (asked.gh === undefined), "Name one credential: {aws: profile} or {gh: host}.")
+const ForgetSchema = z.object({ action: z.literal("forget"), name: z.string().max(300).optional() }).strict()
+/** A copy's time to live: an hour unless asked, at most eight. */
+const copyMs = (minutes: number | undefined) => {
+  const asked = minutes === undefined ? COPY_DEFAULT_MS : minutes * 60_000
+  return asked <= COPY_MOST_MS ? asked : COPY_MOST_MS
+}
 const TransferAskSchema = z.object({ action: z.literal("transfer"), transfer: z.string().min(1).max(64) })
 
 /** How many of a transfer's calls are on their way at once: the link's round trip is hidden behind the others'. */
@@ -524,6 +544,12 @@ export class RemoteControl {
 
   close(): void {
     this.#forwards.close()
+    void this.#deps.vault?.wipe()
+  }
+
+  #vaultOr(): Vault {
+    if (!this.#deps.vault) throw new Error("Copying a sign-in is for a Thread in the cloud. Here, run the work on that device instead: d.run({cmd}) or its browser through d.openTab.")
+    return this.#deps.vault
   }
 
   #local(conversationId: string, path: string): string {
@@ -609,6 +635,10 @@ export class RemoteControl {
     if (!caller) throw new Error("Only a Thread here reaches your other devices.")
     if (command.action === "forwards" || command.action === "unforward") return this.forwards(conversationId, command)
     if (command.action === "transfer") return this.#awaitTransfer(conversationId, TransferAskSchema.parse(command).transfer)
+    // A device's values come only to this host's vault, never into a Thread's program.
+    if (String(command.action).startsWith("secret-")) throw new Error("Copy a sign-in with d.cookies(site) or d.credential(...): its values go to this machine's vault, never into a program.")
+    if (command.action === "copies") return this.#deps.vault?.list(conversationId) ?? []
+    if (command.action === "forget") return { forgot: this.#deps.vault?.forget(conversationId, ForgetSchema.parse(command).name) ?? 0 }
     const now = this.#now()
     const named = ({ devices, current }: { devices: readonly AccountDevice[]; current: string }) => devices.find((each) => each.id !== current && each.name.toLowerCase() === name.toLowerCase())
     // The kept list serves a device it names as online; any other answer is the account's word now.
@@ -634,6 +664,18 @@ export class RemoteControl {
       case "push": {
         const asked = PushSchema.parse(command)
         return this.#transfer(conversationId, `push ${asked.local}`, (within, progress) => this.#push(conversationId, asked, (each) => send(each, within), progress))
+      }
+      case "cookies": {
+        const vault = this.#vaultOr()
+        const asked = CookiesAskSchema.parse(command)
+        const copy = SiteCopySchema.parse(await send({ action: "secret-cookies", site: asked.site, ...(asked.browser && { browser: asked.browser }) }))
+        return vault.keepSite(conversationId, device.name, copy, copyMs(asked.ttlMinutes))
+      }
+      case "credential": {
+        const vault = this.#vaultOr()
+        const asked = CredentialAskSchema.parse(command)
+        const copy = CredentialCopySchema.parse(await send({ action: "secret-credential", ...(asked.aws !== undefined ? { aws: asked.aws } : { gh: asked.gh ?? "" }) }))
+        return vault.keepCredential(conversationId, device.name, copy, copyMs(asked.ttlMinutes))
       }
       case "forward": {
         const asked = ForwardSchema.parse(command)
