@@ -46,7 +46,19 @@ A worktree goes to the account when its Thread is quiet past *N* days, nothing h
 
 The checkpoint is sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The account's own size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message makes the checkout again from its branch and lays the checkpoint back. If the account can't be read, nothing is made and the record waits.
 
-Journals and Cursor stores follow the design below.
+Measured on staging (2026-12-01; a test account with the cloud, a device joined to it, real uploads and downloads):
+
+| What the worktree held | Checkpoint | To the account | Back with the next message |
+| --- | --- | --- | --- |
+| A small change | 66 KB | 0.9–1.0 s | 0.5–0.7 s |
+| 20 MB of new files | 21 MB | 3.3–4.4 s | 1.4–1.6 s |
+| 80 MB of new files | 84 MB | 8.7–8.9 s | 3.9–4.2 s |
+
+Conversation journals stay on the Mac for now; opening a cold Thread reads them as before.
+
+**Whole history to the account.** On the cloud plan every captured session goes to the device's originals, not just the 7-day window's. The window goes first. The rest follows at 2 MiB/s and 20 sessions a minute, one push at a time. It waits on battery, in Low Power Mode, while other work keeps the cores busy, and for as long as the account's Retry-After asks. It resumes after a restart. Settings › Storage shows its progress while it runs.
+
+**Cursor SDK, on every plan.** Each agent keeps only its newest saved conversation (`cursor-sdk-collect.ts`). An ended Thread's agent goes once Mako's records hold it, read back identically, and comes back with the next message (`restoreKept`).
 
 
 Mako keeps its own copy of every harness transcript (session records).
