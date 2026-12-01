@@ -3061,6 +3061,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       // A start reads its own harness's profile under its new sign-in itself. On a machine, sign-ins come as it
       // enrols, just before its first start, and every harness's discovery at once doubled that start (2026-10-20).
       void shell.foreground.idle().then(() => harnesses.profiles.all(true)).catch(() => undefined)
+      // Work a harness held on a sign-out goes on with what the account just gave: a machine can't renew an access token
+      // the account's refresher retired, and waiting for the person to press Resume was "log in again" (2026-11-30).
+      for (const install of installed)
+        if (install.status === "installed") void late.conversations?.live.signInsRenewed(install.harness).catch((error: Error) => hostWarn("machine", "held work didn't go on with the account's sign-in", { harness: install.harness, error: error.message }))
       return installed
     },
     prefetchStart: async (harness) => {

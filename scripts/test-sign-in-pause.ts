@@ -213,6 +213,7 @@ try {
       await delay(30)
       assert.equal(sends, 7, `${label}: the unknown attempt is not replayed`)
       assert.equal(request(unknown)?.status, "failed")
+
       assert.equal(request(unknown)?.signIn, undefined)
 
       // Out of plan is not a sign-out: nothing pauses behind it.
@@ -290,11 +291,34 @@ try {
       assert.ok(!sent.slice(-2).some((text) => text.endsWith("removed while signed out")), `${label}: a removed message is never sent`)
       assert.equal(request(aRemoved, a)?.status, "canceled")
 
+      // A machine or a device's slot: its harness has an access token alone, and the account's refresher rotated it
+      // away. The credential the machine reads doesn't change (no refresh token, nothing of its own), so nothing would
+      // ever read as signed in again: once the account gives the sign-in again, the held work goes on by itself, at
+      // most three times for one hold, never "log in again" while the account holds a working one.
+      const m = randomUUID()
+      await live.start(provider, root, { conversationId: m })
+      await until(() => live.snapshot(m)?.session.status === "ready", `${label}: the machine's session is ready`)
+      mode = "accepted-sign-out"
+      const retired = randomUUID()
+      live.submit(m, retired, "work on a retired access token")
+      await until(() => signInPause(live.snapshot(m)!.requests) !== undefined, `${label}: held on the retired token`)
+      const beforeRenewed = sends
+      mode = "ok"
+      await live.signInsRenewed(provider)
+      await until(() => signInPause(live.snapshot(m)!.requests) === undefined && sends === beforeRenewed + 1, `${label}: the account's sign-in sends the held work on`)
+      mode = "refused-sign-out"
+      const stuck = randomUUID()
+      live.submit(m, stuck, "the account can't renew it either")
+      await until(() => signInPause(live.snapshot(m)!.requests) !== undefined, `${label}: held again`)
+      for (let renewed = 0; renewed < 5; renewed += 1) await live.signInsRenewed(provider)
+      await delay(30)
+      assert.ok(signInPause(live.snapshot(m)!.requests) !== undefined, `${label}: a sign-in the account can't renew either waits for the person`)
+
       const journalText = (await Promise.all((await readdir(journals, { recursive: true }))
         .map((file) => readFile(join(journals, file), "utf8").catch(() => "")))).join("")
       assert.ok(!journalText.includes("private-credential"), `${label}: credential revisions never reach the journal`)
       assert.ok(!JSON.stringify(live.snapshot(id)).includes("private-credential"))
     } finally { await live.stop(); unregister() }
   }
-  console.log("Sign-in pause: six/future harness descriptors; mid-turn sign-out holds the session's work, no auto-continue, new and edited input waits, Resume refused until sign-in, restart persistence, re-sign-out during Resume pauses again, double Resume admits one continuation then the queue in order, unknown outcome not replayed, plan failure not paused, refused first launch resumes into a fresh session, two sessions paused in separate outages resume separately without a second sign-in, a message removed while waiting never sends, no credential revision persisted. Native transports simulated.")
+  console.log("Sign-in pause: six/future harness descriptors; mid-turn sign-out holds the session's work, no auto-continue, new and edited input waits, Resume refused until sign-in, restart persistence, re-sign-out during Resume pauses again, double Resume admits one continuation then the queue in order, unknown outcome not replayed, plan failure not paused, refused first launch resumes into a fresh session, two sessions paused in separate outages resume separately without a second sign-in, a message removed while waiting never sends, a machine's held work goes on with the sign-in its account gives again (three tries a hold), no credential revision persisted. Native transports simulated.")
 } finally { mock.restoreAll(); syncBuiltinESMExports(); await rm(root, { recursive: true, force: true }) }
