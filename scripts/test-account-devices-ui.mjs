@@ -168,7 +168,7 @@ async function checkWindow() {
   // Remove asks first, and says what stops: the device's sign-in, wherever it is.
   await pressIn("gpu-rig", "Remove")
   await until(`Boolean(document.querySelector('${DEVICES} [data-device-stops]'))`, "the confirmation")
-  assert.match(await evaluate(`document.querySelector('${DEVICES} [data-device-stops]').textContent`), /^gpu-rig is signed out within seconds and can't be reached until it joins again\.$/)
+  assert.match(await evaluate(`document.querySelector('${DEVICES} [data-device-stops]').textContent`), /^gpu-rig is signed out within seconds and can't be reached until it joins again\. If this Mac set it up, Mako comes off it too, and Mako's sign-ins, keys and settings there are deleted\. Its Threads' history stays\.$/)
   await both("device-remove-confirm", [DEVICES])
   await pressIn("gpu-rig", "Remove")
   await until(`![...document.querySelectorAll('${DEVICES} [data-device-name]')].some((each) => each.textContent === 'gpu-rig')`, "the device removed")

@@ -282,6 +282,8 @@ function removalWords(device: DeviceRecord, runs: DeviceRuns | undefined): strin
   const parts = [`${device.name} is signed out within seconds and can't be reached until it joins again.`]
   if (runs?.threads) parts.push(`Its ${runs.threads === 1 ? "Thread leaves" : `${runs.threads} Threads leave`} your other devices and ${runs.threads === 1 ? "stays" : "stay"} on ${device.name}.`)
   if (runs?.fins) parts.push(`Its ${finsWord(runs.fins)} can't report until then.`)
+  // A machine this Mac set up over SSH has Mako taken off it as well (`MachineSetups.uninstall`).
+  if (deviceFamily(device.kind) === "machine") parts.push("If this Mac set it up, Mako comes off it too, and Mako's sign-ins, keys and settings there are deleted. Its Threads' history stays.")
   return parts.join(" ")
 }
 

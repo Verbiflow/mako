@@ -145,7 +145,9 @@ if [ "$step" = agents ]; then
   exit 0
 fi
 
-# Signs out and removes the device from the account, then stops and removes the host. The host's data (~/.mako) stays.
+# Signs out and removes the device from the account, then stops and removes the host, and of the host's data (~/.mako)
+# keeps only the person's own history: the Thread store, the sessions' records, what's remembered of them and the
+# attribution of their changes. Everything else goes, its secrets and every sign-in, key and setting the host kept.
 if [ "$step" = leave ]; then
   left=false
   if [ -x "$M/bin/mako-host" ]; then "$M/bin/mako-host" leave >/dev/null 2>&1 && left=true; stop_host; fi
@@ -156,6 +158,16 @@ if [ "$step" = leave ]; then
   if command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -q '# mako-host$'; then crontab -l 2>/dev/null | grep -v '# mako-host$' | crontab - 2>/dev/null || true; fi
   if [ "$(readlink "$HOME/.local/bin/mako-host" 2>/dev/null)" = "$M/bin/mako-host" ]; then rm -f "$HOME/.local/bin/mako-host"; fi
   rm -rf "$M"
+  data="$HOME/.mako"
+  if [ -d "$data" ]; then
+    for entry in "$data"/* "$data"/.[!.]*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      case "$(basename "$entry")" in
+        threads.sqlite|threads.sqlite-wal|threads.sqlite-shm|session-memory.sqlite|session-memory.sqlite-wal|session-memory.sqlite-shm|records|attribution) ;;
+        *) rm -rf "$entry" ;;
+      esac
+    done
+  fi
   printf 'MAKO-LEFT {"left":%s}\n' "$left"
   exit 0
 fi
