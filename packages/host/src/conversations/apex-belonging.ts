@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs"
-import { sameFolder } from "../base/real-folders.js"
 import { z } from "zod"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
@@ -192,7 +191,7 @@ export class ApexBelonging {
     if (!apex || !this.#deps.apexes().some((each) => each.thread === apexThread)) return []
     const now = this.#now()
     const newer = threads
-      .filter((each) => !each.apex && each.workedAt > apex.workedAt && now - each.workedAt < ELSEWHERE_MS && (!apex.folder || !each.folder || sameFolder(each.folder, apex.folder)))
+      .filter((each) => !each.apex && each.workedAt > apex.workedAt && now - each.workedAt < ELSEWHERE_MS && (!apex.folder || !each.folder || each.folder === apex.folder))
       .sort((left, right) => right.workedAt - left.workedAt)
     let judged = 0
     const found: ApexElsewhere[] = []

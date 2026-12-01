@@ -14,7 +14,6 @@ import {
   sessionPromptedAt,
   sessionTabFacts,
   sessionTabTitle,
-  stripTabTitle,
   useMinute,
   type OnScreen,
   type SessionTab,
@@ -33,7 +32,6 @@ import { pressTab } from "@/state/tab-drag"
 import { sameThreadStatus, threadStatus, useThreads, type ThreadStatus } from "@/state/threads"
 import { AGENT_TAB_ID, viewer } from "@/state/viewer"
 import { useWindowRoutes } from "@/state/window-routes"
-import { useThreadTitles } from "@/state/thread-titles"
 
 /** Only news belongs on a tab: running, waiting on background work, blocked, failed, or an answer you have not read. */
 function shownStatus(status: ThreadStatus, onScreen: boolean): ThreadStatus | null {
@@ -126,7 +124,6 @@ function SessionTabButton({
   selected,
   arrived,
   closable,
-  alone,
   menu,
   titles,
 }: {
@@ -135,8 +132,6 @@ function SessionTabButton({
   paneId: string
   selected: boolean
   arrived: boolean
-  /** Whether this is its Thread's only Session: its tab reads the Thread's name (`stripTabTitle`). */
-  alone: boolean
   /** Each of the strip's Sessions' titles by ID: a fork's tooltip names its parent. */
   titles: ReadonlyMap<string, string>
   /** False while this is the Thread's only Session: archiving it is archiving the Thread, from its row. */
@@ -145,8 +140,7 @@ function SessionTabButton({
   menu: boolean
 }) {
   const composerHarness = useThreads((state) => state.composerHarness)
-  const named = useThreadTitles((state) => (thread ? state.byThread[thread]?.title : undefined))
-  const title = tab.kind === "draft" && !selected ? "Draft" : stripTabTitle(tab, alone, named)
+  const title = tab.kind === "draft" && !selected ? "Draft" : sessionTabTitle(tab)
   const worked = useTabWorked(tab, thread, titles)
   // Its Thread's handle, last in the tab's tooltip, as its rail row's tip says it.
   const project = useWorktrees((state) => (tab.kind === "session" ? handleProject(tab.ref ?? { cwd: tab.presence?.cwd }, state.folderMap) : undefined))
@@ -253,9 +247,7 @@ export function SessionTabList({
   const current = onScreenTab(here)
   // A window that routes has no host of its own to archive a Session through, nor panes to open one in.
   const routed = useWindowRoutes((state) => state.routes !== null)
-  const sessions = tabs.filter((tab) => tab.kind === "session").length
-  const alone = sessions === 1
-  const closable = !routed && sessions > 1
+  const closable = !routed && tabs.filter((tab) => tab.kind === "session").length > 1
   const titles = useMemo(() => new Map(tabs.flatMap((tab) => (tab.kind === "session" ? [[tab.id, sessionTabTitle(tab)] as const] : []))), [tabs])
   return (
     <>
@@ -268,7 +260,6 @@ export function SessionTabList({
           selected={agentActive && tab.id === current}
           arrived={!initial.has(tab.id)}
           closable={closable}
-          alone={alone}
           menu={!routed}
           titles={titles}
         />

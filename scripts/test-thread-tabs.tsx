@@ -24,7 +24,7 @@ Object.assign(globalThis, {
 
 const { renderToStaticMarkup } = await import("react-dom/server")
 const { EMPTY_FOLD, foldThreads, foldedThreadState, presenceThreadStatus, sameFoldedThreadState, sessionRunning, sessionStateText } = await import("../src/lib/thread-fold")
-const { sessionTabTitle, stripTabTitle, threadSessionTabs } = await import("../src/state/thread-sessions")
+const { sessionTabTitle, threadSessionTabs } = await import("../src/state/thread-sessions")
 const { discardSessionDraft, leaveSessionDraft, putSessionDraft, rowThread, sessionDraftKey, threadGroupsStore } = await import("../src/state/thread-groups")
 const { threadArchiveKey } = await import("@mako/host/contracts/thread-lifecycle")
 const { rememberDraft } = await import("../src/state/drafts")
@@ -187,12 +187,6 @@ assert.deepEqual(
   ["Fix rail flicker", "Codex", "OpenCode"],
   "an untitled Session's tab names its agent, so two new ones never share a name"
 )
-// A Thread's only Session is the Thread: renamed, or made an Apex with a name, its tab says the new name at once. One
-// of several keeps its Session's own title.
-const lone = whileStarting[0]!
-assert.equal(stripTabTitle(lone, true, "Greeter"), "Greeter", "a lone tab reads its Thread's name")
-assert.equal(stripTabTitle(lone, false, "Greeter"), sessionTabTitle(lone), "one of several keeps its Session's title")
-assert.equal(stripTabTitle(lone, true, undefined), sessionTabTitle(lone), "a Thread with no name of its own: its Session's title")
 
 /* New tab lifecycle ------------------------------------------------------- */
 
@@ -244,18 +238,6 @@ const alone = renderToStaticMarkup(
   </TooltipProvider>
 )
 assert.doesNotMatch(alone, /aria-label="Archive /, "a Thread's only Session is archived from its row, as the Thread")
-// Renamed, or made an Apex with a name: the lone tab reads it at once, as the Thread's row does.
-const { applyThreadTitles } = await import("../src/state/thread-titles")
-applyThreadTitles([{ thread, title: "Greeter", source: "user" }])
-const renamed = renderToStaticMarkup(
-  <TooltipProvider>
-    <div role="tablist">
-      <SessionTabList tabs={tabs.filter((tab) => tab.id !== second)} here={{ thread, session: first }} paneId="main" agentActive />
-    </div>
-  </TooltipProvider>
-)
-assert.match(renamed, />Greeter</, "the lone tab takes the Thread's new name")
-assert.doesNotMatch(renamed, />Fix rail flicker</)
 
 discardSessionDraft(thread)
 assert.equal(threadGroupsStore.get().drafts[thread], undefined)

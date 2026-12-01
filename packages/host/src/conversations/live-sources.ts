@@ -1,5 +1,4 @@
 import { statSync } from "node:fs"
-import { withinFolder } from "../base/real-folders.js"
 import { join } from "node:path"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
@@ -1149,7 +1148,7 @@ function turnItem(entry: Entry): string {
   }
 }
 
-/** Whether `cwd` is `folder` or below it, however either is spelled (`withinFolder`). */
+/** Whether `cwd` is `folder` or below it. */
 function insideFolder(cwd: string | undefined, folder: string): boolean {
-  return withinFolder(cwd, folder)
+  return cwd !== undefined && (cwd === folder || cwd.startsWith(`${folder}/`))
 }

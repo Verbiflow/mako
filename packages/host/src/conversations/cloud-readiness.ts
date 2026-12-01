@@ -1,5 +1,4 @@
 import { autoContinueOp, type QuietNote } from "@mako/protocol/handoff"
-import { sameFolder } from "../base/real-folders.js"
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
@@ -249,8 +248,8 @@ export class CloudReadiness {
     const entries = await this.#load()
     const entry = entries[thread]
     if (!entry) return undefined
-    if (!sameFolder(entry.folder, folder) || !sameRepository(entry.repository, repository)) {
-      hostLog("readiness", "a move didn't take a cloud Thread standing by for another folder or branch", { thread, cloudThread: entry.cloudThread, folderMoved: !sameFolder(entry.folder, folder), stoodBy: entry.repository.branch ?? "its default", moves: repository.branch ?? "its default" })
+    if (entry.folder !== folder || !sameRepository(entry.repository, repository)) {
+      hostLog("readiness", "a move didn't take a cloud Thread standing by for another folder or branch", { thread, cloudThread: entry.cloudThread, folderMoved: entry.folder !== folder, stoodBy: entry.repository.branch ?? "its default", moves: repository.branch ?? "its default" })
       return undefined
     }
     if (Date.now() - entry.at > READY_FRESH_MS) {
@@ -495,7 +494,7 @@ export class CloudReadiness {
     }
     const entries = await this.#load()
     let entry = entries[plan.thread]
-    if (!entry || !sameFolder(entry.folder, plan.folder) || !sameRepository(entry.repository, plan.repository)) {
+    if (!entry || entry.folder !== plan.folder || !sameRepository(entry.repository, plan.repository)) {
       entry = { cloudThread: this.#options.newCloudThread(), folder: plan.folder, repository: plan.repository, at: Date.now() }
       entries[plan.thread] = entry
       await this.#save()

@@ -4,7 +4,6 @@ import { basename, join } from "node:path"
 import { z } from "zod"
 import { hostLog } from "../base/host-log.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
-import { sameFolder } from "../base/real-folders.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import { ACCESS_LADDER, APEX_WORD, FIN_WORD, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
 import {
@@ -724,7 +723,7 @@ export class Apexes {
       if (this.deps.archived?.(found.conversation)) { refuse("archived"); continue }
       if (store.apex(found.thread) || store.edges().children(found.thread).some((child) => child.closedAt === undefined)) { refuse("is-apex"); continue }
       const folder = this.folderOf(found.conversation)
-      if (apexFolder && folder && !sameFolder(folder, apexFolder)) { refuse("other-folder", { folder: basename(folder) }); continue }
+      if (apexFolder && folder && folder !== apexFolder) { refuse("other-folder", { folder: basename(folder) }); continue }
       const tier = sessionAccessTier(this.deps.live.session(found.conversation))
       if (tier && apexTier && ACCESS_LADDER.indexOf(tier) > ACCESS_LADDER.indexOf(apexTier) && !confirm) {
         refuse("access-wider", { access: accessWords(tier), apexAccess: accessWords(apexTier) }, true)
@@ -1048,7 +1047,7 @@ export class Apexes {
     return file.memories.flatMap((raw) => {
       const memory = MemorySchema.safeParse(raw).data
       if (!memory) return []
-      return memory.scope === "you" || sameFolder(memory.folder, folder) ? [memory] : []
+      return memory.scope === "you" || memory.folder === folder ? [memory] : []
     })
   }
 
@@ -1058,7 +1057,7 @@ export class Apexes {
     const thread = this.threadOf(conversation)
     const folder = this.folderOf(conversation)
     const file = this.layers()
-    const own = folder ? file.folders[folderKey(file.folders, folder)] : undefined
+    const own = folder ? file.folders[folder] : undefined
     const base = {
       ...(file.you?.trim() && { you: file.you }),
       ...(own?.you?.trim() && { youFolder: own.you }),
@@ -1206,7 +1205,7 @@ export class Apexes {
     const file = this.layers()
     const texts = {
       you: file.you ?? "",
-      ...(folder && { "you-folder": file.folders[folderKey(file.folders, folder)]?.you ?? "", folder: file.folders[folderKey(file.folders, folder)]?.shared ?? "" }),
+      ...(folder && { "you-folder": file.folders[folder]?.you ?? "", folder: file.folders[folder]?.shared ?? "" }),
       apex: own.rules ?? "",
       "apex-fins": own.finRules ?? "",
     } satisfies ApexRulesReading["texts"]
@@ -1228,11 +1227,10 @@ export class Apexes {
     if (layer === "you") file.you = words || undefined
     else {
       if (!at.folder) return { refused: "invalid", why: "Name the folder these rules are for." }
-      const key = folderKey(file.folders, at.folder)
-      const folder = { ...file.folders[key] }
+      const folder = { ...file.folders[at.folder] }
       if (layer === "you-folder") folder.you = words || undefined
       else folder.shared = words || undefined
-      file.folders[key] = folder
+      file.folders[at.folder] = folder
     }
     this.saveLayers(file)
     this.deps.emit({ type: "apex-rules" })
@@ -1248,13 +1246,13 @@ export class Apexes {
     if (input.scope !== "you" && !input.folder) return { refused: "invalid", why: "This Thread has no folder to keep it in: save it to scope you." }
     const file = this.layers()
     const now = this.now()
-    const same = (memory: Memory) => memory.scope === input.scope && (memory.folder === input.folder || sameFolder(memory.folder, input.folder)) && memory.topic.toLowerCase() === topic.toLowerCase()
+    const same = (memory: Memory) => memory.scope === input.scope && (memory.folder ?? "") === (input.folder ?? "") && memory.topic.toLowerCase() === topic.toLowerCase()
     const memories = file.memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
     const before = memories.find(same)
     const id = before?.id ?? namedUuid(`memory:${input.scope}:${input.folder ?? ""}:${topic.toLowerCase()}`)
     const next: Memory = { id, scope: input.scope, ...(input.folder && input.scope !== "you" && { folder: input.folder }), topic, lesson, savedAt: before?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }) }
     let kept = [...memories.filter((memory) => !same(memory)), next]
-    const scoped = kept.filter((memory) => memory.scope === next.scope && (memory.folder === next.folder || sameFolder(memory.folder, next.folder))).sort((a, b) => a.confirmedAt - b.confirmedAt)
+    const scoped = kept.filter((memory) => memory.scope === next.scope && memory.folder === next.folder).sort((a, b) => a.confirmedAt - b.confirmedAt)
     if (scoped.length > MEMORY_KEPT) kept = kept.filter((memory) => memory !== scoped[0])
     file.memories = kept
     this.saveLayers(file)
@@ -1275,7 +1273,7 @@ export class Apexes {
   /** The person's own layers for a folder, as Settings edits them. */
   personLayers(folder?: string): PersonLayers {
     const file = this.layers()
-    const own = folder ? file.folders[folderKey(file.folders, folder)] : undefined
+    const own = folder ? file.folders[folder] : undefined
     return { you: file.you ?? "", youFolder: own?.you ?? "", folder: own?.shared ?? "", memories: this.memories(file, folder) }
   }
 
@@ -1482,11 +1480,6 @@ function changedDescription(before: ApexProfile | undefined, change: ApexChange)
   if (!line) return kept
   const more = descriptionParts(kept)?.more
   return more ? `${line}\n${more}` : line
-}
-
-/** The key the person's rules for `folder` are kept under: the one already there for the same folder however it was spelled, else `folder`. */
-function folderKey<Kept>(folders: Readonly<Record<string, Kept>>, folder: string): string {
-  return folder in folders ? folder : Object.keys(folders).find((key) => sameFolder(key, folder)) ?? folder
 }
 
 /** Words a Fin's name leaves out of its Thread's title. */

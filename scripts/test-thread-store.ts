@@ -189,41 +189,6 @@ function symlinkedRoots(): void {
   threads.close()
 }
 
-/**
- * A Fin's session file named before its folder exists: a harness writes its sessions into a dated folder it makes on
- * the day's first session, and a Fin's journal names the file as its run starts. Under a home reached through a symlink
- * (macOS's /tmp is /private/tmp), the journal's path resolved nothing while the catalog, listing the file once it was
- * written, read the real one, so it filed the Fin's own session as a Thread of its own, titled with Mako's brief.
- */
-function sessionFolderMadeLater(): void {
-  const real = join(root, "native", "real-home")
-  mkdirSync(join(real, ".codex", "sessions"), { recursive: true })
-  const home = join(root, "native", "linked-home")
-  symlinkSync(real, home)
-  const file = join(home, ".codex", "sessions", "2026", "11", "30", "rollout-fin-1.jsonl")
-  const threads = store("folder-made-later")
-  const fin = threads.registerJournal(journal({ harness: "codex", bindings: [{ provider: "codex", nativeId: "fin-1", path: file }] }), migration)
-  mkdirSync(join(real, ".codex", "sessions", "2026", "11", "30"), { recursive: true })
-  writeFileSync(join(real, ".codex", "sessions", "2026", "11", "30", "rollout-fin-1.jsonl"), "{}\n")
-  const listed = realpathSync(file)
-  assert.equal(threads.resolveRefs([row("codex", "fin-1", listed)], catalog).get(listed)?.session, fin.session, "the catalog's row is the Fin's own session, not a Thread of its own")
-  // Every harness alike: a per-project folder made on the first session there, and a session inside a database.
-  const claudeFile = join(home, ".claude", "projects", "-work-site", "fin-2.jsonl")
-  const claudeFin = threads.registerJournal(journal({ harness: "claude", bindings: [{ provider: "claude", nativeId: "fin-2", path: claudeFile }] }), migration)
-  mkdirSync(join(real, ".claude", "projects", "-work-site"), { recursive: true })
-  writeFileSync(join(real, ".claude", "projects", "-work-site", "fin-2.jsonl"), "{}\n")
-  const claudeRow = realpathSync(claudeFile)
-  assert.equal(threads.resolveRefs([row("claude", "fin-2", claudeRow)], catalog).get(claudeRow)?.session, claudeFin.session)
-  const database = join(home, ".local", "share", "opencode", "opencode.db")
-  const dbFin = threads.registerJournal(journal({ harness: "opencode", bindings: [{ provider: "opencode", nativeId: "fin-3", path: `${database}#fin-3` }] }), migration)
-  mkdirSync(join(real, ".local", "share", "opencode"), { recursive: true })
-  writeFileSync(join(real, ".local", "share", "opencode", "opencode.db"), "")
-  const dbRow = `${realpathSync(database)}#fin-3`
-  assert.equal(threads.resolveRefs([row("opencode", "fin-3", dbRow)], catalog).get(dbRow)?.session, dbFin.session)
-  assert.equal(threads.conflicts.length, 0)
-  threads.close()
-}
-
 function ancestry(): void {
   const threads = store("ancestry")
   const parent = journal({ harness: "claude", threadPath: "/claude/a/parent.jsonl", bindings: [{ provider: "claude", nativeId: "parent", path: "/claude/a/parent.jsonl" }] })
@@ -706,7 +671,6 @@ try {
   distinctStores()
   claudeAliases()
   symlinkedRoots()
-  sessionFolderMadeLater()
   ancestry()
   retiredDelegation()
   handoffAndCatalogFirst()
