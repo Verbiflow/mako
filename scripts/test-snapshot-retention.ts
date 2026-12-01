@@ -26,6 +26,7 @@ import {
   SnapshotRetentionPolicySchema,
   type SnapshotRecord,
 } from "@mako/host/workspaces/snapshot-retention"
+import { SnapshotCatalog } from "@mako/host/workspaces/snapshot-catalog"
 import { importSnapshotObjects } from "@mako/host/workspaces/snapshot-git"
 
 const gitRunner = new Git()
@@ -292,7 +293,7 @@ try {
         .run(record.id, JSON.stringify(record))
     }
     const options = {
-      db: backlog,
+      catalog: new SnapshotCatalog(backlog),
       root: join(root, "backlog"),
       scope: cwd,
       gitDir: join(cwd, ".git"),

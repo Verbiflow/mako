@@ -9,7 +9,9 @@ import type { ReclaimClass, ReclaimItem } from "../contracts/storage.js"
 
 interface Deps {
   root: string
-  records(): SnapshotRecord[]
+  /** Every record, from the catalog's copy: asked many times a pass, so it parses nothing. */
+  records(): readonly SnapshotRecord[]
+  record(id: string): SnapshotRecord | undefined
   /** Includes running turns, preview leases, pending restores and retirement intents. */
   protectedIds(): ReadonlySet<string>
   settlement(): SnapshotSettlement | Promise<SnapshotSettlement>
@@ -22,6 +24,11 @@ interface Deps {
  * turn of every conversation; preview-only, one Mac's checkpoints reached 20.6 GB, mostly of turns weeks old.
  */
 const defaults: SnapshotBudgetSettings = { mode: "evict", maxBytes: 8 * 1024 ** 3 }
+/**
+ * How long a checkpoint whose eviction was refused (its retirement threw) waits before a pass tries it again. A pass
+ * at every capture tried the same 64 refused ones each time, each with Git processes under its workspace's index lock.
+ */
+const REFUSED_RETRY_MS = 60 * 60_000
 
 /** One payload budget over all conversations/repositories in this host profile. */
 export class SnapshotBudget {
@@ -38,6 +45,10 @@ export class SnapshotBudget {
   #reservedBytes = 0
   #closed = false
   #timer: NodeJS.Timeout | undefined
+  /** When each checkpoint's eviction was last refused. */
+  #refused = new Map<string, number>()
+  /** Whether each workspace is blocked, by the settlement evidence that says so: each pass asks it of every record. */
+  #blocked = new WeakMap<SnapshotSettlement, Map<string, boolean>>()
   constructor(deps: Deps) { this.#deps = deps }
   async settings(): Promise<SnapshotBudgetSettings> {
     this.#load ??= (async () => {
@@ -81,8 +92,22 @@ export class SnapshotBudget {
     } catch (error) { this.#inventoryKnown = false; throw error }
   }
   #untrackedBytes(except?: string): number {
-    const known = new Set(this.#deps.records().map(row => row.id))
-    return [...this.#untracked].reduce((sum, [id, bytes]) => sum + (id === except || known.has(id) ? 0 : bytes), 0)
+    let sum = 0
+    for (const [id, bytes] of this.#untracked) if (id !== except && !this.#deps.record(id)) sum += bytes
+    return sum
+  }
+  /** What the records count against the budget. */
+  #recordBytes(): number {
+    let sum = 0
+    for (const row of this.#deps.records()) sum += row.storage?.bytes ?? this.#legacyBytes.get(row.id) ?? 0
+    return sum
+  }
+  #scopeBlocked(proof: SnapshotSettlement, scope: string): boolean {
+    let scopes = this.#blocked.get(proof)
+    if (!scopes) this.#blocked.set(proof, scopes = new Map())
+    let blocked = scopes.get(scope)
+    if (blocked === undefined) scopes.set(scope, blocked = proof.blockedScopes.some(other => overlaps(other, scope)))
+    return blocked
   }
   #eligible(record: SnapshotRecord, proof: SnapshotSettlement, settled: ReadonlySet<string>, held: ReadonlySet<string>): string | undefined {
     if (this.#closed || this.#configuring) return "The host is stopping."
@@ -90,7 +115,7 @@ export class SnapshotBudget {
     if (!record.storage) return "Legacy Git-backed checkpoint; retained for its repository."
     if (!settled.has(record.id)) return "No settled owning turn is proven."
     if (held.has(record.id)) return "An active turn, rewind, preview or retirement holds this checkpoint."
-    if (proof.blockedScopes.some(scope => overlaps(scope, record.scope))) return "A conversation in this workspace has pending or active work."
+    if (this.#scopeBlocked(proof, record.scope)) return "A conversation in this workspace has pending or active work."
     return undefined
   }
   preview(): Promise<SnapshotBudgetReport> { return this.#plan(0) }
@@ -124,8 +149,8 @@ export class SnapshotBudget {
       if (item.class === "keep" || (item.class === "approve" && consent === "now")) { outcome.set(item.id, item.reason); continue }
       let removed = 0
       for (const part of item.parts ?? []) {
-        const record = this.#deps.records().find((row) => join(this.#deps.root, row.id) === part)
-        if (!record) continue
+        const record = this.#deps.record(basename(part))
+        if (!record || join(this.#deps.root, record.id) !== part) continue
         const authorised = async () => {
           const proof = await this.#deps.settlement()
           return !this.#eligible(record, proof, this.#deps.expand(proof.settledIds), this.#deps.protectedIds())
@@ -168,20 +193,27 @@ export class SnapshotBudget {
     if (this.#reservedBytes > reserved) report = await this.#plan(this.#reservedBytes)
     if (report.settings.mode !== "evict" || this.#closed) return report
     for (const entry of report.entries.filter(row => row.selected).slice(0, 64)) {
-      const record = this.#deps.records().find(row => row.id === entry.id)
+      const record = this.#deps.record(entry.id)
       if (!record) continue
+      if ((this.#refused.get(entry.id) ?? Number.NEGATIVE_INFINITY) > Date.now() - REFUSED_RETRY_MS) {
+        entry.reason = "Eviction was refused within the hour; retained for review."; entry.eligible = false
+        continue
+      }
       const authorised = async () => {
         const proof = await this.#deps.settlement()
         return this.#settings.mode === "evict" && !this.#configuring && !this.#eligible(record, proof, this.#deps.expand(proof.settledIds), this.#deps.protectedIds()) &&
-          this.#deps.records().reduce((sum, row) => sum + (row.storage?.bytes ?? this.#legacyBytes.get(row.id) ?? 0), 0) + this.#untrackedBytes() > Math.max(0, this.#settings.maxBytes - this.#reservedBytes)
+          this.#recordBytes() + this.#untrackedBytes() > Math.max(0, this.#settings.maxBytes - this.#reservedBytes)
       }
       try {
         entry.removed = await this.#deps.remove(record, authorised, () => !this.#closed && !this.#configuring && this.#settings.mode === "evict")
         if (!entry.removed) { entry.eligible = false; entry.reason = "A current guard changed or no more eviction is needed." }
       }
-      catch { entry.reason = "Eviction was refused or is unconfirmed; retained for review."; entry.eligible = false }
+      catch {
+        this.#refused.set(entry.id, Date.now())
+        entry.reason = "Eviction was refused or is unconfirmed; retained for review."; entry.eligible = false
+      }
     }
-    report.remainingBytes = this.#deps.records().reduce((sum, row) => sum + (row.storage?.bytes ?? this.#legacyBytes.get(row.id) ?? 0), 0) + this.#untrackedBytes()
+    report.remainingBytes = this.#recordBytes() + this.#untrackedBytes()
     if (report.remainingBytes > this.#settings.maxBytes && report.entries.some(row => row.removed)) this.changed()
     return report
   }
@@ -196,7 +228,7 @@ export class SnapshotBudget {
   /** Advisory at publication, including concurrent captures and retained unknown payload. */
   withinTarget(additionalBytes: number, currentId: string): boolean {
     return this.#settings.mode !== "evict" || (this.#inventoryKnown && this.#deps.records().every(row => Boolean(row.storage) || this.#legacyBytes.has(row.id)) &&
-      this.#deps.records().reduce((sum, row) => sum + (row.storage?.bytes ?? this.#legacyBytes.get(row.id) ?? 0), 0) + this.#untrackedBytes(currentId) + additionalBytes <= this.#settings.maxBytes)
+      this.#recordBytes() + this.#untrackedBytes(currentId) + additionalBytes <= this.#settings.maxBytes)
   }
   changed(): void {
     if (this.#closed || this.#timer) return

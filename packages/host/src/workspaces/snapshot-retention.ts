@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises"
 import { join } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
+import type { SnapshotCatalog } from "./snapshot-catalog.js"
 import { z } from "zod"
 import { WorkspaceSnapshotSchema } from "../contracts/workspace-snapshots.js"
 import { snapshotPayloadBytes } from "./snapshot-git.js"
@@ -53,17 +53,6 @@ export const SnapshotRetentionPolicySchema = z.lazy(() => z.object({
 export type SnapshotRetentionPolicy = z.infer<
   typeof SnapshotRetentionPolicySchema
 >
-const RowSchema = z.object({ value: z.string() })
-
-function* records(db: DatabaseSync, scope: string) {
-  for (const row of db
-    .prepare(
-      `SELECT value FROM snapshots WHERE json_extract(value, '$.scope') = ?
-    ORDER BY json_extract(value, '$.createdAt') DESC, id DESC`
-    )
-    .iterate(scope))
-    yield SnapshotRecordSchema.parse(JSON.parse(RowSchema.parse(row).value))
-}
 async function recordBytes(
   root: string,
   record: SnapshotRecord
@@ -78,18 +67,18 @@ async function recordBytes(
   }
 }
 export async function retainedSnapshotBytes(
-  db: DatabaseSync,
+  catalog: SnapshotCatalog,
   root: string,
   scope: string
 ): Promise<number> {
   let bytes = 0
-  for (const record of records(db, scope))
+  for (const record of catalog.scope(scope))
     bytes += await recordBytes(root, record)
   return bytes
 }
 
 export async function pruneSnapshotRecords({
-  db,
+  catalog,
   root,
   scope,
   gitDir,
@@ -98,7 +87,7 @@ export async function pruneSnapshotRecords({
   removeRefs,
   additionalBytes = 0,
 }: {
-  db: DatabaseSync
+  catalog: SnapshotCatalog
   root: string
   scope: string
   gitDir: string
@@ -110,13 +99,15 @@ export async function pruneSnapshotRecords({
   const now = Date.now()
   const protectedRecord = (record: SnapshotRecord) =>
     record.retiring || protectedIds.has(record.id) || (record.retainUntil ?? 0) > now
+  // Newest first; a list the catalog replaces, never changes, as records go below.
+  const records = catalog.scope(scope)
   let budget = policy.maxStorageBytes - additionalBytes
-  for (const record of records(db, scope)) {
+  for (const record of records) {
     if (protectedRecord(record)) budget -= await recordBytes(root, record)
   }
   const expired: SnapshotRecord[] = []
   let position = 0
-  for (const record of records(db, scope)) {
+  for (const record of records) {
     position++
     if (protectedRecord(record)) continue
     const bytes = await recordBytes(root, record)
@@ -138,7 +129,7 @@ export async function pruneSnapshotRecords({
   if (expired.length) await removeRefs(expired)
   for (const record of expired) {
     await rm(join(root, record.id), { recursive: true, force: true })
-    db.prepare("DELETE FROM snapshots WHERE id=?").run(record.id)
+    catalog.delete(record.id)
   }
   return expired.length
 }
