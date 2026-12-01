@@ -1,5 +1,6 @@
 // Collects the Cursor SDK checkpoints in a clone of a state root and proves every agent reads as it did:
-//   cp -cR ~/.mako/cursor-sdk <scratch>/cursor-sdk     (an APFS clone: no space until the collection writes)
+//   cp -cR ~/.mako/cursor-sdk <scratch>/cursor-sdk     (an APFS clone: no space until the collection writes; the
+//                                                      reader finds the clone only under that name)
 //   npx tsx scripts/prove-cursor-checkpoints.ts --root <scratch>/cursor-sdk [--agent <id>]
 // Each agent's thread (`CursorProvider.read`) and its newest turns (`recent`) are read before and after, with
 // `--quiet-ms 0`, and must be the same; it prints what each store took and what the collection freed.
@@ -65,14 +66,14 @@ try {
     if (!same || (sweep?.fileBefore ?? 0) > 100e6)
       console.log(
         `${same ? "same" : "DIFFERS"} ${sweep?.directory.slice(0, 18)} ${(sweep?.fileBefore ?? 0) / 1e9 > 0 ? `${((sweep?.fileBefore ?? 0) / 1e9).toFixed(2)} GB → ${((sweep?.fileAfter ?? 0) / 1e9).toFixed(2)} GB` : ""}`,
-        `deleted=${sweep?.deleted} ${sweep?.outcome}${sweep?.reason ? ` (${sweep.reason})` : ""}${sweep?.vacuumed ? " vacuumed" : ""} ${sweep?.ms} ms; entries=${was?.entries}, read ${was?.ms} → ${is?.ms} ms`,
+        `deleted=${sweep?.deleted}+${sweep?.stranded} ${sweep?.outcome}${sweep?.reason ? ` (${sweep.reason})` : ""}${sweep?.vacuumed ? " vacuumed" : ""} ${sweep?.ms} ms; entries=${was?.entries}, read ${was?.ms} → ${is?.ms} ms`,
         same ? "" : `\n  before ${was?.thread}\n  after  ${is?.thread}`,
       )
   }
   const sum = (pick: (sweep: (typeof sweeps)[number]) => number) => sweeps.reduce((total, sweep) => total + pick(sweep), 0)
   console.log(
     `\n${agentStores.length} agents: ${(sum((sweep) => sweep.fileBefore) / 1e9).toFixed(2)} GB → ${(sum((sweep) => sweep.fileAfter) / 1e9).toFixed(2)} GB,`,
-    `${sum((sweep) => sweep.deleted)} roots deleted, ${sweeps.filter((sweep) => sweep.vacuumed).length} vacuumed, collected in ${collectMs} ms; ${failures} read differently`,
+    `${sum((sweep) => sweep.deleted)} roots and ${sum((sweep) => sweep.stranded)} blobs only they reached deleted, ${sweeps.filter((sweep) => sweep.vacuumed).length} vacuumed, collected in ${collectMs} ms; ${failures} read differently`,
   )
   assert.equal(failures, 0, "every agent reads after the collection as it did before")
 } finally {
