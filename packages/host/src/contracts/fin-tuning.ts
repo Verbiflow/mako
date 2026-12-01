@@ -203,8 +203,8 @@ export interface FinChoicesReading {
 }
 
 /**
- * When a harness's plan runs out in the middle of work, for every Thread, Apex and Fin alike (Settings › Models, asked
- * once): `continue` goes on at the next step of the fallback order (`contracts/fin-fallback.ts`) and comes back at the
+ * When a harness's plan runs out in the middle of work, for every Thread, Apex and Fin alike (Settings › Models, a
+ * setting, never asked): `continue` goes on at the next step of the fallback order (`contracts/fin-fallback.ts`) and comes back at the
  * reset; `wait` holds the work until the plan resets; `ask` holds it and asks the person once per limit episode.
  */
 export const RunOutSchema = z.enum(["continue", "wait", "ask"])
