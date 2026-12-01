@@ -146,6 +146,8 @@ try {
   await new Promise<void>((done) => {
     lines.on("line", (line) => {
       if (line.trim() === "END") done()
+      // Another turn of the cloud Thread's, when the driver's measurements need its control session's grant again.
+      if (line.trim() === "TURN") void call("mako:live-prompt", [conversation, randomUUID(), "Use your bash tool, with its timeout set to 600000 milliseconds, to run exactly this command and wait for it: sleep 590", []]).then(() => say("TURNED"), (error: Error) => say("TURN-FAILED", { why: error.message }))
     })
     lines.once("close", done)
   })
