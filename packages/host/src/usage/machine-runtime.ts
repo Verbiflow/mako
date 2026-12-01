@@ -160,6 +160,24 @@ function onTimeline(line: HostLogLine): boolean {
  * Waking is fast on purpose: a connection from before a pause is dead, so a clock that jumped, or the agent saying
  * so, reconnects at once rather than at the next missed ping.
  */
+/** How long a held call waits for what the Thread borrows to be placed before it goes on all the same, said in the log. */
+export const BORROW_HOLD_MS = 90_000
+
+/**
+ * A call of the gateway's that goes on while what the Thread borrows is still being placed: one that only reads, a
+ * move's own steps (its machine getting ready, staging, arriving, following, departing), and a session opened to
+ * resume, with no message to send. Any other may start a turn, a recipe step or an app, which read what's borrowed.
+ */
+export function goesOnWhilePlacing(channel: string, args: readonly unknown[], reads: ReadonlySet<string>): boolean {
+  if (reads.has(channel) || channel.startsWith("mako:move-")) return true
+  if (channel !== "mako:live-start") return false
+  const options = LiveStartPeekSchema.safeParse(args[2])
+  return options.success && options.data.initialRequest === undefined
+}
+
+/** Of a start's options, whether it sends a first message. */
+const LiveStartPeekSchema = z.object({ initialRequest: z.unknown().optional() }).loose()
+
 export class MachineRuntime {
   readonly #options: MachineRuntimeOptions
   readonly #now: () => number
@@ -173,6 +191,8 @@ export class MachineRuntime {
   #tick: NodeJS.Timeout | undefined
   #lastTick: number
   #stopped = false
+  /** While its agent places what the Thread borrows (`borrow-placing` until `borrow-placed`): what a held call waits for. */
+  #placing: { done: Promise<void>; end(): void; since: number } | undefined
   #unfollow: (() => void) | undefined
   /** A move's arrival waiting for the agent to place the carried files again, by its request's id. */
   readonly #carriedAsked = new Map<string, (answer: { files: CarriedFile[]; problem?: string } | undefined) => void>()
@@ -237,6 +257,28 @@ export class MachineRuntime {
     this.#send({ type: "hello", protocol: MACHINE_AGENT_PROTOCOL, pid: process.pid, version: this.#options.version, build: this.#options.build })
     this.#tick = setInterval(() => this.#watchClock(), TICK_MS)
     this.#tick.unref()
+  }
+
+  /**
+   * What a call of the gateway's waits for before it runs: undefined at once, unless the agent is still placing what
+   * the Thread borrows and the call may start a turn (`goesOnWhilePlacing`); then until it's placed, or `BORROW_HOLD_MS`.
+   */
+  held(channel: string, args: readonly unknown[], reads: ReadonlySet<string>): Promise<void> | undefined {
+    const placing = this.#placing
+    if (!placing || goesOnWhilePlacing(channel, args, reads)) return undefined
+    const began = this.#now()
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        hostWarn("machine", "what the Thread borrows wasn't placed in time; the call goes on", { channel, waitedMs: BORROW_HOLD_MS })
+        resolve()
+      }, BORROW_HOLD_MS)
+      timer.unref()
+    })
+    return Promise.race([placing.done, late]).finally(() => {
+      clearTimeout(timer)
+      hostLog("machine", "a call waited for what the Thread borrows", { channel, ms: this.#now() - began })
+    })
   }
 
   stop(): void {
@@ -320,6 +362,21 @@ export class MachineRuntime {
         return this.#install(message)
       case "workspace":
         return this.#openWorkspace(message.path, message.folder)
+      case "borrow-placing": {
+        if (this.#placing) return
+        let end = () => {}
+        const done = new Promise<void>((resolve) => (end = resolve))
+        this.#placing = { done, end, since: this.#now() }
+        hostLog("machine", "linked while what the Thread borrows is placed; a call that may start a turn waits for it")
+        return
+      }
+      case "borrow-placed": {
+        const placing = this.#placing
+        this.#placing = undefined
+        placing?.end()
+        if (placing) hostLog("machine", "what the Thread borrows is placed", { ms: this.#now() - placing.since })
+        return
+      }
       case "workspace-failed": {
         const problem = `the agent's ${message.step} failed${message.path ? ` for ${message.path}` : ""}: ${message.reason}`
         hostWarn("machine", "the Thread's folder wasn't made", { step: message.step, reason: message.reason })
