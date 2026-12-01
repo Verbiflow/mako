@@ -286,7 +286,7 @@ export function childBackend(script = defaultChildScript(), readings = new Watch
       const watch = { root, ignore: [...ignore], ...native && { native }, listener, pending: { resolve: () => resolve({ unsubscribe }), reject } }
       watches.set(id, watch)
       limitReadiness(id, watch)
-      readings.watched(id, root, ignore)
+      readings.watched(id, root, ignore, native !== undefined)
       try {
         if (child) {
           hold(true)

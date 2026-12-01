@@ -15,7 +15,9 @@ import { watchGitMarkersHere } from "@mako/host/workspaces/git-marker-native"
 const root = fs.mkdtempSync(join(tmpdir(), "mako-ref-rearm-"))
 let watching: { ready: Promise<void>; close(): void | Promise<void> } | undefined
 try {
-  const target = join(root, "prefix")
+  // Markers below a folder the Git directory has (`refs`): one missing from the Git directory itself is polled instead.
+  fs.mkdirSync(join(root, "refs"))
+  const target = join(root, "refs", "prefix")
   const callbacks: (() => void)[] = []
   let appeared = false, changes = 0
   mock.method(fs, "watch", (_path: fs.PathLike, _options: fs.WatchOptions, listener: fs.WatchListener<string>) => {
@@ -26,7 +28,7 @@ try {
     })
   })
   syncBuiltinESMExports()
-  watching = watchGitMarkersHere(root, () => changes++, ["prefix"])
+  watching = watchGitMarkersHere(root, () => changes++, ["refs/prefix"])
   // The callback's stamp is still missing. Closing the parent watch makes it appear before arm's stamp.
   callbacks[0]!()
   assert.equal(changes, 1, "appearance between the callback and rearm stamps must be announced")
@@ -37,20 +39,20 @@ try {
 
   // A first push creates several missing parents. Their event may arrive before a replacement native handle exists.
   for (const gap of ["target", "ancestor", "close"] as const) {
-    const directory = join(root, `registration-${gap}`)
-    const parent = join(directory, "parent"), middle = join(parent, "middle"), marker = join(middle, "prefix")
-    fs.mkdirSync(directory)
+    const directory = join(root, `registration-${gap}`), refs = join(directory, "refs")
+    const parent = join(refs, "parent"), middle = join(parent, "middle"), marker = join(middle, "prefix")
+    fs.mkdirSync(refs, { recursive: true })
     const armed: { path: string; notify(): void; closes: number }[] = []
     let heard = 0
     mock.method(fs, "watch", (path: fs.PathLike, _options: fs.WatchOptions, listener: fs.WatchListener<string>) => {
       // The new parent/target appears after the replacement arm's stamp, before its watch can hear an event.
       if (String(path) === parent) fs.mkdirSync(gap === "ancestor" ? middle : marker, { recursive: true })
-      const handle = { path: String(path), notify: () => listener("rename", String(path) === directory ? "parent" : String(path) === middle ? "prefix" : "middle"), closes: 0 }
+      const handle = { path: String(path), notify: () => listener("rename", String(path) === refs ? "parent" : String(path) === middle ? "prefix" : "middle"), closes: 0 }
       armed.push(handle)
       return Object.assign(new EventEmitter(), { close() { handle.closes++ }, ref() { return this }, unref() { return this }, [Symbol.dispose]() { this.close() } })
     })
     syncBuiltinESMExports()
-    watching = watchGitMarkersHere(directory, () => heard++, ["parent/middle/prefix"])
+    watching = watchGitMarkersHere(directory, () => heard++, ["refs/parent/middle/prefix"])
     await watching.ready
     fs.mkdirSync(parent)
     armed[0]!.notify()
@@ -72,6 +74,60 @@ try {
     await watching.close(); watching = undefined
     await new Promise(resolve => setImmediate(resolve))
     assert.ok(armed.every(handle => handle.closes === 1), "every acquired handle closes exactly once")
+    mock.restoreAll(); syncBuiltinESMExports()
+  }
+
+  // A marker missing from the Git directory itself (`FETCH_HEAD` before a first fetch) is polled: a watch of the Git
+  // directory is a recursive FSEvents path that hears every object Git writes. Once it's there, it's watched itself.
+  {
+    const gitDir = join(root, "missing-top")
+    fs.mkdirSync(gitDir)
+    const watched: string[] = []
+    const realWatch = fs.watch
+    mock.method(fs, "watch", (path: fs.PathLike, _options: fs.WatchOptions, listener: fs.WatchListener<string>) => {
+      watched.push(String(path))
+      return realWatch(path, { persistent: false, encoding: "utf8" }, listener)
+    })
+    syncBuiltinESMExports()
+    let heard = 0
+    watching = watchGitMarkersHere(gitDir, () => heard++, ["FETCH_HEAD", join("logs", "HEAD")], 20)
+    assert.equal(watched.length, 0, "nothing in the Git directory is watched while its markers are missing")
+    fs.writeFileSync(join(gitDir, "FETCH_HEAD"), "fetched")
+    for (const deadline = performance.now() + 5_000; !heard; await new Promise(resolve => setTimeout(resolve, 10))) {
+      if (performance.now() > deadline) throw new Error("A marker that appeared in the Git directory was not heard")
+    }
+    assert.equal(watched.join("\n"), join(gitDir, "FETCH_HEAD"), "once there, the marker itself is watched")
+    fs.mkdirSync(join(gitDir, "logs"))
+    for (const deadline = performance.now() + 5_000; !watched.includes(join(gitDir, "logs")); await new Promise(resolve => setTimeout(resolve, 10))) {
+      if (performance.now() > deadline) throw new Error("A missing marker's folder that appeared was not followed")
+    }
+    assert.ok(!watched.includes(gitDir), "the Git directory itself is never watched")
+    await watching.close(); watching = undefined
+    mock.restoreAll(); syncBuiltinESMExports()
+  }
+
+  // A folder marker keeps its watch across changes in it: each new watch is libuv's whole stream made again.
+  {
+    const gitDir = join(root, "folder-kept"), heads = join(gitDir, "refs", "heads")
+    fs.mkdirSync(heads, { recursive: true })
+    const listeners: fs.WatchListener<string>[] = []
+    let closes = 0
+    mock.method(fs, "watch", (_path: fs.PathLike, _options: fs.WatchOptions, listener: fs.WatchListener<string>) => {
+      listeners.push(listener)
+      return Object.assign(new EventEmitter(), { close() { closes++ }, ref() { return this }, unref() { return this }, [Symbol.dispose]() { this.close() } })
+    })
+    syncBuiltinESMExports()
+    let heard = 0
+    watching = watchGitMarkersHere(gitDir, () => heard++, [join("refs", "heads")])
+    for (const branch of ["main", "feature"]) {
+      fs.writeFileSync(join(heads, branch), "a".repeat(40))
+      listeners.at(-1)!("rename", branch)
+    }
+    assert.equal(heard, 2, "each change in the folder is heard")
+    assert.equal(listeners.length, 1, "on the one watch it began with")
+    assert.equal(closes, 0)
+    await watching.close(); watching = undefined
+    assert.equal(closes, 1)
     mock.restoreAll(); syncBuiltinESMExports()
   }
 
