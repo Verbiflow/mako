@@ -109,13 +109,13 @@ try {
     account.unavailableWhy = "Cold Threads go to your Mako cloud on the cloud plan."
     assert.equal(await item(), undefined, "without the cloud plan there's no cold tier to list")
     const offPlan = { id: `cold:${worktree}`, store: "cold" as const, path: worktree, label: "Cold work", bytes: null, class: "now" as const, reason: "" }
-    assert.equal((await cold.reclaim([offPlan], "now")).get(offPlan.id), account.unavailableWhy, "nor does anything go if asked")
+    assert.equal((await cold.reclaim([offPlan])).get(offPlan.id), account.unavailableWhy, "nor does anything go if asked")
     assert.equal(existsSync(join(worktree, "notes.md")), true)
     account.unavailableWhy = undefined
 
     // The account doesn't confirm the bytes: nothing goes.
     account.lies = true
-    const refused = await cold.reclaim([(await item())!], "now")
+    const refused = await cold.reclaim([(await item())!])
     assert.match(String(refused.get(`cold:${worktree}`)), /doesn't hold/)
     assert.equal(await readFile(join(worktree, "app.ts"), "utf8"), "export const app = 2\n", "the worktree stays as it was")
     account.lies = false

@@ -92,7 +92,7 @@ export class ColdWorktrees {
    * Takes the checkouts asked for to the account, each looked at again first: captured, sent, the account's size for
    * each hash read back, and only then retired. Anything that fails on the way leaves the checkout as it was.
    */
-  async reclaim(items: readonly ReclaimItem[], _consent: "now" | "approve"): Promise<Map<string, true | string>> {
+  async reclaim(items: readonly ReclaimItem[]): Promise<Map<string, true | string>> {
     const outcome = new Map<string, true | string>()
     for (const item of items) {
       try {
@@ -113,7 +113,7 @@ export class ColdWorktrees {
 
   async #run(): Promise<number> {
     const ready = (await this.items()).filter((item) => item.class === "now").sort((a, b) => (a.usedAt ?? 0) - (b.usedAt ?? 0)).slice(0, PASS_CHECKOUTS)
-    const outcome = await this.reclaim(ready, "now")
+    const outcome = await this.reclaim(ready)
     let went = 0
     for (const [id, result] of outcome) {
       if (result === true) went += 1
