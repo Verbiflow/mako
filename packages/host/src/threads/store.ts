@@ -1,4 +1,5 @@
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel } from "../contracts/turn-waits.js"
+import { MoveCheckpointSchema } from "@mako/protocol/moves"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, renameSync } from "node:fs"
@@ -565,12 +566,12 @@ CREATE TABLE IF NOT EXISTS retired_worktrees (
 `
 const RetiredRepositorySchema = z.object({
   path: z.string().min(1), repoRoot: z.string().min(1), recorded: z.string(), branch: z.string().min(1).optional(),
-  head: z.string().min(1), base: z.string(), pinned: z.string().min(1).optional(),
+  head: z.string().min(1), base: z.string(), pinned: z.string().min(1).optional(), checkpoint: MoveCheckpointSchema.optional(),
 })
 const RetiredWorktreeSchema = z.object({
   path: z.string().min(1), thread: ThreadIdSchema, repoRoot: z.string().min(1), project: z.string().min(1), recorded: z.string(),
   branch: z.string().min(1).optional(), head: z.string().min(1), base: z.string(), at: z.number(),
-  pinned: z.string().min(1).optional(), repositories: z.array(RetiredRepositorySchema).min(1).optional(),
+  pinned: z.string().min(1).optional(), checkpoint: MoveCheckpointSchema.optional(), repositories: z.array(RetiredRepositorySchema).min(1).optional(),
 })
 const WorktreeRowSchema = z.object({
   path: z.string(), thread_id: z.string(), repo_root: z.string(), project: z.string(),

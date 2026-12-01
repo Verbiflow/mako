@@ -147,6 +147,11 @@ export interface CloudAccount {
   deviceOriginals(deviceId: string): Promise<RecordsLink>
   /** A checkpoint kept beside a cloud Thread's records, read whole into `file`. */
   readCheckpoint(threadId: string, sha256: string, file: string): Promise<void>
+  /** A cold Thread's worktree checkpoint, kept beside this device's originals (`CloudAccounts.sendDeviceCheckpoint`). */
+  sendDeviceCheckpoint?(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
+  /** The size the account holds for a device checkpoint's hash; null when it holds none. */
+  deviceCheckpointBytes?(sha256: string): Promise<number | null>
+  readDeviceCheckpoint?(sha256: string, file: string): Promise<void>
   /** A cloud Thread's return to this Mac, step by step (`CloudAccounts.beginReturn` and the rest). */
   beginReturn(threadId: string, move: string, to?: "archive"): Promise<ReturnState>
   releaseReturn(threadId: string, move: string, departure: ReturnDeparture): Promise<ReturnState>
@@ -575,6 +580,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     deviceRecords: (deviceId) => cloud.deviceRecords(deviceId),
     deviceOriginals: (deviceId) => cloud.deviceOriginals(deviceId),
     readCheckpoint: (threadId, sha256, file) => cloud.readCheckpoint(threadId, sha256, file),
+    sendDeviceCheckpoint: (checkpoint, file) => cloud.sendDeviceCheckpoint(checkpoint, file),
+    deviceCheckpointBytes: (sha256) => cloud.deviceCheckpointBytes(sha256),
+    readDeviceCheckpoint: (sha256, file) => cloud.readDeviceCheckpoint(sha256, file),
     beginReturn: (threadId, move, to) => cloud.beginReturn(threadId, move, to),
     releaseReturn: (threadId, move, departure) => cloud.releaseReturn(threadId, move, departure),
     cancelReturn: (threadId, move, reason) => cloud.cancelReturn(threadId, move, reason),

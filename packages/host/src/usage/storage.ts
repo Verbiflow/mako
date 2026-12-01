@@ -447,6 +447,7 @@ const STORE_WORDS = {
   "app-data": ["Thread's old data folder", "Threads' old data folders"],
   worktrees: ["worktree", "worktrees"],
   snapshots: ["workspace's old rewind checkpoints", "workspaces' old rewind checkpoints"],
+  cold: ["cold Thread's worktree taken to the account", "cold Threads' worktrees taken to the account"],
 } satisfies Record<ReclaimStore, [string, string]>
 
 /** "3 Threads' scratch, 2 worktrees": what a pass removed, by store. */

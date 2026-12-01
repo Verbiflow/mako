@@ -1,3 +1,4 @@
+import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { ThreadId } from "./thread-identity.js"
 
 /** A worktree Mako made for a Thread on this device. */
@@ -299,6 +300,8 @@ export interface RetiredWorktree {
   at: number
   /** A ref of Mako's keeping `head` while it's on no remote (`retiredRef`), deleted once the worktree is made again. */
   pinned?: string
+  /** A cold Thread's: the repository as it stood, uncommitted work included, kept in the account by its hash. */
+  checkpoint?: MoveCheckpoint
   /**
    * A checkout of several repositories, retired whole: `path` is the checkout's folder, `repoRoot` the project folder,
    * and each repository's worktree is made again from here.
@@ -314,6 +317,8 @@ export interface RetiredRepository {
   head: string
   base: string
   pinned?: string
+  /** A cold Thread's: the repository as it stood, uncommitted work included, kept in the account by its hash. */
+  checkpoint?: MoveCheckpoint
 }
 
 /** How a retired worktree's commits survive it (`retirementRepository`). */

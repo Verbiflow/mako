@@ -1193,7 +1193,41 @@ export class CloudAccounts {
    * hash names.
    */
   async sendCheckpoint(threadId: string, checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string, sent?: (bytes: number) => void): Promise<{ sent: boolean }> {
-    const path = `/v1/threads/${encodeURIComponent(threadId)}/records/checkpoints/${checkpoint.sha256}`
+    return this.#sendCheckpointAt(`/v1/threads/${encodeURIComponent(threadId)}/records/checkpoints/${checkpoint.sha256}`, checkpoint, file, sent)
+  }
+
+  /**
+   * A cold Thread's worktree as it stood (`cold-worktrees.ts`), kept beside this device's originals by its hash, as a
+   * move's is beside its cloud Thread's records. Only this device writes there; any device of the account reads it.
+   */
+  async sendDeviceCheckpoint(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }> {
+    return this.#sendCheckpointAt(await this.#deviceCheckpointPath(checkpoint.sha256), checkpoint, file)
+  }
+
+  /** The size of a checkpoint kept beside this device's originals, as the account answers it; null when it has none. */
+  async deviceCheckpointBytes(sha256: string): Promise<number | null> {
+    const held = await this.#againOn5xx(async () => this.#call("moves.checkpoint", "HEAD", await this.#deviceCheckpointPath(sha256), undefined, false, "any"))
+    if (held.status === 404) return null
+    if (held.status !== 200) throw new CloudAccountError(await problemOf(held, "The Mako cloud refused that."))
+    const length = Number(held.headers.get("content-length") ?? Number.NaN)
+    if (!Number.isSafeInteger(length)) throw new CloudAccountError("The Mako cloud didn't say the checkpoint's size.")
+    return length
+  }
+
+  /** A checkpoint kept beside this device's originals, read whole into `file`; its bytes are checked where it's applied. */
+  async readDeviceCheckpoint(sha256: string, file: string): Promise<void> {
+    const response = await this.#call("moves.checkpoint-read", "GET", await this.#deviceCheckpointPath(sha256))
+    if (!response.body) throw new CloudAccountError("The cloud sent no checkpoint.")
+    await pipeline(Readable.fromWeb(response.body), createWriteStream(file))
+  }
+
+  async #deviceCheckpointPath(sha256: string): Promise<string> {
+    const deviceId = await this.deviceId()
+    if (!deviceId) throw new CloudAccountError("This Mac isn't connected to the Mako cloud.")
+    return `/v1/devices/${encodeURIComponent(deviceId)}/originals/checkpoints/${sha256}`
+  }
+
+  async #sendCheckpointAt(path: string, checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string, sent?: (bytes: number) => void): Promise<{ sent: boolean }> {
     // Kept by its hash, so asking or sending again is the same: a store's passing failure (a 5xx, as the record store's "internal
     // error" once failed a released move, 2026-11-30) is tried again before the move is given up.
     const held = await this.#againOn5xx(() => this.#call("moves.checkpoint", "HEAD", path, undefined, false, "any"))

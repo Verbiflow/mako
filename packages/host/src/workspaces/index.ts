@@ -1,5 +1,7 @@
 import type { PriorityClass } from "../contracts/leases.js"
 import { AppDataRetention } from "./app-data-retention.js"
+import { ColdWorktrees, type ColdAccount } from "./cold-worktrees.js"
+import { localWords } from "@mako/protocol/computer-words"
 import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
 import { declareThreadScratchMethods } from "./thread-scratch-methods.js"
@@ -136,6 +138,8 @@ export interface Workspaces {
   threadData: ThreadScratch | null
   /** What agents left in `thread-data/<app key>` before scratch had a root of its own; Settings › Storage removes it. */
   appData: AppDataRetention | null
+  /** Cold Threads' worktrees, taken to the account on the cloud plan. */
+  cold: ColdWorktrees | null
   /** The recipe Mako keeps for each project, one file per repository, outside every checkout. */
   recipes: string | undefined
   /** Where recipes run here: this computer or a cloud machine. */
@@ -181,6 +185,8 @@ export interface WorkspacesDeps {
   retirementUsers?(path: string, thread?: ThreadId): Promise<string[]>
   archived?(conversation: string): boolean | undefined
   scratchOwner?(thread: ThreadId): { quietAt: number; finishedAt?: number } | undefined
+  /** The account, for cold Threads' worktrees (`ColdWorktrees`); none takes nothing to it. Read at each pass. */
+  coldAccount?(): (ColdAccount & { read(sha256: string, file: string): Promise<void> }) | undefined
   finished?(thread: ThreadId): number | undefined
   /** Conversations mid-turn in a worktree. */
   working(path: string): Promise<string[]>
@@ -407,6 +413,34 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   // Reconsider registered worlds left by a crash once conversations have opened, then hourly.
   if (scratch) deps.jobs.every("retire owned Thread scratch", SCRATCH_PASS_MS, async () => { await scratch?.run(); await threadData?.run() }, { firstAfterMs: 60_000 })
   if (retention && !deps.readOnly) deps.jobs.every("retire finished Thread worktrees", WORKTREE_RETENTION_MS, async () => { await retention.run() })
+  const cold = worktrees && store && shared && retention && !deps.readOnly ? new ColdWorktrees({
+    root: worktrees.root,
+    worktrees: () => store.worktrees(),
+    hotDays: async () => (await retention.settings()).days,
+    quietAt: (thread) => deps.scratchOwner?.(thread)?.quietAt,
+    leadsOpenFins: (thread) => store.edges().children(thread).some((edge) => edge.closedAt === undefined),
+    title: (thread) => store.thread(thread)?.title,
+    using: (path) => {
+      if (!deps.retirementUsers) throw new Error("Live-use checks are unavailable.")
+      return deps.retirementUsers(path)
+    },
+    openFiles,
+    account: () => deps.coldAccount?.(),
+    capture: (worktree, folder) => worktrees.coldCapture(worktree, folder),
+    retire: async (path, checkpoints) => {
+      const member = store.worktrees().find((row) => worktreeCheckout(row) === path)
+      if (!member) throw new Error("The checkout is no longer registered.")
+      await worktrees.remove(member.path, "finished", checkpoints)
+    },
+    scratch: join(shared, "cold-checkpoints"),
+  }) : null
+  if (worktrees && deps.coldAccount) worktrees.followColdCheckpoints(async (sha256, file) => {
+    const account = deps.coldAccount?.()
+    if (!account) throw new Error(localWords("This Mac isn't connected to the Mako cloud."))
+    await account.read(sha256, file)
+  })
+  // Hourly, a few at a time; nothing goes without the cloud plan.
+  if (cold) deps.jobs.every("take cold Threads' worktrees to the account", WORKTREE_RETENTION_MS, async () => { await cold.run() }, { firstAfterMs: 30 * 60_000 })
   // Windows hear the summaries as they change, rather than each asking every half minute: each one as it's read
   // (`worktree-summary-changes`), and the whole list too while a window that knows only that form may be listening.
   // What no event of its own says (a pull request on GitHub) a pass of the host's says, each worktree asked of Git
@@ -446,6 +480,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     scratch,
     threadData,
     appData,
+    cold,
     where: deps.where,
     whoseApp,
     appOwner,
