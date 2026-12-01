@@ -1,4 +1,4 @@
-import type { SyncFailureKind } from "@mako/sessions/scoped-uploads"
+import type { HistoryProgress, SyncFailureKind } from "@mako/sessions/scoped-uploads"
 import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -75,6 +75,21 @@ export function syncFailureWords(kind: SyncFailureKind | undefined): SyncFailure
 /** The record store's backfill as its last pass wrote it beside the store: how far it has taken this Mac's sessions. */
 export const SyncBackfillSchema = z.lazy(() => z.object({ sessions: z.number().int().nonnegative(), done: z.number().int().nonnegative(), startedAt: z.number(), endedAt: z.number().optional() }))
 
+/**
+ * The whole history's upload (`HistoryProgress`): every Session the record store captured, and those the account holds
+ * whole through their last capture; their bytes once counted; and why its next push waits, if it does.
+ */
+export const SyncHistorySchema = z.lazy(() => z.object({
+  sessions: z.number().int().nonnegative(),
+  whole: z.number().int().nonnegative(),
+  bytes: z.number().nonnegative().optional(),
+  wholeBytes: z.number().nonnegative().optional(),
+  pushes: z.number().int().nonnegative(),
+  sent: z.number().nonnegative(),
+  waiting: z.enum(["power", "load", "account", "budget", "window"]).optional(),
+  until: z.number().optional(),
+}) satisfies z.ZodType<HistoryProgress>)
+
 export const SyncStatusSchema = z.lazy(() => z.discriminatedUnion("state", [
   /** Nothing leaves this Mac: signed out, or the account's plan has no cloud. */
   z.object({ state: z.literal("off"), reason: z.enum(["signed-out", "no-cloud"]) }),
@@ -105,6 +120,8 @@ export const SyncStatusSchema = z.lazy(() => z.discriminatedUnion("state", [
      */
     unreachableSince: z.number().optional(),
     backfill: SyncBackfillSchema.optional(),
+    /** The whole history's upload, with the cloud plan: absent from a host or sync daemon from before it. */
+    history: SyncHistorySchema.optional(),
   }),
 ]))
 export type SyncStatus = z.infer<typeof SyncStatusSchema>

@@ -1282,6 +1282,10 @@ test("a device's Sessions go up at work first, then each Thread whole, the most 
   assert.equal(uploadScope(rows, { onBattery: true, percent: UPLOAD_BATTERY_FLOOR - 1, lowPower: false }, pathOf, NOW).paused, true)
   assert.equal(uploadScope(rows, { onBattery: true, percent: UPLOAD_BATTERY_FLOOR, lowPower: false }, pathOf, NOW).paused, false)
   assert.equal(uploadScope(rows, { ...plugged, lowPower: true }, pathOf, NOW).paused, true)
+  // The whole history goes after the window, plugged in and out of Low Power Mode alone.
+  assert.equal(uploadScope(rows, plugged, pathOf, NOW).history, "on")
+  assert.equal(uploadScope(rows, { onBattery: true, percent: 90, lowPower: false }, pathOf, NOW).history, "paused")
+  assert.equal(uploadScope(rows, { ...plugged, lowPower: true }, pathOf, NOW).history, "paused")
 
   const said: string[] = []
   let links: UploadLinks = { state: "off", reason: "no-cloud" }
@@ -1298,7 +1302,7 @@ test("a device's Sessions go up at work first, then each Thread whole, the most 
     path: pathOf,
     links: async () => links,
     power: async () => (powerReads++, power),
-    scope: async (scope: SyncScope) => void said.push(`scope ${scope.sessions.map((each) => each.nativeId).join(",")}${scope.paused ? " waiting" : ""}`),
+    scope: async (scope: SyncScope) => void said.push(`scope ${scope.sessions.map((each) => each.nativeId).join(",")}${scope.paused ? " waiting" : ""} history ${scope.history}`),
     copies: async (given) => void said.push(given ? `copies ${given.authorization}` : "stop copies"),
     originals: async (given) => void said.push(given ? `originals ${given.authorization}` : "stop originals"),
     status: async () => {
@@ -1309,14 +1313,14 @@ test("a device's Sessions go up at work first, then each Thread whole, the most 
     now: () => now,
   })
   await uploads.tick()
-  assert.deepEqual([said, uploads.status()], [[], { state: "off", reason: "no-cloud" }], "no cloud: nothing leaves the Mac, and the status says why")
+  assert.deepEqual([said, uploads.status()], [[], { state: "off", reason: "no-cloud" }], "no cloud: nothing leaves the Mac, the whole history neither, and the status says why")
   const link = (index: string, authorization: string): RecordsLink => ({ id: `d-1/${index}`, base: `https://cloud.test/v1/devices/d-1/${index}`, authorization })
   links = { state: "on", copies: link("records", "Bearer a"), originals: link("originals", "Bearer a") }
   await uploads.tick()
   assert.deepEqual(said, [], "no links before the Sessions are known: they would catch up on the whole store")
   listedRows = rows
   await uploads.tick()
-  assert.deepEqual(said, ["scope n-2,n-4,n-1,n-6,n-7", "copies Bearer a", "originals Bearer a"])
+  assert.deepEqual(said, ["scope n-2,n-4,n-1,n-6,n-7 history on", "copies Bearer a", "originals Bearer a"], "with the cloud, the window and then the whole history")
   assert.deepEqual(uploads.status(), { state: "starting", sessions: 5 })
   await uploads.tick()
   assert.equal(said.length, 3, "nothing changed: nothing said")
@@ -1347,13 +1351,20 @@ test("a device's Sessions go up at work first, then each Thread whole, the most 
   catalog = { ...catalog, originals: activity() }
   await uploads.tick()
   assert.equal(uploads.status().state, "synced", "every Session readable and whole in the account")
+  // The whole history's progress, as the catalog counts it, for Settings to read.
+  const history = { sessions: 1_829, whole: 448, bytes: 18_700_000_000, wholeBytes: 2_600_000_000, pushes: 3, sent: 4_000_000, waiting: "load" as const }
+  catalog = { ...catalog, originals: { ...activity(), history } }
+  await uploads.tick()
+  const whole = uploads.status()
+  assert.deepEqual("history" in whole ? whole.history : undefined, history)
+  assert.equal(whole.state, "synced", "the window's, whatever the rest of the history")
   power = { onBattery: true, percent: 12, lowPower: false }
   now += 30_000
   await uploads.tick()
   assert.equal(said.length, 5, "the power read at most once a minute")
   now += 30_000
   await uploads.tick()
-  assert.deepEqual(said.slice(5), ["scope n-2,n-4,n-1,n-6,n-7 waiting"])
+  assert.deepEqual(said.slice(5), ["scope n-2,n-4,n-1,n-6,n-7 waiting history paused"])
   assert.equal(powerReads, 2)
   links = { state: "off", reason: "signed-out" }
   await uploads.tick()

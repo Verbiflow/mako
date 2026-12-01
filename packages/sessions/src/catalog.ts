@@ -66,7 +66,8 @@ import type { ReaderPlace } from "./readers.js"
 import { RecordStore, type RestoreInput } from "./record-store.js"
 import type { RecordRoot } from "./harness-records.js"
 import { ReadingCopies, ReceivedCopies, type CopyPage } from "./reading-copies.js"
-import { FAILURES_SAID, LASTING_MS, ScopedUploads, countTiers, longestFailing, type CatalogSyncStatus, type SyncFailure, type SyncScope } from "./scoped-uploads.js"
+import { FAILURES_SAID, HISTORY_PACE, LASTING_MS, ScopedUploads, countTiers, longestFailing, type CatalogSyncStatus, type HeldQuery, type HeldVerdict, type SyncFailure, type SyncScope } from "./scoped-uploads.js"
+import { otherWorkBusy } from "./machine-busy.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { onLinux } from "./platform.js"
 import { UploadBudget } from "./upload-budget.js"
@@ -1768,8 +1769,10 @@ export class SessionCatalog {
   /**
    * Where this device's records go in the account (its originals): each Session in scope, as its harness wrote it,
    * whole, so it can be continued anywhere. Pushed from the record store in the scope's order as captures land, from
-   * this process or the backfill's (`ScopedUploads`), catching up at no more than `ORIGINALS_BYTES_PER_SECOND`.
-   * A renewed credential goes on where it was; null stops.
+   * this process or the backfill's (`ScopedUploads`), catching up at no more than `ORIGINALS_BYTES_PER_SECOND`; and,
+   * while the scope asks for it (`SyncScope.history`), every other Session the store holds after them, at the whole
+   * history's pace (`HISTORY_PACE`), waiting while other work keeps the Mac busy. A renewed credential goes on where
+   * it was; null stops.
    */
   syncOriginals(link: RecordsLink | null): void {
     const held = this.originals
@@ -1784,12 +1787,27 @@ export class SessionCatalog {
     if (!link || !store || this.stopped) return
     const log = (level: "info" | "warn", message: string, fields: Record<string, string | number>) => (level === "warn" ? console.warn : console.info)(`Session originals: ${message}`, JSON.stringify(fields))
     const current = new LinkCredential(link, () => this.emit({ type: "link-due", form: "originals" }))
-    const uploads = new ScopedUploads(store, recordsOverHttp({ id: link.id, base: link.base, authorization: () => current.authorization(), renew: () => current.renew() }), log, { bytesPerSecond: ORIGINALS_BYTES_PER_SECOND, budget: this.uploadBudget, ...this.work && { work: this.work } })
+    const uploads = new ScopedUploads(store, recordsOverHttp({ id: link.id, base: link.base, authorization: () => current.authorization(), renew: () => current.renew() }), log, {
+      bytesPerSecond: ORIGINALS_BYTES_PER_SECOND,
+      budget: this.uploadBudget,
+      history: { ...HISTORY_PACE, busy: otherWorkBusy() },
+      ...this.work && { work: this.work },
+    })
     const timer = setInterval(() => uploads.look(), ORIGINALS_LOOK_MS)
     timer.unref?.()
     this.originals = { uploads, link: current, timer }
     if (this.syncScope) uploads.scope(this.syncScope)
     uploads.look()
+  }
+
+  /**
+   * Whether the account holds each Session whole, verified by hash, at this device's originals (`ScopedUploads.verify`):
+   * what cold storage asks before a Session's records leave the Mac. `unknown` for each while no originals go.
+   */
+  async verifyHeld(sessions: readonly HeldQuery[]): Promise<HeldVerdict[]> {
+    const uploads = this.originals?.uploads
+    if (!uploads) return sessions.map(({ harness, nativeId }) => ({ harness, nativeId, state: "unknown", why: "this device keeps no originals in the account" }))
+    return uploads.verify(sessions)
   }
 
   /** Which Sessions this device keeps in the account, the most wanted first: its copies and its originals alike. */
