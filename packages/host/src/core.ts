@@ -333,6 +333,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const unknown = new NativeUnknown(logsRoot(environment.dataRoot))
   const mismatches = new StreamMismatches(logsRoot(environment.dataRoot), streams)
   const late: LateParts = {}
+  /**
+   * What this host says of itself in every frame on its runtime link, beside what it lends: that it runs cloud Threads
+   * in its slots, and whether its person has that on (`DeviceSlots.capability`). Said on each link as it enrols too,
+   * or a device back on a new link takes no Thread until its next hourly word.
+   */
+  const ownCapabilities = () => (late.deviceSlots ? [late.deviceSlots.capability()] : [])
   /** On a cloud machine, the gateway it's linked through; a laptop has none and reaches the account as itself. */
   let machineLink: MachineGatewayLink | null = null
   /** On a cloud machine: the account's Apexes, read on its credential, since it has no list of its own. */
@@ -1185,7 +1191,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         // Each link is told again as it enrols, and with what's lent that this host takes its Fins' notices from the account.
         advertisement: () => {
           const current = late.advertiser?.current()
-          return current && linkAdvertisement(current)
+          return current && linkAdvertisement(current, ownCapabilities())
         },
         frames: {
           asked: (ask) => void lending.asked(ask),
@@ -1587,7 +1593,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return { slots: { used: opened.agents?.workingHere() ?? 0, of: capacity.atOnce }, load: capacity.why }
       },
       sinks: [
-        (advertisement) => late.cloud?.advertise?.(linkAdvertisement(advertisement, late.deviceSlots ? [late.deviceSlots.capability()] : [])) ?? false,
+        (advertisement) => late.cloud?.advertise?.(linkAdvertisement(advertisement, ownCapabilities())) ?? false,
         async ({ capabilities, slots }) => {
           await Promise.all((await brokers()).map((broker) => broker.advertise(capabilities, slots)))
         },
