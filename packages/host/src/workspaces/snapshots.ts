@@ -306,26 +306,39 @@ export class WorkspaceSnapshots {
   private budgetProtectedIds(): Set<string> {
     return heldSnapshots(this.catalog, this.db, [...[...this.runs.values()].map(run => run.scope), ...this.restoring])
   }
+  /**
+   * Eviction removes only the checkpoint's own folder, so it needs neither its workspace nor a rewind to it to be
+   * possible: a workspace that's gone, or whose branch moved on, can't be rewound to anyway. It took the workspace's
+   * index lock and checked its HEAD, so on 2026-11-30 one Mac kept 12.4 GB of its 20.8 GB of checkpoints for worktrees
+   * removed since, over the 8 GiB budget, and every pass retried the same oldest ones. It waits its turn in the
+   * workspace's queue, after any capture there, and takes the index lock where the repository is still there.
+   */
   private removeBudgetRecord(expected: SnapshotRecord, authorised: () => Promise<boolean>, enabled: () => boolean): Promise<boolean> {
-    return this.locked(expected.scope, async () => {
-      const record = this.get(expected.id)
-      if (JSON.stringify(record) !== JSON.stringify(expected) || !record.storage || this.budgetProtectedIds().has(record.id)) return false
-      await this.validateRepository(record)
-      const path = join(this.root, record.id), info = await lstat(path, { bigint: true })
-      if (!info.isDirectory() || info.isSymbolicLink() || await realpath(path) !== join(await realpath(this.root), record.id)) throw new Error("Checkpoint ownership changed; eviction was refused.")
-      if (!await authorised()) return false
-      // No await between current settings/record/holds and durable retirement admission.
-      if (!enabled() || JSON.stringify(this.get(record.id)) !== JSON.stringify(record) || this.budgetProtectedIds().has(record.id)) return false
-      this.catalog.update({ ...record, retiring: true })
-      const retired = join(this.root, `.budget-retiring-${record.id}`)
-      await rename(path, retired)
-      const current = await lstat(retired, { bigint: true })
-      if (current.dev !== info.dev || current.ino !== info.ino || !current.isDirectory() || current.isSymbolicLink()) throw new Error("Checkpoint retirement is unconfirmed; it is retained for review.")
-      await rm(retired, { recursive: true, force: false })
-      this.catalog.delete(record.id)
-      for (const [scope, last] of this.lastTaken) if (last.id === record.id) this.lastTaken.delete(scope)
-      return true
+    return this.queued(expected.scope, async () => {
+      await Promise.allSettled(this.captures.get(expected.scope) ?? [])
+      const repository = await this.git.openRepository(expected.scope).catch(() => null)
+      const retire = () => this.retireBudgetRecord(expected, authorised, enabled)
+      return repository ? repository.withLockedIndex(retire) : retire()
     })
+  }
+
+  private async retireBudgetRecord(expected: SnapshotRecord, authorised: () => Promise<boolean>, enabled: () => boolean): Promise<boolean> {
+    const record = this.get(expected.id)
+    if (JSON.stringify(record) !== JSON.stringify(expected) || !record.storage || this.budgetProtectedIds().has(record.id)) return false
+    const path = join(this.root, record.id), info = await lstat(path, { bigint: true })
+    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(path) !== join(await realpath(this.root), record.id)) throw new Error("Checkpoint ownership changed; eviction was refused.")
+    if (!await authorised()) return false
+    // No await between current settings/record/holds and durable retirement admission.
+    if (!enabled() || JSON.stringify(this.get(record.id)) !== JSON.stringify(record) || this.budgetProtectedIds().has(record.id)) return false
+    this.catalog.update({ ...record, retiring: true })
+    const retired = join(this.root, `.budget-retiring-${record.id}`)
+    await rename(path, retired)
+    const current = await lstat(retired, { bigint: true })
+    if (current.dev !== info.dev || current.ino !== info.ino || !current.isDirectory() || current.isSymbolicLink()) throw new Error("Checkpoint retirement is unconfirmed; it is retained for review.")
+    await rm(retired, { recursive: true, force: false })
+    this.catalog.delete(record.id)
+    for (const [scope, last] of this.lastTaken) if (last.id === record.id) this.lastTaken.delete(scope)
+    return true
   }
 
   /** Follows the watcher's history, so a turn whose workspace nothing changed in since the last checkpoint takes that one. */

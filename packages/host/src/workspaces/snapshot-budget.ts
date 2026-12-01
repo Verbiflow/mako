@@ -29,6 +29,9 @@ const defaults: SnapshotBudgetSettings = { mode: "evict", maxBytes: 8 * 1024 ** 
  * at every capture tried the same 64 refused ones each time, each with Git processes under its workspace's index lock.
  */
 const REFUSED_RETRY_MS = 60 * 60_000
+/** What one pass removes at most, and how many it tries; a pass that removed some schedules the next. */
+const PASS_REMOVALS = 64
+const PASS_ATTEMPTS = 128
 
 /** One payload budget over all conversations/repositories in this host profile. */
 export class SnapshotBudget {
@@ -192,13 +195,22 @@ export class SnapshotBudget {
     let report = await this.#plan(reserved)
     if (this.#reservedBytes > reserved) report = await this.#plan(this.#reservedBytes)
     if (report.settings.mode !== "evict" || this.#closed) return report
-    for (const entry of report.entries.filter(row => row.selected).slice(0, 64)) {
+    // Oldest eligible first, past any a guard keeps or that was refused within the hour, so one that can't go never
+    // holds back the rest: a pass that tried only the first selected ones retried the same failing ones every hour while
+    // the store grew to 2.6 times its budget. A running total of what's left, not a fresh sum per attempt.
+    let remaining = report.payloadBytes
+    const over = () => remaining > Math.max(0, this.#settings.maxBytes - this.#reservedBytes)
+    let removedCount = 0, attempts = 0
+    for (const entry of report.entries.filter(row => row.eligible)) {
+      if (removedCount >= PASS_REMOVALS || attempts >= PASS_ATTEMPTS || !over()) break
       const record = this.#deps.record(entry.id)
       if (!record) continue
       if ((this.#refused.get(entry.id) ?? Number.NEGATIVE_INFINITY) > Date.now() - REFUSED_RETRY_MS) {
         entry.reason = "Eviction was refused within the hour; retained for review."; entry.eligible = false
         continue
       }
+      attempts++
+      entry.selected = true
       const authorised = async () => {
         const proof = await this.#deps.settlement()
         return this.#settings.mode === "evict" && !this.#configuring && !this.#eligible(record, proof, this.#deps.expand(proof.settledIds), this.#deps.protectedIds()) &&
@@ -206,7 +218,8 @@ export class SnapshotBudget {
       }
       try {
         entry.removed = await this.#deps.remove(record, authorised, () => !this.#closed && !this.#configuring && this.#settings.mode === "evict")
-        if (!entry.removed) { entry.eligible = false; entry.reason = "A current guard changed or no more eviction is needed." }
+        if (entry.removed) { removedCount++; remaining -= entry.bytes }
+        else { entry.eligible = false; entry.reason = "A current guard changed or no more eviction is needed." }
       }
       catch {
         this.#refused.set(entry.id, Date.now())

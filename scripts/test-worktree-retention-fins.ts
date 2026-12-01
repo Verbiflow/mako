@@ -8,7 +8,7 @@ import { mock } from "node:test"
 import { Git } from "@mako/git"
 import type { AgentRefused } from "@mako/host/contracts/agents"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
-import { PROJECT_CHECKOUT_FILE, projectCheckoutText, type ThreadWorktree, type WorktreeRestored } from "@mako/host/contracts/thread-worktrees"
+import { PROJECT_CHECKOUT_FILE, projectCheckoutText, type RetiredWork, type ThreadWorktree, type WorktreeRestored } from "@mako/host/contracts/thread-worktrees"
 import { FINISHED_CLOSE_MS } from "@mako/host/conversations/agents"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { MIN_RETIREMENT_PASS_MS, WorktreeRetention, WorktreeRetentionSettingsSchema } from "@mako/host/workspaces/worktree-retention"
@@ -97,6 +97,7 @@ try {
     let finished: number | undefined = 1
     let users: string[] = [], open: string[] = []
     let blocked: string | null = null, remote = true, ignored: string[] = []
+    let kept: RetiredWork | undefined
     let reads = 0, invalidated = 0
     let onUse: (() => void) | undefined
     const removed: { path: string; finished: boolean }[] = []
@@ -108,11 +109,17 @@ try {
       file, root: checkouts, worktrees: () => rows, finished: () => finished,
       closedFinished: (of) => closed.has(of),
       using: async () => { onUse?.(); return users }, openFiles: async () => open,
-      repository: async (_row, refresh) => { reads++; await refresh("common"); return { head: "a", blocked, remote, ignored } },
+      repository: async (_row, refresh) => { reads++; await refresh("common"); return { head: "a", blocked, remote, ...(kept && { kept }), ignored } },
       fetch: async () => {}, remove: async (at, fin) => { removed.push({ path: at, finished: fin }) },
       packagesRemoved: async () => { invalidated++ }, now: () => now,
     })
     const run = () => { now += MIN_RETIREMENT_PASS_MS; return retention.run() }
+    /** An install again where a guard's pass took it, and nothing counted. */
+    const reinstall = async () => {
+      await mkdir(join(path, "node_modules", "example"), { recursive: true })
+      await writeFile(join(path, "node_modules", "example", "index.js"), "module.exports = 1")
+      invalidated = 0
+    }
     assert.deepEqual(await retention.settings(), { mode: "preview", days: 7, kept: [] }, "nothing was ever chosen")
     const plan = async (at = path) => (await retention.preview()).checkouts.find((each) => each.path === at)!
     const keeps = async (what: string, why: RegExp) => {
@@ -127,8 +134,20 @@ try {
     // Each guard a checkout's retirement has still holds it.
     blocked = "It has changes that aren't committed."
     await keeps("uncommitted changes", /aren't committed/)
+    // Its install goes all the same: it's made again, never work.
+    assert.equal(existsSync(join(path, "node_modules")), false, "a finished Fin's kept checkout loses its installed packages")
+    assert.equal(invalidated, 1)
+    await reinstall()
     blocked = null; remote = false
     await keeps("commits no fetched remote ref holds", /not reachable/)
+    // Commits only in this Mac's repository: a ref of Mako's would keep them, so they go only with the person's OK.
+    kept = "local"
+    const localRun = await run()
+    assert.equal(removed.length, 0, "Mako's own pass never retires commits that are only on this Mac")
+    assert.equal(localRun.checkouts.find((each) => each.path === path)?.localOnly, true)
+    assert.equal((await retention.items()).find((each) => each.path === path)?.class, "approve", "they wait for the person's OK")
+    kept = undefined
+    console.log("kept for the person's OK: commits only on this Mac")
     remote = true; ignored = [".env.local"]
     await keeps("private ignored files", /Ignored private/)
     ignored = []; users = ["an open provider"]
@@ -136,7 +155,9 @@ try {
     users = []; open = [join(path, "source.ts")]
     await keeps("an open file", /still has the checkout open/)
     open = []; finished = now
+    await reinstall()
     await keeps("a Fin that finished within the quiet days", /finished within 7 days/)
+    assert.equal(invalidated, 0, "nor its install, within the quiet days")
     finished = undefined
     await keeps("a Thread not known to have finished", /not finished/)
     finished = 1; rows = [row(path, thread), row(own, person), { ...row(path, person), path: join(path, "inner") }]
@@ -145,7 +166,7 @@ try {
     await retention.configure({ mode: "preview", days: 7, kept: [path] })
     await keeps("a checkout the person keeps", /Explicitly kept/)
     await retention.configure({ mode: "preview", days: 7, kept: [] })
-    // A project folder of several repositories: its checkout isn't one worktree Mako can make again.
+    // A project folder of several repositories is retired whole, kept on record so a message makes it again whole.
     const several = join(checkouts, "several")
     await mkdir(join(several, "api"), { recursive: true })
     await writeFile(join(several, "api", "source.ts"), "export {}")
@@ -155,10 +176,11 @@ try {
     // Mako's own file in it is no work of anyone's, whichever project it names: a Fin's checkout made from its Apex's
     // is recorded as made from that one and names the project.
     await writeFile(join(several, PROJECT_CHECKOUT_FILE), projectCheckoutText(join(root, "pass", "home")))
-    const report = await run()
-    assert.deepEqual(removed, [])
-    assert.match(report.checkouts.find((each) => each.path === several)?.checkoutSkip ?? "", /several repositories/)
-    console.log("kept: a checkout of several repositories")
+    await utimes(join(several, PROJECT_CHECKOUT_FILE), old, old)
+    await run()
+    assert.deepEqual(removed, [{ path: several, finished: true }], "a finished Fin's checkout of several repositories goes, kept on record")
+    removed.length = 0
+    console.log("retired: a checkout of several repositories, on record")
     await writeFile(join(several, PROJECT_CHECKOUT_FILE), `${JSON.stringify({ project: join(root, "pass", "home"), notes: "mine" })}\n`)
     await utimes(join(several, PROJECT_CHECKOUT_FILE), old, old)
     assert.match((await plan(several)).checkoutSkip ?? "", /Files outside the repositories/, "a file by that name that isn't what Mako writes is someone's")
@@ -191,6 +213,7 @@ try {
     assert.equal(reads, readsOpen, "with no Fin closed as finished, the default pass reads nothing")
     closed = new Set([thread])
 
+    await reinstall()
     // Nothing holds it: it goes, by default, and nothing else does.
     assert.equal((await plan()).finished, true)
     assert.equal((await plan()).checkoutSkip, null)
@@ -199,15 +222,15 @@ try {
     const passed = await run()
     assert.deepEqual(removed, [{ path, finished: true }], "the finished Fin's checkout is retired, to be made again when it's reached")
     assert.deepEqual(passed.checkouts.map((each) => each.path), [path], "the person's own Thread's checkout isn't looked at in preview")
-    assert.equal(invalidated, 0, "installed packages are reclaimed by themselves only where the person chose that")
+    assert.equal(invalidated, 0, "a checkout that goes takes its install with it")
     assert.equal(existsSync(join(own, "node_modules")), true)
     assert.equal(existsSync(join(path, "node_modules")), true, "the pass removes through `remove` alone")
-    // Where the person chose checkout removal every finished Thread's goes, and the Fin's is still kept on record.
+    // Where the person chose checkout removal every finished Thread's goes, each kept on record.
     removed.length = 0
     await retention.configure({ mode: "checkout", days: 7, kept: [] })
     await run()
     assert.deepEqual(paths(), [path, own])
-    assert.deepEqual(recorded(), [true, false], "the Fin's is made again when it's reached; the person's own Thread's goes as it always did")
+    assert.deepEqual(recorded(), [true, true], "each is made again when it's reached, the person's own Thread's too")
     retention.close()
   }
   console.log("the pass: a finished Fin's checkout goes by default under every guard, and nothing else does")

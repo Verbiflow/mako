@@ -16,7 +16,7 @@ import {
 import { basename, dirname, join, relative } from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import { z } from "zod"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import {
   BuildIdentitySchema,
   CHANGE_TITLES,
@@ -40,7 +40,7 @@ import { checkScripts, performanceEnvironment, UPDATE_CHECKS, updateEnvironment,
 import { describeFailure, failureMessage, StepError, type FailureContext } from "./local-update-failures.js"
 import { githubApi } from "../git/index.js"
 import { githubRepository, readCi, type CiReading } from "./local-update-ci.js"
-import { checkoutUpstream, seedDependencies } from "./upstream-copy.js"
+import { checkoutUpstream, seedDependencies, UPSTREAM_COPY } from "./upstream-copy.js"
 import { runProcessGroup } from "./process-group.js"
 import { DependencyInstallError, installDependencies, missingDependencies, uninstalledPackages } from "./local-update-dependencies.js"
 import type { Git } from "@mako/git"
@@ -373,6 +373,38 @@ export class LocalUpdates {
     }
     return removed
   }
+
+  /**
+   * Removes a private build copy no build has used for `idleMs`, while no build runs: the copy of the checkout and the
+   * clone builds from an upstream are each a whole source tree with its own installed packages, and only the one an
+   * update builds from is used. On 2026-11-30 the copy of the checkout, last built from four weeks before, held 1.9 GB.
+   * The next build from it makes it again, as the first one did. Freed bytes are the disk's own reading.
+   */
+  async pruneIdleCopies(idleMs: number, now = Date.now()): Promise<{ removed: string[]; freedBytes: number; kept: number }> {
+    const removed: string[] = []
+    let kept = 0
+    const before = await statfs(this.root).catch(() => null)
+    for (const name of [CHECKOUT, UPSTREAM_COPY]) {
+      const path = join(this.root, name)
+      const info = await lstat(path).catch(() => null)
+      if (!info || !info.isDirectory() || info.isSymbolicLink()) continue
+      if (this.building || now - (await lastUsed(path)) < idleMs) { kept += 1; continue }
+      const aside = join(this.root, `.retiring-${name}-${randomUUID()}`)
+      try {
+        await rename(path, aside)
+        await (await physicalFiles()).rm(aside, { recursive: true, force: true })
+        removed.push(path)
+      } catch (error) {
+        kept += 1
+        hostWarn("updates", "an idle build copy couldn't be removed", { path, reason: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    const after = await statfs(this.root).catch(() => null)
+    const freedBytes = before && after ? Math.max(0, (after.bavail - before.bavail) * after.bsize) : 0
+    if (removed.length) hostLog("updates", "idle build copies removed", { removed: removed.map((path) => basename(path)).join(","), freed: freedBytes })
+    return { removed, freedBytes, kept }
+  }
+
   get building(): boolean {
     return this.job !== null
   }
@@ -1083,4 +1115,14 @@ async function runBuild(
   const diagnostic = [stdout.slice(stderr ? -600 : -1200), stderr.slice(stdout ? -600 : -1200)]
     .map(text => stripVTControlCharacters(text).trim()).filter(Boolean).join("\n")
   throw new Error(`${basename(command)} ${args.join(" ")} exited with ${code ?? "a signal"}. ${diagnostic || "The step produced no diagnostic output."}`)
+}
+
+/** When a build copy was last used: the newest change to it or to anything at its top, which every build writes. */
+async function lastUsed(copy: string): Promise<number> {
+  let newest = (await lstat(copy)).mtimeMs
+  for (const name of await readdir(copy).catch((): string[] => [])) {
+    const info = await lstat(join(copy, name)).catch(() => null)
+    if (info) newest = Math.max(newest, info.mtimeMs)
+  }
+  return newest
 }

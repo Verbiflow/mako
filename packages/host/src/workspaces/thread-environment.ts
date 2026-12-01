@@ -184,9 +184,10 @@ export class ThreadEnvironments {
     }
     if (environment?.thread && this.dependencies.scratch) {
       try { environment.scratchDir = await this.dependencies.scratch(environment.thread) }
-      catch {
+      catch (error) {
         delete environment.scratchDir
-        hostWarn("threads", "Scratch preparation failed; launching without disposable scratch.", { thread: environment.thread })
+        // Why, so a scratch folder that stays unregistered can be traced to its cause.
+        hostWarn("threads", "Scratch preparation failed; launching without disposable scratch.", { thread: environment.thread, error: error instanceof Error ? error.message : String(error) })
       }
     }
     if (environment) this.launched.set(conversationId, environment)

@@ -9,6 +9,9 @@ import { desktop } from "@/state/desktop"
 import { freeStorage, planStorage, readStorage, reclaimStorage, setStorageBudget } from "@/state/storage"
 import { Biggest, ReclaimClasses, ReclaimHistory } from "./storage-reclaim"
 import { StorageRetention } from "./storage-retention"
+import { StorageFreeUp } from "./storage-free-up"
+import { readWorktreeRetention, saveWorktreeRetention } from "@/state/worktrees"
+import type { WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
 import { localWords } from "@mako/protocol/computer-words"
 
 /** How often the section reads the report while a preview or a removal runs behind it. */
@@ -59,6 +62,16 @@ export function StorageSection() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<"measuring" | "freeing" | null>("measuring")
   const follow = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // The hot days are the worktrees' quiet days: one setting, shown here and with each store's below.
+  const [retention, setRetention] = useState<WorktreeRetentionSettings | null>(null)
+  useEffect(() => { void readWorktreeRetention().then((next) => setRetention(next.settings), () => undefined) }, [])
+  const setDays = (days: number) => {
+    if (!retention) return
+    void saveWorktreeRetention({ ...retention, days }).then((next) => {
+      setRetention(next.settings)
+      void settle(planStorage())
+    }, (reason: Error) => setError(reason.message))
+  }
 
   const settle = useCallback((work: Promise<StorageReport>) => work.then(
     (next) => { setReport(next); setError(null) },
@@ -131,6 +144,8 @@ export function StorageSection() {
           </Action>
         </div>
 
+        {report ? <StorageFreeUp parts={parts} plan={report.plan} busy={report.reclaiming || report.planning} days={retention?.days ?? null} onDays={setDays} onFree={(ids) => remove("now", ids)} /> : null}
+
         {!report && !error ? <p className="text-ui text-faint"><Shimmer text="Measuring Mako's folders…" /></p> : null}
       </section>
 
@@ -172,7 +187,7 @@ export function StorageSection() {
         {error ? <p className="pt-2 text-label text-removed">Mako&apos;s folders couldn&apos;t be measured: {error}</p> : null}
       </section>
 
-      {report ? <StorageRetention budget={report.budget} lowBytes={report.lowBytes} onBudget={budget} /> : null}
+      {report ? <StorageRetention key={retention?.days ?? 0} budget={report.budget} lowBytes={report.lowBytes} onBudget={budget} /> : null}
     </div>
   )
 }

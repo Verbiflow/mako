@@ -1,0 +1,92 @@
+# Storage
+
+What Mako keeps on a Mac, what it removes, and what lives in the account instead.
+Settings › Storage shows it, and agents read and run it through the `settings` tool.
+
+## Three kinds of bytes
+
+- **Hot**: what the person is working with.
+  - Every Thread worked in within the last *N* days (7 by default; 3, 7, 14 or 30).
+  - Anything at work now.
+  - An Apex whose Fins are still open, and anything with a `.keep` file.
+  - Hot data stays local, whole and fast.
+- **Waste**: what Mako can make again.
+  - It goes on every plan.
+  - Some goes by itself; the rest goes once the person says yes in one click.
+- **Cold**: history of Threads quiet past *N* days.
+  - On the cloud plan it lives in the account.
+  - Its local copy goes only once the account provably holds it whole.
+
+## Waste, on every plan
+
+| Store | Goes by itself | Goes with the person's OK |
+| --- | --- | --- |
+| Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |
+| Installed packages | A finished Fin's checkout that uncommitted work keeps loses its `node_modules`/`.venv` after the quiet days. | |
+| Scratch | Registered scratch three quiet days after its Thread finishes, or once it's archived. | An agent-made `scratch` nothing registered, with its Thread's other data. |
+| Rewind checkpoints | The oldest settled ones past the 8 GiB budget. This includes checkpoints of removed worktrees and moved branches. | |
+| Update builds | A private build copy no build used for two weeks. | |
+
+A retired worktree comes back by itself: the next message to its Thread makes it again at its path.
+It returns on its branch, or at its commit if the branch was deleted.
+A checkout of several repositories comes back all or nothing.
+
+Ignored files don't hold a worktree when a build or tool makes them again:
+
+- `dist`, `*.tsbuildinfo`, `__pycache__`, `target`, `.vite`, `.next` and the like;
+- any file with the same bytes as in the main checkout, such as a carried `.env`.
+
+Anything else ignored keeps the worktree.
+
+## Cold, on the cloud plan (next stage, not built yet)
+
+This section is the design the next stage builds; today nothing is evicted for being cold.
+
+Mako keeps its own copy of every harness transcript (session records).
+History therefore survives when the harness prunes its own files, and that copy is synced to the account.
+
+A Thread quiet past *N* days becomes cold.
+
+Its local copies can go once the account holds them all:
+
+- its records;
+- its conversation journals;
+- its Cursor agent stores;
+- its worktree.
+
+"Holds them" means:
+
+- **Records:** every session's newest capture was pushed whole (`remote_pushed` ≥ the session's newest capture). The account confirms the same version count (`/sessions`).
+- **Worktree:** clean and pushed or landed. Otherwise a Git bundle of its unpushed commits and changes (the moves checkpoint) is in the account, verified by its SHA-256.
+
+Sync normally pushes only Threads worked in within 7 days (`SYNC_WINDOW_MS`).
+A Thread about to go cold is pushed first, whatever its age.
+
+**Resuming a cold Thread:**
+
+1. Opening it reads its history from the account, as another device does.
+2. Sending a message first pulls its records back (`RecordSync.pull` from the device's originals).
+3. The harness session is then restored (`RecordStore.restore`, as `restoreKept` does).
+4. The worktree is made again, from its branch or its checkpoint.
+5. The composer shows the steps while they run.
+
+The time target is under 10 s for a Thread with under 50 MB of records.
+
+Without the cloud plan nothing is cold: Mako never deletes the only copy of history.
+
+## Safety
+
+- Nothing in use, uncommitted, or kept on purpose goes.
+- Nothing unpushed goes, unless a ref of Mako's keeps it (with the person's OK) or the account holds a checkpoint of it.
+- Every store looks at an item again just before removing it. Removal moves the folder aside first, then deletes it.
+- Every removal is logged, and the last ones are listed in Settings › Storage.
+- A cold eviction will be reversible from the account.
+- `npx tsx scripts/storage-dry-run.ts` reads a Mac's real stores and prints what each kind holds and what would go. It writes nothing.
+
+## Where each store's rules live
+
+- `workspaces/worktree-retention.ts`, `thread-worktrees.ts`, `worktree-rebuildable.ts`: worktrees.
+- `workspaces/thread-scratch.ts`, `app-data-retention.ts`: scratch and Thread data.
+- `workspaces/snapshot-budget.ts`: rewind checkpoints.
+- `application/local-updates.ts` (`pruneIdleCopies`): update builds.
+- `usage/storage.ts`: Settings › Storage, the low-disk pass, and the collectors.

@@ -24,7 +24,14 @@ export const SettingSchema = z.lazy(() => z.discriminatedUnion("name", [
   z.object({ name: z.literal("keep-awake-lid-closed"), value: z.boolean() }),
   /** The look on every surface (`theme`, a preference that follows the account). */
   z.object({ name: z.literal("theme"), value: z.enum(["system", "light", "dark"]) }),
+  /** Settings › Storage's Free up: removes what Mako may remove by itself now (`ReclaimClass` `now`), nothing needing the person's OK. */
+  z.object({ name: z.literal("free-space"), value: z.literal("now") }),
+  /** Settings › Storage's days: Threads worked in within them stay whole here; a finished one quiet longer gives back its worktree. */
+  z.object({ name: z.literal("hot-days"), value: z.enum(HOT_DAYS) }),
 ]))
+
+/** The choices of hot days Settings › Storage offers, as the tool takes them. */
+export const HOT_DAYS = ["3", "7", "14", "30"] as const
 export type Setting = z.infer<typeof SettingSchema>
 
 /** A setting from a tool's arguments; undefined when the name or its value isn't one. */
@@ -138,6 +145,10 @@ function settingLine(setting: Setting): string {
       return localWords(`Wants to turn ${setting.value ? "on" : "off"} keeping this Mac awake with its lid closed`)
     case "theme":
       return `Wants to switch Mako to the ${setting.value === "system" ? "system's" : setting.value} look`
+    case "free-space":
+      return localWords("Wants to free up space on this Mac: what Mako can make again, which nothing uses")
+    case "hot-days":
+      return localWords(`Wants to keep the last ${setting.value} days of Threads whole on this Mac`)
   }
 }
 

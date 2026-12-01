@@ -57,7 +57,7 @@ const KNOWN = new Map([
   ["attribution", { label: "Line attribution", detail: "Who wrote each changed line, for moves and Undo." }],
   ["conversations", { label: "Conversation journals", detail: "Each conversation's journal; a closed one is compacted." }],
   ["workspace-snapshots", { label: "Rewind snapshots", detail: "Files as they were before each turn, for Rewind. The newest 8 GB are kept; older settled turns' go first." }],
-  ["updates", { label: "Update checkout", detail: "The source and build Mako updates itself from." }],
+  ["updates", { label: "Update builds", detail: "The copies of the source Mako builds its updates from, and the last build. A copy no build has used for two weeks goes; the next build from it makes it again." }],
   ["logs", { label: "Logs", detail: "The host's and sync's logs." }],
 ])
 
