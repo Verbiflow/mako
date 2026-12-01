@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { z } from "zod"
@@ -360,8 +361,21 @@ export interface RemoteControlDeps {
   quietSince?(deviceId: string): string | undefined
   /** The pieces this host keeps for transfers: a folder pulled or pushed is read and written through it. */
   store?: TransferStore
+  /** How long a transfer's call waits before answering where it stands (`TRANSFER_WAIT_MS`); a test's is short. */
+  transferWaitMs?: number
   now?(): number
 }
+
+/** How long a pull, a push or `transfer` waits for the transfer before answering where it stands: inside a program's minute. */
+const TRANSFER_WAIT_MS = 40_000
+/** The longest one transfer may run. */
+const TRANSFER_MOST_MS = 6 * 3_600_000
+/** A finished transfer's answer is kept this long for a `transfer` that asks after it. */
+const TRANSFER_KEPT_MS = 30 * 60_000
+/** Where a transfer stands while it runs: its size once its manifest is read, and the bytes that crossed so far. */
+type Progress = { bytes: number; sent: number }
+type HeldTransfer = { owner: string; what: string; began: number; progress: Progress; done: Promise<Moved>; moved?: Moved; failed?: string }
+const TransferAskSchema = z.object({ action: z.literal("transfer"), transfer: z.string().min(1).max(64) })
 
 /** How many of a transfer's calls are on their way at once: the link's round trip is hidden behind the others'. */
 const TRANSFER_CALLS_AT_ONCE = 4
@@ -426,6 +440,7 @@ const ago = (ms: number) => ms < 3_600_000 ? `${Math.max(1, Math.round(ms / 60_0
 export class RemoteControl {
   readonly #deps: RemoteControlDeps
   readonly #forwards = new Forwards()
+  readonly #transfers = new Map<string, HeldTransfer>()
   #kept: { at: number; listed: Promise<{ devices: readonly AccountDevice[]; current: string }> } | undefined
 
   constructor(deps: RemoteControlDeps) {
@@ -468,6 +483,39 @@ export class RemoteControl {
     return [...listed.filter((device) => device.you), ...listed.filter((device) => !device.you)]
   }
 
+  /**
+   * A pull or push runs on in this host whatever becomes of the call that started it: a Thread's program has a minute
+   * a cell, and a large folder takes longer. The call answers its result once it's done within `TRANSFER_WAIT_MS`, or
+   * where it stands (`running`, with its ID); `transfer` waits on it again, and a transfer cut short is begun again by
+   * the same pull or push, whose pieces already here don't cross again.
+   */
+  #transfer(conversationId: string, what: string, run: (within: AbortSignal, progress: Progress) => Promise<Moved>): Promise<JsonValue> {
+    const id = randomUUID()
+    const progress: Progress = { bytes: 0, sent: 0 }
+    const began = performance.now()
+    const held: HeldTransfer = { owner: conversationId, what, began, progress, done: run(AbortSignal.timeout(TRANSFER_MOST_MS), progress) }
+    void (async () => {
+      try {
+        held.moved = await held.done
+      } catch (error) {
+        held.failed = error instanceof Error ? error.message : String(error)
+      } finally {
+        setTimeout(() => this.#transfers.delete(id), TRANSFER_KEPT_MS).unref()
+      }
+    })()
+    this.#transfers.set(id, held)
+    return this.#awaitTransfer(conversationId, id)
+  }
+
+  async #awaitTransfer(conversationId: string, id: string): Promise<JsonValue> {
+    const held = this.#transfers.get(id)
+    if (!held || held.owner !== conversationId) throw new Error("No such transfer of this Thread's here: it ended long ago, or never began. Pull or push again; what already arrived won't cross again.")
+    await Promise.race([held.done.catch(() => undefined), new Promise((wait) => setTimeout(wait, this.#deps.transferWaitMs ?? TRANSFER_WAIT_MS).unref())])
+    if (held.failed) throw new Error(held.failed)
+    if (held.moved) return held.moved
+    return { running: true, transfer: id, what: held.what, bytes: held.progress.bytes, sent: held.progress.sent, ms: Math.round(performance.now() - held.began) }
+  }
+
   /** The forwards `conversationId`'s Thread holds here, to any device; `unforward` closes one by its local port. */
   forwards(conversationId: string, command: JsonObject): JsonValue {
     if (command.action === "unforward") return { closed: this.#forwards.closeLocal(conversationId, UnforwardSchema.parse(command).local) }
@@ -486,12 +534,13 @@ export class RemoteControl {
   }
 
   /** A file or folder on the device into `local` here (its name in this Thread's data folder by default), by content. */
-  async #pull(conversationId: string, asked: z.infer<typeof PullSchema>, send: (command: JsonObject) => Promise<JsonValue>): Promise<Moved> {
+  async #pull(conversationId: string, asked: z.infer<typeof PullSchema>, send: (command: JsonObject) => Promise<JsonValue>, progress: Progress): Promise<Moved> {
     const store = this.#deps.store
     if (!store) throw new Error("This host doesn't move folders.")
     const began = performance.now()
     const local = this.#local(conversationId, asked.local ?? basename(asked.path))
     const first = ManifestAnswerSchema.parse(await send({ action: "xfer-manifest", path: asked.path, ...(asked.exclude && { exclude: asked.exclude }) }))
+    progress.bytes = first.bytes
     const entries: Entry[] = [...first.entries]
     for (let cursor = first.next; cursor !== undefined;) {
       const page = PageAnswerSchema.parse(await send({ action: "xfer-page", id: first.id, cursor }))
@@ -512,6 +561,7 @@ export class RemoteControl {
         const bytes = Buffer.from(data, "base64")
         await store.put(hash, bytes)
         sent += bytes.byteLength
+        progress.sent = sent
       }
     })
     const written = await store.assemble(local, entries, asked.replace ?? false)
@@ -521,11 +571,12 @@ export class RemoteControl {
   }
 
   /** A file or folder here (`local`, in this Thread's data folder when relative) to `path` on the device, by content. */
-  async #push(conversationId: string, asked: z.infer<typeof PushSchema>, send: (command: JsonObject) => Promise<JsonValue>): Promise<Moved> {
+  async #push(conversationId: string, asked: z.infer<typeof PushSchema>, send: (command: JsonObject) => Promise<JsonValue>, progress: Progress): Promise<Moved> {
     const store = this.#deps.store
     if (!store) throw new Error("This host doesn't move folders.")
     const began = performance.now()
     const manifest = await store.manifest(this.#local(conversationId, asked.local), asked.exclude)
+    progress.bytes = manifest.bytes
     const { id } = PlannedSchema.parse(await send({ action: "xfer-plan", dest: asked.path, ...(asked.replace && { replace: true }) }))
     const missing = new Set<string>()
     for (let cursor: number | undefined = 0; cursor !== undefined;) {
@@ -543,6 +594,7 @@ export class RemoteControl {
         if (!bytes) throw new Error(`${asked.local} changed here while it was sent: push it again.`)
         pieces.push([hash, bytes.toString("base64")])
         sent += bytes.byteLength
+        progress.sent = sent
       }
       await send({ action: "xfer-put", pieces })
     })
@@ -556,6 +608,7 @@ export class RemoteControl {
     const caller = this.#deps.caller(conversationId)
     if (!caller) throw new Error("Only a Thread here reaches your other devices.")
     if (command.action === "forwards" || command.action === "unforward") return this.forwards(conversationId, command)
+    if (command.action === "transfer") return this.#awaitTransfer(conversationId, TransferAskSchema.parse(command).transfer)
     const now = this.#now()
     const named = ({ devices, current }: { devices: readonly AccountDevice[]; current: string }) => devices.find((each) => each.id !== current && each.name.toLowerCase() === name.toLowerCase())
     // The kept list serves a device it names as online; any other answer is the account's word now.
@@ -574,8 +627,14 @@ export class RemoteControl {
     const send = (asked: JsonObject, within = signal) => this.#send(device, [caller, asked], within)
     switch (command.action) {
       case "files": return this.#files(conversationId, device, caller, command, signal)
-      case "pull": return this.#pull(conversationId, PullSchema.parse(command), send)
-      case "push": return this.#push(conversationId, PushSchema.parse(command), send)
+      case "pull": {
+        const asked = PullSchema.parse(command)
+        return this.#transfer(conversationId, `pull ${asked.path}`, (within, progress) => this.#pull(conversationId, asked, (each) => send(each, within), progress))
+      }
+      case "push": {
+        const asked = PushSchema.parse(command)
+        return this.#transfer(conversationId, `push ${asked.local}`, (within, progress) => this.#push(conversationId, asked, (each) => send(each, within), progress))
+      }
       case "forward": {
         const asked = ForwardSchema.parse(command)
         // A connection lives past the cell that opened the forward: its calls are held only by their own deadline.

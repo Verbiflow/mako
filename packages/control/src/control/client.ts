@@ -1214,6 +1214,8 @@ const JobReadSchema = z.object({
 })
 type JobRead = z.infer<typeof JobReadSchema>
 const TransferResultSchema = z.object({ path: z.string(), files: z.number(), bytes: z.number(), sent: z.number(), reused: z.number(), written: z.number(), removed: z.number(), ms: z.number(), mbps: z.number(), wireMbps: z.number() })
+const TransferRunningSchema = z.object({ running: z.literal(true), transfer: z.string(), what: z.string(), bytes: z.number(), sent: z.number(), ms: z.number() })
+const TransferAnswerSchema = z.union([TransferResultSchema, TransferRunningSchema])
 const ForwardResultSchema = z.object({ local: z.string(), port: z.number(), to: z.string() })
 const ClosedSchema = z.object({ closed: z.boolean() })
 const ForwardListSchema = z.array(z.object({ local: z.string(), to: z.string(), connections: z.number(), up: z.number(), down: z.number() }))
@@ -1234,6 +1236,8 @@ export interface RunOptions {
 export type RunResult = { exitCode: number | null; signal: string | null; output: string; skipped: number; ms: number }
 export type TransferOptions = { exclude?: string[]; replace?: boolean }
 export type TransferResult = z.infer<typeof TransferResultSchema>
+/** A transfer still under way when its call answered: wait on it with `transfer(id)` in a later cell. */
+export type TransferRunning = z.infer<typeof TransferRunningSchema>
 export type ForwardResult = z.infer<typeof ForwardResultSchema>
 
 /** A command left running on another device (`control.device(name).start`). */
@@ -1418,11 +1422,14 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
     /** A command on another device, left running: read its output as it comes, write to it, stop it. */
     start: (options: Omit<RunOptions, "onOutput" | "keep">): Promise<DeviceJob> => startJob(onlyDevice("start"), options),
     /** A file or folder on another device into `local` here (this Thread's data folder when relative), by content. */
-    pull: async (path: string, local?: string, options: TransferOptions = {}): Promise<TransferResult> =>
-      TransferResultSchema.parse(await onlyDevice("pull")("pull", { path, ...(local && { local }), ...transferArgs(options) })),
+    pull: async (path: string, local?: string, options: TransferOptions = {}): Promise<TransferResult | TransferRunning> =>
+      TransferAnswerSchema.parse(await onlyDevice("pull")("pull", { path, ...(local && { local }), ...transferArgs(options) })),
     /** A file or folder here (this Thread's data folder when relative) to `path` on another device, by content. */
-    push: async (local: string, path: string, options: TransferOptions = {}): Promise<TransferResult> =>
-      TransferResultSchema.parse(await onlyDevice("push")("push", { local, path, ...transferArgs(options) })),
+    push: async (local: string, path: string, options: TransferOptions = {}): Promise<TransferResult | TransferRunning> =>
+      TransferAnswerSchema.parse(await onlyDevice("push")("push", { local, path, ...transferArgs(options) })),
+    /** A pull or push that answered `running`, waited on again: its result once it's done, or where it stands. */
+    transfer: async (id: string): Promise<TransferResult | TransferRunning> =>
+      TransferAnswerSchema.parse(await onlyDevice("transfer")("transfer", { transfer: id })),
     /**
      * A port on another device's network, here: connections to the answer's `local` (127.0.0.1 and a port) reach
      * `host:port` as that device would (its localhost by default, a LAN or VPN host by name).

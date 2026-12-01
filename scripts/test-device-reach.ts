@@ -108,9 +108,20 @@ try {
     caller: () => ({ thread: "thread-1", label: "Checkout flow", tier }),
     dataDir: () => machineData,
     store: new TransferStore(join(root, "machine-transfers")),
+    transferWaitMs: 50,
   })
   const signal = new AbortController().signal
-  const onMac = (command: JsonObject) => machine.call("c1", "Mac", command, signal)
+  const Running = z.object({ running: z.literal(true), transfer: z.string() })
+  /** One call on the Mac; a pull or push still running when its call answers is waited on until it's done. */
+  const onMac = async (command: JsonObject): Promise<JsonValue> => {
+    let answer = await machine.call("c1", "Mac", command, signal)
+    for (let running = Running.safeParse(answer).data; running; running = Running.safeParse(answer).data) {
+      transfersWaited += 1
+      answer = await machine.call("c1", "Mac", { action: "transfer", transfer: running.transfer }, signal)
+    }
+    return answer
+  }
+  let transfersWaited = 0
 
   assert.deepEqual(await machine.list(), [{ name: "Mac", kind: "mac", online: true }], "a cloud machine lists the account's devices, none of them itself")
 
@@ -177,6 +188,7 @@ try {
     // One file, by its own name.
     const one = Moved.parse(await onMac({ action: "pull", path: join(tree, "nested", "small-9.txt") }))
     assert.equal(readFileSync(one.path, "utf8"), "file 9\n".repeat(10))
+    assert.ok(transfersWaited > 0, "a transfer longer than its call's wait answered where it stood, and was waited on again")
     console.log(`folders: first ${Math.round(first.bytes / 1024 / 1024)} MB in ${first.ms} ms, repeat ${again.ms} ms with nothing sent, an edit ${edited.sent} bytes`)
   }
 

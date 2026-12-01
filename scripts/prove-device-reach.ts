@@ -138,7 +138,7 @@ try {
   const project = join(home, "projects", "proof")
   await mkdir(project, { recursive: true })
   const conversation = randomUUID()
-  await call("mako:live-start", ["opencode", project, { conversationId: conversation, modeId: full, initialRequest: { id: randomUUID(), text: "Reply with the single word READY.", attachments: [] }, cloud: { repository: { url: values.repository } } }])
+  await call("mako:live-start", ["opencode", project, { conversationId: conversation, modeId: full, initialRequest: { id: randomUUID(), text: "Use your bash tool once, with its timeout set to 600000 milliseconds, to run exactly this command and wait for it to finish: sleep 590", attachments: [] }, cloud: { repository: { url: values.repository } } }])
   say("READY", { device: name, conversation, folder, bytes: bigCount * bigBytes + smallCount * smallBytes, devPort, devText: `device dev server ${tag}` })
 
   // Until the driver is done: END on stdin, or its close.

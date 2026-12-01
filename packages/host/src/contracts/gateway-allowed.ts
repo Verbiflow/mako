@@ -216,6 +216,10 @@ export const GATEWAY_RUNTIME = "gateway:"
 export const GATEWAY_RUNTIME_ALLOWED: ReadonlySet<string> = new Set([
   "mako:live-state", "mako:move-depart", "mako:move-stay", "mako:move-stage", "mako:move-arrive", "mako:move-ready", "mako:move-follow",
   "mako:agents-notice", "mako:apex-mail", "mako:apex-fin-call",
+  // A cloud Thread's control operation on this device, relayed by the account for that Thread
+  // (`@mako/protocol/device-control`): the handler takes it only as the account's own call (`accountCall`), under this
+  // device's switch, and acts only for a Thread at full access.
+  "mako:control-remote",
   // A device's slots, where it takes cloud Threads (`DeviceSlots`): each handler takes the gateway's own `slots` caller alone.
   ...SLOT_CALLS,
 ])
