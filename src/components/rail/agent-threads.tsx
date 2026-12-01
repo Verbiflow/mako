@@ -632,6 +632,14 @@ export function AgentThreads() {
     for (const row of sections.others) if (foldedAsDone(state.byThread[row.thread ?? ""], now)) keys += `${row.key}\n`
     return keys
   })
+  // The Apex shown on its own heads its view as its own row: the same row, opening it the same way, with its menu.
+  const focusedRow = useMemo(() => {
+    if (!focused) return null
+    const ref = shownRefs.find((each) => rowThread(each, threadOf) === focused)
+    if (ref) return <ThreadRow threadRef={ref} folded={fold.byLead.get(ref.path)} detailed alone />
+    const presence = shownLive.find((each) => rowThread(each, threadOf) === focused)
+    return presence ? <LiveAgentRow presence={presence} folded={fold.byLead.get(presence.key)} now={now} detailed alone /> : null
+  }, [focused, shownRefs, shownLive, threadOf, fold, now])
   const showPages = useCallback((key: string, next: number) => setPages((prev) => ({ ...prev, [key]: next })), [])
   const hiddenFold = useFoldAway(!showHidden)
   // The folders that would draw a header and nothing under it, by key: every Thread in them is pinned or folded as
@@ -748,7 +756,7 @@ export function AgentThreads() {
       <RailTop />
       {focused ? (
         <Suspense fallback={<div className="flex-1" />}>
-          <ApexFocus apex={focused} />
+          <ApexFocus apex={focused} head={focusedRow} />
         </Suspense>
       ) : (
         <RailHeader counts={counts} filter={filter} />

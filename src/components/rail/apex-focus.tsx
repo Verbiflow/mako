@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react"
 import { askWords, childGroup, childLine, childStateOf, openAsk, rollup, rollupLine, type ChildGroup } from "@mako/host/contracts/children"
 import { placeDevice } from "@mako/host/contracts/agents"
@@ -45,7 +45,7 @@ function openApex(apex: string): void {
  * stands (needs you, at work, queued, quiet, failed, done), each its Fin's name, one quiet line of what it's doing or
  * asking, and its status as a dot. A Fin opens in place in the Apex's Thread. Back, Escape or ← returns to every Thread.
  */
-export default function ApexFocus({ apex }: { apex: string }) {
+export default function ApexFocus({ apex, head }: { apex: string; head?: ReactNode }) {
   const fins = useThreadChildren(apex)
   const named = useThreadTitles((state) => state.byThread[apex]?.title)
   const profile = useApexes((state) => state.byThread[apex]?.name)
@@ -91,7 +91,7 @@ export default function ApexFocus({ apex }: { apex: string }) {
           <ArrowLeftIcon className="size-3.5" />
           All threads
         </button>
-        <button
+        {head ? <div data-apex-focus-head className="mt-1">{head}</div> : <button
           type="button"
           data-apex-focus-head
           data-rail-nav
@@ -104,7 +104,7 @@ export default function ApexFocus({ apex }: { apex: string }) {
             <span className="rail-fade text-ui font-medium text-foreground">{title}</span>
             <span data-apex-focus-line className="rail-fade text-label text-faint">{counts.total ? rollupLine(counts) : "No Fins yet"}</span>
           </span>
-        </button>
+        </button>}
       </div>
       <div className="scroll-fade-scope flex min-h-0 flex-1 flex-col">
       <div data-rail-scroller className="scroll-fade-scroller min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-2 pb-7 [scrollbar-gutter:stable]">
@@ -157,6 +157,7 @@ const FocusFin = memo(function FocusFin({ apex, apexTitle, agent }: { apex: stri
     <button
       type="button"
       data-fin-row={thread}
+      data-asking-fin={needs ? thread : undefined}
       data-focus-fin={childGroup(state)}
       data-active={lit || undefined}
       data-openable={openable}

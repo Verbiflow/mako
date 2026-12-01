@@ -172,6 +172,7 @@ export const ThreadRow = memo(function ThreadRow({
   indent,
   showFolder,
   detailed,
+  alone,
 }: {
   threadRef: ThreadRef
   /** Set when this row stands for a Thread with several Sessions. */
@@ -181,6 +182,8 @@ export const ThreadRow = memo(function ThreadRow({
   showFolder?: boolean
   /** An Apex in the rail's Apexes: two lines, its name and where its Fins stand. */
   detailed?: boolean
+  /** The Apex heading its own view, which lists its Fins itself: none hang under the row. */
+  alone?: boolean
 }) {
   useHarnessIdentity()
   const override = usePrefs((prefs) => prefs.titleOverrides[ref.path])
@@ -443,7 +446,7 @@ export const ThreadRow = memo(function ThreadRow({
           </span>
         )}
         {health ? <HealthMarks health={health} /> : null}
-        <RowEnd status={status} updatedAt={apex && workedAt !== undefined ? new Date(workedAt).toISOString() : ref.updatedAt} finsWorking={fins.working && !working && !detailed} work={work} dot={dot} />
+        <RowEnd status={status} updatedAt={apex && workedAt !== undefined ? new Date(workedAt).toISOString() : ref.updatedAt} finsWorking={fins.working && !working} work={work} dot={dot} />
         {/* The row's controls float over its trailing edge on hover or focus
             (`.rail-row-actions`), so the title keeps its width. They also stay
             while a menu inside is open: the menu is portaled, so focus leaves
@@ -460,7 +463,7 @@ export const ThreadRow = memo(function ThreadRow({
         </span>
       </div>
     </ThreadContextMenu>
-    {apex ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
+    {apex && !alone ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
     </>
   )
 })

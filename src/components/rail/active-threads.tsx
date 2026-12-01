@@ -55,6 +55,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   folded,
   indent = false,
   detailed = false,
+  alone = false,
 }: {
   presence: AcpPresence
   /** Set when this row stands for a Thread with several Sessions. */
@@ -64,6 +65,8 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   now?: number
   /** An Apex in the rail's Apexes: two lines, its name and where its Fins stand. */
   detailed?: boolean
+  /** The Apex heading its own view, which lists its Fins itself: none hang under the row. */
+  alone?: boolean
 }) {
   useHarnessIdentity()
   const archived = useThreadArchives((state) => archivedLive(presence, state.keys))
@@ -228,7 +231,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
           {detailed ? <span data-apex-line className="rail-fade min-w-0 text-label leading-4 text-faint">{fins.line ?? "No Fins yet"}</span> : null}
         </span>
         {presence.elsewhere && (!routed || place !== "device") ? <PlaceMark place={place} data-elsewhere={place} className="text-faint/80" /> : null}
-        <RowEnd status={status} updatedAt={rowAt === undefined ? undefined : new Date(rowAt).toISOString()} finsWorking={fins.working && status.kind !== "working" && !detailed} work={work} dot={dot}>
+        <RowEnd status={status} updatedAt={rowAt === undefined ? undefined : new Date(rowAt).toISOString()} finsWorking={fins.working && status.kind !== "working"} work={work} dot={dot}>
           {quiet ? (
             <span data-last-seen title={`Last seen ${copyAge(presence.quietSince!)}`} className="tabular text-label text-faint">
               {/* "seen", so it doesn't read as an idle row's time of its last change. */}
@@ -246,7 +249,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         </span>
       </div>
     </ThreadContextMenu>
-    {apex ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
+    {apex && !alone ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
     </>
   )
 })
