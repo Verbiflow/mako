@@ -23,6 +23,8 @@ export const JOB_OUTPUT_BYTES = 8 * 1024 * 1024
 const READ_BYTES = 1024 * 1024
 /** How long `exec` and `exec-read` wait for output or the end before they answer with what there is. */
 const WAIT_MS = 20_000
+/** The longest a command may be given before it's ended: a day. */
+const JOB_MOST_MS = 24 * 3_600_000
 /** A job's end is kept this long for its reader to hear it. */
 const JOB_KEPT_MS = 10 * 60_000
 /** The most jobs one caller holds at once, running or ended unread. */
@@ -43,7 +45,7 @@ const ExecSchema = z.object({
   /** How long `exec` waits for the command before answering with its job (at most `WAIT_MS`); 0 answers at once. */
   waitMs: z.number().int().min(0).max(WAIT_MS).optional(),
   /** Ends the command past this long; none by default. */
-  timeoutMs: z.number().int().positive().max(24 * 3_600_000).optional(),
+  timeoutMs: z.number().int().positive().max(JOB_MOST_MS).optional(),
 }).strict()
 
 const ExecReadSchema = z.object({
@@ -129,7 +131,7 @@ export class DeviceJobs {
       ended(127, null)
     })
     if (asked.timeoutMs) {
-      job.timeout = setTimeout(() => void this.stop(owner, { action: "exec-stop", job: job.id }), asked.timeoutMs)
+      job.timeout = setTimeout(() => void this.stop(owner, { action: "exec-stop", job: job.id }), Math.min(asked.timeoutMs, JOB_MOST_MS))
       job.timeout.unref()
     }
     if (asked.stdin !== undefined) endChildInput(child, asked.stdin)
@@ -177,7 +179,7 @@ export class DeviceJobs {
           signal.removeEventListener("abort", finish)
           done()
         }
-        const timer = setTimeout(finish, waitMs)
+        const timer = setTimeout(finish, Math.min(waitMs, WAIT_MS))
         job.waiters.add(finish)
         signal.addEventListener("abort", finish, { once: true })
       })

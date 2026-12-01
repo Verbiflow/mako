@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { randomBytes, randomInt, randomUUID } from "node:crypto"
 import { createWriteStream } from "node:fs"
-import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { join, resolve } from "node:path"
 import { createInterface } from "node:readline"
@@ -163,4 +163,5 @@ try {
   await release?.()
   await copyFile(join(dataRoot, "logs", "host.log"), join(out, "mac.host.log")).catch(() => undefined)
   scratch.dispose()
+  if (!values.keep) await rm(root, { recursive: true, force: true })
 }
