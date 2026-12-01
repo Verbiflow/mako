@@ -131,7 +131,7 @@ export class DeviceJobs {
       ended(127, null)
     })
     if (asked.timeoutMs) {
-      job.timeout = setTimeout(() => void this.stop(owner, { action: "exec-stop", job: job.id }), Math.min(asked.timeoutMs, JOB_MOST_MS))
+      job.timeout = setTimeout(() => void this.stop(owner, { action: "exec-stop", job: job.id }), asked.timeoutMs <= JOB_MOST_MS ? asked.timeoutMs : JOB_MOST_MS)
       job.timeout.unref()
     }
     if (asked.stdin !== undefined) endChildInput(child, asked.stdin)
@@ -179,7 +179,7 @@ export class DeviceJobs {
           signal.removeEventListener("abort", finish)
           done()
         }
-        const timer = setTimeout(finish, Math.min(waitMs, WAIT_MS))
+        const timer = setTimeout(finish, waitMs <= WAIT_MS ? waitMs : WAIT_MS)
         job.waiters.add(finish)
         signal.addEventListener("abort", finish, { once: true })
       })

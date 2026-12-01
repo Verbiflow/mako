@@ -91,7 +91,8 @@ export class TunnelEnds {
           signal.removeEventListener("abort", finish)
           done()
         }
-        const timer = setTimeout(finish, Math.min(asked.waitMs ?? READ_WAIT_MS, READ_WAIT_MS))
+        const wait = asked.waitMs ?? READ_WAIT_MS
+        const timer = setTimeout(finish, wait <= READ_WAIT_MS ? wait : READ_WAIT_MS)
         held.waiters.add(finish)
         signal.addEventListener("abort", finish, { once: true })
       })
