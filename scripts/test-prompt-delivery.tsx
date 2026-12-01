@@ -264,9 +264,10 @@ const unconfirmed: LiveRequest = { ...request, id: "88888888-8888-4888-8888-8888
     const news = `${FROM_AGENTS}\n1 finished:\n  • "schema" (Codex) done:\n    Done: the schema checked.`
     const personFirst = `Use staging.${foldedSeparator("agent", at)}${apexSays("Docs too.")}${foldedSeparator("fins", at + 1)}${news}`
     const inbox = foldedPromptParts(personFirst)!
-    assert.deepEqual(inbox.map((part) => part.kind), ["words", "agent", "agent"])
-    assert.ok(inbox[0]!.kind === "words" && inbox[0]!.text === "Use staging.", "the person's words alone, first")
+    assert.deepEqual(inbox.map((part) => part.kind), ["person", "agent", "agent"])
+    assert.ok(inbox[0]!.kind === "person" && inbox[0]!.text === "Use staging.", "the person's words alone, first, as theirs")
     assert.ok(inbox[2]!.kind === "agent" && inbox[2]!.raw.startsWith(FROM_AGENTS) && !inbox[2]!.raw.includes("Docs too."), "Fins' news drawn as its own, apart from the Apex's card")
+    assert.deepEqual(inbox.map((part) => part.at), [undefined, at, at + 1], "each folded part at its own time")
   }
   assert.deepEqual(turnStops([dropped, continuation], true).get(dropped.id), { reason: "connection-lost", continuable: false, automatic: false })
   assert.equal(autoContinueCandidate([dropped]), dropped, "the newest dropped turn is Mako's to continue")

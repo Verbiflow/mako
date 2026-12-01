@@ -22,9 +22,12 @@ export function FoldLine({ title, detail, open, strong, caution, onToggle, child
       type="button"
       aria-expanded={open}
       onClick={onToggle}
+      // A press with the mouse opens it and leaves focus where it was: a line in the transcript never keeps a box
+      // around it after a click. From the keyboard it takes focus as any control, shown by its hover fill, not a ring.
+      onMouseDown={(event) => event.preventDefault()}
       className={cn(
-        "pressable group/fold -mx-1.5 flex h-7 max-w-full items-center gap-2 self-start px-1.5 text-ui transition-colors duration-100 hover:bg-fill-hover",
-        caution ? "text-caution" : strong ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground aria-expanded:text-foreground"
+        "pressable group/fold -mx-1.5 flex h-7 max-w-full items-center gap-2 self-start px-1.5 text-ui transition-colors duration-100 hover:bg-fill-hover focus-visible:bg-fill-hover focus-visible:outline-none",
+        caution ? "text-caution" : strong ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground focus-visible:text-foreground aria-expanded:text-foreground"
       )}
       {...data}
     >
