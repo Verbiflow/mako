@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -27,6 +27,7 @@ import { createServer } from "node:http"
 import { appendFileSync } from "node:fs"
 const slot = process.env.MAKO_AGENT_SLOT
 appendFileSync(slot + "/starts", "start\\n")
+if (process.env.MAKO_AGENT_PRECLONE) appendFileSync(slot + "/preclone", process.env.MAKO_AGENT_PRECLONE)
 const server = createServer((request, response) => {
   let body = ""
   request.on("data", (chunk) => (body += chunk))
@@ -59,6 +60,13 @@ try {
   assert.equal(modeOf(join(home, "slot-agents", sha256, "agent.mjs")), 0o600)
   assert.equal(modeOf(join(home, "slot-agents", sha256, "git")), 0o700)
 
+  // The device's copies of two repositories, one brought up to date after the other.
+  for (const [name, at] of [["older", 1_000], ["newer", 2_000]] as const) {
+    const copy = join(home, "repos", "acme", `${name}.git`)
+    mkdirSync(copy, { recursive: true })
+    writeFileSync(join(copy, "mako-ready"), "")
+    utimesSync(join(copy, "mako-ready"), at, at)
+  }
   // Opened: the slot's folder the person's alone, its agent started with it and this machine's install, its hash logged.
   const first = await slots.open(open("m-1"))
   assert.deepEqual(logged.find((line) => line.message === "a slot's agent started")?.agent, sha256, "each slot's start names the agent it runs")
@@ -78,12 +86,14 @@ try {
   assert.equal(JSON.parse(Buffer.from(booted.body, "base64").toString()).body, '{"machine":"m-1"}', "a request's body reaches the agent")
   await assert.rejects(slots.fetch({ deployment: "staging", id: first.id, port: 22, method: "GET", path: "/" }), /agent's port/, "the agent's port alone")
 
-  // A slot kept warm once one is taken: its agent started already, never listed; the next open takes it as it is.
+  // A slot kept warm once one is taken: its agent started already, never listed; the next open takes it as it is. It's
+  // told which of the device's copies of repositories to clone ahead: the one brought up to date last.
   await slots.settled()
   const warm = (await readdir(join(home, "slots"))).filter((name) => name.startsWith("s-") && name !== first.id)
   assert.equal(warm.length, 1, "one slot kept warm")
   assert.deepEqual((await slots.list("staging")).map((slot) => slot.id), [first.id], "and it's no machine's yet")
   assert.equal(readFileSync(join(home, "slots", warm[0]!, "starts"), "utf8"), "start\n", "its agent started")
+  assert.equal(readFileSync(join(home, "slots", warm[0]!, "preclone"), "utf8"), join(home, "repos", "acme", "newer.git"), "the copy brought up to date last")
   const fromWarm = await slots.open(open("m-warm"))
   assert.equal(fromWarm.id, warm[0], "taken as it is")
   assert.equal(readFileSync(join(home, "slots", warm[0]!, "starts"), "utf8"), "start\n", "its agent not started again")
