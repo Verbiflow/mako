@@ -370,7 +370,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     setFinLimit: (limit: number | null) => invokeTrustedHost<FinChoicesReading>("mako:fin-limit-set", limit),
     /** The person's Fins at once across every place, 1 to `FIN_CEILING_MAX`. */
     setFinCeiling: (ceiling: number) => invokeTrustedHost<FinChoicesReading>("mako:fin-ceiling-set", ceiling),
-    /** When a plan runs out mid-work, for every Thread, Apex and Fin: the onboarding question's answer or Settings › Models'. */
+    /** When a plan runs out mid-work, for every Thread, Apex and Fin: Settings › Models' row (the desk's or the web's). */
     chooseRunOut: (choice: RunOut) => invokeTrustedHost<FinChoicesReading>("mako:fin-on-run-out", choice),
     planBuilds: () => invokeTrustedHost<PlanBuilds>("mako:plan-builds"),
     recordPlanBuild: (planId: string, build: PlanBuild) => invokeTrustedHost<void>("mako:plan-build-record", planId, build),

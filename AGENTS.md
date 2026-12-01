@@ -873,10 +873,10 @@ with room (`harnessOrder`), its answer's `limited` and its row's note saying
 until when and which other account of that harness has room; a named one,
 or one with nowhere to go, is refused (`limited`) with the same. That is the
 rule when the person chose wait or ask for "When a model runs out"
-(`limits.onRunOut`, `RunOut`: continue, wait or ask; one onboarding question,
-`RunOutQuestion`, asked once two harnesses are signed in, a skip choosing
-continue; one control under Your models in Settings › Models on the desk and
-the web). Older builds read
+(`limits.onRunOut`, `RunOut`: continue, wait or ask; a setting, never a
+question: continue until the person picks another, with one control under
+Your models in Settings › Models on the desk and the web, and the account
+limit's notice saying which applies). Older builds read
 `fins.moveOnLimit`, written beside it (false for wait and ask) and read with it
 (`runOutOf`), so an older build's switch still counts. Under continue, the
 default, a Fin goes on at the first step of one harness-blind order with room

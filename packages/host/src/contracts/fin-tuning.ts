@@ -198,13 +198,13 @@ export interface FinChoicesReading {
   cloud?: CloudFinLimits
   /** When a plan runs out mid-work (`RunOut`), for every Thread, Apex and Fin alike. */
   onRunOut: RunOut
-  /** The person chose it: answered the question, skipped it (which chooses continue), or changed the row. */
+  /** The person chose it in Settings › Models (or answered the question an older build asked once). Nothing asks when it's absent: continue applies. */
   onRunOutChosen?: true
 }
 
 /**
- * When a harness's plan runs out in the middle of work, for every Thread, Apex and Fin alike (Settings › Models, asked
- * once): `continue` goes on at the next step of the fallback order (`contracts/fin-fallback.ts`) and comes back at the
+ * When a harness's plan runs out in the middle of work, for every Thread, Apex and Fin alike (Settings › Models, a
+ * setting, never asked): `continue` goes on at the next step of the fallback order (`contracts/fin-fallback.ts`) and comes back at the
  * reset; `wait` holds the work until the plan resets; `ask` holds it and asks the person once per limit episode.
  */
 export const RunOutSchema = z.enum(["continue", "wait", "ask"])
