@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
@@ -296,6 +296,10 @@ try {
   const resaved = service.memoryAct(caller, { scope: "folder", topic: "tests", lesson: "Run npm test -w app first.", clientKey: "m2" })
   assert.equal(accepted(resaved).replaced, true)
   assert.equal(service.personLayers(folder).memories.length, 1)
+  // One folder however it's spelled: through a symlink (macOS's /tmp is /private/tmp), its lessons are the same ones.
+  const alias = join(root, "app-link")
+  symlinkSync(folder, alias)
+  assert.equal(service.personLayers(alias).memories.length, 1, "the folder's lessons, spelled another way")
   assert.match(service.standing(mobile.conversation, new Set())["rules:folder"]!, /Run npm test -w app first/)
 
   // Gathering: one moves in; every refusal reads in Mako's words.
@@ -303,6 +307,7 @@ try {
   const wide = thread("claude", folder, "Refresh icons", "full")
   const far = thread("claude", elsewhere, "Other folder work")
   const gone = thread("claude", folder, "Old spike")
+  const spelled = thread("codex", alias, "Same folder spelled another way")
   archived.add(gone.conversation)
   const docs = accepted(await service.create({ name: "Docs", description: "Public docs and the API reference\nNot: the apps (Mobile).", cwd: folder, harness: "claude", clientKey: "d" }, "person"))
   const briefing = service.standing(mobile.conversation, new Set())["apex-system"]!
@@ -332,6 +337,8 @@ try {
   const handed = await service.hand(mobile.thread, plain.thread, "Docs", false)
   assert.ok(!("refused" in handed))
   assert.equal(store.edges().of(plain.thread)?.parent, docs.thread)
+
+  assert.deepEqual(accepted(await service.gather(docs.thread, [spelled.thread], false, "person")).moved.map((each) => each.thread), [spelled.thread], "a Thread in the same folder spelled another way isn't another folder's")
 
   // Listed for every other device, on the row of its own conversation alone: its name, purpose and plan as they
   // stand, said again whole as any of them changes, and when (`at`), so the account keeps the newer of two.

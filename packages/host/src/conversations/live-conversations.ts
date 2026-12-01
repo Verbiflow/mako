@@ -1,4 +1,5 @@
 import { compactionRecovering } from "../contracts/conversation-control.js"
+import { withinFolder } from "../base/real-folders.js"
 import { answersAnotherThread } from "./thread-replies.js"
 import { z } from "zod"
 import type { PromptVersions, PromptVersionsByRequest } from "../contracts/live-conversations.js"
@@ -391,7 +392,7 @@ export class LiveConversations {
       },
       busy: (folder) => [...this.records.values()].some(({ snapshot, checkpointing }) =>
         (checkpointing || snapshot.session.status === "running" || snapshot.requests.some((request) => request.status === "dispatching")) &&
-        (snapshot.session.cwd === folder || snapshot.session.cwd.startsWith(`${folder}/`) || folder.startsWith(`${snapshot.session.cwd}/`))),
+        (withinFolder(snapshot.session.cwd, folder) || withinFolder(folder, snapshot.session.cwd))),
       plans: join(dependencies.root, "undos"),
       undone: (id, pick, undone) => {
         const resident = this.records.require(id)

@@ -1,8 +1,9 @@
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel } from "../contracts/turn-waits.js"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, realpathSync, renameSync } from "node:fs"
-import { basename, dirname, join } from "node:path"
+import { existsSync, mkdirSync, renameSync } from "node:fs"
+import { realPath } from "../base/real-folders.js"
+import { dirname, join } from "node:path"
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from "node:sqlite"
 import { z } from "zod"
 import type { ThreadRef } from "@mako/sessions"
@@ -366,21 +367,18 @@ export interface MoveBegan {
  * symlink (a Claude account home whose `projects` links to
  * `~/.claude/projects`): the catalog lists the resolved path while a journal
  * kept the one its session was opened by. A `#` suffix (one session inside a
- * Devin or OpenCode database) is kept as it is. A deleted file resolves
- * through its directory, or stays as given.
+ * Devin or OpenCode database) is kept as it is. A file not made yet, or
+ * deleted, resolves through the deepest folder above it that exists
+ * (`realPath`): a Fin's first journal can name a harness's session file whose
+ * dated folder doesn't exist yet, and the catalog lists it once it does, so
+ * both must name it alike or the catalog files the Fin's session as a Thread
+ * of its own.
  */
 export function realNativePath(path: string): string {
   const at = path.indexOf("#")
   const file = at < 0 ? path : path.slice(0, at)
   const suffix = at < 0 ? "" : path.slice(at)
-  for (const candidate of [() => realpathSync.native(file), () => join(realpathSync.native(dirname(file)), basename(file))]) {
-    try {
-      return candidate() + suffix
-    } catch {
-      continue
-    }
-  }
-  return path
+  return realPath(file) + suffix
 }
 
 const MetaRowSchema = z.object({ value: z.string() })
