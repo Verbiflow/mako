@@ -14,6 +14,7 @@ import type { MergeMethod } from "../contracts/git-actions.js"
 import type { PullRequestSearchRequest } from "../contracts/pull-request-search.js"
 import { PullRequestSearch } from "./pull-request-search.js"
 import { ProjectBoard } from "./project-board.js"
+import { projectImage } from "./project-image.js"
 import type { BoardPullRequest, BoardRequest } from "../contracts/project-pulls.js"
 import type { Git } from "@mako/git"
 
@@ -100,6 +101,7 @@ export function declareGitMethods(methods: MethodTable, { worktrees, withHost, g
   )
   methods.handle("mako:rerun-checks", () => withHost((h) => rerunFailedChecks(git, h.gitWorkspace)))
   methods.handle("mako:repo-avatar", (owner: string) => repoAvatar(owner, avatars))
+  methods.handle("mako:project-image", (folder: string) => projectImage(folder))
   methods.handle("mako:user-avatar", () => withHost((h) => userAvatar(h.gitWorkspace, avatars)))
   return work
 }

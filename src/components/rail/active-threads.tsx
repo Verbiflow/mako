@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo } from "react"
+import { memo, use, useEffect, useMemo } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
 import { railThreadRowKeys } from "@/components/rail/rail-keys"
@@ -11,6 +11,7 @@ import { useApexWorkedAt } from "@/state/apex-belonging"
 import { ApexAsks } from "@/components/rail/apex-asks"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
+import { ApexesOpen } from "@/components/rail/apexes-open"
 import { ApexFold, ROW_ACTIONS, ROW_SURFACE, RowEnd } from "@/components/rail/thread-row"
 import { purposeWords, titleTone } from "@/lib/rail-marks"
 import { useApexFins } from "@/state/fin-pips"
@@ -23,8 +24,11 @@ import {
   sessionStateText,
   type FoldedThread,
 } from "@/lib/thread-fold"
-import { ThreadMark } from "@/components/rail/thread-status"
-import { threadStatusLabel } from "@/lib/live-mark-state"
+import { StatusDot } from "@/components/rail/status-dot"
+import { focusApex } from "@/state/rail-focus"
+import { ApexAvatar } from "@/components/rail/apex-avatar"
+import { ProjectAvatar } from "@/components/rail/rail-avatars"
+import { threadMarkState, threadStatusLabel } from "@/lib/live-mark-state"
 import { threadStatus, useThreads, type ThreadStatus } from "@/state/threads"
 import { threadFolderKey } from "@/lib/thread-folders"
 import { acpForThread } from "@/state/acp"
@@ -50,6 +54,8 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   presence,
   folded,
   indent = false,
+  detailed = false,
+  alone = false,
 }: {
   presence: AcpPresence
   /** Set when this row stands for a Thread with several Sessions. */
@@ -57,6 +63,10 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   indent?: boolean
   /** The rail's minute: the times the row says (when it moved, when its device was last seen) are read again as it turns. */
   now?: number
+  /** An Apex in the rail's Apexes: two lines, its name and where its Fins stand. */
+  detailed?: boolean
+  /** The Apex heading its own view, which lists its Fins itself: none hang under the row. */
+  alone?: boolean
 }) {
   useHarnessIdentity()
   const archived = useThreadArchives((state) => archivedLive(presence, state.keys))
@@ -68,7 +78,9 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   // selection; otherwise the live conversation on screen is.
   const draftOpen = useThreadGroups((state) => state.open !== null && state.open === thread)
   const apex = useIsApex(thread)
-  const fins = useApexFins(thread, apex)
+  const allOpen = use(ApexesOpen)
+  const shownFins = useApexFins(thread, apex)
+  const fins = allOpen && apex ? { ...shownFins, open: true } : shownFins
   // An Apex's row says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
   const workedAt = useApexWorkedAt(apex ? thread : undefined, presence.promptedAt)
   const rowAt = apex && workedAt !== undefined ? workedAt : presence.movedAt
@@ -132,6 +144,8 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const title =
     named ?? threadName(presence.threadTitle, presence, harnessLabel)
   const open = () => {
+    // An Apex opened from its row shows its Fins in the rail too, by where each stands (`ApexFocus`).
+    if (apex && thread) focusApex(thread)
     if (folded) openFoldedThread(folded.thread, folded.members)
     else openConversation(presence)
   }
@@ -149,17 +163,9 @@ export const LiveAgentRow = memo(function LiveAgentRow({
     cwd: presence.cwd,
     archiveTargets,
   }
-  const mark = (
-    <ThreadMark
-            status={status}
-            state={!otherSession && presence.status === "starting" ? "starting" : unreadMark ? "unread" : undefined}
-            harness={markHarness}
-            lit={lit}
-            cut={lit ? "var(--raised)" : undefined}
-            label={otherSession ? undefined : label}
-            size={18}
-          />
-  )
+  const markLabel = otherSession ? threadStatusLabel(status, markHarness) : label
+  const dot = <StatusDot state={!otherSession && presence.status === "starting" ? "starting" : unreadMark ? "unread" : threadMarkState(status)} label={markLabel} />
+  const projectName = threadFolderKey(presence) ? workspaceName(presence.workspace ?? presence.cwd) : "tmp"
 
   return (
     <>
@@ -206,21 +212,26 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         data-thread-purpose={setup ? "setup" : undefined}
         data-work-status={work ?? undefined}
         data-marked-unread={unreadMark || undefined}
-        className={cn("pressable", ROW_SURFACE)}
+        data-row-detailed={detailed || undefined}
+        className={cn("pressable", ROW_SURFACE, detailed && "h-11 gap-2.5", !(apex && thread) && indent && "pl-2.5")}
       >
         {apex && thread ? (
-          <ApexFold thread={thread} open={fins.open} label={otherSession ? threadStatusLabel(status, markHarness) : label}>{mark}</ApexFold>
-        ) : mark}
-        <span data-row-title className={cn("rail-fade min-w-0 flex-1 text-ui", titleTone(lit, status, { work, unread: unreadMark }))}>
-          {title}
-        </span>
-        {presence.elsewhere && (!routed || place !== "device") ? <PlaceMark place={place} data-elsewhere={place} className="text-faint/80" /> : null}
-        {!indent ? (
-          <span className="max-w-[6rem] shrink-[2] truncate text-label text-faint">
-            {threadFolderKey(presence) ? workspaceName(presence.workspace ?? presence.cwd) : "tmp"}
+          <ApexFold thread={thread} open={fins.open} label={markLabel}>
+            <ApexAvatar thread={thread} size={detailed ? 22 : 16} />
+          </ApexFold>
+        ) : !indent ? (
+          <span data-row-project className="flex size-[18px] shrink-0 items-center justify-center opacity-85">
+            <ProjectAvatar name={projectName} folder={presence.workspace ?? presence.cwd} className="size-3.5" />
           </span>
         ) : null}
-        <RowEnd status={status} updatedAt={rowAt === undefined ? undefined : new Date(rowAt).toISOString()} finsWorking={fins.working} work={work}>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span data-row-title className={cn("rail-fade min-w-0 text-ui", titleTone(lit, status, { work, unread: unreadMark }))}>
+            {title}
+          </span>
+          {detailed ? <span data-apex-line className="rail-fade min-w-0 text-label leading-4 text-faint">{fins.line ?? "No Fins yet"}</span> : null}
+        </span>
+        {presence.elsewhere && (!routed || place !== "device") ? <PlaceMark place={place} data-elsewhere={place} className="text-faint/80" /> : null}
+        <RowEnd status={status} updatedAt={rowAt === undefined ? undefined : new Date(rowAt).toISOString()} finsWorking={fins.working && status.kind !== "working"} work={work} dot={dot}>
           {quiet ? (
             <span data-last-seen title={`Last seen ${copyAge(presence.quietSince!)}`} className="tabular text-label text-faint">
               {/* "seen", so it doesn't read as an idle row's time of its last change. */}
@@ -238,7 +249,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         </span>
       </div>
     </ThreadContextMenu>
-    {apex ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
+    {apex && !alone ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
     </>
   )
 })

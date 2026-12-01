@@ -53,6 +53,12 @@ export const PREFERENCE_SCHEMAS = {
    * in the order they were last worked in (`rail-ranks`); a folder no longer listed is passed over.
    */
   "rail.projectOrder": z.array(z.string().min(1).max(4096)).max(400),
+  /**
+   * The icon the person chose for a project in Settings › Projects, by its name as every device knows it
+   * (`projectIdentity`): one of Mako's generated icons by id. A project not in it wears its own picture or the icon its
+   * name picks (`project-icons.ts`); an id this build doesn't know reads as no choice.
+   */
+  "rail.projectIcons": z.record(z.string().min(1).max(128), z.string().min(1).max(32)).refine((map) => Object.keys(map).length <= 200),
   /** Settings › Keyboard: each command's chord the person set, by command ID; a command not named keeps Mako's. */
   keybindings: z.record(z.string().min(1).max(120), z.string().max(120)).refine((map) => Object.keys(map).length <= 300),
   /** The MCP servers that carry no secret, from every harness's user scope (`tools/mcp-account.ts`). */

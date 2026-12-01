@@ -1,23 +1,27 @@
 import { useEffect } from "react"
 import { getMako, hasBridge } from "@/lib/bridge"
+import { chooseProjectIcon, projectIdentity, withProjectIcon, type GeneratedIconId, type ProjectIcon, type ProjectIconChoices } from "@/lib/project-icons"
 import { readProjectSettings } from "@/state/project-settings"
 import { createHook, createStore } from "@/state/store"
 import { windowRoutesStore } from "@/state/window-routes"
 
 /**
- * A project's avatar on the rail: its GitHub owner's public picture when its `origin` is on GitHub, else none (the
- * rail draws the monogram). The window asks once per folder for the project's repository (`cloud` in its settings),
- * then the host for that owner's picture (`mako:repo-avatar`), which the host fetches from GitHub's public avatar
- * address and keeps on disk, so it's asked of GitHub once and shown offline after. Only the owner's name leaves the
- * Mac; a failure is a monogram, never a notice.
+ * A project's icon (`project-icons.ts`): the one the person chose, its repository's own picture, its GitHub owner's,
+ * or a generated one. The window asks the host once per folder for a logo or icon file in it (`mako:project-image`),
+ * then, without one, for the project's repository (`cloud` in its settings) and that owner's picture
+ * (`mako:repo-avatar`), which the host fetches from GitHub's public avatar address and keeps on disk, so it's asked of
+ * GitHub once and shown offline after. Only the owner's name leaves the Mac; a failure is a generated icon, never a
+ * notice. The person's choices follow the account (`rail.projectIcons`), so a phone shows the same.
  */
-interface RepoAvatars {
-  /** By folder: the picture as a data URL, null for none, absent while unasked. */
-  byFolder: Record<string, string | null>
+interface ProjectImages {
+  /** By folder: what was found, absent while unasked. */
+  byFolder: Record<string, { repository: string | null; owner: string | null }>
+  /** The person's choices, by `projectIdentity`. */
+  chosen: ProjectIconChoices
 }
 
-export const repoAvatarsStore = createStore<RepoAvatars>({ byFolder: {} })
-const useRepoAvatars = createHook(repoAvatarsStore)
+export const repoAvatarsStore = createStore<ProjectImages>({ byFolder: {}, chosen: {} })
+const useProjectImages = createHook(repoAvatarsStore)
 
 const asked = new Set<string>()
 /** By owner, so the projects of one owner ask the host once. */
@@ -29,38 +33,67 @@ export function githubOwner(repository: string | null | undefined): string | und
   return owner && /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(owner) ? owner : undefined
 }
 
-async function resolve(folder: string): Promise<void> {
-  let image: string | null = null
-  try {
-    const owner = githubOwner((await readProjectSettings(folder))?.cloud)
-    if (owner) {
-      let pending = byOwner.get(owner)
-      if (!pending) {
-        pending = getMako().repoAvatar(owner)
-        byOwner.set(owner, pending)
-      }
-      image = (await pending) ?? null
-    }
-  } catch {
-    image = null
+async function ownerImage(folder: string): Promise<string | null> {
+  const owner = githubOwner((await readProjectSettings(folder))?.cloud)
+  if (!owner) return null
+  let pending = byOwner.get(owner)
+  if (!pending) {
+    pending = getMako().repoAvatar(owner)
+    byOwner.set(owner, pending)
   }
-  repoAvatarsStore.set((state) => ({ byFolder: { ...state.byFolder, [folder]: image } }))
+  return (await pending) ?? null
 }
 
-/** Asks for `folder`'s avatar once in this window. A window that routes holds no project of its own to ask about. */
+async function resolve(folder: string): Promise<void> {
+  const repository = (await getMako().projectImage(folder).catch(() => undefined)) ?? null
+  const owner = repository ? null : await ownerImage(folder).catch(() => null)
+  repoAvatarsStore.set((state) => ({ ...state, byFolder: { ...state.byFolder, [folder]: { repository, owner } } }))
+}
+
+/** Asks for `folder`'s pictures once in this window. A window that routes holds no project of its own to ask about. */
 export function askRepoAvatar(folder: string): void {
   if (asked.has(folder) || !hasBridge() || windowRoutesStore.get().routes) return
   asked.add(folder)
   void resolve(folder)
 }
 
-export function useRepoAvatar(folder: string): string | undefined {
-  useEffect(() => askRepoAvatar(folder), [folder])
-  // One owner's picture on several projects tells none of them apart: only a project alone under its owner wears it.
-  return useRepoAvatars((state) => {
-    const image = state.byFolder[folder]
-    if (!image) return undefined
-    for (const other in state.byFolder) if (other !== folder && state.byFolder[other] === image) return undefined
-    return image
+/** What the host says the account holds (`rail.projectIcons`); none: every project wears its own or its generated one. */
+export function applyProjectIcons(chosen: ProjectIconChoices | undefined): void {
+  const next = chosen ?? {}
+  const held = repoAvatarsStore.get().chosen
+  if (JSON.stringify(held) === JSON.stringify(next)) return
+  repoAvatarsStore.set((state) => ({ ...state, chosen: next }))
+}
+
+/** The person chose `id` for the project named `name` (null: back to its own picture or its generated icon). */
+export function chooseProjectIconFor(name: string, id: GeneratedIconId | null): void {
+  const chosen = withProjectIcon(repoAvatarsStore.get().chosen, projectIdentity(name), id)
+  repoAvatarsStore.set((state) => ({ ...state, chosen }))
+  if (hasBridge()) void getMako().setPreference("rail.projectIcons", chosen).catch(() => {
+    // A fixture desk refuses the write; the window keeps the icon it shows until the host says otherwise.
   })
+}
+
+/** The person's choice for the project named `name`, if any. */
+export function useChosenProjectIcon(name: string): string | undefined {
+  return useProjectImages((state) => state.chosen[projectIdentity(name)])
+}
+
+/**
+ * The icon of the project in `folder`, known as `name`. Each piece is read by value, so a row repaints only when its
+ * own icon changes. `folder` may be undefined where a window knows only the name (the browser's list).
+ */
+export function useProjectIcon(name: string, folder: string | undefined): ProjectIcon {
+  useEffect(() => (folder ? askRepoAvatar(folder) : undefined), [folder])
+  const identity = projectIdentity(name || folder || "")
+  const chosen = useProjectImages((state) => state.chosen[identity])
+  const repositoryImage = useProjectImages((state) => (folder ? state.byFolder[folder]?.repository : null))
+  const owner = useProjectImages((state) => (folder ? state.byFolder[folder]?.owner : null))
+  // One owner's picture on several projects tells none of them apart: only a project alone under its owner wears it.
+  const ownerShared = useProjectImages((state) => {
+    if (!owner) return false
+    for (const other in state.byFolder) if (other !== folder && state.byFolder[other]?.owner === owner) return true
+    return false
+  })
+  return chooseProjectIcon({ identity, chosen, repositoryImage, ownerImage: owner, ownerShared })
 }

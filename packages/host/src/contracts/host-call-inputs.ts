@@ -2698,6 +2698,7 @@ const inputs = {
   "mako:project-clone-cancel": () => z.tuple([z.string()]),
   "mako:project-create": () =>
     z.tuple([z.object({ path: z.string(), git: z.boolean() })]),
+  "mako:project-image": () => z.tuple([z.string()]),
   "mako:project-settings": () => z.tuple([z.string()]),
   "mako:project-settings-save": () =>
     z.tuple([
@@ -3895,6 +3896,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:project-clone", "workspaces"],
   ["mako:project-clone-cancel", "workspaces"],
   ["mako:project-create", "workspaces"],
+  ["mako:project-image", "git"],
   ["mako:project-settings", "workspaces"],
   ["mako:project-settings-save", "workspaces"],
   ["mako:prompt", "workspaces"],

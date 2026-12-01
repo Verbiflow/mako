@@ -121,6 +121,8 @@ function withThreadId(ref: ThreadRef): ThreadRef {
 
 /** The fixture GitHub owner's avatar: a mark on its own ground, as an owner's logo is. */
 const ACME_AVATAR = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#24292f"/><path d="M32 12 52 50H12Z" fill="#f6f8fa"/><path d="M32 30 41 47H23Z" fill="#24292f"/></svg>')}`
+/** The fixture's `mako` keeps a logo in its folder (`projectImage`): a fin on the sea, as a repository's own picture. */
+const REPOSITORY_LOGO = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#0e2a3a"/><path d="M14 14c20 3 31 17 38 36H14c5-8 8-22 0-36Z" fill="#e6f3f7"/><path d="M14 50h38L21 30c0 7-2 14-7 20Z" fill="#5fc4d6"/></svg>')}`
 const HARBOR_AVATAR = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#0b5c6b"/><circle cx="32" cy="32" r="16" fill="#e8f4f6"/></svg>')}`
 
 const MOCK_PULLS: PullRequestListing[] = [
@@ -2050,6 +2052,7 @@ export function installMockBridge() {
     },
     rerunChecks: async () => 0,
     // The fixture's GitHub owners (`acme` and `harbor`, `projectSettingsOf`) each have a picture; any other owner has none.
+    projectImage: async (folder: string) => (folder === "/Users/you/mako" ? REPOSITORY_LOGO : undefined),
     repoAvatar: async (owner: string) => ({ acme: ACME_AVATAR, harbor: HARBOR_AVATAR })[owner.split("/")[0]!],
     // A GitHub-style identicon, so screenshots of the identity show a picture as GitHub would draw one.
     userAvatar: async () =>

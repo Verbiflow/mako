@@ -13,6 +13,7 @@ import { accountListStore } from "@/web-client/account-list"
 import { syncingStore } from "@/web-client/syncing"
 import { webApexesStore } from "@/web-client/apexes"
 import { applyTheme } from "@/web-client/theme"
+import { chooseListView, type ListView } from "@/web-client/list-view"
 import { fixtureHarnesses } from "./harness-fixtures"
 import { installMockBridge } from "./mock-bridge"
 import { apexCopySnapshot, apexFins, apexSnapshot, apexSnapshots, placedSnapshot, APEX_CONVERSATION, APEX_CWD, APEX_SESSION, APEX_THREAD, APEX_TITLE, MOCK_ELSEWHERE_PATH, MOCK_ELSEWHERE_THREAD, MOCK_ELSEWHERE_TITLE, QUIET_APEX, PLACED_ASKS, PLACED_CONVERSATION, PLACED_DEVICE, PLACED_SCENE, PLACED_SESSION, PLACED_THREAD, PLACED_TITLE, PLACED_WHERE } from "./mock-apex-thread"
@@ -28,6 +29,8 @@ import "../web-client/style.css"
  */
 
 const search = new URLSearchParams(location.search)
+// By project unless `?view=` says otherwise: the checks on this page read the list's projects.
+chooseListView((["apexes", "project", "recent"] as const).find((view: ListView) => view === search.get("view")) ?? "project")
 applyTheme(search.get("theme") === "light" ? "light" : "dark")
 
 installMockBridge()

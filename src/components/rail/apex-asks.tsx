@@ -1,9 +1,10 @@
-import { askWords, childLine, childStateOf, openAsk } from "@mako/host/contracts/children"
+import { askWords, childLine, childStateOf, childWord, openAsk } from "@mako/host/contracts/children"
 import { placeDevice } from "@mako/host/contracts/agents"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { memo } from "react"
 import { useHarnessIdentity } from "@/lib/harness-label"
-import { FinMark } from "@/components/stage/child-tabs"
+import { StatusDot } from "@/components/rail/status-dot"
+import { finMarkState } from "@/lib/live-mark-state"
 import { useNeedsYouFins } from "@/state/fin-pips"
 import { openFinInApex, useApexView, useFinOpenable, useThreadChildren } from "@/state/apex-fins"
 import { cn } from "@/lib/utils"
@@ -75,7 +76,9 @@ const FinRow = memo(function FinRow({ apex, apexTitle, agent, needs, last }: { a
       )}
     >
       <span aria-hidden className="rail-branch" data-last={last || undefined} />
-      <FinMark agent={agent} state={state} lit={lit} cut={lit ? "var(--raised)" : undefined} size={16} />
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        <StatusDot state={finMarkState(state)} label={line ? `${childWord(state)}: ${line}` : childWord(state)} />
+      </span>
       {/* What it needs goes under its name, never beside it: beside, a question took the row and left the name a few
           letters. "Needs you" is never the whole of it, and the fin already says it needs you. */}
       <span className="flex min-w-0 flex-1 flex-col">

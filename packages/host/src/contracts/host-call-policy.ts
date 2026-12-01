@@ -129,6 +129,8 @@ const reads = [
   "mako:rule-layers",
   /** A GitHub owner's avatar, kept on disk once fetched: asking again reaches the same picture. */
   "mako:repo-avatar",
+  /** A logo or icon file in a project's folder; reads a few directories, writes nothing. */
+  "mako:project-image",
   "mako:worktree-pulls",
   "mako:worktree-summaries",
   "mako:worktree-removal",

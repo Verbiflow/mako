@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { repoAvatar } from "@mako/host/git/github"
-import { AVATAR_HUES, avatarHue, monogram, titleTone } from "@/lib/rail-marks"
+import { titleTone } from "@/lib/rail-marks"
 import { githubOwner } from "@/state/repo-avatars"
 import { orderByHand, placeProject, placedByHand, projectOrderStore, UNPLACED } from "@/state/project-order"
 import { clearPicked, pickRange, railSelectionStore, togglePicked, type PickedRow } from "@/state/rail-selection"
@@ -11,16 +11,10 @@ import { phoneLinked } from "@/state/setup-checklist"
 import { failedAutomationRuns } from "@/state/automations"
 
 /**
- * The calm rail's rules that hold without a window: avatars' hues and letters, a row's title tone, the GitHub owner a
+ * The calm rail's rules that hold without a window (project icons are `test-project-icons.ts`'s): a row's title tone, the GitHub owner a
  * project's avatar is asked by (and the host's kept picture, asked of nobody), projects in the person's order with the
  * rest as worked in, rows picked by ⌘ and ⇧, a phone among the account's browsers, and failed automations in the Inbox.
  */
-
-// Avatars: one hue a seed, the same every time, spread over all eight; a letter or digit of the name.
-assert.equal(avatarHue("/Users/you/api"), avatarHue("/Users/you/api"))
-const hues = new Set(Array.from({ length: 64 }, (_, index) => avatarHue(`/Users/you/project-${index}`)))
-assert.equal(hues.size, AVATAR_HUES, "64 projects take every hue")
-assert.deepEqual(["api", "@scope/x", "9lives", "", "élan"].map(monogram), ["A", "S", "9", "?", "É"])
 
 // A title's tone: lit, then what needs the person or waits to be read, then Done faded, then quiet.
 assert.equal(titleTone(true, { kind: "needs-permission", since: 0 }), "font-medium text-foreground")

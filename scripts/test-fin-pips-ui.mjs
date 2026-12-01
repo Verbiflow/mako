@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { childGroup, childStateOf, orderedChildren, rollup, rollupLabel } from "@mako/host/contracts/children"
+import { childGroup, childStateOf, orderedChildren, rollup, rollupLabel, rollupLine } from "@mako/host/contracts/children"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
@@ -81,6 +81,7 @@ async function check() {
       label: (apex?.dataset.tip ?? '').split('\\n').find((line) => /^\\d+ Fins?\\b/.test(line)),
       fin: apex?.querySelector('[data-apex-mark]') !== null,
       height: Math.round(apex?.getBoundingClientRect().height),
+      line: apex?.querySelector('[data-apex-line]')?.textContent ?? null,
       asking: [...document.querySelectorAll('.thread-jump-scope [data-asking-fin]')].map((row) => ({ thread: row.dataset.askingFin, text: row.innerText.replace(/\\s+/g, ' '), active: row.dataset.active === 'true' || row.hasAttribute('data-active') })),
       rail: document.querySelector('.thread-jump-scope').innerText,
       rows: [...document.querySelectorAll('.thread-jump-scope [data-flip-key], .thread-jump-scope [data-asking-fin]')].map((row) => ({ key: row.dataset.flipKey ?? 'fin:' + row.dataset.askingFin, top: Math.round(row.getBoundingClientRect().top) })),
@@ -106,7 +107,9 @@ async function check() {
   assert.equal(rail.label, rollupLabel(counts), "the Apex's tip counts its Fins as `rollup` does")
   assert.equal(rail.label, "12 Fins: 2 need you · 5 working · 2 queued · 1 idle · 2 done")
   assert.equal(rail.fin, true, "the Apex wears a Thread's fin")
-  assert.equal(rail.height, 28, "the Apex's row is one line, 28 px")
+  // In the rail's Apexes (its default) an Apex is two lines: its name, and where its Fins stand in the words every surface uses.
+  assert.equal(rail.height, 44, "the Apex's row is two lines, 44 px")
+  assert.equal(rail.line, rollupLine(counts), "its second line says where its Fins stand")
   const asking = orderedChildren(roster).filter((agent) => childGroup(childStateOf(agent)) === "needs")
   assert.deepEqual(rail.asking.map((row) => row.thread), asking.map((agent) => agent.child.thread), "the Fins that need you hang under the Apex, oldest first")
   for (const row of rail.asking) assert.ok(row.text.length > 0 && (await evaluate(`document.querySelector('[data-asking-fin="${row.thread}"] [data-asking-line]')?.textContent ?? ''`)).length > 0, `${row.text}: its ask under its name`)
@@ -169,6 +172,9 @@ async function check() {
   // Fifty more Apexes: each folder still pages its Threads (five shown, then More), nested rows aside.
   await load("/?mock&app=apex&apexes=50")
   await until(`document.querySelectorAll('.thread-jump-scope [data-apex-row]').length > 10`, "the bench's Apex rows")
+  // Folders page their Threads in the rail organised by project.
+  await evaluate(`import('/src/state/prefs.ts').then(({setPref}) => setPref('railGrouping', 'project'))`)
+  await until(`document.querySelectorAll('.thread-jump-scope [data-project-section]').length > 0`, "the rail by project")
   const paging = await evaluate(`[...document.querySelectorAll('.thread-jump-scope section')].filter((section) => /bench-/.test(section.innerText)).map((section) => ({ rows: section.querySelectorAll('[data-thread-row]').length, more: [...section.querySelectorAll('button')].some((button) => /^Show \\d+ more/.test(button.innerText)), asking: section.querySelectorAll('[data-asking-fin]').length }))`)
   assert.ok(paging.length > 0, "the bench's folders are listed")
   for (const folder of paging) {
