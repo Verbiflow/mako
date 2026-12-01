@@ -68,7 +68,6 @@ import type { RecordRoot } from "./harness-records.js"
 import { ReadingCopies, ReceivedCopies, type CopyPage } from "./reading-copies.js"
 import { FAILURES_SAID, LASTING_MS, ScopedUploads, countTiers, longestFailing, type CatalogSyncStatus, type SyncFailure, type SyncScope } from "./scoped-uploads.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
-import { onLinux } from "./platform.js"
 import { UploadBudget } from "./upload-budget.js"
 import { RecordPushes, RecordSync, RecordsLinkRefusedError, type LinkForm, type PushStatus, type ReceivedRecords, type ReceivingSession, type RecordsLink, type SentRecords, type StagedRecords, type SyncReport } from "./record-sync.js"
 import { LinkCredential } from "./link-credential.js"
@@ -153,15 +152,8 @@ function fileStamp(file: string): string {
 const WATCH_MAX_SETTLE_WINDOWS = 4
 const CACHE_SAVE_DEBOUNCE_MS = 2000
 
-/**
- * Discovery cadence even when directory notifications silently disappear: a sweep 30 s after one that found what the
- * watches hadn't told (or after a watch failed), then twice as long after each that found nothing, to 5 minutes. A
- * sweep reads every session's file (5,500 on one Mac: about 0.8 s of the daemon's thread, 28 s under heavy load),
- * and every 30 s was 3% of a core for what the watches had already said. On Linux, where folders past the inotify
- * budget go unwatched and only sweeps find what they hold, every sweep is 30 s apart.
- */
+/** Discovery cadence even when directory notifications silently disappear. */
 const DISCOVERY_RECONCILE_MS = 30_000
-const DISCOVERY_RECONCILE_MAX_MS = 5 * 60_000
 /**
  * How often files that changed recently are stat-ed while watching. A
  * watcher can miss a burst of appends to a session another app is writing,
@@ -333,12 +325,6 @@ function railRow(ref: ThreadRef): ThreadRef {
 export class SessionCatalog {
   private providers: SessionProvider[]
   private pollTimer: NodeJS.Timeout | null = null
-  /** How long until the next discovery sweep (`ensurePolling`). */
-  private discoveryDelay = DISCOVERY_RECONCILE_MS
-  /** What the last discovery sweep found that the watches hadn't told. */
-  private sweepFound = 0
-  /** When a watch last told of each session's file, or of a shared store's (by its harness): a sweep finding it changed isn't a miss. */
-  private heardAt = new Map<string, number>()
   private activeTimer: NodeJS.Timeout | null = null
   private byPath = new Map<string, CacheEntry>()
   private orderedRefs: ThreadRef[] | null = null
@@ -831,7 +817,6 @@ export class SessionCatalog {
 
   private async scanOnce(options: { emitChanges?: boolean }): Promise<ThreadRef[]> {
     this.fullScans += 1
-    let found = 0
     await this.prepare()
     this.orderedRefs = null
     const seen = new Set<string>()
@@ -852,7 +837,6 @@ export class SessionCatalog {
             return
           const ref = await peeked(provider, file, this.workspaces)
           if (ref === UNREADABLE || !this.commit(file, ref, cached)) return
-          if (Date.now() - Math.max(this.heardAt.get(file.path) ?? 0, this.heardAt.get(provider.harness) ?? 0) > DISCOVERY_RECONCILE_MS) found += 1
           if (options.emitChanges) {
             if (ref) this.emit({ type: cached?.ref ? "updated" : "added", ref })
             else if (cached?.ref) this.emit({ type: "removed", path: file.path })
@@ -866,11 +850,7 @@ export class SessionCatalog {
       if (seen.has(path) || (owner && unavailable.has(owner))) continue
       const entry = this.byPath.get(path)
       const existing = await stat(path).catch(() => null)
-      if (!existing && await this.unlist(path, entry, options.emitChanges)) found += 1
-    }
-    if (options.emitChanges) {
-      this.sweepFound = found
-      for (const [key, at] of this.heardAt) if (Date.now() - at > DISCOVERY_RECONCILE_MS) this.heardAt.delete(key)
+      if (!existing) await this.unlist(path, entry, options.emitChanges)
     }
     this.scheduleSave()
     return this.list()
@@ -1422,7 +1402,7 @@ export class SessionCatalog {
 
   private refreshWatchRoots(): void {
     // Only a store whose folder is there: a poll stats its file every second, and on a machine a harness hasn't run on
-    // yet, every one of them was missing. Each discovery sweep runs this again, and a store's folder that appears is
+    // yet, every one of them was missing. Discovery runs this again every 30 s, and a store's folder that appears is
     // polled from then on; what it already holds by then, discovery's own scan reads.
     const polls = new Set(this.providers.flatMap(provider => provider.pollFiles?.() ?? []).filter(file => existsSync(dirname(file))))
     for (const [file, changed] of this.polls) {
@@ -1466,7 +1446,6 @@ export class SessionCatalog {
           if (this.watchers.get(root) !== watcher) return
           this.watchers.delete(root)
           watcher.close()
-          this.discoverSoon()
         })
         this.watchers.set(root, watcher)
       } catch {
@@ -2023,7 +2002,7 @@ export class SessionCatalog {
     for (const [file, changed] of this.polls) unwatchFile(file, changed)
     this.polls.clear()
     if (this.pollTimer) {
-      clearTimeout(this.pollTimer)
+      clearInterval(this.pollTimer)
       this.pollTimer = null
     }
     if (this.activeTimer) {
@@ -2070,25 +2049,10 @@ export class SessionCatalog {
 
   private ensurePolling(): void {
     if (this.stopped || this.pollTimer) return
-    const timer = setTimeout(() => {
-      void this.reconcileDiscovery().catch(() => {}).finally(() => {
-        if (this.pollTimer !== timer) return
-        this.pollTimer = null
-        this.discoveryDelay = this.sweepFound || onLinux() ? DISCOVERY_RECONCILE_MS : Math.min(this.discoveryDelay * 2, DISCOVERY_RECONCILE_MAX_MS)
-        this.ensurePolling()
-      })
-    }, this.discoveryDelay)
-    timer.unref?.()
-    this.pollTimer = timer
-  }
-
-  /** A watch went away: the next sweep is the soonest one, whatever the last ones found. */
-  private discoverSoon(): void {
-    this.discoveryDelay = DISCOVERY_RECONCILE_MS
-    if (!this.pollTimer || this.stopped) return
-    clearTimeout(this.pollTimer)
-    this.pollTimer = null
-    this.ensurePolling()
+    this.pollTimer = setInterval(() => {
+      void this.reconcileDiscovery()
+    }, DISCOVERY_RECONCILE_MS)
+    this.pollTimer.unref?.()
   }
 
   private ownerOf(path: string): SessionProvider | null {
@@ -2146,7 +2110,6 @@ export class SessionCatalog {
       : target
     const settle = provider.rescanDebounceMs ?? WATCH_DEBOUNCE_MS
     const now = Date.now()
-    this.heardAt.set(rescan ? provider.harness : target, now)
     const held = this.pending.get(key)
     if (held) clearTimeout(held.timer)
     const since = held?.since ?? now
