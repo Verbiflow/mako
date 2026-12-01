@@ -3497,13 +3497,36 @@ for that device (`controlClient(call, {name, local})`), every call wrapped as
 control service) to `RemoteControl`, which sends it to that device's host over
 the account's link (`placeLink`, `mako:control-remote`). There each calling
 device and Thread has its own control session (`RemoteControlHost`, closed
-after ten minutes unused); only a desktop's call is taken, looking is served at
+after ten minutes unused); only a desktop's call is taken, or the account's own
+for one of its cloud Threads (`accountCall`, below), looking is served at
 any access and acting (input, commands, files written, recordings) only for a
 Thread at full access (`remoteRefusal`). `shell` is a shell command,
 `files.get`/`files.put` move a file into or out of the calling Thread's data
 folder, and a finished recording's video comes back there inline (at most
 `REMOTE_FILE_BYTES`). An offline device answers at once and nothing is sent
 (`test-remote-control.ts`).
+
+A cloud Thread uses the person's devices the same way (`@mako/protocol/device-control`,
+link version 38): its machine has no device's sign-in, so on its credential it
+reads the account's devices (`machineDevicesPath`) and posts each operation to
+the account (`machineDeviceControlPath`, `machineDeviceReach`), which relays it
+to that device's host as its own call for that cloud Thread. The target's host
+answers the fast paths itself, never a control session: `d.run`/`d.start` are
+jobs (`DeviceJobs`: `exec` waits up to 20 s so a short command is one round
+trip, `exec-read` long-polls from an offset so output streams); `d.pull` and
+`d.push` move files and folders by content (`TransferStore`: content-defined
+pieces of 256 KiB to 4 MiB named by SHA-256, a manifest paged by size, only the
+pieces the receiver lacks in its store or its destination crossing, in 8 MiB
+calls four at a time, written beside their place and renamed; a repeat crosses
+nothing and a cut-short one goes on from what arrived); `d.forward` listens on
+the caller's loopback and carries each connection to the device's `host:port`
+(`Forwards`, `TunnelEnds`: `net-open` with the first bytes, a read always
+waiting, writes batched in order). The person's switch (Settings › Devices,
+`DeviceAccess`, `<user root>/devices/access.json`) is read on every call and
+refuses everything from elsewhere while off; every call but a job's or a
+transfer's or a connection's steps is written to `<user root>/devices/audit.jsonl`
+with who, which Thread, its access, what (secrets masked, `maskSecrets`), the
+outcome, the time and the size, never the bytes (`test-device-reach.ts`).
 
 MCP uses top-level await and persistent lexical bindings; first-use documentation
 comes from the worker, with `control.rewriteDocumentation()` after lost context.

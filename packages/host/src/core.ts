@@ -70,7 +70,7 @@ import type { LifecycleWork } from "./contracts/app-lifecycle.js"
 import { conversationNamed, openThreads, declareThreadMethods, declareUnreadRecordMethods, ThreadTitler } from "./threads/index.js"
 import type { Control, ControlService } from "./control/index.js"
 import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
-import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, RemoteControl, SimulatorTools, controlLine, controlLoad, controlVideoMedia } from "./control/load.js"
+import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, RemoteControl, SimulatorTools, controlLine, controlLoad, controlVideoMedia, machineDeviceReach, type RemoteControlDeps } from "./control/load.js"
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
@@ -2476,13 +2476,18 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // device's host over the account's link (`RemoteControl`, `mako:control-remote`).
     const deviceLink = config.machineAgentFd === undefined && !fixtureDesk ? placeLink(() => late.cloud) : undefined
     machineThreadsLink = deviceLink
-    const remoteControl = deviceLink && new RemoteControl({
+    // A cloud Thread's machine reaches them through the account, on its own credential (`@mako/protocol/device-control`).
+    const reach: Pick<RemoteControlDeps, "devices" | "call"> | undefined = deviceLink ? {
       devices: async () => {
         const devices = late.cloud?.devices
         if (!late.cloud || !devices) throw new Error(localWords("Sign this Mac in to your account to reach your other devices."))
         return devices.call(late.cloud)
       },
       call: async (device, channel, args) => (await deviceLink.call({ kind: "device", device: device.id, name: device.name }, channel, args)) ?? null,
+    } : config.machineAgentFd !== undefined && !fixtureDesk ? machineDeviceReach(() => machineLink) : undefined
+    const remoteControl = reach && new RemoteControl({
+      ...reach,
+      store: opened.transfers,
       caller: (conversationId) => {
         const thread = threads.store?.journalPlacement(conversationId)?.thread
         const session = live.session(conversationId)

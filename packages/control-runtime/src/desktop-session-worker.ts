@@ -6,6 +6,7 @@ import { createControlSession } from "./control-session.js"
 import { serveHandedControlSession } from "./control-session-server.js"
 import { controlSessionBuild, type SessionDescriptor } from "./control-session-protocol.js"
 import { browserControlClient } from "./browser-control-client.js"
+import { deviceControlClient } from "./device-control-client.js"
 import {
   DesktopSessionMessageSchema,
   type DesktopSessionConfig,
@@ -34,6 +35,10 @@ function bind(config: DesktopSessionConfig, descriptor: SessionDescriptor, direc
       artifacts: config.artifacts,
       browserCall: config.browser
         ? browserControlClient(environment)
+        : undefined,
+      // The person's other devices, through the same endpoint and grant: this worker's own environment has neither.
+      deviceCall: config.browser
+        ? deviceControlClient(environment)
         : undefined,
       previewEnvironment: environment,
       // On a person's Linux desktop the video helper records the task's windows.

@@ -10,7 +10,8 @@ export { ControlResidency } from "./residency.js"
 export { accountBorrowing, BorrowedSimulators } from "./simulators/borrowed.js"
 export { controlVideoMedia } from "./video-media.js"
 export { ControlSessions } from "./sessions.js"
-export { RemoteControl } from "./remote-control.js"
+export { RemoteControl, type RemoteControlDeps } from "./remote-control.js"
+export { machineDeviceReach } from "./machine-devices.js"
 export { SimulatorTools } from "./simulators/mcp.js"
 
 export const controlLoad = [

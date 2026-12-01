@@ -1,11 +1,17 @@
+import { randomUUID } from "node:crypto"
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
-import { basename, dirname, isAbsolute, join, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join } from "node:path"
 import { z } from "zod"
+import { DEVICE_TRANSFER_BATCH_BYTES } from "@mako/protocol/device-control"
 import { deviceFamily, deviceHealth } from "../contracts/account-devices.js"
 import { ACCESS_TIER_NAMES, type AccessTier } from "../contracts/access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
+import type { DeviceAuditEntry } from "../contracts/device-access.js"
+import { maskSecrets, type DeviceAccess } from "./device-access.js"
+import { DeviceJobs, onDevice } from "./device-exec.js"
+import { EntriesSchema, type Entry, type TransferStore } from "./device-transfer.js"
+import { Forwards, TunnelEnds } from "./device-tunnel.js"
 
 /*
  * Mako Control on the person's other devices (`control.devices()`, `control.device(name)`). The program runs where
@@ -38,11 +44,6 @@ const LOOKS = new Set(["status", "help", "capabilities", "targets", "observe", "
 export function remoteRefusal(caller: RemoteCaller, action: string, device: string): string | undefined {
   if (LOOKS.has(action) || caller.tier === "full") return undefined
   return `${device} lets a Thread on another device look at it, and act only with full access: ${caller.label} runs at ${caller.tier}. Ask the person to give it full access, or start a Fin there (place: device:${device}).`
-}
-
-/** A path as the person writes it on that device: `~` is its home. */
-function onDevice(path: string): string {
-  return path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(path)
 }
 
 /** A file carried between devices whole: its name, its size and its bytes as base64. */
@@ -85,27 +86,193 @@ export interface RemoteSessions {
   stop(binding: string): Promise<void>
 }
 
-/** This device's side: runs another device's Thread's operations in a session of its own, and its files. */
+/** What `RemoteControlHost` runs besides control sessions: transfers, the switch and the audit. Each absent is refused. */
+export interface RemoteHostParts {
+  /** The pieces this device keeps and reads for transfers (`TransferStore`). */
+  store?: TransferStore
+  /** The person's switch for Threads elsewhere, and the audit of what they did here (`DeviceAccess`). */
+  access?: DeviceAccess
+}
+
+const XferManifestSchema = z.object({ action: z.literal("xfer-manifest"), path: z.string().min(1).max(4096), exclude: z.array(z.string().max(255)).max(64).optional() }).strict()
+const XferPageSchema = z.object({ action: z.literal("xfer-page"), id: z.string().min(1).max(64), cursor: z.number().int().min(0) }).strict()
+const XferGetSchema = z.object({ action: z.literal("xfer-get"), hashes: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(4096) }).strict()
+const XferPlanSchema = z.object({ action: z.literal("xfer-plan"), dest: z.string().min(1).max(4096), replace: z.boolean().optional() }).strict()
+const XferEntriesSchema = z.object({ action: z.literal("xfer-entries"), id: z.string().min(1).max(64), entries: EntriesSchema }).strict()
+const XferPutSchema = z.object({ action: z.literal("xfer-put"), pieces: z.array(z.tuple([z.string().regex(/^[0-9a-f]{64}$/), z.string()])).max(4096) }).strict()
+const XferCommitSchema = z.object({ action: z.literal("xfer-commit"), id: z.string().min(1).max(64) }).strict()
+
+/** The actions this device's host answers itself, never a control session: commands, transfers, connections. */
+const HOST_ACTIONS = new Set(["files", "exec", "exec-read", "exec-write", "exec-stop", "xfer-manifest", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "xfer-commit", "net-open", "net-read", "net-write", "net-close"])
+
+/**
+ * The actions whose every call is written down. The rest are the steps of one the audit already has (a command's
+ * reads, a transfer's pieces, a connection's bytes), or only look at Mako itself (`status`, `help`).
+ */
+const UNAUDITED = new Set(["status", "help", "exec-read", "exec-write", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "net-read", "net-write"])
+
+/** What of a command its audit line reads; anything else it holds is passed over. */
+const AskedSchema = z.object({
+  action: z.string(),
+  cmd: z.string().optional().catch(undefined),
+  op: z.string().optional().catch(undefined),
+  path: z.string().optional().catch(undefined),
+  host: z.string().optional().catch(undefined),
+  port: z.number().optional().catch(undefined),
+  kind: z.string().optional().catch(undefined),
+  operation: z.looseObject({ kind: z.string(), language: z.string().optional(), source: z.string().optional() }).optional().catch(undefined),
+})
+
+/** What an audit line says a call asked: a command line with its secrets masked, a path, a place on the network. */
+function asked(command: JsonObject): string | undefined {
+  const said = AskedSchema.safeParse(command).data
+  if (!said) return undefined
+  switch (said.action) {
+    case "exec": return said.cmd && maskSecrets(said.cmd)
+    case "files": return `${said.op ?? ""} ${said.path ?? ""}`.trim().slice(0, 300)
+    case "xfer-manifest": return `read ${said.path ?? ""}`.slice(0, 300)
+    case "xfer-commit": return undefined
+    case "net-open": return `${said.host ?? "127.0.0.1"}:${said.port ?? ""}`
+    case "dispatch": {
+      const operation = said.operation
+      if (!operation) return undefined
+      return operation.kind === "command" && operation.source ? `${operation.language ?? "shell"}: ${maskSecrets(operation.source)}` : operation.kind
+    }
+    default: return said.kind
+  }
+}
+
+/** This device's side: runs another place's Thread's operations here, under the person's switch, and writes each down. */
 export class RemoteControlHost {
   readonly #sessions: RemoteSessions
   readonly #device: () => string
+  readonly #parts: RemoteHostParts
+  readonly #jobs = new DeviceJobs()
+  readonly #tunnels = new TunnelEnds()
   readonly #idle = new Map<string, NodeJS.Timeout>()
+  /** What a transfer into this device wrote, by its plan: for the audit line of its commit. */
+  readonly #planned = new Map<string, string>()
 
-  constructor(sessions: RemoteSessions, device: () => string) {
+  constructor(sessions: RemoteSessions, device: () => string, parts: RemoteHostParts = {}) {
     this.#sessions = sessions
     this.#device = device
+    this.#parts = parts
   }
 
+  /**
+   * One operation of `caller`'s, which came `via` another device (`desktop:<id>`) or the account for a cloud Thread
+   * (`cloud:<id>`): refused while the person's switch is off or the Thread's access doesn't reach it, otherwise run,
+   * and written down either way.
+   */
   async run(via: string, caller: RemoteCaller, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
     const action = ActionSchema.parse(command).action
+    const began = performance.now()
+    const from: DeviceAuditEntry["from"] = via.startsWith("cloud:") ? "cloud" : "device"
+    const audit = (outcome: DeviceAuditEntry["outcome"], extra: { why?: string; bytes?: number; what?: string } = {}) => {
+      if (UNAUDITED.has(action) && outcome === "done") return
+      const what = extra.what ?? asked(command)
+      this.#parts.access?.record({
+        at: new Date().toISOString(),
+        from,
+        via: via.slice(via.indexOf(":") + 1),
+        thread: caller.thread,
+        label: caller.label,
+        tier: caller.tier,
+        action: action === "files" ? `files-${String(command.op)}` : action,
+        ...(what && { what }),
+        outcome,
+        ...(extra.why && { why: extra.why.slice(0, 300) }),
+        ms: Math.round(performance.now() - began),
+        ...(extra.bytes !== undefined && { bytes: extra.bytes }),
+      })
+    }
+    const setting = await this.#parts.access?.setting()
+    if (setting && !setting.elsewhere) {
+      const why = `${this.#device()} doesn't take calls from Threads elsewhere: the person turned that off in Settings › Devices there. Nothing ran.`
+      audit("refused", { why: "switched off" })
+      throw new Error(why)
+    }
     const refused = remoteRefusal(caller, action === "files" ? (command.op === "get" ? "observe" : "files") : action, this.#device())
-    if (refused) throw new Error(refused)
-    if (action === "files") return this.#files(FilesSchema.parse(command))
+    if (refused) {
+      audit("refused", { why: `access ${caller.tier}` })
+      throw new Error(refused)
+    }
     const binding = `remote:${via}:${caller.thread}`
-    if (!this.#sessions.running(binding)) await this.#sessions.start(binding)
     this.#touch(binding)
-    const value = await this.#sessions.call(binding, command, signal)
-    return withArtifacts(value)
+    try {
+      const value = HOST_ACTIONS.has(action) ? await this.#hostAction(binding, action, command, signal) : await this.#session(binding, command, signal)
+      audit("done", { ...(action === "xfer-commit" && { what: this.#planned.get(String(command.id)) }), ...sizeOf(action, value) })
+      if (action === "xfer-commit") this.#planned.delete(String(command.id))
+      return value
+    } catch (error) {
+      audit("failed", { why: error instanceof Error ? error.message : String(error) })
+      throw error
+    }
+  }
+
+  async #session(binding: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+    if (!this.#sessions.running(binding)) await this.#sessions.start(binding)
+    return withArtifacts(await this.#sessions.call(binding, command, signal))
+  }
+
+  async #hostAction(binding: string, action: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+    switch (action) {
+      case "files": return this.#files(FilesSchema.parse(command))
+      case "exec": return this.#jobs.start(binding, command, signal)
+      case "exec-read": return this.#jobs.read(binding, command, signal)
+      case "exec-write": return this.#jobs.write(binding, command)
+      case "exec-stop": return this.#jobs.stop(binding, command)
+      case "net-open": return this.#tunnels.open(binding, command)
+      case "net-read": return this.#tunnels.read(binding, command, signal)
+      case "net-write": return this.#tunnels.write(binding, command)
+      case "net-close": return this.#tunnels.shut(binding, command)
+    }
+    const store = this.#parts.store
+    if (!store) throw new Error(`${this.#device()} doesn't move folders yet: update Mako there.`)
+    switch (action) {
+      case "xfer-manifest": {
+        const asked = XferManifestSchema.parse(command)
+        const manifest = await store.manifest(onDevice(asked.path), asked.exclude)
+        const page = store.page(manifest.id, 0)
+        return { id: manifest.id, single: manifest.single, bytes: manifest.bytes, count: manifest.entries.length, entries: page.entries, ...(page.next !== undefined && { next: page.next }) }
+      }
+      case "xfer-page": {
+        const asked = XferPageSchema.parse(command)
+        const page = store.page(asked.id, asked.cursor)
+        return { entries: page.entries, ...(page.next !== undefined && { next: page.next }) }
+      }
+      case "xfer-get": {
+        const pieces: Array<[string, string]> = []
+        const missing: string[] = []
+        for (const hash of XferGetSchema.parse(command).hashes) {
+          const bytes = await store.read(hash)
+          if (bytes) pieces.push([hash, bytes.toString("base64")])
+          else missing.push(hash)
+        }
+        return { pieces, ...(missing.length && { missing }) }
+      }
+      case "xfer-plan": {
+        const asked = XferPlanSchema.parse(command)
+        const dest = onDevice(asked.dest)
+        const id = await store.plan(dest, { replace: asked.replace ?? false })
+        this.#planned.set(id, `write ${dest}`)
+        return { id }
+      }
+      case "xfer-entries": {
+        const asked = XferEntriesSchema.parse(command)
+        return { missing: await store.planEntries(asked.id, asked.entries) }
+      }
+      case "xfer-put": {
+        let kept = 0
+        for (const [hash, data] of XferPutSchema.parse(command).pieces) {
+          await store.put(hash, Buffer.from(data, "base64"))
+          kept += 1
+        }
+        return { kept }
+      }
+      case "xfer-commit": return store.commit(XferCommitSchema.parse(command).id)
+    }
+    throw new Error(`No such action here: ${action}.`)
   }
 
   #files(files: z.infer<typeof FilesSchema>): JsonValue {
@@ -122,7 +289,9 @@ export class RemoteControlHost {
     clearTimeout(this.#idle.get(binding))
     const timer = setTimeout(() => {
       this.#idle.delete(binding)
-      void this.#sessions.stop(binding).catch(() => undefined)
+      // A command runs on unread: its Thread may come back to it later. Connections close as their own idle says.
+      this.#tunnels.closeOwner(binding)
+      if (this.#sessions.running(binding)) void this.#sessions.stop(binding).catch(() => undefined)
     }, REMOTE_IDLE_MS)
     timer.unref()
     this.#idle.set(binding, timer)
@@ -131,7 +300,15 @@ export class RemoteControlHost {
   close(): void {
     for (const timer of this.#idle.values()) clearTimeout(timer)
     this.#idle.clear()
+    this.#jobs.close()
+    this.#tunnels.close()
   }
+}
+
+/** How much a call carried, for its audit line: a file's or a transfer's bytes. */
+function sizeOf(action: string, value: JsonValue): { bytes?: number } {
+  const bytes = SizedSchema.safeParse(value).data?.bytes
+  return (action === "files" || action === "xfer-commit" || action === "xfer-manifest") && bytes !== undefined ? { bytes } : {}
 }
 
 /** A finished recording's video and timeline come back with it, inline: they're written on that device. */
@@ -182,8 +359,71 @@ export interface RemoteControlDeps {
   dataDir(conversationId: string): string | undefined
   /** Since when the account's stream has held a device quiet (`device-quiet`); undefined while it hasn't, or unheard. */
   quietSince?(deviceId: string): string | undefined
+  /** The pieces this host keeps for transfers: a folder pulled or pushed is read and written through it. */
+  store?: TransferStore
+  /** How long a transfer's call waits before answering where it stands (`TRANSFER_WAIT_MS`); a test's is short. */
+  transferWaitMs?: number
   now?(): number
 }
+
+/** How long a pull, a push or `transfer` waits for the transfer before answering where it stands: inside a program's minute. */
+const TRANSFER_WAIT_MS = 40_000
+/** The longest one transfer may run. */
+const TRANSFER_MOST_MS = 6 * 3_600_000
+/** A finished transfer's answer is kept this long for a `transfer` that asks after it. */
+const TRANSFER_KEPT_MS = 30 * 60_000
+/** Where a transfer stands while it runs: its size once its manifest is read, and the bytes that crossed so far. */
+type Progress = { bytes: number; sent: number }
+type HeldTransfer = { owner: string; what: string; began: number; progress: Progress; done: Promise<Moved>; moved?: Moved; failed?: string }
+const TransferAskSchema = z.object({ action: z.literal("transfer"), transfer: z.string().min(1).max(64) })
+
+/** How many of a transfer's calls are on their way at once: the link's round trip is hidden behind the others'. */
+const TRANSFER_CALLS_AT_ONCE = 4
+
+const PullSchema = z.object({ action: z.literal("pull"), path: z.string().min(1).max(4096), local: z.string().max(4096).optional(), exclude: z.array(z.string().max(255)).max(64).optional(), replace: z.boolean().optional() }).strict()
+const PushSchema = z.object({ action: z.literal("push"), local: z.string().min(1).max(4096), path: z.string().min(1).max(4096), exclude: z.array(z.string().max(255)).max(64).optional(), replace: z.boolean().optional() }).strict()
+const ForwardSchema = z.object({ action: z.literal("forward"), port: z.number().int().min(1).max(65_535), host: z.string().min(1).max(253).optional(), listen: z.number().int().min(1).max(65_535).optional() }).strict()
+const UnforwardSchema = z.object({ action: z.literal("unforward"), local: z.number().int().min(1).max(65_535) }).strict()
+const ManifestAnswerSchema = z.object({ id: z.string(), single: z.boolean(), bytes: z.number(), count: z.number(), entries: EntriesSchema, next: z.number().optional() })
+const PageAnswerSchema = z.object({ entries: EntriesSchema, next: z.number().optional() })
+const GotSchema = z.object({ pieces: z.array(z.tuple([z.string(), z.string()])), missing: z.array(z.string()).optional() })
+const PlannedSchema = z.object({ id: z.string() })
+const MissingSchema = z.object({ missing: z.array(z.string()) })
+const CommittedSchema = z.object({ files: z.number(), bytes: z.number(), removed: z.number() })
+/** What a call's answer says it carried, for its audit line. */
+const SizedSchema = z.object({ bytes: z.number() })
+
+/** Runs `work` on each item, `limit` at a time, in order of start; the first failure fails it all. */
+async function eachAtOnce<Item>(items: readonly Item[], limit: number, work: (item: Item) => Promise<void>): Promise<void> {
+  let next = 0
+  const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await work(items[next++]!)
+  })
+  await Promise.all(lanes)
+}
+
+/** Pieces grouped into calls of at most `DEVICE_TRANSFER_BATCH_BYTES` each. */
+function batches(pieces: ReadonlyArray<readonly [string, number]>): string[][] {
+  const out: string[][] = []
+  let current: string[] = []
+  let size = 0
+  for (const [hash, bytes] of pieces) {
+    if (current.length && (size + bytes > DEVICE_TRANSFER_BATCH_BYTES || current.length >= 4096)) {
+      out.push(current)
+      current = []
+      size = 0
+    }
+    current.push(hash)
+    size += bytes
+  }
+  if (current.length) out.push(current)
+  return out
+}
+
+/** A transfer's account: what it moved, what it didn't need to, and how fast. */
+export type Moved = { path: string; files: number; bytes: number; sent: number; reused: number; written: number; removed: number; ms: number; mbps: number; wireMbps: number }
+
+const mbps = (bytes: number, ms: number) => Math.round((bytes * 8) / 1_000_000 / Math.max(ms / 1000, 0.001) * 10) / 10
 
 /** A device as `control.devices()` lists it. */
 export interface ListedDevice {
@@ -199,6 +439,8 @@ const ago = (ms: number) => ms < 3_600_000 ? `${Math.max(1, Math.round(ms / 60_0
 /** This device's side as a caller: lists the account's devices and sends a Thread's operations to one. */
 export class RemoteControl {
   readonly #deps: RemoteControlDeps
+  readonly #forwards = new Forwards()
+  readonly #transfers = new Map<string, HeldTransfer>()
   #kept: { at: number; listed: Promise<{ devices: readonly AccountDevice[]; current: string }> } | undefined
 
   constructor(deps: RemoteControlDeps) {
@@ -241,10 +483,132 @@ export class RemoteControl {
     return [...listed.filter((device) => device.you), ...listed.filter((device) => !device.you)]
   }
 
+  /**
+   * A pull or push runs on in this host whatever becomes of the call that started it: a Thread's program has a minute
+   * a cell, and a large folder takes longer. The call answers its result once it's done within `TRANSFER_WAIT_MS`, or
+   * where it stands (`running`, with its ID); `transfer` waits on it again, and a transfer cut short is begun again by
+   * the same pull or push, whose pieces already here don't cross again.
+   */
+  #transfer(conversationId: string, what: string, run: (within: AbortSignal, progress: Progress) => Promise<Moved>): Promise<JsonValue> {
+    const id = randomUUID()
+    const progress: Progress = { bytes: 0, sent: 0 }
+    const began = performance.now()
+    const held: HeldTransfer = { owner: conversationId, what, began, progress, done: run(AbortSignal.timeout(TRANSFER_MOST_MS), progress) }
+    void (async () => {
+      try {
+        held.moved = await held.done
+      } catch (error) {
+        held.failed = error instanceof Error ? error.message : String(error)
+      } finally {
+        setTimeout(() => this.#transfers.delete(id), TRANSFER_KEPT_MS).unref()
+      }
+    })()
+    this.#transfers.set(id, held)
+    return this.#awaitTransfer(conversationId, id)
+  }
+
+  async #awaitTransfer(conversationId: string, id: string): Promise<JsonValue> {
+    const held = this.#transfers.get(id)
+    if (!held || held.owner !== conversationId) throw new Error("No such transfer of this Thread's here: it ended long ago, or never began. Pull or push again; what already arrived won't cross again.")
+    await Promise.race([held.done.catch(() => undefined), new Promise((wait) => setTimeout(wait, this.#deps.transferWaitMs ?? TRANSFER_WAIT_MS).unref())])
+    if (held.failed) throw new Error(held.failed)
+    if (held.moved) return held.moved
+    return { running: true, transfer: id, what: held.what, bytes: held.progress.bytes, sent: held.progress.sent, ms: Math.round(performance.now() - held.began) }
+  }
+
+  /** The forwards `conversationId`'s Thread holds here, to any device; `unforward` closes one by its local port. */
+  forwards(conversationId: string, command: JsonObject): JsonValue {
+    if (command.action === "unforward") return { closed: this.#forwards.closeLocal(conversationId, UnforwardSchema.parse(command).local) }
+    return this.#forwards.list(conversationId)
+  }
+
+  close(): void {
+    this.#forwards.close()
+  }
+
+  #local(conversationId: string, path: string): string {
+    if (isAbsolute(path)) return path
+    const here = this.#deps.dataDir(conversationId)
+    if (!here) throw new Error("This Thread has no data folder here: name an absolute path.")
+    return join(here, path)
+  }
+
+  /** A file or folder on the device into `local` here (its name in this Thread's data folder by default), by content. */
+  async #pull(conversationId: string, asked: z.infer<typeof PullSchema>, send: (command: JsonObject) => Promise<JsonValue>, progress: Progress): Promise<Moved> {
+    const store = this.#deps.store
+    if (!store) throw new Error("This host doesn't move folders.")
+    const began = performance.now()
+    const local = this.#local(conversationId, asked.local ?? basename(asked.path))
+    const first = ManifestAnswerSchema.parse(await send({ action: "xfer-manifest", path: asked.path, ...(asked.exclude && { exclude: asked.exclude }) }))
+    progress.bytes = first.bytes
+    const entries: Entry[] = [...first.entries]
+    for (let cursor = first.next; cursor !== undefined;) {
+      const page = PageAnswerSchema.parse(await send({ action: "xfer-page", id: first.id, cursor }))
+      entries.push(...page.entries)
+      cursor = page.next
+    }
+    // What's here already, at the destination or kept from before, never crosses.
+    await store.manifest(local).catch(() => undefined)
+    const sizes = new Map<string, number>()
+    for (const entry of entries) if (entry.kind === "file") for (const [hash, size] of entry.pieces) sizes.set(hash, size)
+    const needed: Array<[string, number]> = []
+    for (const [hash, size] of sizes) if (!(await store.has(hash))) needed.push([hash, size])
+    let sent = 0
+    await eachAtOnce(batches(needed), TRANSFER_CALLS_AT_ONCE, async (hashes) => {
+      const got = GotSchema.parse(await send({ action: "xfer-get", hashes }))
+      if (got.missing?.length) throw new Error(`${asked.path} changed on the device while it was read (${got.missing.length} pieces gone): pull it again.`)
+      for (const [hash, data] of got.pieces) {
+        const bytes = Buffer.from(data, "base64")
+        await store.put(hash, bytes)
+        sent += bytes.byteLength
+        progress.sent = sent
+      }
+    })
+    const written = await store.assemble(local, entries, asked.replace ?? false)
+    store.trimSoon()
+    const ms = Math.round(performance.now() - began)
+    return { path: local, files: entries.filter((entry) => entry.kind === "file").length, bytes: first.bytes, sent, reused: first.bytes - sent, written: written.files, removed: written.removed, ms, mbps: mbps(first.bytes, ms), wireMbps: mbps(sent, ms) }
+  }
+
+  /** A file or folder here (`local`, in this Thread's data folder when relative) to `path` on the device, by content. */
+  async #push(conversationId: string, asked: z.infer<typeof PushSchema>, send: (command: JsonObject) => Promise<JsonValue>, progress: Progress): Promise<Moved> {
+    const store = this.#deps.store
+    if (!store) throw new Error("This host doesn't move folders.")
+    const began = performance.now()
+    const manifest = await store.manifest(this.#local(conversationId, asked.local), asked.exclude)
+    progress.bytes = manifest.bytes
+    const { id } = PlannedSchema.parse(await send({ action: "xfer-plan", dest: asked.path, ...(asked.replace && { replace: true }) }))
+    const missing = new Set<string>()
+    for (let cursor: number | undefined = 0; cursor !== undefined;) {
+      const page = store.page(manifest.id, cursor)
+      for (const hash of MissingSchema.parse(await send({ action: "xfer-entries", id, entries: page.entries })).missing) missing.add(hash)
+      cursor = page.next
+    }
+    const sizes = new Map<string, number>()
+    for (const entry of manifest.entries) if (entry.kind === "file") for (const [hash, size] of entry.pieces) sizes.set(hash, size)
+    let sent = 0
+    await eachAtOnce(batches([...missing].map((hash) => [hash, sizes.get(hash) ?? 0] as const)), TRANSFER_CALLS_AT_ONCE, async (hashes) => {
+      const pieces: Array<[string, string]> = []
+      for (const hash of hashes) {
+        const bytes = await store.read(hash)
+        if (!bytes) throw new Error(`${asked.local} changed here while it was sent: push it again.`)
+        pieces.push([hash, bytes.toString("base64")])
+        sent += bytes.byteLength
+        progress.sent = sent
+      }
+      await send({ action: "xfer-put", pieces })
+    })
+    const written = CommittedSchema.parse(await send({ action: "xfer-commit", id }))
+    const ms = Math.round(performance.now() - began)
+    return { path: asked.path, files: manifest.entries.filter((entry) => entry.kind === "file").length, bytes: manifest.bytes, sent, reused: manifest.bytes - sent, written: written.files, removed: written.removed, ms, mbps: mbps(manifest.bytes, ms), wireMbps: mbps(sent, ms) }
+  }
+
   /** One operation on device `name` for `conversationId`'s Thread; `files` moves a file between it and this Thread. */
   async call(conversationId: string, name: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
     const caller = this.#deps.caller(conversationId)
     if (!caller) throw new Error("Only a Thread here reaches your other devices.")
+    if (command.action === "forwards" || command.action === "unforward") return this.forwards(conversationId, command)
+    if (command.action === "transfer") return this.#awaitTransfer(conversationId, TransferAskSchema.parse(command).transfer)
     const now = this.#now()
     const named = ({ devices, current }: { devices: readonly AccountDevice[]; current: string }) => devices.find((each) => each.id !== current && each.name.toLowerCase() === name.toLowerCase())
     // The kept list serves a device it names as online; any other answer is the account's word now.
@@ -260,7 +624,23 @@ export class RemoteControl {
       const seen = health.state === "quiet" ? health.since : Date.parse(device.lastSeenAt ?? "")
       throw new Error(`${device.name} is offline${Number.isFinite(seen) ? ` (last seen ${ago(now - seen)} ago)` : ""}; it can't be woken remotely. Choose another device, or start a Fin for it with place: device:${device.name}, which waits for it.`)
     }
-    if (command.action === "files") return this.#files(conversationId, device, caller, command, signal)
+    const send = (asked: JsonObject, within = signal) => this.#send(device, [caller, asked], within)
+    switch (command.action) {
+      case "files": return this.#files(conversationId, device, caller, command, signal)
+      case "pull": {
+        const asked = PullSchema.parse(command)
+        return this.#transfer(conversationId, `pull ${asked.path}`, (within, progress) => this.#pull(conversationId, asked, (each) => send(each, within), progress))
+      }
+      case "push": {
+        const asked = PushSchema.parse(command)
+        return this.#transfer(conversationId, `push ${asked.local}`, (within, progress) => this.#push(conversationId, asked, (each) => send(each, within), progress))
+      }
+      case "forward": {
+        const asked = ForwardSchema.parse(command)
+        // A connection lives past the cell that opened the forward: its calls are held only by their own deadline.
+        return this.#forwards.open(conversationId, device.name, { host: asked.host ?? "127.0.0.1", port: asked.port }, asked.listen, (each) => send(each, new AbortController().signal))
+      }
+    }
     const value = await this.#send(device, [caller, command], signal)
     return this.#landed(conversationId, device.name, value)
   }
