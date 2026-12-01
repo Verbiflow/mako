@@ -97,6 +97,11 @@ export interface HarnessStorage {
  */
 export interface StorageReclaimer {
   readonly store: ReclaimStore
+  /**
+   * Whether an item of its store is this reclaimer's, where two share one (the cold tier's worktrees and its records):
+   * an item goes to the first of its store that owns it, and one without `owns` takes any.
+   */
+  owns?(item: ReclaimItem): boolean
   items(): Promise<ReclaimItem[]>
   reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, true | string>>
 }
@@ -262,10 +267,10 @@ export class MakoStorage {
     const [root] = this.#deps.roots
     const before = root ? await this.#readDisk(root) : null
     const outcome: ReclaimOutcome = { at: new Date().toISOString(), trigger, consent, freedBytes: 0, removed: [], kept: [] }
-    const reclaimers = new Map((this.#deps.reclaimers?.() ?? []).map((reclaimer) => [reclaimer.store, reclaimer]))
-    for (const store of new Set(chosen.map((item) => item.store))) {
-      const items = chosen.filter((item) => item.store === store)
-      const reclaimer = reclaimers.get(store)
+    const reclaimers = this.#deps.reclaimers?.() ?? []
+    const ownerOf = (item: ReclaimItem) => reclaimers.find((reclaimer) => reclaimer.store === item.store && (reclaimer.owns?.(item) ?? true))
+    for (const reclaimer of new Set(chosen.map(ownerOf))) {
+      const items = chosen.filter((item) => ownerOf(item) === reclaimer)
       const results = reclaimer ? await reclaimer.reclaim(items, consent).catch((error) => new Map(items.map((item) => [item.id, errorMessage({ error })]))) : new Map<string, string>()
       for (const item of items) {
         const result = results.get(item.id) ?? "Its store is unavailable on this host."
@@ -469,7 +474,7 @@ const STORE_WORDS = {
   "app-data": ["Thread's old data folder", "Threads' old data folders"],
   worktrees: ["worktree", "worktrees"],
   snapshots: ["workspace's old rewind checkpoints", "workspaces' old rewind checkpoints"],
-  cold: ["cold Thread's worktree taken to the account", "cold Threads' worktrees taken to the account"],
+  cold: ["cold Thread's copy taken to the account", "cold Threads' copies taken to the account"],
 } satisfies Record<ReclaimStore, [string, string]>
 
 /** "3 Threads' scratch, 2 worktrees": what a pass removed, by store. */

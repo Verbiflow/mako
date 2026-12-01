@@ -82,6 +82,15 @@ export const HeldVerdictSchema = z.lazy(() => z.object({ harness: z.string(), na
 export type HeldVerdict = z.infer<typeof HeldVerdictSchema>
 
 /**
+ * What cold records came to for a Session (`SessionCatalog.evictCold`): `ready`, it would go now (asked without
+ * evicting); `evicted`, its records went from this Mac, the account holding them whole; `cold`, they went before;
+ * `kept`, they stay, `why` saying why. `bytes`: what its captures stored here.
+ */
+export const ColdStateSchema = z.enum(["ready", "evicted", "cold", "kept"])
+export const ColdOutcomeSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), state: ColdStateSchema, bytes: z.number().nonnegative(), why: z.string().optional() }))
+export type ColdOutcome = z.infer<typeof ColdOutcomeSchema>
+
+/**
  * What kind of failure it is, for the words a person reads (the message is an operator's): `refused`, the account
  * answered and turned down what was sent; `unreachable`, no answer, or the account couldn't take it then (5xx, 429);
  * `conflict`, records that went on in two places; `unread`, this Mac couldn't read the Session into its records;

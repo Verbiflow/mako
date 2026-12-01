@@ -57,7 +57,7 @@ import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capa
 import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
-import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
+import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
 import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, callGateAnswer, CallNotes, heldAnswer, HookCall, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudSignIn, CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile } from "./contracts/machine-agent.js"
@@ -2664,6 +2664,30 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   late.usageDigest = usageDigest
   providerHost.accounts.usage.onChange(() => usageDigest.spent())
+  // The cold tier's records, on a device with the cloud plan: Mako's own copy of a quiet Thread's Sessions goes once the
+  // account holds it whole, its harness keeping its own files (`ColdRecords`). A cloud machine or fixture desk keeps all.
+  const coldRecords = fixtureDesk || config.machineAgentFd !== undefined ? null : new ColdRecords({
+    unavailable: async () => {
+      const blocked = late.cloud?.cloudBlocked ? await late.cloud.cloudBlocked().catch(() => "signed-out" as const) : "signed-out"
+      return blocked === "no-cloud" ? "Cold Threads' records go to your Mako cloud on the cloud plan." : blocked ? localWords("This Mac isn't signed in to the Mako cloud.") : undefined
+    },
+    hotDays: async () => (await workspaces.retention?.settings().catch(() => undefined))?.days ?? DEFAULT_WORKTREE_RETENTION.days,
+    sessions: () => catalog.list().map((ref) => ({ harness: ref.harness, path: ref.path, ...ref.threadId !== undefined && { thread: ref.threadId }, ...ref.nativeId !== undefined && { nativeId: ref.nativeId }, ...ref.updatedAt !== undefined && { updatedAt: ref.updatedAt }, ...ref.archived && { archived: true } })),
+    quietAt: (thread) => {
+      const id = ThreadIdSchema.safeParse(thread)
+      if (!id.success || !store) return undefined
+      // A harness's own Session, which no conversation of Mako's is in: quiet since its harness last wrote it.
+      if (!(store.threadConversations([id.data]).get(id.data) ?? []).flat().length) return null
+      return late.conversations?.scratchQuietSince(id.data)
+    },
+    leadsOpenFins: (thread) => store?.edges().children(thread).some((edge) => edge.closedAt === undefined) ?? false,
+    // Another app working it or waiting on its person; one merely open holds nothing back.
+    running: (path) => { const status = catalog.activity()[path]?.status; return status === "active" || status === "needs-input" },
+    title: (thread) => { const id = ThreadIdSchema.safeParse(thread); return id.success ? store?.thread(id.data)?.title : undefined },
+    evict: (sessions, evict) => catalog.evictCold(sessions, evict),
+  })
+  // Hourly, a few Threads at a time; nothing goes without the cloud plan.
+  if (coldRecords) shell.jobs.every("take cold Threads' records to the account", 60 * 60_000, async () => { await coldRecords.run() }, { firstAfterMs: 30 * 60_000 })
   const storageRoots = [environment.userRoot, environment.dataRoot]
   const makoCollectors = [new RecordRepacks(records), new LeftoverFiles(storageRoots), new UpdateBuildCopies((idleMs) => appUpdates.pruneIdleCopies(idleMs))]
   /**
@@ -2689,7 +2713,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       hold: (path) => catalog.hold(path),
     },
     // Each store judges its own folders; the fixture desk's workspaces have none.
-    reclaimers: () => [workspaces.scratch, workspaces.threadData, workspaces.appData, workspaces.retention, late.conversations?.snapshotBudget, workspaces.cold]
+    // Cold records go before the cold tier's worktrees, under one store: they own their items (`ColdRecords.owns`).
+    reclaimers: () => [workspaces.scratch, workspaces.threadData, workspaces.appData, workspaces.retention, late.conversations?.snapshotBudget, coldRecords, workspaces.cold]
       .filter((reclaimer) => reclaimer !== null && reclaimer !== undefined),
     budgetFile: join(environment.userRoot, "storage-budget.json"),
     emit,

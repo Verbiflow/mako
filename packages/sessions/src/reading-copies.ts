@@ -229,6 +229,19 @@ export class ReadingCopies {
     return !records || !copied || copied.stamp === `${records}\n${this.#views.translator(session.harness)}`
   }
 
+  /**
+   * The Session's copy goes from this Mac, its records gone cold (`SessionCatalog.evictCold`): the file it was drawn
+   * into and the store's records of it. Another device reads it from the account; drawn again here once it's in scope.
+   */
+  async drop(harness: string, nativeId: string): Promise<void> {
+    if (this.#stopped) return
+    const key = keyOf({ harness, nativeId })
+    this.#copied.delete(key)
+    const file = copyFile(this.#folder, harness, nativeId)
+    await Promise.all([rm(file, { force: true }), rm(uncapturedMark(file), { force: true })])
+    await this.#open().forget(harness, nativeId)
+  }
+
   /** Once the look under way and the pushes it started have settled. */
   async settled(): Promise<void> {
     while (this.#looking) await this.#looking

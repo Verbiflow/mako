@@ -40,13 +40,13 @@ Anything else ignored keeps the worktree.
 
 ## Cold, on the cloud plan
 
-Built so far: **worktrees** (`workspaces/cold-worktrees.ts`).
+Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`usage/cold-records.ts`, below).
 
 A worktree goes to the account when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and the ignored files only it holds. Installs and build output are not captured; they're made again.
 
 The checkpoint is sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The account's own size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message makes the checkout again from its branch and lays the checkpoint back. If the account can't be read, nothing is made and the record waits.
 
-Records, journals and Cursor stores follow the design below.
+Journals and Cursor stores follow the design below.
 
 
 Mako keeps its own copy of every harness transcript (session records).
@@ -63,7 +63,7 @@ Its local copies can go once the account holds them all:
 
 "Holds them" means:
 
-- **Records:** every session's newest capture was pushed whole (`remote_pushed` ≥ the session's newest capture). The account confirms the same version count (`/sessions`).
+- **Records:** every session's newest capture was pushed whole (`remote_pushed` ≥ the session's newest capture), and the account, asked just before, holds each unit at the store's version and every chunk of its content (`verifyHeld`).
 - **Worktree:** clean and pushed or landed. Otherwise a Git bundle of its unpushed commits and changes (the moves checkpoint) is in the account, verified by its SHA-256.
 
 Sync normally pushes only Threads worked in within 7 days (`SYNC_WINDOW_MS`).
@@ -81,6 +81,13 @@ The time target is under 10 s for a Thread with under 50 MB of records.
 
 Without the cloud plan nothing is cold: Mako never deletes the only copy of history.
 
+**Cold records (built).** `usage/cold-records.ts` asks the catalog (`evictCold`) for a cold Thread's sessions, hourly, three Threads at a time:
+
+- A session goes only while its harness's own files are here and the catalog reads it from them, so nothing the person sees changes. One kept only by its records never goes.
+- The store keeps a cold mark (`cold` table: the capture, the native files' stamp, its paths) as it forgets the units; the next repack frees the packs. Its reading copy and restored home go too.
+- The backfill passes a cold session while its stamp is unchanged. A changed file is the Thread at work: it's captured whole and the mark goes.
+- Its harness pruning the files pulls the records back from the device's originals and makes it a finished capture again, listed and restored (`restoreKept`) as before. Without the cloud it stays cold, its mark kept.
+
 ## Safety
 
 - Nothing in use, uncommitted, or kept on purpose goes.
@@ -97,3 +104,4 @@ Without the cloud plan nothing is cold: Mako never deletes the only copy of hist
 - `workspaces/snapshot-budget.ts`: rewind checkpoints.
 - `application/local-updates.ts` (`pruneIdleCopies`): update builds.
 - `usage/storage.ts`: Settings › Storage, the low-disk pass, and the collectors.
+- `usage/cold-records.ts`, `SessionCatalog.evictCold`: cold Threads' records.
