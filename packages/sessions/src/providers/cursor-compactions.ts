@@ -1,5 +1,4 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite"
-import { z } from "zod"
 import { eachField, parseBlobDataRow, parseRoot, parseRootContext, parseRootExtent, readCursorMessage } from "./cursor-records.js"
 
 /**
@@ -16,10 +15,8 @@ import { eachField, parseBlobDataRow, parseRoot, parseRootContext, parseRootExte
  * a marker drawn where the summary happened can say only what came before.
  *
  * A saved store keeps its roots, content-addressed, in `blobs` in the order
- * it was written (`rowid`), with the agent's subagents' roots between them.
- * Mako's collector keeps what this search found in the store's `meta`
- * (`savedCompactionReadings`) before it deletes the roots the search read,
- * and the fold reads a window's saved reading instead of searching again.
+ * it was written (`rowid`), with the agent's subagents' roots between them;
+ * Mako's collector drops the ones no run names and this search never reads.
  * A main root is told from a subagent's by its first message (the run's
  * system prompt) and by naming a workspace (field 9); a window, which also
  * starts with the system prompt, names none.
@@ -100,8 +97,8 @@ const ROWS_PER_PAGE = 64
  * window. A window no run archived (one an imported store already had) has
  * no entry, as the live child never saw it happen. `seen` hears the row of
  * each main root the search settles on: a store that keeps those roots
- * answers the same with every other intermediate root gone, which is how
- * `collectCursorCheckpoints` keeps a window whose reading isn't final yet.
+ * answers the same with every other intermediate root gone, which is what
+ * `collectCursorCheckpoints` relies on.
  */
 export function cursorCompactionReadings(
   database: DatabaseSync,
@@ -177,47 +174,6 @@ export function cursorCompactionReadings(
     }
   }
   return found
-}
-
-/**
- * The `meta` key under which Mako keeps the readings `cursorCompactionReadings` found in a store before its collector
- * deleted the intermediate roots that search reads (`collectCursorCheckpoints`). The SDK reads only its own key, `0`.
- */
-export const COMPACTION_READINGS_KEY = "mako.compaction-readings"
-
-const PlaceSchema = z.object({
-  tokensBefore: z.number().optional(),
-  tokensAfter: z.number().optional(),
-  after: z.array(z.string()),
-  run: z.string().optional(),
-})
-const ReadingsSchema = z.object({ windows: z.record(z.string(), PlaceSchema) })
-const MetaValueSchema = z.object({ value: z.string() })
-
-/**
- * The readings a collection kept, by window: each one final (its `tokensAfter` measured), so it reads the same as the
- * search would have before the collection. Empty for a store never collected, or one whose key can't be read.
- */
-export function savedCompactionReadings(database: DatabaseSync): Map<string, CursorCompactionPlace> {
-  try {
-    const row = MetaValueSchema.safeParse(database.prepare("SELECT value FROM meta WHERE key = ?").get(COMPACTION_READINGS_KEY))
-    if (!row.success) return new Map()
-    const parsed = ReadingsSchema.safeParse(JSON.parse(row.data.value))
-    if (!parsed.success) return new Map()
-    return new Map(Object.entries(parsed.data.windows).map(([window, place]) => [window, {
-      after: place.after,
-      ...place.run !== undefined && { run: place.run },
-      ...place.tokensBefore !== undefined && { tokensBefore: place.tokensBefore },
-      ...place.tokensAfter !== undefined && { tokensAfter: place.tokensAfter },
-    }]))
-  } catch {
-    return new Map()
-  }
-}
-
-/** The `meta` value `savedCompactionReadings` reads back. */
-export function compactionReadingsValue(readings: ReadonlyMap<string, CursorCompactionPlace>): string {
-  return JSON.stringify({ windows: Object.fromEntries(readings) })
 }
 
 interface RunSpan {

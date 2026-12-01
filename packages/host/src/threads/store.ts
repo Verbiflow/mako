@@ -2947,16 +2947,6 @@ export class ThreadStore {
     return placed
   }
 
-  /** The Thread a catalog row's session is in, read without placing it: undefined for a row never placed. */
-  placedThread(ref: SourceRef): ThreadId | undefined {
-    this.syncVersion()
-    try {
-      return this.recordedPlacements([{ ref, path: this.realPath(ref.path) }]).get(ref.path)?.thread
-    } catch {
-      return undefined
-    }
-  }
-
   /** Rows another host placed, without placing the rest. */
   private recordedPlacements(located: readonly { ref: SourceRef; path: string }[]): Map<string, ThreadPlacement> {
     const placed = new Map<string, ThreadPlacement>()

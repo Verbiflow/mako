@@ -32,7 +32,7 @@ for (const sweep of [...sweeps].sort((left, right) => right.fileBefore - left.fi
   if (sweep.fileBefore < 50e6 && !sweep.deleted) continue
   console.log(
     `${sweep.directory.slice(0, 18)} ${(sweep.agentId ?? "-").padEnd(36)} ${gb(sweep.fileBefore).padStart(9)} → ${gb(collect ? sweep.fileAfter : sweep.fileBefore - sweep.deletedBytes).padStart(9)}`,
-    `blobs=${sweep.blobs} roots=${sweep.roots} marked=${sweep.marked} ${collect ? "deleted" : "would delete"}=${sweep.deleted} roots and ${sweep.stranded} blobs only they reached (${gb(sweep.deletedBytes)})`,
+    `blobs=${sweep.blobs} roots=${sweep.roots} marked=${sweep.marked} ${collect ? "deleted" : "would delete"}=${sweep.deleted} (${gb(sweep.deletedBytes)})`,
     `${sweep.outcome}${sweep.reason ? ` (${sweep.reason})` : ""}${sweep.vacuumed ? " vacuumed" : ""} ${sweep.ms} ms`,
   )
 }
@@ -41,7 +41,7 @@ for (const sweep of sweeps) if (sweep.outcome === "skipped") skipped.set(sweep.r
 console.log(
   `\n${sweeps.length} agents, ${gb(total((sweep) => sweep.fileBefore))};`,
   collect
-    ? `after: ${gb(total((sweep) => sweep.fileAfter))}, ${total((sweep) => sweep.deleted)} superseded roots and ${total((sweep) => sweep.stranded)} blobs only they reached deleted (${gb(total((sweep) => sweep.deletedBytes))})`
-    : `${total((sweep) => sweep.deleted)} superseded roots and ${total((sweep) => sweep.stranded)} blobs only they reached (${gb(total((sweep) => sweep.deletedBytes))})`,
+    ? `after: ${gb(total((sweep) => sweep.fileAfter))}, ${total((sweep) => sweep.deleted)} roots deleted (${gb(total((sweep) => sweep.deletedBytes))})`
+    : `${total((sweep) => sweep.deleted)} roots nothing names (${gb(total((sweep) => sweep.deletedBytes))})`,
   `; skipped: ${[...skipped].map(([reason, count]) => `${count} ${reason}`).join(", ") || "none"}; ${Math.round(performance.now() - started)} ms`,
 )
