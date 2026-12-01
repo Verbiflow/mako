@@ -141,8 +141,8 @@ async function checkRail() {
       const where = `phone, ${theme}`
 
       // Groups: the project with one waiting on the person first, each under its tile, the chats last.
-      const groups = await evaluate(`[...document.querySelectorAll('[data-project-group]')].map((group) => ({ key: group.dataset.projectGroup, name: group.querySelector('[data-project-name]').textContent, tile: group.querySelector('[data-project-row] [data-project-avatar]')?.textContent ?? null, tileBox: (() => { const box = group.querySelector('[data-project-avatar]')?.getBoundingClientRect(); return box ? [box.width, box.height] : null })(), hue: [...(group.querySelector('[data-project-avatar]')?.classList ?? [])].find((name) => name.startsWith('rail-hue-')) ?? null }))`)
-      assert.deepEqual(groups.map((group) => [group.key, group.name, group.tile]), [[MAKO, "mako", "M"], ["/Users/you/api", "api", "A"], ["/Users/you/site", "site", "S"], ["chats", "Chats", null]], `${where}: the projects in order, each with its tile: ${JSON.stringify(groups)}`)
+      const groups = await evaluate(`[...document.querySelectorAll('[data-project-group]')].map((group) => ({ key: group.dataset.projectGroup, name: group.querySelector('[data-project-name]').textContent, tile: group.querySelector('[data-project-row] [data-project-avatar]')?.dataset.projectAvatar ?? null, tileBox: (() => { const box = group.querySelector('[data-project-avatar]')?.getBoundingClientRect(); return box ? [box.width, box.height] : null })(), hue: group.querySelector('[data-project-avatar]')?.style.getPropertyValue('--avatar-hue') || null }))`)
+      assert.deepEqual(groups.map((group) => [group.key, group.name, group.tile]), [[MAKO, "mako", "generated"], ["/Users/you/api", "api", "generated"], ["/Users/you/site", "site", "generated"], ["chats", "Chats", null]], `${where}: the projects in order, each with its tile: ${JSON.stringify(groups)}`)
       for (const group of groups.slice(0, 3)) {
         assert.deepEqual(group.tileBox, [20, 20], `${where}: ${group.name}'s tile is 20px square`)
         assert.ok(group.hue, `${where}: ${group.name}'s tile wears a hue`)

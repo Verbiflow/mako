@@ -20,6 +20,13 @@ export type RailMode = "threads" | "agents" | "files"
 export type RailScope = "workspace" | "all"
 export type RailSortBy = "recent" | "created" | "name"
 
+/**
+ * How the rail organises Threads: Apexes on top and every other Thread below (the default); the same with each Apex's
+ * Fins all shown; by project; every Thread newest first; or the archive.
+ */
+export const RAIL_GROUPINGS = ["apexes", "apex-fins", "project", "recent", "archived"] as const
+export type RailGrouping = (typeof RAIL_GROUPINGS)[number]
+
 interface PreferenceStringMap {
   [key: string]: string
 }
@@ -60,7 +67,7 @@ export interface Prefs {
   railMode: RailMode
   railScope: RailScope
   railSortBy: RailSortBy
-  railGrouping: "project" | "recent" | "archived"
+  railGrouping: RailGrouping
   providerModes: PreferenceStringMap
   /**
    * Enter during a running turn steers it when the provider can; Cmd/Ctrl+Enter
@@ -176,7 +183,7 @@ const defaults: Prefs = {
   railMode: "threads",
   railScope: "all",
   railSortBy: "recent",
-  railGrouping: "project",
+  railGrouping: "apexes",
   landWith: {},
   removeLandedOnArchive: false,
   providerModes: {},
@@ -468,7 +475,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
       defaults.agentHarnessFilter
     ),
     composerHarness: readComposerHarness(value.composerHarness),
-    railGrouping: readChoice(value.railGrouping, ["project", "recent", "archived"], defaults.railGrouping),
+    railGrouping: readChoice(value.railGrouping, RAIL_GROUPINGS, defaults.railGrouping),
     landWith: readStringRecord(value.landWith),
     removeLandedOnArchive: readBoolean(value.removeLandedOnArchive, defaults.removeLandedOnArchive),
     providerModes: readStringRecord(value.providerModes),
@@ -506,6 +513,9 @@ function parsePrefs(value: JsonValue): Prefs | null {
   // The rail redesigned around showing every folder; a "workspace" scope
   // persisted under the old design would silently narrow it. One flip.
   if (value.railScopeMigrated !== true) prefs.railScope = "all"
+  // Apexes on top and Threads below became the rail's default (2026-11-30); "By project", the old default, was kept by
+  // every window that ever saved its prefs, so it's moved once and stays a choice in the rail's view menu.
+  if (value.railOrganiseMigrated !== true && prefs.railGrouping === "project") prefs.railGrouping = "apexes"
   // A model picked for one new conversation used to become its harness's
   // default everywhere, so nobody ever reached Mako's newer defaults. Those
   // picks are dropped once; a default is now only what Settings › Models saves.
@@ -557,6 +567,7 @@ prefsStore.subscribe(() => {
       const stored = {
         ...prefsStore.get(),
         railScopeMigrated: true,
+        railOrganiseMigrated: true,
         openCodeProviderDefaultMigrated: true,
         harnessDefaultsReset: true,
       }

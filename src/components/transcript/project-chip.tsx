@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { ChevronDownIcon, FolderIcon, FolderOpenIcon, MessageCircleIcon, SearchIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Keys } from "@/components/ui/kit"
+import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { formatChord } from "@/extend/commands"
 import { formatRelative, workspaceName } from "@/lib/format"
 import { fuzzy } from "@/lib/fuzzy"
@@ -45,7 +46,7 @@ export function ProjectChip({ cwd, chat }: { cwd: string | undefined; chat: bool
           title={chat ? "The first message makes this chat a folder of its own in ~/Mako/Chats" : `${tildePath(cwd ?? "", home)} · Switch project ${formatChord("mod+shift+o").join("")}`}
           className="pressable -mx-1 flex min-w-0 shrink items-center gap-1.5 px-1 text-ui text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-selected data-[state=open]:text-foreground"
         >
-          <Icon className="size-3 shrink-0" aria-hidden />
+          {chat || !cwd ? <Icon className="size-3 shrink-0" aria-hidden /> : <ProjectAvatar name={label} folder={cwd} className="size-3.5" />}
           <span className="truncate">{label}</span>
           <ChevronDownIcon className="size-3 shrink-0 text-faint" aria-hidden />
         </button>
@@ -129,7 +130,7 @@ function ProjectMenu({ cwd, children }: { cwd: string | undefined; children: Rea
           {projects.length === 0 ? <p className="px-2 py-2 text-label text-faint">{term ? "No project by that name" : "No recent projects"}</p> : null}
           {projects.map((project, at) => (
             <button key={project.path} type="button" data-index={at} data-project-menu-item={project.path} onMouseMove={() => setCursor(at)} onClick={() => choose(at)} className={row(at)}>
-              <FolderIcon className="size-3.5 shrink-0 text-faint" aria-hidden />
+              <ProjectAvatar name={project.name} folder={project.path} />
               <span className="shrink-0 truncate">{project.name}</span>
               <span className="min-w-0 flex-1 truncate text-label text-faint">{tildePath(project.path, home)}</span>
               {project.path === cwd ? <span className="shrink-0 text-label text-faint">Here</span> : <span className="shrink-0 text-label text-faint">{formatRelative(project.at)}</span>}

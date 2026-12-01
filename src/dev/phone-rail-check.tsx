@@ -13,6 +13,7 @@ import { WebClient, WebClientContext } from "@/web-client/client"
 import { accountListStore } from "@/web-client/account-list"
 import { syncingStore } from "@/web-client/syncing"
 import { applyTheme } from "@/web-client/theme"
+import { chooseListView, type ListView } from "@/web-client/list"
 import { fixtureHarnesses } from "./harness-fixtures"
 import { installMockBridge } from "./mock-bridge"
 import { apexFins, apexSnapshots, APEX_CONVERSATION, APEX_CWD, APEX_SESSION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
@@ -30,6 +31,8 @@ import "../web-client/style.css"
 
 const search = new URLSearchParams(location.search)
 applyTheme(search.get("theme") === "light" ? "light" : "dark")
+// By project unless `?view=` says otherwise: what this fixture's checks read is the projects' anatomy.
+chooseListView((["apexes", "project", "recent"] as const).find((view: ListView) => view === search.get("view")) ?? "project")
 
 installMockBridge()
 threadsStore.set({ descriptors: fixtureHarnesses })

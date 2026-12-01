@@ -3,6 +3,7 @@ import type { PreferenceValues } from "@mako/host/contracts/preferences"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { prefsStore, setPref, type Prefs } from "@/state/prefs"
 import { applyProjectOrder } from "@/state/project-order"
+import { applyProjectIcons } from "@/state/repo-avatars"
 import { applyModelOrder } from "@/state/model-order"
 
 /**
@@ -52,6 +53,7 @@ function setIfChanged<K extends keyof Prefs>(key: K, value: Prefs[K]): void {
 
 export function applyPreferences(values: PreferenceValues): void {
   applyProjectOrder(values["rail.projectOrder"])
+  applyProjectIcons(values["rail.projectIcons"])
   applyModelOrder(values["models.order"])
   // One the account holds none of: this window keeps its own until the person chooses one somewhere.
   for (const followed of FOLLOWED) {

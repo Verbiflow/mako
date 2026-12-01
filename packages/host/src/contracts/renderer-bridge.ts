@@ -1132,6 +1132,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** A GitHub owner's public avatar as a data URL (`owner` or `owner/name`; only the owner is used), kept by the host. */
     repoAvatar: (owner: string) =>
       invokeTrustedHost<string | undefined>("mako:repo-avatar", owner),
+    /** A logo or icon file the project keeps in its folder, as a data URL (`git/project-image.ts`); undefined for none. */
+    projectImage: (folder: string) => invokeTrustedHost<string | undefined>("mako:project-image", folder),
     userAvatar: () => invokeTrustedHost<string | undefined>("mako:user-avatar"),
 
     usage: () => invokeTrustedHost<UsageSummary>("mako:usage"),

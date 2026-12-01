@@ -2736,6 +2736,7 @@ const inputs = {
   "mako:reconnect-host": () => z.tuple([]),
   "mako:relaunch": () => z.tuple([]),
   "mako:repo-avatar": () => z.tuple([z.string()]),
+  "mako:project-image": () => z.tuple([z.string().min(1).max(4096)]),
   "mako:report-crash": () =>
     z.tuple([
       z.union([z.literal("renderer-error"), z.literal("renderer-rejection")]),
@@ -3909,6 +3910,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:read-live-file", "conversations"],
   ["mako:relaunch", "application"],
   ["mako:repo-avatar", "git"],
+  ["mako:project-image", "git"],
   ["mako:report-crash", "application"],
   ["mako:rerun-checks", "git"],
   ["mako:resolve-file-references", "attribution"],

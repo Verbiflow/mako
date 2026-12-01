@@ -266,7 +266,7 @@ export function useProjectItems(open: boolean): PaletteItem[] {
             primary: 1,
             meta: project.path.replace(/^\/(?:Users|home)\/[^/]+(?=\/)/, "~"),
             at: project.at,
-            icon: { kind: "glyph", name: "project" },
+            icon: { kind: "project", name: project.name, path: project.path },
             project: project.path,
             scope: { kind: "project", path: project.path, name: project.name },
             suggested: index,

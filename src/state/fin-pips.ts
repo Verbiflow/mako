@@ -1,6 +1,6 @@
 import { finsWord } from "@mako/host/contracts/agents"
 import { useApexes } from "@/state/apexes"
-import { childGroup, childStateOf, rollupLabel, type Rollup } from "@mako/host/contracts/children"
+import { childGroup, childStateOf, rollupLabel, rollupLine, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { threadAsking, threadRollup } from "@/state/fin-rollup"
 import { threadChildren, useRailAcp, type AcpState } from "@/state/acp-state"
@@ -71,11 +71,14 @@ export function settledWords(pips: Pips): string {
 export interface ApexFins {
   working: boolean
   label: string | undefined
+  /** Where its Fins stand in a few words, needs-you first: "1 needs you · 2 working · 4 done". */
+  line: string | undefined
   open: boolean
 }
 
 export function useApexFins(thread: string | undefined, apex: boolean): ApexFins {
   const pips = useRailAcp((state) => (apex ? apexPips(state, thread) : ""))
   const open = usePrefs((prefs) => Boolean(apex && thread && prefs.openApexes.includes(thread)))
-  return { working: /[wl]/.test(pips), label: pips ? rollupLabel(pipsCounts(pips)) : undefined, open }
+  const counts = pips ? pipsCounts(pips) : undefined
+  return { working: /[wl]/.test(pips), label: counts ? rollupLabel(counts) : undefined, line: counts ? rollupLine(counts) : undefined, open }
 }

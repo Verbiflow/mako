@@ -3142,14 +3142,36 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .rail-avatar:has(img) {
   background: var(--fill-selected);
 }
-.rail-hue-0 { --avatar-hue: 245; }
-.rail-hue-1 { --avatar-hue: 280; }
-.rail-hue-2 { --avatar-hue: 320; }
-.rail-hue-3 { --avatar-hue: 20; }
-.rail-hue-4 { --avatar-hue: 55; }
-.rail-hue-5 { --avatar-hue: 95; }
-.rail-hue-6 { --avatar-hue: 150; }
-.rail-hue-7 { --avatar-hue: 195; }
+
+/*
+ * A row's status (`StatusDot`): a 12 px slot at its end holding one quiet mark, a 6 px dot or the 9 px ring, and
+ * nothing at rest, so a row that's settled reads as its title and its time alone.
+ */
+.status-dot {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+.status-dot-fill {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--foreground);
+}
+.status-dot[data-live-mark="needs"] .status-dot-fill { background: var(--attention); }
+.status-dot[data-live-mark="failed"] .status-dot-fill { background: var(--negative); }
+.status-dot[data-live-mark="unread"] .status-dot-fill { background: var(--sea); }
+.status-dot[data-live-mark="queued"] .status-dot-fill,
+.status-dot[data-live-mark="open"] .status-dot-fill {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.25px color-mix(in oklab, var(--foreground) 38%, transparent);
+}
+.status-dot:is([data-live-mark="background"], [data-live-mark="quiet"], [data-live-mark="lead"], [data-live-mark="starting"]) .rail-spin {
+  opacity: 0.55;
+}
 
 /* Folded, a project says only that something inside needs the person: a 6 px dot in the one attention hue. */
 .rail-attention-dot {

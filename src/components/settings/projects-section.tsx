@@ -24,6 +24,9 @@ import {
   useProjectSettingsChoice,
 } from "@/state/project-settings"
 import { threadAppDriver } from "@/state/thread-app"
+import { ProjectAvatar, ProjectIconTile } from "@/components/rail/rail-avatars"
+import { GENERATED_ICONS, generatedIconFor, isGeneratedIconId, projectIdentity } from "@/lib/project-icons"
+import { chooseProjectIconFor, useChosenProjectIcon, useProjectIcon } from "@/state/repo-avatars"
 import { readWorktreeBranches } from "@/state/worktrees"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -110,6 +113,7 @@ function ProjectRow({ root, setup, hidden = false, onOpen }: { root: string; set
         onClick={onOpen}
         className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 text-left"
       >
+        <ProjectAvatar name={folderName(root)} folder={root} className={cn("size-5", hidden && "opacity-60")} />
         <span className={cn("min-w-0 flex-1", hidden && "opacity-60")}>
           <span className="block truncate text-ui font-medium text-foreground">{folderName(root)}</span>
           <span className="mt-0.5 block truncate text-label text-faint">{shortPath(root)}</span>
@@ -150,6 +154,7 @@ function ProjectPage({ root, onBack }: { root: string; onBack: () => void }) {
           All projects
         </Action>
         <div className="flex items-center gap-2.5">
+          <ProjectAvatar name={folderName(root)} folder={root} className="size-6" />
           <h3 className="min-w-0 truncate text-title font-semibold text-foreground">{folderName(root)}</h3>
           {hidden ? (
             <>
@@ -182,6 +187,7 @@ function ProjectPage({ root, onBack }: { root: string; onBack: () => void }) {
         </ListCardRow>
       </Part>
 
+      <IconPart root={root} />
       <StartsFrom root={root} settings={settings} onSaved={setSettings} />
       <AppPart root={root} />
       <section id={PROJECT_SETUP_PART} className="flex scroll-mt-9 flex-col gap-3" data-project-part="Setup">
@@ -190,6 +196,38 @@ function ProjectPage({ root, onBack }: { root: string; onBack: () => void }) {
       </section>
       <Cloud settings={settings} />
     </div>
+  )
+}
+
+/**
+ * The project's icon on every surface: Automatic (the repository's own picture, its GitHub owner's, or the icon its
+ * name picks) or one of Mako's generated icons, chosen here. The choice follows the account, so a phone shows it too.
+ */
+function IconPart({ root }: { root: string }) {
+  const name = folderName(root)
+  const icon = useProjectIcon(name, root)
+  const chosen = useChosenProjectIcon(name)
+  const picked = isGeneratedIconId(chosen) ? chosen : null
+  const automatic = picked ? null : icon
+  const words = automatic?.kind === "image" ? (automatic.source === "repository" ? "The picture the repository keeps" : "Its GitHub owner’s picture") : "The icon its name picks, the same on every device"
+  const cell = "pressable flex size-9 items-center justify-center transition-colors duration-100 hover:bg-fill-hover aria-checked:bg-fill-selected aria-checked:ring-1 aria-checked:ring-foreground/30"
+  return (
+    <Part title="Icon">
+      <ListCardRow>
+        <div role="radiogroup" aria-label="Project icon" data-project-icons className="flex flex-wrap gap-1">
+          <button type="button" role="radio" aria-checked={picked === null} data-project-icon-choice="automatic" title={`Automatic: ${words}`} onClick={() => chooseProjectIconFor(name, null)} className={cn(cell, "w-auto gap-2 px-2.5")}>
+            <ProjectIconTile icon={picked ? { kind: "generated", icon: generatedIconFor(projectIdentity(name)), chosen: false } : icon} className="size-5" />
+            <span className="text-label text-muted-foreground">Automatic</span>
+          </button>
+          {GENERATED_ICONS.map((each) => (
+            <button key={each.id} type="button" role="radio" aria-checked={picked === each.id} aria-label={`Icon: ${each.id}`} data-project-icon-choice={each.id} onClick={() => chooseProjectIconFor(name, each.id)} className={cell}>
+              <ProjectIconTile icon={{ kind: "generated", icon: each, chosen: true }} className="size-5" />
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 text-label text-faint">{picked ? "Chosen here, on every device signed in to your account." : `Automatic: ${words.charAt(0).toLowerCase()}${words.slice(1)}.`}</p>
+      </ListCardRow>
+    </Part>
   )
 }
 

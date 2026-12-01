@@ -13,13 +13,14 @@ import { WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
 import { RailRow } from "@/components/rail/rail-row"
 import { WorkGlyph } from "@/components/rail/work-status"
 import { finMarkState, motionOf } from "@/lib/live-mark-state"
-import { avatarHue, monogram } from "@/lib/rail-marks"
+import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { threadChildren, useAcp } from "@/state/acp-state"
 import { personAsks } from "@/state/fin-asks"
 import { createHook, createStore, shallowEqual } from "@/state/store"
 import { Avatar } from "@/components/ui/avatar"
 import { useRowFlip } from "@/components/rail/use-row-flip"
 import { LiveMark } from "@/components/ui/live-mark"
+import { ApexMark } from "@/components/ui/apex-mark"
 import type { LiveMarkState } from "@/lib/live-mark-state"
 import { Spinner } from "@/components/ui/spinner"
 import { WebHarnessIcon } from "./harness-icon"
@@ -28,7 +29,10 @@ import { copyAge, formatRelative } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useAccountList, type AccountListState } from "./account-list"
 import { useWebClient } from "./client"
-import { useWebApexesOf, useWebPlanAsks } from "./apexes"
+import { useEveryWebApex, useWebApexesOf, useWebPlanAsks } from "./apexes"
+import { foldsAsDone } from "@mako/host/contracts/thread-marks"
+import { ApexAvatar } from "@/components/rail/apex-avatar"
+import { StatusDot } from "@/components/rail/status-dot"
 import { ApexGlance } from "./apex-glance"
 import { NewApexSheet } from "./new-apex"
 import { useDelayedStatus } from "./delayed-status"
@@ -41,7 +45,7 @@ import { useRowGestures } from "./row-gestures"
 import { RowMenu } from "./row-menu"
 import { shownTitle } from "./renames"
 import { rowDetail, type RowContext } from "./rows"
-import { foldThreads, type ThreadStanding, type WebThread } from "./threads"
+import { foldThreads, projectOf, type ThreadStanding, type WebThread } from "./threads"
 import { webDefaultHarness, webHarnessLabel } from "./labels"
 import { computerCount } from "./places"
 import { followedWays, listedMove, useMoves } from "./moves"
@@ -122,6 +126,10 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   useEffect(() => settleAskedMarks([...folded.threads, ...folded.placed, ...folded.archived]), [folded])
   const now = useTick(threads.some((thread) => thread.standing === "working"))
   const groups = useMemo(() => railGroups([...threads, ...unplaced], (thread) => shownMarks(thread, asked), now), [threads, unplaced, asked, now])
+  const view = useListView((state) => state.view)
+  // Every Apex: the ones made on purpose, and every Thread whose row lists Fins.
+  const deliberate = useEveryWebApex()
+  const apexIds = useMemo(() => new Set([...deliberate.map((apex) => apex.thread), ...threads.filter((thread) => finsAsChildren(thread.sessions.find((session) => session.summary.fins)?.summary.fins).length > 0).map((thread) => thread.id)]), [deliberate, threads])
   // The held row's menu; `serial` starts each one afresh, a rename half-typed in the last one left behind.
   const [menu, setMenu] = useState<{ thread: WebThread; anchor: HTMLElement | null; open: boolean; serial: number } | undefined>(undefined)
   // Which way each followed move goes, and only that: a step's bytes re-render no row.
@@ -192,13 +200,32 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
             <EmptyList answered={list.phase === "live" || list.asOf !== undefined} onNew={onNew} />
           ) : groups.length ? (
             <>
-              <ApexGlance threads={threads} planAsks={planAsks} onOpen={onOpen} onNewApex={() => setNewApex(true)} now={now} />
-              <h2 data-list-heading className="web-section-label pt-4">
-                Projects
-              </h2>
-              {groups.map((group) => (
-                <ProjectGroup key={group.key} group={group} rowProps={rowProps} placedByApex={placedByApex} onOpen={onOpen} />
-              ))}
+              <ViewSwitch view={view} wide={wide} />
+              {view === "project" ? (
+                <>
+                  <ApexGlance threads={threads} planAsks={planAsks} onOpen={onOpen} onNewApex={() => setNewApex(true)} now={now} />
+                  <h2 data-list-heading className="web-section-label pt-4">
+                    Projects
+                  </h2>
+                  {groups.map((group) => (
+                    <ProjectGroup key={group.key} group={group} rowProps={rowProps} placedByApex={placedByApex} onOpen={onOpen} />
+                  ))}
+                </>
+              ) : (
+                <FlatList
+                  view={view}
+                  threads={[...threads, ...unplaced]}
+                  apexes={apexIds}
+                  rowProps={rowProps}
+                  placedByApex={placedByApex}
+                  onOpen={onOpen}
+                  onNewApex={() => setNewApex(true)}
+                  rests={(thread) => {
+                    const shown = shownMarks(thread, asked)
+                    return foldsAsDone(shown.workStatus ? { status: shown.workStatus, statusAt: shown.workStatusAt || null } : undefined, now)
+                  }}
+                />
+              )}
             </>
           ) : null}
           {archived.length ? (
@@ -287,7 +314,7 @@ function ProjectGroup({ group, rowProps, placedByApex, onOpen }: { group: RailGr
             <MessagesSquareIcon className="size-4" strokeWidth={1.75} />
           </span>
         ) : (
-          <ProjectTile name={group.name} folder={group.key} />
+          <ProjectTile name={group.name} />
         )}
         <span data-project-name className="min-w-0 flex-1 truncate text-ui font-medium text-foreground/80">{group.name}</span>
         {closed && needs ? <span data-folder-needs aria-label="Something here needs you" className="rail-attention-dot" /> : null}
@@ -318,15 +345,11 @@ function ProjectGroup({ group, rowProps, placedByApex, onOpen }: { group: RailGr
 }
 
 /**
- * A project's tile, as the desk's rail draws it without a GitHub avatar (which the web has no host to fetch): its
- * monogram in one of eight hues hashed from its folder.
+ * A project's tile, as the desk's rail draws it: the icon the person chose, or the one its name picks, the same on
+ * every device. The repository's own picture is read from its folder by a Mac's host, which this page doesn't reach.
  */
-function ProjectTile({ name, folder }: { name: string; folder: string }) {
-  return (
-    <span aria-hidden data-project-avatar="monogram" className={cn("rail-avatar web-tile flex shrink-0 items-center justify-center", `rail-hue-${avatarHue(folder)}`)}>
-      {monogram(name)}
-    </span>
-  )
+function ProjectTile({ name }: { name: string }) {
+  return <ProjectAvatar name={name} folder={undefined} className="web-tile size-5" />
 }
 
 /** An Apex's Fins as this page knows them: the roster it holds once opened here, or else as its row lists them. */
@@ -554,21 +577,6 @@ function EmptyList({ answered, onNew }: { answered: boolean; onNew: () => void }
 
 const STANDING_MARK = { waiting: "needs", failed: "failed", working: "working", moving: "starting", idle: "idle" } satisfies Record<ThreadStanding, LiveMarkState>
 
-/**
- * A Thread's live mark, as the desk's rail draws it (`LiveMark`): the agent of the Session that speaks for it, and its
- * standing round it; a run that finished unread wears the dot. Its size and the colour its dot is cut from come from
- * the list it's in (`.web-row-mark`).
- */
-export function WebThreadMark({ thread, unread }: { thread: WebThread; unread: boolean }) {
-  const speaking = thread.sessions.find((session) => session.row.state === thread.standing) ?? thread.sessions.at(-1)
-  const state = thread.standing === "idle" && unread ? "unread" : STANDING_MARK[thread.standing]
-  return (
-    <LiveMark state={state} fresh={state === "unread"}>
-      <WebHarnessIcon harness={speaking?.row.harness ?? webDefaultHarness()} />
-    </LiveMark>
-  )
-}
-
 function threadLabel(thread: WebThread, detail: string, unread: boolean): string {
   const harnesses = [...new Set(thread.sessions.map((session) => webHarnessLabel(session.row.harness)))].join(", ")
   return `${shownTitle(thread)}. ${unread ? "Unread. " : ""}${detail}. ${harnesses}.${thread.quietSince ? ` ${thread.where} is asleep or offline, seen ${copyAge(Date.parse(thread.quietSince))}.` : ""}`
@@ -640,7 +648,7 @@ function titleTone(selected: boolean, thread: WebThread, unread: boolean, marks:
  * when held, and swipes left to Archive (`row-gestures.ts`). News (a run that finished since it was last opened here, a
  * Mark as unread from any device) wears the unread sphere and a full-tone title; a Done one fades.
  */
-export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks, unread = false, swipe = false, onHold, onArchive, apex }: { thread: WebThread; selected: boolean; named: boolean; onOpen: () => void; context?: RowContext; marks?: ShownMarks; unread?: boolean; swipe?: boolean; onHold?: (anchor: HTMLElement | null) => void; onArchive?: () => void; apex?: ApexFold }) {
+export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks, unread = false, swipe = false, onHold, onArchive, apex, flat = false }: { thread: WebThread; selected: boolean; named: boolean; onOpen: () => void; context?: RowContext; marks?: ShownMarks; unread?: boolean; swipe?: boolean; onHold?: (anchor: HTMLElement | null) => void; onArchive?: () => void; apex?: ApexFold; flat?: boolean }) {
   const detail = rowDetail(thread, named, context)
   const shown = marks ?? { markedUnread: thread.markedUnread === true, ...(thread.workStatus && { workStatus: thread.workStatus }) }
   const box = useRef<HTMLDivElement>(null)
@@ -651,6 +659,9 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
   const Place = detail.move ? (detail.move === "cloud" ? ArrowUpIcon : ArrowDownIcon) : thread.quietSince ? MoonIcon : detail.place === "cloud" ? CloudIcon : detail.place === "machine" ? ServerIcon : undefined
   const spoken = detail.elapsed ? `${detail.text} for ${detail.elapsed}` : detail.lead ? `${detail.lead}, ${detail.text}` : detail.text
   const status = shown.workStatus ? WORK_STATUS_WORDS[shown.workStatus] : undefined
+  // Where the Thread stands, as one quiet mark: leading the row under its project, at its end where the row leads with
+  // its project's tile or its Apex's face.
+  const dot = <StatusDot state={thread.standing === "idle" && unread ? "unread" : STANDING_MARK[thread.standing]} />
   const keyed = (event: KeyboardEvent) => {
     if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return
     event.preventDefault()
@@ -701,12 +712,12 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
               }}
               className="web-row-mark web-apex-fold"
             >
-              <WebThreadMark thread={thread} unread={unread} />
+              <ApexAvatar thread={thread.id} size={20} />
             </button>
           </>
         ) : (
           <span className="web-row-mark">
-            <WebThreadMark thread={thread} unread={unread} />
+            {flat ? <ProjectAvatar name={thread.projectFolder ? (projectOf(thread.projectFolder) ?? "") : ""} folder={undefined} className="web-tile size-5" /> : dot}
           </span>
         )}
         <span data-row-title className={cn("min-w-0 flex-1 truncate text-ui", titleTone(selected, thread, unread, shown))}>
@@ -738,6 +749,7 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
           {apex?.finsWorking ? <span ref={observeVisibleAnimation} data-fins-working className="rail-spin spinner" aria-hidden /> : null}
           {Place ? <Place aria-hidden data-move-mark={detail.move} data-place={detail.move ? undefined : thread.quietSince ? "quiet" : detail.place} className={cn("size-3.5 shrink-0", detail.move ? "web-move-blink text-foreground" : "text-faint")} /> : null}
           {shown.workStatus ? <WorkGlyph status={shown.workStatus} className="size-3.5" /> : null}
+          {flat || apex ? dot : null}
           {thread.standing === "failed" ? (
             <span data-status-end="failed" className="text-label text-negative">
               Failed
@@ -828,4 +840,116 @@ function TouchSearch({ rows, asked }: { rows: readonly PaletteItem[]; asked: num
     window.dispatchEvent(new CustomEvent("mako:palette", { detail: { category: "threads" } }))
   }, [asked])
   return <CommandPalette threads={rows} settings={loadWebSettings} />
+}
+
+/** How the list is organised, as the desk's rail's view menu does it: Apexes on top, by project, or newest first. */
+export type ListView = "apexes" | "project" | "recent"
+const LIST_VIEWS: readonly ListView[] = ["apexes", "project", "recent"]
+const LIST_VIEW_WORDS = { apexes: "Apexes", project: "Projects", recent: "Recent" } satisfies Record<ListView, string>
+const LIST_VIEW_KEY = "mako:web:list-view"
+
+function keptView(): ListView {
+  try {
+    const kept = localStorage.getItem(LIST_VIEW_KEY)
+    return LIST_VIEWS.find((view) => view === kept) ?? "apexes"
+  } catch {
+    return "apexes"
+  }
+}
+
+const listViewStore = createStore<{ view: ListView }>({ view: keptView() })
+const useListView = createHook(listViewStore)
+
+export function chooseListView(view: ListView): void {
+  listViewStore.set({ view })
+  try {
+    localStorage.setItem(LIST_VIEW_KEY, view)
+  } catch {
+    // A browser that keeps nothing shows the default next visit.
+  }
+}
+
+/** The list's three ways, as one quiet segmented control at a finger's height; the choice is kept in this browser. */
+function ViewSwitch({ view, wide }: { view: ListView; wide: boolean }) {
+  return (
+    <div role="radiogroup" aria-label="Organise the list" data-list-view={view} className={cn("flex gap-1 pt-3 pb-1", wide ? "px-2" : "px-4")}>
+      {LIST_VIEWS.map((each) => (
+        <button
+          key={each}
+          type="button"
+          role="radio"
+          aria-checked={view === each}
+          data-list-view-choice={each}
+          onClick={() => chooseListView(each)}
+          className={cn(
+            "pressable flex h-8 flex-1 items-center justify-center text-label transition-colors duration-150",
+            view === each ? "bg-fill-selected font-medium text-foreground" : "text-faint active:bg-fill-hover",
+          )}
+        >
+          {LIST_VIEW_WORDS[each]}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * The list as one column: with Apexes, the Apexes first, each with any Fin that needs the person hung under it, then
+ * every other Thread in the list's order, each led by its project's tile; newest first, every Thread so. Threads Done
+ * for three days rest under one "N done" line at the foot.
+ */
+function FlatList({ view, threads, apexes, rowProps, placedByApex, onOpen, onNewApex, rests }: {
+  view: Exclude<ListView, "project">
+  threads: readonly WebThread[]
+  apexes: ReadonlySet<string>
+  rowProps: (thread: WebThread) => RowProps
+  placedByApex: ReadonlyMap<string, readonly WebThread[]>
+  onOpen: (thread: WebThread) => void
+  onNewApex: () => void
+  rests: (thread: WebThread) => boolean
+}) {
+  const [doneShown, setDoneShown] = useState(false)
+  const leading = view === "apexes" ? threads.filter((thread) => apexes.has(thread.id)) : []
+  const rest = view === "apexes" ? threads.filter((thread) => !apexes.has(thread.id)) : threads
+  const open = rest.filter((thread) => !rests(thread))
+  const done = rest.filter(rests)
+  const rows = (list: readonly WebThread[], flat: boolean) =>
+    list.map((thread) => (
+      <li key={thread.id} data-flip-key={thread.id}>
+        <ListedThread {...rowProps(thread)} flat={flat && !apexes.has(thread.id)} placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
+      </li>
+    ))
+  return (
+    <>
+      {view === "apexes" ? (
+        <section data-list-section="apexes" className="web-section">
+          <h2 data-list-heading className="web-section-label">Apexes</h2>
+          {leading.length ? (
+            <ul role="list" className="web-rows">{rows(leading, false)}</ul>
+          ) : (
+            <button type="button" data-new-apex-row onClick={onNewApex} className="web-project-row text-faint">
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-dashed border-foreground/25">
+                <ApexMark className="size-2.5" />
+              </span>
+              <span className="min-w-0 flex-1 truncate text-ui">New Apex</span>
+            </button>
+          )}
+        </section>
+      ) : null}
+      <section data-list-section="threads" className="web-section">
+        <h2 data-list-heading className="web-section-label">{view === "apexes" ? "Threads" : "Recent"}</h2>
+        <ul role="list" className="web-rows">{rows(open, true)}</ul>
+        {done.length ? (
+          <>
+            <button type="button" data-done-fold={done.length} aria-expanded={doneShown} onClick={() => setDoneShown((shown) => !shown)} className="web-done-line">
+              <WorkGlyph status="done" className="size-3.5" />
+              {done.length} done
+              <ChevronRightIcon aria-hidden className={cn("size-3.5 transition-transform duration-200 ease-[var(--ease-out)]", doneShown && "rotate-90")} />
+            </button>
+            {doneShown ? <ul role="list" className="web-rows" data-done-rows>{rows(done, true)}</ul> : null}
+          </>
+        ) : null}
+      </section>
+    </>
+  )
 }
