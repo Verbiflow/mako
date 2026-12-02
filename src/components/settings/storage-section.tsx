@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { FolderOpenIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
 import type { StorageBudgetSettings, StorageCollection, StoragePart, StorageReport } from "@mako/host/contracts/storage"
-import { Action, Chip, IconAction, ListCard, ListCardRow, MendLine, Meter } from "@/components/ui/kit"
-import { mend, type Mend } from "@/lib/mend"
+import { Action, Chip, IconAction, ListCard, ListCardRow, Meter } from "@/components/ui/kit"
 import { IfCanReveal } from "@/components/ui/machine-gate"
 import { Shimmer } from "@/components/ui/shimmer"
 import { formatBytes, formatRelative } from "@/lib/format"
@@ -61,7 +60,7 @@ function collectionLine(collection: StorageCollection, parts: readonly StoragePa
  */
 export function StorageSection() {
   const [report, setReport] = useState<StorageReport | null>(null)
-  const [failure, setFailure] = useState<Mend | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<"measuring" | "freeing" | null>("measuring")
   const follow = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // The hot days are the worktrees' quiet days: one setting, shown here and with each store's below.
@@ -75,32 +74,29 @@ export function StorageSection() {
     if (!retention) return
     void saveWorktreeRetention({ ...retention, days }).then((next) => {
       setRetention(next.settings)
-      settle("What can go wasn't looked at", planStorage)
-    }, (reason) => setFailure(mend("The days weren't saved", reason, "Try again", () => setDays(days))))
+      void settle(planStorage())
+    }, (reason: Error) => setError(reason.message))
   }
 
-  // Each step that fails says so with the one that tries it again; a report already read stays, with its age.
-  const settle = useCallback(function settle(line: string, work: () => Promise<StorageReport>): void {
-    void work().then(
-      (next) => { setReport(next); setFailure(null) },
-      (reason) => setFailure(mend(line, reason, "Try again", () => settle(line, work))),
-    ).finally(() => setBusy(null))
-  }, [])
+  const settle = useCallback((work: Promise<StorageReport>) => work.then(
+    (next) => { setReport(next); setError(null) },
+    (reason) => setError(reason instanceof Error ? reason.message : String(reason)),
+  ).finally(() => setBusy(null)), [])
   useEffect(() => {
-    settle("What can go wasn't looked at", planStorage)
-    settle("Mako's folders weren't measured", () => readStorage(true))
+    void settle(planStorage())
+    void settle(readStorage(true))
   }, [settle])
   // A preview or a removal runs behind its answer: read the report until neither runs.
   useEffect(() => {
     if (!report?.planning && !report?.reclaiming) return undefined
-    follow.current = setTimeout(() => settle("Mako's folders weren't measured", () => readStorage(false)), FOLLOW_MS)
+    follow.current = setTimeout(() => void settle(readStorage(false)), FOLLOW_MS)
     return () => clearTimeout(follow.current)
   }, [report, settle])
-  const remove = (consent: "now" | "approve", ids: string[]) => settle("Nothing was removed", () => reclaimStorage(consent, ids))
-  const budget = (next: StorageBudgetSettings) => settle("The setting wasn't saved", () => setStorageBudget(next))
+  const remove = (consent: "now" | "approve", ids: string[]) => void settle(reclaimStorage(consent, ids))
+  const budget = (next: StorageBudgetSettings) => void settle(setStorageBudget(next))
   const act = (kind: "measuring" | "freeing", work: () => Promise<StorageReport>) => {
     setBusy(kind)
-    settle(kind === "measuring" ? "Mako's folders weren't measured" : "Space wasn't freed", work)
+    void settle(work())
   }
 
   const disk = report?.disk
@@ -155,7 +151,7 @@ export function StorageSection() {
 
         {report ? <StorageFreeUp parts={parts} plan={report.plan} busy={report.reclaiming || report.planning} days={retention?.days ?? null} onDays={setDays} onFree={(ids) => remove("now", ids)} history={history} /> : null}
 
-        {!report && !failure ? <p className="text-ui text-faint"><Shimmer text="Measuring Mako's folders…" /></p> : null}
+        {!report && !error ? <p className="text-ui text-faint"><Shimmer text="Measuring Mako's folders…" /></p> : null}
       </section>
 
       <section>
@@ -164,7 +160,7 @@ export function StorageSection() {
           <span className="text-label text-faint">
             {report?.planning ? <Shimmer text="Looking through each Thread's folders…" /> : report?.reclaiming ? <Shimmer text="Removing…" /> : report?.plan ? `Looked ${formatRelative(report.plan.at) === "now" ? "just now" : `${formatRelative(report.plan.at)} ago`}` : ""}
           </span>
-          <Action tone="outline" size="xs" disabled={report?.planning === true || report?.reclaiming === true} onClick={() => settle("What can go wasn't looked at", planStorage)}>
+          <Action tone="outline" size="xs" disabled={report?.planning === true || report?.reclaiming === true} onClick={() => void settle(planStorage())}>
             <RefreshCwIcon className="size-3" />
             Look again
           </Action>
@@ -193,7 +189,7 @@ export function StorageSection() {
           </div>
         ) : null}
 
-        {failure ? <MendLine mend={failure} className="pt-2" /> : null}
+        {error ? <p className="pt-2 text-label text-removed">Mako&apos;s folders couldn&apos;t be measured: {error}</p> : null}
       </section>
 
       {report ? <StorageRetention key={retention?.days ?? 0} budget={report.budget} lowBytes={report.lowBytes} onBudget={budget} /> : null}

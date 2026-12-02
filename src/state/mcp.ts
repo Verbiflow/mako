@@ -8,7 +8,6 @@ import type {
   McpSyncTarget,
 } from "@/lib/types"
 import { createHook, createStore } from "@/state/store"
-import { mend, type Mend } from "@/lib/mend"
 
 interface McpState {
   status: "idle" | "loading" | "ready" | "syncing" | "error"
@@ -17,8 +16,7 @@ interface McpState {
   permissions?: MakoComputerPermissions
   driver?: CuaDriverStatus
   updatingDriver: boolean
-  /** The last read or write that didn't finish, with the action that tries it again. */
-  failure?: Mend
+  error?: string
   browsers: BrowserControlStatus[]
   browserSetup?: Awaited<
     ReturnType<ReturnType<typeof getMako>["prepareBrowserExtension"]>
@@ -54,21 +52,23 @@ export const mcp = {
    */
   async loadServers() {
     if (!hasBridge()) return
-    mcpStore.set({ status: "loading", failure: undefined })
+    mcpStore.set({ status: "loading", error: undefined })
     try {
       mcpStore.set({ status: "ready", snapshot: await getMako().discoverMcp(), previews: {} })
-    } catch (error) {
-      mcpStore.set({ status: "error", failure: mend("MCP servers weren't read", error, "Read again", () => void mcp.loadServers()) })
+    } catch {
+      mcpStore.set({ status: "error", error: "MCP configuration could not be loaded" })
     }
   },
 
   async prepareBrowser() {
     if (mcpStore.get().preparingBrowser) return
-    mcpStore.set({ preparingBrowser: true, failure: undefined })
+    mcpStore.set({ preparingBrowser: true, error: undefined })
     try {
       mcpStore.set({ browserSetup: await getMako().prepareBrowserExtension() })
     } catch (error) {
-      mcpStore.set({ failure: mend("The browser extension wasn't prepared", error, "Try again", () => void mcp.prepareBrowser()) })
+      mcpStore.set({
+        error: error instanceof Error ? error.message : "Browser setup failed",
+      })
     } finally {
       mcpStore.set({ preparingBrowser: false })
     }
@@ -77,12 +77,17 @@ export const mcp = {
     try {
       mcpStore.set({ browsers: await getMako().browserControlStatus() })
     } catch (error) {
-      mcpStore.set({ failure: mend("Browsers weren't read", error, "Read again", () => void mcp.refreshBrowsers()) })
+      mcpStore.set({
+        error:
+          error instanceof Error
+            ? error.message
+            : "Browser profiles could not be loaded",
+      })
     }
   },
   async load() {
     if (!hasBridge()) return
-    mcpStore.set({ status: "loading", failure: undefined })
+    mcpStore.set({ status: "loading", error: undefined })
     try {
       const [snapshot, permissions, browsers, driver] = await Promise.all([
         getMako().discoverMcp(),
@@ -98,18 +103,26 @@ export const mcp = {
         driver,
         previews: {},
       })
-    } catch (error) {
-      mcpStore.set({ status: "error", failure: mend("MCP servers weren't read", error, "Read again", () => void mcp.load()) })
+    } catch {
+      mcpStore.set({
+        status: "error",
+        error: "MCP configuration could not be loaded",
+      })
     }
   },
 
   async preferBrowser(browser: string | null) {
     if (mcpStore.get().selectingBrowser) return
-    mcpStore.set({ selectingBrowser: true, failure: undefined })
+    mcpStore.set({ selectingBrowser: true, error: undefined })
     try {
       mcpStore.set({ browsers: await getMako().preferBrowser(browser) })
     } catch (error) {
-      mcpStore.set({ failure: mend("The browser choice wasn't saved", error, "Try again", () => void mcp.preferBrowser(browser)) })
+      mcpStore.set({
+        error:
+          error instanceof Error
+            ? error.message
+            : "Browser preference could not be saved",
+      })
     } finally {
       mcpStore.set({ selectingBrowser: false })
     }
@@ -117,18 +130,24 @@ export const mcp = {
   async connectBrowser(browser: string) {
     try {
       mcpStore.set({
-        failure: undefined,
+        error: undefined,
         browsers: await getMako().connectBrowser(browser),
       })
     } catch (error) {
-      mcpStore.set({ failure: mend("The browser wasn't connected", error, "Try again", () => void mcp.connectBrowser(browser)) })
+      mcpStore.set({
+        error:
+          error instanceof Error ? error.message : "Browser connection failed",
+      })
     }
   },
   async disconnectBrowser(browser: string) {
     try {
       mcpStore.set({ browsers: await getMako().disconnectBrowser(browser) })
     } catch (error) {
-      mcpStore.set({ failure: mend("The browser wasn't disconnected", error, "Try again", () => void mcp.disconnectBrowser(browser)) })
+      mcpStore.set({
+        error:
+          error instanceof Error ? error.message : "Browser disconnect failed",
+      })
     }
   },
 
@@ -138,7 +157,12 @@ export const mcp = {
       const permissions = await getMako().requestComputerPermissions()
       mcpStore.set({ permissions })
     } catch (error) {
-      mcpStore.set({ failure: mend("Computer use wasn't granted", error, "Ask again", () => void mcp.requestComputerPermissions()) })
+      mcpStore.set({
+        error:
+          error instanceof Error
+            ? `Computer-use permission request failed: ${error.message}`
+            : "Computer-use permission request failed",
+      })
     }
   },
 
@@ -148,17 +172,22 @@ export const mcp = {
     try {
       mcpStore.set({ permissions: await getMako().revokeComputerPermissions() })
     } catch (error) {
-      mcpStore.set({ failure: mend("Computer use wasn't removed", error, "Try again", () => void mcp.revokeComputerPermissions()) })
+      mcpStore.set({ error: error instanceof Error ? `Computer-use permission wasn't removed: ${error.message}` : "Computer-use permission wasn't removed" })
     }
   },
 
   async updateComputerDriver() {
     if (!hasBridge() || mcpStore.get().updatingDriver) return
-    mcpStore.set({ updatingDriver: true, failure: undefined })
+    mcpStore.set({ updatingDriver: true, error: undefined })
     try {
       mcpStore.set({ driver: await getMako().updateComputerDriver() })
     } catch (error) {
-      mcpStore.set({ failure: mend("The computer-use driver wasn't updated", error, "Try again", () => void mcp.updateComputerDriver()) })
+      mcpStore.set({
+        error:
+          error instanceof Error
+            ? `CUA Driver update failed: ${error.message}`
+            : "CUA Driver update failed",
+      })
     } finally {
       mcpStore.set({ updatingDriver: false })
     }
@@ -166,7 +195,7 @@ export const mcp = {
 
   async preview(serverId: string, targets: McpSyncTarget[]) {
     if (!hasBridge() || targets.length === 0) return
-    mcpStore.set({ status: "syncing", failure: undefined })
+    mcpStore.set({ status: "syncing", error: undefined })
     try {
       const previews = await Promise.all(
         targets.map((target) => getMako().previewMcpSync(serverId, target))
@@ -176,7 +205,13 @@ export const mcp = {
         previews: { ...state.previews, [serverId]: previews },
       }))
     } catch (error) {
-      mcpStore.set({ status: "error", failure: mend("The preview didn't finish", error, "Preview again", () => void mcp.preview(serverId, targets)) })
+      mcpStore.set({
+        status: "error",
+        error:
+          error instanceof Error
+            ? `MCP sync preview failed: ${error.message}`
+            : "MCP sync preview failed",
+      })
     }
   },
 
@@ -187,7 +222,7 @@ export const mcp = {
       (preview) => preview.action === "add" || preview.action === "replace"
     )
     if (actionable.length === 0) return
-    mcpStore.set({ status: "syncing", failure: undefined })
+    mcpStore.set({ status: "syncing", error: undefined })
     try {
       let snapshot = mcpStore.get().snapshot
       for (const preview of actionable) {
@@ -199,7 +234,13 @@ export const mcp = {
         previews: { ...state.previews, [serverId]: [] },
       }))
     } catch (error) {
-      mcpStore.set({ status: "error", failure: mend("The server wasn't written", error, "Try again", () => void mcp.apply(serverId)) })
+      mcpStore.set({
+        status: "error",
+        error:
+          error instanceof Error
+            ? `MCP sync failed: ${error.message}`
+            : "MCP sync failed",
+      })
     }
   },
 }

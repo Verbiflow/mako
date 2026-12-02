@@ -1,14 +1,12 @@
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { IntegrationCatalogSnapshot } from "@/lib/types"
 import { createHook, createStore } from "@/state/store"
-import { mend, type Mend } from "@/lib/mend"
 
 interface IntegrationsState {
   status: "idle" | "loading" | "ready" | "error"
   snapshot: IntegrationCatalogSnapshot | null
   updatingDriver: boolean
-  /** The last read or update that didn't finish, with the action that tries it again. */
-  failure?: Mend
+  error?: string
 }
 
 export const integrationsStore = createStore<IntegrationsState>({
@@ -21,7 +19,7 @@ export const useIntegrations = createHook(integrationsStore)
 export const integrations = {
   async load() {
     if (!hasBridge()) return
-    integrationsStore.set({ status: "loading", failure: undefined })
+    integrationsStore.set({ status: "loading", error: undefined })
     try {
       integrationsStore.set({
         status: "ready",
@@ -30,7 +28,10 @@ export const integrations = {
     } catch (error) {
       integrationsStore.set({
         status: "error",
-        failure: mend("Connections weren't read", error, "Read again", () => void integrations.load()),
+        error:
+          error instanceof Error
+            ? `Integrations could not be loaded: ${error.message}`
+            : "Integrations could not be loaded",
       })
     }
   },
@@ -43,12 +44,15 @@ export const integrations = {
 
   async updateComputerDriver() {
     if (!hasBridge() || integrationsStore.get().updatingDriver) return
-    integrationsStore.set({ updatingDriver: true, failure: undefined })
+    integrationsStore.set({ updatingDriver: true, error: undefined })
     try {
       await getMako().updateComputerDriver()
     } catch (error) {
       integrationsStore.set({
-        failure: mend("The computer-use driver wasn't updated", error, "Try again", () => void integrations.updateComputerDriver()),
+        error:
+          error instanceof Error
+            ? `CUA Driver update failed: ${error.message}`
+            : "CUA Driver update failed",
       })
     } finally {
       integrationsStore.set({ updatingDriver: false })

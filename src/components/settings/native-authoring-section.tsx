@@ -1,6 +1,6 @@
 import { useEffect } from "react"
 import { PlusIcon, RefreshCwIcon } from "lucide-react"
-import { FIELD, Action, Chip, MendLine, Segmented, Toggle } from "@/components/ui/kit"
+import { FIELD, Action, Chip, Segmented, Toggle } from "@/components/ui/kit"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { Shimmer } from "@/components/ui/shimmer"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -21,7 +21,7 @@ export function NativeAuthoringSection() {
   const catalog = useAuthoring((state) => state.catalog)
   const provider = useAuthoring((state) => state.provider)
   const family = useAuthoring((state) => state.family)
-  const failure = useAuthoring((state) => state.failure)
+  const error = useAuthoring((state) => state.error)
   const notice = useAuthoring((state) => state.notice)
 
   useEffect(() => { void authoring.load() }, [])
@@ -76,7 +76,7 @@ export function NativeAuthoringSection() {
           {view ? <ViewBody view={view} /> : null}
         </>
       ) : null}
-      {failure ? <MendLine mend={failure} /> : null}
+      {error ? <p role="alert" className="whitespace-pre-wrap text-ui text-negative">{error}</p> : null}
       {notice ? <p role="status" className="text-ui text-muted-foreground">{notice}</p> : null}
     </div>
   )

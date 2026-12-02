@@ -17,7 +17,7 @@ import {
   type RefObject,
 } from "react"
 import type { SelectedLineRange } from "@pierre/diffs"
-import { Action, Blank, IconAction } from "@/components/ui/kit"
+import { Action, IconAction } from "@/components/ui/kit"
 import { Divider } from "@/components/shell/divider"
 import { GitDiffPreviewView } from "@/components/inspector/git-diff-preview"
 import { GitLoading } from "@/components/inspector/git-loading"
@@ -417,7 +417,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
         )}
       >
         {document.error ? (
-          <Unread document={document} />
+          <p className="p-4 text-ui text-removed">{document.error}</p>
         ) : document.loading ? (
           <GitLoading kind="diff" label={`Reading ${document.kind === "transcript" ? document.title : document.path}`} />
         ) : document.kind === "diff" && document.diff ? (
@@ -579,25 +579,4 @@ function hasRichPreview(path: string) {
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
-}
-
-/**
- * A tab with nothing to show because its read failed: what happened in a few words and the one thing to do. A file
- * that's no longer on disk closes; anything else reads again. The cause itself is in the log (`viewer.ts`).
- */
-function Unread({ document }: { document: ViewerDocument }) {
-  const paneId = useViewer((state) => state.panes.find((pane) => pane.tabIds.includes(document.id))?.id)
-  const gone = document.kind === "file" && /ENOENT|no such file|not found|doesn.t exist/i.test(document.error ?? "")
-  return gone && paneId ? (
-    <Blank
-      title={`${document.title} isn't on disk anymore`}
-      body="It was moved or deleted since it opened."
-      action={<Action size="sm" className="mt-1" onClick={() => viewer.closeTab(paneId, document.id)}>Close tab</Action>}
-    />
-  ) : (
-    <Blank
-      title={`${document.title} couldn't be read`}
-      action={<Action size="sm" className="mt-1" onClick={() => viewer.retry(document.id)}>Read again</Action>}
-    />
-  )
 }

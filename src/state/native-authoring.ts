@@ -1,7 +1,6 @@
 import { getMako } from "@/lib/bridge"
 import type { AuthoringCatalog, AuthoringChange, AuthoringDraft, AuthoringPlan, AuthoringView, NativeAuthoringFamily } from "@/lib/types"
 import { createHook, createStore } from "@/state/store"
-import { hostWords, mend, type Mend } from "@/lib/mend"
 
 /**
  * Each harness's own hooks, commands and MCP servers, as Settings edits
@@ -24,8 +23,7 @@ interface AuthoringState {
   /** The change waiting on the person's go-ahead, with what it would write. */
   plan: AuthoringPlan | null
   busy: boolean
-  /** The last read, preview or write that didn't go through, with the action that tries it again. */
-  failure: Mend | null
+  error: string | null
   notice: string | null
   /** Counts applied changes, so a view built on the files (the MCP registry) knows to read them again. */
   applied: number
@@ -39,12 +37,13 @@ export const authoringStore = createStore<AuthoringState>({
   editor: null,
   plan: null,
   busy: false,
-  failure: null,
+  error: null,
   notice: null,
   applied: 0,
 })
 export const useAuthoring = createHook(authoringStore)
 
+const message = ({ error }: { error: unknown }) => error instanceof Error ? error.message : "The agent's configuration couldn't be read."
 
 function replaceView(catalog: AuthoringCatalog, view: AuthoringView): AuthoringCatalog {
   return { ...catalog, views: catalog.views.map((entry) => entry.provider === view.provider && entry.family === view.family ? view : entry) }
@@ -53,25 +52,25 @@ function replaceView(catalog: AuthoringCatalog, view: AuthoringView): AuthoringC
 export const authoring = {
   async load() {
     if (authoringStore.get().status === "loading") return
-    authoringStore.set({ status: "loading", failure: null })
+    authoringStore.set({ status: "loading", error: null })
     try {
       const catalog = await getMako().nativeAuthoringCatalog()
       const current = authoringStore.get().provider
       const provider = catalog.views.some((view) => view.provider === current) ? current : catalog.views[0]?.provider ?? null
       authoringStore.set({ status: "ready", catalog, provider })
     } catch (error) {
-      authoringStore.set({ status: "error", failure: mend("Each agent's configuration wasn't read", error, "Read again", () => void authoring.load()) })
+      authoringStore.set({ status: "error", error: message({ error }) })
     }
   },
 
   select(provider: string, family: NativeAuthoringFamily) {
     const state = authoringStore.get()
     if (state.busy || (state.provider === provider && state.family === family)) return
-    authoringStore.set({ provider, family, editor: null, plan: null, failure: null, notice: null })
+    authoringStore.set({ provider, family, editor: null, plan: null, error: null, notice: null })
   },
 
   edit(editor: AuthoringEditor | null) {
-    authoringStore.set({ editor, plan: null, failure: null, notice: null })
+    authoringStore.set({ editor, plan: null, error: null, notice: null })
   },
 
   draft(draft: AuthoringDraft) {
@@ -85,12 +84,12 @@ export const authoring = {
     const provider = on?.provider ?? authoringStore.get().provider
     const family = on?.family ?? authoringStore.get().family
     if (!catalog || !provider || busy) return
-    authoringStore.set({ busy: true, failure: null, notice: null })
+    authoringStore.set({ busy: true, error: null, notice: null })
     try {
       const plan = await getMako().previewNativeAuthoring({ provider, family, cwd: catalog.cwd }, change)
       authoringStore.set({ plan })
     } catch (error) {
-      authoringStore.set({ failure: mend(hostWords(error) || "The preview didn't finish", error, "Preview again", () => void authoring.preview(change, on)) })
+      authoringStore.set({ error: message({ error }) })
     } finally {
       authoringStore.set({ busy: false })
     }
@@ -100,7 +99,7 @@ export const authoring = {
   async apply() {
     const { catalog, plan, busy } = authoringStore.get()
     if (!catalog || !plan || busy) return
-    authoringStore.set({ busy: true, failure: null })
+    authoringStore.set({ busy: true, error: null })
     try {
       const applied = await getMako().applyNativeAuthoring(plan.target, plan.change, plan.revision)
       const current = authoringStore.get().catalog ?? catalog
@@ -112,20 +111,14 @@ export const authoring = {
         notice: plan.effect === "unchanged" ? "Nothing to change: the file already says that." : `${plan.summary}. ${applied.view.reload}${applied.backup ? " The file as it was is kept in Mako's backups." : ""}`,
       })
     } catch (error) {
-      // A file that changed since the preview is previewed again; anything else is written again.
-      const stale = error instanceof Error && /changed after the preview/.test(error.message)
-      authoringStore.set({
-        failure: stale
-          ? mend(hostWords(error) || "The file changed since the preview", error, "Preview again", () => void authoring.preview(plan.change, { provider: plan.target.provider, family: plan.target.family }))
-          : mend(hostWords(error) || "The change wasn't written", error, "Try again", () => void authoring.apply()),
-      })
+      authoringStore.set({ error: message({ error }) })
     } finally {
       authoringStore.set({ busy: false })
     }
   },
 
   dismiss() {
-    authoringStore.set({ plan: null, failure: null })
+    authoringStore.set({ plan: null, error: null })
   },
 
   /** Rereads one view, after the person changed a file outside Mako. */
@@ -134,9 +127,9 @@ export const authoring = {
     if (!catalog || !provider) return
     try {
       const view = await getMako().nativeAuthoringView({ provider, family, cwd: catalog.cwd })
-      authoringStore.set({ catalog: replaceView(authoringStore.get().catalog ?? catalog, view), plan: null, failure: null })
+      authoringStore.set({ catalog: replaceView(authoringStore.get().catalog ?? catalog, view), plan: null })
     } catch (error) {
-      authoringStore.set({ failure: mend("The agent's configuration wasn't read again", error, "Read again", () => void authoring.refresh()) })
+      authoringStore.set({ error: message({ error }) })
     }
   },
 }

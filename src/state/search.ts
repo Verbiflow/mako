@@ -1,7 +1,6 @@
 import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { SearchOptions, SearchResults } from "@/lib/types"
-import { causeText } from "@/lib/mend"
 
 /**
  * Global search.
@@ -21,8 +20,6 @@ export interface SearchState {
   options: SearchOptions
   results?: SearchResults
   running: boolean
-  /** The last search didn't come back; its cause is in the log and Search again is the fix. */
-  failed: boolean
 }
 
 const defaults: SearchOptions = { regex: false, caseSensitive: false, wholeWord: false, threads: true }
@@ -32,7 +29,6 @@ export const searchStore = createStore<SearchState>({
   query: "",
   options: defaults,
   running: false,
-  failed: false,
 })
 
 export const useSearch = createHook(searchStore)
@@ -49,14 +45,26 @@ let timer: ReturnType<typeof setTimeout> | undefined
  */
 const DEBOUNCE_MS = 180
 
+function parseSearchFailure(query: string, cause: unknown): SearchResults {
+  return {
+    query,
+    files: [],
+    threads: [],
+    total: 0,
+    truncated: false,
+    elapsed: 0,
+    error: cause instanceof Error ? cause.message : String(cause),
+  }
+}
+
 function run(query: string, options: SearchOptions) {
   const mine = ++generation
   const term = query.trim()
   if (term.length < 2) {
-    searchStore.set({ results: undefined, running: false, failed: false })
+    searchStore.set({ results: undefined, running: false })
     return
   }
-  searchStore.set({ running: true, failed: false })
+  searchStore.set({ running: true })
   void getMako()
     .search(term, options)
     .then((results) => {
@@ -65,8 +73,7 @@ function run(query: string, options: SearchOptions) {
     })
     .catch((cause: unknown) => {
       if (mine !== generation) return
-      console.warn(`Search didn't finish ${JSON.stringify({ error: causeText(cause) })}`)
-      searchStore.set({ running: false, results: undefined, failed: true })
+      searchStore.set({ running: false, results: parseSearchFailure(term, cause) })
     })
 }
 
@@ -92,13 +99,6 @@ export const search = {
   setQuery(query: string) {
     searchStore.set({ query })
     schedule()
-  },
-
-  /** The same search once more, after one that didn't come back. */
-  again() {
-    clearTimeout(timer)
-    const { query, options } = searchStore.get()
-    run(query, options)
   },
 
   toggle(key: keyof SearchOptions) {

@@ -12,7 +12,7 @@ import {
 } from "lucide-react"
 import { FaGithub, FaGoogle, FaMicrosoft, FaSlack } from "react-icons/fa"
 import { SiAtlassian, SiLinear, SiNotion, SiSentry } from "react-icons/si"
-import { Action, Eyebrow, MendLine } from "@/components/ui/kit"
+import { Action, Eyebrow } from "@/components/ui/kit"
 import { cn } from "@/lib/utils"
 import type { IntegrationCategory, IntegrationRecord } from "@/lib/types"
 import { integrations, useIntegrations } from "@/state/integrations"
@@ -147,7 +147,9 @@ export function IntegrationsSection() {
           </p>
         ) : null}
 
-        {state.failure ? <MendLine mend={state.failure} /> : null}
+        {state.error ? (
+          <p className="text-label text-removed">{state.error}</p>
+        ) : null}
       </section>
 
       <section id={MCP_SERVERS} className="flex scroll-mt-9 flex-col gap-1" aria-label="MCP servers">

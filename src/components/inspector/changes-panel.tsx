@@ -3,8 +3,7 @@ import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { MultiFileDiff, Virtualizer } from "@pierre/diffs/react"
 import type { SelectedLineRange } from "@pierre/diffs"
-import { Action, Blank, IconAction, MendLine } from "@/components/ui/kit"
-import { causeText, mend, type Mend } from "@/lib/mend"
+import { Action, Blank, IconAction } from "@/components/ui/kit"
 import { useWorkspaceTransition } from "@/state/workspace-transition"
 import { CommitBox } from "@/components/inspector/commit-box"
 import { Annotation, GutterAdd, ReviewBar } from "@/components/inspector/review"
@@ -91,16 +90,13 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
   const grow = usePrefs((prefs) => prefs.changesView) === "review" ? "flex-1" : "shrink"
   const [collapsed, setCollapsed] = useState(false)
   const [pending, setPending] = useState<string>()
-  const [failure, setFailure] = useState<Mend>()
+  const [error, setError] = useState<string>()
   const select = async (root: string) => {
     setCollapsed(false)
     setPending(root)
-    setFailure(undefined)
+    setError(undefined)
     try { await actions.selectGitRepository(root) }
-    catch (cause) {
-      const label = snapshot.repositories?.find((repository) => repository.root === root)?.label ?? "This repository"
-      setFailure(mend(`${label} couldn't be read`, cause, "Read again", () => void select(root)))
-    }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not read this repository.") }
     finally { setPending(undefined) }
   }
   if (!snapshot.repositories?.length) return (
@@ -145,7 +141,7 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
           )
         })}
         {snapshot.discoveryLimited ? <p className="px-2.5 py-2 text-label text-faint">Some folders could not be scanned. Open a more specific folder to find additional repositories.</p> : null}
-        {failure ? <MendLine mend={failure} className="px-2.5 py-2" /> : null}
+        {error ? <p role="alert" className="px-2.5 py-2 text-label text-removed">{error}</p> : null}
       </div>
       <fieldset disabled={Boolean(pending)} className="min-w-0 shrink-0 border-0 p-0">
         <CommitBox key={snapshot.root} staged={snapshot.files.filter((file) => file.staged).length} total={snapshot.files.length} />
@@ -399,15 +395,15 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
         {/* A clean tree is exactly when history is the interesting part: the branch opens it. */}
         {git?.root ? <ChangesHeader files={files} staged={0} staging={false} onPickFile={pickCommitFile} onPickCommit={pickCommit} /> : null}
         <div className="min-h-0 flex-1">
-          {git?.root ? (
-            <Blank
-              icon={<CheckCircle2Icon />}
-              title="Working tree is clean"
-              body={`Nothing has changed on ${git.branch ?? "this branch"}. Edits appear here as the agent makes them.`}
-            />
-          ) : (
-            <StartRepository />
-          )}
+          <Blank
+            icon={<CheckCircle2Icon />}
+            title={git?.root ? "Working tree is clean" : "Not a git repository"}
+            body={
+              git?.root
+                ? `Nothing has changed on ${git.branch ?? "this branch"}. Edits appear here as the agent makes them.`
+                : "Run git init in this folder to see the agent's edits as diffs."
+            }
+          />
         </div>
         {/* Still here on a clean tree — a branch you have finished committing
             is exactly when you want to open the pull request. */}
@@ -743,7 +739,7 @@ function FileRow({
         <span className={cn(
           "truncate text-ui",
           folder ? "max-w-[70%] shrink-0" : "min-w-0",
-          file.status === "deleted" ? "text-faint line-through decoration-faint/60" : conflicted ? "text-negative" : active ? "text-foreground" : "text-foreground/85"
+          file.status === "deleted" ? "text-faint line-through decoration-faint/60" : conflicted ? "text-removed" : active ? "text-foreground" : "text-foreground/85"
         )}>
           {name}
         </span>
@@ -912,42 +908,5 @@ function BranchChip({ onPickFile, onPickCommit }: {
         </div>
       </PopoverContent>
     </Popover>
-  )
-}
-
-/**
- * A folder that isn't a Git repository yet: the one step that makes its edits diffs here. Git's own `init`, in the
- * folder the project is; the panel reads the new repository's status once it's there.
- */
-function StartRepository() {
-  const [starting, setStarting] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const start = async () => {
-    setStarting(true)
-    setFailed(false)
-    try {
-      await gitActions.init()
-      await actions.refreshGit()
-    } catch (cause) {
-      console.warn(`Git couldn't start a repository here ${JSON.stringify({ error: causeText(cause) })}`)
-      setFailed(true)
-    } finally {
-      setStarting(false)
-    }
-  }
-  return (
-    <Blank
-      icon={<GitBranchIcon />}
-      title="This folder isn't a Git repository"
-      body="Start one to see the agent's edits here as diffs, and to commit them."
-      action={
-        <div className="mt-1 flex flex-col items-center gap-2" data-start-repository>
-          <Action size="sm" disabled={starting} onClick={() => void start()}>
-            {starting ? "Starting…" : failed ? "Try again" : "Start a Git repository"}
-          </Action>
-          {failed ? <p role="status" className="text-label text-muted-foreground">Git couldn&apos;t start one here.</p> : null}
-        </div>
-      }
-    />
   )
 }

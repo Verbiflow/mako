@@ -7,13 +7,11 @@ import {
 } from "@/lib/control-preview-decoder"
 import type { ControlActivity, ControlPreview } from "@/lib/types"
 import { createHook, createStore } from "@/state/store"
-import { causeText } from "@/lib/mend"
 
 interface PreviewState {
   previews: Record<string, ControlPreview | null>
   activities: Record<string, ControlActivity>
-  /** A conversation whose last look failed: its view, if any, is the one before, until a look succeeds. */
-  errors: Record<string, "stale" | null>
+  errors: Record<string, string | null>
   /** The conversation whose chat preview is enlarged over its transcript. */
   zoomed: string | null
 }
@@ -88,17 +86,14 @@ function startWatchingControlPreview(conversationId: string): () => void {
             errors: { ...state.errors, [conversationId]: null },
           }))
       }
-    } catch (error) {
-      // The next look replaces it: the last view stays on screen with its time, and the cause goes to the log once.
-      if (!closed && !controlPreviewStore.get().errors[conversationId]) {
-        console.warn(`The control preview wasn't read ${JSON.stringify({ error: causeText(error) })}`)
+    } catch {
+      if (!closed)
         controlPreviewStore.set((state) => ({
           errors: {
             ...state.errors,
-            [conversationId]: "stale",
+            [conversationId]: "The control preview is unavailable.",
           },
         }))
-      }
     } finally {
       pending = false
       if (closed || document.hidden) release()

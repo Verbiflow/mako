@@ -12,7 +12,6 @@ import {
 } from "@/lib/terminal-layout"
 import { prefsStore, setPref } from "@/state/prefs"
 import { createStore } from "@/state/store"
-import { causeText } from "@/lib/mend"
 
 export interface TerminalOutput {
   sessionId: string
@@ -109,12 +108,6 @@ function upsert(session: TerminalSession) {
     ].sort((a, b) => b.createdAt - a.createdAt)
   )
 }
-/** A failure in the words a person reads, the cause written to the log where it's looked for. */
-function worded(line: string, cause: unknown): string {
-  console.warn(`${line} ${JSON.stringify({ error: causeText(cause) })}`)
-  return line
-}
-
 function setSessionFault(sessionId: string, fault?: string) {
   if (!terminalStore.get().sessions.some((session) => session.id === sessionId))
     return
@@ -160,7 +153,10 @@ function attach(sessionId: string): Promise<void> {
         if (streams.get(sessionId) !== owner || owner.attachment !== promise)
           return
         owner.attachment = undefined
-        setSessionFault(sessionId, worded("This terminal stopped answering.", error))
+        setSessionFault(
+          sessionId,
+          error instanceof Error ? error.message : String(error)
+        )
       }
     )
   owner.attachment = promise
@@ -225,7 +221,7 @@ function applyEvent(event: TerminalEvent) {
     }
     terminalStore.set({
       phase: event.state === "connecting" ? "connecting" : "error",
-      fault: event.error ? worded("The terminal service disconnected.", event.error) : undefined,
+      fault: event.error,
     })
     return
   }
@@ -294,7 +290,7 @@ async function load() {
     if (generation === loadGeneration)
       terminalStore.set({
         phase: "error",
-        fault: worded("Terminals weren't read.", error),
+        fault: error instanceof Error ? error.message : String(error),
       })
   }
 }
@@ -421,7 +417,7 @@ export const terminalActions = {
       return session.id
     } catch (error) {
       terminalStore.set({
-        fault: worded("The terminal didn't start.", error),
+        fault: error instanceof Error ? error.message : String(error),
       })
     } finally {
       terminalStore.set({ creating: false })
@@ -481,15 +477,22 @@ export const terminalActions = {
     void getMako()
       .terminalWrite(sessionId, data)
       .catch((error) =>
-        setSessionFault(sessionId, worded("This terminal stopped answering.", error))
+        setSessionFault(
+          sessionId,
+          error instanceof Error ? error.message : String(error)
+        )
       )
   },
   resize(cols: number, rows: number, sessionId = terminalStore.get().activeId) {
     if (!sessionId) return
     void getMako()
       .terminalResize(sessionId, cols, rows)
-      // A size that didn't take is taken by the next one; nothing to show.
-      .catch((error) => worded("A terminal's size wasn't set.", error))
+      .catch((error) =>
+        setSessionFault(
+          sessionId,
+          error instanceof Error ? error.message : String(error)
+        )
+      )
   },
   requestClose(sessionId = terminalStore.get().activeId) {
     const session = terminalStore.get().sessions.find((s) => s.id === sessionId)
@@ -506,7 +509,10 @@ export const terminalActions = {
       await getMako().terminalKill(sessionId)
       applyEvent({ type: "removed", sessionId })
     } catch (error) {
-      setSessionFault(sessionId, worded("This terminal didn't close.", error))
+      setSessionFault(
+        sessionId,
+        error instanceof Error ? error.message : String(error)
+      )
     }
   },
 }

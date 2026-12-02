@@ -43,7 +43,6 @@ export interface GitTab {
   gitSinceDiff(base: string, path: string): Promise<GitDiff>
   gitStageAll(): Promise<void>
   gitUnstageAll(): Promise<void>
-  gitInit(): Promise<void>
   gitCommit(message: string, options?: { amend?: boolean }): Promise<void>
   gitRemote(input: GitRemoteInput): Promise<GitRemoteResult>
   gitPush(expectedBranch?: string): Promise<void>
@@ -118,9 +117,6 @@ export function installGitIpc(methods: MethodTable, context: GitIpcContext): voi
   )
   methods.handle("mako:git-unstage-all", () =>
     withHost((host) => host.gitUnstageAll())
-  )
-  methods.handle("mako:git-init", () =>
-    withHost((host) => host.gitInit())
   )
   methods.handle(
     "mako:git-commit",
