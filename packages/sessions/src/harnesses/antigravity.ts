@@ -64,7 +64,7 @@ export function agyStoredTokens(usage: ProtoFields): HarnessTokens {
 /** The tool a call ran: agy names it on every update of the call (1.5.19), beside ACP's kind and its own title. */
 const NamedCall = z.object({ name: z.string().min(1).max(200) })
 /** `update_steps`'s whole list: each call replaces the one before. */
-export const AgySteps = z.object({ steps: z.array(z.object({ title: z.string(), status: z.string() })).max(64) })
+export const AgySteps = z.lazy(() => z.object({ steps: z.array(z.object({ title: z.string(), status: z.string() })).max(64) }))
 
 /** agy's checklist in ACP's plan words; a step it skipped or that failed is settled, and says which. */
 export function agyPlanEntries(steps: z.infer<typeof AgySteps>["steps"]): PlanEntry[] {

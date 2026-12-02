@@ -219,12 +219,12 @@ function linksChildren(db: ReturnType<NativeStores["open"]>): boolean {
   return columns.parse(db.prepare("PRAGMA table_info(conversation_summaries)").all()).some(({ name }) => name === "parent_conversation_id")
 }
 /** The record agy keeps of a subagent in its parent's folder: what it was started as, and the parent's step that did. */
-export const AgySubagentRecord = z.object({
+export const AgySubagentRecord = z.lazy(() => z.object({
   conversationId: z.string(),
   subagentDescriptor: z.object({ typeName: z.string().optional(), role: z.string().optional() }).optional(),
   state: z.string().optional(),
   spawnStepIndex: z.number().int().nonnegative().optional(),
-})
+}))
 export function agySubagentsFolder(dataDirectory: string, parent: string): string {
   return join(dataDirectory, "brain", parent, ".system_generated", "subagents")
 }
