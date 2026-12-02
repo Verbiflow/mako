@@ -1,10 +1,12 @@
 /**
  * The message a page served by URL posts to the frame showing it:
- * `{ type, height, drawn, settled }`. `height` is its content's height in
- * CSS pixels; `drawn` says whether anything in it takes up room (a page
+ * `{ type, height, drawn, settled, fills }`. `height` is its content's height
+ * in CSS pixels; `drawn` says whether anything in it takes up room (a page
  * whose script never ran is an empty root); `settled` that it has loaded,
- * scripts and all. A reader that knows only `height` keeps working, and a
- * page that reports no `drawn` counts as drawn.
+ * scripts and all; `fills` that its layout follows its viewport, so `height`
+ * is the height it was given and the last it reports. A reader that knows
+ * only `height` keeps working, and a page that reports no `drawn` counts as
+ * drawn.
  */
 export const PAGE_HEIGHT_MESSAGE = "mako:page-height"
 
@@ -13,11 +15,71 @@ export const PAGE_MIN_HEIGHT = 120
 
 /**
  * Reports the page's height to the frame showing it, so the frame fits the
- * page instead of scrolling inside the transcript. It measures the content,
- * not the viewport (a page whose root fills the viewport reports the
- * frame's own height and stays put), and posts only changes, at most once
- * a frame. A page shorter than `PAGE_MIN_HEIGHT` is walked, at most 2,000
- * elements, for anything that takes up room and where the lowest of those
- * ends, so a page drawn in positioned layers isn't read as its empty body.
+ * page instead of scrolling inside the transcript. It posts only changes, at
+ * most once a frame. A page shorter than `PAGE_MIN_HEIGHT` is walked, at most
+ * 2,000 elements, for anything that takes up room and where the lowest of
+ * those ends, so a page drawn in positioned layers isn't read as its empty
+ * body.
+ *
+ * The rule that keeps a frame from chasing its page: what a page reports
+ * must not depend on the height its frame gave it. Two things break it, and
+ * the script answers both.
+ *
+ * - A layout that follows the viewport: a scene of `100vh` under a toolbar, a
+ *   canvas a script sizes to `innerHeight`, a panel of `calc(100vh - …)`. Its
+ *   height is the viewport's plus or minus a constant, so every height the
+ *   frame takes moves the page by as much, and the frame chases it to its
+ *   cap or, shown whole, for thousands of pixels. When the viewport moved
+ *   since the last report, no element came or went, and the content moved by
+ *   exactly as much as the viewport did, the page follows its viewport: it
+ *   reports `fills` with the viewport's height, the one it has now, and
+ *   stops reporting. Its frame keeps that height and the page scrolls inside
+ *   it, as it would in a window that size. A page whose root is exactly its
+ *   viewport reports the viewport's height and is settled from the start.
+ * - A scrollbar that takes room (a Mac set to always show them, or a page
+ *   that styles its own): the content crossing the viewport's height adds or
+ *   removes it, the width changes, text and anything of a fixed shape
+ *   reflow, and the height with them. The root reserves the scrollbar's
+ *   gutter whether or not it scrolls (`scrollbar-gutter: stable`, in a rule
+ *   any rule of the page's own overrides), so the width never turns on the
+ *   height.
+ *
+ * The frame keeps the rest: its viewport is exactly the height it took, and
+ * a frame that turns back on itself twice in a second stops shrinking
+ * (`followPage`).
  */
-export const PAGE_FIT_SCRIPT = `<script>(()=>{if(window.parent===window)return;const skip=new Set(["script","style","template","noscript","link","meta","title","base"]);let last="",queued=false;const measure=()=>{const root=document.documentElement,body=document.body;const content=body?Math.max(body.scrollHeight,body.getBoundingClientRect().bottom+parseFloat(getComputedStyle(body).marginBottom||"0")):0;let height=Math.ceil(Math.max(content,root.getBoundingClientRect().height)),drawn=true;if(body&&height<${PAGE_MIN_HEIGHT}){drawn=Boolean(body.innerText&&body.innerText.trim());let seen=0;for(const element of body.getElementsByTagName("*")){if(++seen>2000){drawn=true;break}if(skip.has(element.localName))continue;const box=element.getBoundingClientRect();if(box.width>0&&box.height>0){drawn=true;height=Math.max(height,Math.ceil(box.bottom+scrollY))}}}return{height,drawn,settled:document.readyState==="complete"}};const post=()=>{queued=false;const next=measure();const key=next.height+"/"+next.drawn+"/"+next.settled;if(key===last)return;last=key;parent.postMessage({type:"${PAGE_HEIGHT_MESSAGE}",...next},"*")};const soon=()=>{if(queued)return;queued=true;requestAnimationFrame(post)};const resized=new ResizeObserver(soon);resized.observe(document.documentElement);const changed=new MutationObserver(soon);addEventListener("DOMContentLoaded",()=>{if(document.body){resized.observe(document.body);changed.observe(document.body,{childList:true,subtree:true})}post()});addEventListener("load",post)})()</script>`
+export const PAGE_FIT_SCRIPT = `<script>(()=>{if(window.parent===window)return;const gutter=document.createElement("style");gutter.textContent=":where(html){scrollbar-gutter:stable}";document.currentScript.after(gutter);const skip=new Set(["script","style","template","noscript","link","meta","title","base"]);let last="",queued=false,reported=null,changed=false,done=false;const measure=()=>{const root=document.documentElement,body=document.body;const content=body?Math.max(body.scrollHeight,body.getBoundingClientRect().bottom+scrollY+parseFloat(getComputedStyle(body).marginBottom||"0")):0;let height=Math.ceil(Math.max(content,root.getBoundingClientRect().height)),drawn=true;if(body&&height<${PAGE_MIN_HEIGHT}){drawn=Boolean(body.innerText&&body.innerText.trim());let seen=0;for(const element of body.getElementsByTagName("*")){if(++seen>2000){drawn=true;break}if(skip.has(element.localName))continue;const box=element.getBoundingClientRect();if(box.width>0&&box.height>0){drawn=true;height=Math.max(height,Math.ceil(box.bottom+scrollY))}}}return{height,drawn,settled:document.readyState==="complete"}};const send=(next)=>parent.postMessage({type:"${PAGE_HEIGHT_MESSAGE}",...next},"*");const post=()=>{queued=false;if(done)return;const next=measure(),viewport=innerHeight;if(reported&&!changed&&viewport!==reported.viewport&&next.height!==reported.height&&Math.abs(next.height-viewport-(reported.height-reported.viewport))<=1){done=true;resized.disconnect();watched.disconnect();send({height:viewport,drawn:true,settled:true,fills:true});return}const key=next.height+"/"+next.drawn+"/"+next.settled;if(key===last)return;last=key;reported={height:next.height,viewport};changed=false;send({...next,fills:false})};const soon=()=>{if(queued)return;queued=true;requestAnimationFrame(post)};const resized=new ResizeObserver(soon);resized.observe(document.documentElement);const watched=new MutationObserver((records)=>{for(const record of records)for(const nodes of [record.addedNodes,record.removedNodes])for(const node of nodes)if(node.nodeType===1)changed=true;soon()});addEventListener("resize",soon);addEventListener("DOMContentLoaded",()=>{if(document.body){resized.observe(document.body);watched.observe(document.body,{childList:true,subtree:true})}post()});addEventListener("load",post)})()</script>`
+
+/** What a frame has done with its page's reports (`followPage`). */
+export interface PageFollowing {
+  /** The heights it took over the last `LOOP_WINDOW_MS`, oldest first, each with when. */
+  taken: { height: number; at: number }[]
+  /** Set once it turned back on itself: it holds this, and grows only past it. */
+  floor?: number
+}
+
+/** A frame whose height turns back on itself twice within this isn't following anyone's hand. */
+const LOOP_WINDOW_MS = 1_000
+
+/**
+ * The height a frame takes for its page's report. It follows the page,
+ * unless the frame's height went up, down and up again (or down, up and down)
+ * within a second: no person moves a page that fast, so the page's height is
+ * following the frame's through something the page can't see, such as the
+ * transcript's own scrollbar coming and going as the frame grows. Then it
+ * holds the tallest height of that second, and from there only grows.
+ * `following` is updated in place.
+ */
+export function followPage(following: PageFollowing, height: number, now: number): number {
+  const held = following.floor === undefined ? height : Math.max(height, following.floor)
+  if (following.floor !== undefined) following.floor = held
+  following.taken = following.taken.filter((taken) => now - taken.at <= LOOP_WINDOW_MS)
+  if (following.taken.at(-1)?.height !== held) following.taken.push({ height: held, at: now })
+  const heights = following.taken.map((taken) => taken.height)
+  let turns = 0
+  for (let at = 2; at < heights.length; at++) if ((heights[at] - heights[at - 1]) * (heights[at - 1] - heights[at - 2]) < 0) turns++
+  if (turns < 2) return held
+  following.floor = Math.max(...heights)
+  following.taken = [{ height: following.floor, at: now }]
+  return following.floor
+}
