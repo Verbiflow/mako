@@ -18,7 +18,9 @@
  * items. Rows read from this Mac's stores (`--real`) are reported, never
  * failed: the stores grow.
  *
- * Each baseline row names the commit it was measured at. A kept row more
+ * Each baseline row names the commit it was measured at, or, recorded on a
+ * tree with uncommitted code, the commit its line came from does
+ * (`recordingCommit`). A kept row more
  * than 25% over its baseline isn't failed on that alone: a loaded machine
  * slows some rows more than the calibration. That commit is built beside this
  * checkout (`perf-reference.ts`) and both measure the row in turns, in
@@ -55,7 +57,7 @@ import { projectLive, type LiveProjection } from "../src/state/live-projection"
 import { PAIRS_FOLDER, PairSchema, liveUpdates, storeReader } from "./decode-compare"
 import { decoders, FIXTURE_ROOT, readRecording, replayed, type Recording } from "./native-decoding"
 import { hotspots, keptPairStores, profiled, timing, type Timing, type Work } from "./performance-measure"
-import { allowedRegression, committed, concluded, decoderRows, percent, printTable, ROUNDS, settle, type Suspect } from "./perf-reference"
+import { allowedRegression, committed, concluded, decoderRows, percent, printTable, recordingCommit, ROUNDS, settle, type Suspect } from "./perf-reference"
 import type { Entry, RecordRef } from "@mako/sessions/entries"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { nativeStream } from "@mako/host/harnesses/native-stream"
@@ -372,7 +374,7 @@ for (const { harness, measure, count, unit, run, repetitions } of measures) {
   measured[key] = { units: round(time.units), ms: round(time.ms), count, unit }
   const overBudget = budget !== undefined && before !== undefined && time.units > budget
   if (overBudget || (forced && !REAL.has(family(measure))))
-    suspects.push({ key, at: values.reference ?? recorded[key]?.at, over: overBudget ? `${key}: ${time.units.toFixed(3)} is ${percent(time.units / before!.units - 1)} over its baseline ${round(before!.units)} (budget ${budget!.toFixed(3)})` : undefined })
+    suspects.push({ key, at: values.reference ?? recorded[key]?.at ?? (values.against ? undefined : await recordingCommit(BASELINE, key)), over: overBudget ? `${key}: ${time.units.toFixed(3)} is ${percent(time.units / before!.units - 1)} over its baseline ${round(before!.units)} (budget ${budget!.toFixed(3)})` : undefined })
   rows.push(row(harness, measure, count, unit, time, before, budget))
   if (progress) process.stdout.write(`\r${key} measured`.padEnd(60))
 }
