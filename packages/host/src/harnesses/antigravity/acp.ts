@@ -1,7 +1,8 @@
-import { inclusiveTokens } from "@mako/sessions/harnesses"
+import { agyArtifact, ANTIGRAVITY_ACP_HOOKS, inclusiveTokens } from "@mako/sessions/harnesses"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
 import { agyDataDirectory } from "@mako/sessions"
+import { AntigravityAgents } from "./agents.js"
 import { antigravityResume } from "./resume.js"
 import { resolveExecutable } from "../../base/executable.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
@@ -36,6 +37,7 @@ function lastStep(path?: string) {
 
 export const antigravityAcp: ProviderAcpSource = {
   provider: "antigravity",
+  ...ANTIGRAVITY_ACP_HOOKS,
   promptUsage(response) {
     const counts = promptReply.safeParse(response).data?.usage
     return counts ? [{ kind: "spent", tokens: inclusiveTokens({ input: counts.inputTokens, output: counts.outputTokens,
@@ -57,7 +59,9 @@ export const antigravityAcp: ProviderAcpSource = {
     update(update, sessionId) {
       if ((update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") || update.status !== "completed") return []
       const artifact = planArtifact.safeParse(update.rawInput).data
-      return artifact ? [{ kind: "proposed-plan", id: sessionId + "/implementation_plan.md", text: artifact.Content, status: "proposed", replace: true }] : []
+      if (artifact) return [{ kind: "proposed-plan", id: sessionId + "/implementation_plan.md", text: artifact.Content, status: "proposed", replace: true }]
+      const document = agyArtifact(update)
+      return document ? [document] : []
     },
   }),
   planning: { via: "mode", mode: "plan", proposal: "A completed implementation_plan.md artifact that requests feedback.",
@@ -79,7 +83,9 @@ export const antigravityAcp: ProviderAcpSource = {
   },
   modelRoutes: { kind: "absent", reason: "The agent lists the models for its Google sign-in or Gemini API key." },
   accountContinuation: { kind: "new-session", reason: "Changing credentials starts a session under the new account." },
-  agents: { kind: "not-built", reason: "ACP tool updates do not identify a child session." },
+  // ACP shows only the call that starts a subagent; agy keeps its record, standing and steps beside the conversation.
+  agents: { kind: "observed", via: "`invoke_subagent` calls, the subagent records agy keeps beside the conversation, their summaries and transcripts.",
+    observe: (input) => new AntigravityAgents(input) },
   backgroundStop: { kind: "unobserved", reason: "Antigravity does not report background task lifetimes over ACP." },
   compaction: { kind: "unavailable", reason: "Mako has no completion receipt for Antigravity's /compact command." },
   goals: { kind: "mako", reason: "Mako drives the goal between turns." },

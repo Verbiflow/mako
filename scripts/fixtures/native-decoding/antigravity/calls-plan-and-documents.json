@@ -1,0 +1,3457 @@
+{
+  "harness": "antigravity",
+  "source": "agy 1.5.22 acp in a scratch home against a scripted Gemini endpoint",
+  "native": {
+    "version": "1.5.22",
+    "origin": "captured"
+  },
+  "about": "A scripted turn calling each of agy's tools: its checklist, a write, an edit, a read, a command in the foreground and one gone to the background, two artifacts, a subagent, background tasks, a timer, a question and a web search.",
+  "session": {
+    "settings": {
+      "model": null
+    }
+  },
+  "steps": [
+    {
+      "message": {
+        "response": "session/new",
+        "result": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "models": {
+            "availableModels": [
+              {
+                "modelId": "gemini-4-neon-high",
+                "name": "Gemini 4 Neon (High)"
+              },
+              {
+                "modelId": "gemini-4-neon-xhigh",
+                "name": "Gemini 4 Neon (XHigh)"
+              },
+              {
+                "modelId": "gemini-4-neon-medium",
+                "name": "Gemini 4 Neon (Medium)"
+              },
+              {
+                "modelId": "gemini-4-neon-low",
+                "name": "Gemini 4 Neon (Low)"
+              },
+              {
+                "modelId": "gemini-4-carbon-high",
+                "name": "Gemini 4 Carbon (High)"
+              },
+              {
+                "modelId": "gemini-4-carbon-medium",
+                "name": "Gemini 4 Carbon (Medium)"
+              },
+              {
+                "modelId": "gemini-4-carbon-low",
+                "name": "Gemini 4 Carbon (Low)"
+              },
+              {
+                "modelId": "gemini-4-hydrogen-high",
+                "name": "Gemini 4 Hydrogen (High)"
+              },
+              {
+                "modelId": "gemini-4-hydrogen-xhigh",
+                "name": "Gemini 4 Hydrogen (XHigh)"
+              },
+              {
+                "modelId": "gemini-4-hydrogen-medium",
+                "name": "Gemini 4 Hydrogen (Medium)"
+              },
+              {
+                "modelId": "gemini-4-hydrogen-low",
+                "name": "Gemini 4 Hydrogen (Low)"
+              },
+              {
+                "modelId": "gemini-4-argon-high",
+                "name": "Gemini 4 Argon (High)"
+              },
+              {
+                "modelId": "gemini-4-argon-medium",
+                "name": "Gemini 4 Argon (Medium)"
+              },
+              {
+                "modelId": "gemini-4-argon-low",
+                "name": "Gemini 4 Argon (Low)"
+              },
+              {
+                "modelId": "gemini-3.8-flash-high",
+                "name": "Gemini 3.8 Flash (High)"
+              },
+              {
+                "modelId": "gemini-3.8-flash-medium",
+                "name": "Gemini 3.8 Flash (Medium)"
+              },
+              {
+                "modelId": "gemini-3.8-flash-low",
+                "name": "Gemini 3.8 Flash (Low)"
+              },
+              {
+                "modelId": "gemini-3.7-flash-high",
+                "name": "Gemini 3.7 Flash (High)"
+              },
+              {
+                "modelId": "gemini-3.7-flash-medium",
+                "name": "Gemini 3.7 Flash (Medium)"
+              },
+              {
+                "modelId": "gemini-3.7-flash-low",
+                "name": "Gemini 3.7 Flash (Low)"
+              },
+              {
+                "modelId": "gemini-3.6-flash-high",
+                "name": "Gemini 3.6 Flash (High)"
+              },
+              {
+                "modelId": "gemini-3.6-flash-medium",
+                "name": "Gemini 3.6 Flash (Medium)"
+              },
+              {
+                "modelId": "gemini-3.6-flash-low",
+                "name": "Gemini 3.6 Flash (Low)"
+              },
+              {
+                "modelId": "gemini-3.1-pro-high",
+                "name": "Gemini 3.1 Pro (High)"
+              },
+              {
+                "modelId": "gemini-3.1-pro-low",
+                "name": "Gemini 3.1 Pro (Low)"
+              }
+            ],
+            "currentModelId": "gemini-3.1-pro-low"
+          },
+          "modes": {
+            "currentModeId": "default",
+            "availableModes": [
+              {
+                "id": "default",
+                "name": "Default",
+                "description": "Ask before edits and commands, per your permission settings."
+              },
+              {
+                "id": "accept-edits",
+                "name": "Accept edits",
+                "description": "Approve file edits in the workspace without asking."
+              },
+              {
+                "id": "plan",
+                "name": "Plan",
+                "description": "Plan carefully before executing a task."
+              }
+            ]
+          },
+          "configOptions": [
+            {
+              "id": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "gemini-3.1-pro",
+              "options": [
+                {
+                  "value": "gemini-4-neon",
+                  "name": "Gemini 4 Neon"
+                },
+                {
+                  "value": "gemini-4-carbon",
+                  "name": "Gemini 4 Carbon"
+                },
+                {
+                  "value": "gemini-4-hydrogen",
+                  "name": "Gemini 4 Hydrogen"
+                },
+                {
+                  "value": "gemini-4-argon",
+                  "name": "Gemini 4 Argon"
+                },
+                {
+                  "value": "gemini-3.8-flash",
+                  "name": "Gemini 3.8 Flash"
+                },
+                {
+                  "value": "gemini-3.7-flash",
+                  "name": "Gemini 3.7 Flash"
+                },
+                {
+                  "value": "gemini-3.6-flash",
+                  "name": "Gemini 3.6 Flash"
+                },
+                {
+                  "value": "gemini-3.1-pro",
+                  "name": "Gemini 3.1 Pro"
+                }
+              ]
+            },
+            {
+              "id": "thought_level",
+              "name": "Thinking Level",
+              "category": "thought_level",
+              "type": "select",
+              "currentValue": "low",
+              "options": [
+                {
+                  "value": "low",
+                  "name": "Low"
+                },
+                {
+                  "value": "high",
+                  "name": "High"
+                }
+              ]
+            },
+            {
+              "id": "mode",
+              "name": "Mode",
+              "category": "mode",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "Default",
+                  "description": "Ask before edits and commands, per your permission settings."
+                },
+                {
+                  "value": "accept-edits",
+                  "name": "Accept edits",
+                  "description": "Approve file edits in the workspace without asking."
+                },
+                {
+                  "value": "plan",
+                  "name": "Plan",
+                  "description": "Plan carefully before executing a task."
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "decoded": []
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "current_mode_update",
+            "currentModeId": "accept-edits"
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "state",
+          "patch": {
+            "currentMode": "accept-edits"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+              {
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": "gemini-3.1-pro",
+                "options": [
+                  {
+                    "value": "gemini-4-neon",
+                    "name": "Gemini 4 Neon"
+                  },
+                  {
+                    "value": "gemini-4-carbon",
+                    "name": "Gemini 4 Carbon"
+                  },
+                  {
+                    "value": "gemini-4-hydrogen",
+                    "name": "Gemini 4 Hydrogen"
+                  },
+                  {
+                    "value": "gemini-4-argon",
+                    "name": "Gemini 4 Argon"
+                  },
+                  {
+                    "value": "gemini-3.8-flash",
+                    "name": "Gemini 3.8 Flash"
+                  },
+                  {
+                    "value": "gemini-3.7-flash",
+                    "name": "Gemini 3.7 Flash"
+                  },
+                  {
+                    "value": "gemini-3.6-flash",
+                    "name": "Gemini 3.6 Flash"
+                  },
+                  {
+                    "value": "gemini-3.1-pro",
+                    "name": "Gemini 3.1 Pro"
+                  }
+                ]
+              },
+              {
+                "id": "thought_level",
+                "name": "Thinking Level",
+                "category": "thought_level",
+                "type": "select",
+                "currentValue": "low",
+                "options": [
+                  {
+                    "value": "low",
+                    "name": "Low"
+                  },
+                  {
+                    "value": "high",
+                    "name": "High"
+                  }
+                ]
+              },
+              {
+                "id": "mode",
+                "name": "Mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": "accept-edits",
+                "options": [
+                  {
+                    "value": "default",
+                    "name": "Default",
+                    "description": "Ask before edits and commands, per your permission settings."
+                  },
+                  {
+                    "value": "accept-edits",
+                    "name": "Accept edits",
+                    "description": "Approve file edits in the workspace without asking."
+                  },
+                  {
+                    "value": "plan",
+                    "name": "Plan",
+                    "description": "Plan carefully before executing a task."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "state",
+          "patch": {
+            "configOptions": [
+              {
+                "kind": "select",
+                "id": "model",
+                "wireId": "model",
+                "label": "Model",
+                "role": "(undefined)",
+                "current": "gemini-3.1-pro",
+                "values": [
+                  {
+                    "value": "gemini-4-neon",
+                    "label": "Gemini 4 Neon"
+                  },
+                  {
+                    "value": "gemini-4-carbon",
+                    "label": "Gemini 4 Carbon"
+                  },
+                  {
+                    "value": "gemini-4-hydrogen",
+                    "label": "Gemini 4 Hydrogen"
+                  },
+                  {
+                    "value": "gemini-4-argon",
+                    "label": "Gemini 4 Argon"
+                  },
+                  {
+                    "value": "gemini-3.8-flash",
+                    "label": "Gemini 3.8 Flash"
+                  },
+                  {
+                    "value": "gemini-3.7-flash",
+                    "label": "Gemini 3.7 Flash"
+                  },
+                  {
+                    "value": "gemini-3.6-flash",
+                    "label": "Gemini 3.6 Flash"
+                  },
+                  {
+                    "value": "gemini-3.1-pro",
+                    "label": "Gemini 3.1 Pro"
+                  }
+                ]
+              },
+              {
+                "kind": "select",
+                "id": "effort",
+                "wireId": "thought_level",
+                "label": "Thinking Level",
+                "role": "reasoning",
+                "current": "low",
+                "values": [
+                  {
+                    "value": "low",
+                    "label": "Low"
+                  },
+                  {
+                    "value": "high",
+                    "label": "High"
+                  }
+                ]
+              },
+              {
+                "kind": "select",
+                "id": "mode",
+                "wireId": "mode",
+                "label": "Mode",
+                "role": "(undefined)",
+                "current": "accept-edits",
+                "values": [
+                  {
+                    "value": "default",
+                    "label": "Default",
+                    "description": "Ask before edits and commands, per your permission settings."
+                  },
+                  {
+                    "value": "accept-edits",
+                    "label": "Accept edits",
+                    "description": "Approve file edits in the workspace without asking."
+                  },
+                  {
+                    "value": "plan",
+                    "label": "Plan",
+                    "description": "Plan carefully before executing a task."
+                  }
+                ]
+              }
+            ],
+            "settings": {
+              "model": "gemini-3.1-pro",
+              "options": {
+                "effort": "low",
+                "mode": "accept-edits"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [
+              {
+                "name": "goal",
+                "description": "Run until the specified goal is completely finished."
+              },
+              {
+                "name": "compact",
+                "description": "Compact the conversation now (summarize history to free up the context window)."
+              },
+              {
+                "name": "schedule",
+                "description": "Run an instruction on a recurring schedule or as a one-time timer."
+              },
+              {
+                "name": "browser",
+                "description": "Invoke a browser agent for web tasks."
+              },
+              {
+                "name": "plan",
+                "description": "Plan carefully before executing a task."
+              },
+              {
+                "name": "grill-me",
+                "description": "Interview me to align on a plan."
+              },
+              {
+                "name": "learn",
+                "description": "Reflect on recent successes or corrections to capture reusable skills or rules."
+              },
+              {
+                "name": "agy-customizations",
+                "description": "Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers."
+              },
+              {
+                "name": "antigravity-guide",
+                "description": "Provides a comprehensive guide, quick reference, and sitemap for Google Antigravity (AGY), including the Antigravity CLI (agy), Antigravity 2.0, Antigravity IDE, Python SDK, slash commands, keybindings, and customizations (skills, rules, MCP, sidecars). Activate this skill when the user asks questions about how to use, configure, or customize Antigravity, AGY, the agy CLI, the Antigravity IDE, or Antigravity 2.0."
+              },
+              {
+                "name": "run-workflow",
+                "description": "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows)."
+              },
+              {
+                "name": "swarm",
+                "description": "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its own conversation, collaborating through a shared message board. Use when the work splits into pieces that can be done at the same time, or when a second pair of eyes should check the first pair's work."
+              }
+            ]
+          }
+        }
+      },
+      "decoded": []
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 0,
+            "size": 1048576
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "state",
+          "patch": {
+            "usage": {
+              "used": 0,
+              "size": 1048576
+            }
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "agent_thought_chunk",
+            "content": {
+              "type": "text",
+              "text": "**Planning the work**\n\nI will set up a small module, test it, and report."
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "thinking",
+            "text": "**Planning the work**\n\nI will set up a small module, test it, and report."
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "I'll start with a plan."
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "I'll start with a plan."
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 110,
+            "size": 1048576
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "state",
+          "patch": {
+            "usage": {
+              "used": 110,
+              "size": 1048576
+            }
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "cccbd024-97a2-4d1d-bacf-5874e2f7f861",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "pending",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "pending",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "pending",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "pending",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "plan",
+            "entries": [
+              {
+                "content": "Write the module",
+                "status": "in_progress"
+              },
+              {
+                "content": "Run the checks",
+                "status": "pending"
+              },
+              {
+                "content": "Write a walkthrough",
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "cccbd024-97a2-4d1d-bacf-5874e2f7f861",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "pending",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "pending",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "pending",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "pending",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": []
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "6ccd0b8c-4930-4cb3-bd87-bb0f2a04b908",
+            "name": "write_file",
+            "args": {
+              "Content": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n",
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            },
+            "status": "in_progress",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/work/hello.py"
+              }
+            ],
+            "rawInput": {
+              "Content": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n",
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "6ccd0b8c-4930-4cb3-bd87-bb0f2a04b908",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "name": "write_file",
+            "toolKind": "edit",
+            "status": "in_progress",
+            "input": "{\n  \"Content\": \"def greet(name):\\n    return 'hello ' + name\\n\\nprint(greet('world'))\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/work/hello.py\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "6ccd0b8c-4930-4cb3-bd87-bb0f2a04b908",
+            "name": "write_file",
+            "args": {
+              "Content": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n",
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            },
+            "status": "pending",
+            "kind": "edit",
+            "title": "File hello.py",
+            "locations": [
+              {
+                "path": "/private/tmp/agy-pscratch-all/work/hello.py"
+              }
+            ],
+            "rawInput": {
+              "Content": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n",
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "6ccd0b8c-4930-4cb3-bd87-bb0f2a04b908",
+            "title": "File hello.py",
+            "status": "pending",
+            "input": "{\n  \"Content\": \"def greet(name):\\n    return 'hello ' + name\\n\\nprint(greet('world'))\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/work/hello.py\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/private/tmp/agy-pscratch-all/work/hello.py",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "6ccd0b8c-4930-4cb3-bd87-bb0f2a04b908",
+            "name": "write_file",
+            "args": {
+              "Content": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n",
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            },
+            "status": "in_progress",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/work/hello.py"
+              }
+            ],
+            "rawInput": {
+              "Content": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n",
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "6ccd0b8c-4930-4cb3-bd87-bb0f2a04b908",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "status": "in_progress",
+            "input": "{\n  \"Content\": \"def greet(name):\\n    return 'hello ' + name\\n\\nprint(greet('world'))\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/work/hello.py\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "6ccd0b8c-4930-4cb3-bd87-bb0f2a04b908",
+            "name": "write_file",
+            "args": {
+              "Content": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n",
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            },
+            "status": "completed",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/work/hello.py"
+              }
+            ],
+            "rawInput": {
+              "Content": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n",
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            },
+            "rawOutput": {},
+            "content": [
+              {
+                "type": "diff",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "newText": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n"
+              }
+            ]
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "6ccd0b8c-4930-4cb3-bd87-bb0f2a04b908",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "status": "completed",
+            "input": "{\n  \"Content\": \"def greet(name):\\n    return 'hello ' + name\\n\\nprint(greet('world'))\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/work/hello.py\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "diff",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "oldText": null,
+                "newText": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n"
+              },
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "4482292d-5417-4681-be5e-39c51c6bbce1",
+            "name": "edit_file",
+            "args": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py",
+              "Replacement": "return f'hello, {name}!'",
+              "Target": "return 'hello ' + name"
+            },
+            "status": "in_progress",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/work/hello.py"
+              }
+            ],
+            "rawInput": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py",
+              "Replacement": "return f'hello, {name}!'",
+              "Target": "return 'hello ' + name"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "4482292d-5417-4681-be5e-39c51c6bbce1",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "name": "edit_file",
+            "toolKind": "edit",
+            "status": "in_progress",
+            "input": "{\n  \"Path\": \"/tmp/agy-pscratch-all/work/hello.py\",\n  \"Replacement\": \"return f'hello, {name}!'\",\n  \"Target\": \"return 'hello ' + name\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "4482292d-5417-4681-be5e-39c51c6bbce1",
+            "name": "edit_file",
+            "args": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py",
+              "Replacement": "return f'hello, {name}!'",
+              "Target": "return 'hello ' + name"
+            },
+            "status": "pending",
+            "kind": "edit",
+            "title": "File hello.py",
+            "locations": [
+              {
+                "path": "/private/tmp/agy-pscratch-all/work/hello.py"
+              }
+            ],
+            "rawInput": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py",
+              "Replacement": "return f'hello, {name}!'",
+              "Target": "return 'hello ' + name"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "4482292d-5417-4681-be5e-39c51c6bbce1",
+            "title": "File hello.py",
+            "status": "pending",
+            "input": "{\n  \"Path\": \"/tmp/agy-pscratch-all/work/hello.py\",\n  \"Replacement\": \"return f'hello, {name}!'\",\n  \"Target\": \"return 'hello ' + name\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/private/tmp/agy-pscratch-all/work/hello.py",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "4482292d-5417-4681-be5e-39c51c6bbce1",
+            "name": "edit_file",
+            "args": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py",
+              "Replacement": "return f'hello, {name}!'",
+              "Target": "return 'hello ' + name"
+            },
+            "status": "in_progress",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/work/hello.py"
+              }
+            ],
+            "rawInput": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py",
+              "Replacement": "return f'hello, {name}!'",
+              "Target": "return 'hello ' + name"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "4482292d-5417-4681-be5e-39c51c6bbce1",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "status": "in_progress",
+            "input": "{\n  \"Path\": \"/tmp/agy-pscratch-all/work/hello.py\",\n  \"Replacement\": \"return f'hello, {name}!'\",\n  \"Target\": \"return 'hello ' + name\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "4482292d-5417-4681-be5e-39c51c6bbce1",
+            "name": "edit_file",
+            "args": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py",
+              "Replacement": "return f'hello, {name}!'",
+              "Target": "return 'hello ' + name"
+            },
+            "status": "completed",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/work/hello.py"
+              }
+            ],
+            "rawInput": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py",
+              "Replacement": "return f'hello, {name}!'",
+              "Target": "return 'hello ' + name"
+            },
+            "rawOutput": {},
+            "content": [
+              {
+                "type": "diff",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "newText": "def greet(name):\n    return f'hello, {name}!'\n\nprint(greet('world'))\n",
+                "oldText": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n"
+              }
+            ]
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "4482292d-5417-4681-be5e-39c51c6bbce1",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "status": "completed",
+            "input": "{\n  \"Path\": \"/tmp/agy-pscratch-all/work/hello.py\",\n  \"Replacement\": \"return f'hello, {name}!'\",\n  \"Target\": \"return 'hello ' + name\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "diff",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "oldText": "def greet(name):\n    return 'hello ' + name\n\nprint(greet('world'))\n",
+                "newText": "def greet(name):\n    return f'hello, {name}!'\n\nprint(greet('world'))\n"
+              },
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "5e92023c-6686-4a97-8fe9-28b53c487b01",
+            "name": "read_file",
+            "args": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            },
+            "status": "in_progress",
+            "kind": "read",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/work/hello.py"
+              }
+            ],
+            "rawInput": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "5e92023c-6686-4a97-8fe9-28b53c487b01",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "name": "read_file",
+            "toolKind": "read",
+            "status": "in_progress",
+            "input": "{\n  \"Path\": \"/tmp/agy-pscratch-all/work/hello.py\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "5e92023c-6686-4a97-8fe9-28b53c487b01",
+            "name": "read_file",
+            "args": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            },
+            "status": "completed",
+            "kind": "read",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/work/hello.py"
+              }
+            ],
+            "rawInput": {
+              "Path": "/tmp/agy-pscratch-all/work/hello.py"
+            },
+            "rawOutput": "Showing lines 1-4 of 4\n1: def greet(name):\n2:     return f'hello, {name}!'\n3: \n4: print(greet('world'))",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "Showing lines 1-4 of 4\n1: def greet(name):\n2:     return f'hello, {name}!'\n3: \n4: print(greet('world'))"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "5e92023c-6686-4a97-8fe9-28b53c487b01",
+            "title": "File ../../../../tmp/agy-pscratch-all/work/hello.py",
+            "status": "completed",
+            "input": "{\n  \"Path\": \"/tmp/agy-pscratch-all/work/hello.py\"\n}",
+            "output": "Showing lines 1-4 of 4\n1: def greet(name):\n2:     return f'hello, {name}!'\n3: \n4: print(greet('world'))",
+            "details": [
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/work/hello.py",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "e30eb5e1-c593-4ea2-9c0d-4acf4bdd6ded",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "python3 hello.py && ls",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Run the module"
+            },
+            "status": "in_progress",
+            "kind": "execute",
+            "title": "python3 hello.py && ls",
+            "rawInput": {
+              "CommandLine": "python3 hello.py && ls",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Run the module"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "e30eb5e1-c593-4ea2-9c0d-4acf4bdd6ded",
+            "title": "python3 hello.py && ls",
+            "name": "run_command",
+            "toolKind": "execute",
+            "status": "in_progress",
+            "input": "{\n  \"CommandLine\": \"python3 hello.py && ls\",\n  \"WaitMsBeforeAsync\": 5000,\n  \"toolSummary\": \"Run the module\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "e30eb5e1-c593-4ea2-9c0d-4acf4bdd6ded",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "python3 hello.py && ls",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Run the module"
+            },
+            "status": "pending",
+            "kind": "execute",
+            "title": "python3 hello.py && ls",
+            "rawInput": {
+              "CommandLine": "python3 hello.py && ls",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Run the module"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "e30eb5e1-c593-4ea2-9c0d-4acf4bdd6ded",
+            "title": "python3 hello.py && ls",
+            "status": "pending",
+            "input": "{\n  \"CommandLine\": \"python3 hello.py && ls\",\n  \"WaitMsBeforeAsync\": 5000,\n  \"toolSummary\": \"Run the module\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "request": "session/request_permission",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "toolCall": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "e30eb5e1-c593-4ea2-9c0d-4acf4bdd6ded",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "python3 hello.py && ls",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Run the module"
+            },
+            "status": "pending",
+            "kind": "execute",
+            "title": "python3 hello.py && ls",
+            "rawInput": {
+              "CommandLine": "python3 hello.py && ls",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Run the module"
+            }
+          },
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "deny",
+              "name": "Deny",
+              "kind": "reject_once"
+            }
+          ]
+        }
+      },
+      "decoded": [
+        {
+          "kind": "effect",
+          "effect": {
+            "type": "ask",
+            "ask": {
+              "request": {
+                "title": "python3 hello.py && ls",
+                "kind": "execute",
+                "options": [
+                  {
+                    "optionId": "allow",
+                    "name": "Allow",
+                    "kind": "allow_once"
+                  },
+                  {
+                    "optionId": "deny",
+                    "name": "Deny",
+                    "kind": "reject_once"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "e30eb5e1-c593-4ea2-9c0d-4acf4bdd6ded",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "python3 hello.py && ls",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Run the module"
+            },
+            "status": "in_progress",
+            "kind": "execute",
+            "title": "python3 hello.py && ls",
+            "rawInput": {
+              "CommandLine": "python3 hello.py && ls",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Run the module"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "e30eb5e1-c593-4ea2-9c0d-4acf4bdd6ded",
+            "title": "python3 hello.py && ls",
+            "status": "in_progress",
+            "input": "{\n  \"CommandLine\": \"python3 hello.py && ls\",\n  \"WaitMsBeforeAsync\": 5000,\n  \"toolSummary\": \"Run the module\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "e30eb5e1-c593-4ea2-9c0d-4acf4bdd6ded",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "python3 hello.py && ls",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Run the module"
+            },
+            "status": "completed",
+            "kind": "execute",
+            "title": "python3 hello.py && ls",
+            "rawInput": {
+              "CommandLine": "python3 hello.py && ls",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Run the module"
+            },
+            "rawOutput": {
+              "output": "Created At: 2026-12-02T02:44:59-08:00\nCompleted At: 2026-12-02T02:45:00-08:00\nCommand exited with code 0.\n\nCommand output:\nhello, world!\r\nhello.py\r\n",
+              "exit_code": 0
+            },
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "Created At: 2026-12-02T02:44:59-08:00\nCompleted At: 2026-12-02T02:45:00-08:00\nCommand exited with code 0.\n\nCommand output:\nhello, world!\r\nhello.py\r\n"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "e30eb5e1-c593-4ea2-9c0d-4acf4bdd6ded",
+            "title": "python3 hello.py && ls",
+            "status": "completed",
+            "input": "{\n  \"CommandLine\": \"python3 hello.py && ls\",\n  \"WaitMsBeforeAsync\": 5000,\n  \"toolSummary\": \"Run the module\"\n}",
+            "output": "Created At: 2026-12-02T02:44:59-08:00\nCompleted At: 2026-12-02T02:45:00-08:00\nCommand exited with code 0.\n\nCommand output:\nhello, world!\r\nhello.py\r\n",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "b3f145ff-0f3c-4217-a1b3-0b2b7fa3a044",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+              "NotificationTimeoutSeconds": 60,
+              "WaitMsBeforeAsync": 1000,
+              "toolSummary": "Background ticks"
+            },
+            "status": "in_progress",
+            "kind": "execute",
+            "title": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+            "rawInput": {
+              "CommandLine": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+              "NotificationTimeoutSeconds": 60,
+              "WaitMsBeforeAsync": 1000,
+              "toolSummary": "Background ticks"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "b3f145ff-0f3c-4217-a1b3-0b2b7fa3a044",
+            "title": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+            "name": "run_command",
+            "toolKind": "execute",
+            "status": "in_progress",
+            "input": "{\n  \"CommandLine\": \"for i in 1 2 3; do echo tick $i; sleep 1; done\",\n  \"NotificationTimeoutSeconds\": 60,\n  \"WaitMsBeforeAsync\": 1000,\n  \"toolSummary\": \"Background ticks\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "b3f145ff-0f3c-4217-a1b3-0b2b7fa3a044",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+              "NotificationTimeoutSeconds": 60,
+              "WaitMsBeforeAsync": 1000,
+              "toolSummary": "Background ticks"
+            },
+            "status": "pending",
+            "kind": "execute",
+            "title": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+            "rawInput": {
+              "CommandLine": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+              "NotificationTimeoutSeconds": 60,
+              "WaitMsBeforeAsync": 1000,
+              "toolSummary": "Background ticks"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "b3f145ff-0f3c-4217-a1b3-0b2b7fa3a044",
+            "title": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+            "status": "pending",
+            "input": "{\n  \"CommandLine\": \"for i in 1 2 3; do echo tick $i; sleep 1; done\",\n  \"NotificationTimeoutSeconds\": 60,\n  \"WaitMsBeforeAsync\": 1000,\n  \"toolSummary\": \"Background ticks\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "request": "session/request_permission",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "toolCall": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "b3f145ff-0f3c-4217-a1b3-0b2b7fa3a044",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+              "NotificationTimeoutSeconds": 60,
+              "WaitMsBeforeAsync": 1000,
+              "toolSummary": "Background ticks"
+            },
+            "status": "pending",
+            "kind": "execute",
+            "title": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+            "rawInput": {
+              "CommandLine": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+              "NotificationTimeoutSeconds": 60,
+              "WaitMsBeforeAsync": 1000,
+              "toolSummary": "Background ticks"
+            }
+          },
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "deny",
+              "name": "Deny",
+              "kind": "reject_once"
+            }
+          ]
+        }
+      },
+      "decoded": [
+        {
+          "kind": "effect",
+          "effect": {
+            "type": "ask",
+            "ask": {
+              "request": {
+                "title": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+                "kind": "execute",
+                "options": [
+                  {
+                    "optionId": "allow",
+                    "name": "Allow",
+                    "kind": "allow_once"
+                  },
+                  {
+                    "optionId": "deny",
+                    "name": "Deny",
+                    "kind": "reject_once"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "b3f145ff-0f3c-4217-a1b3-0b2b7fa3a044",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+              "NotificationTimeoutSeconds": 60,
+              "WaitMsBeforeAsync": 1000,
+              "toolSummary": "Background ticks"
+            },
+            "status": "in_progress",
+            "kind": "execute",
+            "title": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+            "rawInput": {
+              "CommandLine": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+              "NotificationTimeoutSeconds": 60,
+              "WaitMsBeforeAsync": 1000,
+              "toolSummary": "Background ticks"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "b3f145ff-0f3c-4217-a1b3-0b2b7fa3a044",
+            "title": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+            "status": "in_progress",
+            "input": "{\n  \"CommandLine\": \"for i in 1 2 3; do echo tick $i; sleep 1; done\",\n  \"NotificationTimeoutSeconds\": 60,\n  \"WaitMsBeforeAsync\": 1000,\n  \"toolSummary\": \"Background ticks\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "session_info_update",
+            "title": "Scripted title"
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "state",
+          "patch": {
+            "title": "Scripted title"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "f1187148-9c06-47d6-a983-b716614e9566",
+            "name": "write_file",
+            "args": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "The plan for the greeting module.",
+                "UserFacing": true
+              },
+              "Content": "# Plan\n\n1. Greet people.\n2. Test it.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+            },
+            "status": "in_progress",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+              }
+            ],
+            "rawInput": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "The plan for the greeting module.",
+                "UserFacing": true
+              },
+              "Content": "# Plan\n\n1. Greet people.\n2. Test it.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "f1187148-9c06-47d6-a983-b716614e9566",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+            "name": "write_file",
+            "toolKind": "edit",
+            "status": "in_progress",
+            "input": "{\n  \"ArtifactMetadata\": {\n    \"RequestFeedback\": false,\n    \"Summary\": \"The plan for the greeting module.\",\n    \"UserFacing\": true\n  },\n  \"Content\": \"# Plan\\n\\n1. Greet people.\\n2. Test it.\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "f1187148-9c06-47d6-a983-b716614e9566",
+            "name": "write_file",
+            "args": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "The plan for the greeting module.",
+                "UserFacing": true
+              },
+              "Content": "# Plan\n\n1. Greet people.\n2. Test it.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+            },
+            "status": "pending",
+            "kind": "edit",
+            "title": "File ../.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+            "locations": [
+              {
+                "path": "/private/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+              }
+            ],
+            "rawInput": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "The plan for the greeting module.",
+                "UserFacing": true
+              },
+              "Content": "# Plan\n\n1. Greet people.\n2. Test it.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "f1187148-9c06-47d6-a983-b716614e9566",
+            "title": "File ../.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+            "status": "pending",
+            "input": "{\n  \"ArtifactMetadata\": {\n    \"RequestFeedback\": false,\n    \"Summary\": \"The plan for the greeting module.\",\n    \"UserFacing\": true\n  },\n  \"Content\": \"# Plan\\n\\n1. Greet people.\\n2. Test it.\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/private/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "request": "session/request_permission",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "toolCall": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "f1187148-9c06-47d6-a983-b716614e9566",
+            "name": "write_file",
+            "args": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "The plan for the greeting module.",
+                "UserFacing": true
+              },
+              "Content": "# Plan\n\n1. Greet people.\n2. Test it.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+            },
+            "status": "pending",
+            "kind": "edit",
+            "title": "File ../.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+            "locations": [
+              {
+                "path": "/private/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+              }
+            ],
+            "rawInput": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "The plan for the greeting module.",
+                "UserFacing": true
+              },
+              "Content": "# Plan\n\n1. Greet people.\n2. Test it.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+            },
+            "content": [
+              {
+                "type": "diff",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+                "newText": "# Plan\n\n1. Greet people.\n2. Test it.\n"
+              }
+            ]
+          },
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "deny",
+              "name": "Deny",
+              "kind": "reject_once"
+            }
+          ]
+        }
+      },
+      "decoded": [
+        {
+          "kind": "effect",
+          "effect": {
+            "type": "ask",
+            "ask": {
+              "request": {
+                "title": "File ../.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+                "kind": "edit",
+                "options": [
+                  {
+                    "optionId": "allow",
+                    "name": "Allow",
+                    "kind": "allow_once"
+                  },
+                  {
+                    "optionId": "deny",
+                    "name": "Deny",
+                    "kind": "reject_once"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "f1187148-9c06-47d6-a983-b716614e9566",
+            "name": "write_file",
+            "args": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "The plan for the greeting module.",
+                "UserFacing": true
+              },
+              "Content": "# Plan\n\n1. Greet people.\n2. Test it.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+            },
+            "status": "in_progress",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+              }
+            ],
+            "rawInput": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "The plan for the greeting module.",
+                "UserFacing": true
+              },
+              "Content": "# Plan\n\n1. Greet people.\n2. Test it.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "f1187148-9c06-47d6-a983-b716614e9566",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+            "status": "in_progress",
+            "input": "{\n  \"ArtifactMetadata\": {\n    \"RequestFeedback\": false,\n    \"Summary\": \"The plan for the greeting module.\",\n    \"UserFacing\": true\n  },\n  \"Content\": \"# Plan\\n\\n1. Greet people.\\n2. Test it.\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "f1187148-9c06-47d6-a983-b716614e9566",
+            "name": "write_file",
+            "args": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "The plan for the greeting module.",
+                "UserFacing": true
+              },
+              "Content": "# Plan\n\n1. Greet people.\n2. Test it.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+            },
+            "status": "completed",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+              }
+            ],
+            "rawInput": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "The plan for the greeting module.",
+                "UserFacing": true
+              },
+              "Content": "# Plan\n\n1. Greet people.\n2. Test it.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md"
+            },
+            "rawOutput": {},
+            "content": [
+              {
+                "type": "diff",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+                "newText": "# Plan\n\n1. Greet people.\n2. Test it.\n"
+              }
+            ]
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "f1187148-9c06-47d6-a983-b716614e9566",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+            "status": "completed",
+            "input": "{\n  \"ArtifactMetadata\": {\n    \"RequestFeedback\": false,\n    \"Summary\": \"The plan for the greeting module.\",\n    \"UserFacing\": true\n  },\n  \"Content\": \"# Plan\\n\\n1. Greet people.\\n2. Test it.\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "diff",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+                "oldText": null,
+                "newText": "# Plan\n\n1. Greet people.\n2. Test it.\n"
+              },
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/implementation_plan.md",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        },
+        {
+          "kind": "update",
+          "update": {
+            "kind": "attachment",
+            "attachment": {
+              "type": "attachment",
+              "name": "implementation_plan.md",
+              "mimeType": "text/markdown",
+              "source": {
+                "kind": "inline",
+                "data": "IyBQbGFuCgoxLiBHcmVldCBwZW9wbGUuCjIuIFRlc3QgaXQuCg=="
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "29bd53cb-158f-4549-a7ba-3765631227a8",
+            "name": "write_file",
+            "args": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "What changed and how it was checked.",
+                "UserFacing": true
+              },
+              "Content": "# Walkthrough\n\nThe module greets `world`.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+            },
+            "status": "in_progress",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+              }
+            ],
+            "rawInput": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "What changed and how it was checked.",
+                "UserFacing": true
+              },
+              "Content": "# Walkthrough\n\nThe module greets `world`.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "29bd53cb-158f-4549-a7ba-3765631227a8",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+            "name": "write_file",
+            "toolKind": "edit",
+            "status": "in_progress",
+            "input": "{\n  \"ArtifactMetadata\": {\n    \"RequestFeedback\": false,\n    \"Summary\": \"What changed and how it was checked.\",\n    \"UserFacing\": true\n  },\n  \"Content\": \"# Walkthrough\\n\\nThe module greets `world`.\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "29bd53cb-158f-4549-a7ba-3765631227a8",
+            "name": "write_file",
+            "args": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "What changed and how it was checked.",
+                "UserFacing": true
+              },
+              "Content": "# Walkthrough\n\nThe module greets `world`.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+            },
+            "status": "pending",
+            "kind": "edit",
+            "title": "File ../.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+            "locations": [
+              {
+                "path": "/private/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+              }
+            ],
+            "rawInput": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "What changed and how it was checked.",
+                "UserFacing": true
+              },
+              "Content": "# Walkthrough\n\nThe module greets `world`.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "29bd53cb-158f-4549-a7ba-3765631227a8",
+            "title": "File ../.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+            "status": "pending",
+            "input": "{\n  \"ArtifactMetadata\": {\n    \"RequestFeedback\": false,\n    \"Summary\": \"What changed and how it was checked.\",\n    \"UserFacing\": true\n  },\n  \"Content\": \"# Walkthrough\\n\\nThe module greets `world`.\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/private/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "request": "session/request_permission",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "toolCall": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "29bd53cb-158f-4549-a7ba-3765631227a8",
+            "name": "write_file",
+            "args": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "What changed and how it was checked.",
+                "UserFacing": true
+              },
+              "Content": "# Walkthrough\n\nThe module greets `world`.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+            },
+            "status": "pending",
+            "kind": "edit",
+            "title": "File ../.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+            "locations": [
+              {
+                "path": "/private/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+              }
+            ],
+            "rawInput": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "What changed and how it was checked.",
+                "UserFacing": true
+              },
+              "Content": "# Walkthrough\n\nThe module greets `world`.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+            },
+            "content": [
+              {
+                "type": "diff",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+                "newText": "# Walkthrough\n\nThe module greets `world`.\n"
+              }
+            ]
+          },
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "deny",
+              "name": "Deny",
+              "kind": "reject_once"
+            }
+          ]
+        }
+      },
+      "decoded": [
+        {
+          "kind": "effect",
+          "effect": {
+            "type": "ask",
+            "ask": {
+              "request": {
+                "title": "File ../.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+                "kind": "edit",
+                "options": [
+                  {
+                    "optionId": "allow",
+                    "name": "Allow",
+                    "kind": "allow_once"
+                  },
+                  {
+                    "optionId": "deny",
+                    "name": "Deny",
+                    "kind": "reject_once"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "29bd53cb-158f-4549-a7ba-3765631227a8",
+            "name": "write_file",
+            "args": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "What changed and how it was checked.",
+                "UserFacing": true
+              },
+              "Content": "# Walkthrough\n\nThe module greets `world`.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+            },
+            "status": "in_progress",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+              }
+            ],
+            "rawInput": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "What changed and how it was checked.",
+                "UserFacing": true
+              },
+              "Content": "# Walkthrough\n\nThe module greets `world`.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "29bd53cb-158f-4549-a7ba-3765631227a8",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+            "status": "in_progress",
+            "input": "{\n  \"ArtifactMetadata\": {\n    \"RequestFeedback\": false,\n    \"Summary\": \"What changed and how it was checked.\",\n    \"UserFacing\": true\n  },\n  \"Content\": \"# Walkthrough\\n\\nThe module greets `world`.\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "29bd53cb-158f-4549-a7ba-3765631227a8",
+            "name": "write_file",
+            "args": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "What changed and how it was checked.",
+                "UserFacing": true
+              },
+              "Content": "# Walkthrough\n\nThe module greets `world`.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+            },
+            "status": "completed",
+            "kind": "edit",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+            "locations": [
+              {
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+              }
+            ],
+            "rawInput": {
+              "ArtifactMetadata": {
+                "RequestFeedback": false,
+                "Summary": "What changed and how it was checked.",
+                "UserFacing": true
+              },
+              "Content": "# Walkthrough\n\nThe module greets `world`.\n",
+              "Path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md"
+            },
+            "rawOutput": {},
+            "content": [
+              {
+                "type": "diff",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+                "newText": "# Walkthrough\n\nThe module greets `world`.\n"
+              }
+            ]
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "29bd53cb-158f-4549-a7ba-3765631227a8",
+            "title": "File ../../../../tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+            "status": "completed",
+            "input": "{\n  \"ArtifactMetadata\": {\n    \"RequestFeedback\": false,\n    \"Summary\": \"What changed and how it was checked.\",\n    \"UserFacing\": true\n  },\n  \"Content\": \"# Walkthrough\\n\\nThe module greets `world`.\\n\",\n  \"Path\": \"/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md\"\n}",
+            "output": "(undefined)",
+            "details": [
+              {
+                "type": "diff",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+                "oldText": null,
+                "newText": "# Walkthrough\n\nThe module greets `world`.\n"
+              },
+              {
+                "type": "location",
+                "path": "/tmp/agy-pscratch-all/.gemini/antigravity-cli/brain/6b97e514-d43d-4ca7-9ad8-b03c4d898f18/walkthrough.md",
+                "line": "(undefined)"
+              }
+            ],
+            "attachments": "(undefined)"
+          }
+        },
+        {
+          "kind": "update",
+          "update": {
+            "kind": "attachment",
+            "attachment": {
+              "type": "attachment",
+              "name": "walkthrough.md",
+              "mimeType": "text/markdown",
+              "source": {
+                "kind": "inline",
+                "data": "IyBXYWxrdGhyb3VnaAoKVGhlIG1vZHVsZSBncmVldHMgYHdvcmxkYC4K"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "2cd4dc04-7bf6-4470-a03d-1c46394899ec",
+            "name": "invoke_subagent",
+            "args": {
+              "Prompt": "CHILD-TASK: read hello.py and say what it prints.",
+              "Role": "Codebase Researcher",
+              "TypeName": "research"
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+              "Prompt": "CHILD-TASK: read hello.py and say what it prints.",
+              "Role": "Codebase Researcher",
+              "TypeName": "research"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "2cd4dc04-7bf6-4470-a03d-1c46394899ec",
+            "title": "Run invoke_subagent",
+            "name": "invoke_subagent",
+            "toolKind": "other",
+            "status": "in_progress",
+            "input": "{\n  \"Prompt\": \"CHILD-TASK: read hello.py and say what it prints.\",\n  \"Role\": \"Codebase Researcher\",\n  \"TypeName\": \"research\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "2cd4dc04-7bf6-4470-a03d-1c46394899ec",
+            "name": "invoke_subagent",
+            "args": {
+              "Prompt": "CHILD-TASK: read hello.py and say what it prints.",
+              "Role": "Codebase Researcher",
+              "TypeName": "research"
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+              "Prompt": "CHILD-TASK: read hello.py and say what it prints.",
+              "Role": "Codebase Researcher",
+              "TypeName": "research"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "2cd4dc04-7bf6-4470-a03d-1c46394899ec",
+            "title": "Run invoke_subagent",
+            "status": "completed",
+            "input": "{\n  \"Prompt\": \"CHILD-TASK: read hello.py and say what it prints.\",\n  \"Role\": \"Codebase Researcher\",\n  \"TypeName\": \"research\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "9779bfff-5e0a-45c4-a384-886ca12c3cfa",
+            "name": "manage_subagents",
+            "args": {
+              "Action": "list"
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run manage_subagents",
+            "rawInput": {
+              "Action": "list"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "9779bfff-5e0a-45c4-a384-886ca12c3cfa",
+            "title": "Run manage_subagents",
+            "name": "manage_subagents",
+            "toolKind": "other",
+            "status": "in_progress",
+            "input": "{\n  \"Action\": \"list\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "9779bfff-5e0a-45c4-a384-886ca12c3cfa",
+            "name": "manage_subagents",
+            "args": {
+              "Action": "list"
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run manage_subagents",
+            "rawInput": {
+              "Action": "list"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "9779bfff-5e0a-45c4-a384-886ca12c3cfa",
+            "title": "Run manage_subagents",
+            "status": "completed",
+            "input": "{\n  \"Action\": \"list\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "e107ed18-caac-4fab-89c4-969938eab4d9",
+            "name": "manage_task",
+            "args": {
+              "Action": "list"
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run manage_task",
+            "rawInput": {
+              "Action": "list"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "e107ed18-caac-4fab-89c4-969938eab4d9",
+            "title": "Run manage_task",
+            "name": "manage_task",
+            "toolKind": "other",
+            "status": "in_progress",
+            "input": "{\n  \"Action\": \"list\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "e107ed18-caac-4fab-89c4-969938eab4d9",
+            "name": "manage_task",
+            "args": {
+              "Action": "list"
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run manage_task",
+            "rawInput": {
+              "Action": "list"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "e107ed18-caac-4fab-89c4-969938eab4d9",
+            "title": "Run manage_task",
+            "status": "completed",
+            "input": "{\n  \"Action\": \"list\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "a79676fb-1e75-4266-b035-b1b0896f9823",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "done",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "in_progress",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "done",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "in_progress",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "plan",
+            "entries": [
+              {
+                "content": "Write the module",
+                "status": "completed"
+              },
+              {
+                "content": "Run the checks",
+                "status": "completed"
+              },
+              {
+                "content": "Write a walkthrough",
+                "status": "in_progress"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "a79676fb-1e75-4266-b035-b1b0896f9823",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "done",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "in_progress",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "done",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "in_progress",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": []
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "7e14f034-3f3b-4a68-8db0-a6aec65551a4",
+            "name": "schedule",
+            "args": {
+              "DurationSeconds": 1,
+              "Prompt": "Timer fired"
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run schedule",
+            "rawInput": {
+              "DurationSeconds": 1,
+              "Prompt": "Timer fired"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "7e14f034-3f3b-4a68-8db0-a6aec65551a4",
+            "title": "Run schedule",
+            "name": "schedule",
+            "toolKind": "other",
+            "status": "in_progress",
+            "input": "{\n  \"DurationSeconds\": 1,\n  \"Prompt\": \"Timer fired\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "9a267b07-fe9a-47e5-80f4-e078f8e6d3a7",
+            "name": "ask_question",
+            "args": {
+              "questions": [
+                {
+                  "options": [
+                    "(Recommended) Friendly",
+                    "Formal"
+                  ],
+                  "question": "Which greeting style?"
+                }
+              ]
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run ask_question",
+            "rawInput": {
+              "questions": [
+                {
+                  "options": [
+                    "(Recommended) Friendly",
+                    "Formal"
+                  ],
+                  "question": "Which greeting style?"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "9a267b07-fe9a-47e5-80f4-e078f8e6d3a7",
+            "title": "Run ask_question",
+            "name": "ask_question",
+            "toolKind": "other",
+            "status": "in_progress",
+            "input": "{\n  \"questions\": [\n    {\n      \"options\": [\n        \"(Recommended) Friendly\",\n        \"Formal\"\n      ],\n      \"question\": \"Which greeting style?\"\n    }\n  ]\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "9a267b07-fe9a-47e5-80f4-e078f8e6d3a7",
+            "name": "ask_question",
+            "args": {
+              "questions": [
+                {
+                  "options": [
+                    "(Recommended) Friendly",
+                    "Formal"
+                  ],
+                  "question": "Which greeting style?"
+                }
+              ]
+            },
+            "status": "pending",
+            "kind": "other",
+            "title": "Run ask_question",
+            "rawInput": {
+              "questions": [
+                {
+                  "options": [
+                    "(Recommended) Friendly",
+                    "Formal"
+                  ],
+                  "question": "Which greeting style?"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "9a267b07-fe9a-47e5-80f4-e078f8e6d3a7",
+            "title": "Run ask_question",
+            "status": "pending",
+            "input": "{\n  \"questions\": [\n    {\n      \"options\": [\n        \"(Recommended) Friendly\",\n        \"Formal\"\n      ],\n      \"question\": \"Which greeting style?\"\n    }\n  ]\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "9a267b07-fe9a-47e5-80f4-e078f8e6d3a7",
+            "name": "ask_question",
+            "args": {
+              "questions": [
+                {
+                  "options": [
+                    "(Recommended) Friendly",
+                    "Formal"
+                  ],
+                  "question": "Which greeting style?"
+                }
+              ]
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run ask_question",
+            "rawInput": {
+              "questions": [
+                {
+                  "options": [
+                    "(Recommended) Friendly",
+                    "Formal"
+                  ],
+                  "question": "Which greeting style?"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "9a267b07-fe9a-47e5-80f4-e078f8e6d3a7",
+            "title": "Run ask_question",
+            "status": "in_progress",
+            "input": "{\n  \"questions\": [\n    {\n      \"options\": [\n        \"(Recommended) Friendly\",\n        \"Formal\"\n      ],\n      \"question\": \"Which greeting style?\"\n    }\n  ]\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "9a267b07-fe9a-47e5-80f4-e078f8e6d3a7",
+            "name": "ask_question",
+            "args": {
+              "questions": [
+                {
+                  "options": [
+                    "(Recommended) Friendly",
+                    "Formal"
+                  ],
+                  "question": "Which greeting style?"
+                }
+              ]
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run ask_question",
+            "rawInput": {
+              "questions": [
+                {
+                  "options": [
+                    "(Recommended) Friendly",
+                    "Formal"
+                  ],
+                  "question": "Which greeting style?"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "9a267b07-fe9a-47e5-80f4-e078f8e6d3a7",
+            "title": "Run ask_question",
+            "status": "completed",
+            "input": "{\n  \"questions\": [\n    {\n      \"options\": [\n        \"(Recommended) Friendly\",\n        \"Formal\"\n      ],\n      \"question\": \"Which greeting style?\"\n    }\n  ]\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "9b77a124-d967-4a03-95e9-9d43d74bba7e",
+            "name": "search_web",
+            "args": {
+              "query": "python f-strings"
+            },
+            "status": "in_progress",
+            "kind": "search",
+            "title": "\"python f-strings\" on Web",
+            "rawInput": {
+              "query": "python f-strings"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "9b77a124-d967-4a03-95e9-9d43d74bba7e",
+            "title": "\"python f-strings\" on Web",
+            "name": "search_web",
+            "toolKind": "search",
+            "status": "in_progress",
+            "input": "{\n  \"query\": \"python f-strings\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "9b77a124-d967-4a03-95e9-9d43d74bba7e",
+            "name": "search_web",
+            "args": {
+              "query": "python f-strings"
+            },
+            "status": "failed",
+            "kind": "search",
+            "title": "\"python f-strings\" on Web",
+            "rawInput": {
+              "query": "python f-strings"
+            },
+            "rawOutput": "GenerateContent failed: deserializeUnaryResponse: error unmarshalling response: invalid character 'd' looking for beginning of value\ndata: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Scripted title\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":10,\"totalTokenCount\":110},\"modelVersion\":\"scripted\"}",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "GenerateContent failed: deserializeUnaryResponse: error unmarshalling response: invalid character 'd' looking for beginning of value\ndata: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Scripted title\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":10,\"totalTokenCount\":110},\"modelVersion\":\"scripted\"}"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "9b77a124-d967-4a03-95e9-9d43d74bba7e",
+            "title": "\"python f-strings\" on Web",
+            "status": "failed",
+            "input": "{\n  \"query\": \"python f-strings\"\n}",
+            "output": "GenerateContent failed: deserializeUnaryResponse: error unmarshalling response: invalid character 'd' looking for beginning of value\ndata: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Scripted title\"}]},\"index\":0,\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":10,\"totalTokenCount\":110},\"modelVersion\":\"scripted\"}",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "80317c47-0f5b-41a0-a92b-9e0af3d72a9e",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "done",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "done",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "done",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "done",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "plan",
+            "entries": [
+              {
+                "content": "Write the module",
+                "status": "completed"
+              },
+              {
+                "content": "Run the checks",
+                "status": "completed"
+              },
+              {
+                "content": "Write a walkthrough",
+                "status": "completed"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "80317c47-0f5b-41a0-a92b-9e0af3d72a9e",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "done",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "done",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Write the module"
+                },
+                {
+                  "status": "done",
+                  "title": "Run the checks"
+                },
+                {
+                  "status": "done",
+                  "title": "Write a walkthrough"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": []
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "\n\n## Done\n\n- Wrote `hello.py`\n- See the walkthrough."
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "\n\n## Done\n\n- Wrote `hello.py`\n- See the walkthrough."
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "7e14f034-3f3b-4a68-8db0-a6aec65551a4",
+            "name": "schedule",
+            "args": {
+              "DurationSeconds": 1,
+              "Prompt": "Timer fired"
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run schedule",
+            "rawInput": {
+              "DurationSeconds": 1,
+              "Prompt": "Timer fired"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "7e14f034-3f3b-4a68-8db0-a6aec65551a4",
+            "title": "Run schedule",
+            "status": "completed",
+            "input": "{\n  \"DurationSeconds\": 1,\n  \"Prompt\": \"Timer fired\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "\n\nextra 1"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "\n\nextra 1"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "b3f145ff-0f3c-4217-a1b3-0b2b7fa3a044",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+              "NotificationTimeoutSeconds": 60,
+              "WaitMsBeforeAsync": 1000,
+              "toolSummary": "Background ticks"
+            },
+            "status": "completed",
+            "kind": "execute",
+            "title": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+            "rawInput": {
+              "CommandLine": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+              "NotificationTimeoutSeconds": 60,
+              "WaitMsBeforeAsync": 1000,
+              "toolSummary": "Background ticks"
+            },
+            "rawOutput": {
+              "output": "Command exited with code 0.\n\nCommand output:\ntick 1\r\ntick 2\r\ntick 3\r\n",
+              "exit_code": 0
+            },
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "Command exited with code 0.\n\nCommand output:\ntick 1\r\ntick 2\r\ntick 3\r\n"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "b3f145ff-0f3c-4217-a1b3-0b2b7fa3a044",
+            "title": "for i in 1 2 3; do echo tick $i; sleep 1; done",
+            "status": "completed",
+            "input": "{\n  \"CommandLine\": \"for i in 1 2 3; do echo tick $i; sleep 1; done\",\n  \"NotificationTimeoutSeconds\": 60,\n  \"WaitMsBeforeAsync\": 1000,\n  \"toolSummary\": \"Background ticks\"\n}",
+            "output": "Command exited with code 0.\n\nCommand output:\ntick 1\r\ntick 2\r\ntick 3\r\n",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "6b97e514-d43d-4ca7-9ad8-b03c4d898f18",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "\n\nextra 2"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "\n\nextra 2"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "response": "session/prompt",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 1900,
+            "outputTokens": 190,
+            "cachedReadTokens": 0,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 0,
+            "totalTokens": 2090
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "state",
+          "patch": {
+            "usage": {
+              "tokens": {
+                "input": 1900,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 190
+              },
+              "used": 110,
+              "size": 1048576
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
