@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import type { MachineReading } from "@mako/host/base/machine-load"
 import { parseVerdicts, PERFORMANCE_VERDICT_VARIABLE } from "@mako/host/contracts/performance-verdict"
-import { buildRepository, concluded, CONFIRM_ROUNDS, judge, MAX_ROUNDS, medianInterval, ROUNDS, settle, UNSURE_REPORTED_VARIABLE, type Machine, type Paired, type Settling } from "./perf-reference"
+import { buildRepository, concluded, recordingCommit, CONFIRM_ROUNDS, judge, MAX_ROUNDS, medianInterval, ROUNDS, settle, UNSURE_REPORTED_VARIABLE, type Machine, type Paired, type Settling } from "./perf-reference"
 
 /**
  * Where a performance reference's history is read. A checkout reads its own;
@@ -213,3 +214,42 @@ try {
   rmSync(folder, { recursive: true, force: true })
 }
 console.log("PASS: an unsure row is the updater's to decide, recorded with what was measured")
+
+/*
+ * A baseline row that names no commit is measured beside the commit its line
+ * came from: one recorded on a tree with uncommitted code got no `at`, and
+ * failed on a single noisy sample in CI rather than being measured beside
+ * anything. One changed here, or one whose history the clone doesn't hold,
+ * names none.
+ */
+const history = mkdtempSync(join(tmpdir(), "mako-perf-recorded-"))
+try {
+  const git = (...args: string[]) => execFileSync("git", ["-C", history, "-c", "user.name=perf", "-c", "user.email=perf@example.invalid", ...args], { encoding: "utf8" }).trim()
+  const file = join(history, "scripts", "baseline.json")
+  mkdirSync(dirname(file), { recursive: true })
+  const write = (rows: Record<string, { units: number; at?: string }>) => writeFileSync(file, `${JSON.stringify(rows, null, 2)}\n`)
+  const here = { root: history, repository: history }
+  git("init", "-q")
+  write({ "claude/decode": { units: 0.1 }, "antigravity/saved open": { units: 0.2 } })
+  git("add", "-A")
+  git("commit", "-q", "-m", "both rows")
+  const first = git("rev-parse", "HEAD")
+  write({ "claude/decode": { units: 0.1 }, "antigravity/saved open": { units: 0.3 }, "grok/decode": { units: 0.4 } })
+  git("commit", "-q", "-am", "antigravity again")
+  const second = git("rev-parse", "HEAD")
+  assert.equal(await recordingCommit(file, "claude/decode", here), first, "a row is beside the commit that recorded it")
+  assert.equal(await recordingCommit(file, "antigravity/saved open", here), second, "a row recorded again is beside the later commit")
+  assert.equal(await recordingCommit(file, "grok/decode", here), second, "so is one the later commit added")
+  write({ "claude/decode": { units: 0.15 }, "antigravity/saved open": { units: 0.3 }, "grok/decode": { units: 0.4 } })
+  assert.equal(await recordingCommit(file, "claude/decode", here), undefined, "a row changed and not committed names no commit")
+  assert.equal(await recordingCommit(file, "antigravity/saved open", here), second, "while the rows around it keep theirs")
+  assert.equal(await recordingCommit(file, "codex/decode", here), undefined, "a row the file doesn't hold names none")
+  assert.equal(await recordingCommit(file, "claude/decode", { root: history, repository: join(history, "nowhere") }), undefined, "nor does one without a repository")
+  git("checkout", "-q", "--", ".")
+  const shallow = join(history, "shallow")
+  execFileSync("git", ["clone", "-q", "--depth", "1", `file://${history}`, shallow])
+  assert.equal(await recordingCommit(join(shallow, "scripts", "baseline.json"), "claude/decode", { root: shallow, repository: shallow }), undefined, "a shallow clone's boundary isn't the commit that wrote a line")
+  console.log("PASS: a baseline row naming no commit is measured beside the commit its line came from")
+} finally {
+  rmSync(history, { recursive: true, force: true })
+}

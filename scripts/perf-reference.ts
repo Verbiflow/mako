@@ -501,7 +501,7 @@ export async function settle(suspects: Suspect[], settling: Settling): Promise<S
   try {
     for (const [at, group] of commits) {
       if (!at) {
-        unsettled(group, "its baseline names no commit to measure beside; record it with --update on a committed tree")
+        unsettled(group, "its baseline names no commit to measure beside, nor does the history of its line; record it with --update on a committed tree")
         continue
       }
       const keys = group.map((suspect) => suspect.key)
@@ -595,6 +595,27 @@ export async function committed(baseline: string): Promise<string | undefined> {
   if (status.code !== 0 || status.stdout.trim()) return undefined
   const head = await run("git", ["-C", root, "rev-parse", "HEAD"])
   return head.code === 0 ? head.stdout.trim() : undefined
+}
+
+/**
+ * The commit that recorded a baseline row, for a row that names none: the commit its `units` line came from (`git
+ * blame` of the file as it is here). A row recorded with `--update` on a tree with uncommitted code gets no `at`, and
+ * the commit that added it holds the code it timed (`perf-decoders-baseline.json`'s Antigravity rows, from #1177).
+ * None where history can't say: no repository, the line not committed, or a shallow clone's boundary, whose blame
+ * names the oldest commit fetched rather than the one that wrote the line.
+ */
+export async function recordingCommit(baseline: string, key: string, { root, repository }: Checkout = checkout()): Promise<string | undefined> {
+  const lines = (await readFile(baseline, "utf8").catch(() => "")).split("\n")
+  const opened = lines.indexOf(`  ${JSON.stringify(key)}: {`)
+  if (opened < 0) return undefined
+  const units = lines.findIndex((line, index) => index > opened && line.trimStart().startsWith('"units":'))
+  if (units < 0 || lines.slice(opened + 1, units).some((line) => line.trimStart().startsWith("}"))) return undefined
+  const blamed = await run("git", ["-C", repository, "blame", "--porcelain", "--contents", baseline, "-L", `${units + 1},${units + 1}`, "--", relative(root, baseline)])
+  const sha = blamed.code === 0 ? /^([0-9a-f]{40}) /.exec(blamed.stdout)?.[1] : undefined
+  if (!sha || /^0+$/.test(sha)) return undefined
+  // A root commit is a boundary too, and did write its lines.
+  if (/^boundary$/m.test(blamed.stdout) && (await run("git", ["-C", repository, "rev-parse", "--is-shallow-repository"])).stdout.trim() !== "false") return undefined
+  return sha
 }
 
 export function percent(change: number): string {
