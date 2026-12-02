@@ -3559,7 +3559,24 @@ AWS credentials and config file, a token file. The program hears names, counts,
 paths and env names only. A copy is deleted at its time (an hour, at most
 eight), on `d.forget`, and whenever the machine's host starts or stops; a host
 with no vault (a Mac) refuses to copy and points at `d.run` on the device
-(`test-device-copies.ts`).
+(`test-device-copies.ts`). Where the project's cloud access gives the Thread an
+AWS role (`$MAKO_CLOUD_ACCESS/access.json` lists an `aws` target,
+`MACHINE_CLOUD_ACCESS_ENV`), `d.credential({aws})` refuses, naming the role,
+and asks the device nothing: `aws` already works there. A copy made where no
+role is set says so in its `note`, pointing at Settings › Cloud access.
+
+Settings › Cloud access (`cloud-access.tsx`, the desktop's and a laptop
+browser's) keeps each project's cloud logins in the account
+(`contracts/cloud-access.ts`): the account is an OIDC issuer, and a cloud
+(AWS, Google Cloud, Azure, Vault, or any OIDC service) trusts tokens whose
+subject names the project's Threads. The host reads, sets, removes and tests
+them (`mako:cloud-access`, `-save`, `-remove`, `-test`), keeping nothing; a
+browser reaches the same routes through the gateway. The guided setup's
+trust policy, commands and CloudFormation template are pure text from the
+issuer and the project's subjects (`src/lib/cloud-access-setup.ts`,
+`test-cloud-access-setup.ts`); `scripts/cloud-access-ui-screenshots.mjs`
+draws the section from the mock bridge. An environment that issues no
+cloud logins (`issuer: null`, or a cloud without the route) says only that.
 
 MCP uses top-level await and persistent lexical bindings; first-use documentation
 comes from the worker, with `control.rewriteDocumentation()` after lost context.

@@ -1135,6 +1135,99 @@ const inputs = {
   "mako:clear-crashes": () => z.tuple([]),
   "mako:clear-queue": () => z.tuple([]),
   "mako:close-tab": () => z.tuple([z.string()]),
+  "mako:cloud-access": () => z.tuple([z.string().optional()]),
+  "mako:cloud-access-remove": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.literal("aws"),
+        z.literal("gcp"),
+        z.literal("azure"),
+        z.literal("vault"),
+        z.literal("oidc"),
+      ]),
+    ]),
+  "mako:cloud-access-save": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({
+          kind: z.literal("aws"),
+          roleArn: z.string(),
+          scope: z.union([
+            z.object({ kind: z.literal("project") }),
+            z.object({
+              kind: z.literal("apexes"),
+              apexes: z.array(z.string()),
+            }),
+          ]),
+          region: z.string().optional(),
+        }),
+        z.object({
+          kind: z.literal("gcp"),
+          provider: z.string(),
+          scope: z.union([
+            z.object({ kind: z.literal("project") }),
+            z.object({
+              kind: z.literal("apexes"),
+              apexes: z.array(z.string()),
+            }),
+          ]),
+          serviceAccount: z.string().optional(),
+          projectId: z.string().optional(),
+        }),
+        z.object({
+          kind: z.literal("azure"),
+          tenantId: z.string(),
+          clientId: z.string(),
+          scope: z.union([
+            z.object({ kind: z.literal("project") }),
+            z.object({
+              kind: z.literal("apexes"),
+              apexes: z.array(z.string()),
+            }),
+          ]),
+          subscriptionId: z.string().optional(),
+        }),
+        z.object({
+          kind: z.literal("vault"),
+          address: z.string(),
+          role: z.string(),
+          scope: z.union([
+            z.object({ kind: z.literal("project") }),
+            z.object({
+              kind: z.literal("apexes"),
+              apexes: z.array(z.string()),
+            }),
+          ]),
+          mount: z.string().optional(),
+          namespace: z.string().optional(),
+          audience: z.string().optional(),
+        }),
+        z.object({
+          kind: z.literal("oidc"),
+          audience: z.string(),
+          scope: z.union([
+            z.object({ kind: z.literal("project") }),
+            z.object({
+              kind: z.literal("apexes"),
+              apexes: z.array(z.string()),
+            }),
+          ]),
+        }),
+      ]),
+    ]),
+  "mako:cloud-access-test": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.literal("aws"),
+        z.literal("gcp"),
+        z.literal("azure"),
+        z.literal("vault"),
+        z.literal("oidc"),
+      ]),
+    ]),
   "mako:cloud-account": () => z.tuple([]),
   "mako:cloud-browser-session-end": () => z.tuple([z.string()]),
   "mako:cloud-browser-sessions": () => z.tuple([]),
@@ -3641,6 +3734,10 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:clear-crashes", "application"],
   ["mako:clear-queue", "workspaces"],
   ["mako:close-tab", "workspaces"],
+  ["mako:cloud-access", "usage"],
+  ["mako:cloud-access-remove", "usage"],
+  ["mako:cloud-access-save", "usage"],
+  ["mako:cloud-access-test", "usage"],
   ["mako:cloud-account", "usage"],
   ["mako:cloud-browser-session-end", "usage"],
   ["mako:cloud-browser-sessions", "usage"],

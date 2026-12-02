@@ -26,7 +26,7 @@ const logged: string[] = []
 const listen: Parameters<typeof subscribe>[1] = (message) => void logged.push(JSON.stringify(message))
 subscribe("mako:host-log", listen)
 const Command = z.record(z.string(), z.json())
-const Summary = z.object({ name: z.string(), files: z.record(z.string(), z.string()), env: z.record(z.string(), z.string()).optional(), cookies: z.number().optional(), cookieNames: z.array(z.string()).optional(), localStorage: z.number().optional(), use: z.string(), expiresAt: z.string() })
+const Summary = z.object({ name: z.string(), files: z.record(z.string(), z.string()), env: z.record(z.string(), z.string()).optional(), cookies: z.number().optional(), cookieNames: z.array(z.string()).optional(), localStorage: z.number().optional(), use: z.string(), note: z.string().optional(), expiresAt: z.string() })
 
 /** Every file under `folder` that holds one of the fake values, but those under `except`. */
 function holding(folder: string, except?: string): string[] {
@@ -110,13 +110,28 @@ try {
   const state = z.object({ origins: z.array(z.object({ origin: z.string(), localStorage: z.array(z.object({ name: z.string(), value: z.string() })) })) }).loose().parse(JSON.parse(readFileSync(site.files.storageState!, "utf8")))
   assert.deepEqual(state.origins[0], { origin: "https://example.com", localStorage: [{ name: "auth", value: FAKE.storage }, { name: "lang", value: "en" }] })
 
+  // Where the project's cloud access gives the Thread an AWS role, no profile is copied and the Mac isn't asked; an
+  // access.json listing only other clouds, or none at all, leaves the copy to go on.
+  const cloudAccess = join(root, "cloud-access")
+  mkdirSync(cloudAccess)
+  process.env.MAKO_CLOUD_ACCESS = cloudAccess
+  const roleArn = "arn:aws:iam::123456789012:role/mako-acme-web"
+  writeFileSync(join(cloudAccess, "access.json"), JSON.stringify({ checkedAt: new Date().toISOString(), targets: [{ kind: "gcp", provider: "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/mako/providers/mako" }, { kind: "aws", roleArn, region: "us-west-2", expiresAt: new Date(Date.now() + 900_000).toISOString() }] }))
+  await assert.rejects(onMac({ action: "credential", aws: "work" }), (error: Error) => error.message === `This Thread already reaches AWS as ${roleArn} through the project's cloud access: 15-minute credentials Mako refreshes. Run aws here as is; nothing was copied.`)
+  assert.equal((await access.recent(50)).some((entry) => entry.action === "secret-credential"), false, "the Mac was never asked")
+  assert.deepEqual(z.array(Summary).parse(await onMac({ action: "copies" })).map((each) => each.name), ["cookies:example.com"], "nothing was copied")
+  writeFileSync(join(cloudAccess, "access.json"), JSON.stringify({ checkedAt: new Date().toISOString(), targets: [{ kind: "vault" }] }))
+
   // One AWS profile and one GitHub host, as the Mac's own CLIs give them.
   const aws = Summary.parse(await onMac({ action: "credential", aws: "work" }))
   assert.equal(aws.env?.AWS_PROFILE, "work")
+  assert.equal(aws.note, "No AWS role is set up for this project, so this is a copy of the device's profile. Connect AWS in Settings › Cloud access to use 15-minute credentials instead.")
   assert.match(readFileSync(aws.env!.AWS_SHARED_CREDENTIALS_FILE!, "utf8"), new RegExp(`^\\[work\\]\\naws_access_key_id = ${FAKE.awsKey}\\naws_secret_access_key = ${FAKE.awsSecret}\\naws_session_token = ${FAKE.awsSession}\\n$`))
   assert.equal(readFileSync(aws.env!.AWS_CONFIG_FILE!, "utf8"), "[profile work]\nregion = us-west-2\n")
   const gh = Summary.parse(await onMac({ action: "credential", gh: "github.com" }))
   assert.equal(readFileSync(gh.files.token!, "utf8"), FAKE.gh)
+  assert.equal(gh.note, undefined, "a GitHub token is no AWS profile")
+  rmSync(cloudAccess, { recursive: true, force: true })
   await assert.rejects(onMac({ action: "credential", aws: "nope" }), /aws on this device couldn't give it: that profile or host isn't signed in there/)
   await assert.rejects(onMac({ action: "cookies", site: "https://example.com/path" }), /Invalid/, "a site is a host name")
   assert.deepEqual(z.array(Summary).parse(await onMac({ action: "copies" })).map((each) => each.name), ["cookies:example.com", "aws:work", "gh:github.com"])
@@ -154,7 +169,7 @@ try {
   assert.equal(existsSync(vaultRoot), false)
   assert.deepEqual(z.array(Summary).parse(await onMac({ action: "copies" })), [])
   mac.close()
-  console.log("copies: one site's cookies and storage, one AWS profile and one GitHub token, each only in the vault, never in the program, the audit, a log or a record; full access and the switch required; forget and stop delete them")
+  console.log("copies: no AWS profile where the project's role reaches AWS; one site's cookies and storage, one AWS profile and one GitHub token, each only in the vault, never in the program, the audit, a log or a record; full access and the switch required; forget and stop delete them")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
