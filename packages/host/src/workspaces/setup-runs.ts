@@ -22,14 +22,14 @@ export const BASE_STEP_MS = 10 * 60_000
 /** How much one step's output is read before the rest is dropped. */
 const STEP_BUFFER = 8 * 1024 * 1024
 
-export const SetupStepRunSchema = z.object({
+export const SetupStepRunSchema = z.lazy(() => z.object({
   name: z.string(),
   ok: z.boolean(),
   /** Its exit code; null when it was stopped. */
   code: z.number().int().nullable(),
   ms: z.number().nonnegative(),
   timedOut: z.literal(true).optional(),
-}).strict()
+}).strict())
 export type SetupStepRun = z.infer<typeof SetupStepRunSchema>
 
 export const SetupRunSchema = z.object({
@@ -56,6 +56,7 @@ export function logTail(text: string, max = SETUP_LOG_MAX): string {
 }
 
 /** How a failed command comes back from `hostCommand`: its output so far, its exit code, and whether it was stopped. */
+const ExitCodeSchema = z.number().int()
 const FailedSchema = z.object({ message: z.string(), stdout: z.string().optional(), code: z.unknown().optional(), killed: z.boolean().optional() })
 
 /** Runs `steps` in order in `cwd`, stopping at the first that fails. */
@@ -80,7 +81,7 @@ export async function runSetupSteps(steps: readonly SetupStepSpec[], options: { 
       runs.push({ name: step.name, ok: true, code: 0, ms: Math.round(performance.now() - stepBegan) })
     } catch (error) {
       const failed = FailedSchema.safeParse(error).data ?? { message: String(error) }
-      const code = z.number().int().safeParse(failed.code).data ?? null
+      const code = ExitCodeSchema.safeParse(failed.code).data ?? null
       // Stopped by its deadline: the runner kills its group and says so, by signal or by the exit that follows.
       const timedOut = failed.killed === true && performance.now() - stepBegan >= step.timeoutMs
       log += failed.stdout ?? ""
