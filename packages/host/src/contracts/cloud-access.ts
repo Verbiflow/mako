@@ -54,9 +54,6 @@ export const CloudScopeSchema = z.lazy(() => z.strictObject({
 }))
 export type CloudScope = z.infer<typeof CloudScopeSchema>
 
-/** The whole account's scope. */
-export const EVERYONE: CloudScope = {}
-
 const AwsInput = () => z.object({
   kind: z.literal("aws"),
   roleArn: z.string().regex(AWS_ROLE_ARN, "expected an IAM role's ARN: arn:aws:iam::<account>:role/<name>"),
