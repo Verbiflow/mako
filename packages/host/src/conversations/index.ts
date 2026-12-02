@@ -1,4 +1,5 @@
 import { cloudFinLimits } from "./fin-capacity.js"
+import type { HeldValue } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
 import { SnapshotSettlementReader } from "./live-journal.js"
@@ -199,6 +200,8 @@ export interface Conversations {
 }
 
 export interface ConversationsDeps {
+  /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
+  heldValues?(): readonly HeldValue[]
   /**
    * The harness processes this host started, each with the conversation that owns it (`ProviderChildren.processes`):
    * what a run an agent's shell started is found under where no process's environment can be read (`lineageMarked`).
@@ -400,6 +403,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...keepAccountsFresh({ jobs: deps.jobs, accounts: host.accounts, live: () => live }),
     agents: () => agents,
     heldModels: (harness) => harnesses.profiles.held(harness)?.models,
+    ...(deps.heldValues && { heldValues: deps.heldValues }),
     ...(deps.stopping && { stopping: deps.stopping }),
     ...(deps.builds && { builds: deps.builds }),
     unattended: deps.unattended,
