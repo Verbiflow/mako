@@ -215,6 +215,8 @@ export class RecordBackfill {
   /** A pass found the lock held, or was cut short: the next wake runs one. */
   private owed = true
   private lockHeldLogged = false
+  /** The store's captures are indexed by session (`RecordStore.indexCaptures`): made once, by this process. */
+  private indexed = false
   private lockUnavailableLogged = false
   private readonly memory = new PruneMemory()
   private current: BackfillProgress | null = null
@@ -285,6 +287,15 @@ export class RecordBackfill {
     }
     this.lockHeldLogged = false
     try {
+      if (!this.indexed && this.store.access === "write") {
+        const began = performance.now()
+        await this.store.indexCaptures().then(
+          () => { this.indexed = true },
+          (error: unknown) => this.log("Session records: the captures couldn't be indexed", { error: error instanceof Error ? error.message : String(error) }),
+        )
+        const ms = Math.round(performance.now() - began)
+        if (this.indexed && ms >= 1_000) this.log("Session records: captures indexed by session", { ms })
+      }
       await this.walk(reason)
     } finally {
       await lock.release()

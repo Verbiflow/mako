@@ -273,6 +273,18 @@ conversations?.live`) rather than a domain importing another's files.
   journal's writes. As the host stops, the journal writer closes every
   journal's writes awaited (`JournalWriter.closeAll`) before the journals
   close.
+- **A history read in for its own work waits for the person's.** A
+  conversation read in for work that doesn't show it (resuming Fins, a
+  restart's cut turns) reads the history its journal names by its session
+  (`baseSource`) later (`LiveSources.readBaseLater`): one at a time, while no
+  read the person waits on runs (a window's, a message's: `readBase`), and not
+  at all once it's let go before its turn; dispatch reads it only with
+  something to send. A host starting read 45 Fins in at once, each reading its
+  whole history beside the windows' own, and the windows waited 5 to 32 s
+  (`test-history-reads-later.ts`). `npm run bench:thread-open -- --home <a
+  scratch home> --conversations <journal copies> [--background <more>] --mode
+  startup|open` times a window's first answer and whole history on real-size
+  sessions through the real sync daemon.
 - **A journal at rest gives back its pages** (`LiveJournal.rest`): SQLite
   keeps up to 2 MB of pages for each connection, and every conversation in
   memory has one. Read in, or quiet after its turn, a journal frees them.
@@ -1823,6 +1835,14 @@ scripts/records.ts backfill` compares the rail with the store's stamps and
 prints the last pass, and `records.ts repack` runs one by hand. `npm run
 bench:backfill` measures it all on this Mac's newest sessions in a scratch
 store (`--no-writers` leaves out the version rules below, to see what they cost).
+A session read back from the store is read a page at a time, and each page asks
+the store only by its keys: whether it holds the session (`holdsSession`, the
+first version found, where `units` read a Cursor agent's 450 thousand units a
+page) and its newest capture (`lastCaptureAt`, by `captures_by_session`, which a
+backfill pass's process makes once: `indexCaptures`), never every capture of
+every session. As a host started on 2026-12-02 those two held the sync daemon's
+loop for up to 20 s a page and retired it for its memory
+(`packages/sessions/test/restored-reads.mjs`).
 
 Every version the store captures says which build of its harness wrote it
 (`@mako/sessions/record-writers`; the `writer` and `writer_source` columns,

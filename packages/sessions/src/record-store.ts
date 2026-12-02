@@ -1201,6 +1201,50 @@ export class RecordStore {
       .all(harness ?? null))
   }
 
+  /**
+   * Whether the store holds any of the session's records: a version of one of its units, as `units` lists them, found
+   * by the first. Asked as each page of a session read back is (`RecordReads.holds`) and before each capture, where
+   * `units` read every unit to count them: a Cursor agent's store is 450 thousand, 0.4 to 2 s and hundreds of MB of
+   * the sync daemon's heap each time, which retired it for its memory as a host started (2026-12-02).
+   */
+  holdsSession(harness: string, nativeId: string): boolean {
+    return this.prepared(`
+      SELECT 1 FROM sessions s JOIN session_units su ON su.session = s.id JOIN units u ON u.id = su.unit
+      JOIN versions v ON v.unit = u.id AND v.seq = u.head
+      WHERE s.harness = ? AND s.native_id = ? LIMIT 1`).get(harness, nativeId) !== undefined
+  }
+
+  /**
+   * When the store last captured the session, as `captures` says it with a limit of one, read by the session's own
+   * rows: by the captures' index (`indexCaptures`) where there is one. Asked at every page of a session read back
+   * (`RecordReads`), where `captures` walked the table back from its newest row through every other session's:
+   * most of 1.4 million rows for a session captured weeks ago, 0.25 to 1.9 s a page, on the sync daemon's loop.
+   */
+  lastCaptureAt(harness: string, nativeId: string): number | null {
+    const session = this.sessionId(harness, nativeId, false)
+    if (session === null) return null
+    return z.object({ at: z.number() }).optional().parse(this.prepared("SELECT at FROM captures WHERE session = ? ORDER BY id DESC LIMIT 1").get(session))?.at ?? null
+  }
+
+  /**
+   * Indexes the captures by session (`lastCaptureAt`; a session's newest capture for the uploads, `captureHeads`, and
+   * `captured`), once. Built in a backfill pass's own process: on 1.4 million captures it takes seconds, and the sync
+   * daemon's loop serves the windows. A build that doesn't know the index writes captures through it as any.
+   */
+  indexCaptures(): Promise<void> {
+    this.writable()
+    return this.serially(async () => {
+      await beginWriting(this.db, STORE_WRITE_WAIT_MS)
+      try {
+        this.db.exec("CREATE INDEX IF NOT EXISTS captures_by_session ON captures (session, id)")
+        this.db.exec("COMMIT")
+      } catch (error) {
+        this.rollback()
+        throw error
+      }
+    })
+  }
+
   /** Captures that took versions or were slow, newest first. */
   captures(options: { harness?: string; nativeId?: string; limit?: number } = {}): CaptureSummary[] {
     return CaptureSummarySchema.array().parse(this.prepared(`
