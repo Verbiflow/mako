@@ -211,7 +211,16 @@ export class RecordSync {
 
   /** Sends what the remote lacks of the session; one push of a session at a time, a later one waiting for the last. */
   push(harness: string, nativeId: string): Promise<SyncReport> {
-    return this.#turn(`push ${harness} ${nativeId}`, () => this.#push(harness, nativeId, true))
+    return this.#turn(`push ${harness} ${nativeId}`, async () => {
+      // Held whole by the remote, and nothing changed since (`RecordStore.pushState`): none of its units is read to find
+      // nothing to send.
+      const state = this.#store.pushState(this.#remote.id, harness, nativeId)
+      if (state?.whole) return { versions: 0, held: 0, chunks: 0, bytes: 0, requests: 0, ms: 0 }
+      const report = await this.#push(harness, nativeId, true)
+      // As of what it read as it began: what changed meanwhile counts past it, and the next push reads the session again.
+      if (state) await this.#store.noteRemoteWhole(this.#remote.id, harness, nativeId, state.changes)
+      return report
+    })
   }
 
   /** Takes what the remote has of the session past the last pull. */

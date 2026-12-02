@@ -39,10 +39,14 @@ for a picker that chooses it.
 
 - **Every corner is square**, as the fin is. The radius tokens are all 0 and radius classes are refused. Only what
   means a dot is round (`rounded-full`): a status dot, the unread sphere, a switch's knob, a sheet's grab handle.
-- **Type**: `text-label` (12), `text-ui` (14), `text-title` (16), prose (16), code (12); weights 440/530/640 through
-  `font-normal`/`font-medium`/`font-semibold`. Sentence case, no letterspacing, no uppercase labels. Every number
-  carries its noun.
-- **Icons**: lucide, at 14px (`size-3.5`) beside UI text and 12px (`size-3`) beside a label, the default stroke.
+- **Type**: `text-label` (12), `text-row` (13), `text-ui` (14), `text-title` (16), prose (16), code (12); weights
+  440/530/640 through `font-normal`/`font-medium`/`font-semibold`. `text-row` is the right rail's dense rows (a pull
+  request's title, a file, a Setup row): chrome reads small and calm there, the conversation keeps `text-ui`. Sentence
+  case, no letterspacing beyond the tokens' own, no uppercase labels. Counts are tabular (`tabular`). Every number
+  carries its noun, in words where it's read and in the tooltip where only the number shows (a tab's count).
+- **Icons**: lucide, at 14px (`size-3.5`) beside UI text and 12px (`size-3`) beside a label, the default stroke; 16px
+  (`size-4`) where the icon stands alone as a tab (the right rail's bar). An icon without words names itself in a
+  tooltip (`IconAction`'s, with its key); a state it stands for is a dot in its corner (`IconAction dot`).
   One icon one meaning: Copy, Edit (`PencilLine`), Rewind (`Undo2`), never two circular arrows side by side.
   A file's or folder's mark is the one exception: its kind's own (`components/ui/file-icon.tsx`, by name and
   extension in `lib/file-kinds.ts`), at the same sizes, one stroke on one grid, square joins, told apart by shape or a
@@ -79,23 +83,41 @@ Use these; don't redraw them.
 | Loading | `Skeleton` for a shape to come, `Shimmer` for words at work, `Spinner` only inside a control that waits |
 | A list of an Apex's Fins | the Shiver card (`viewer/shiver-card.tsx`): needs you, working, queued, failed; done and idle folded. A row's time is how long the Fin has stood as it does (`since`): a working one's current turn, never its age |
 | A row of the left rail's fixed top | `RailRow` (`rail/rail-row.tsx`): New thread, Search, Inbox and the places beside them |
-| A surface of the right rail | `SideTab` in `SideTabs` (`stage/side-tab.tsx`): one 40px bar of words, the open tab on `--raised`, the rest muted with a hover fill; the desk's (`stage/side-rail.tsx`) and the browser's (`web-client/side-rail.tsx`) alike |
+| A surface of the right rail | `SideTab` in `SideTabs` (`stage/side-tab.tsx`): one 40px bar of 16px icons, each 28px square, the open one on `--fill-selected`, the rest muted with a hover fill; a small tabular count beside an icon where it asks for the eye, its name, the count's words and its key in the tooltip; the desk's (`stage/side-rail.tsx`) and a laptop browser's (`web-client/side-rail.tsx`) alike, a touch sheet's as words |
+| A panel's header in the right rail | 36px, on the rail's tone: what the panel is about in `text-label` on the left, its few controls as `IconAction size="xs"` on the right, each named in its tooltip; a second set of views is a quiet switcher (`ViewChips quiet`: words, the chosen one in the foreground's ink), never a second bar of tabs |
 | A message | `Prompt` and `FinReports` (`transcript/`), the avatar beside the message's last line |
 | The composer | the same in every view and on every client (`composer-frame.tsx`; the web app's `web-client/composer.tsx` draws the same box, its controls a finger's size on a phone or an iPad): in the transcript's column, one square box a tone up from the pane (`--raised`), floated by a soft shadow and never outlined, its fill lifting a breath while typing, the draft, then one row of plus, harness and model with its reasoning, send; under the box a quiet status line of where and how the work runs (this Mac or the cloud, the folder or branch, the access level in words, `--caution` only for full access) and the context reading at its end |
 
 ## The rails and tabs
 
 The window is two rails on the shell and the conversation between them, the one pane on `--surface`. The right rail
-opens on one bar of tabs (`SideRail`, `SideTabs`): a surface each in a fixed order, words without icons, the open one
-raised and the rest muted, on the shell with no line under it; what the open tab shows fills the rail below. A tab
-carries a quiet reading only where it asks for the eye (`2 need you` in `--attention`, a live control); as the bar
-narrows a reading shortens to its count, then to nothing, and the bar never scrolls or clips. Changes says its size in
-its own header (`+141 −246`). Agents shows only while there's someone to show: no Fins and nothing running, no tab.
-Changes is a list; what's read at length opens as a tab in the stage.
+opens on one bar of icon tabs (`SideRail`, `SideTabs`): a surface each in a fixed order (Changes, Pull requests, Files,
+Control, Overview or Agents, Setup), 16px icons in 28px squares, the open one on a quiet fill and the rest muted, on the
+shell with no line under it; what the open tab shows fills the rail below. A tab's name, its count's words and its key
+(⌘⇧2 onwards, in the bar's order) are its tooltip. A tab carries a small tabular count where it's worth a glance (files
+changed, pull requests open, who needs the person in `--attention`) or a dot (a live control in `--positive`); as the bar
+narrows the counts go, and the bar never scrolls or clips. Changes says its lines in its own header (`+141 −246`).
+Agents shows only while there's someone to show: no Fins and nothing running, no tab. Changes is a list; what's read at
+length opens as a tab in the stage.
 
 Rows were the first design: a column of them took the rail's height from what it opened, read the same as the left
-rail's list so the two sides competed, and wouldn't fit a phone's sheet. One short bar costs 40px, says where you are
-in words, and is the same bar in the desk, a laptop's browser and the touch sheets.
+rail's list so the two sides competed, and wouldn't fit a phone's sheet. A bar of words came next, and at 14px with a
+raised box under the open tab it was the heaviest thing on screen, a second title bar. Icons cost a glance to learn
+and a tooltip to name, and leave the rail to what it shows. A touch sheet has no pointer to ask a tooltip, so there the
+same bar is words.
+
+A panel under the bar is a header line and its list. The header is 36px: what the panel is about on the left in
+`text-label`, its few controls as icons on the right. Rows are dense: 28–32px, a status glyph that carries the state,
+the title in `text-row`, at most one more mark, and the row's actions in place of its age under the pointer. Groups
+are a faint `text-label` with a tabular count. How fresh a read is belongs in the tooltip of the control that reads
+again, not a footer. Loading is the list's shape (`Skeleton`); empty is one line in the middle with the one action that
+fills it, where there is one.
+
+The title bar's right cluster is icons of one size (`IconAction`, 28px, 14px glyphs), each named in its tooltip: Reload
+UI and the preview in a packaged build, this Mac kept awake (a cup with a `--positive` dot, `--caution` when it may
+sleep), the turn's Stop (a solid square on a tint, as the composer's), Search, and the right rail's toggle. A state is
+a dot on its icon, never a pill of words; words stand there only for news that needs reading (an update ready, the
+host lost).
 
 A tab is what someone opened on purpose: a file, a diff, a plan, a Session, the one Fin opened in place. Nothing gets a
 tab by starting. An Apex's Fins stand in the Shiver card and the rail; opened, a Fin gets one tab, and closing it is the

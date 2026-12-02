@@ -4411,10 +4411,12 @@ counts, words and keys.
   a switch's knob, a sheet's grab handle) is round, through `rounded-full`;
   a device frame drawn to its hardware keeps the hardware's corners.
 - **Two rails and the conversation between them; a tab is opened on purpose.**
-  The right rail is the left's twin, on the shell with its row (`RailRow`):
-  `SideRail` draws a row a surface in a fixed order, each with its `reading`
-  at the end (lines changed, who needs the person in the attention hue), and
-  `useOffered` keeps a row away while nothing stands behind it. A reading
+  The right rail is on the shell like the left: `SideRail` draws one bar of
+  icon tabs (`SideTab`, the surface's `icon` at 16px, named with its key in a
+  tooltip), a surface each in a fixed order, each with its `reading` as a small
+  count or dot beside the icon (files changed, pull requests open, who needs the
+  person in the attention hue, a live control), and `useOffered` keeps a tab
+  away while nothing stands behind it. A touch sheet draws the same tabs as words. A reading
   selects its own fact, so a token repaints no row. Changes is a list and a
   diff opens as a tab (`changesView` keeps Review, every diff in one scroll,
   in Settings). No Fin has a tab for starting: the Shiver card and the rail hold

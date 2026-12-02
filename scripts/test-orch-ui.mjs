@@ -600,7 +600,7 @@ async function bench(BrowserWindow, base, root) {
     await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the Apex's row")
     await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
     await until("Boolean(document.querySelector('[data-composer]'))", "the Apex's composer")
-    await evaluate("[...document.querySelectorAll('button, [role=tab]')].find((node) => node.innerText.trim() === 'Agents')?.click(); true")
+    await evaluate("(document.querySelector('[data-side-rail] [data-surface-id=agents]') ?? [...document.querySelectorAll('button')].find((node) => node.innerText.trim() === 'Agents'))?.click(); true")
     await evaluate("window.__stopChurn = window.apexScene.churn(20, 50); true")
     await wait(2000)
     if (counting) await evaluate("window.__benchReset(); true")
