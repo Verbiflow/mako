@@ -17,6 +17,11 @@ import { scriptInstall } from "../update-source.js"
  */
 export const DEVIN_VERSIONS: HarnessVersions = {
   tested: "3000.16.11",
+  interchangeable: {
+    from: "3000.13.4",
+    through: "3000.16.11",
+    how: "scripts/measure-cross-version.ts on 2026-12-02: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store (Devin's stand-in API server). 3000.16.11 into 3000.13.4, and 3000.13.4 into 3000.16.11, each as a fork beside the reader's own sessions. 3000.10.23's store has no tool_call_state.source_node_ids, and 3000.16.11 drops the answer of a session 3000.10.23 wrote; 3000.12.57 back to 3000.10.23 can no longer be downloaded",
+  },
   feed: { manifest: "https://static.devin.ai/cli/current/manifest.json" },
   checked: {
     on: "2026-12-02",
