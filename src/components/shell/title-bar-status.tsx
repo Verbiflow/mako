@@ -6,6 +6,7 @@ import { updates, useUpdates } from "@/state/updates"
 import { agentsWorking, keepAwake, keepAwakeWarning, useKeepAwake } from "@/state/keep-awake"
 import { cn } from "@/lib/utils"
 import { Spinner } from "@/components/ui/spinner"
+import { IconAction } from "@/components/ui/kit"
 import { useEffect } from "react"
 import { ArrowUpCircleIcon, BatteryLowIcon, CoffeeIcon, PlugZapIcon, TriangleAlertIcon } from "lucide-react"
 import { localWords } from "@mako/protocol/computer-words"
@@ -23,7 +24,7 @@ import { localWords } from "@mako/protocol/computer-words"
  */
 export function TitleBarStatus() {
   return (
-    <div className="mr-1 flex min-w-0 items-center gap-2 text-label text-faint">
+    <div className="mr-1 flex min-w-0 items-center gap-0.5 text-label text-faint empty:hidden">
       <ConnectionPill />
       <HotIndicator />
       <KeepAwakePill />
@@ -87,10 +88,10 @@ function UpdatePill() {
 }
 
 /**
- * This Mac kept awake while its agents work, said quietly: a glyph and a word only while macOS holds it, the count and
- * what a closed lid does in its tooltip, since the rail already shows who works. Agents working on a Mac that may sleep
- * is news, from a low battery or a hold that failed, so it says so in words. Nothing while nothing works. Opens the
- * setting.
+ * This Mac kept awake while its agents work, as one icon: a coffee cup with a dot in the positive hue while macOS
+ * holds it, the count and what a closed lid does in its tooltip, since the rail already shows who works. Agents working
+ * on a Mac that may sleep (a low battery, a hold that failed) is news: the icon says which in the caution hue, with a
+ * caution dot, and its tooltip says it in words. Nothing while nothing works. Opens the setting.
  */
 function KeepAwakePill() {
   const hold = useKeepAwake((store) => store.state?.hold)
@@ -102,20 +103,17 @@ function KeepAwakePill() {
   const held = hold.kind === "idle" || hold.kind === "lid"
   const title = keepAwakeWarning(hold) ?? localWords(`Keeping this Mac awake: ${agentsWorking(hold.agents)}. ${hold.kind === "lid" ? "Mako asked macOS to stay awake with the lid closed, on power." : "Closing the lid still puts it to sleep."}`)
   const Icon = hold.kind === "low-battery" ? BatteryLowIcon : held ? CoffeeIcon : TriangleAlertIcon
+  const name = hold.kind === "low-battery" ? `Battery ${hold.percent}%: may sleep` : held ? "Kept awake" : "Can't keep awake"
   return (
-    <button
-      type="button"
-      onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "transcript#keep-awake" }))}
-      title={title}
-      aria-label={title}
+    <IconAction
+      label={name}
+      tip={title}
+      dot={held ? "positive" : "caution"}
       data-keep-awake={hold.kind}
-      className={cn(
-        "no-drag flex items-center gap-1 px-1.5 transition-colors duration-100",
-        held ? "hover:bg-fill-hover hover:text-foreground" : "text-caution hover:bg-caution/10"
-      )}
+      className={cn(!held && "text-caution hover:not-disabled:bg-caution/10 hover:not-disabled:text-caution")}
+      onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "transcript#keep-awake" }))}
     >
-      <Icon className="size-3" />
-      <span>{hold.kind === "low-battery" ? `Battery ${hold.percent}%: may sleep` : held ? "Kept awake" : "Can't keep awake"}</span>
-    </button>
+      <Icon />
+    </IconAction>
   )
 }

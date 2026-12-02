@@ -85,14 +85,17 @@ export function TitleBar() {
         <>
           <TitleBarStatus />
           <Slot name="titlebar.trailing" />
+          {/* The turn running, as the composer's own stop draws it: a solid square on a tint, not a red outline. */}
           {streaming ? (
             <IconAction
               label="Stop"
               keys={formatChord("mod+escape")}
-              tone="danger"
+              tone="tonal"
+              data-title-stop
+              className="mx-1 [&_svg]:size-2.5"
               onClick={() => void actions.stopCurrentTurn()}
             >
-              <SquareIcon />
+              <SquareIcon className="fill-current" strokeWidth={0} />
             </IconAction>
           ) : null}
           {/* Search is the one thing here with no other doorway. The palette
@@ -151,7 +154,7 @@ export function TitleStrip({
         {leading}
       </div>
 
-      <div className="ml-auto flex items-center gap-1 pl-2">{trailing}</div>
+      <div className="ml-auto flex items-center gap-0.5 pl-2">{trailing}</div>
     </header>
   )
 }

@@ -31,7 +31,7 @@ const designSyntax = [
   {
     selector: "Literal[value=/text-\\[[0-9.]+px\\]/]",
     message:
-      "Literal pixel type sizes are banned; use the scale (text-label, text-ui, text-title) or prose/code styles.",
+      "Literal pixel type sizes are banned; use the scale (text-label, text-row, text-ui, text-title) or prose/code styles.",
   },
   {
     selector: "Literal[value=/(?:^|[\\s:])rounded(?:-(?:t|b|l|r|s|e|tl|tr|bl|br|ss|se|es|ee))?(?:-(?:xs|sm|md|lg|xl|2xl|3xl|4xl|\\[[^\\]]*\\]))?(?=\\s|$)/]",

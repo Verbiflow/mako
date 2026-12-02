@@ -672,7 +672,7 @@ function DirRow({
       >
         <ChevronRightIcon className={cn("size-3 shrink-0 text-faint transition-transform duration-150 ease-[var(--ease-out)]", !row.collapsed && "rotate-90")} />
         <FolderGlyph className="size-3.5 shrink-0 text-faint" />
-        <span className="min-w-0 truncate text-ui text-foreground/85">{row.label}</span>
+        <span className="min-w-0 truncate text-row text-foreground/85">{row.label}</span>
         {/* Open, the files below say what the count would; it earns its
             place when it hides them or when only part of them is staged. */}
         {row.collapsed || state === "partial" ? (
@@ -746,7 +746,7 @@ function FileRow({
         {flat ? null : <span className="w-3 shrink-0" />}
         <FileIcon path={file.path} className={cn("size-3.5 shrink-0 text-faint/80", flat && "ml-1")} />
         <span className={cn(
-          "truncate text-ui",
+          "truncate text-row",
           folder ? "max-w-[70%] shrink-0" : "min-w-0",
           file.status === "deleted" ? "text-faint line-through decoration-faint/60" : conflicted ? "text-negative" : active ? "text-foreground" : "text-foreground/85"
         )}>

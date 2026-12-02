@@ -8,7 +8,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
  * The right rail and the tab model on the mock bridge's Apex (`?mock&app=apex`), the web desk and the phone. The rail
- * is one bar of tabs on the left rail's tone, a tab a surface in a fixed order, needs-you in the attention hue, arrows
+ * is one bar of icon tabs on the left rail's tone, a tab a surface in a fixed order named in its tooltip, counts beside
+ * the icons, needs-you in the attention hue, arrows
  * between tabs, Agents offered only with someone to show; Changes counts its lines in its own header, beside the
  * branch chip that opens push and history. Changes is a list and a diff opens as
  * a tab; a Fin has no tab until it's opened, then one, and giving it up leaves none. In a laptop's browser the rail is
@@ -131,7 +132,7 @@ async function check() {
   await until("document.querySelector('[data-side-rail] [aria-selected=true]')?.dataset.surfaceId === 'changes'", "Changes from its row")
   assert.equal(await selectedRow(), "changes", "the rail on Changes once it's picked")
 
-  // Tabs: one 40px bar, 28px tabs in the 14px UI size, words without icons; the open one raised, the rest muted.
+  // Tabs: one 40px bar of 28px icon tabs, a 16px icon each and no words; the open one on the selected fill, the rest muted.
   // Read once the bar's transitions have finished: five runners read Changes' background as `oklab(0 0 0 / 0)`, the
   // first step of a colour easing from transparent, right as it opened. A failure says what was running as it was read.
   const tabs = await evaluate(`(async () => {
@@ -140,21 +141,23 @@ async function check() {
     const caught = getComputedStyle(bar.querySelector('[data-surface-id=changes]')).backgroundColor
     await Promise.all(easing.map((animation) => animation.finished.catch(() => undefined)))
     const probe = document.createElement('span')
-    probe.className = 'bg-raised text-muted-foreground'
+    probe.className = 'bg-fill-selected text-muted-foreground'
     document.body.append(probe)
     const raised = getComputedStyle(probe).backgroundColor
     const muted = getComputedStyle(probe).color
     probe.remove()
-    const tab = (id) => { const node = bar.querySelector('[data-surface-id=' + id + ']'); const style = getComputedStyle(node); return { height: node.getBoundingClientRect().height, font: style.fontSize, background: style.backgroundColor, color: style.color, icons: node.querySelectorAll('svg').length, top: Math.round(node.getBoundingClientRect().top) } }
+    const tab = (id) => { const node = bar.querySelector('[data-surface-id=' + id + ']'); const style = getComputedStyle(node); const icon = node.querySelector('svg')?.getBoundingClientRect(); return { height: node.getBoundingClientRect().height, width: node.getBoundingClientRect().width, icon: icon && Math.round(icon.width), words: [...node.childNodes].filter((child) => child.nodeType === 3).map((child) => child.textContent).join('').trim(), background: style.backgroundColor, color: style.color, icons: node.querySelectorAll('svg').length, top: Math.round(node.getBoundingClientRect().top) } }
     const shell = (node) => { while (node && getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)') node = node.parentElement; return getComputedStyle(node).backgroundColor }
     return { easing: easing.length, caught, bar: bar.getBoundingClientRect().height, changes: tab('changes'), files: tab('files'), raised, muted, panel: getComputedStyle(document.querySelector('.companion-panel')).backgroundColor, leftTone: shell(document.querySelector('[data-rail-top-row="inbox"]')) }
   })()`)
   assert.equal(tabs.bar, 40, "a 40px bar")
   assert.equal(tabs.changes.height, 28, "28px tabs")
-  assert.equal(tabs.changes.font, "14px", "in the 14px UI size")
-  assert.equal(tabs.changes.icons + tabs.files.icons, 0, "no icons")
+  assert.equal(tabs.changes.icons, 1, "Changes is its icon")
+  assert.equal(tabs.files.icons, 1, "Files is its icon")
+  assert.equal(tabs.changes.icon, 16, "a 16px icon")
+  assert.equal(tabs.changes.words + tabs.files.words, "", "no words on the tabs, only in their names and tooltips")
   assert.equal(tabs.changes.top, tabs.files.top, "on one line")
-  assert.equal(tabs.changes.background, tabs.raised, `the open tab on the raised surface (${tabs.easing} transitions running as it was read, its background then ${tabs.caught})`)
+  assert.equal(tabs.changes.background, tabs.raised, `the open tab on the selected fill (${tabs.easing} transitions running as it was read, its background then ${tabs.caught})`)
   assert.equal(tabs.files.color, tabs.muted, "the others muted")
   assert.equal(tabs.panel, tabs.leftTone, "the panel is the shell, as the left rail is")
   await capture("desk-changes.png")
@@ -165,8 +168,10 @@ async function check() {
   await click('[data-rail-top-row="inbox"]')
   await until(`!${inbox}.dataset.open`, "the Inbox away")
 
-  // Readings: none on Changes, whose header counts the lines; who needs the person on Agents, in the hue that means it.
-  assert.equal(await evaluate("document.querySelector('[data-surface-id=changes]').innerText.trim()"), "Changes")
+  // Readings: Changes counts its files beside its icon, its header the lines; who needs the person on Agents, in the
+  // hue that means it. A tab's name says what its count stands for.
+  assert.match(await evaluate("document.querySelector('[data-surface-id=changes]').getAttribute('aria-label')"), /^Changes, \d+ files? changed$/, "Changes named with its files")
+  assert.match(await evaluate("document.querySelector('[data-surface-id=changes] [data-tab-reading]')?.textContent ?? ''"), /^\d+$/, "and their count beside its icon")
   await until("/\\+141\\s+−246/.test(document.querySelector('[data-changes-header]')?.innerText ?? '')", "the lines changed in the Changes header")
   const agents = await evaluate(`(() => {
     const row = document.querySelector('[data-surface-id=agents]')
@@ -180,7 +185,15 @@ async function check() {
   })()`)
   assert.equal(agents.color, agents.attention, "needs you reads in the attention hue")
 
-  // Readings say less as the bar narrows, measured from its width: words, then a violet count, then only the name.
+  // Under the pointer a tab names itself, what its count stands for, and its key.
+  const box = await evaluate("(() => { const r = document.querySelector('[data-side-rail] [data-surface-id=agents]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()")
+  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x, y: box.y })
+  await until("/Overview · 2 need you/.test(document.querySelector('[data-tab-tooltip]')?.innerText ?? '')", "the Overview tab's tooltip")
+  assert.match(await evaluate("document.querySelector('[data-tab-tooltip]').innerText.replace(/\\s+/g, ' ')"), /Overview · 2 need you.*⇧/, "its name, its count's words and its key")
+  await capture("desk-tab-tooltip.png")
+  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 4, y: 450 })
+
+  // Counts go as the bar narrows, measured from its width, and the bar never scrolls or clips.
   const companion = "document.querySelector('.companion-panel')"
   const widen = async (width) => {
     await evaluate(`${companion}.style.width = '${width}px'; true`)
@@ -191,17 +204,15 @@ async function check() {
   for (const width of [720, 420, 340]) {
     await widen(width)
     fitAt[width] = (await assertFits(`the panel at ${width}`)).fit
-    if (fitAt[width] === "count") assert.equal(await evaluate("document.querySelector('[data-surface-id=agents] [data-tab-reading]')?.textContent"), "2", "needs you shortens to its count")
+    if (fitAt[width] === "words" || fitAt[width] === "count") assert.equal(await evaluate("document.querySelector('[data-surface-id=agents] [data-tab-reading]')?.textContent"), "2", "needs you is its count beside the icon")
     await capture(`desk-tabs-${width}.png`)
   }
-  assert.equal(fitAt[720], "words", "a wide panel reads every reading in words")
-  assert.notEqual(fitAt[340], "words", "the narrowest panel shortens them")
-  assert.ok(Object.values(fitAt).includes("count"), `some width shows the counts: ${JSON.stringify(fitAt)}`)
-  const tight = await evaluate("document.querySelector('[data-surface-id=agents]').getAttribute('title')")
-  assert.equal(tight, "Overview, 2 need you", "and the words go to the tab's tooltip")
+  assert.equal(fitAt[720], "words", "a wide panel shows every count")
+  assert.equal(await evaluate("document.querySelector('[data-surface-id=agents]').getAttribute('aria-label')"), "Overview, 2 need you", "the count's words in the tab's name")
   // Every reading at once (a live control too), at the narrowest: still no scroll and no clip.
   await evaluate("import('/src/state/control-preview.ts').then(({ controlPreviewStore }) => import('/src/state/acp.ts').then(({ acpStore, activeLiveAcp }) => { const key = activeLiveAcp(acpStore.get())?.key; controlPreviewStore.set({ activities: { ...controlPreviewStore.get().activities, [key]: { kind: 'browser', at: Date.now() } } }); return true }))")
   await until("/, Live$/.test(document.querySelector('[data-surface-id=control]').getAttribute('aria-label'))", "Control's live reading")
+  assert.equal(await evaluate("document.querySelector('[data-surface-id=control] [data-tab-reading]')?.dataset.tabReading"), "dot", "a live control is a dot beside its icon")
   await assertFits("every reading at the narrowest")
   await widen(720)
   await assertFits("every reading, wide")

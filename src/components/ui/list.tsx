@@ -89,10 +89,14 @@ export interface ListView<V extends string> {
   attention?: boolean
 }
 
-/** A page's views as chips; number keys 1–9 pick them (`useListKeys`'s `views`). The chosen one is a fill, not a box. */
-export function ViewChips<V extends string>({ views, value, onChange, label = "Show" }: { views: readonly ListView<V>[]; value: V; onChange: (value: V) => void; label?: string }) {
+/**
+ * A page's views as chips; number keys 1–9 pick them (`useListKeys`'s `views`). The chosen one is a fill, not a box.
+ * `quiet`, in a side panel's header: the views as words, the chosen one in the foreground's ink and the rest faint, no
+ * fill at all, so a panel under the rail's tabs doesn't draw a second bar of tabs.
+ */
+export function ViewChips<V extends string>({ views, value, onChange, label = "Show", quiet = false }: { views: readonly ListView<V>[]; value: V; onChange: (value: V) => void; label?: string; quiet?: boolean }) {
   return (
-    <div role="tablist" aria-label={label} className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+    <div role="tablist" aria-label={label} className={cn("flex min-w-0 items-center overflow-x-auto", quiet ? "gap-0" : "gap-0.5")}>
       {views.map((view, index) => (
         <button
           key={view.value}
@@ -103,8 +107,10 @@ export function ViewChips<V extends string>({ views, value, onChange, label = "S
           title={index < 9 ? `${view.label} (${index + 1})` : view.label}
           onClick={() => onChange(view.value)}
           className={cn(
-            "pressable flex h-7 shrink-0 items-center gap-1.5 px-2 text-label font-medium transition-colors duration-100",
-            view.value === value ? "bg-fill-selected text-foreground" : "text-muted-foreground hover:bg-fill-hover hover:text-foreground"
+            "pressable flex shrink-0 items-center gap-1.5 text-label font-medium transition-colors duration-100",
+            quiet
+              ? cn("h-6 px-1.5", view.value === value ? "text-foreground" : "text-faint hover:text-muted-foreground")
+              : cn("h-7 px-2", view.value === value ? "bg-fill-selected text-foreground" : "text-muted-foreground hover:bg-fill-hover hover:text-foreground")
           )}
         >
           {view.label}
@@ -137,6 +143,7 @@ export function ListSection({
   folded = false,
   onFold,
   action,
+  dense = false,
   className,
   children,
   ...props
@@ -147,6 +154,8 @@ export function ListSection({
   folded?: boolean
   onFold?: () => void
   action?: ReactNode
+  /** A side panel's section: a shorter, fainter header over its rows. */
+  dense?: boolean
 }) {
   const heading = (
     <>
@@ -157,7 +166,7 @@ export function ListSection({
   )
   return (
     <section aria-label={label} data-list-section={label} data-folded={folded || undefined} className={cn("flex flex-col pt-3 first:pt-1", className)} {...props}>
-      <h2 className="group/heading flex h-8 items-center gap-1.5 text-label font-medium text-muted-foreground">
+      <h2 className={cn("group/heading flex items-center gap-1.5 text-label font-medium", dense ? "h-7 text-faint" : "h-8 text-muted-foreground")}>
         {onFold ? (
           <button type="button" aria-expanded={!folded} onClick={onFold} className="pressable flex h-full min-w-0 flex-1 items-center gap-1.5 px-2 text-left hover:text-foreground">
             {heading}
