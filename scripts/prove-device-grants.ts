@@ -28,6 +28,9 @@ import { assertScratchEnvironment, seedScratchHome } from "./scratch-harness-hom
  *   TURN <conversation>               another turn, for its control session   → TURNED
  *   END                               leave the account, stop, clean up
  *
+ * `AGENTS <a|b> <apex>` makes an Apex call (`mako:agents-list`) from that device on the other, as an Apex there would
+ * (`mako:device-trust-proof-call`, a proof's host only) → AGENTED {value|error}.
+ *
  * `a` runs with grants that last `--grant-ms` (a checkout's host only, `MAKO_DEVICE_GRANT_MS`) so one is seen to
  * expire, and checks each request it took a second time as a replay would come (`MAKO_DEVICE_TRUST_PROOF`).
  *
@@ -58,6 +61,7 @@ const tag = Array.from({ length: 5 }, () => String.fromCharCode(65 + randomInt(2
 const mako = join(process.cwd(), "packages", "host", "dist", "mako-host.js")
 const DescriptorSchema = z.array(z.object({ provider: z.string(), modes: z.array(z.object({ id: z.string(), access: z.string().optional() }).loose()).default([]) }).loose())
 const ActedSchema = z.record(z.string(), z.json())
+const DeviceIdSchema = z.object({ state: z.object({ device: z.object({ id: z.string() }).loose() }).loose() }).loose()
 const AnyJson = z.json()
 const AccountSchema = z.object({ state: z.object({ status: z.string(), connection: z.string().optional() }).loose() }).loose()
 
@@ -111,7 +115,7 @@ async function bring(device: Device): Promise<void> {
 }
 
 const a = makeDevice("a", `Proof Mac ${tag}`, { MAKO_DEVICE_GRANT_MS: values["grant-ms"], MAKO_DEVICE_TRUST_PROOF: "1" })
-const b = makeDevice("b", `Proof Box ${tag}`, {})
+const b = makeDevice("b", `Proof Box ${tag}`, { MAKO_DEVICE_TRUST_PROOF: "1" })
 const devices = { a, b }
 
 /** A cloud Thread from `a` at full access, its turn a long sleep, so its machine's control session stays granted. */
@@ -152,6 +156,13 @@ try {
             return say("AUDIT", { device: which ?? "", recent: AnyJson.parse(await device!.call!("mako:device-access", [])) })
           case "REPLAYS":
             return say("REPLAYS", { device: which ?? "", lines: (await readFile(join(device!.dataRoot, "devices", "replay-checks.jsonl"), "utf8").catch(() => "")).split("\n").filter(Boolean) })
+          case "AGENTS": {
+            // An Apex on `which` driving its Fins on the other device: signed there, relayed by the account, checked here.
+            const other = which === "a" ? b : a
+            const id = DeviceIdSchema.parse(await other.call!("mako:cloud-account", [])).state.device.id
+            const answered = await device!.call!("mako:device-trust-proof-call", [id, "mako:agents-list", rest[0] ?? "proof-apex"]).then((value) => ({ value }), (error: Error) => ({ error: error.message }))
+            return say("AGENTED", { device: which ?? "", ...answered })
+          }
           case "THREAD":
             return say("THREAD", { conversation: await cloudThread() })
           case "TURN":
