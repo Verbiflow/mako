@@ -249,6 +249,11 @@ function endStream(fail?: ScriptedReply["fail"]): Buffer {
 export async function scriptedWindsurf(options: Pick<ScriptedModelOptions, "reply" | "aside" | "pace" | "sent"> & {
   /** A request that waits for other steps before it takes its own (`Script.waits`), held until it no longer does. */
   waits?: (heard: string) => boolean
+  /**
+   * The team lets its members' Devin connect MCP servers (`allow_mcp_servers`, field 1 of `GetCliTeamSettings`'s
+   * reply): an empty reply leaves it off, and Devin 3000.10.23 then connects none of the servers it's configured with.
+   */
+  allowsMcp?: boolean
 }) {
   const requests: ScriptedRequest[] = []
   const heardLog: string[] = []
@@ -274,7 +279,7 @@ export async function scriptedWindsurf(options: Pick<ScriptedModelOptions, "repl
       const method = path.split("/").pop()
       if (method !== "GetChatMessage") {
         response.writeHead(200, { "content-type": "application/proto" })
-        return void response.end(method === "GetCliModelConfigs" ? modelConfigs() : undefined)
+        return void response.end(method === "GetCliModelConfigs" ? modelConfigs() : method === "GetCliTeamSettings" && options.allowsMcp ? Buffer.from([0x08, 0x01]) : undefined)
       }
       const body = connectMessage(Buffer.concat(chunks), requestEncoding(request.headers))
       const { system, messages } = conversation(protoFields(body))

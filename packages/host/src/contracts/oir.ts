@@ -66,10 +66,11 @@ export function oirCarriers(capabilities: LayerCapabilities): OirCarriers {
     policy: blocks,
     role: { kind: "note", how: "standing lines of Mako's note, and a Fin's brief as its first message" },
     routes: blocks,
+    // What the harness doesn't show of them goes with Mako's blocks, in its slot or its note (`carriedBlocks`).
     server: shown?.kind === "unread"
-      ? { kind: "note", how: "the server block in Mako's note, since the harness never shows server instructions" }
+      ? { kind: blocks.kind === "slot" ? "slot" : "note", how: "the server block beside Mako's blocks, since the harness never shows server instructions" }
       : shown?.kind === "cut"
-        ? { kind: "server", how: `the server's first ${shown.at} characters, and the rest in Mako's note` }
+        ? { kind: "server", how: `the server's first ${shown.at} characters, and the rest beside Mako's blocks` }
         : { kind: "server", how: "the server's instructions, which the harness shows" },
     environment: { kind: "note", how: "standing lines of Mako's note" },
     tools: { kind: "listing", how: capabilities.toolServing.kind === "native" ? capabilities.toolServing.how : "Mako's HTTP MCP" },

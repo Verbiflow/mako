@@ -4,11 +4,14 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
 import { ALWAYS_LOADED_TOOLS, MAKO_THREAD_SERVER, withoutInstructions } from "@mako/host/contracts/mcp-reach"
-import { MAKO_SERVER_INSTRUCTIONS, primerBlocks, primerText, serverTailBlock } from "@mako/host/contracts/primer"
+import { carriedBlocks, MAKO_SERVER_INSTRUCTIONS, primerBlocks, primerText, serverTailBlock } from "@mako/host/contracts/primer"
+import type { LayerCapabilities } from "@mako/host/contracts/mako-layer"
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "@mako/host/contracts/report-actions"
 import { makoNote } from "@mako/host/conversations/mako-note"
 import { registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { registerThreadTools } from "@mako/host/conversations/thread-move-tool"
+import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
+import { claudeLayer } from "@mako/host/harnesses/claude/layer"
 import { codexLayer } from "@mako/host/harnesses/codex/layer"
 import { DEVIN_LAYER } from "@mako/host/harnesses/devin/layer"
 import { GROK_LAYER } from "@mako/host/harnesses/grok/layer"
@@ -86,15 +89,19 @@ const off = codexLayer.apply(layerOf({ conversationTools: tools, primer: false }
 assert.equal(off.servers.find((server) => server.name === MAKO_THREAD_SERVER)?.url, tools.makoUrl, "with no primer Codex reads them from the server")
 // Devin never shows the model a server's instructions, so its note carries them; Cursor reads the server, Grok its start.
 assert.equal(DEVIN_LAYER.serverInstructions?.kind, "unread")
-const standing = async (serverUnread: boolean) => {
-  const note = await makoNote({ cloudMachine: false, launchedWith: () => undefined, controlLine: () => undefined, ownSlot: () => false, serverUnread: () => serverUnread, notices: () => [] })("b", "c", { role: "thread" })
+const standing = async (layer: LayerCapabilities) => {
+  const note = await makoNote({ cloudMachine: false, launchedWith: () => undefined, controlLine: () => undefined, ownSlot: () => false, layer: () => layer, notices: () => [] })("b", "c", { role: "thread" })
   return note.standing
 }
-assert.equal((await standing(true))["server"], MAKO_SERVER_INSTRUCTIONS, "Devin's note carries the server's instructions")
-assert.equal((await standing(false))["server"], undefined, "a harness that reads the server hears them there only")
+assert.equal((await standing(DEVIN_LAYER))["server"], MAKO_SERVER_INSTRUCTIONS, "Devin's note carries the server's instructions")
+assert.equal((await standing(claudeLayer.capabilities))["server"], undefined, "a harness that reads the server hears them there only")
+// Antigravity lists a server's tools and leaves its instructions in a file the model reads only if it chooses
+// (`<appDataDir>/mcp/<server>/instructions.md`, agy 1.5.19 and 1.5.22): its own slot carries them beside Mako's blocks.
+assert.equal(antigravityAcp.layer.serverInstructions?.kind, "unread")
+assert.deepEqual(carriedBlocks(antigravityAcp.layer).map((block) => block.id), ["server", "unchecked"])
 // Grok shows only the start: its note carries every line past the cut, whole, and nothing it already read.
 assert.equal(GROK_LAYER.serverInstructions?.kind === "cut" && GROK_LAYER.serverInstructions.at, GROK_INSTRUCTIONS_CUT)
-const grokNote = (await makoNote({ cloudMachine: false, launchedWith: () => undefined, controlLine: () => undefined, ownSlot: () => false, serverCut: () => GROK_INSTRUCTIONS_CUT, notices: () => [] })("b", "c", { role: "thread" })).standing["server"]
+const grokNote = (await standing(GROK_LAYER))["server"]
 assert.ok(grokNote && grokNote.length < MAKO_SERVER_INSTRUCTIONS.length, "Grok hears the tail only")
 assert.ok(MAKO_SERVER_INSTRUCTIONS.slice(0, GROK_INSTRUCTIONS_CUT).includes(grokNote.slice(0, 40)), "the tail picks up from the sentence the cut falls in")
 assert.ok(MAKO_SERVER_INSTRUCTIONS.endsWith(grokNote), "and runs to the end")
@@ -147,10 +154,8 @@ process.stdout.write(`mako instructions: ${MAKO_INSTRUCTIONS.length} of ${CLAUDE
 // OIR: every harness gets every layer, each by a carrier its adapter declares; a missing one is named here, on purpose.
 {
   const { OIR_LAYERS, oirCarriers } = await import("@mako/host/contracts/oir")
-  const { claudeLayer } = await import("@mako/host/harnesses/claude/layer")
   const { cursorLayer } = await import("@mako/host/harnesses/cursor/layer")
   const { opencodeLayer } = await import("@mako/host/harnesses/opencode/layer")
-  const { antigravityAcp } = await import("@mako/host/harnesses/antigravity/acp")
   const harnesses = { claude: claudeLayer.capabilities, codex: codexLayer.capabilities, cursor: cursorLayer.capabilities, opencode: opencodeLayer.capabilities, grok: GROK_LAYER, devin: DEVIN_LAYER, antigravity: antigravityAcp.layer }
   // Antigravity's ACP offers no hook before a call: its refusals are words, the unchecked block.
   const KNOWN_GAPS = new Set<string>()
@@ -164,10 +169,10 @@ process.stdout.write(`mako instructions: ${MAKO_INSTRUCTIONS.length} of ${CLAUDE
       else assert.ok(!KNOWN_GAPS.has(`${harness}:${layer.id}`), `${harness}:${layer.id} has a carrier now; take it off KNOWN_GAPS`)
     }
   }
-  const { UNCHECKED_CALLS, uncheckedBlocks } = await import("@mako/host/contracts/primer")
-  assert.deepEqual(uncheckedBlocks(antigravityAcp.layer.interception), [{ id: "unchecked", text: UNCHECKED_CALLS }])
-  assert.deepEqual(uncheckedBlocks(claudeLayer.capabilities.interception), [])
-  const uncheckedNote = (await makoNote({ cloudMachine: false, launchedWith: () => undefined, controlLine: () => undefined, ownSlot: () => false, unchecked: () => true, notices: () => [] })("b", "c", { role: "thread" })).standing
+  const { UNCHECKED_CALLS } = await import("@mako/host/contracts/primer")
+  assert.deepEqual(carriedBlocks({ interception: antigravityAcp.layer.interception }), [{ id: "unchecked", text: UNCHECKED_CALLS }])
+  assert.deepEqual(carriedBlocks(claudeLayer.capabilities), [])
+  const uncheckedNote = (await makoNote({ cloudMachine: false, launchedWith: () => undefined, controlLine: () => undefined, ownSlot: () => false, layer: () => ({ ...claudeLayer.capabilities, interception: antigravityAcp.layer.interception }), notices: () => [] })("b", "c", { role: "thread" })).standing
   assert.equal(uncheckedNote["unchecked"], UNCHECKED_CALLS, "a harness Mako can't check hears its refusals as rules")
   for (const route of ["worktree_move", "pull_request_merge", "agents_start", "app_start", "wait", "osascript"]) assert.ok(UNCHECKED_CALLS.includes(route), route)
   console.log(`OIR: ${OIR_LAYERS.length} layers on ${Object.keys(harnesses).length} harnesses, every one carried`)

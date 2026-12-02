@@ -91,6 +91,7 @@ export async function installStandIn({ load, providerHost, context, store }) {
     layer: {
       instructions: { kind: "fallback", via: "prompt-note", loses: "The stand-in agent has no slot for instructions of its own." },
       toolServing: { kind: "native", via: "http-mcp", how: "`session/new` MCP servers, the grant as a bearer header", inUse: true },
+      environment: { kind: "native", via: "process-env", how: "the agent process's environment", inUse: true },
       removal: { kind: "absent", reason: "The stand-in agent has one tool and no switch for it." },
       interception: { kind: "absent", reason: "The stand-in agent takes no hooks." },
       subagents: { kind: "absent", reason: "The stand-in agent starts no subagents." },

@@ -1,11 +1,9 @@
 import { failureEvidenceOf, providerTextEvidence } from "../../../contracts/provider-failure.js"
 import type { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../../contracts/native-prompt-identity.js"
-import { applyControlEnvironment } from "../../../base/control-launch.js"
 import { launchContext, observeNativeIdentity, reportedIdentity, reportedRuntime } from "../../../base/execution-context.js"
 import { NO_NATIVE_EXCLUSION } from "../../../contracts/execution-context.js"
 import { untilStopped } from "../../../contracts/live-side-questions.js"
-import { applyThreadEnvironment } from "../../../workspaces/index.js"
 import { handOff, preparePrompt, preparePromptAsync, TurnInProgressError } from "../../prompt-dispatch.js"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -51,7 +49,7 @@ import type {
 } from "./wire.js"
 import { cursorSdkExitReason } from "./wire.js"
 import type { CursorCheckpointCollector } from "./checkpoint-collector.js"
-import { layerOf } from "../../mako-layer.js"
+import { applyLayerEnvironment, layerOf } from "../../mako-layer.js"
 import { cursorLayer } from "../layer.js"
 
 /** What a live conversation needs from its child beyond a probe. */
@@ -705,8 +703,7 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
       const launch = await trace.step("account", () => dependencies.auth.childLaunch(options.accountLaunch.env))
       const accountEnvironment = launch.env
       const env = { ...accountEnvironment }
-      applyControlEnvironment(env, options.conversationTools?.control)
-      applyThreadEnvironment(env, options.threadEnvironment)
+      applyLayerEnvironment(env, options)
       const agentId = options.resume ?? options.conversationId
       const stateRoot = dependencies.stateRoot()
       const spawn: CursorSdkSpawnOptions = {

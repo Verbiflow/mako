@@ -32,6 +32,8 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
 - **Server.** The harness reads the server block from the `mako` server. The exceptions:
   - Codex gets it in developer context instead, since Codex repeats server instructions into every tool lookup.
   - Devin never shows server instructions (`unread`), so the note carries the block.
+  - Antigravity lists each server's tools but leaves its instructions in a file the model reads only if it chooses
+    (`unread`), so its system prompt carries the block beside Mako's others (the note does where it offers no slot).
   - Grok shows only the first 2,047 characters (`cut`), so the note carries the rest, starting at the sentence the
     cut falls in (`serverTailBlock`).
 - **Calls.** Each harness's interception answers its calls: Claude's and Codex's pre-tool hooks, OpenCode's plugin,

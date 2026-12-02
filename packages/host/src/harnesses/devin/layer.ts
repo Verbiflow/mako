@@ -3,7 +3,8 @@ import type { LayerCapabilities } from "../../contracts/mako-layer.js"
 /** How Devin takes the Mako layer, through Mako's ACP driver (`acpLayer`). */
 export const DEVIN_LAYER: LayerCapabilities = {
   instructions: { kind: "fallback", via: "prompt-note", loses: "they arrive in Mako's note ahead of the person's message, in the user's voice, whole once per transcript and then only as they change: ACP has no slot of its own for them" },
-  toolServing: { kind: "native", via: "http-mcp", how: "MCP servers in the launch's own `mcp_config.json`, the grant as a bearer header", inUse: true },
+  toolServing: { kind: "native", via: "http-mcp", how: "MCP servers in the launch's own `mcp_config.json`, the grant as a bearer header", inUse: true, verified: { version: "3000.16.11", how: "`npm run harness:layer`, 2026-12-02: its model was offered both servers and its call reached Mako's server" } },
+  environment: { kind: "native", via: "process-env", how: "the `devin acp` process's environment, which its commands inherit", inUse: true, verified: { version: "3000.16.11", how: "`npm run harness:layer`, 2026-12-02: its shell had the Thread's values and Git's `core.hooksPath`" } },
   removal: { kind: "native", via: "config-switch", how: "`subagents_enabled: false` in the launch's copy of the person's `config.json`, which takes out spawning only; any other native tool falls back to interception", inUse: true },
   interception: { kind: "native", via: "pre-tool-hook", how: "hooks appended to the person's own in the launch's copy of `config.json`, posting each call to Mako", inUse: true },
   subagents: { kind: "fallback", via: "words", loses: "Devin declares no agents Mako can define; the instructions say when to start a Fin" },

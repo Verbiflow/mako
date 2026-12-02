@@ -11,6 +11,27 @@ import type { RoutedThread } from "./native-routing.js"
  * the same cases. Model connections are the driver's own declaration
  * (`ProviderLiveDriver.modelRoutes`, `contracts/model-routes.ts`).
  *
+ * What every agent gets, on a Mac and on a cloud machine alike (both run
+ * this host's drivers):
+ * - Mako's MCP servers, `mako` and `mako-computer` (`MakoLayer.servers`),
+ *   beside the person's own;
+ * - Mako's instructions (`MakoLayer.instructions`), in the harness's own slot
+ *   or Mako's note, with what its reach leaves Mako to say (`carriedBlocks`);
+ * - the Thread's environment, its `MAKO_*` values and the attribution hooks
+ *   Git reads from `GIT_CONFIG_*` (`applyLayerEnvironment`), on the harness's
+ *   process, so every command it runs has them;
+ * - no skills of Mako's own: the person's skills load as the harness loads
+ *   them, and one it can't load is handed over in the prompt (`skill-reach.ts`).
+ *
+ * Adding a harness: declare its `LayerCapabilities` on its live driver
+ * (`ProviderLiveDriver.layer`). An ACP agent declares them on its source
+ * (`ProviderAcpSource.layer`) and Mako's ACP driver applies the layer
+ * (`acpLayer`); any other driver writes a `LayerAdapter` whose `apply` turns
+ * the layer into its launch options, and calls `applyLayerEnvironment` on the
+ * process it starts. Then add it to `scripts/test-mako-layer.ts`, which fails
+ * for a registered harness without a delivery case, and prove it on the real
+ * build with `npm run harness:layer -- <harness>`.
+ *
  * The registries below are the only lists to extend: a new Mako tool
  * family, native capability or instruction block is one entry, and every
  * adapter reads it from here.
@@ -130,7 +151,10 @@ export type LayerSupport<Via extends string> =
 export interface LayerCapabilities {
   /** Where Mako's instructions go. Never a slot that replaces the vendor's own prompt. */
   instructions: LayerSupport<"system-append" | "developer-context" | "instructions-file" | "agent-prompt">
+  /** How Mako's servers reach the model, beside the person's own. Must be native: a harness without them has none of Mako's tools. */
   toolServing: LayerSupport<"in-process" | "http-mcp" | "stdio-mcp">
+  /** How the Thread's environment (`applyLayerEnvironment`) reaches the commands the agent runs. */
+  environment: LayerSupport<"process-env">
   /** Taking a native tool out of what the model is offered, at launch. */
   removal: LayerSupport<"tool-list" | "config-switch" | "environment-switch">
   /** Answering a native call as it's made: a note naming Mako's tool (the call goes on), or a refusal where the replacement says so. */

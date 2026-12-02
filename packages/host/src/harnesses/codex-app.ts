@@ -3,10 +3,8 @@ import type { ProviderFailureEvidence } from "../contracts/provider-failure-evid
 import { codexPersonCodeRuns } from "./codex/person-code.js"
 import { failureEvidenceOf, providerExitEvidence } from "../contracts/provider-failure.js"
 import { answersId, type PrefetchLaunch } from "./start-prefetch.js"
-import { applyControlEnvironment } from "../base/control-launch.js"
 import { launchContext, observeNativeIdentity, reportedIdentity, reportedRuntime } from "../base/execution-context.js"
 import { CODEX_NATIVE_IDENTITY } from "./codex/live-driver.js"
-import { applyThreadEnvironment } from "../workspaces/index.js"
 import { join } from "node:path"
 import { CodexPermissionObserver, codexApprovalEnvironment } from "./codex/permission-observer.js"
 import type { ApprovalSubmission } from "../contracts/approval-response.js"
@@ -86,7 +84,7 @@ import type { McpRegistrySnapshot } from "../contracts/mcp-skills-integrations.j
 import { createLiveEngine } from "./live-engine.js"
 import { codexLayer } from "./codex/layer.js"
 import { codexCallsConfig, codexRoutingConfig, type CodexCallGate } from "./codex/routing.js"
-import { layerOf } from "./mako-layer.js"
+import { applyLayerEnvironment, layerOf } from "./mako-layer.js"
 import type { RoutedThread } from "../contracts/native-routing.js"
 import { approvalRoot, type HarnessContext } from "./host.js"
 
@@ -221,8 +219,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     const { env, account: configuredAccount } = options.accountLaunch
     if (options.conversationTools)
       env.MAKO_CONVERSATIONS_TOKEN = options.conversationTools.token
-    applyControlEnvironment(env, options.conversationTools?.control)
-    applyThreadEnvironment(env, options.threadEnvironment)
+    applyLayerEnvironment(env, options)
     const executable = await trace.step("runtime-discovery", () => resolveCodexExecutable(env, executables))
     if (!executable) throw new Error("Codex is not installed")
     const launch = await trace.step("runtime-discovery", () => codexChildLaunch(env, executable))
