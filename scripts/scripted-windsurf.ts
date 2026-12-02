@@ -213,10 +213,11 @@ interface ReplyMessage { bytes: Buffer; text?: string }
  * label 1, supports_images 5, max_tokens 18, model_uid 22): the model Devin
  * 3000.11.205 picks when it is offered none, with the context window and
  * image support a catalog states, which Devin reports to its client.
+ * Devin 3000.16.11 asks its model nothing until the catalog names one.
  */
 const SERVED = { uid: "swe-1-6-fast", label: "SWE-1.6 Fast", window: 256_000 }
 
-function modelConfigs(): Buffer {
+export function modelConfigs(): Buffer {
   return write.bytes(1, message(write.text(1, SERVED.label), write.number(5, 1), write.number(18, SERVED.window), write.text(22, SERVED.uid)))
 }
 

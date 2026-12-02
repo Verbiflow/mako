@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.14.30821"
+    "version": "3000.16.11"
   },
   "about": "Read notes.md and tell me the release day. Don't run commands. / /compact / Without reading anything, which day did notes.md name? A turn, a manual compaction, then a turn that leans on the summary.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#fifth-bagel",
+      "path": ".local/share/devin/cli/sessions.db#frill-marquess",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/91b0f622-8fef-4d34-ba1a-5a8315428b7c.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/19cafd97-7c27-4470-aa78-9ff8fa41fc79.db",
       "known": [
         {
           "side": "-",
