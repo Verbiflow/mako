@@ -95,8 +95,6 @@ export interface Prefs {
   wrapDiff: boolean
   /** How Files lists changes: the folded tree, or one row per folder with its files under it. */
   filesView: "tree" | "folders"
-  /** Changes keeps test files (`lib/test-files.ts`) out of its list, counted on one quiet line that shows them. */
-  foldTestFiles: boolean
   /** New Threads start in their own Git worktree instead of the project folder. */
   newThreadsInWorktree: boolean
   /** Where Open project clones repositories and makes new projects; unset, where most recent projects are. */
@@ -205,7 +203,6 @@ const defaults: Prefs = {
   diffStyle: "unified",
   wrapDiff: false,
   filesView: "tree",
-  foldTestFiles: false,
   commitAnalysis: "fast",
   usageMetric: "cost",
   usageWindow: "month",
@@ -461,7 +458,6 @@ function parsePrefs(value: JsonValue): Prefs | null {
     diffStyle: readChoice(value.diffStyle, ["unified", "split"], defaults.diffStyle),
     wrapDiff: readBoolean(value.wrapDiff, defaults.wrapDiff),
     filesView: readChoice(value.filesView, ["tree", "folders"], defaults.filesView),
-    foldTestFiles: readBoolean(value.foldTestFiles, defaults.foldTestFiles),
     commitAnalysis: readChoice(value.commitAnalysis, ["fast", "deep"], defaults.commitAnalysis),
     usageMetric: readChoice(value.usageMetric, ["cost", "tokens"], defaults.usageMetric),
     usageWindow: readChoice(value.usageWindow, USAGE_WINDOWS, defaults.usageWindow),

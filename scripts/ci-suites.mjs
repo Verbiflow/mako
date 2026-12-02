@@ -55,7 +55,6 @@ const SUITES = [
   "test:fin-view-keeps-ui",
   "test:fins-fresh-on-return-ui",
   "test:inbox-ui",
-  "test:changes-steps-ui",
   "test:moves-ui",
   "test:opening-send-ui",
   "test:sync-status-ui",

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { getSingularPatch, parseDiffFromFile, type CodeViewDiffItem, type DiffLineAnnotation, type FileDiffMetadata, type SelectedLineRange } from "@pierre/diffs"
 import { CodeView, type CodeViewHandle, type CodeViewReactOptions } from "@pierre/diffs/react"
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, Columns2Icon, CopyIcon, EllipsisIcon, FileIcon as PageIcon, GitBranchIcon, GitCommitHorizontalIcon, Maximize2Icon, MessageSquareIcon, PencilIcon, RefreshCwIcon, Undo2Icon, WrapTextIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, Columns2Icon, CopyIcon, EllipsisIcon, FileIcon as PageIcon, GitBranchIcon, GitCommitHorizontalIcon, Maximize2Icon, MessageSquareIcon, PencilIcon, RefreshCwIcon, Undo2Icon, WrapTextIcon } from "lucide-react"
 import { countedChanges, type TurnChangeLines } from "@mako/host/contracts/turn-changes"
 import type { TurnFileWriters, TurnUndoScope } from "@mako/host/contracts/turn-review"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
@@ -9,7 +9,6 @@ import { ImageThumbs } from "@/components/inspector/binary-diff"
 import { Annotation, GutterAdd } from "@/components/inspector/review"
 import { TurnUndoDialog } from "@/components/inspector/turn-undo"
 import { WriterRow } from "@/components/inspector/turn-writers"
-import { FoldedTests } from "@/components/inspector/folded-tests"
 import { PickedDiffLines } from "@/components/inspector/diff-line-pick"
 import { useCommentTarget } from "@/components/inspector/comment-target"
 import { isPickEnd, pickEnd, workspacePath } from "@/lib/line-comments"
@@ -21,7 +20,6 @@ import { SearchSelect } from "@/components/ui/search-select"
 import { DIFF_THEME } from "@/lib/diff-theme"
 import { HighlightPool } from "@/lib/highlight-pool"
 import { binarySizes } from "@/lib/git-binary"
-import { foldTestFiles } from "@/lib/test-files"
 import { anyUnsure, fileRoot, recordedTurnChanges, type Unsure } from "@/lib/turn-changes"
 import { undoneWords } from "@/lib/turn-undone"
 import { formatTime } from "@/lib/format"
@@ -36,7 +34,7 @@ import { discardFiles } from "@/state/git-discard"
 import { useGitHub } from "@/state/github"
 import { setPref, usePrefs } from "@/state/prefs"
 import { review, useReview } from "@/state/review"
-import { offerTurnSteps, releaseReviewTurn, requestedTurn, useReviewScope, type TurnScope } from "@/state/review-scope"
+import { releaseReviewTurn, requestedTurn, useReviewScope, type TurnScope } from "@/state/review-scope"
 import { actions, useSession } from "@/state/session"
 import { createHook, createStore } from "@/state/store"
 import { viewer } from "@/state/viewer"
@@ -279,59 +277,12 @@ export function ReviewStream({ files, workspace, staged, onReviewInCenter }: { f
   const base = read?.key === key ? read.base : undefined
   const load = loader(scope, base, only)
   const writers = scope.kind === "turn" && !only ? (path: string) => acp.turnWriters(scope.conversation, scope.requestId, path) : undefined
-
-  // Turn by turn: the open conversation's turns that changed files here, the one shown placed among them.
-  const turns = useTurns(workspace)
-  const at = scope.kind === "turn" ? turns.findIndex((turn) => turn.scope.requestId === scope.requestId) : -1
-  // Newest first: the earlier turn is the next one down the list. From another scope, Earlier is the last turn.
-  const turnBy = useCallback((by: 1 | -1) => (at === -1 ? (by === -1 ? turns[0] : undefined) : turns[at - by]), [at, turns])
-  const stepTurn = useCallback((by: 1 | -1): boolean => {
-    const next = turnBy(by)
-    if (next) choose(next.scope)
-    return Boolean(next)
-  }, [choose, turnBy])
-  const stepping = useRef(stepTurn)
-  useLayoutEffect(() => {
-    stepping.current = stepTurn
-  })
-  const offered = turns.length > 0
-  useEffect(() => (offered ? offerTurnSteps((by) => stepping.current(by)) : undefined), [offered])
-  // A step taken from the keyboard leaves the keys in the stream it brings.
-  const [keyed, setKeyed] = useState<string | null>(null)
-  const stepFromKeys = useCallback((by: 1 | -1) => {
-    const next = turnBy(by)
-    if (next) {
-      setKeyed(scopeKey(next.scope))
-      choose(next.scope)
-    }
-    return Boolean(next)
-  }, [choose, turnBy])
-  const steps = at !== -1 && turns.length > 1 ? <TurnSteps number={turns[at]!.number} count={turns.length} prompt={turns[at]!.scope.prompt} onStep={stepTurn} /> : null
-
   const picker = <ScopePicker scope={scope} workspace={workspace} onChoose={choose} />
-  const bar = scope.kind === "turn" ? <TurnBar scope={scope} only={only} onOnly={(on) => setOnlyFor(on ? key : null)} steps={steps} /> : null
-  if (shown === undefined || (scope.kind === "since" && shown && !base)) return <ScopeMessage picker={picker} bar={bar} text="Reading…" />
-  if (shown === null) return <ScopeMessage picker={picker} bar={bar} text={unreadScope(scope)} />
-  if (shown.length === 0 && scope.kind === "turn") return <ScopeMessage picker={picker} bar={bar} text="That turn changed no files." />
-  return <ReviewFiles key={only ? `${key}:only` : key} files={shown} workspace={workspace} staged={scope.kind === "uncommitted" ? staged : 0} scope={scope} picker={picker} bar={bar} load={load} writers={writers} only={only} onReviewInCenter={onReviewInCenter} onStepTurn={offered ? stepFromKeys : undefined} focusOnMount={keyed === key} />
-}
-
-/**
- * "Turn 3 of 7" among the turns that changed files here, between Earlier and Later; `[` and `]` in the stream, and
- * ⌥[ and ⌥] anywhere in the window, step the same way.
- */
-function TurnSteps({ number, count, prompt, onStep }: { number: number; count: number; prompt: string; onStep: (by: 1 | -1) => void }) {
-  return (
-    <div role="group" aria-label="Turns" data-turn-steps={`${number}/${count}`} className="flex shrink-0 items-center">
-      <IconAction label="Earlier turn" keys={["["]} size="xs" disabled={number <= 1} data-turn-step="earlier" onClick={() => onStep(-1)}>
-        <ChevronLeftIcon />
-      </IconAction>
-      <span role="status" title={prompt || undefined} className="tabular px-0.5 text-muted-foreground">{`Turn ${number} of ${count}`}</span>
-      <IconAction label="Later turn" keys={["]"]} size="xs" disabled={number >= count} data-turn-step="later" onClick={() => onStep(1)}>
-        <ChevronRightIcon />
-      </IconAction>
-    </div>
-  )
+  if (shown === undefined || (scope.kind === "since" && shown && !base)) return <ScopeMessage picker={picker} text="Reading…" />
+  if (shown === null) return <ScopeMessage picker={picker} text={unreadScope(scope)} />
+  if (shown.length === 0 && scope.kind === "turn") return <ScopeMessage picker={picker} text="That turn changed no files." />
+  const bar = scope.kind === "turn" ? <TurnBar scope={scope} only={only} onOnly={(on) => setOnlyFor(on ? key : null)} /> : null
+  return <ReviewFiles key={only ? `${key}:only` : key} files={shown} workspace={workspace} staged={scope.kind === "uncommitted" ? staged : 0} scope={scope} picker={picker} bar={bar} load={load} writers={writers} only={only} onReviewInCenter={onReviewInCenter} />
 }
 
 /**
@@ -399,12 +350,11 @@ function TurnCounts({ files, insertions, deletions, unsure }: { files: number; i
  * each diff with every other writer's change on both sides, and undoing the
  * turn, or every change of the Thread, keeping everyone else's lines.
  */
-function TurnBar({ scope, only, onOnly, away = false, steps }: { scope: TurnScope; only: boolean; onOnly: (on: boolean) => void; away?: boolean; steps?: ReactNode }) {
+function TurnBar({ scope, only, onOnly, away = false }: { scope: TurnScope; only: boolean; onOnly: (on: boolean) => void; away?: boolean }) {
   const [undo, setUndo] = useState<TurnUndoScope | null>(null)
   const undone = useTurnRequest(scope)?.undone
   return (
-    <div data-turn-bar="" className={cn("flex h-8 shrink-0 items-center gap-2 pr-1.5 text-label", steps ? "pl-1" : "pl-2.5")}>
-      {steps}
+    <div data-turn-bar="" className="flex h-8 shrink-0 items-center gap-2 pr-1.5 pl-2.5 text-label">
       <label className="pressable flex min-w-0 cursor-pointer items-center gap-2 text-muted-foreground hover:text-foreground">
         <Toggle label="Only this thread's lines" on={only} onChange={() => onOnly(!only)} />
         <span className="truncate">Only this thread's lines</span>
@@ -489,20 +439,18 @@ function loader(scope: Scope, base: string | undefined, only: boolean): (path: s
   return (path) => gitActions.diff(path)
 }
 
-function ScopeMessage({ picker, bar, text }: { picker: ReactNode; bar?: ReactNode; text: string }) {
+function ScopeMessage({ picker, text }: { picker: ReactNode; text: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-7 shrink-0 items-center gap-2 px-1.5 text-label text-faint">{picker}</div>
-      {bar}
       <p role="status" className="p-3 text-label text-faint">{text}</p>
     </div>
   )
 }
 
-/** A turn the scope menu offers: its scope, its place among the turns that changed files here, and what it changed. */
+/** A turn the scope menu offers: its scope, its place among the conversation's prompts, and what it changed here. */
 interface TurnChoice {
   scope: TurnScope
-  /** Its place among the turns that changed files here, oldest first: "Turn 3 of 7". */
   number: number
   /** Files, and net lines, the turn's record counts as its own in this repository; null for a turn read from its checkpoints. */
   files: number | null
@@ -531,7 +479,7 @@ function useTurns(workspace: string): TurnChoice[] {
     const held = byWorkspace.get(workspace)
     if (held !== undefined) return held
     const rows: string[] = []
-    requests.forEach((request) => {
+    requests.forEach((request, index) => {
       const counted = countedChanges(request.changes)
       const before = request.snapshots?.before
       const words = turnWords(requests, request)
@@ -539,9 +487,9 @@ function useTurns(workspace: string): TurnChoice[] {
         if (!counted.files.some((file) => fileRoot(file) === workspace)) return
         // The turn's own, as its line and its header count them; files not sure whose apart.
         const here = recordedTurnChanges(request.changes, workspace)!
-        rows.push([live.key, request.id, rows.length + 1, here.files, here.insertions ?? 0, here.deletions ?? 0, here.unsure.lines, here.unsure.files, words].join("\t"))
+        rows.push([live.key, request.id, index + 1, here.files, here.insertions ?? 0, here.deletions ?? 0, here.unsure.lines, here.unsure.files, words].join("\t"))
       } else if (before?.kind === "ready" && request.snapshots?.after?.kind === "ready" && before.snapshot.scope === workspace) {
-        rows.push([live.key, request.id, rows.length + 1, -1, 0, 0, 0, 0, words].join("\t"))
+        rows.push([live.key, request.id, index + 1, -1, 0, 0, 0, 0, words].join("\t"))
       }
     })
     const joined = rows.reverse().join("\n")
@@ -673,7 +621,7 @@ function ScopeItem({ on, title, detail, mono = false, onSelect }: { on: boolean;
  * visible ones do. A status change re-reads only the files in view, and the
  * old diff stays up until the new one lands.
  */
-function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, load, writers, only, onReviewInCenter, onStepTurn, focusOnMount = false, away = false }: {
+function ReviewFiles({ files, workspace, staged, scope, picker, bar, load, writers, only, onReviewInCenter, away = false }: {
   files: readonly GitFile[]
   workspace: string
   staged: number
@@ -687,17 +635,10 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
   /** The diffs show only the turn's own lines. */
   only?: boolean
   onReviewInCenter?: () => void
-  /** `[` and `]`: the earlier or later turn. */
-  onStepTurn?: (by: 1 | -1) => boolean
-  /** Brought by a step from the keyboard: the stream takes the keys. */
-  focusOnMount?: boolean
   /** The checkout isn't this window's (`TurnReview`): nothing to open, refresh or review in the center here. */
   away?: boolean
 }) {
   const target = useCommentTarget()
-  // Test files folded out of the list, when the person keeps them so; the header still counts every file.
-  const foldTests = usePrefs((prefs) => prefs.foldTestFiles)
-  const { shown: files, folded } = useMemo(() => foldTestFiles(changed, foldTests), [changed, foldTests])
   const diffStyle = usePrefs((prefs) => prefs.diffStyle)
   const wrapDiff = usePrefs((prefs) => prefs.wrapDiff)
   const marks = useViewed((state) => state.marks)
@@ -927,18 +868,9 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     return true
   }
 
-  useEffect(() => {
-    if (focusOnMount && (!document.activeElement || document.activeElement === document.body)) stream.current?.focus({ preventScroll: true })
-  }, [focusOnMount])
-
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return
     if (event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable=true]")) return
-    if ((event.key === "[" || event.key === "]") && onStepTurn) {
-      event.preventDefault()
-      onStepTurn(event.key === "[" ? -1 : 1)
-      return
-    }
     if (event.key === "j" || event.key === "k") {
       event.preventDefault()
       step(event.key === "j" ? 1 : -1)
@@ -951,9 +883,9 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
 
   const anyOpen = files.some((file) => isOpen(file, entries.get(file.path)))
   const setAll = (open: boolean) => setOpened(new Map(files.map((file) => [file.path, open])))
-  const counted = changed.every((file) => changedLines(file) !== null)
-  const insertions = changed.reduce((sum, file) => sum + (file.insertions ?? 0), 0)
-  const deletions = changed.reduce((sum, file) => sum + (file.deletions ?? 0), 0)
+  const counted = files.every((file) => changedLines(file) !== null)
+  const insertions = files.reduce((sum, file) => sum + (file.insertions ?? 0), 0)
+  const deletions = files.reduce((sum, file) => sum + (file.deletions ?? 0), 0)
   const jumpOptions = useMemo(() => files.map((file) => {
     const slash = file.path.lastIndexOf("/")
     return { value: file.path, label: file.path.slice(slash + 1), detail: slash > 0 ? file.path.slice(0, slash) : undefined, keywords: file.path }
@@ -979,7 +911,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
         ) : (
           <>
             <span role="status" className="tabular min-w-0 truncate text-muted-foreground">
-              {`${changed.length} ${changed.length === 1 ? "file" : "files"}`}
+              {`${files.length} ${files.length === 1 ? "file" : "files"}`}
               {staged > 0 ? <span className="text-faint">{` · ${staged} staged`}</span> : null}
             </span>
             {counted ? <LineCounts insertions={insertions} deletions={deletions} /> : null}
@@ -1024,10 +956,10 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
         data-file-count={files.length}
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        aria-label={`Every changed file. J and K move between files; the arrow keys between lines, with Shift for a range, Enter to comment on them.${onStepTurn ? " [ and ] step to the earlier or later turn." : ""}`}
+        aria-label="Every changed file. J and K move between files; the arrow keys between lines, with Shift for a range, Enter to comment on them."
         className="flex min-h-0 flex-1 flex-col outline-none"
       >
-        {files.length ? <HighlightPool>
+        <HighlightPool>
           <CodeView<undefined>
             ref={handle}
             items={items}
@@ -1107,8 +1039,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
               />
             )}
           />
-        </HighlightPool> : null}
-        {folded ? <FoldedTests folded={folded} className={files.length ? undefined : "h-10"} /> : null}
+        </HighlightPool>
       </div>
     </div>
   )

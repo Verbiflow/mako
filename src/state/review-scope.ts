@@ -52,28 +52,3 @@ export function reviewTurn(workspace: string, turn: Omit<TurnScope, "kind">): vo
 export function releaseReviewTurn(): void {
   if (reviewScopeStore.get().requested) reviewScopeStore.set({ requested: null })
 }
-
-/**
- * The Review stream's steps through the open conversation's turns, while one is shown: Changes' "Turn 3 of 7", its
- * Earlier and Later controls, `[` and `]` in the stream, and the Earlier turn and Later turn commands (⌥[ and ⌥])
- * all go through it. `step` says whether there was a turn that way.
- */
-const turnStepsStore = createStore<{ step: ((by: 1 | -1) => boolean) | null }>({ step: null })
-
-/** Offers `step` until the returned function is called. */
-export function offerTurnSteps(step: (by: 1 | -1) => boolean): () => void {
-  turnStepsStore.set({ step })
-  return () => {
-    if (turnStepsStore.get().step === step) turnStepsStore.set({ step: null })
-  }
-}
-
-/** True while a Review stream offers turns to step through. */
-export function canStepTurns(): boolean {
-  return turnStepsStore.get().step !== null
-}
-
-/** The turn before (-1) or after (1) the one Changes shows; from another scope, -1 goes to the last turn. */
-export function stepReviewTurn(by: 1 | -1): boolean {
-  return turnStepsStore.get().step?.(by) ?? false
-}
