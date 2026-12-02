@@ -524,8 +524,8 @@ export interface WorkspaceMovers {
 }
 
 export interface WorkspaceMoversDeps {
-  /** The line a pull request this conversation opens ends with: its harness, model and Thread (`CommitAttribution`). */
-  pullRequestLine?(conversationId: string): string | undefined
+  /** A pull request body an agent wrote, as it goes to GitHub (`CommitAttribution.credit`). */
+  pullRequestCredit?(body: string): string
   appChanged?: () => void
   outputChanged?: (fields: string[]) => void
   watchOutputs?: WatchBackend
@@ -697,7 +697,7 @@ function worktreesChanged(worktrees: Workspaces["worktrees"], emit: (event: Host
   emit({ type: "github-changed" })
 }
 
-function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestLine, variables, hidden }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined): MakoTools[] {
+function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestCredit, variables, hidden }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined): MakoTools[] {
   const { worktrees } = workspaces
   const cwd = (id: string) => live.session(id)?.cwd
   const changed = () => worktreesChanged(worktrees, emit)
@@ -717,7 +717,7 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     person,
     pullRequestsAs,
     ...(land && { land }),
-    ...(pullRequestLine && { attribution: pullRequestLine }),
+    ...(pullRequestCredit && { credit: pullRequestCredit }),
     ...(hidden && { hidden }),
     threadOf: (id) => store?.journalPlacement(id)?.thread,
     turnOf: (id) => turnOf(live.snapshot(id)?.requests),

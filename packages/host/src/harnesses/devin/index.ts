@@ -23,7 +23,6 @@ export const installDevin: ProviderModule = (host, context) => {
   installHarness(host, {
     provider: "devin",
     presentation: devinPresentation,
-    commits: { signs: false, name: "Devin", email: "devin@agents.mako.invalid" },
     diagnostics: { sdk: "@agentclientprotocol/sdk" },
     usage: {
       context: implemented("ACP's `usage_update` from the main agent: what is in context."),

@@ -15,12 +15,24 @@ export type CommitAuthor = (typeof COMMIT_AUTHORS)[number]
 export const PULL_REQUESTS_AS = ["you", "mako", "mako-fallback"] as const
 export type PullRequestsAs = (typeof PULL_REQUESTS_AS)[number]
 
+/**
+ * Mako's GitHub App's bot as a commit names it: `<slug>[bot]` at GitHub's no-reply address for it, which links the
+ * commit to the App's name and avatar. Only that shape, since the host writes it into the hook agents' Git runs.
+ */
+export const MakoBotSchema = z.object({
+  name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}\[bot\]$/),
+  email: z.string().regex(/^[0-9]{1,20}\+[a-z0-9][a-z0-9-]{0,99}\[bot\]@users\.noreply\.github\.com$/),
+})
+export type MakoBot = z.infer<typeof MakoBotSchema>
+
 /** The account's answer, read and saved alike (`/v1/accounts/:accountId/github-authorship`). */
 export const GitHubAuthorshipSchema = z.lazy(() => z.object({
   as: z.enum(COMMIT_AUTHORS),
   pullRequests: z.enum(PULL_REQUESTS_AS),
   /** The saved token's login, else null. */
   login: z.string().min(1).max(100).nullable(),
+  /** Mako's bot, which agents' commits credit (`git/commit-attribution.ts`); absent from a gateway that can't say it, or an older one. */
+  bot: MakoBotSchema.optional(),
 }))
 export type GitHubAuthorship = z.infer<typeof GitHubAuthorshipSchema>
 

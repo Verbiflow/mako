@@ -1,21 +1,144 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
-import type { HarnessCommits } from "../contracts/harness-commits.js"
+import { MakoBotSchema, type MakoBot } from "../contracts/github-authorship.js"
 
 /**
- * Every commit an agent makes in a Mako Thread names the harness and model that made it and the Thread, the same on
- * every harness: `Made-with: Mako (Codex gpt-6.1) · Thread 1a2b3c4d`, and `Co-Authored-By` for a harness that adds
- * none of its own (`HarnessCommits`). A Fin's names its Apex's Thread too. Only IDs go in, never a title: a public
- * repository's history keeps them.
+ * Agents' commits and pull requests in Mako Threads credit Mako, not the harness that ran the agent. Each harness adds
+ * its own credit, which GitHub shows as a co-author beside the person: Claude Code `Co-Authored-By: Claude …
+ * <noreply@anthropic.com>` and `🤖 Generated with [Claude Code](…)`; Codex `Co-authored-by: Codex <noreply@openai.com>`
+ * and `Generated with [Codex](…).`, as its ChatGPT account's setting says; Cursor `Co-authored-by: Cursor
+ * <cursoragent@cursor.com>`, from its server's instructions. The person stays the author.
  *
- * Mako's own `commit-msg` hook adds them. Each agent process is started with Git told to look for hooks in Mako's
- * folder (`core.hooksPath` through `GIT_CONFIG_*`, `applyThreadEnvironment`), so the person's own terminal and
- * Mako's own Git calls are untouched. Each hook there runs the repository's own hook of its name first, from wherever
- * the repository keeps them (its `core.hooksPath`, husky's `.husky/_` among them, or `.git/hooks`), and stops where
- * it fails. The trailers come from a file per conversation the host rewrites as each prompt goes, so a switch of
- * harness or model mid-Thread names the new one at once. A trailer the message already has is never added again.
+ * - Claude Code is told to add none (`attribution` in the settings Mako hands it, `claude/sdk-options.ts`). Codex and
+ *   Cursor have no setting a session can pass, so what they write is taken out here.
+ * - Commits: Mako's own `commit-msg` hook. Each agent process is started with Git told to look for hooks in Mako's
+ *   folder (`core.hooksPath` through `GIT_CONFIG_*`, `applyThreadEnvironment`), which a login shell resetting `PATH`
+ *   keeps; the person's own terminal and Mako's own Git calls are untouched. Each hook there runs the repository's own
+ *   hook of its name first, from wherever the repository keeps them (its `core.hooksPath`, husky's `.husky/_` among
+ *   them, or `.git/hooks`), and stops where it fails. Then `commit-msg` takes harness credits out of the message and
+ *   ends it with Mako's one trailer, `Co-authored-by: mako-by-verbiflow[bot] <…>`: Mako's GitHub App's bot at
+ *   GitHub's no-reply address for it, so GitHub shows Mako's App with its name and avatar. The account's gateway says
+ *   which bot that is (`GitHubAuthorship.bot`, from the App it's configured with); until it has, and on a cloud machine
+ *   or a Mac signed out, it's the one below. A commit the bot authors itself (a cloud Thread whose person chose that)
+ *   gets none: Mako is its author already.
+ * - Pull requests: `pull_request_open` writes the body so (`creditedBody`), and one an agent opens or edits with its
+ *   own `gh` is put right as its turn ends (`pull-request-credit.ts`).
+ *
+ * The setting ("Credit Mako in commits and pull requests") decides only Mako's own line: off, a commit or pull request
+ * carries neither Mako's credit nor a harness's.
  */
+
+/**
+ * Mako's GitHub App's bot, as the production and staging gateways name it (`GITHUB_APP_BOT_ID` 347704794, the App
+ * `mako-by-verbiflow`): what agents' commits credit until the account's gateway says otherwise.
+ */
+export const MAKO_BOT: MakoBot = { name: "mako-by-verbiflow[bot]", email: "347704794+mako-by-verbiflow[bot]@users.noreply.github.com" }
+
+/** The trailer a commit an agent makes in a Mako Thread ends with. */
+export function coAuthorTrailer(bot: MakoBot): string {
+  return `Co-authored-by: ${bot.name} <${bot.email}>`
+}
+
+/** It, with the bot the gateways name. */
+export const MAKO_TRAILER = coAuthorTrailer(MAKO_BOT)
+
+/** The line a pull request an agent opens in a Mako Thread ends with. */
+export const PULL_REQUEST_LINE = "Made with [Mako](https://runmako.co)"
+
+/**
+ * Addresses harnesses (and the models they run, which copy them) put in a `Co-authored-by` trailer, as POSIX extended
+ * regular expressions over the lowercased address: one set of rules for the hook (awk) and the host (JavaScript), so
+ * they use only bracket expressions, `|`, `?`, `*`, `+` and escapes. A person's own address never matches.
+ */
+const AGENT_ADDRESSES = [
+  "noreply@anthropic\\.com", // Claude Code
+  "claude@anthropic\\.com",
+  "noreply@openai\\.com", // Codex
+  "codex@openai\\.com",
+  "cursoragent@cursor\\.com", // Cursor
+  "[^<>@ ]+@agents\\.mako\\.invalid", // Mako's own per-harness ones, before it credited itself
+  // Agents' GitHub Apps and accounts, at GitHub's no-reply address for them.
+  "[0-9]+\\+(claude|cursor|devin-ai-integration|copilot-swe-agent|chatgpt-codex-connector|google-labs-jules|gemini-code-assist|gemini-cli)\\[bot\\]@users\\.noreply\\.github\\.com",
+  "[0-9]+\\+(copilot|gemini-cli)@users\\.noreply\\.github\\.com",
+]
+
+/** Names after "Generated with": a harness, or the model or app behind one. */
+const AGENT_NAMES = [
+  "claude code", "claude", "codex", "openai codex", "chatgpt", "cursor", "cursor agent", "opencode", "grok", "grok build",
+  "gemini cli", "gemini", "antigravity", "google antigravity", "devin", "windsurf", "github copilot", "copilot",
+]
+
+/** A Mako App's bot's address as a rule (`mako-by-verbiflow`, a local gateway's `mako-local`): its trailer comes out before the hook adds it again last, so a commit has it once. */
+const MAKO_ADDRESS = "[0-9]+\\+mako(-[a-z0-9-]+)?\\[bot\\]@users\\.noreply\\.github\\.com"
+
+/**
+ * Whole lines, lowercased and with trailing space cut, that credit a harness or are Mako's own: an agent's
+ * `Co-authored-by`; a "Generated with X" line (Claude Code's `🤖 Generated with [Claude Code](…)`, with its share in
+ * brackets after it, Codex's `Generated with [Codex](…).`); the `Made-with: Mako (…)` trailer and "Made with Mako …"
+ * line Mako wrote before; and Mako's own trailer and line, which go back once, at the end.
+ */
+const CREDIT_LINES = [
+  `^co-authored-by:.*<(${AGENT_ADDRESSES.join("|")}|${MAKO_ADDRESS})>$`,
+  `^[^a-z0-9]*generated (with|by|using) \\[?(${AGENT_NAMES.join("|")})\\]?(\\([^)]*\\))?[.!]?( \\(.*\\))?[.!]?$`,
+  "^made-with: mako( |$)",
+  "^made with \\[?mako\\]?([ (.]|$)",
+]
+const CREDIT_PATTERNS = CREDIT_LINES.map((rule) => new RegExp(rule))
+
+/** A line that opens or closes a fenced block, whose lines are never read as credits: an example stays as written. */
+const FENCE = "^ ? ? ?(```|~~~)"
+const FENCE_PATTERN = new RegExp(FENCE)
+
+/**
+ * The awk program the hook runs over a commit's message: credit lines out, everything else as it was. Comment lines
+ * and everything under Git's scissors line (`git commit -v`) are Git's to remove, so they pass untouched.
+ */
+const CREDITS_AWK = [
+  "# Mako's rules for credit lines in a commit message, written by Mako's host: packages/host/src/git/commit-attribution.ts.",
+  "{ line = $0; sub(/\\r$/, \"\", line) }",
+  "rest { print; next }",
+  "/^# -+ >8 -+$/ { rest = 1; print; next }",
+  "/^#/ { print; next }",
+  `line ~ /${FENCE}/ { fenced = !fenced; print; next }`,
+  "fenced { print; next }",
+  "{ lower = tolower(line); sub(/[ \\t]+$/, \"\", lower) }",
+  ...CREDIT_LINES.map((rule) => `lower ~ /${awkPattern(rule)}/ { next }`),
+  "{ print }",
+  "",
+].join("\n")
+
+function awkPattern(rule: string): string {
+  if (rule.includes("/")) throw new Error(`A credit rule can't hold a slash: ${rule}`)
+  return rule
+}
+
+/** The text with every harness credit and Mako's own line taken out, fenced blocks as they were; trailing blank lines cut. */
+export function withoutCredits(text: string): string {
+  let fenced = false
+  let removed = false
+  const kept: { line: string; fenced: boolean }[] = []
+  for (const line of text.split("\n")) {
+    const plain = line.replace(/\r$/, "")
+    if (FENCE_PATTERN.test(plain)) fenced = !fenced
+    else if (!fenced && CREDIT_PATTERNS.some((pattern) => pattern.test(plain.toLowerCase().replace(/[ \t]+$/, "")))) {
+      removed = true
+      continue
+    }
+    kept.push({ line, fenced })
+  }
+  if (!removed) return text.trimEnd()
+  // What a line left behind: two blank lines meet where it was. Blank lines in a fenced block are the author's.
+  const lines = kept.filter((entry, index) => entry.fenced || entry.line.trim() || index === 0 || kept[index - 1]!.line.trim() || kept[index - 1]!.fenced)
+  return lines.map((entry) => entry.line).join("\n").trimEnd()
+}
+
+/** A pull request's body as an agent's should read: no harness's credit, and Mako's line last when the setting is on. */
+export function creditedBody(body: string, on: boolean): string {
+  const kept = withoutCredits(body)
+  if (!on) return kept
+  return kept ? `${kept}\n\n${PULL_REQUEST_LINE}` : PULL_REQUEST_LINE
+}
 
 /** The hooks a repository's own may be under; husky's list, and merges'. `reference-transaction` and `post-index-change` are left out: Git runs a hook that exists on nearly every command. */
 const HOOKS = [
@@ -24,12 +147,12 @@ const HOOKS = [
 ] as const
 
 /** Bumped when the hook's text changes, so a host writes it again over an older one. */
-const HOOK_FORMAT = 1
+const HOOK_FORMAT = 2
 
 const RUNNER = `#!/bin/sh
 # Mako's Git hooks for its agents' commits (format ${HOOK_FORMAT}), written by Mako's host: packages/host/src/git/commit-attribution.ts.
 # Each runs the repository's own hook of its name first, from wherever the repository keeps its hooks, and stops
-# where that fails; then commit-msg adds the trailers that name the harness, model and Thread.
+# where that fails; then commit-msg takes harness credits out of the message and ends it with Mako's trailer.
 name=$1
 shift
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -51,21 +174,24 @@ if [ -x "$own/$name" ] && [ "$(cd "$own" 2>/dev/null && pwd -P)" != "$here" ]; t
   "$own/$name" "$@" || exit $?
 fi
 [ "$name" = commit-msg ] || exit 0
-file=$MAKO_COMMIT_ATTRIBUTION
-if [ -z "$file" ] || [ ! -r "$file" ] || [ -e "$here/off" ]; then exit 0; fi
 message=$1
-# An empty message aborts the commit: a trailer must not make it one that goes.
+# An empty message aborts the commit: nothing here makes it one that goes.
 grep -v '^#' "$message" | grep -q '[^[:space:]]' || exit 0
-tab=$(printf '\\t')
-while IFS="$tab" read -r key value match; do
-  [ -n "$key" ] && [ -n "$value" ] || continue
-  if [ -n "$match" ]; then
-    grep -i '^co-authored-by:' "$message" | grep -iqF "$match" && continue
-  else
-    grep -iq "^$key:" "$message" && continue
-  fi
-  git interpret-trailers --in-place --if-exists add --trailer "$key: $value" "$message" || exit 0
-done < "$file"
+# Harness credits out, unless that would leave nothing: a message that was only a credit stays as it was.
+kept="$message.mako"
+if awk -f "$here/credits.awk" "$message" > "$kept" 2>/dev/null && grep -v '^#' "$kept" | grep -q '[^[:space:]]'; then
+  cat "$kept" > "$message"
+fi
+rm -f "$kept"
+[ -e "$here/off" ] && exit 0
+# Mako's bot, as the account's gateway named it to the host.
+bot=$(cat "$here/co-author" 2>/dev/null)
+[ -n "$bot" ] || bot='${MAKO_BOT.name} <${MAKO_BOT.email}>'
+# Mako's bot authoring the commit is Mako's credit already.
+case "$(git var GIT_AUTHOR_IDENT 2>/dev/null)" in
+  *"<\${bot##*<}"*) exit 0 ;;
+esac
+git interpret-trailers --in-place --trailer "Co-authored-by: $bot" "$message" || exit 0
 exit 0
 `
 
@@ -74,86 +200,44 @@ const wrapper = (name: string) => `#!/bin/sh\nexec "$(dirname "$0")/mako-hook" $
 const SettingsSchema = z.object({ version: z.literal(1), on: z.boolean() })
 
 export interface CommitAttributionSettings {
-  /** Whether agents' commits and pull requests name the harness, model and Thread. */
+  /** Whether agents' commits and pull requests credit Mako. Off, they credit nobody: harness credits go either way. */
   on: boolean
 }
 
-/** What made a conversation's latest prompt go: its harness and model, as the trailers name them. */
-export interface CommitMaker {
-  harness: string
-  model?: string
-}
-
-/** Where a conversation sits: its Thread, and its Apex's when it's a Fin. */
-export interface CommitPlace {
-  thread: string
-  apex?: string
-}
-
-export interface CommitAttributionDependencies {
-  /** Mako's folder for its own hooks and their files. */
-  root: string
-  harnessLabel(harness: string): string
-  commits(harness: string): HarnessCommits | undefined
-  place(conversation: string): CommitPlace | undefined
-}
-
-/** A Thread's ID as a commit names it: short, and nothing of its title. */
-export function shortThread(id: string): string {
-  return id.replace(/-/g, "").slice(0, 8)
-}
-
-/** The words after `Mako`: `(Codex gpt-6.1) · Thread 1a2b3c4d`, or `· Fin 1a2b3c4d of Thread 5e6f7a8b`. */
-export function madeWith(label: string, maker: CommitMaker, place: CommitPlace | undefined): string {
-  const by = `Mako (${[label, maker.model].filter(Boolean).join(" ")})`
-  if (!place) return by
-  return place.apex ? `${by} · Fin ${shortThread(place.thread)} of Thread ${shortThread(place.apex)}` : `${by} · Thread ${shortThread(place.thread)}`
-}
-
-/** The lines `mako-hook` reads: `key\tvalue\tmatch`, `match` naming a co-author to look for before adding one. */
-export function attributionLines(label: string, maker: CommitMaker, place: CommitPlace | undefined, commits: HarnessCommits | undefined): string {
-  const lines = [`Made-with\t${madeWith(label, maker, place)}\t`]
-  if (commits && !commits.signs) lines.push(`Co-Authored-By\t${[commits.name, maker.model].filter(Boolean).join(" ")} <${commits.email}>\t${commits.name}`)
-  return `${lines.join("\n")}\n`
-}
-
 export class CommitAttribution {
-  readonly #deps: CommitAttributionDependencies
-  readonly #notes = new Map<string, { maker: CommitMaker; text: string }>()
+  readonly #root: string
   #settings: CommitAttributionSettings | undefined
+  #bot: MakoBot = MAKO_BOT
 
-  constructor(deps: CommitAttributionDependencies) {
-    this.#deps = deps
+  /** `root`: Mako's folder for its own hooks and the setting. */
+  constructor(root: string) {
+    this.#root = root
   }
 
   /** The folder Git is told to run hooks from. */
   get hooks(): string {
-    return join(this.#deps.root, "hooks")
-  }
-
-  /** The trailers file of `conversation`, which its processes are told of (`MAKO_COMMIT_ATTRIBUTION`). */
-  file(conversation: string): string {
-    return join(this.#deps.root, "conversations", `${conversation.replace(/[^A-Za-z0-9-]/g, "_")}.tsv`)
+    return join(this.#root, "hooks")
   }
 
   /** Writes the hooks when they're missing or an older format, and the switch as the setting says. Idempotent. */
   install(): void {
     const hooks = this.hooks
     mkdirSync(hooks, { recursive: true })
-    mkdirSync(join(this.#deps.root, "conversations"), { recursive: true })
-    const runner = join(hooks, "mako-hook")
-    if (!existsSync(runner) || readFileSync(runner, "utf8") !== RUNNER) replace(runner, RUNNER)
-    for (const name of HOOKS) {
+    const files: [string, string][] = [["mako-hook", RUNNER], ["credits.awk", CREDITS_AWK], ...HOOKS.map((name): [string, string] => [name, wrapper(name)])]
+    if (!existsSync(join(hooks, "co-author"))) files.push(["co-author", coAuthor(this.#bot)])
+    for (const [name, text] of files) {
       const path = join(hooks, name)
-      if (!existsSync(path) || readFileSync(path, "utf8") !== wrapper(name)) replace(path, wrapper(name))
+      if (!existsSync(path) || readFileSync(path, "utf8") !== text) replace(path, text)
     }
+    // Format 1 kept a file of trailers per conversation, naming its harness, model and Thread.
+    rmSync(join(this.#root, "conversations"), { recursive: true, force: true })
     this.#switch(this.settings().on)
   }
 
   settings(): CommitAttributionSettings {
     if (this.#settings) return this.#settings
     try {
-      const { on } = SettingsSchema.parse(JSON.parse(readFileSync(join(this.#deps.root, "settings.json"), "utf8")))
+      const { on } = SettingsSchema.parse(JSON.parse(readFileSync(join(this.#root, "settings.json"), "utf8")))
       this.#settings = { on }
     } catch {
       this.#settings = { on: true }
@@ -162,8 +246,8 @@ export class CommitAttribution {
   }
 
   set(change: CommitAttributionSettings): CommitAttributionSettings {
-    mkdirSync(this.#deps.root, { recursive: true })
-    const path = join(this.#deps.root, "settings.json")
+    mkdirSync(this.#root, { recursive: true })
+    const path = join(this.#root, "settings.json")
     writeFileSync(`${path}.tmp`, JSON.stringify({ version: 1, on: change.on }))
     renameSync(`${path}.tmp`, path)
     this.#settings = { on: change.on }
@@ -171,30 +255,25 @@ export class CommitAttribution {
     return this.#settings
   }
 
-  /** The prompt going now is `maker`'s: the conversation's next commits name it. Rewritten only when it changed. */
-  note(conversation: string, maker: CommitMaker): void {
-    const place = this.#deps.place(conversation)
-    const text = attributionLines(this.#deps.harnessLabel(maker.harness), maker, place, this.#deps.commits(maker.harness))
-    if (this.#notes.get(conversation)?.text === text) return
-    try {
-      replace(this.file(conversation), text)
-      this.#notes.set(conversation, { maker, text })
-    } catch {
-      // A commit made before the next prompt names who made the last one; nothing waits on this.
-    }
+  /**
+   * Mako's bot as the account's gateway names it: the hook's trailer names it from the next commit. Anything not shaped
+   * as a GitHub App's bot is refused, since the hook writes it into the message.
+   */
+  identify(bot: MakoBot): void {
+    const named = MakoBotSchema.parse(bot)
+    this.#bot = named
+    const path = join(this.hooks, "co-author")
+    if (!existsSync(path) || readFileSync(path, "utf8") !== coAuthor(named)) replace(path, coAuthor(named))
   }
 
-  /** The line a pull request the conversation opens ends with, or undefined while the setting is off or nothing went yet. */
-  pullRequestLine(conversation: string): string | undefined {
-    const noted = this.#notes.get(conversation)
-    if (!this.settings().on || !noted) return undefined
-    return `Made with ${madeWith(this.#deps.harnessLabel(noted.maker.harness), noted.maker, this.#deps.place(conversation))}`
+  /** The trailer agents' commits end with while the setting is on. */
+  get trailer(): string {
+    return coAuthorTrailer(this.#bot)
   }
 
-  /** The conversation closed for good: its file goes. */
-  forget(conversation: string): void {
-    this.#notes.delete(conversation)
-    rmSync(this.file(conversation), { force: true })
+  /** A pull request body an agent wrote, as it goes to GitHub (`creditedBody`). */
+  credit(body: string): string {
+    return creditedBody(body, this.settings().on)
   }
 
   #switch(on: boolean): void {
@@ -204,10 +283,9 @@ export class CommitAttribution {
   }
 }
 
-/** A body ending with Mako's line, unless it already names Mako's making. */
-export function withPullRequestLine(body: string, line: string | undefined): string {
-  if (!line || /Made with Mako/i.test(body)) return body
-  return `${body.trimEnd()}\n\n${line}\n`
+/** The `co-author` file the hook reads: `name <email>`. */
+function coAuthor(bot: MakoBot): string {
+  return `${bot.name} <${bot.email}>\n`
 }
 
 function replace(path: string, text: string): void {

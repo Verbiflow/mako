@@ -2715,9 +2715,6 @@ export class LiveConversations {
     this.records.scheduleSweep()
     this.records.pageAllNow(resident)
     syncMemory(this.dependencies.memory, previous.session, snapshot.session)
-    // A harness names its model once it starts (Claude Code's first reply): the next commits name it.
-    const model = snapshot.session.settings?.model
-    if (model && model !== previous.session.settings?.model) this.dependencies.commitMaker?.(snapshot.session.id, { harness: snapshot.session.harness, model })
     if (previous.requests !== snapshot.requests) this.dependencies.turns?.(previous, snapshot)
     if (previous.control !== snapshot.control || previous.threadPath !== snapshot.threadPath)
       this.threads.register(snapshot, undefined)
@@ -2771,6 +2768,7 @@ export class LiveConversations {
     emittedBatches.publish(batch)
     this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }) })
     this.relocations.changed(resident)
+    if (previous.session.status !== "running" && snapshot.session.status === "running") this.dependencies.turnStarted?.(snapshot.session.id)
     // A turn that ended, as it ended, failed included: what its record holds is all it will.
     if (previous.session.status === "running" && settled(snapshot.session.status)) {
       void this.sources.checkpointIdle(resident)

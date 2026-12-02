@@ -1654,6 +1654,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     admission,
   })
   late.conversations = opened
+  // Mako's bot as the account's gateway names it, which agents' commits credit (`commit-attribution.ts`); a Mac signed
+  // out, or a gateway that can't say, keeps the one the host knows.
+  void late.cloud?.githubAuthorship?.().then((read) => { if (read?.bot) opened.commitAttribution.identify(read.bot) }, () => undefined)
   // Reachable again (its runtime's link is back), this device asks the places holding its Fins how they stand, which
   // tells them it hears: the notices they kept for it come now, not at their next retry.
   late.cloud?.onRuntimeLinked?.(() => opened.agents?.knock())
@@ -2451,7 +2454,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     git,
     buildSlots,
     leaseOf: (id) => late.conversations?.agents?.leaseOf(id),
-    pullRequestLine: (id) => late.conversations?.commitAttribution.pullRequestLine(id),
+    pullRequestCredit: (body) => late.conversations?.commitAttribution.credit(body) ?? body,
     hidden: (text) => redactHeld(text, variableValues.redaction()),
     dataRoot: environment.dataRoot,
     workspaces,
