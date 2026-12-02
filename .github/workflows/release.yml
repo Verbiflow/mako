@@ -77,7 +77,7 @@ jobs:
             npm pkg set build.extraMetadata.makoDistribution=signed
             npm pkg delete build.mac.identity
           fi
-          npm run package:mac
+          npm run package:mac -- --require-device-key
 
       - name: Verify macOS package
         run: |
