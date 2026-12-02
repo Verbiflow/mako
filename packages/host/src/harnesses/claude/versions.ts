@@ -12,6 +12,6 @@ export const CLAUDE_VERSIONS: HarnessVersions = {
   feed: { npm: "@anthropic-ai/claude-agent-sdk" },
   checked: {
     on: "2026-12-02",
-    how: "the Claude Code build @anthropic-ai/claude-agent-sdk 0.3.283 ships, which the vocabulary, native-tools/claude-2.1.283.json and the decoder fixtures name",
+    how: "the Claude Code build @anthropic-ai/claude-agent-sdk 0.3.334 ships, which the vocabulary, native-tools/claude-2.1.334.json and the decode pairs name",
   },
 }
