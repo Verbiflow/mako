@@ -97,7 +97,8 @@ function finRow(fin: StatusFinFacts, detail: boolean, now: number, oneRepository
   }
 }
 
-const round = (usd: number) => Math.round(usd * 100) / 100
+/** Dollars to the hundredth of a cent: a scripted or cheap model's turns are fractions of a cent, never $0. */
+const round = (usd: number) => Math.round(usd * 10_000) / 10_000
 
 /** One model's spend on one route, as conversations add to it. */
 export interface SpendBucket {

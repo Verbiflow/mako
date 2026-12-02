@@ -269,9 +269,9 @@ try {
   const claudeTurns = turnsOn("claude")
   const codexTurns = turnsOn("codex")
   assert.ok(claudeTurns >= 2 && codexTurns >= 3, `turns measured: ${claudeTurns} on Claude, ${codexTurns} on Codex`)
-  assert.deepEqual({ ...claude }, { model: "claude-opus", harness: "claude", route: "subscription", usd: Math.round(claudeTurns * 40) / 100, tokens: claudeTurns * 11_000 }, "Claude's own cost, on the subscription")
-  assert.deepEqual({ ...codex }, { model: "codex-gpt", harness: "codex", route: "api", usd: Math.round(codexTurns * 22) / 100, tokens: codexTurns * 22_000 }, "Codex's tokens at Mako's price, on the API key")
-  assert.equal(status.spend.usd, Math.round((claude.usd + codex.usd) * 100) / 100)
+  assert.deepEqual({ ...claude }, { model: "claude-opus", harness: "claude", route: "subscription", usd: Math.round(claudeTurns * 4000) / 10_000, tokens: claudeTurns * 11_000 }, "Claude's own cost, on the subscription")
+  assert.deepEqual({ ...codex }, { model: "codex-gpt", harness: "codex", route: "api", usd: Math.round(codexTurns * 2200) / 10_000, tokens: codexTurns * 22_000 }, "Codex's tokens at Mako's price, on the API key")
+  assert.equal(status.spend.usd, Math.round((claude.usd + codex.usd) * 10_000) / 10_000)
   assert.equal(status.spend.unread, undefined, "every Thread of the Shiver is in memory here")
   const claudeRoom = status.harnesses.find((each) => each.harness === "claude")!
   assert.deepEqual([claudeRoom.left, claudeRoom.window, claudeRoom.route, claudeRoom.account], [38, "5h", "subscription", "me@example.com"])

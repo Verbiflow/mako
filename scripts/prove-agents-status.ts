@@ -173,11 +173,11 @@ async function runProof() {
     const text = await tool(apex, "agents_start", { brief: { objective: `Status proof: ${name}.` }, harness: "opencode", name, clientKey: `start-${name}`, ...extra })
     check(`agents_start ${name} answers`, !text.startsWith("refused"), text)
   }
-  for (const name of ["done", "decide", "broke"]) await start(name)
-  check("three Fins report", await until(async () => {
-    const now = await fins(apex)
-    return ["done", "decide", "broke"].every((name) => ["ended"].includes(now.get(name)?.state?.kind ?? ""))
-  }, 3 * 60_000), [...(await fins(apex))])
+  // One at a time: the host runs two Fins at once, and the two that stay at work come after these.
+  for (const name of ["done", "decide", "broke"]) {
+    await start(name)
+    check(`${name} reports and ends`, await until(async () => (await fins(apex)).get(name)?.state?.kind === "ended", 3 * 60_000), [...(await fins(apex))])
+  }
   await start("busy-1")
   await start("busy-2")
   check("two Fins at work", await until(async () => {
@@ -186,6 +186,21 @@ async function runProof() {
   }, 2 * 60_000), [...(await fins(apex))])
   await start("waits", { queue: true })
 
+  // The spend each conversation's turns measured, as the app reads it, summed by model: before the status call and after.
+  const measure = async () => {
+    const roster = await fins(apex)
+    const conversations = [apex, ...[...roster.values()].flatMap((child) => (child.conversation ? [child.conversation] : []))]
+    const measured = new Map<string, number>()
+    for (const conversation of conversations)
+      for (const request of (await snapshot(conversation)).requests) {
+        const spend = request.spend
+        if (!spend?.tokens) continue
+        const key = `${spend.provider}/${spend.model ?? "unknown"}`
+        measured.set(key, (measured.get(key) ?? 0) + spend.tokens.input + spend.tokens.output + spend.tokens.cacheRead + spend.tokens.cacheWrite)
+      }
+    return measured
+  }
+  const before = await measure()
   const text = await tool(apex, "agents_status", {})
   console.log(text)
   const status = StatusSchema.parse(JSON.parse(text.slice(text.indexOf("{"))))
@@ -196,22 +211,13 @@ async function runProof() {
   check("the decision is the person's, with its question", status.list.find((each) => each.name === "decide")?.state === "needs" && /Which layout ships/.test(status.list.find((each) => each.name === "decide")?.why ?? ""), status.list.find((each) => each.name === "decide"))
   check("the host's room: 2 of 2 at once here", status.room.here?.working === 2 && status.room.here.of === 2, status.room)
 
-  // The spend each conversation's turns measured, as the app reads it, summed by model.
-  const conversations = [apex, ...[...roster.values()].flatMap((child) => (child.conversation ? [child.conversation] : []))]
-  const measured = new Map<string, { tokens: number; usd: number }>()
-  for (const conversation of conversations)
-    for (const request of (await snapshot(conversation)).requests) {
-      const spend = request.spend
-      if (!spend) continue
-      const key = `${spend.provider}/${spend.model ?? "unknown"}`
-      const sum = measured.get(key) ?? { tokens: 0, usd: 0 }
-      const tokens = spend.tokens ? spend.tokens.input + spend.tokens.output + spend.tokens.cacheRead + spend.tokens.cacheWrite : 0
-      measured.set(key, { tokens: sum.tokens + tokens, usd: sum.usd + (spend.cost ?? spend.estimate?.amount ?? 0) })
-    }
-  const said = new Map(status.spend.models.map((each) => [`${each.harness}/${each.model}`, each]))
-  // The two at work are mid-turn: their running turns count toward the status as far as their meters have gone.
-  const settled = [...measured].every(([key, sum]) => (said.get(key)?.tokens ?? 0) >= sum.tokens)
-  check("the spend by model holds every turn the conversations measured", settled && measured.size > 0, { measured: [...measured], said: status.spend.models })
+  const after = await measure()
+  const said = new Map(status.spend.models.map((each) => [`${each.harness}/${each.model}`, each.tokens]))
+  // Every turn measured before the call is in it, and nothing past what was measured after it (the status call's own
+  // turn, and the two at work, run on between).
+  const within = [...after.keys()].every((key) => (before.get(key) ?? 0) <= (said.get(key) ?? 0) && (said.get(key) ?? 0) <= after.get(key)!) && [...said.keys()].every((key) => after.has(key))
+  check("the spend by model holds every turn the conversations measured", within && before.size > 0, { before: [...before], said: [...said], after: [...after] })
+  check("a cheap model's spend is a fraction of a cent, not $0", status.spend.models.every((each) => each.usd > 0), status.spend.models)
   check("each model's spend is in USD at API prices, said so", status.spend.basis.includes("API prices") && status.spend.models.every((each) => each.usd >= 0), status.spend)
   check("no Thread of the Shiver was left unread", status.spend.unread === undefined, status.spend)
   check("the harness OpenCode is listed with its Fins at work", status.harnesses.some((each) => /opencode/i.test(each.harness) && each.working === 2), status.harnesses)
