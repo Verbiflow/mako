@@ -2014,6 +2014,9 @@ export class LiveConversations {
     const read = async () => {
       for (const id of ids) {
         if (this.records.stopping()) return false
+        // A window reading a conversation goes first: a host starting read 45 Fins in while 16 windows opened, and
+        // each window's journal and newest page waited behind them. Waited on only so long (`WINDOWS_FIRST_MS`).
+        await this.sources.windowsDone()
         await this.records.loadSliced(id).catch(() => undefined)
         await new Promise((resolve) => setImmediate(resolve))
       }
