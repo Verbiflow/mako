@@ -1,9 +1,10 @@
 import { agyArtifact, ANTIGRAVITY_ACP_HOOKS, inclusiveTokens } from "@mako/sessions/harnesses"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
-import { agyDataDirectory } from "@mako/sessions"
+import { AGY_STEP, agyApiError, agyDataDirectory, agyExecutorFailure, agyStepError } from "@mako/sessions"
 import { AntigravityAgents } from "./agents.js"
 import { antigravityResume } from "./resume.js"
+import { AgyLiveFiles } from "./live-files.js"
 import { resolveExecutable } from "../../base/executable.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import type { ProviderAcpSource } from "../acp-source.js"
@@ -26,13 +27,26 @@ const planArtifact = z.object({
 /** An `initialize` whose agent takes an append to its system prompt. */
 const SystemPromptOffer = z.looseObject({ _meta: z.looseObject({ antigravity: z.looseObject({ systemPrompt: z.looseObject({ append: z.literal(true) }) }) }) })
 const terminalStep = z.object({ idx: z.number(), step_type: z.number() })
+const stepPayload = z.object({ step_payload: z.instanceof(Uint8Array).nullable() })
 function lastStep(path?: string) {
   if (!path) return undefined
   try {
     const { database } = openReadOnly(path, { timeout: 150 })
-    try { return terminalStep.safeParse(database.prepare("SELECT idx, step_type FROM steps ORDER BY idx DESC LIMIT 1").get()).data }
-    finally { database.close() }
+    try {
+      const last = terminalStep.safeParse(database.prepare("SELECT idx, step_type FROM steps ORDER BY idx DESC LIMIT 1").get()).data
+      if (last?.step_type !== AGY_STEP.errorMessage) return last && { ...last, payload: null }
+      // What the error says, where the store keeps it; without it the error still fails the turn.
+      let payload: Uint8Array | null = null
+      try { payload = stepPayload.safeParse(database.prepare("SELECT step_payload FROM steps WHERE idx = ?").get(last.idx)).data?.step_payload ?? null } catch { payload = null }
+      return { ...last, payload }
+    } finally { database.close() }
   } catch { return undefined }
+}
+/** The failure an error step names, worded as the turn's failure is classified: `429 RESOURCE_EXHAUSTED: You exceeded your current quota.` */
+function stepFailure(payload: Uint8Array | null): string {
+  const text = agyStepError(payload)?.replace(/^(?:agent executor error:\s*)?(?:generating and executing:\s*)?/, "")
+  const api = text ? agyApiError(text) : undefined
+  return api ? `${api.code} ${api.status}: ${api.message}` : text?.split("\n")[0] || "Antigravity reported an executor error. See its message in the conversation."
 }
 
 export const antigravityAcp: ProviderAcpSource = {
@@ -47,9 +61,11 @@ export const antigravityAcp: ProviderAcpSource = {
     const before = lastStep(locate())?.idx ?? -1
     return () => {
       const after = lastStep(locate())
-      return after && after.idx > before && after.step_type === 17 ? "Antigravity reported an executor error. See its message in the conversation." : undefined
+      return after && after.idx > before && after.step_type === 17 ? stepFailure(after.payload) : undefined
     }
   },
+  // agy words the failure that ended its turn as an agent message; its store keeps it as the turn's error step.
+  agentMessage: agyExecutorFailure,
   nativePromptIdentity: NO_NATIVE_PROMPT_IDENTITY,
   resume: antigravityResume,
   fork: { kind: "transcript", via: "Mako starts a fresh Antigravity session with the retained turns." },
@@ -103,6 +119,7 @@ export const antigravityAcp: ProviderAcpSource = {
   // unknown, `auto` needs a sandbox not rolled out), and `--dangerously-skip-permissions` holds for the whole process.
   // So Full access runs in Accept edits and Mako answers every tool's request itself.
   access: { default: "ask", native: { ask: "default", edits: "accept-edits", plan: "plan" }, answered: { full: "accept-edits" } },
+  liveFiles: (input) => new AgyLiveFiles(input),
   // agy repeats each call's `rawInput` as `args`, which the SDK drops.
   mirroredUpdateFields: ["args"],
   nativeModes: [{ id: "default", name: "Default" }, { id: "accept-edits", name: "Accept edits" }, { id: "plan", name: "Plan" }],
