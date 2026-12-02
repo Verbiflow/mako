@@ -122,11 +122,15 @@ async function check() {
   const fill = (selector) => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backgroundColor`)
   const token = await evaluate(`(() => { const probe = document.createElement('div'); probe.style.background = 'var(--fill-selected)'; document.body.append(probe); const color = getComputedStyle(probe).backgroundColor; probe.remove(); return color })()`)
   const resting = await fill(APEX)
+  // The rows' colours ease over 100 ms (`transition-colors`), and a busy runner draws that late: a fill is read once the
+  // row's transitions have ended (and, when asked, once the pointer has left it), never after a fixed wait.
+  const settled = (selector, label, { left = false } = {}) =>
+    until(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); return Boolean(node) && ${left ? "!node.matches(':hover') && " : ""}!node.getAnimations().some((animation) => animation.transitionProperty === 'background-color') })()`, label)
 
   // Over the Apex, it lights softly: the selected fill, no border, no accent.
   let at = await lift(THREAD, APEX)
   await until(`document.querySelector(${JSON.stringify(APEX)})?.hasAttribute('data-apex-dropping')`, "the Apex lit under the dragged Thread")
-  await pause(150)
+  await settled(APEX, "the Apex's fill eased in")
   assert.equal(await fill(APEX), token, "the drop target wears --fill-selected")
   assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(APEX)})).borderTopWidth`), "0px", "and no border")
   await capture("adopt-drag-over.png")
@@ -136,7 +140,7 @@ async function check() {
   await until(`!document.querySelector('[data-apex-dropping]') && !document.querySelector('.tab-drag-ghost')`, "the drag put back")
   // The pointer leaves the rail, so the row isn't under it either.
   await mouse("mouseMoved", { x: 900, y: 420 })
-  await pause(150)
+  await settled(APEX, "the Apex's fill eased out, the pointer off it", { left: true })
   assert.equal(await fill(APEX), resting, "the Apex's row is as it was")
   assert.deepEqual(await scene("gathers"), [], "Esc moved nothing")
 
