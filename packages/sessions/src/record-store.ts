@@ -85,6 +85,8 @@ const RELEASED_SCHEMA = 2
 const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "meta"] as const
 /** Additive changes this build made to the format, each a name in `meta.additions`; a build that doesn't know one ignores what it added. */
 const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold"]
+/** A capture's time, as `lastCaptureAt` reads it. */
+const CaptureAtSchema = z.object({ at: z.number() }).optional()
 /** Each session's newest capture by `<harness>\n<native id>` (`RecordStore.captureHeads`), and the newest capture of all. */
 export type CaptureHeads = { heads: Map<string, number>; through: number }
 /** One batch of `RecordStore.exportFor`: at most `limit` versions, from the unit after `cursor`. */
@@ -1223,7 +1225,7 @@ export class RecordStore {
   lastCaptureAt(harness: string, nativeId: string): number | null {
     const session = this.sessionId(harness, nativeId, false)
     if (session === null) return null
-    return z.object({ at: z.number() }).optional().parse(this.prepared("SELECT at FROM captures WHERE session = ? ORDER BY id DESC LIMIT 1").get(session))?.at ?? null
+    return CaptureAtSchema.parse(this.prepared("SELECT at FROM captures WHERE session = ? ORDER BY id DESC LIMIT 1").get(session))?.at ?? null
   }
 
   /**
