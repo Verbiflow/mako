@@ -56,7 +56,10 @@ export async function runnablePlatformBuild(dir: string, scope: string, base: st
   const folders = names.filter((name) => name === base || name.startsWith(`${base}-`)).sort((a, b) => (a === base ? -1 : b === base ? 1 : a.length - b.length || a.localeCompare(b)))
   for (const folder of folders) {
     const candidate = join("node_modules", scope, folder, inside)
-    if (existsSync(join(dir, candidate)) && (await hostCommand(join(dir, candidate), ["--version"], { signal, timeout: 30_000 }).then(() => true, () => false))) return candidate
+    if (!existsSync(join(dir, candidate)) || !(await hostCommand(join(dir, candidate), ["--version"], { signal, timeout: 30_000 }).then(() => true, () => false))) continue
+    // npm installs every variant whose OS and CPU match (OpenCode's four on Linux x64, 275 MB each); the rest go.
+    await Promise.all(folders.filter((other) => other !== folder).map((other) => rm(join(dir, "node_modules", scope, other), { recursive: true, force: true })))
+    return candidate
   }
   throw new Error(`no build of ${scope}/${base} runs on ${platform()} ${arch()} (found ${folders.join(", ") || "none"})`)
 }
