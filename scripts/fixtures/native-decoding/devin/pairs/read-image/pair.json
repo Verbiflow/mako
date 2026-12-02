@@ -1,22 +1,33 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.14.30821"
+    "version": "3000.16.11"
   },
   "about": "Open swatch.png with your file read tool and tell me its colour. Don't run commands. A file read whose result is an image, then the answer.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#fallacious-cabin",
-      "known": []
-    },
-    {
-      "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/3157ee7a-2ca1-447f-9f27-7c515943ccf2.db",
+      "path": ".local/share/devin/cli/sessions.db#star-bonnet",
       "known": [
         {
           "side": "-",
+          "line": "tool #1 read read {\"file_path\":\"/tmp/mako-pair/project/swatch.png\"} -> 32x32 details=[{\"path\":\"/tmp/mako-pair/project/swatch.png\",\"type\":\"location\"}]",
+          "reason": "Devin 3000.16.11 reports an image read live by its size alone (`32x32`); its CLI store keeps the words its model read with the image, `View image ./swatch.png (32x32)`. Both are Devin's own words for the one result."
+        },
+        {
+          "side": "+",
           "line": "tool #1 read read {\"file_path\":\"/tmp/mako-pair/project/swatch.png\"} -> View image ./swatch.png (32x32) details=[{\"path\":\"/tmp/mako-pair/project/swatch.png\",\"type\":\"location\"}]",
+          "reason": "Devin 3000.16.11 reports an image read live by its size alone (`32x32`); its CLI store keeps the words its model read with the image, `View image ./swatch.png (32x32)`. Both are Devin's own words for the one result."
+        }
+      ]
+    },
+    {
+      "reader": "devin-ide",
+      "path": "Library/Application Support/Devin/User/acp-messages/30f05f77-78e9-49aa-8ec4-3285f0f303cf.db",
+      "known": [
+        {
+          "side": "-",
+          "line": "tool #1 read read {\"file_path\":\"/tmp/mako-pair/project/swatch.png\"} -> 32x32 details=[{\"path\":\"/tmp/mako-pair/project/swatch.png\",\"type\":\"location\"}]",
           "reason": "Devin 3000.10.23 replays a finished call on session/load as the call and a bare `completed` update, without the result it sent live. A question's picks and a quiet command's exit come back from the update's `_meta` (`DEVIN_ACP_HOOKS.restated`); nothing in a read's update says how many lines it showed. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same. Devin's CLI store keeps the result."
         },
         {
@@ -31,7 +42,7 @@
     "known": [
       {
         "side": "-",
-        "line": "tool #1 read read {\"file_path\":\"/tmp/mako-pair/project/swatch.png\"} -> View image ./swatch.png (32x32) details=[{\"path\":\"/tmp/mako-pair/project/swatch.png\",\"type\":\"location\"}]",
+        "line": "tool #1 read read {\"file_path\":\"/tmp/mako-pair/project/swatch.png\"} -> 32x32 details=[{\"path\":\"/tmp/mako-pair/project/swatch.png\",\"type\":\"location\"}]",
         "reason": "Devin 3000.10.23 replays a finished call on session/load as the call and a bare `completed` update, without the result it sent live. A question's picks and a quiet command's exit come back from the update's `_meta` (`DEVIN_ACP_HOOKS.restated`); nothing in a read's update says how many lines it showed. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same. Devin's CLI store keeps the result."
       },
       {
