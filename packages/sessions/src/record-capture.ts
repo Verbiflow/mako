@@ -171,7 +171,7 @@ export class RecordCapture {
     state.again = false
     state.failures = 0
     await this.run(state)
-    return state.failures === 0 && this.store.holdsSession(ref.harness, ref.nativeId)
+    return state.failures === 0 && this.store.units(ref.harness, ref.nativeId).length > 0
   }
 
   /**
@@ -180,7 +180,7 @@ export class RecordCapture {
    * grows by what's new.
    */
   private async tooFullFor(ref: ThreadRef): Promise<{ reason: string; bytes: number } | null> {
-    if (this.store.holdsSession(ref.harness, ref.nativeId)) return null
+    if (this.store.units(ref.harness, ref.nativeId).length) return null
     const records = await this.recordsOf(ref)
     if (!records) return null
     const size = (path: string) => stat(path).then((info) => info.size, () => 0)

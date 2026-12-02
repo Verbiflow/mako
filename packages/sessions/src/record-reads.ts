@@ -64,7 +64,7 @@ export class RecordReads {
 
   /** Whether the store holds any of the session's records. */
   holds(harness: string, nativeId: string): boolean {
-    return this.store.holdsSession(harness, nativeId)
+    return this.store.units(harness, nativeId).length > 0
   }
 
   /**
@@ -122,8 +122,7 @@ export class RecordReads {
 
   private async readNow(ref: Pick<ThreadRef, "harness" | "nativeId">): Promise<string | null> {
     const home = join(this.folder, ref.harness, homeName(ref.nativeId))
-    // Asked at every page of a session read back (`lastCaptureAt`, by the captures' index where the backfill made it).
-    const capturedAt = this.store.lastCaptureAt(ref.harness, ref.nativeId) ?? 0
+    const capturedAt = this.store.captures({ harness: ref.harness, nativeId: ref.nativeId, limit: 1 })[0]?.at ?? 0
     const mark = join(home, MARK)
     const marked = MarkSchema.safeParse(JSON.parse(await readFile(mark, "utf8").catch(() => "null"))).data
     if (marked?.capturedAt !== capturedAt) {

@@ -263,8 +263,7 @@ export class LiveConversations {
       flush: (resident) => this.flush(resident),
       storageFailed: (resident, boundary) => this.storageFailed(resident, boundary),
       loaded: (resident) => {
-        // Read once nothing the person waits on reads a history: what reads it in for its own work rarely shows it.
-        this.sources.readBaseLater(resident)
+        void this.sources.readBase(resident)
         this.counts.loaded(resident)
         this.dependencies.historyLoaded?.(resident.snapshot.session.id)
         // A journal keeps no children: their engine says how they are now, and a window that holds the last revision
