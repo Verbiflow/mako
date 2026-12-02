@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url"
 // this Mac kept awake, and a tab under the pointer with its tooltip. Fixture data only, from a scratch profile and home,
 // so a shot holds no path or project of the person's. Writes the PNGs into <out>.
 //
-//   node scripts/side-rail-screenshots.mjs <out> [--port 20041] [--styles: only the two tab styles]
+//   node scripts/side-rail-screenshots.mjs <out> [--port 20041] [--tabs: only the tab bar at three widths]
 if (process.versions.electron) {
   void shoot().catch(async (error) => {
     console.error(error)
@@ -28,7 +28,7 @@ if (process.versions.electron) {
   const server = await createServer({ define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" }, server: { host: "127.0.0.1", port, strictPort: true, hmr: false, watch: null } })
   await server.listen()
   await writeFile(join(scratch, "package.json"), JSON.stringify({ name: "mako-side-rail-screenshots", main: fileURLToPath(import.meta.url) }))
-  const env = { ...process.env, ...(args.includes("--styles") && { MAKO_SHOTS_ONLY: "styles" }), HOME: join(scratch, "home"), MAKO_SHOTS: out, MAKO_SHOTS_SCRATCH: scratch, MAKO_SHOTS_URL: `http://127.0.0.1:${port}/` }
+  const env = { ...process.env, ...(args.includes("--tabs") && { MAKO_SHOTS_ONLY: "tabs" }), HOME: join(scratch, "home"), MAKO_SHOTS: out, MAKO_SHOTS_SCRATCH: scratch, MAKO_SHOTS_URL: `http://127.0.0.1:${port}/` }
   delete env.ELECTRON_RUN_AS_NODE
   try {
     const child = spawn(electronPath, [scratch], { env, stdio: "inherit" })
@@ -93,7 +93,7 @@ async function shoot() {
   }
 
   const only = process.env.MAKO_SHOTS_ONLY
-  for (const each of only === "styles" ? [] : ["dark", "light"]) {
+  for (const each of only === "tabs" ? [] : ["dark", "light"]) {
     theme = each
     nativeTheme.themeSource = each
     // The project of three repositories, a turn running, this Mac kept awake for it.
@@ -153,28 +153,26 @@ async function shoot() {
   for (const each of ["dark", "light"]) {
     theme = each
     nativeTheme.themeSource = each
-    // The two tab styles side by side for the person to pick: icons alone (shipped) and icon and name (`?tabs=labels`,
-    // dev only), on a project's rail and an Apex's, at the rail's default width (420), its narrowest (340) and a wide one.
-    for (const style of ["icons", "labels"]) {
-      for (const scene of ["project", "apex"]) {
-        await open(`&awake=idle:3${scene === "apex" ? "&app=apex&idle=1" : ""}${style === "labels" ? "&tabs=labels" : ""}`)
-        if (scene === "apex") {
-          await evaluate("[...document.querySelectorAll('[data-thread-row]')].find((row) => row.innerText.includes('Mobile polish'))?.click(); true")
-          await until("Boolean(document.querySelector('[data-shiver]'))", "the Apex's Thread")
-        }
-        await railOpen()
-        await tab(scene === "apex" ? "agents" : "pulls")
-        // The rail slides in when it opens: shot once it stands.
-        await pause(700)
-        if (scene === "project") await capture(`style-${style}-window`, undefined)
-        // The rail's default width is the stage's own inline width; the others are set over it, then it's put back.
-        const given = await evaluate("document.querySelector('.companion-panel').style.width")
-        for (const width of ["default", "narrow", "wide"]) {
-          await evaluate(`document.querySelector('.companion-panel').style.width = ${JSON.stringify(width === "narrow" ? "340px" : width === "wide" ? "600px" : given)}; true`)
-          await capture(`style-${style}-${scene}-${width}`, ".companion-panel", () => ({ height: 300 }))
-        }
-        await evaluate(`document.querySelector('.companion-panel').style.width = ${JSON.stringify(given)}; true`)
+    // The tab bar at the rail's default width (420), its narrowest (340) and a wide one, on a project's rail and an
+    // Apex's: every tab's name where there's room, then the open tab's alone.
+    for (const scene of ["project", "apex"]) {
+      await open(`&awake=idle:3${scene === "apex" ? "&app=apex&idle=1" : ""}`)
+      if (scene === "apex") {
+        await evaluate("[...document.querySelectorAll('[data-thread-row]')].find((row) => row.innerText.includes('Mobile polish'))?.click(); true")
+        await until("Boolean(document.querySelector('[data-shiver]'))", "the Apex's Thread")
       }
+      await railOpen()
+      await tab(scene === "apex" ? "agents" : "pulls")
+      // The rail slides in when it opens: shot once it stands.
+      await pause(700)
+      if (scene === "project") await capture("tabs-window", undefined)
+      // The rail's default width is the stage's own inline width; the others are set over it, then it's put back.
+      const given = await evaluate("document.querySelector('.companion-panel').style.width")
+      for (const width of ["default", "narrow", "wide"]) {
+        await evaluate(`document.querySelector('.companion-panel').style.width = ${JSON.stringify(width === "narrow" ? "340px" : width === "wide" ? "600px" : given)}; true`)
+        await capture(`tabs-${scene}-${width}`, ".companion-panel", () => ({ height: 300 }))
+      }
+      await evaluate(`document.querySelector('.companion-panel').style.width = ${JSON.stringify(given)}; true`)
     }
   }
   console.log("PASS: every panel and the title bar shot, light and dark")
