@@ -11,12 +11,13 @@ import { AntigravityProvider } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import type { AcpToolUpdate } from "@mako/sessions/acp-tool-details"
 import type { SessionUpdate } from "@agentclientprotocol/sdk"
+import type { JsonObject } from "@mako/host/contracts/json"
 import { ANTIGRAVITY_ACP_HOOKS, agyArtifact, agyMcpName } from "@mako/sessions/harnesses"
 import { AntigravityAgents } from "@mako/host/harnesses/antigravity/agents"
 import type { NativeAgentObservation } from "@mako/host/contracts/native-agents"
 
 /** A frame as agy sends it: ACP's fields with agy's own `name`, which ACP's types don't declare. */
-function sent(fields: Record<string, unknown>): SessionUpdate & AcpToolUpdate {
+function sent(fields: JsonObject): SessionUpdate & AcpToolUpdate {
   // SAFETY: each frame below is one agy 1.5.22 sent (calls-plan-and-documents.json), with the fields the hooks read.
   return fields as SessionUpdate & AcpToolUpdate
 }

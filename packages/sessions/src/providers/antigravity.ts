@@ -195,7 +195,7 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
 const WrittenFile = z.object({ Path: z.string(), Content: z.string() }).loose()
 
 /** A call's arguments as `schema` reads them; undefined when they aren't JSON of that shape. */
-function parsedJson<Shape extends z.ZodType>(schema: Shape, text: string): z.infer<Shape> | undefined {
+function parsedJson<Arguments extends z.ZodType>(schema: Arguments, text: string): z.infer<Arguments> | undefined {
   try { return schema.safeParse(JSON.parse(text)).data }
   catch { return undefined }
 }

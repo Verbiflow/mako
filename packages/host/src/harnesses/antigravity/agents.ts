@@ -15,6 +15,8 @@ const TranscriptLine = z.object({
   thinking: z.string().optional(),
   tool_calls: z.array(z.object({ name: z.string(), args: z.record(z.string(), z.unknown()).optional() })).optional(),
 })
+/** An argument a step names its target by: the first one given as words. */
+const Argument = z.string().min(1)
 const SummaryRow = z.object({ status: z.string(), killed: z.union([z.number(), z.boolean()]).transform(Boolean) })
 const StartCall = z.object({ toolCallId: z.string(), rawInput: z.object({ Prompt: z.string().optional() }).optional() })
 const NamedCall = z.object({ name: z.string() })
@@ -213,7 +215,7 @@ async function lastStep(path: string): Promise<z.infer<typeof TranscriptLine> | 
 function activityOf(step: z.infer<typeof TranscriptLine> | undefined): string | undefined {
   const call = step?.tool_calls?.at(-1)
   if (call) {
-    const target = Object.values(call.args ?? {}).find((value): value is string => typeof value === "string" && value.length > 0)
+    const target = Object.values(call.args ?? {}).map((value) => Argument.safeParse(value).data).find(Boolean)
     return `${call.name}${target ? ` ${target.replace(/^"|"$/g, "").split("\n", 1)[0]!.slice(0, 200)}` : ""}`
   }
   return (step?.content ?? step?.thinking)?.trim().split("\n", 1)[0]?.slice(0, 200) || undefined
