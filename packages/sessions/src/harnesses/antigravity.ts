@@ -7,7 +7,7 @@ import { exclusiveTokens, type HarnessTokens } from "./tokens.js"
 import { defineVocabulary } from "./vocabulary.js"
 import { DIRECT_MESSAGES, SETUP_NOTICES } from "../stream-merge.js"
 
-const checked = { version: "1.5.15", on: "2026-11-23", against: "The official agy ACP worker's Gemini request, session/new response and saved conversation." }
+const checked = { version: "1.5.22", on: "2026-12-02", against: "The official agy ACP worker's Gemini request (native-tools/antigravity-1.5.22.json: 1.5.22 adds update_steps and run_command's NotificationTimeoutSeconds, lets edit_file take several Edits, and makes the actions of manage_task, manage_subagents and swarm, and invoke_subagent's Model, enums), session/new response and saved conversation (the text-reply pair), first read on 1.5.15." }
 export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
   harness: "antigravity", checked, mcp: [],
   // agy names its arguments in its own case (`Path`, `CommandLine`); a call's line reads them through `keys`.
@@ -27,8 +27,8 @@ export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
     run_workflow: { kind: "code", label: "Workflow", keys: { description: ["Description"], code: ["Script"], path: ["ScriptPath"] } },
     swarm: { kind: "agents", label: "Swarm", keys: { description: ["name", "title", "action"] } },
     ask_question: { kind: "question" },
-    // The live checklist, drawn as the plan it is (`ANTIGRAVITY_ACP_HOOKS.restated`, `agyStepEntries`).
-    update_steps: { kind: "todo", unlisted: "agy 1.5.19 added it; the recorded definitions are 1.5.15's." },
+    // The live checklist, drawn as the plan it is (`ANTIGRAVITY_ACP_HOOKS.restated`, `agyStepEntries`); agy 1.5.19 added it.
+    update_steps: { kind: "todo" },
   },
   lacks: { search: "It defines no search tool: the agent searches files with grep or rg through run_command." },
   concepts: {

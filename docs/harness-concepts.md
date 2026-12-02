@@ -12,7 +12,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 | OpenCode | 2026-11-18 | 2.3.2 | its own listing (skills, MCP) |
 | Grok | 2026-12-02 | 1.0.98 | its own listing (skills, MCP) |
 | Devin | 2026-11-18 | 3000.14.30821 | its own listing (skills, MCP) |
-| Antigravity | 2026-11-23 | 1.5.15 | the build searched only |
+| Antigravity | 2026-12-02 | 1.5.22 | the build searched only |
 
 ## Instructions
 
@@ -92,7 +92,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **OpenCode**: ~/.local/share/opencode/opencode.db (SQLite: session_v2 and session_message; a store migrated from v1 keeps session, message and part beside them). Encodings: `plain`. holds-undo: session_v2.revert (session.revert in v1): messages from its messageID on, from its partID on in v1, until the next prompt commits it; copies: session_v2.fork_session_id; a v1 fork only by its "(fork #n)" title; generations: session (v1) beside session_v2: OpenCode 2 writes only session_v2. Checked against 2.0.27 on 2026-10-13.
 - **Grok**: ~/.grok/sessions/<encoded working directory>/<id>/updates.jsonl, one ACP update per line, with summary.json and plan.md. Encodings: `plain`. rewinds: rewind_marker: back to before its target-th counted turn; copies: summary.json parent_session_id and forked_at. Checked against 1.0.46 on 2026-10-13.
 - **Devin**: ~/.local/share/devin/cli/sessions.db (SQLite: sessions, messages, message_nodes, tool_call_state). Encodings: `plain`. branches: sessions.main_chain_id: the node the conversation ends at, by parent_node_id; a node past it is a call cut off before its result, which Devin resumes without; continues: a compaction's summary row's summarized_from: the node the earlier chain ends at. Checked against 3000.10.23 on 2026-10-13.
-- **Antigravity**: A SQLite file per conversation under the agent's data directory, and one row in conversation_summaries.db.. Encodings: `plain`. history in order. Checked against 1.5.15 on 2026-11-23.
+- **Antigravity**: A SQLite file per conversation under the agent's data directory, and one row in conversation_summaries.db.. Encodings: `plain`. history in order. Checked against 1.5.22 on 2026-12-02.
 
 ## Models
 
@@ -151,7 +151,7 @@ Each harness's tools as it defines them, recorded per version by `npm run harnes
 | OpenCode | 2.3.2 | 2026-11-18 | 14 | 8 | 3 | the tools in the model request of OpenCode's native API as Mako starts it (startOpenCodeApi), per agent Mako's modes use, on an Anthropic and an OpenAI model, and as a lead (configureOpenCodeRouting) |
 | Grok | 1.0.98 | 2026-12-02 | 27 | 8 | 2 | the tools in the model request of grok agent stdio as Mako's ACP source launches it, once per Mako mode, and as a lead (nativeSpawnsOff) |
 | Devin | 3000.14.30821 | 2026-11-18 | 25 | 10 | 3 | the tools in Devin's GetChatMessage request to a stand-in Windsurf API, devin acp launched as Mako's ACP source launches it, once per Mako mode and as a lead (nativeSpawnsOff) |
-| Antigravity | 1.5.15 | 2026-11-23 | 14 | 1 | 1 | The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint. |
+| Antigravity | 1.5.22 | 2026-12-02 | 15 | 1 | 0 | The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint. |
 
 ## Plan, questions and subagents
 
