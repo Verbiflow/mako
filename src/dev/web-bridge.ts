@@ -198,6 +198,8 @@ export async function installWebBridge(): Promise<void> {
     "mako:set-badge-count": (_page, count) => { notifications.badge(count) },
     "mako:notification-permission": () => notifications.permission(),
     "mako:request-notification-permission": () => notifications.requestPermission(),
+    // A page can't open the browser's own settings.
+    "mako:open-notification-settings": () => false,
     "mako:open-preview-window": () => {
       const url = new URL(location.href)
       url.searchParams.set("preview", crypto.randomUUID())

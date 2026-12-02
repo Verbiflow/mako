@@ -134,6 +134,7 @@ export class WebConversations {
       "mako:set-badge-count": () => undefined,
       "mako:notification-permission": () => "unsupported",
       "mako:request-notification-permission": () => "unsupported",
+      "mako:open-notification-settings": () => false,
       "mako:open-preview-window": () => {
         throw new Error("Previews open on a computer.")
       },

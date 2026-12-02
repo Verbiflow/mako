@@ -1319,6 +1319,9 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<NotificationPermission>(
         "mako:request-notification-permission"
       ),
+    /** System Settings at this app's notifications; false where there's none to open (a browser). */
+    openNotificationSettings: () =>
+      invokeTrustedHost<boolean>("mako:open-notification-settings"),
 
     /** Subscribe to host events. Returns a disposer. */
     onEvent: transport.onEvent,

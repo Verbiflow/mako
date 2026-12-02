@@ -388,6 +388,9 @@ function crowdedClock(): number {
   return now
 }
 
+const MOCK_NOTIFICATIONS = new URLSearchParams(globalThis.location?.search).get("notifications")
+const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied" : MOCK_NOTIFICATIONS === "granted" ? "granted" : "unsupported"
+
 export function installMockBridge() {
   const pickStarted = new Map<string, number>()
   const listeners = new Set<(event: HostEvent) => void>()
@@ -462,7 +465,9 @@ export function installMockBridge() {
           ? [{ path: "src/billing/retry.ts", status: "conflicted", staged: false, insertions: null, deletions: null, binary: false }]
           : [],
       }
-    : GIT
+    : openedCwd ? { ...GIT, cwd: openedCwd, root: openedCwd } : GIT
+  // The folder `setCwd` last opened: its status is read there, as `setCwd` answered it.
+  let openedCwd: string | undefined
 
   const nativeRequests: NativeRequest[] = []
   const liveSnapshots = new Map<string, LiveSnapshot>()
@@ -1565,6 +1570,7 @@ export function installMockBridge() {
     newSession: async () => ({ meta, messages: [], tree: [] }),
     setCwd: async (cwd: string) => {
       meta = { ...meta, cwd }
+      openedCwd = cwd
       return { ...mockTab("tab-1"), git: { ...GIT, cwd, root: cwd } }
     },
     setName: async (name: string) => update({ sessionName: name }),
@@ -4049,11 +4055,13 @@ export function installMockBridge() {
     openInEditor: async () => {},
     revealPath: async () => {},
     copy: async () => {},
-    notify: async () => ({ delivered: false, reason: "unsupported" }),
+    // `?notifications=blocked` or `=granted`: what macOS answers for banners; else this desk has none.
+    notify: async () => (MOCK_NOTIFICATIONS === "granted" ? { delivered: true } : { delivered: false, reason: MOCK_NOTIFICATIONS === "blocked" ? "denied" : "unsupported" }),
     dismissNotification: async () => {},
     setBadgeCount: async () => {},
-    notificationPermission: async () => "unsupported",
-    requestNotificationPermission: async () => "unsupported",
+    notificationPermission: async () => MOCK_NOTIFICATION_PERMISSION,
+    requestNotificationPermission: async () => MOCK_NOTIFICATION_PERMISSION,
+    openNotificationSettings: async () => true,
     onEvent: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

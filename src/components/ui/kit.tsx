@@ -21,7 +21,7 @@ const tones = {
   quiet: "text-foreground/80 hover:not-disabled:bg-fill-hover hover:not-disabled:text-foreground",
   solid: "bg-primary text-primary-foreground hover:not-disabled:opacity-90",
   tonal: "bg-fill-hover text-foreground hover:not-disabled:bg-fill-selected",
-  /** The old name of `tonal`, still used by `settings/devices.tsx` and `stage/stage.tsx` while other work is in them; move those, then delete this. */
+  /** The old name of `tonal`, still used by `settings/devices.tsx` while other work is in it; move it, then delete this. */
   outline: "bg-fill-hover text-foreground hover:not-disabled:bg-fill-selected",
   danger: "text-negative hover:not-disabled:bg-negative/12",
 } as const
