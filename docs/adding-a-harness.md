@@ -136,4 +136,4 @@ List what no other harness has in the definition's `unique`: its name, what carr
 - OpenCode, versions: tested 2.4.3, oldest 2.0.0
 - Grok, versions: tested 1.0.98, oldest 0.2.97
 - Devin, versions: tested 3000.16.11, no oldest proven
-- Antigravity, versions: tested 1.5.15, oldest 1.5.15
+- Antigravity, versions: tested 1.5.22, oldest 1.5.15
