@@ -23,11 +23,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { GitLoading } from "@/components/inspector/git-loading"
 import { GitDiffPreviewView } from "@/components/inspector/git-diff-preview"
 import { ChangeList } from "@/components/inspector/change-list"
+import { FoldedTests } from "@/components/inspector/folded-tests"
 import { ReviewStream } from "@/components/inspector/review-stream"
 import { requestedTurn, useReviewScope } from "@/state/review-scope"
 import { DIFF_THEME } from "@/lib/diff-theme"
 import { HighlightPool } from "@/lib/highlight-pool"
 import { buildFileTree, type TreeRow } from "@/lib/file-tree"
+import { foldTestFiles } from "@/lib/test-files"
 import { cn } from "@/lib/utils"
 import { discardFiles } from "@/state/git-discard"
 import { prefsStore, setPref, togglePref, usePrefs } from "@/state/prefs"
@@ -187,9 +189,12 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
   const [diff, setDiff] = useState<GitDiff>()
 
   const filesView = usePrefs((prefs) => prefs.filesView)
-  const rows = useMemo(() => buildFileTree(files, collapsed, filesView), [collapsed, files, filesView])
+  // Test files folded out of the list when the person keeps them so: the header still counts and stages every file.
+  const foldTests = usePrefs((prefs) => prefs.foldTestFiles)
+  const listed = useMemo(() => foldTestFiles(files, foldTests), [files, foldTests])
+  const rows = useMemo(() => buildFileTree([...listed.shown], collapsed, filesView), [collapsed, listed, filesView])
   // A short list reads straight down, a row a file; past a screenful the folders gather it.
-  const flat = files.length <= FLAT_LIMIT
+  const flat = listed.shown.length <= FLAT_LIMIT
   const staged = useMemo(() => files.filter((file) => file.staged).length, [files])
 
   // With the diff pane closed the list is the whole panel, so nothing is
@@ -436,11 +441,11 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
       <WorktreeReview />
       <ChangesHeader files={files} staged={staged} staging={staging} onStageAll={() => void stagePaths(files.map((file) => file.path), staged !== files.length)} onExpand={openWorkingTree} onPickFile={pickCommitFile} onPickCommit={pickCommit} />
 
-      <ChangeList rows={flat ? flatRows(files) : rows} compact={showDiff} fitContent={inline && !showDiff} renderRow={(row) => row.kind === "dir" ? (
+      <ChangeList rows={flat ? flatRows(listed.shown) : rows} compact={showDiff} fitContent={inline && !showDiff} renderRow={(row) => row.kind === "dir" ? (
         <DirRow row={row} busy={row.paths.some((path) => stageOverrides.has(path))} onToggle={toggleDir} onStage={stagePaths} onDiscard={discardPaths} />
       ) : (
         <FileRow row={row} flat={flat} busy={stageOverrides.has(row.file.path)} active={selected === row.file.path} onSelect={selectFile} onToggleStage={toggleStage} onDiscard={discardPaths} />
-      )} />
+      )} after={listed.folded ? <FoldedTests folded={listed.folded} className="h-7 pl-1" /> : undefined} />
 
       {showDiff ? (
         <div className="relative mt-1 flex min-h-0 flex-1 flex-col">
@@ -823,11 +828,13 @@ function ChangesHeader({ files, staged, staging, counts = true, onStageAll, onEx
 
 /**
  * How the panel lays out the working tree, beside it rather than in Settings: Files (a list with staging, a diff as a
- * tab) or Review (every diff in one scroll), and whether the list is a folded tree or each folder once.
+ * tab) or Review (every diff in one scroll), whether the list is a folded tree or each folder once, and whether test
+ * files are listed or folded out of it (`lib/test-files.ts`).
  */
 function ChangesViewMenu() {
   const layout = usePrefs((prefs) => prefs.changesView)
   const filesView = usePrefs((prefs) => prefs.filesView)
+  const foldTests = usePrefs((prefs) => prefs.foldTestFiles)
   return (
     <Menu>
       <MenuTrigger asChild>
@@ -846,6 +853,12 @@ function ChangesViewMenu() {
         <MenuRadioGroup value={filesView} onValueChange={(next) => { if (next === "tree" || next === "folders") setPref("filesView", next) }}>
           <MenuRadioItem value="tree" data-changes-files="tree">A folded tree</MenuRadioItem>
           <MenuRadioItem value="folders" data-changes-files="folders">Each folder once</MenuRadioItem>
+        </MenuRadioGroup>
+        <MenuSeparator />
+        <MenuLabel>Test files</MenuLabel>
+        <MenuRadioGroup value={foldTests ? "folded" : "listed"} onValueChange={(next) => setPref("foldTestFiles", next === "folded")}>
+          <MenuRadioItem value="listed" data-changes-tests="listed">Listed with the rest</MenuRadioItem>
+          <MenuRadioItem value="folded" data-changes-tests="folded">Folded out of the list</MenuRadioItem>
         </MenuRadioGroup>
       </MenuContent>
     </Menu>
