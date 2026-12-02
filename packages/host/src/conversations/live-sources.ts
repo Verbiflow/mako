@@ -43,6 +43,12 @@ const PERSON_QUIET_MS = 10_000
  * open all that time as host work. A sweep is a few minutes at most, and never stays open on the person's Mac.
  */
 const SETTLE_WAIT_MS = 60_000
+/**
+ * How long a whole history read pages back while windows still wait for their newest pages (`windowsAnswered`), and
+ * how long a bulk read-in waits for windows between two journals (`LiveConversations.readIn`): long enough for a
+ * window's first answer under a host's start, short enough that one person opening Thread after Thread never stops it.
+ */
+export const WINDOWS_FIRST_MS = 2_000
 /** The sweep, as the host's work is named (`HostWork.run`): who it reads in is counted to it. */
 export const SETTLE_WORK = "move journals' copies onto their sessions' records"
 
@@ -108,6 +114,11 @@ export class LiveSources {
   /** Windows' reads of conversations under way (`windowSnapshot`), and when one last began or ended. */
   private personReads = 0
   private personReadAt = -Infinity
+  /** Newest pages being read from the sync daemon, by `newestKey`: a window's and its whole read's ask once between them. */
+  private readonly newestReads = new Map<string, Promise<ThreadPage | null>>()
+  /** Windows waiting for a history's newest page (`newestBase`), and what waits for there to be none (`windowsAnswered`). */
+  private windowsAsking = 0
+  private readonly windowsQuiet: (() => void)[] = []
 
   constructor(access: SourcesAccess) {
     this.access = access
@@ -298,8 +309,11 @@ export class LiveSources {
     for (const wait of page ? [] : [...BASE_READ_RETRIES, undefined]) {
       try {
         const path = this.located(source)
-        page = (!stale && dependencies.staleHistory && await captureNativeHistory(path, dependencies.staleHistory)) ||
-          await captureNativeHistory(path, dependencies.history)
+        // Its newest page is the one a window opening it asks for too: asked once between them. The pages before it
+        // wait for every window's newest page (`windowsAnswered`).
+        const staleHistory = dependencies.staleHistory
+        page = (!stale && staleHistory && await captureNativeHistory(path, (at, before) => this.historyPage(at, before, staleHistory, true))) ||
+          await captureNativeHistory(path, (at, before) => this.historyPage(at, before, dependencies.history, false))
         failure = page ? undefined : "Neither its harness nor Mako's record store has this session any more."
         // A span of its session: as it begins now, else as Mako had captured it when the journal let its copy go.
         const span = source.span
@@ -501,12 +515,69 @@ export class LiveSources {
   async newestBase(source: BaseSource): Promise<ThreadPage | null> {
     const { dependencies } = this.access
     const path = this.located(source)
+    this.windowsAsking += 1
     try {
-      const page = (dependencies.staleHistory && await dependencies.staleHistory(path)) || await dependencies.history(path)
+      const staleHistory = dependencies.staleHistory
+      const page = (staleHistory && await this.historyPage(path, undefined, staleHistory, true)) || await this.historyPage(path, undefined, dependencies.history, false)
       return page && page.ref.harness === source.harness && page.ref.nativeId === source.nativeId ? page : null
     } catch {
       return null
+    } finally {
+      this.windowsAsking -= 1
+      this.windowsChanged()
     }
+  }
+
+  /**
+   * A page of the session at `path`, by `read` (`stale`: an earlier build's view). Its newest page is read once for
+   * everyone asking for it meanwhile: a window opening a conversation and the whole read that window starts asked the
+   * sync daemon for the same page twice, so 16 windows opening at once made 32 asks. A page before it waits for every
+   * window's newest page (`windowsAnswered`): 16 whole reads paging back at once queued each window's newest page behind
+   * their own.
+   */
+  private async historyPage(path: string, before: number | undefined, read: (path: string, before?: number) => Promise<ThreadPage | null>, stale: boolean): Promise<ThreadPage | null> {
+    if (before !== undefined) {
+      await this.windowsAnswered()
+      return await read(path, before)
+    }
+    const key = `${stale ? "stale" : "fresh"}\n${path}`
+    const running = this.newestReads.get(key)
+    if (running) return await running
+    const reading = read(path).finally(() => this.newestReads.delete(key))
+    this.newestReads.set(key, reading)
+    return await reading
+  }
+
+  /**
+   * Resolves once no window waits for a history's newest page (`newestBase`), or after `WINDOWS_FIRST_MS` however
+   * many still do: a person opening one Thread after another never holds a whole read back for long.
+   */
+  windowsAnswered(): Promise<void> {
+    return this.windowsQuietFor(() => this.windowsAsking === 0)
+  }
+
+  /** `windowsAnswered`, and no window reading a conversation in either (`windowSnapshot`): what bulk read-ins wait for. */
+  windowsDone(): Promise<void> {
+    return this.windowsQuietFor(() => this.windowsAsking === 0 && this.personReads === 0)
+  }
+
+  private windowsQuietFor(quiet: () => boolean): Promise<void> {
+    if (quiet()) return Promise.resolve()
+    const until = performance.now() + WINDOWS_FIRST_MS
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, WINDOWS_FIRST_MS)
+      timer.unref?.()
+      const wait = () => {
+        if (!quiet() && performance.now() < until) return void this.windowsQuiet.push(wait)
+        clearTimeout(timer)
+        resolve()
+      }
+      this.windowsQuiet.push(wait)
+    })
+  }
+
+  private windowsChanged(): void {
+    for (const wait of this.windowsQuiet.splice(0)) wait()
   }
 
   private located(source: BaseSource): string {
@@ -720,6 +791,7 @@ export class LiveSources {
     } finally {
       this.personReads -= 1
       this.personReadAt = performance.now()
+      this.windowsChanged()
     }
   }
 

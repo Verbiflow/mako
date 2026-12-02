@@ -117,6 +117,15 @@ export class JournalReaders {
   private reader(): Reader {
     const free = this.readers.reduce<Reader | undefined>((least, reader) => (!least || reader.busy < least.busy ? reader : least), undefined)
     if (free && (free.busy === 0 || this.readers.length >= READERS)) return free
+    const reader = this.spawn()
+    // The first read starts every reader, the rest idle until a read comes: a reader takes 100 to 300 ms to load what
+    // it reads with, and a host starting reads its Fins in one at a time, so one reader was warm when 16 windows
+    // opened at once and three started then, each window's journal waiting for them (2026-12-02 bench).
+    if (this.readers.length === 1) while (this.readers.length < READERS) this.idleOut(this.spawn())
+    return reader
+  }
+
+  private spawn(): Reader {
     // A reader's young generation grows to 120 MB while it parses a journal and stays that size while it is idle
     // with 3 MB of it in use: held to `READER_YOUNG_MB`, it collects more often, on its own thread.
     const worker = new StoppableWorker(this.entry, { resourceLimits: { maxOldGenerationSizeMb: 1024, maxYoungGenerationSizeMb: READER_YOUNG_MB } })
@@ -150,6 +159,17 @@ export class JournalReaders {
     return reader
   }
 
+  /** A reader with nothing to read ends after `READER_IDLE_MS`, unless a read comes first. */
+  private idleOut(reader: Reader): void {
+    if (reader.busy || this.stopped || !this.readers.includes(reader)) return
+    reader.idle = setTimeout(() => {
+      const at = this.readers.indexOf(reader)
+      if (reader.busy || at < 0) return
+      this.retire(reader)
+    }, READER_IDLE_MS)
+    reader.idle.unref?.()
+  }
+
   private settle(id: number, outcome: { rows: JournalRows | null } | { scan: ColdScan } | { error: string }): void {
     const asked = this.asked.get(id)
     if (!asked) return
@@ -158,14 +178,7 @@ export class JournalReaders {
     const { reader } = asked
     reader.busy = Math.max(0, reader.busy - 1)
     if (!reader.busy) reader.worker.unref()
-    if (!reader.busy && !this.stopped && this.readers.includes(reader)) {
-      reader.idle = setTimeout(() => {
-        const at = this.readers.indexOf(reader)
-        if (reader.busy || at < 0) return
-        this.retire(reader)
-      }, READER_IDLE_MS)
-      reader.idle.unref?.()
-    }
+    if (!reader.busy) this.idleOut(reader)
     if ("error" in outcome) return asked.reject(new Error(`A journal reader couldn't read it: ${outcome.error}`))
     if ("scan" in outcome) return asked.scanned ? asked.scanned(outcome.scan) : asked.reject(new Error("The reader answered a read with a scan."))
     const { rows } = outcome
