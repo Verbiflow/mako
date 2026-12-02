@@ -518,9 +518,9 @@ export function MentionMenu({
       aria-label={title}
       data-mention-menu={kind}
       data-loading={loading ? "" : undefined}
-      className="animate-enter absolute bottom-full left-0 z-20 mb-1.5 w-full overflow-hidden bg-popover ring-1 ring-border"
+      className="animate-enter absolute bottom-full left-0 z-20 mb-1.5 w-full overflow-hidden bg-popover shadow-(--elevation-overlay)"
     >
-      <div className="flex h-8 items-center gap-2 border-b border-hairline px-3">
+      <div className="flex h-8 items-center gap-2 px-3">
         {capabilities ? (
           <HarnessIcon harness={harness} className="size-3.5" />
         ) : null}
@@ -638,7 +638,7 @@ export function MentionMenu({
         {loading ? <LoadingRows /> : null}
       </div>
 
-      <div className="flex h-8 items-center gap-1 border-t border-hairline px-3 text-label text-faint">
+      <div className="flex h-8 items-center gap-1 px-3 text-label text-faint">
         <Keys keys={["↑", "↓"]} /> move
         <Keys keys={["↩"]} /> insert
         <Keys keys={["Esc"]} /> dismiss

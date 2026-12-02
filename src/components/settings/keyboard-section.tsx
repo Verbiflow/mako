@@ -149,7 +149,7 @@ function ShortcutRow({
               const next = chordFromEvent(event.nativeEvent)
               if (next) onCandidate(next)
             }}
-            className="pressable flex h-7 min-w-28 items-center justify-center bg-raised px-2 ring-1 ring-border"
+            className="pressable flex h-7 min-w-28 items-center justify-center bg-raised px-2"
           >
             {candidate ? (
               <Keys keys={formatChord(candidate)} />

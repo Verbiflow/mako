@@ -20,7 +20,7 @@ export function AboutMako() {
           <FaGithub />
           GitHub
         </Action>
-        <Action tone="outline" onClick={() => void desktop.openUrl(`${REPOSITORY}/issues`)}>
+        <Action tone="tonal" onClick={() => void desktop.openUrl(`${REPOSITORY}/issues`)}>
           Report an issue
           <ExternalLinkIcon />
         </Action>

@@ -170,7 +170,7 @@ export function MediaUnavailable({
   const where = path && !(message.success && message.data.includes(path)) ? path : undefined
   return (
     <span
-      className="inline-flex max-w-full items-center gap-2 asset-surface py-1.5 pr-1.5 pl-2.5 text-ui [box-shadow:inset_0_0_0_0.5px_var(--hairline)]"
+      className="inline-flex max-w-full items-center gap-2 asset-surface bg-raised py-1.5 pr-1.5 pl-2.5 text-ui"
       data-media-unavailable
       title={path}
     >

@@ -273,7 +273,7 @@ function FileChooser({ spelling, candidates, picked, drawn, onOpen, onChoose, ch
             }}
             placeholder="Filter by folder"
             aria-label="Filter the files"
-            className="mx-1 mb-1 h-7 border border-hairline bg-transparent px-2 text-ui outline-none placeholder:text-faint focus:border-border"
+            className="mx-1 mb-1 h-7 bg-fill-hover px-2 text-ui outline-none placeholder:text-faint focus-visible:ring-1 focus-visible:ring-border"
           />
         ) : null}
         <div role="listbox" aria-label={`Files matching ${spelling}`} tabIndex={candidates.length >= FILTER_FROM ? -1 : 0} autoFocus={candidates.length < FILTER_FROM} className="flex max-h-80 flex-col overflow-y-auto outline-none">
@@ -299,7 +299,7 @@ function FileChooser({ spelling, candidates, picked, drawn, onOpen, onChoose, ch
           ))}
           {!shown.length ? <p className="px-2 py-1.5 text-label text-faint">No file there matches. Clear the filter to see all {candidates.length}.</p> : null}
         </div>
-        <p className="mt-0.5 border-t border-hairline px-2 pt-1.5 pb-1 text-label text-faint">↑↓ to move · ↵ to open · esc</p>
+        <p className="mt-0.5 px-2 pt-1.5 pb-1 text-label text-faint">↑↓ to move · ↵ to open · esc</p>
       </PopoverContent>
     </Popover>
   )

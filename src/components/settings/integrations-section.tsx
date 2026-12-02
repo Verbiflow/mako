@@ -109,7 +109,7 @@ export function IntegrationsSection() {
               Work context for every agent, through each agent’s own sign-in. Google uses a signed-in local browser session.
             </p>
           </div>
-          <Action tone="outline" size="xs" disabled={state.status === "loading"} onClick={() => void integrations.load()}>
+          <Action tone="tonal" size="xs" disabled={state.status === "loading"} onClick={() => void integrations.load()}>
             <RefreshCwIcon className="size-3" />
             Refresh
           </Action>
@@ -194,7 +194,7 @@ function IntegrationCard({ record }: { record: IntegrationRecord }) {
         </span>
         {state.kind === "setup" ? (
           <Action
-            tone="outline"
+            tone="tonal"
             onClick={() => {
               if (record.setupUrl) {
                 void integrations.openSetup(record.setupUrl)
@@ -207,7 +207,7 @@ function IntegrationCard({ record }: { record: IntegrationRecord }) {
             {record.setupUrl ? <ExternalLinkIcon className="size-3" /> : null}
           </Action>
         ) : state.kind === "conflict" ? (
-          <Action tone="outline" onClick={openMcpSettings}>
+          <Action tone="tonal" onClick={openMcpSettings}>
             Review
           </Action>
         ) : configured &&

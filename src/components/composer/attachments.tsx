@@ -90,7 +90,7 @@ const Strip = memo(function Strip({
 })
 
 const tile =
-  "pressable flex h-14 shrink-0 overflow-hidden asset-surface bg-raised ring-1 ring-hairline ring-inset transition-[box-shadow] duration-150 hover:ring-border focus-visible:outline focus-visible:outline-ring"
+  "pressable flex h-14 shrink-0 overflow-hidden asset-surface bg-fill-hover transition-colors duration-150 hover:bg-fill-selected focus-visible:outline focus-visible:outline-ring"
 
 function RemoveButton({
   label,
@@ -366,7 +366,7 @@ const FileTile = memo(function FileTile({
             align="start"
             className="w-[min(40rem,calc(100vw-2rem))] overflow-hidden asset-surface p-0"
           >
-            <div className="flex min-w-0 items-center gap-3 border-b border-hairline px-3 py-2 text-label">
+            <div className="flex min-w-0 items-center gap-3 px-3 py-2 text-label">
               <span className="truncate font-medium text-foreground">
                 {label}
               </span>
@@ -453,7 +453,7 @@ function ConflictList({ snapshot }: { snapshot: GitConflictSnapshot }) {
           </span>
         </div>
       ))}
-      <p className="border-t border-hairline px-3 pt-2 pb-1 text-label text-faint first-letter:uppercase">
+      <p className="px-3 pt-2 pb-1 text-label text-faint first-letter:uppercase">
         {[
           snapshot.operation ? `${snapshot.operation} in progress` : undefined,
           snapshot.branch ? `on ${snapshot.branch}` : undefined,

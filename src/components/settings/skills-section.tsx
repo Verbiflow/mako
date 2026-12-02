@@ -66,7 +66,7 @@ export function SkillsSection() {
                 : ""}
             </span>
             <Action
-              tone="outline"
+              tone="tonal"
               size="xs"
               disabled={status === "loading"}
               onClick={() => void skills.load()}

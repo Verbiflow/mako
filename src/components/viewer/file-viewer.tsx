@@ -303,7 +303,7 @@ function EmptyPane({ paneId, canClose }: { paneId: string; canClose: boolean }) 
     <div data-pane-empty className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-ui text-faint">
       <p>Nothing is open in this pane.</p>
       {canClose ? (
-        <Action tone="outline" size="md" onClick={() => closeWorkbenchPane(paneId)}>
+        <Action tone="tonal" size="md" onClick={() => closeWorkbenchPane(paneId)}>
           Close pane
         </Action>
       ) : null}
@@ -340,7 +340,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
       (hasRichPreview(document.path) || Boolean(document.file?.artifactPreview)))
   return (
     <>
-      <div className="flex h-8 shrink-0 items-center gap-1 border-b border-hairline px-2">
+      <div className="flex h-8 shrink-0 items-center gap-1 px-2">
         {document.kind === "transcript" ? (
           <TranscriptControls document={document} />
         ) : (

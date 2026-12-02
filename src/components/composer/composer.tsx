@@ -1311,7 +1311,7 @@ export function Composer() {
         >
           {referencing ? (
             <div aria-live="polite" className="pointer-events-none absolute inset-x-0 top-1 z-10 flex justify-center">
-              <span className="bg-raised px-2 py-1 text-label text-muted-foreground ring-1 ring-hairline">
+              <span className="bg-raised px-2 py-1 text-label text-muted-foreground">
                 Drop to reference this conversation
               </span>
             </div>

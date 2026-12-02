@@ -214,7 +214,7 @@ function NoticeStack({ entries }: { entries: readonly Entry[] }) {
           className={cn("absolute inset-x-6 top-[3px] h-3 transition-colors duration-150", LIPS[next.notice.tone])}
         />
       ) : null}
-      <div className={cn("relative bg-raised [box-shadow:inset_0_0_0_0.5px_var(--hairline)]", ARRIVE)}>
+      <div className={cn("relative bg-raised", ARRIVE)}>
         {row(front, "front")}
       </div>
     </div>

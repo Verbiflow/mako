@@ -122,7 +122,7 @@ function useSummary(turnOn: CloudTurnOn): Summary {
       mark: "waiting",
       short: "Waiting for your invite",
       action: (
-        <Action tone="outline" size="md" disabled={busy === "check"} onClick={() => void cloudTurnOn.checkPlan()} data-turn-on-fix="check-plan">
+        <Action tone="tonal" size="md" disabled={busy === "check"} onClick={() => void cloudTurnOn.checkPlan()} data-turn-on-fix="check-plan">
           {busy === "check" ? <Spinner /> : null}
           {busy === "check" ? "Checking" : "Check for invite"}
         </Action>
@@ -283,7 +283,7 @@ function CarriedRow({ folder, view, busy }: { folder: string; view: CarriedFiles
           <Action size="sm" disabled={busy !== undefined} onClick={() => void decideCarriedFiles(folder, false)} data-carried-files-answer="no">
             Keep here
           </Action>
-          <Action tone="outline" size="sm" disabled={busy !== undefined} onClick={() => void decideCarriedFiles(folder, true)} data-carried-files-answer="yes">
+          <Action tone="tonal" size="sm" disabled={busy !== undefined} onClick={() => void decideCarriedFiles(folder, true)} data-carried-files-answer="yes">
             {busy === "copying" ? <Spinner /> : null}
             Bring {one ? "it" : "them"}
           </Action>
@@ -296,7 +296,7 @@ function CarriedRow({ folder, view, busy }: { folder: string; view: CarriedFiles
 function StartThread({ folder, quiet }: { folder: string; quiet: boolean }) {
   return (
     <Action
-      tone={quiet ? "outline" : "solid"}
+      tone={quiet ? "tonal" : "solid"}
       size="md"
       onPointerDown={() => cloudTurnOn.warm(folder)}
       onClick={() => void cloudTurnOn.startThread(folder)}

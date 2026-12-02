@@ -539,7 +539,7 @@ export function GonePermission({ permission }: { permission: LivePermissionReque
             setContinuing(true)
             void continueTurn(key, "provider-exited").finally(() => setContinuing(false))
           }}
-          className="pressable flex items-center gap-1.5 border border-hairline bg-foreground px-2 py-1 text-label text-background hover:opacity-90 disabled:opacity-50"
+          className="pressable flex items-center gap-1.5 bg-foreground px-2 py-1 text-label text-background hover:opacity-90 disabled:opacity-50"
         >
           <PlayIcon className="size-3 fill-current" strokeWidth={0} />
           {continuing ? "Continuing…" : "Continue turn"}
@@ -548,7 +548,7 @@ export function GonePermission({ permission }: { permission: LivePermissionReque
           type="button"
           disabled={canceling}
           onClick={() => void acp.cancel()}
-          className="pressable border border-hairline px-2 py-1 text-label text-muted-foreground hover:text-foreground disabled:opacity-50"
+          className="pressable px-2 py-1 text-label text-muted-foreground hover:text-foreground bg-fill-hover hover:bg-fill-selected disabled:opacity-50"
         >
           Stop
         </button>
@@ -597,12 +597,12 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
               data-permission-option={option.kind ?? "other"}
               onClick={() => acp.answerPermission(option.optionId)}
               className={cn(
-                "pressable flex items-center gap-1.5 border px-2 py-1 text-label transition-colors",
+                "pressable flex items-center gap-1.5 px-2 py-1 text-label transition-colors",
                 allow && !always
-                  ? "border-hairline bg-foreground text-background hover:opacity-90"
+                  ? "bg-foreground text-background hover:opacity-90"
                   : always
-                    ? "border-foreground/20 text-foreground hover:bg-fill-hover"
-                    : "border-hairline text-negative/80 hover:bg-negative/10 hover:text-negative"
+                    ? "text-foreground bg-fill-hover hover:bg-fill-selected"
+                    : "bg-fill-hover text-negative/80 hover:bg-negative/10 hover:text-negative"
               )}
             >
               {always ? (
@@ -617,7 +617,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
           )
         })}
         {permission.kind === "authentication" ? (
-          <button type="button" onClick={() => acp.answerPermission(null)} className="pressable border border-hairline px-2 py-1 text-label text-muted-foreground hover:text-foreground">
+          <button type="button" onClick={() => acp.answerPermission(null)} className="pressable px-2 py-1 text-label text-muted-foreground hover:text-foreground bg-fill-hover hover:bg-fill-selected">
             Cancel sign-in
           </button>
         ) : null}
@@ -709,10 +709,10 @@ function QuestionPermission({
                         }))
                       }
                       className={cn(
-                        "pressable border px-2 py-1 text-label",
+                        "pressable px-2 py-1 text-label",
                         selected
-                          ? "border-foreground/20 bg-fill-selected text-foreground"
-                          : "border-hairline text-muted-foreground hover:bg-fill-hover hover:text-foreground"
+                          ? "bg-fill-selected text-foreground"
+                          : "text-muted-foreground hover:bg-fill-hover hover:text-foreground"
                       )}
                     >
                       {option.label}
@@ -742,7 +742,7 @@ function QuestionPermission({
                     [question.id]: [event.target.value],
                   }))
                 }
-                className="h-8 w-full border border-hairline bg-surface px-2 text-ui text-foreground placeholder:text-faint focus:outline-none"
+                className="h-8 w-full bg-raised px-2 text-ui text-foreground placeholder:text-faint focus:outline-none"
               />
             ) : null}
           </fieldset>
@@ -753,7 +753,7 @@ function QuestionPermission({
           type="button"
           disabled={submitting}
           onClick={() => answer(null)}
-          className="pressable border border-hairline px-2 py-1 text-label text-muted-foreground hover:text-foreground"
+          className="pressable px-2 py-1 text-label text-muted-foreground hover:text-foreground bg-fill-hover hover:bg-fill-selected"
         >
           {dismissLabel}
         </button>

@@ -68,11 +68,11 @@ export function SkillMatrix({
       role="grid"
       aria-label="Skills by provider"
       data-skill-matrix
-      className="bg-surface ring-1 ring-hairline"
+      className="bg-shell/55"
     >
       <div
         role="row"
-        className="grid items-center border-b border-hairline px-3 py-2"
+        className="grid items-center px-3 py-2"
         style={{ gridTemplateColumns: template }}
       >
         <Eyebrow role="columnheader" className="px-0">
@@ -88,7 +88,7 @@ export function SkillMatrix({
           role="row"
           data-skill-row={row.skill.name}
           className={cn(
-            "contain-turn grid min-h-11 items-center border-b border-hairline px-3 last:border-b-0",
+            "contain-turn grid min-h-11 items-center px-3",
             !row.skill.portable && "opacity-60"
           )}
           style={{ gridTemplateColumns: template }}
@@ -259,7 +259,7 @@ function CellDetail({
         <div className="flex flex-col items-start gap-1">
           {cell.copies.some((copy) => copy.scope === "user") ? (
             <Action
-              tone="outline"
+              tone="tonal"
               size="xs"
               disabled={syncing}
               onClick={() => void skills.preview(skill.id, [target("user")], "remove")}
@@ -268,7 +268,7 @@ function CellDetail({
             </Action>
           ) : (
             <Action
-              tone="outline"
+              tone="tonal"
               size="xs"
               disabled={syncing || !skill.portable}
               onClick={() => void skills.preview(skill.id, [target("user")], "sync")}
@@ -278,7 +278,7 @@ function CellDetail({
           )}
           {cell.copies.some((copy) => copy.scope === "workspace") ? (
             <Action
-              tone="outline"
+              tone="tonal"
               size="xs"
               disabled={syncing}
               onClick={() => void skills.preview(skill.id, [target("workspace")], "remove")}
@@ -287,7 +287,7 @@ function CellDetail({
             </Action>
           ) : (
             <Action
-              tone="outline"
+              tone="tonal"
               size="xs"
               disabled={syncing || !skill.portable}
               onClick={() => void skills.preview(skill.id, [target("workspace")], "sync")}
@@ -297,7 +297,7 @@ function CellDetail({
           )}
           {cell.state === "drifted" && listed ? (
             <Action
-              tone="outline"
+              tone="tonal"
               size="xs"
               disabled={syncing || !skill.portable}
               onClick={() =>

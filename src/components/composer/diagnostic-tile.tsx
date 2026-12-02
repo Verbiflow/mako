@@ -27,7 +27,7 @@ export function FilePreviewTile({
           <button
             type="button"
             aria-label={`Show ${item.name}`}
-            className="pressable flex h-14 w-60 items-center gap-3 overflow-hidden asset-surface bg-raised px-3 text-left ring-1 ring-hairline ring-inset hover:ring-border focus-visible:outline focus-visible:outline-ring"
+            className="pressable flex h-14 w-60 items-center gap-3 overflow-hidden asset-surface bg-fill-hover px-3 text-left transition-colors hover:bg-fill-selected focus-visible:outline focus-visible:outline-ring"
           >
             <FileIcon path={item.name} mimeType={item.mimeType} className="size-5 shrink-0 text-muted-foreground" />
             <span className="min-w-0">

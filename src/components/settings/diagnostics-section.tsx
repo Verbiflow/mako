@@ -132,7 +132,7 @@ export function DiagnosticsSection() {
                   </pre>
                   <div className="mt-2 flex items-center gap-2">
                     <Action
-                      tone="outline"
+                      tone="tonal"
                       onClick={() =>
                         void navigator.clipboard.writeText(
                           JSON.stringify(crash, null, 2)
@@ -268,7 +268,7 @@ export function DiagnosticsSection() {
       <AppshotShortcutReadout />
 
       <div className="mt-2 flex items-center gap-2">
-        <Action tone="outline" onClick={load}>
+        <Action tone="tonal" onClick={load}>
           Refresh
         </Action>
         {dir ? (
