@@ -1,4 +1,5 @@
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
+import { classifyProviderText } from "@mako/host/contracts/provider-failure"
 import { antigravityCatalog } from "@mako/host/harnesses/antigravity/profile"
 import { acpAnsweredRequest, acpInitialSelection, acpModeChange, acpReportedMode, acpSessionModes } from "@mako/host/harnesses/acp-access"
 import { AcpPromptTurn, type AcpTurnResult } from "@mako/host/harnesses/acp-prompt-turn"
@@ -863,8 +864,19 @@ assert.deepEqual(
   assert.equal(earlier(), undefined, "a reply")
   const failing = watch(() => path)
   db.exec("INSERT INTO steps VALUES (4, 17)")
-  assert.match(failing() ?? "", /executor error/)
+  assert.match(failing() ?? "", /executor error/, "an error step whose words the store doesn't keep still fails the turn")
   db.close()
+  // Its words, where the store keeps them (24, 3, 2), are the failure's, worded so a quota reads as a limit.
+  const varint = (value: number): number[] => value < 0x80 ? [value] : [value & 0x7f | 0x80, ...varint(value >> 7)]
+  const field = (number: number, bytes: Uint8Array) => Uint8Array.from([...varint(number << 3 | 2), ...varint(bytes.length), ...bytes])
+  const words = new TextEncoder().encode("agent executor error: generating and executing: Error 429, Message: You exceeded your current quota., Status: RESOURCE_EXHAUSTED, Details: []")
+  const said = new DatabaseSync(join(folder, "said.db"))
+  said.exec("CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL, step_payload blob)")
+  const quota = watch(() => join(folder, "said.db"))
+  said.prepare("INSERT INTO steps VALUES (0, 17, ?)").run(field(24, field(3, field(2, words))))
+  assert.equal(quota(), "429 RESOURCE_EXHAUSTED: You exceeded your current quota.")
+  assert.equal(classifyProviderText(quota()).kind, "rate-limited")
+  said.close()
   await writeFile(path, "not a database")
   assert.equal(watch(() => path)(), undefined, "an unreadable database")
   await rm(folder, { recursive: true, force: true })

@@ -2028,7 +2028,7 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
       "limitSwitch": {
         "state": "absent",
         "by": "mako",
-        "reason": "Mako does not read account limit windows."
+        "reason": "Mako reads no account limit windows: agy 1.5.22's `agy usage` reads a Google sign-in's quota and refuses a Gemini API key, and Mako hasn't seen its output yet. A turn Gemini refused for a quota or rate limit reads as that limit, with its window and reset where the error names them."
       },
       "toolSpend": {
         "state": "absent",
