@@ -300,10 +300,8 @@
   --duration-panel-out: 200ms;
 
   /*
-   * OpenCode OC-2 uses #080808 / #161616 / #242424 with warm #f1ece8 text.
-   * Mako keeps that depth ladder but adds a restrained warm cast so
-   * recessed chrome does not read as featureless black. Four planes, not a
-   * continuous ramp:
+   * A near-black depth ladder with a restrained warm cast, so recessed chrome
+   * does not read as featureless black. Four planes, not a continuous ramp:
    *
    *   shell    the window itself: titlebar, rail, chrome. Shadowless.
    *   surface  an edge-to-edge workspace pane or content card.
@@ -311,7 +309,8 @@
    *   popover  floating surfaces — menus, palette, dialogs — always paired
    *            with --elevation-overlay.
    *
-   * Structural panes use borders for separation; overlays carry elevation.
+   * Panes and sections part by tone and spacing, never a line; only overlays
+   * (and the composer floating over its transcript) carry elevation.
    */
   --shell: oklch(0.175 0.009 50);
   --surface: oklch(0.222 0.006 50);
@@ -381,6 +380,14 @@
     0 16px 32px oklch(0.05 0.002 40 / 30%),
     0 8px 16px oklch(0.05 0.002 40 / 30%),
     0 0 0 0.5px oklch(0.93 0.004 50 / 16%), 0 -0.5px 0 0 var(--rim-light);
+  /*
+   * The composer floats a tone up on its pane with a soft shadow beneath and the rim light along its top, never an
+   * outline; typing lifts its fill a breath (`--composer-lift`).
+   */
+  --elevation-composer:
+    0 12px 32px oklch(0.05 0.002 40 / 32%), 0 2px 8px oklch(0.05 0.002 40 / 22%),
+    0 -0.5px 0 0 var(--rim-light);
+  --composer-lift: color-mix(in oklab, var(--foreground) 3.5%, transparent);
 
   /* Hue appears only where it carries meaning, re-tuned warm. */
   --positive: oklch(0.72 0.1 150);
@@ -479,14 +486,6 @@
 
   /* A dark sphere in daylight: the highlight is a grey sheen, the rim near black. */
   --mark-highlight: oklch(0.5 0.004 45);
-  /*
-   * The composer floats a tone up on its pane with a soft shadow beneath and the rim light along its top, never an
-   * outline; typing lifts its fill a breath (`--composer-lift`).
-   */
-  --elevation-composer:
-    0 12px 32px oklch(0.05 0.002 40 / 32%), 0 2px 8px oklch(0.05 0.002 40 / 22%),
-    0 -0.5px 0 0 var(--rim-light);
-  --composer-lift: color-mix(in oklab, var(--foreground) 3.5%, transparent);
   --mark-shade: oklch(0.08 0.002 40);
 
   /* No rim light in daylight; the ring darkens instead. */
