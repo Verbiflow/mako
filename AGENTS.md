@@ -1483,7 +1483,21 @@ for every Apex and every Fin stay their own lines. Each layer is a standing line
 merged in `Agents.ruleLines`), said whole once and again only when it changes, within `RULES_BUDGET_CHARS`, the most
 general cut first (`ruleParts`, which the Overview's context preview shows with what was cut or left out). Lessons an
 agent saves (`memory_save`, scoped you, you-folder or folder, by topic, a repeat confirming it) ride their scope's
-layer. A deliberate Apex reads its plan (`PLAN_SECTIONS`, at most `PLAN_TURN_CHARS`) and what needs the person at
+layer. Settings › Memory (`memory-section.tsx`) lists all of it in one place, by who reads it: the account's two
+(`fins.forApexes`, `fins.forFins`, the same preferences Settings › Fins edits), the person's layers everywhere and in
+every folder, every lesson with the Thread whose agent saved it (`Memory.by`) and when it was saved or confirmed, and
+each notes keeper's RULES.md (its rules, then each line under "## Learned" on its own, `learnedItems`) and
+FIN-RULES.md. It reads the files the notes are made of (`mako:remembered`, `Apexes.remembered`, which lists only
+Threads that still keep notes, since nobody reads the others' files), never a copy, and writes each edit and Forget
+back where it's kept: a lesson by its id (`mako:memory-put`, which is also Forget's Undo; a topic that meets another
+in its scope replaces it, as a save would), a layer or a notes file whole (`mako:apex-rule-save`, `withLearned`,
+`withRulesAbove`), the account's through the preference store, so a Forget there reaches every device. Each layer
+keeps when it was saved (`youAt`, `sharedAt` in `rule-layers.json`, which an older build keeps as fields it doesn't
+know); a file's time is its own, a role's its preference edit's (`FinChoicesReading.roleRulesAt`). What's forgotten
+leaves every agent's next note, and an agent that read a layer now empty is told it no longer applies. The harnesses'
+own memory files (CLAUDE.md, a harness's memories folder) stay the person's: Mako never edits them, so they aren't
+listed. `npm run test:remembered` covers the reading and each write; `node scripts/memory-ui-screenshots.mjs <out>`
+checks the page on the mock bridge (`?mock&app=apex&memory`) and shoots it light and dark. A deliberate Apex reads its plan (`PLAN_SECTIONS`, at most `PLAN_TURN_CHARS`) and what needs the person at
 every turn's start (`Apexes.turnLines`, in `frontDoor`), with whether that changed since its last turn: it speaks to
 the person only when it did. The same note names its Fins the plan says nothing of, those at work and those that ended
 since its last turn (`planGaps`): a fact it reads, never a refusal. Its files are its memory, as its role line says

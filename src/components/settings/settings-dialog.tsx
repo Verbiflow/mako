@@ -9,6 +9,7 @@ import { SettingsPanes } from "@/components/settings/settings-panes"
 import { section as agents } from "@/components/settings/sections/agents"
 import { section as models } from "@/components/settings/sections/models"
 import { section as fins } from "@/components/settings/sections/fins"
+import { section as memory } from "@/components/settings/sections/memory"
 import { section as usage } from "@/components/settings/sections/usage"
 import { section as appearance } from "@/components/settings/sections/appearance"
 import { section as notifications } from "@/components/settings/sections/notifications"
@@ -29,6 +30,7 @@ const SECTIONS: readonly SettingsSection[] = [
   agents,
   models,
   fins,
+  memory,
   usage,
   appearance,
   notifications,

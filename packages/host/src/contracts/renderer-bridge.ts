@@ -129,7 +129,7 @@ import type { ProviderResidencySnapshot } from "./provider-residency.js"
 import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
-import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, RuleLayer } from "./apexes.js"
+import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, Remembered, RuleLayer } from "./apexes.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
@@ -364,6 +364,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     saveRuleLayer: (layer: RuleLayer, text: string, at: { thread?: string; folder?: string }) => invokeTrustedHost<{ chars: number } | ApexRefused>("mako:apex-rule-save", layer, text, at),
     ruleLayers: (folder?: string) => invokeTrustedHost<{ you: string; youFolder: string; folder: string; memories: Memory[] }>("mako:rule-layers", folder),
     forgetMemory: (id: string) => invokeTrustedHost<boolean>("mako:memory-forget", id),
+    /** Everything agents are told to remember on this device: Settings › Memory. */
+    remembered: () => invokeTrustedHost<Remembered>("mako:remembered"),
+    /** A lesson the person edited, or put back after Forget, kept by its id. */
+    putMemory: (memory: Memory) => invokeTrustedHost<boolean>("mako:memory-put", memory),
     /** Settings › Fins by harness, and the model the person last used on each (`contracts/fin-tuning.ts`). */
     finDefaults: () => invokeTrustedHost<FinChoicesReading>("mako:fin-defaults"),
     /** Fins on `harness` run on `settings`, or with null, on what the person uses there. */

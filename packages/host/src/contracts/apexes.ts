@@ -334,6 +334,109 @@ export function learnedLast(rules: string): string {
   return `${head ? `${head}\n\n` : ""}${LEARNED_HEADING}\n${learned.join("\n").replace(/\n{3,}/g, "\n\n")}`.trimEnd()
 }
 
+/** One lesson under RULES.md's Learned heading: its words without the list mark, and the day it starts with, if any. */
+export interface LearnedItem {
+  /** Its place among the Learned items, from 0: what `withLearned` names it by. */
+  index: number
+  text: string
+  /** `YYYY-MM-DD`, when the line starts with one. */
+  date?: string
+}
+
+/** RULES.md split at its Learned heading: the rules above it, and each list item under it with its continuation lines. */
+function learnedSplit(rules: string): { above: string; items: string[] } | undefined {
+  const lines = learnedLast(rules).split("\n")
+  const at = lines.findIndex((line) => line.trim() === LEARNED_HEADING)
+  if (at === -1) return undefined
+  const items: string[] = []
+  for (const line of lines.slice(at + 1)) {
+    if (/^\s*[-*]\s/.test(line)) items.push(line.replace(/^\s*[-*]\s+/, ""))
+    else if (line.trim() && items.length) items[items.length - 1] += `\n${line.trim()}`
+  }
+  return { above: lines.slice(0, at).join("\n").trim(), items }
+}
+
+const LEARNED_DATE = /^\**(\d{4}-\d{2}-\d{2})\**\s*(?:[:—–-]\s*)?/
+
+/** The lessons an Apex wrote under "## Learned" in its RULES.md, in order: Settings › Memory lists each on its own. */
+export function learnedItems(rules: string): LearnedItem[] {
+  return (learnedSplit(rules)?.items ?? []).map((item, index) => {
+    const date = LEARNED_DATE.exec(item)?.[1]
+    return { index, text: date ? item.replace(LEARNED_DATE, "").trim() : item.trim(), ...(date && { date }) }
+  })
+}
+
+/** The rules above RULES.md's Learned heading: what Settings › Memory shows as the Apex's own rules. */
+export function rulesAboveLearned(rules: string): string {
+  return learnedSplit(rules)?.above ?? rules.trim()
+}
+
+/**
+ * RULES.md with its rules above the Learned heading replaced by `above`, its lessons as they were: Settings › Memory
+ * edits the two apart.
+ */
+export function withRulesAbove(rules: string, above: string): string {
+  const split = learnedSplit(rules)
+  if (!split) return above.trim()
+  return [above.trim(), split.items.length ? `${LEARNED_HEADING}\n${learnedList(split.items)}` : ""].filter(Boolean).join("\n\n")
+}
+
+function learnedList(items: readonly string[]): string {
+  return items.map((item) => `- ${item.replace(/\n/g, "\n  ")}`).join("\n")
+}
+
+/**
+ * RULES.md with one Learned item replaced by `text` (its date kept), or taken out when `text` is undefined or empty;
+ * the heading goes with its last item. The rules above it are as they were.
+ */
+export function withLearned(rules: string, index: number, text?: string): string {
+  const split = learnedSplit(rules)
+  if (!split || index < 0 || index >= split.items.length) return rules
+  const items = split.items.flatMap((item, at) => {
+    if (at !== index) return [item]
+    if (!text?.trim()) return []
+    const date = LEARNED_DATE.exec(item)?.[1]
+    return [date ? `${date}: ${text.trim()}` : text.trim()]
+  })
+  return [split.above, items.length ? `${LEARNED_HEADING}\n${learnedList(items)}` : ""].filter(Boolean).join("\n\n")
+}
+
+/** One of the person's own layers as `rule-layers.json` keeps it, for Settings › Memory: its words, and when they changed. */
+export interface KeptLayer {
+  layer: MemoryScope
+  /** The project folder, for `you-folder` and `folder`. */
+  folder?: string
+  text: string
+  /** When it was last saved, by a build that keeps it. */
+  at?: number
+}
+
+/** The two rule files of a Thread that keeps notes (a deliberate Apex, or a Thread that led a Fin), with when each changed. */
+export interface KeptNotes {
+  thread: string
+  name: string
+  /** Made an Apex on purpose; a Thread that keeps notes from its first Fin otherwise. */
+  deliberate: boolean
+  folder?: string
+  rules?: string
+  rulesAt?: number
+  finRules?: string
+  finRulesAt?: number
+}
+
+/**
+ * Everything Mako keeps for agents to remember on this device, as Settings › Memory lists it: the person's layers in
+ * every folder, every lesson in every scope, and each notes keeper's rule files. Read off the files the agents' notes
+ * are made of (`rule-layers.json`, `apexes/<thread>/`), never a copy.
+ */
+export interface Remembered {
+  layers: KeptLayer[]
+  memories: Memory[]
+  notes: KeptNotes[]
+  /** The title of each Thread a lesson names as its saver (`Memory.by`), where it's still known. */
+  titles: Record<string, string>
+}
+
 /** Each layer's standing line by its name (`RULE_LAYER_LINES`), where it has something to say. */
 export interface RuleLayerLines {
   "rules:you"?: string

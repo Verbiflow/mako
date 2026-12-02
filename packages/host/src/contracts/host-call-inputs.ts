@@ -2442,6 +2442,23 @@ const inputs = {
     ]),
   "mako:measure-update-again": () => z.tuple([]),
   "mako:memory-forget": () => z.tuple([z.string()]),
+  "mako:memory-put": () =>
+    z.tuple([
+      z.object({
+        id: z.string(),
+        scope: z.union([
+          z.literal("folder"),
+          z.literal("you"),
+          z.literal("you-folder"),
+        ]),
+        topic: z.string(),
+        lesson: z.string(),
+        savedAt: z.number(),
+        confirmedAt: z.number(),
+        folder: z.string().optional(),
+        by: z.string().optional(),
+      }),
+    ]),
   "mako:memory-save": () =>
     z.tuple([
       sharedInput1(),
@@ -2869,6 +2886,7 @@ const inputs = {
     z.tuple([z.string(), z.string(), z.literal("preview").optional()]),
   "mako:reconnect-host": () => z.tuple([]),
   "mako:relaunch": () => z.tuple([]),
+  "mako:remembered": () => z.tuple([]),
   "mako:repo-avatar": () => z.tuple([z.string()]),
   "mako:report-crash": () =>
     z.tuple([
@@ -3995,6 +4013,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:mcp-sync-preview", "tools"],
   ["mako:measure-update-again", "application"],
   ["mako:memory-forget", "conversations"],
+  ["mako:memory-put", "conversations"],
   ["mako:memory-save", "conversations"],
   ["mako:merge-pull", "git"],
   ["mako:model-connection-add", "harnesses"],
@@ -4061,6 +4080,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:read-file", "workspaces"],
   ["mako:read-live-file", "conversations"],
   ["mako:relaunch", "application"],
+  ["mako:remembered", "conversations"],
   ["mako:repo-avatar", "git"],
   ["mako:report-crash", "application"],
   ["mako:rerun-checks", "git"],

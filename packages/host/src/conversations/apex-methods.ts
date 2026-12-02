@@ -20,6 +20,7 @@ import {
   type Memory,
   type MemorySaveInput,
   type MemorySaveResult,
+  type Remembered,
   type RuleLayer,
 } from "../contracts/apexes.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
@@ -90,6 +91,9 @@ export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | 
   methods.handle("mako:rule-layers", (folder?: string): { you: string; youFolder: string; folder: string; memories: Memory[] } =>
     apexes()?.personLayers(folder) ?? { you: "", youFolder: "", folder: "", memories: [] })
   methods.handle("mako:memory-forget", (id: string): boolean => apexes()?.forgetMemory(id) ?? false)
+  // Settings › Memory: everything agents are told to remember here, and a lesson the person edited or put back.
+  methods.handle("mako:remembered", (): Remembered => apexes()?.remembered() ?? { layers: [], memories: [], notes: [], titles: {} })
+  methods.handle("mako:memory-put", (memory: Memory): boolean => apexes()?.putMemory(memory) ?? false)
   // The tools, the caller named by the door.
   methods.handle("mako:apex-act", async (caller: AgentCaller, input: ApexActInput): Promise<ApexActResult> => machineAsPerson(caller) ? MACHINE : (await apexes()?.act(caller, input)) ?? UNAVAILABLE)
   methods.handle("mako:memory-save", (caller: AgentCaller, input: MemorySaveInput): MemorySaveResult => machineAsPerson(caller) ? MACHINE : apexes()?.memoryAct(caller, input) ?? UNAVAILABLE)

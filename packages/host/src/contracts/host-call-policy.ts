@@ -129,6 +129,7 @@ const reads = [
   "mako:routing-clusters",
   "mako:routing-cluster-draft",
   "mako:rule-layers",
+  "mako:remembered",
   /** A GitHub owner's avatar, kept on disk once fetched: asking again reaches the same picture. */
   "mako:repo-avatar",
   /** A logo or icon file in a project's folder; reads a few directories, writes nothing. */
@@ -545,6 +546,8 @@ const replays = [
   "mako:apex-plan-answer",
   "mako:apex-rule-save",
   "mako:memory-forget",
+  /** `Apexes.putMemory`: the whole lesson by its id, so putting it twice keeps it once. */
+  "mako:memory-put",
   "mako:apex-act",
   "mako:memory-save",
   /** Importing names only fills Threads that have none, so a repeat changes nothing. */

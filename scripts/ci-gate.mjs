@@ -172,6 +172,8 @@ export const STEPS = [
   [41, "MAKO_TEST_HARNESSES=opencode,devin npm run test:delivery-retry"],
   [109, "npm run test:orch-front-door"],
   [72, "npm run test:person-rules"],
+  // Settings › Memory: everything agents remember, read off the files their notes are made of, and each edit and Forget written back.
+  [3, "npm run test:remembered"],
   [73, "CASES=siblingsMessageDirectly,notificationDoesNotReportCompletion,notificationsAcrossApexes,oldQueuedKeepsNewerInstructions,aRowCountsItsTurn npm run test:orch-deliver"],
   [90, "CASES=idleTakesATurn,queueByDefault,steerAcrossHarnesses,refusedSteerQueues,cursorHoldsASteer,interruptGoesFirst,forwardTakesTheChoice npm run test:orch-deliver"],
   [6, "npm run test:steer-landing"],
