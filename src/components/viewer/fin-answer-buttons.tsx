@@ -2,6 +2,7 @@ import { CheckIcon, XIcon } from "lucide-react"
 import { approvalWords } from "@mako/host/contracts/children"
 import type { FinAsk, NativeAgent } from "@mako/host/contracts/native-agents"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
+import { ASK_TOUCH } from "@/lib/ask-card"
 import { cn } from "@/lib/utils"
 import type { FinAnswer } from "@/state/fin-asks"
 
@@ -15,7 +16,6 @@ export function FinAnswerButtons({
   apexTitle,
   sent,
   send,
-  compact,
   hint,
   typed = true,
   className,
@@ -25,7 +25,6 @@ export function FinAnswerButtons({
   apexTitle: string
   sent: FinAnswer | undefined
   send: (answer: FinAnswer) => void
-  compact?: boolean
   hint?: boolean
   /** Whether the person's own words are offered beside the options; a narrow list leaves them to the Fin's own page. */
   typed?: boolean
@@ -50,7 +49,7 @@ export function FinAnswerButtons({
             onClick={() => send({ allow: true })}
             className={cn(
               "pressable flex items-center gap-1.5 bg-foreground px-2.5 text-label font-medium text-background hover:bg-foreground/90 disabled:opacity-50",
-              compact ? "h-9" : "h-7"
+              "h-7", ASK_TOUCH
             )}
           >
             <CheckIcon className="size-3.5" />
@@ -64,7 +63,7 @@ export function FinAnswerButtons({
             onClick={() => send({ allow: false })}
             className={cn(
               "pressable flex items-center gap-1.5 bg-raised px-2.5 text-label font-medium text-foreground/85 hover:bg-fill-selected disabled:opacity-50",
-              compact ? "h-9" : "h-7"
+              "h-7", ASK_TOUCH
             )}
           >
             <XIcon className="size-3.5" />
@@ -87,7 +86,7 @@ export function FinAnswerButtons({
               onClick={() => send({ option: index })}
               className={cn(
                 "pressable flex items-center gap-1.5 px-2.5 text-label font-medium disabled:opacity-50",
-                compact ? "h-9" : "h-7",
+                "h-7", ASK_TOUCH,
                 primary
                   ? "bg-foreground text-background hover:bg-foreground/90"
                   : "bg-raised text-foreground/85 hover:bg-fill-selected"

@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
+import { ASK_TOUCH } from "@/lib/ask-card"
 import { cn } from "@/lib/utils"
 import { answerPlan } from "@/state/apexes"
 
@@ -8,13 +9,12 @@ import { answerPlan } from "@/state/apexes"
  * filled, and their own words beside them (Enter sends). The answer goes to the Apex as theirs, and the line leaves
  * Needs you once the host has it.
  */
-export function PlanQuestionAnswers({ thread, apexName, section, index, options, compact = false, className }: {
+export function PlanQuestionAnswers({ thread, apexName, section, index, options, className }: {
   thread: string
   apexName: string
   section: string
   index: number
   options: readonly string[]
-  compact?: boolean
   className?: string
 }) {
   const [sent, setSent] = useState<string | null>(null)
@@ -34,7 +34,7 @@ export function PlanQuestionAnswers({ thread, apexName, section, index, options,
           onClick={() => void send(option)}
           className={cn(
             "pressable flex items-center px-2.5 text-label font-medium disabled:opacity-50",
-            compact ? "h-9" : "h-7",
+            "h-7", ASK_TOUCH,
             at === 0 ? "bg-foreground text-background hover:bg-foreground/90" : "bg-raised text-foreground/85 hover:bg-fill-selected"
           )}
         >

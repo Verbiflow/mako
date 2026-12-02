@@ -56,6 +56,7 @@ import {
   WrenchIcon,
 } from "lucide-react"
 import { Shimmer } from "@/components/ui/shimmer"
+import { usePrefs } from "@/state/prefs"
 
 /** Icon by kind, so the transcript is scannable without reading labels. */
 const ICONS = {
@@ -369,6 +370,8 @@ export function BashBody({ call }: ToolViewProps) {
   // A shell a code-mode script ran (Codex's `exec`) reports through the
   // script's own header; the command's output is what follows it.
   const result = parseToolExecutionOutput(call.result)?.output ?? call.result
+  // A command's output is what Compact tool calls (Settings › Conversation) is for: the most common call there is.
+  const dense = usePrefs((prefs) => prefs.denseTools)
   return (
     <div className="space-y-1.5">
       <div className="flex gap-2 font-mono text-label leading-[1.6] text-foreground/90">
@@ -376,7 +379,7 @@ export function BashBody({ call }: ToolViewProps) {
         <span className="whitespace-pre-wrap">{command}</span>
       </div>
       {result ? (
-        <Output text={result} isError={call.isError} running={call.pending} />
+        <Output text={result} dense={dense} isError={call.isError} running={call.pending} />
       ) : call.pending ? (
         <p className="text-ui"><Shimmer text="Running…" /></p>
       ) : !call.isCanceled && !call.isCutOff ? (

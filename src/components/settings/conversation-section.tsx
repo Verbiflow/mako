@@ -9,6 +9,7 @@ import { localWords } from "@mako/protocol/computer-words"
 export function ConversationSection() {
   const showThinking = usePrefs((prefs) => prefs.showThinking)
   const steerOnEnter = usePrefs((prefs) => prefs.steerOnEnter)
+  const denseTools = usePrefs((prefs) => prefs.denseTools)
   const awake = useKeepAwake((store) => store.state)
   useEffect(() => {
     void keepAwake.load()
@@ -62,6 +63,16 @@ export function ConversationSection() {
           label="Show reasoning"
           on={showThinking}
           onChange={() => togglePref("showThinking")}
+        />
+      </SettingRow>
+      <SettingRow
+        title="Compact tool calls"
+        description="An opened tool call shows a short scroll of its output instead of a tall one, so a long command doesn't push the conversation away"
+      >
+        <Toggle
+          label="Compact tool calls"
+          on={denseTools}
+          onChange={() => togglePref("denseTools")}
         />
       </SettingRow>
     </ListCard>

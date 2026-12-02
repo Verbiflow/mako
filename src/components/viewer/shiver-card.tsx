@@ -35,6 +35,7 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { useTickingText } from "@/components/ui/second-clock"
 import { observeVisibleAnimation } from "@/lib/visible-animation"
 import { useHarnessIdentity, harnessLabel } from "@/lib/harness-label"
+import { ASK_TOUCH } from "@/lib/ask-card"
 import { cn } from "@/lib/utils"
 import { acp, acpStore, useAcp } from "@/state/acp"
 import { scopedAcp, useConversationScope } from "@/state/conversation-scope"
@@ -174,7 +175,7 @@ const NeedsRow = memo(function NeedsRow({
         <ShiverElapsed agent={agent} className="text-label text-faint" />
       </div>
       <p className="mt-1.5 pl-7 text-ui text-foreground/90">{askWords(open)}</p>
-      {ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} compact={compact} hint={!compact} className="mt-2 pl-7" /> : null}
+      {ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} hint={!compact} className="mt-2 pl-7" /> : null}
     </div>
   )
 })
@@ -245,7 +246,7 @@ const ShiverLineRow = memo(function ShiverLineRow({
       onClick={() => onOpen(agent)}
       className={cn(
         "pressable group flex w-full items-center gap-2 px-1.5 text-left hover:bg-fill-hover",
-        compact ? "min-h-11 py-1.5" : "h-8",
+        compact ? "min-h-8 py-1.5 pointer-coarse:min-h-11" : "h-8",
         !openable && "cursor-default opacity-60 hover:bg-transparent",
       )}
     >
@@ -456,7 +457,7 @@ function ShiverCardBody({
             title={`Stop ${finsWord(stoppable)} under ${apexTitle}; the ${APEX_WORD} keeps running`}
             aria-expanded={compact ? confirmingStop : undefined}
             data-stop-all
-            className={cn("pressable flex shrink-0 items-center gap-1.5 px-2 text-label text-faint hover:bg-fill-hover hover:text-foreground", compact ? "h-9" : "h-7")}
+            className={cn("pressable flex shrink-0 items-center gap-1.5 px-2 text-label text-faint hover:bg-fill-hover hover:text-foreground", "h-7", ASK_TOUCH)}
           >
             <SquareIcon className="size-2.5 fill-current" aria-hidden />
             Stop all
