@@ -66,7 +66,7 @@ Each is a field of the definition's `usage`: `implemented` with where the harnes
 | Spend outside Mako | The `usageHistory` family. | Settings › Usage counts its sessions outside Mako. | implemented | implemented | implemented | implemented | implemented | implemented | implemented |
 | Reset credits | The accounts' `useResetCredit`, offered on the account's row. | Use a reset credit, on the account's row. | harness has none | implemented | harness has none | harness has none | harness has none | harness has none | Mako gap |
 | Balance | The `balances` its accounts' usage readings carry: credit or money left beyond the plan. | Credit or money left beyond the plan, on the account's row. | implemented | implemented | implemented | harness has none | Mako gap | implemented | Mako gap |
-| Switching at a limit | Whether Mako can offer another account when one nears its limit: selectable accounts whose `accountUsage` reads each one's own limits. | A line above the composer offering an account with room, when the one in use nears its limit or is refused. | implemented | implemented | implemented | harness has none | implemented | implemented | Mako gap |
+| Switching at a limit | Whether Mako can offer another account when one nears its limit: selectable accounts whose `accountUsage` reads each one's own limits. | A line above the composer offering an account with room, when the one in use nears its limit or is refused. | implemented | implemented | implemented | harness has none | implemented | implemented | implemented |
 
 ## 4. Shared features
 
