@@ -23,7 +23,6 @@ import { linkedCarry, linkedEntries, missingEntries, missingText } from "./workt
 import type { Recipe, RecipeAccounts, RecipeWhere } from "./thread-recipe.js"
 import { localWords } from "@mako/protocol/computer-words"
 
-// `MAKO_COMMIT_ATTRIBUTION` is an older Mako's, cleared so a Mako started from one of its Threads doesn't carry it.
 const VARIABLES = ["MAKO_SESSION_ID", "MAKO_THREAD_ID", "MAKO_THREAD_HOST", "MAKO_THREAD_PORT", "MAKO_THREAD_PORTS", "MAKO_THREAD_URL", "MAKO_THREAD_DATA_DIR", "MAKO_APP_DATA_DIR", "MAKO_THREAD_SCRATCH_DIR", "MAKO_THREAD_VALUES", "MAKO_THREAD_VARIABLES", "MAKO_COMMIT_ATTRIBUTION"] as const
 /** Lists the recipe's names Mako set, so a Mako started inside a Thread can clear them. */
 const RECIPE_NAMES = "MAKO_THREAD_VALUES"
@@ -67,10 +66,10 @@ export function applyThreadEnvironment(env: NodeJS.ProcessEnv, environment?: Thr
 
 /**
  * Git in the agent's processes runs Mako's hooks (`commit-attribution.ts`), told as one more command-line setting
- * after any the environment already has, as `git -c` would be; the hooks run the repository's own first. An
- * environment variable, unlike a folder on `PATH`, outlasts a login shell's profile.
+ * after any the environment already has, as `git -c` would be; the hooks run the repository's own first.
  */
 function applyCommitHooks(env: NodeJS.ProcessEnv, commits: NonNullable<ThreadEnvironment["commits"]>): void {
+  env.MAKO_COMMIT_ATTRIBUTION = commits.file
   const count = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? "") ? Number(env.GIT_CONFIG_COUNT) : 0
   for (let index = 0; index < count; index++)
     if (env[`GIT_CONFIG_KEY_${index}`] === "core.hooksPath" && env[`GIT_CONFIG_VALUE_${index}`] === commits.hooks) return
@@ -87,7 +86,7 @@ function applyCommitHooks(env: NodeJS.ProcessEnv, commits: NonNullable<ThreadEnv
 export const CLOUD_MACHINE_INSTRUCTIONS = [
   "You run in Mako's cloud, not on the person's computer: a Linux machine of this Thread's own (Debian, user node, home /home/node), which pauses when the Thread is idle.",
   "This Thread's folder is a clone of its GitHub repository. A Thread moved from a computer keeps that computer's path for it, but nothing else of that computer is here: none of the person's other folders, and none of its sign-ins, keychain, VPN or local services.",
-  "Git and gh reach GitHub through Mako's GitHub App, for this Thread's repository. Commits made here name who the person chose in Settings › Git, themselves or Mako's bot with them as co-author, as Mako set Git's identity before you started: never set user.name, user.email, --author or GIT_AUTHOR_*, and never copy an identity from another commit. A push of commits naming anyone else is refused. Node with npm, Git, gh, curl and Chromium are installed; anything else the project needs goes in the recipe's prepare, so every Thread has it.",
+  "Git and gh reach GitHub through Mako's GitHub App, for this Thread's repository. Commits made here name who the person chose in Settings › Git, themselves or Mako's bot with them as co-author, as Mako set Git's identity before you started: never set user.name, user.email, --author or GIT_AUTHOR_*, and never copy an identity from another commit; keep your harness's co-author trailer. A push of commits naming anyone else is refused. Node with npm, Git, gh, curl and Chromium are installed; anything else the project needs goes in the recipe's prepare, so every Thread has it.",
   "The project's carried files (an .env, a local settings file) are placed in this checkout from Mako's Settings › Projects › this project › In Mako Cloud. The person's computers are reachable from here while they're online: control.devices() on mako-computer lists them, and control.device(name) runs commands, moves files and folders, forwards its local, LAN or VPN services and drives its signed-in browser, at full access. For access neither has, a computer that's offline, or one that refuses, say exactly what you need and ask the person: to add the file there, to push it to the repository, or to bring the Thread back to their computer for that step. Never ask for a secret's value in the conversation.",
 ].join(" ")
 

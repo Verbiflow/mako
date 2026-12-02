@@ -198,10 +198,9 @@ async function push(git: Git, cwd: string, branch: string, acting: Acting, repos
 /**
  * Push the branch and open its pull request, or bring the open one up to
  * date: push its new commits and, given a title or body, edit them. The base
- * is `draft.base`, else the shared rule. `credit`: an agent's body as it goes, a new pull request's even when it gave
- * none (`CommitAttribution.credit`); the Git sidebar's own go as written.
+ * is `draft.base`, else the shared rule.
  */
-export async function openPullRequest(git: Git, cwd: string, draft: PullRequestDraft, startedFrom?: string | null, personOf?: PersonOf, credit?: (body: string) => string): Promise<PullRequestOpened> {
+export async function openPullRequest(git: Git, cwd: string, draft: PullRequestDraft, startedFrom?: string | null, personOf?: PersonOf): Promise<PullRequestOpened> {
   forgetGitHubReads()
   const status = await ready(cwd)
   const branch = await branchOf(git, cwd)
@@ -215,7 +214,7 @@ export async function openPullRequest(git: Git, cwd: string, draft: PullRequestD
     const pushed = remote ? (await count(git, cwd, `${remote}..HEAD`)) ?? 0 : 0
     await push(git, cwd, branch, acting, status.repo)
     forgetGitHubReads()
-    const edit = { title: draft.title?.trim() || undefined, body: draft.body === undefined ? undefined : (credit?.(draft.body) ?? draft.body).trim() }
+    const edit = { title: draft.title?.trim() || undefined, body: draft.body === undefined ? undefined : draft.body.trim() }
     const edited = edit.title !== undefined || edit.body !== undefined
     // The push already happened: a refused edit says so, so nobody pushes again thinking nothing went.
     if (edited) await writing(editPull(cwd, existing.number, edit, acting?.env)).catch((error: Error) => {
@@ -231,7 +230,7 @@ export async function openPullRequest(git: Git, cwd: string, draft: PullRequestD
   if (blocked) throw new Error(blocked)
   const pushed = (await count(git, cwd, `${remote || `refs/remotes/origin/${base}`}..HEAD`)) ?? 0
   await push(git, cwd, branch, acting, status.repo)
-  await writing(createPull(cwd, { title, body: (credit?.(draft.body ?? "") ?? draft.body ?? "").trim(), base, draft: draft.draft }, acting?.env))
+  await writing(createPull(cwd, { title, body: draft.body?.trim() ?? "", base, draft: draft.draft }, acting?.env))
   const pull = await pullForBranch(cwd)
   if (!pull) throw new Error("GitHub opened the pull request but didn't return it. pull_request_status reads it.")
   return { pull, opened: true, pushed, edited: false, uncommitted: left, ...author }

@@ -17,7 +17,7 @@ export const SettingSchema = z.lazy(() => z.discriminatedUnion("name", [
   /** The harnesses alone, first to last: what `models` was before it, still taken from an agent that says it. */
   z.object({ name: z.literal("harness-order"), value: z.array(z.string().min(1).max(40)).min(1).max(16) }),
   z.object({ name: z.literal("commit-model"), value: z.string().min(1).max(400) }),
-  /** Settings › Git: agents' commits and pull requests credit Mako. */
+  /** Settings › Git: agents' commits and pull requests name the harness, model and Thread that made them. */
   z.object({ name: z.literal("commit-attribution"), value: z.boolean() }),
   /** Settings › Conversation: keep this Mac awake while agents work, and with its lid closed on power. */
   z.object({ name: z.literal("keep-awake"), value: z.boolean() }),
@@ -138,7 +138,7 @@ function settingLine(setting: Setting): string {
     case "commit-model":
       return `Wants to draft commit messages with ${setting.value}`
     case "commit-attribution":
-      return `Wants to turn ${setting.value ? "on" : "off"} crediting Mako in agents' commits and pull requests`
+      return `Wants to turn ${setting.value ? "on" : "off"} naming the agent and Thread on agents' commits and pull requests`
     case "keep-awake":
       return localWords(`Wants to turn ${setting.value ? "on" : "off"} keeping this Mac awake while agents work`)
     case "keep-awake-lid-closed":

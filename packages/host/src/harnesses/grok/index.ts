@@ -33,6 +33,7 @@ export const installGrok: ProviderModule = (host, context) => {
   installHarness(host, {
     provider: "grok",
     presentation: grokPresentation,
+    commits: { signs: false, name: "Grok", email: "grok@agents.mako.invalid" },
     diagnostics: { sdk: "@agentclientprotocol/sdk" },
     usage: {
       context: implemented("The main agent's last call, from each `response_completed`."),

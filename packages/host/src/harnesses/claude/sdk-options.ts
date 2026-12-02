@@ -83,11 +83,7 @@ export async function claudeSdkOptions(
     // setPermissionMode is accepted; the mode itself stays explicit.
     permissionMode: initialMode.success ? initialMode.data : undefined,
     allowDangerouslySkipPermissions: true,
-    // Mako credits itself on agents' commits and pull requests (`git/commit-attribution.ts`), so Claude Code adds no
-    // `Co-Authored-By: Claude`, "Generated with Claude Code" or session link of its own, whatever the person's own
-    // settings say: flag settings rank above theirs. The object form, and `includeCoAuthoredBy`, are what a configured
-    // older build reads.
-    settings: { attribution: { commit: "", pr: "", sessionUrl: false }, includeCoAuthoredBy: false, ...tuning.fast !== undefined && { fastMode: tuning.fast } },
+    settings: tuning.fast === undefined ? undefined : { fastMode: tuning.fast },
     settingSources: ["user", "project", "local"],
     systemPrompt: { type: "preset", preset: "claude_code", ...appended && { append: appended } },
     ...primer && tools?.makoUrl && { agents: { [CLAUDE_FIN_AGENT]: CLAUDE_FIN_DEFINITION } },

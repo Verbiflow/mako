@@ -26,8 +26,8 @@ import type { SessionSettings } from "@mako/sessions/settings"
 import type { HostEnvironment } from "../base/host-environment.js"
 import type { HostMethods } from "../transport/index.js"
 import type { MethodTable } from "../base/methods.js"
-import { hostLog, hostWarn } from "../base/host-log.js"
-import { CommitAttribution, editPull, openPullsFrom, PullRequestCredit } from "../git/index.js"
+import { hostWarn } from "../base/host-log.js"
+import { CommitAttribution } from "../git/index.js"
 import { WorktreeThreadState } from "./worktree-thread-state.js"
 import { LiveConversations } from "./live-conversations.js"
 import { listJournals } from "./live-records.js"
@@ -181,7 +181,7 @@ export interface Conversations {
   history: LiveHistoryReader
   /** A call about a conversation another host owns is answered there. */
   route(channel: string, args: unknown[]): Promise<ConversationRoutingResult>
-  /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
+  /** What names the harness, model and Thread on each agent commit and pull request (`commit-attribution.ts`). */
   commitAttribution: CommitAttribution
   /** A harness's id as people read it, as the registry labels it. */
   harnessLabel(harness: string): string
@@ -335,26 +335,23 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const { catalog, memory, store } = threads
   const { host } = harnesses
   const dataRoot = environment.dataRoot
-  // Agents' commits and pull requests credit Mako, and no harness (`commit-attribution.ts`).
-  const commitAttribution = new CommitAttribution(join(dataRoot, "commit-attribution"))
+  // Each agent commit names its harness, model and Thread (`commit-attribution.ts`).
+  const commitAttribution = new CommitAttribution({
+    root: join(dataRoot, "commit-attribution"),
+    harnessLabel: (harness) => harnessLabel(host, harness),
+    commits: (harness) => host.harnesses.get(harness)?.commits,
+    place: (conversation) => {
+      const placed = store?.journalPlacement(conversation)
+      if (!placed) return undefined
+      const apex = store?.edges().of(placed.thread)?.parent
+      return { thread: placed.thread, ...apex && { apex } }
+    },
+  })
   try {
     commitAttribution.install()
   } catch (error) {
-    hostWarn("git", "Mako's commit hooks couldn't be written; agents' commits keep whatever credit their harness gives", { error: error instanceof Error ? error.message : String(error) })
+    hostWarn("git", "Mako's commit hooks couldn't be written; agents' commits go without its trailers", { error: error instanceof Error ? error.message : String(error) })
   }
-  // A pull request an agent opened or edited with its own `gh` is put right as its turn ends (`pull-request-credit.ts`).
-  const pullRequestCredit = new PullRequestCredit({
-    pushedBranch: async (cwd) => {
-      const branch = await deps.git.output(cwd, ["branch", "--show-current"]).catch(() => "")
-      if (!branch) return undefined
-      const tracking = await deps.git.output(cwd, ["for-each-ref", "--count=1", "--format=%(refname)", `refs/remotes/*/${branch}`]).catch(() => "")
-      return tracking ? branch : undefined
-    },
-    pulls: (cwd, branch) => openPullsFrom(cwd, branch),
-    edit: (cwd, number, body) => editPull(cwd, number, { body }),
-    on: () => commitAttribution.settings().on,
-    log: (message, facts) => hostLog("git", message, facts),
-  })
   // `live` is made below; the reader asks it only once a read arrives.
   const history = new LiveHistoryReader(catalog.page, catalog.entry, deps.streams === undefined ? undefined : { record: catalog.original, streams: deps.streams },
     (id) => live.held(id), (key, id) => live.coldViewReleased(key, id))
@@ -457,11 +454,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       deps.settled(id)
       agents?.moved(id)
     },
-    turnStarted: (id) => pullRequestCredit.turnStarted(id),
-    turnEnded: (id, cwd) => {
-      void pullRequestCredit.turnEnded(id, cwd)
-      deps.turnEnded?.(id, cwd)
-    },
+    turnEnded: (id, cwd) => deps.turnEnded?.(id, cwd),
     workMoved: (id) => deps.workMoved?.(id),
     turnLedger: deps.turnLedger,
     turnReview: deps.turnReview,
@@ -474,7 +467,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       workspaces.environments?.forLaunch(conversationId, title, cwd).then(
         (values) => {
           const session = threads.store?.journalPlacement(conversationId)?.session
-          const commits = { hooks: commitAttribution.hooks }
+          const commits = { hooks: commitAttribution.hooks, file: commitAttribution.file(conversationId) }
           return values && session ? { ...values, session, commits } : values && { ...values, commits }
         },
         (error) => {
@@ -482,6 +475,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
           return undefined
         }
       ) ?? Promise.resolve(undefined),
+    commitMaker: (conversationId, maker) => commitAttribution.note(conversationId, maker),
     controlInstructions: deps.controlInstructions,
     revokeTools: deps.revokeTools,
     suspendTools: deps.suspendTools,

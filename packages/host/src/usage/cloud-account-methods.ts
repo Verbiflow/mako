@@ -26,7 +26,7 @@ import type { RecordsLink } from "@mako/sessions/record-sync"
 import type { CloudRepository, GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { CloudCarriedFile } from "../contracts/cloud-carried-files.js"
 import type { VariableListing, VariablePut, VariableScope, VariablesAnswer, VariablesTaken } from "@mako/protocol/variables"
-import type { CommitAuthor, GitHubAuthorship } from "../contracts/github-authorship.js"
+import type { CommitAuthor } from "../contracts/github-authorship.js"
 import type { CloudConnectionInput } from "../contracts/cloud-access.js"
 import type { CloudAccount as CloudAccountView } from "../contracts/cloud-account.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
@@ -78,8 +78,6 @@ export interface CloudAccount {
   sourceProjectControl?(input: SourceProjectCommand): Promise<SourceProjectReceipt>
   /** A cloud machine's GitHub access to a repository, asked before a move boots anything; undefined from a cloud that can't say. */
   githubAccess?(repository: string): Promise<GitHubAccessAnswer | undefined>
-  /** Who the account's cloud commits are authored as, with Mako's bot as its gateway names it; null from a cloud that keeps none. */
-  githubAuthorship?(): Promise<GitHubAuthorship | null>
   /** A connection token while this Mac is signed in to Mako. */
   token(): Promise<string | undefined>
   /** The cloud's address this Mac reaches, such as `https://api.example.com`; undefined in a build without one. */
@@ -591,7 +589,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       get: (sha256) => cloud.skillFile(sha256),
     },
     githubTokenForDevice: () => cloud.takeGitHubToken(),
-    githubAuthorship: () => cloud.githubAuthorship(),
     token: () => cloud.optionalConnectionToken(),
     gateway: () => cloud.gateway(),
     id: async () => {
