@@ -79,8 +79,6 @@ import { applyAcpSettings } from "./acp-config.js"
 import { acpObservedSettings } from "@mako/sessions/acp-decoder"
 import { AcpDecoder, acpAnswer, type AcpNotificationRecord, type AcpRequestRecord, type AcpResponseRecord } from "./acp-decoder.js"
 import { lineOf, nativeStream, streamRuntime, withFrame, type NativeStream, type RecordedLine } from "./native-stream.js"
-import { AcpLiveFilesWatch } from "./acp-live-files.js"
-import type { LiveUpdate } from "@mako/sessions/live-content"
 import { deliverDecoded } from "../contracts/native-decoding.js"
 import { normalizeAcpOptions } from "@mako/sessions/model-catalog"
 import type { AcpBackgroundObserver, AcpBackgroundReport, AcpNotificationDecoding, AcpProviderTurnCause, AcpSidePeer, AcpTuning, ProviderAcpSource } from "./acp-source.js"
@@ -111,8 +109,6 @@ interface LegacySessionModelRequest {
 
 interface Live {
   agents?: AcpAgentObserver
-  /** The agent's own files, read while its turn runs (`ProviderAcpSource.liveFiles`). */
-  liveFiles?: AcpLiveFilesWatch
   compaction?: AcpCompaction
   usage: SessionUsage
   /** The model list the window is read from, for a source that declares `modelWindow`. */
@@ -414,7 +410,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     // This launch's writes are held only where Mako's hooks gate them and nothing the person set up runs beside them.
     const writes = dependencies.writeHolds && options.nativeCalls ? source.callHooks?.writes : undefined
     const holdsWrites = hookHolds || (writes ? !await writes.personCodeRuns({ executable, env, cwd: workingDir, servers: launchServers }, personCodeAnswers) : false)
-    const launchedAt = Date.now()
     const child = trace.sync("spawn", () => spawnProviderProcess(executable, spec.args, {
       cwd: workingDir,
       env: environmentForExecutable(executable, env),
@@ -489,7 +484,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         : live.state.nativePath
     child.on("exit", (code, signal) => {
       live.agents?.dispose()
-      live.liveFiles?.dispose()
       live.compaction?.dispose()
       live.startup.abort()
       hostLog("acp", "exited", {
@@ -595,7 +589,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
             if (read.of !== "repeat") observeUsage(read.observations)
             return
           }
-          live.liveFiles?.files.observe(params.update)
           if (live.agents?.observe(params) === "child") return
           approvals?.observe?.(params)
           live.compaction?.observe(params.update)
@@ -856,14 +849,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         live.agents?.dispose()
         throw new Error("Provider disconnected while restoring child observations")
       }
-      const files = source.liveFiles?.({ nativeId: session.sessionId, env, since: launchedAt })
-      if (files) live.liveFiles = new AcpLiveFilesWatch(files, () => live.state.status === "running", (reading) => {
-        if (reading.activity !== undefined) engine.activity(live, reading.activity)
-        for (const { id: call, output } of reading.outputs) {
-          const drawn: LiveUpdate = { kind: "tool-update", id: call, output }
-          withFrame(live.stream?.drawn(JSON.parse(JSON.stringify(drawn))), () => engine.emitUpdate(live, drawn))
-        }
-      })
       live.configOptions = session.configOptions
       live.state.settings = acpObservedSettings(live.configOptions, session.model)
       const applied = await trace.step("settings", () => applyTuning(live, options.tuning, true))
@@ -1307,8 +1292,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       patch.settings = acpObservedSettings(live.configOptions, live.state.settings?.model)
     }
     engine.patch(live, patch)
-    if (live.state.status === "running") live.liveFiles?.arm()
-    else for (const settle of live.settling.splice(0)) settle()
+    if (live.state.status !== "running") for (const settle of live.settling.splice(0)) settle()
   }
 
   return {
