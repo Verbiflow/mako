@@ -31,7 +31,7 @@ if (!root) throw new Error("name an empty folder with --root")
 await mkdir(root, { recursive: true })
 if ((await readdir(root)).length) throw new Error(`${root} isn't empty: give the proof a folder of its own`)
 
-const SECRET = "postgres://app:Hunter2-Held-Proof-7f3k@db.internal:5432/main"
+const SECRET = "postgres://app-Hunter2-Held-Proof-7f3k.db.internal:5432/main"
 const NAME = "DATABASE_URL"
 const THREAD = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"
 const run = promisify(execFile)

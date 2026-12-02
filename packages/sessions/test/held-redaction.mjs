@@ -20,7 +20,7 @@ import { hiddenView, ThreadView } from "../dist/view-cache.js"
  * the harness's file), named in what a host or a copy reads.
  */
 
-const SECRET = "postgres://app:hunter2-correct-horse@db.internal:5432/main"
+const SECRET = "postgres://app-hunter2-correct-horse.db.internal:5432/main"
 const QUOTED = 'pa"ss\\word-42'
 const LATER = "sk-live-0123456789abcdef"
 
