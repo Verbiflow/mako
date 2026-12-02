@@ -1,8 +1,8 @@
 import { ownedScratch } from "./lib/owned-scratch.mjs"
 import assert from "node:assert/strict"
 import { z } from "zod"
-import { execFileSync } from "node:child_process"
-import { constants, createReadStream } from "node:fs"
+import { execFileSync, spawnSync } from "node:child_process"
+import { constants, createReadStream, existsSync } from "node:fs"
 import { createHash } from "node:crypto"
 import {
   cp,
@@ -25,8 +25,8 @@ const project = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const PRODUCTION_CLOUD = "https://api.runmako.co"
 const args = process.argv.slice(2)
 assert.ok(
-  args.every((arg) => arg === "--dir" || arg === "--local" || arg === "--defer-runtime-checks" || arg.startsWith("--output=")),
-  "Use --dir, --local, --output=<directory>, and/or --defer-runtime-checks"
+  args.every((arg) => arg === "--dir" || arg === "--local" || arg === "--defer-runtime-checks" || arg === "--require-device-key" || arg.startsWith("--output=")),
+  "Use --dir, --local, --output=<directory>, --defer-runtime-checks, and/or --require-device-key"
 )
 assert.ok(!args.includes("--local") || args.includes("--dir"), "Local signing produces an app directory, not public release archives")
 const localIdentity = args.includes("--local")
@@ -36,8 +36,27 @@ const output = resolve(
   args.find((arg) => arg.startsWith("--output="))?.slice(9) ??
     join(project, "release", localIdentity ? "local" : ".")
 )
+const requireDeviceKey = args.includes("--require-device-key")
 const stageOwner = ownedScratch("mako-package-inputs-")
 const stage = stageOwner.path
+// The helpers that ship beside the executable in Contents/MacOS, each built to build/<name>: staged, copied and signed
+// from this one list. The device key helper joins it once it's built (below).
+const helpers = ["mako-notification-status", "mako-sleep-watch", "mako-video"]
+/** `DEVICE_KEY_HELPER` in packages/host/src/control/device-key.ts: where the host looks for it. */
+const DEVICE_KEY_HELPER = "mako-device-key"
+
+/**
+ * How the packaged device key helper answers `available`, as the host will run it: signed, from Contents/MacOS. A Mac
+ * without a Secure Enclave (a CI runner) answers that it has none, which is the helper working too.
+ */
+function deviceKeyAnswer(helper) {
+  const run = spawnSync(helper, ["available"], { encoding: "utf8", timeout: 15_000 })
+  let answer = null
+  try { answer = JSON.parse(run.stdout) } catch { /* reported below */ }
+  if (run.status === 0 && answer?.available === "true") return "secure enclave"
+  if (run.status === 2 && answer?.error === "no Secure Enclave") return "no secure enclave on this Mac"
+  throw new Error(`The packaged ${DEVICE_KEY_HELPER} didn't answer: status ${run.status}, signal ${run.signal}, ${run.error?.message ?? ""} ${run.stdout}${run.stderr}`)
+}
 const inputs = [
   "dist",
   "dist-electron",
@@ -66,9 +85,6 @@ const inputs = [
   "mako-icons/_masters/desktop-dark.png",
   "build/Mako.icns",
   "build/entitlements.mac.plist",
-  "build/mako-notification-status",
-  "build/mako-sleep-watch",
-  "build/mako-video",
 ]
 async function digest(path) {
   const hash = createHash("sha256")
@@ -111,10 +127,15 @@ try {
   execFileSync(process.execPath, [join(project, "scripts/build-notification-status.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
   // The sleep watch, which holds the Mac's sleep while agents at work are handed to the cloud, ships beside it.
   execFileSync(process.execPath, [join(project, "scripts/build-sleep-watch.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
-  // The device key helper, which holds this Mac's device signing key in the Secure Enclave, ships beside them too.
-  execFileSync(process.execPath, [join(project, "scripts/build-device-key.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  // The device key helper, which holds this Mac's device signing key in the Secure Enclave, ships beside them when it
+  // builds. A Mac that can't build it still packages a working app, whose host keeps a software device key instead
+  // (packages/host/src/control/device-key.ts); CI and releases pass --require-device-key so theirs always has it.
+  execFileSync(process.execPath, [join(project, "scripts/build-device-key.mjs"), "--if-fresh", ...(requireDeviceKey ? ["--require"] : [])], { cwd: project, stdio: "inherit" })
+  if (existsSync(join(project, "build", DEVICE_KEY_HELPER))) helpers.push(DEVICE_KEY_HELPER)
+  else console.warn(`[package] ${DEVICE_KEY_HELPER} isn't built; this app's host keeps a software device key`)
   // The video helper, which records and streams video with ScreenCaptureKit and VideoToolbox, ships beside them.
   execFileSync(process.execPath, [join(project, "scripts/build-video-helper.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  inputs.push(...helpers.map((name) => `build/${name}`))
   const before = await manifest(project)
   const copied = await Promise.allSettled(inputs.map(async (path) => {
     await mkdir(dirname(join(stage, path)), { recursive: true })
@@ -223,15 +244,12 @@ try {
             : entry
         }),
       ],
-      extraFiles: [...(buildConfig.extraFiles ?? []), { from: join(stage, "build/mako-notification-status"), to: "MacOS/mako-notification-status" }, { from: join(stage, "build/mako-sleep-watch"), to: "MacOS/mako-sleep-watch" }, { from: join(stage, "build/mako-video"), to: "MacOS/mako-video" }, { from: join(stage, "build/mako-device-key"), to: "MacOS/mako-device-key" }],
+      extraFiles: [...(buildConfig.extraFiles ?? []), ...helpers.map((name) => ({ from: join(stage, "build", name), to: `MacOS/${name}` }))],
       mac: {
         ...buildConfig.mac,
         binaries: [
           ...(buildConfig.mac?.binaries ?? []),
-          "Contents/MacOS/mako-notification-status",
-          "Contents/MacOS/mako-sleep-watch",
-          "Contents/MacOS/mako-video",
-          "Contents/MacOS/mako-device-key",
+          ...helpers.map((name) => `Contents/MacOS/${name}`),
         ],
         icon: join(stage, "build/Mako.icns"),
         entitlements: join(stage, "build/entitlements.mac.plist"),
@@ -289,6 +307,9 @@ try {
   await auditPackage(app, "darwin-arm64", join(output, "package-size.json"))
   const imports = assertPackagedImports(app)
   const signature = localIdentity ? await verifyLocalSignature(app, localIdentity) : null
+  for (const name of helpers) assert.ok(existsSync(join(app, "Contents/MacOS", name)), `${name} is missing from the app's Contents/MacOS`)
+  const deviceKey = helpers.includes(DEVICE_KEY_HELPER) ? deviceKeyAnswer(join(app, "Contents/MacOS", DEVICE_KEY_HELPER)) : "not built: a software device key"
+  console.log(`[package] ${DEVICE_KEY_HELPER}: ${deviceKey}`)
   const deferredRuntimeChecks = args.includes("--defer-runtime-checks")
   if (!deferredRuntimeChecks) {
     execFileSync(process.execPath, [join(project, "scripts/test-packaged-control-cli.mjs"), app], { cwd: project, stdio: "inherit", timeout: 45_000 })
@@ -297,7 +318,7 @@ try {
   }
   await writeFile(
     join(output, "package-inputs.json"),
-    JSON.stringify({ app, imports, signature, runtimeChecks: deferredRuntimeChecks ? "pending external acceptance" : "passed", files: verified }, null, 2)
+    JSON.stringify({ app, imports, signature, helpers, deviceKey, runtimeChecks: deferredRuntimeChecks ? "pending external acceptance" : "passed", files: verified }, null, 2)
   )
   console.log(
     `Packaged ${verified.length} verified build files with ${imports} resolved host imports`

@@ -596,7 +596,7 @@ jobs:
           echo "TMPDIR has ${#TMPDIR} characters"
           npm run build
           npm run test:renderer-assets
-          node scripts/package-mac.mjs --dir --output="$RUNNER_TEMP/mako-package"
+          node scripts/package-mac.mjs --dir --require-device-key --output="$RUNNER_TEMP/mako-package"
 
   # The one result to wait on: it passes when every job passed, or was skipped because the change can't reach it.
   # The pull request gate: what a change must pass to merge, in a few minutes. Lint, the typecheck, the Linux gate's

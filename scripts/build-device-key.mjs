@@ -7,9 +7,10 @@
 // `build:electron` makes.
 //
 // Output: build/mako-device-key (arm64, matching the app target).
-// Skipped on other platforms and when swiftc is missing, unless --require.
+// Skipped on other platforms, when swiftc is missing and when it won't compile, unless --require: without the helper the
+// host keeps a software device key, so a Mac that can't build it still builds and packages a working Mako.
 import { execFileSync } from "node:child_process"
-import { mkdirSync, statSync } from "node:fs"
+import { mkdirSync, rmSync, statSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -40,6 +41,15 @@ try {
   process.exit(0)
 }
 mkdirSync(dirname(output), { recursive: true })
-execFileSync("xcrun", ["swiftc", "-O", "-swift-version", "5", source, "-target", "arm64-apple-macosx12.0", "-o", output], { stdio: "inherit" })
+// An older build left in place would ship as if it were this source's.
+rmSync(output, { force: true })
+try {
+  execFileSync("xcrun", ["swiftc", "-O", "-swift-version", "5", source, "-target", "arm64-apple-macosx12.0", "-o", output], { stdio: "inherit" })
+} catch (error) {
+  rmSync(output, { force: true })
+  if (require) throw error
+  console.warn("[device-key] the helper didn't compile; this checkout's hosts keep a software device key")
+  process.exit(0)
+}
 execFileSync("chmod", ["755", output])
 console.log(`[device-key] built ${output}`)
