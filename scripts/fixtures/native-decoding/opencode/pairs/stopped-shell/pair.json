@@ -7,18 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dd21dc222ffeqbIdsYDj4ne2me",
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e36ecaffeXUMgCtqaSXtx91",
       "known": [
-        {
-          "side": "-",
-          "line": "text: Following notes.md.",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "tool #1 shell shell {\"command\":\"tail -f notes.md\"} error -> The release ships on Friday.\\nQA signs off on Thursday.\\n\\n[full output saved to /tmp/mako-pair/home/.local/share/opencode/shell/4cba166f778fe4b5a6a95fc0e93e2bf4cdb788ea/sh_22de23e42001l8nrTXUgCVaY0z.out]\\n\\nCommand interrupted by the user (shell ID: sh_22de23e42001l8nrTXUgCVaY0z).",
-          "reason": ""
-        },
         {
           "side": "+",
           "line": "note: Interrupted",

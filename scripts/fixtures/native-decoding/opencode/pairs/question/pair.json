@@ -7,19 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dd21f36c2ffeOJpHBBfALW182M",
-      "known": [
-        {
-          "side": "-",
-          "line": "tool #1 question question {\"questions\":[{\"header\":\"Release day\",\"options\":[{\"description\":\"Keep the day notes.md names.\",\"label\":\"Friday\"},{\"description\":\"Move it past the weekend.\",\"label\":\"Monday\"}],\"question\":\"Which day should the release ship?\"}]} -> User has answered your questions: \"Which day should the release ship?\"=\"Friday\". You can now continue with the user's answers in mind.",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "text: You picked Friday.",
-          "reason": ""
-        }
-      ]
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e58864ffebVK1p7Z3kSxnL0",
+      "known": []
     }
   ]
 }

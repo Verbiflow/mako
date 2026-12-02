@@ -7,14 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dd21d92acffeETgj1SyonbP26n",
-      "known": [
-        {
-          "side": "-",
-          "line": "text: Done.",
-          "reason": ""
-        }
-      ]
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e2e491ffew8QRbEkDbBoNkL",
+      "known": []
     }
   ]
 }

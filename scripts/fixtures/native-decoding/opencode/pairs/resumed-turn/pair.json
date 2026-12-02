@@ -7,24 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dd21adfb5ffegxk9OXcF0tEUIJ",
-      "known": [
-        {
-          "side": "-",
-          "line": "tool #1 read read {\"path\":\"/tmp/mako-pair/project/notes.md\"} -> Read file /tmp/mako-pair/project/notes.md, lines 1-2\\n1: The release ships on Friday.\\n2: QA signs off on Thursday. details=[{\"path\":\"/tmp/mako-pair/project/notes.md\",\"type\":\"location\"}]",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "text: The release ships on Friday.",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "text: Friday.",
-          "reason": ""
-        }
-      ]
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc8dff895ffe497ev23CWzE8kJ",
+      "known": []
     }
   ]
 }

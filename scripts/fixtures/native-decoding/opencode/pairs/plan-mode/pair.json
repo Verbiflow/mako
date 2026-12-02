@@ -7,24 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dd21f30c3ffeOI19F7GZEwoknZ",
-      "known": [
-        {
-          "side": "-",
-          "line": "tool #1 read read {\"path\":\"/tmp/mako-pair/project/notes.md\"} -> Read file /tmp/mako-pair/project/notes.md, lines 1-2\\n1: The release ships on Friday.\\n2: QA signs off on Thursday. details=[{\"path\":\"/tmp/mako-pair/project/notes.md\",\"type\":\"location\"}]",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "plan proposed: 1. Change Friday to Monday in notes.md.\\n2. Tell QA the new day.",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "text: Change Friday to Monday in notes.md.",
-          "reason": ""
-        }
-      ]
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e55c2cffeIeUywADdeLI1TX",
+      "known": []
     }
   ]
 }

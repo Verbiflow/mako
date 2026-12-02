@@ -7,19 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dd21db863ffebMrPmS3bQlsl3p",
-      "known": [
-        {
-          "side": "-",
-          "line": "tool #1 search grep {\"pattern\":\"Friday\"} -> Found 2 matches\\n/tmp/mako-pair/project/docs/plan.md:\\n  Line 1: Freeze the branch on Friday.\\n\\n\\n/tmp/mako-pair/project/notes.md:\\n  Line 1: The release ships on Friday.",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "text: notes.md and docs/plan.md mention Friday.",
-          "reason": ""
-        }
-      ]
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e34985ffe54aRcLVbTUIx44",
+      "known": []
     }
   ]
 }

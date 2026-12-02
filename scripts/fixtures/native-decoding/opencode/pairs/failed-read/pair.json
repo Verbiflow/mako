@@ -7,19 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dd21f5f3bffeOF2pE56ABx0ooz",
-      "known": [
-        {
-          "side": "-",
-          "line": "tool #1 read read {\"path\":\"/tmp/mako-pair/project/missing.md\"} error -> File not found: /tmp/mako-pair/project/missing.md details=[{\"path\":\"/tmp/mako-pair/project/missing.md\",\"type\":\"location\"}]",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "text: There is no missing.md in this project.",
-          "reason": ""
-        }
-      ]
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e640aeffeusQtVC55XZmRs8",
+      "known": []
     }
   ]
 }

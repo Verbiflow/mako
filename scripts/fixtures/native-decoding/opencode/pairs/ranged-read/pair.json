@@ -7,19 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dd21f3df2ffeo4Jc8yt075Z2gz",
-      "known": [
-        {
-          "side": "-",
-          "line": "tool #1 read read {\"limit\":11,\"offset\":10,\"path\":\"/tmp/mako-pair/project/log.md\"} -> Read file /tmp/mako-pair/project/log.md, lines 10-20\\n10: entry 10\\n11: entry 11\\n12: entry 12\\n13: entry 13\\n14: entry 14\\n15: entry 15\\n16: entry 16\\n17: entry 17\\n18: entry 18\\n19: entry 19\\n20: entry 20\\n[Output truncated. Continue reading with offset: 21] details=[{\"path\":\"/tmp/mako-pair/project/log.md\",\"type\":\"location\"}]",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "text: The last line was entry 20.",
-          "reason": ""
-        }
-      ]
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e5a590ffeqyAvNaFrWDjus4",
+      "known": []
     }
   ]
 }

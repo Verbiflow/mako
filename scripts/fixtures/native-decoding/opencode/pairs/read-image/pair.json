@@ -7,19 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dd21dce5affeOJn3OTKOQ4PyCe",
-      "known": [
-        {
-          "side": "-",
-          "line": "tool #1 read read {\"path\":\"/tmp/mako-pair/project/swatch.png\"} -> Image read successfully details=[{\"path\":\"/tmp/mako-pair/project/swatch.png\",\"type\":\"location\"}] attachments=swatch.png image/png",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "text: swatch.png is a solid red square.",
-          "reason": ""
-        }
-      ]
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e3974cffeAMplg2EOqGMEJ6",
+      "known": []
     }
   ]
 }

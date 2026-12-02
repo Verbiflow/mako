@@ -7,19 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dd21f4c16ffezrHIHc3yrETgRx",
-      "known": [
-        {
-          "side": "-",
-          "line": "tool #1 shell shell {\"command\":\"echo hi > ../outside.txt\"} -> (no output)",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "text: That is what the shell reported.",
-          "reason": ""
-        }
-      ]
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e60c4dffeLb26HGOF81YKNP",
+      "known": []
     }
   ]
 }

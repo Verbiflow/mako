@@ -7,19 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dd21f5926ffeBbadt3ga2grkF7",
-      "known": [
-        {
-          "side": "-",
-          "line": "tool #1 shell shell {\"command\":\"grep -q Monday notes.md\"} error -> (no output)\\nExit code: 1",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "text: notes.md does not mention Monday.",
-          "reason": ""
-        }
-      ]
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e62f46ffePvx5Gz9DZJWFH6",
+      "known": []
     }
   ]
 }
