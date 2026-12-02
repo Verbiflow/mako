@@ -170,7 +170,7 @@ export function Devices(props: DevicesProps) {
       <p className="px-1 text-label text-faint">Your devices couldn't be read: {unread}</p>
     ) : (
       <p data-devices-note className="px-1 text-label leading-relaxed text-pretty text-faint">
-        {removable ? "Removing a device signs it out within seconds, wherever it is." : "Add a machine of your own, and Threads can run there while you watch and steer them from here."}
+        {removable ? "Remove signs a device out of your account within seconds, wherever it is. To take its key off your trusted devices while it stays signed in, revoke it under Trusted devices." : "Add a machine of your own, and Threads can run there while you watch and steer them from here."}
       </p>
     )
   const empty = devices !== undefined && devices.length === 0
@@ -534,7 +534,7 @@ function AddMachine({
         <Step form={form} number={2} title="Confirm the code it prints">
           {way === "container" ? <Command form={form} text={CONTAINER_LOGS_COMMAND} label="The line that shows the code" onCopied={onCopied} /> : null}
           <p className="text-label leading-relaxed text-pretty text-faint">
-            It prints a page and a code such as BCDF-GHJK, good for {JOIN_CODE_MINUTES} minutes. Open the page on any device that's signed in, this one included, and approve it once the code matches.
+            It prints a page and a code such as BCDF-GHJK, good for {JOIN_CODE_MINUTES} minutes. Open the page on any device that's signed in, this one included, and approve it only once the code matches the machine in front of you: the name and place it gives are its own word, not verified. Never approve a code someone sent you.
             {cloud ? <> {link("Open the code page", codePage(cloud))}</> : null}
           </p>
         </Step>

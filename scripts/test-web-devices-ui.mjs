@@ -166,7 +166,7 @@ async function check() {
       true,
       "no line of facts starts with a dot"
     )
-    assert.equal(await evaluate(`document.querySelector('${DEVICES} [data-devices-note]').textContent`), "Removing a device signs it out within seconds, wherever it is.")
+    assert.equal(await evaluate(`document.querySelector('${DEVICES} [data-devices-note]').textContent`), "Remove signs a device out of your account within seconds, wherever it is. To take its key off your trusted devices while it stays signed in, revoke it under Trusted devices.")
     // The devices' records are read again while this shows: as it opens, and whenever the window comes back to the front.
     const reads = await evaluate(`webDevicesCheck.refreshes()`)
     assert.ok(reads >= 1, "read as Settings opened")
@@ -193,7 +193,7 @@ async function check() {
     await until(`Boolean(document.querySelector('[data-add-machine-sheet]'))`, "Add a machine")
     assert.equal(await evaluate(`document.querySelector('.web-sheet').dataset.form`), sheet)
     assert.deepEqual(await commands(), ["mako-host join --cloud https://cloud.example.com", "mako-host"])
-    assert.match(await evaluate(`document.querySelector('.web-sheet').innerText`), /^Add a machine[\s\S]*watch and steer its Threads, and start new ones there[\s\S]*It prints a page and a code[\s\S]*approve it once the code matches[\s\S]*Waiting for a machine to join\s+Close$/)
+    assert.match(await evaluate(`document.querySelector('.web-sheet').innerText`), /^Add a machine[\s\S]*watch and steer its Threads, and start new ones there[\s\S]*It prints a page and a code[\s\S]*approve it only once the code matches the machine in front of you[\s\S]*Never approve a code someone sent you[\s\S]*Waiting for a machine to join\s+Close$/)
     assert.equal(await evaluate(`document.querySelector('[data-machine-waiting]').dataset.machineWaiting`), "waiting")
     await both(`${prefix}-add-machine`)
     await pressNamed("[data-add-machine-sheet]", "Docker")
