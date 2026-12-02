@@ -14,6 +14,8 @@ export class AcpPromptTurn {
   private closed = false
   private canceled = false
   private result: AcpTurnResult | undefined
+  /** The prompts sent and not yet answered. */
+  private readonly inflight = new Set<Promise<PromptResponse>>()
 
   private readonly settled: (result: AcpTurnResult) => void
 
@@ -34,16 +36,40 @@ export class AcpPromptTurn {
     if (this.acceptsSteering) this.canceled = true
   }
 
-  failed(reason: string): void {
-    this.result = { kind: "failed", error: reason }
+  failed(reason: string, failureEvidence?: ProviderFailureEvidence): void {
+    this.result = { kind: "failed", error: reason, ...failureEvidence && { failureEvidence } }
+  }
+
+  /**
+   * Carry a running turn on past a request that hung: `cancel` it, wait up to `waitMs` for the prompts it ends to be
+   * answered, then send `resume` into the same turn, held open throughout so it never settles between them. The
+   * turn's ending is the resume's; a Stop meanwhile ends it as stopped.
+   */
+  async recover(cancel: () => Promise<void>, resume: () => Promise<PromptResponse>, waitMs: number): Promise<void> {
+    if (!this.acceptsSteering) throw new Error("This ACP turn is not running")
+    const hung = [...this.inflight]
+    this.pending += 1
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await cancel()
+      await Promise.race([Promise.allSettled(hung), new Promise((resolve) => { timer = setTimeout(resolve, waitMs) })])
+      await this.send(resume)
+    } finally {
+      clearTimeout(timer)
+      this.pending -= 1
+      this.settleSoon()
+    }
   }
 
   async send(prompt: () => Promise<PromptResponse>, kind: "prompt" | "steer" = "prompt"): Promise<void> {
     if (this.closed) throw new Error("This ACP turn has finished")
     if (this.canceled) throw new Error("This ACP turn is stopping")
     this.pending += 1
+    let call: Promise<PromptResponse> | undefined
     try {
-      const response = await prompt()
+      call = prompt()
+      this.inflight.add(call)
+      const response = await call
       if (this.result?.kind !== "failed" &&
         (this.result === undefined || this.result.stopReason === "cancelled" || response.stopReason !== "cancelled"))
         this.result = { kind: "completed", stopReason: response.stopReason }
@@ -52,14 +78,19 @@ export class AcpPromptTurn {
         this.result = { kind: "failed", error: errorMessage({ error }), failureEvidence: failureEvidenceOf({ error }) }
       throw error
     } finally {
+      if (call) this.inflight.delete(call)
       this.pending -= 1
-      setImmediate(() => {
-        if (this.pending || this.closed || !this.result) return
-        this.closed = true
-        this.settled(this.canceled && this.result.kind === "completed"
-          ? { kind: "completed", stopReason: "cancelled" }
-          : this.result)
-      })
+      this.settleSoon()
     }
+  }
+
+  private settleSoon(): void {
+    setImmediate(() => {
+      if (this.pending || this.closed || !this.result) return
+      this.closed = true
+      this.settled(this.canceled && this.result.kind === "completed"
+        ? { kind: "completed", stopReason: "cancelled" }
+        : this.result)
+    })
   }
 }

@@ -9,7 +9,7 @@ import type { Entry, ThreadRef } from "../format.js"
 import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, AgySteps, agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
 import { tokenSum, type HarnessTokens } from "../harnesses/tokens.js"
 import type { NativeStores } from "../read-only-sqlite.js"
-import { retriesEvent, TURN_FAILED, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
+import { isModelStallPrompt, modelStalledEvent, retriesEvent, TURN_FAILED, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
 import type { NativeFile, SessionProvider } from "./types.js"
 import { CHILD_LIMIT, type ChildTranscript } from "../children.js"
 
@@ -210,6 +210,7 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
     const metadata = messageAt(step, 5)
     if (kind === AGY_STEP.userInput) {
       const text = wordsAt(messageAt(step, 19), 2)
+      if (text && isModelStallPrompt(text)) return [{ type: "event", id, ...modelStalledEvent("retried") }]
       return text ? [{ type: "user", id, text }] : unread("unreadable")
     }
     if (kind === AGY_STEP.plannerResponse) {
@@ -275,6 +276,9 @@ function agyWords(text: string): string {
   return api ? agyErrorWords(api) : text.split("\n")[0]!
 }
 
+/** What agy keeps as the failed attempt of a model request its client cancelled. */
+const AGY_CANCELED = "context canceled by user"
+
 /**
  * agy keeps a step for every failed attempt of a model request it tries again: one marker says them all, "Recovered
  * after 3 retries", or "Retried 8 times" before the failure it gave up on.
@@ -283,6 +287,9 @@ export function agyRetrySteps(entries: Entry[]): Entry[] {
   const out: Entry[] = []
   for (const entry of entries) {
     const last = out.at(-1)
+    // A request its client cancelled, a Stop or Mako's own when the model stopped answering: agy keeps the cancel as
+    // a failed attempt, but nothing was retried. The stop or Mako's resume after it says what happened.
+    if (entry.type === "event" && entry.retries && entry.detail === AGY_CANCELED) continue
     if (entry.type === "event" && entry.retries && last?.type === "event" && last.retries) {
       out[out.length - 1] = { ...entry, ...retriesEvent({ count: entry.retries.count, outcome: "recovered" }, entry.detail ?? last.detail) }
       continue
@@ -347,6 +354,39 @@ export function agyWorkflowAgents(stores: Pick<NativeStores, "open">, path: stri
   return found
 }
 
+/** Where a workflow agent came from (`agyWorkflowOrigin`). */
+export interface AgyWorkflowOrigin {
+  /** The conversation whose workflow started it. */
+  parent: string
+  /** That conversation's `run_workflow` call. */
+  toolId?: string
+  /** The role the workflow gave it (`agent(…, role="Helper")`). */
+  role?: string
+}
+
+const trajectoryRow = z.object({ data: z.instanceof(Uint8Array) })
+/**
+ * The workflow run that started a conversation, as its own metadata keeps it (`trajectory_metadata_blob`, agy 1.5.22):
+ * the parent conversation (12.1.1), the `run_workflow` call (12.1.3.1) and the role (12.1.4). A workflow agent's
+ * summary names no parent, so this is the one place that says whose it is. `null`: the conversation is read and isn't
+ * a workflow's; undefined: it can't be read yet (agy is still making it).
+ */
+export function agyWorkflowOrigin(stores: Pick<NativeStores, "open">, path: string): AgyWorkflowOrigin | null | undefined {
+  try {
+    const db = stores.open(path)
+    try {
+      const blob = trajectoryRow.safeParse(db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").get()).data?.data
+      if (!blob) return undefined
+      const run = messageAt(messageAt(messageFields(blob), 12), 1)
+      const parent = wordsAt(run, 1)
+      if (!idFile.test(parent + ".db")) return null
+      const toolId = wordsAt(messageAt(run, 3), 1)
+      const role = wordsAt(run, 4).trim()
+      return { parent, ...toolId && { toolId }, ...role && { role } }
+    } finally { db.close() }
+  } catch { return undefined }
+}
+
 /** The id of the call step `idx` of a conversation ran, as its transcript draws it (`agyStepEntries`). */
 export function agyStepCallId(stores: Pick<NativeStores, "open">, path: string, idx: number): string | undefined {
   try {
@@ -356,6 +396,22 @@ export function agyStepCallId(stores: Pick<NativeStores, "open">, path: string, 
       return payload ? wordsAt(messageAt(messageAt(messageFields(payload), 5), 4), 1) || undefined : undefined
     } finally { db.close() }
   } catch { return undefined }
+}
+/** Each step after `after` that ran a call, with the call's id: `agyStepCallId`, read from the other end. */
+export function agyCallSteps(stores: Pick<NativeStores, "open">, path: string, after: number): { idx: number; toolId: string }[] {
+  const found: { idx: number; toolId: string }[] = []
+  try {
+    const db = stores.open(path)
+    try {
+      for (const raw of db.prepare("SELECT idx, step_type, step_payload FROM steps WHERE idx > ? ORDER BY idx").iterate(after)) {
+        const row = step.safeParse(raw).data
+        let toolId = ""
+        try { toolId = row?.step_payload ? wordsAt(messageAt(messageAt(messageFields(row.step_payload), 5), 4), 1) : "" } catch { /* A step of a newer build's shape names no call. */ }
+        if (row && toolId) found.push({ idx: row.idx, toolId })
+      }
+    } finally { db.close() }
+  } catch { /* A conversation agy is writing reads next time. */ }
+  return found
 }
 const metadataRow = z.object({ data: z.instanceof(Uint8Array) })
 export class AntigravityProvider implements SessionProvider {
@@ -413,7 +469,10 @@ export class AntigravityProvider implements SessionProvider {
       if (!row || !row.step_count) return null
       const uri = Workspaces.safeParse(row.workspace_uris).data?.[0]
       const parent = linksChildren(db) ? childRow.safeParse(db.prepare("SELECT parent_conversation_id, agent_name FROM conversation_summaries WHERE conversation_id = ?").get(nativeId)).data : undefined
-      const childOf = parent?.parent_conversation_id ? { nativeId: parent.parent_conversation_id, path: join(dirname(file.path), parent.parent_conversation_id + ".db") } : undefined
+      // A workflow's agent names no parent in its summary, only in its own metadata.
+      const workflow = parent?.agent_name && !parent.parent_conversation_id ? agyWorkflowOrigin(this.stores, file.path) : undefined
+      const childOf = parent?.parent_conversation_id ? { nativeId: parent.parent_conversation_id, path: join(dirname(file.path), parent.parent_conversation_id + ".db") }
+        : workflow ? { nativeId: workflow.parent, path: join(dirname(file.path), workflow.parent + ".db"), ...workflow.toolId && { toolId: workflow.toolId } } : undefined
       return { harness: this.harness, nativeId, path: file.path, title: row.title || row.preview.slice(0, 120) || (childOf && parent?.agent_name) || "",
         cwd: uri?.startsWith("file:") ? fileURLToPath(uri) : undefined, updatedAt: row.last_modified_time, bytes: file.bytes, ...(childOf && { childOf }) }
     } finally { db.close() }
