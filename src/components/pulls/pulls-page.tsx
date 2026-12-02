@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { RotateCwIcon, SlidersHorizontalIcon } from "lucide-react"
-import { multiRepositoryKeys, pullSection, repositoryKey, type BoardIssue, type BoardPull } from "@mako/host/contracts/project-pulls"
+import { multiRepositoryKeys, needsYou, repositoryKey, type BoardIssue, type BoardPull } from "@mako/host/contracts/project-pulls"
 import { ListPage, ListSearch, ListToolbar, ViewChips, type ListView } from "@/components/ui/list"
 import { useListKeys } from "@/components/ui/use-list-keys"
 import { IconAction } from "@/components/ui/kit"
 import { BoardList } from "@/components/pulls/board-list"
+import { stepSection } from "@/components/pulls/section-step"
 import { ProblemLines } from "@/components/pulls/board-rows"
 import { copyReference } from "@/components/pulls/board-words"
 import { BoardPreview } from "@/components/pulls/pull-preview"
@@ -18,8 +19,10 @@ import { everyWhileShown } from "@/lib/window-shown"
 
 /*
  * Pull requests across every project, over the conversation as the Inbox is: the same sections and rows as the
- * panel, wider (author, project), with views (All, Needs you, Mine, Issues), a search, Group by repository (g),
- * and a preview of the selected row on the page's right. Enter opens a pull request as a tab; Escape goes back.
+ * panel (by next step: Ready to merge, Needs attention, Waiting on checks, Draft, then the week's merged and closed),
+ * wider (author, project), with views (All, Needs you, Mine, Issues), a search, Group by repository (g), and a preview
+ * of the selected row on the page's right. j/k walk, [ and ] step between sections, Enter opens a pull request as a
+ * tab; Escape goes back.
  */
 
 type Filter = "all" | "needs" | "mine" | "issues"
@@ -71,7 +74,7 @@ function PullsPage({ given }: { given?: readonly string[] }) {
   const rows: (BoardPull | BoardIssue)[] = useMemo(() => {
     const all: readonly (BoardPull | BoardIssue)[] = board.rows
     return all.filter((row) => matches(row, query) && (
-      filter === "needs" ? "head" in row && row.state === "open" && pullSection(row) === "needs-you"
+      filter === "needs" ? "head" in row && needsYou(row)
       : filter === "mine" ? "head" in row && row.mine
       : true))
   }, [board.rows, filter, query])
@@ -79,7 +82,7 @@ function PullsPage({ given }: { given?: readonly string[] }) {
   const shown = selected ? byKey.get(selected) : undefined
 
   const openPulls = pulls.rows.filter((row) => row.state === "open")
-  const needs = openPulls.filter((row) => pullSection(row) === "needs-you").length
+  const needs = openPulls.filter(needsYou).length
   const mine = openPulls.filter((row) => row.mine).length
   const views: ListView<Filter>[] = [
     { value: "all", label: "All", count: openPulls.length || undefined },
@@ -109,6 +112,7 @@ function PullsPage({ given }: { given?: readonly string[] }) {
       if (event.key === "c" && row) { copyReference(row); return true }
       if (event.key === "r") { void readBoard(folders, kind, "refresh"); return true }
       if (event.key === "g") { setPullsView("page", { grouping: grouping === "repository" ? "state" : "repository" }); return true }
+      if (event.key === "]" || event.key === "[") return stepSection(root.current, "page", key, event.key === "]" ? 1 : -1, (next) => setPullsView("page", { selected: next }))
       return false
     },
   })
@@ -134,7 +138,7 @@ function PullsPage({ given }: { given?: readonly string[] }) {
             <>
               <IconAction
                 size="sm"
-                label={grouping === "repository" ? "Group by state" : "Group by repository"}
+                label={grouping === "repository" ? (kind === "pulls" ? "Group by next step" : "Group by state") : "Group by repository"}
                 keys={["G"]}
                 aria-pressed={grouping === "repository"}
                 data-group-by-repository={grouping === "repository" || undefined}

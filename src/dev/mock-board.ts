@@ -2,7 +2,8 @@ import { boardKey, type BoardPullDetail, type BoardPullRequest, type Board, type
 
 /**
  * The mock bridge's pull requests and issues: every project folder holds two repositories (`acme/api`, `acme/web`)
- * and a third (`acme/infra`) this login can't read, so a list shows each section, `name#n` codes and a failed line.
+ * and a third (`acme/infra`) this login can't read, so a list shows each section (one pull request conflicting, one
+ * held by branch rules), `name#n` codes and a failed line.
  */
 export function mockBoard(request: BoardRequest, now = Date.now()): Board {
   const hour = 60 * 60_000
@@ -29,7 +30,10 @@ export function mockBoard(request: BoardRequest, now = Date.now()): Board {
     pulls: request.kind === "pulls" ? [
       pull("acme/api", 412, "Retry webhook deliveries with backoff", { mine: true, checks: { passed: 5, failed: 2, running: 0, total: 7 }, updatedAt: now - 2 * hour }),
       pull("acme/web", 90, "Inbox keyboard model", { reviewRequested: true, author: "teammate", updatedAt: now - 20 * 60_000 }),
-      pull("acme/web", 88, "Inbox redesign", { review: "approved", updatedAt: now - 26 * hour }),
+      pull("acme/web", 88, "Inbox redesign", { review: "approved", mergeable: "clean", updatedAt: now - 26 * hour }),
+      pull("acme/api", 418, "Share one reader per repository", { mine: true, mergeable: "clean", updatedAt: now - 40 * 60_000 }),
+      pull("acme/web", 93, "Split the settings store", { mine: true, mergeable: "conflicts", updatedAt: now - 3 * hour }),
+      pull("acme/api", 416, "Cache avatars on disk", { author: "teammate", mergeable: "blocked", updatedAt: now - 9 * hour }),
       pull("acme/api", 415, "Bump harness versions", { checks: { passed: 3, failed: 0, running: 4, total: 7 }, updatedAt: now - 5 * 60_000 }),
       pull("acme/api", 77, "Move the cron to the queue", { author: "teammate", review: "changes", updatedAt: now - 3 * 24 * hour }),
       pull("acme/web", 91, "Try a denser pull request row", { draft: true, mine: true, updatedAt: now - 6 * hour }),
