@@ -16,6 +16,8 @@ import type { InstalledReading } from "@mako/sessions/record-writers"
 import { RecordHoldingsSchema, describeSync, withFreshLink, type ReceivedRecords, type ReceivingSession, type RecordsLink, type StagedRecords } from "@mako/sessions/record-sync"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { WantedRuntimesSchema, type RuntimeChoice, type WantedRuntimes } from "../contracts/harness-runtimes.js"
+import type { RuntimePins } from "../harnesses/index.js"
 import { HandoffSchema, type Handoff } from "../contracts/thread-execution.js"
 import { applyMoveCheckpoint, captureMoveCheckpoint, openCarry, placeOutside, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
 import { sendCheckpoint } from "./machine-saves.js"
@@ -150,6 +152,8 @@ export type MoveArrivalDeps = {
    * arrival wait for rather than read again.
    */
   ahead?: Map<string, Promise<void>>
+  /** The build of each harness this machine runs for the Thread, chosen as it gets ready (`RuntimePins`). */
+  runtimes?: Pick<RuntimePins, "choose" | "prepared">
 }
 
 export const MoveReadyInputSchema = z.lazy(() => z.object({
@@ -163,6 +167,11 @@ export const MoveReadyInputSchema = z.lazy(() => z.object({
    * catalog, read by starting it once) are read now, in the folder, so the hand-over's start finds them ready.
    */
   launches: z.array(z.object({ harness: z.string().min(1).max(64), tuning: SessionSettingsSchema.optional() }).strict()).max(256).optional(),
+  /**
+   * The version of each harness the device runs, which the machine runs too wherever its own isn't interchangeable
+   * with it (`chooseRuntime`), installed as the device sends the Thread ahead. Absent from a device before it.
+   */
+  runtimes: WantedRuntimesSchema.optional(),
 }).strict())
 export type MoveReadyInput = z.infer<typeof MoveReadyInputSchema>
 
@@ -172,9 +181,12 @@ export type MoveReadyInput = z.infer<typeof MoveReadyInputSchema>
  * Waits for the clone, which the machine makes as it boots. `carry`: this machine takes a move's carry.
  */
 export async function readyForMove(
-  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm"> & Partial<Pick<MoveArrivalDeps, "records" | "stage" | "ahead" | "clone">>,
+  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm"> & Partial<Pick<MoveArrivalDeps, "records" | "stage" | "ahead" | "clone" | "runtimes">>,
   input: MoveReadyInput
-): Promise<{ folder: string; carry?: true; promptActor: true }> {
+): Promise<{ folder: string; carry?: true; promptActor: true; runtimes?: Record<string, RuntimeChoice> }> {
+  // The device's own builds, chosen and installed while the clone is made and the device sends the Thread ahead.
+  const runtimes = deps.runtimes
+  const choosing = runtimes && input.runtimes ? timedChoice(runtimes, input.runtimes) : undefined
   const settled = await deps.workspaceSettled()
   if ("problem" in settled) throw new Error(`The cloud machine couldn't make this Thread's folder: ${settled.problem}`)
   if (settled.path !== input.folder) throw new Error(`This machine's folder is ${settled.path}, not the move's ${input.folder}.`)
@@ -195,12 +207,25 @@ export async function readyForMove(
   const launches: Array<{ harness: string; tuning?: SessionSettings }> = [...input.launches ?? [], ...[...new Set(input.harnesses ?? [])].filter((harness) => !input.launches?.some((launch) => launch.harness === harness)).map((harness) => ({ harness }))]
   const began = performance.now()
   if (launches.length)
-    void Promise.all(launches.map((launch) => deps.warm(launch.harness, settled.path, launch.tuning).catch((error: Error) => {
+    void Promise.all(launches.map((launch) => (runtimes?.prepared(launch.harness) ?? Promise.resolve()).then(() => deps.warm(launch.harness, settled.path, launch.tuning)).catch((error: Error) => {
       hostWarn("moves", "a harness's launch settings weren't read ahead of a move", { harness: launch.harness, error: error.message })
     }))).then(() => hostLog("moves", "launch settings read ahead of a move", { harnesses: launches.map((launch) => launch.harness).join(","), ms: Math.round(performance.now() - began) }))
   pullAhead(deps, settled.path)
+  // A build that couldn't be installed falls back to the image's, which the device says before it lets the Thread go.
+  const chosen = choosing ? await choosing : undefined
   // `promptActor`: `mako:live-prompt` here takes Mako's actor, so a move's own note arrives as Mako's.
-  return { folder: settled.path, carry: true, promptActor: true }
+  return { folder: settled.path, carry: true, promptActor: true, ...chosen && { runtimes: chosen } }
+}
+
+/** The machine's builds for the device's, chosen and put in place, timed in the host's log. */
+async function timedChoice(runtimes: Pick<RuntimePins, "choose">, wanted: WantedRuntimes): Promise<Record<string, RuntimeChoice>> {
+  const began = performance.now()
+  const chosen = await runtimes.choose(wanted).catch((error: Error) => {
+    hostWarn("moves", "the Thread's harness builds couldn't be chosen; the image's run", { error: error.message })
+    return {}
+  })
+  hostLog("moves", "the Thread's harness builds are in place", { ms: Math.round(performance.now() - began), builds: Object.values(chosen).map((choice) => `${choice.harness} ${choice.version} (${choice.kind}${choice.kind === "image" ? `, ${choice.why}` : ""})`).join(", ") })
+  return chosen
 }
 
 /**
@@ -364,6 +389,8 @@ export async function openArrivedSessions(
   // The carried files placed once the checkout reads as the device's (its apply cleans what Git doesn't track), beside
   // the records, and before any session opens.
   const carrying = timed("carried", async () => deps.refreshCarried?.().catch((error: Error) => hostWarn("moves", "the carried files weren't placed again as a move arrived", { error: error.message })))
+  // A pinned harness's build in place first: its records go into its store, and the restore weighs its version.
+  await timed("runtimes", () => Promise.all([...new Set(input.sessions.map((session) => session.harness))].map((harness) => deps.runtimes?.prepared(harness))))
   const installed: Record<string, InstalledReading | null> = {}
   for (const session of input.sessions) installed[session.harness] = deps.installed(session.harness)
   // Under the machine's newest credential if the last one lapsed on the way.

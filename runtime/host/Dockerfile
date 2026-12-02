@@ -92,6 +92,12 @@ COPY proof/host-process.mjs proof/install-harnesses.mjs proof/seed-harnesses.mjs
 # Mounted, so the archives themselves stay out of the image.
 RUN --mount=type=bind,source=harnesses,target=/opt/mako/harnesses node /opt/mako/install/seed-harnesses.mjs /opt/mako/harnesses
 RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 node /opt/mako/install/install-harnesses.mjs /home/node/harnesses.json
+# The other builds a cloud machine keeps beside the tested ones, for a Thread
+# from a device on one of them (vendor/harness-builds/prebaked.json): each in
+# a folder of its own under ~/.local/share/mako-runtimes, which a machine's
+# RuntimePins reads before installing one as the Thread arrives.
+COPY proof/prebake-runtimes.mjs /opt/mako/install/
+RUN --mount=type=bind,source=harnesses,target=/opt/mako/harnesses --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 node /opt/mako/install/prebake-runtimes.mjs /opt/mako/harnesses/prebaked.json
 # Devin's CLI reads its updater's switch from its config, not its environment:
 # without `auto_update: false`, a machine's first `devin acp` replaced the
 # tested 3000.10.23 with the newest build within 40 s (2026-10-20). What its

@@ -12,6 +12,7 @@ import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/sett
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { CloudRepositorySchema, goesOff, type CloudRepository, type MoveCarried, type MoveSent, type MoveTarget, type MoveWhileAway, type ThreadHandOff, type ThreadMoveOutcome, type ThreadMoveStep } from "../contracts/cloud-threads.js"
+import { RuntimeChoicesSchema, type WantedRuntimes } from "../contracts/harness-runtimes.js"
 import { hostCallInput, toHostOperation } from "../contracts/host-operations.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
@@ -89,7 +90,7 @@ function named<Value>(what: string, work: Promise<Value>): Promise<Value> {
 }
 
 /** What a machine answers when it's ready for a move: `carry`, that it takes one (`MoveCarry`). */
-const ReadyAnswerSchema = z.object({ folder: z.string(), carry: z.boolean().optional(), promptActor: z.boolean().optional() }).loose()
+const ReadyAnswerSchema = z.object({ folder: z.string(), carry: z.boolean().optional(), promptActor: z.boolean().optional(), runtimes: RuntimeChoicesSchema.optional() }).loose()
 
 /**
  * How long a move waits on the file system's history before Git reads the checkout instead, as a turn's checkpoint
@@ -226,6 +227,8 @@ export const MovePlanSchema = z.lazy(() => z.object({
   takesCarry: z.boolean().optional(),
   /** Whether the machine's `mako:live-prompt` takes Mako's actor, as its `mako:move-ready` answered: Mako's own note goes only to one that does. */
   takesPromptActor: z.boolean().optional(),
+  /** The build of each harness the machine runs for the Thread, as its `mako:move-ready` answered (`chooseRuntime`). */
+  runtimes: RuntimeChoicesSchema.optional(),
   handoff: HandoffSchema.optional(),
   /** A move that pauses running turns to take them along (`ThreadHandOff`), and what it paused. */
   handingOff: z.object({
@@ -284,6 +287,11 @@ export function onBranchHere(checkpoint: MoveCheckpoint, plan: Pick<Plan, "branc
 export type CloudMovesOptions = {
   /** Where moves' plans are kept: `<data root>/cloud/moves`. */
   folder: string
+  /**
+   * The version of each harness this Mac runs, which the machine runs too wherever its own isn't interchangeable with
+   * it (`RuntimeUpdates.restoreRuntime`): the Thread comes back to the build it left from.
+   */
+  runtimeVersions?(harnesses: readonly string[]): WantedRuntimes
   git: Git
   account(): CloudAccount | undefined
   /** A continue this Mac joined took the Session's Thread to the cloud: what it left in the main checkout may leave it (`CheckoutLeave`). */
@@ -1005,14 +1013,21 @@ export class CloudMoves {
     // A project of several repositories: the machine clones the others beside the first as it gets ready, so one it
     // can't clone keeps the Thread here. A machine from before carries takes none of these, and says so by refusing.
     const repositories = plan.others.map(({ path, url, branch }) => ({ path, url, ...branch && { branch } }))
+    const moving = [...new Set(plan.sessions.map((session) => session.harness))]
+    // This Mac's own builds, which the machine installs while the Thread goes ahead, so it comes back to them.
+    const runtimes = this.#options.runtimeVersions?.(moving)
     await Promise.all([
       named("Its worktree couldn't be sent ahead", this.#sendCheckout(plan)),
       named("Its sessions' records couldn't be sent ahead", this.#sendRecords(plan)),
       // Never queued: a cloud that can't start the machine now says so now, and the Thread stays here.
-      named("Its cloud machine didn't get ready", this.#options.cloud.callThread(plan.cloudThread, "mako:move-ready", [{ folder: plan.folder, harnesses: [...new Set(plan.sessions.map((session) => session.harness))], launches: plan.sessions.map(({ harness, tuning }) => ({ harness, ...tuning && { tuning } })), ...repositories.length && { repositories } }], undefined, { refuseUnstarted: true }).then((answer) => {
+      named("Its cloud machine didn't get ready", this.#options.cloud.callThread(plan.cloudThread, "mako:move-ready", [{ folder: plan.folder, harnesses: moving, launches: plan.sessions.map(({ harness, tuning }) => ({ harness, ...tuning && { tuning } })), ...repositories.length && { repositories }, ...runtimes && { runtimes } }], undefined, { refuseUnstarted: true }).then((answer) => {
         const ready = ReadyAnswerSchema.safeParse(decodeRuntimeValue(answer)).data
         plan.takesCarry = ready?.carry === true
         plan.takesPromptActor = ready?.promptActor === true
+        if (ready?.runtimes) {
+          plan.runtimes = ready.runtimes
+          hostLog("moves", "the cloud machine runs the Thread's harnesses as", { move: plan.move, builds: Object.values(ready.runtimes).map((choice) => `${choice.harness} ${choice.version} (${choice.kind}${choice.kind === "fallback" ? ` for ${choice.wanted}: ${choice.why}` : ""})`).join(", ") })
+        }
         plan.timings.ready = Date.now() - plan.began
       })),
     ])

@@ -762,6 +762,16 @@ export class CloudAccounts {
   }
 
   /**
+   * The version of each harness this device runs, for a Thread started in the cloud to run there (`RuntimePins.suggest`):
+   * the account keeps each device's, and gives a machine the newest said for each harness with its sign-in. False from
+   * a cloud that doesn't keep them.
+   */
+  async putHarnessVersions(versions: Record<string, string | null>): Promise<boolean> {
+    const response = await this.#call("harness-versions.save", "PUT", `${this.#accountPath()}/harness-versions`, { versions }, false, [404])
+    return response.status !== 404
+  }
+
+  /**
    * What the account's broker holds for this person: its standing grants, live leases, lease log since `since`, and the
    * asks waiting on this device as a source, each parsed by the open contract. Null from a cloud without a broker yet.
    */
