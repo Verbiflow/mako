@@ -178,6 +178,17 @@ const placeSchema = z.object({
   processes: z.record(z.string(), processPatchSchema).optional(),
 }).strict()
 
+/** One of the recipe's refresh steps: named, so its log and a failure say which. */
+const refreshStepSchema = z.object({
+  name: z.string().regex(processName, "a refresh step's name is lowercase letters, digits and hyphens, such as migrate"),
+  command,
+  /** How long it may run; five minutes when left out. A refresh is meant to be fast. */
+  timeoutSeconds: z.number().int().min(1).max(3_600).optional(),
+}).strict()
+export type RefreshStep = z.infer<typeof refreshStepSchema>
+/** How long a refresh step runs when its recipe doesn't say. */
+export const REFRESH_DEFAULT_SECONDS = 300
+
 export const RecipeSchema = z.lazy(() => z.object({
   $schema: z.string().optional(),
   /** Mako's values under the names the app reads, in the agent's shell and in every process below. */
@@ -197,8 +208,18 @@ export const RecipeSchema = z.lazy(() => z.object({
   }).strict().default({}),
   /** Checks that must run alone on this device, such as a suite that needs the machine's memory: each waits for every build slot and holds them all. */
   exclusiveChecks: z.array(z.enum(["quick", "full"])).max(2).optional(),
-  /** Install in a fresh copy, and catch up after the branch moves: each step only when its inputs changed. */
-  prepare: z.array(prepareSchema).max(10).default([]),
+  /**
+   * The project's setup: install in a fresh copy, and catch up after the branch moves, each step only when its inputs
+   * changed. Its base steps are what a cloud snapshot is built with, so a Thread starting from one finds them done.
+   */
+  setup: z.array(prepareSchema).max(10).optional(),
+  /** What `setup` was called before it had its name; a recipe says one or the other, read as the same steps. */
+  prepare: z.array(prepareSchema).max(10).optional(),
+  /**
+   * Fast steps run at each start: before a Thread's app starts here, and as a cloud machine opens its checkout or
+   * wakes from a pause. A failed one is said with its log; it never holds the agent up.
+   */
+  refresh: z.array(refreshStepSchema).max(10).optional(),
   /**
    * Files Git ignores that a new checkout gets from the main checkout as
    * they are, such as a local settings file or `.env.local`: copied, or with
@@ -241,16 +262,28 @@ export const RecipeSchema = z.lazy(() => z.object({
   for (const place of ["local", "cloud"] as const)
     for (const name of Object.keys(recipe.places?.[place]?.processes ?? {}))
       if (!(name in recipe.processes)) context.addIssue({ code: "custom", path: ["places", place, "processes", name], message: `${name} isn't one of the recipe's processes: a place patches a process, it never adds one` })
-  recipe.prepare.forEach((step, index) => {
+  if (recipe.setup && recipe.prepare)
+    context.addIssue({ code: "custom", path: ["prepare"], message: "setup and prepare are the same steps under two names: keep them under setup alone" })
+  const setupKey = recipe.setup ? "setup" : "prepare"
+  ;(recipe.setup ?? recipe.prepare ?? []).forEach((step, index) => {
     if ((step.phase ?? "base") === "base" && /\{(thread|port)/.test(step.command))
-      context.addIssue({ code: "custom", path: ["prepare", index, "command"], message: "a base step gets no Thread values, so a project base can be built from it: mark it phase \"thread\", or leave the Thread's values out" })
+      context.addIssue({ code: "custom", path: [setupKey, index, "command"], message: "a base step gets no Thread values, so a project base can be built from it: mark it phase \"thread\", or leave the Thread's values out" })
+  })
+  const named = new Set<string>()
+  recipe.refresh?.forEach((step, index) => {
+    if (named.has(step.name)) context.addIssue({ code: "custom", path: ["refresh", index, "name"], message: `${step.name} names two refresh steps; each needs its own name` })
+    named.add(step.name)
   })
   const seen = new Set<string>()
   for (const [index, { path }] of [...(recipe.carry ?? []), ...(recipe.secrets ?? [])].entries()) {
     if (seen.has(path)) context.addIssue({ code: "custom", path: ["carry", index], message: `${path} is listed twice; list it once, with link or without` })
     seen.add(path)
   }
-}).transform(({ secrets, ...recipe }) => (secrets?.length ? { ...recipe, carry: [...(recipe.carry ?? []), ...secrets] } : recipe)))
+}).transform(({ secrets, setup, prepare, ...rest }) => {
+  // Kept as `prepare` inside Mako, so every reader of the steps reads them one way; written out as `setup` (`writtenRecipe`).
+  const recipe = { ...rest, prepare: setup ?? prepare ?? [] }
+  return secrets?.length ? { ...recipe, carry: [...(recipe.carry ?? []), ...secrets] } : recipe
+}))
 
 export type Recipe = z.infer<typeof RecipeSchema>
 
@@ -490,7 +523,8 @@ export async function recipeProblem(recipe: Recipe, checkout: string, environmen
     ]),
     ...check("checks.quick", recipe.checks.quick),
     ...check("checks.full", recipe.checks.full),
-    ...recipe.prepare.map((step, index): [string, string] => [`prepare.${index}.command`, step.command]),
+    ...recipe.prepare.map((step, index): [string, string] => [`setup.${index}.command`, step.command]),
+    ...(recipe.refresh ?? []).map((step): [string, string] => [`refresh.${step.name}.command`, step.command]),
     ...verifyRun("verify", recipe.verify),
     ...Object.entries(recipe.targets ?? {}).flatMap(([name, target]): [string, string][] => [
       ...check(`targets.${name}.full`, target.full),
@@ -518,7 +552,7 @@ export async function recipeProblem(recipe: Recipe, checkout: string, environmen
     recipe.prepare.forEach((step, index) => {
       for (const input of step.inputs)
         if (isAbsolute(input) || relative(checkout, resolve(checkout, input)).startsWith(".."))
-          throw new Error(`prepare.${index}.inputs: ${input} is outside the checkout`)
+          throw new Error(`setup.${index}.inputs: ${input} is outside the checkout`)
     })
     for (const [name, target] of Object.entries(recipe.targets ?? {})) {
       const unknown = target.processes.filter((process) => !recipe.processes[process])
@@ -563,7 +597,23 @@ export function recipeVersions(file: string): string {
 }
 
 function recipeText(recipe: Recipe): string {
-  return `${JSON.stringify(recipe, null, 2)}\n`
+  return `${JSON.stringify(writtenRecipe(recipe), null, 2)}\n`
+}
+
+/**
+ * A recipe as a person or an agent reads it, and as a project commits it: its install steps under `setup`, their name
+ * since they were `prepare`, which a recipe may still say. Read back, it's the same recipe.
+ */
+export function writtenRecipe(recipe: Recipe): Record<string, unknown> {
+  const { prepare, ...rest } = recipe
+  const written: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(rest)) {
+    written[key] = value
+    // Where `prepare` stood among the fields, so a diff of an older recipe shows the rename alone.
+    if (key === "checks" && prepare.length) written.setup = prepare
+  }
+  if (prepare.length && !("setup" in written)) written.setup = prepare
+  return written
 }
 
 async function writeAtomic(path: string, text: string): Promise<void> {

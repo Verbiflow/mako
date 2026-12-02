@@ -26,7 +26,7 @@ import { cpuBetween, describeCpu, describeThreads, sampleCpu, type CpuSample } f
 import { HostProfiler } from "./host-profile.js"
 import type { CloudSignIn, CloudSignInInstall } from "../contracts/cloud-sign-ins.js"
 import type { GitHubPerson } from "../contracts/github-person.js"
-import { AgentMessageSchema, MACHINE_AGENT_PROTOCOL, type AgentMessage, type ArtifactCapState, type CarriedFile, type HostMessage, type MachineRuntimeState } from "../contracts/machine-agent.js"
+import { AgentMessageSchema, MACHINE_AGENT_PROTOCOL, type AgentMessage, type ArtifactCapState, type CarriedFile, type HostMessage, type MachineRuntimeState, type MachineRefresh, type PreparedSetup } from "../contracts/machine-agent.js"
 import type { RuntimeEvent, RuntimeEventChannel } from "../contracts/runtime-value.js"
 import { gatewayCompactLine, gatewayEventLine, type HostInvoke, PortRelay, serveHostThroughGateway, SshRelay } from "../transport/index.js"
 import { appPorts } from "./app-ports.js"
@@ -61,8 +61,13 @@ export type MachineRuntimeOptions = {
    * and the path; `reason`, the agent's words alone).
    */
   workspaceFailed?(problem: string, reason: string): void
-  /** What a start does first in a folder, done ahead: a project base's, before its snapshot. */
-  prepareFolder(path: string): Promise<void>
+  /**
+   * What a start does first in a folder, done ahead: a project base's, before its snapshot, with the recipe's setup
+   * (`setup`: the account's version to run, else the committed one); answers what the setup did.
+   */
+  prepareFolder(path: string, setup?: { version?: number; recipe?: unknown }): Promise<PreparedSetup | void>
+  /** Runs the recipe's refresh in the workspace (`why`: it opened, or the machine woke); undefined for a recipe with none. */
+  refresh?(path: string, why: string): Promise<MachineRefresh | undefined>
   /** What `harness`'s start runs first, run ahead as the machine boots; undefined for a harness without it. */
   prefetchStart(harness: string): Promise<{ answered: boolean; stopped: boolean; ms: number; readMiB: number; readMs: number } | undefined>
   /** What `harness`'s start asks its service first, asked once its sign-in is installed; undefined for a harness without it. */
@@ -383,7 +388,7 @@ export class MachineRuntime {
         return this.#options.workspaceFailed?.(problem, message.reason)
       }
       case "prepare":
-        return void this.#prepare(message.path)
+        return void this.#prepare(message.path, message.setup)
       case "prefetch":
         return void this.#prefetch(message.harness)
       case "carried-files":
@@ -467,15 +472,32 @@ export class MachineRuntime {
     this.#send({ type: "log", at: new Date(this.#now()).toISOString(), level: line.level, scope: line.scope, message: line.message, fields })
   }
 
-  async #prepare(path: string): Promise<void> {
+  async #prepare(path: string, given?: { version?: number; recipe?: unknown }): Promise<void> {
     const began = performance.now()
-    const ok = await this.#options.prepareFolder(path).then(() => true, (error: Error) => {
+    let setup: PreparedSetup | undefined
+    const ok = await this.#options.prepareFolder(path, given).then((done) => {
+      setup = done ?? undefined
+      return true
+    }, (error: Error) => {
       hostWarn("machine", "the folder wasn't prepared; its start does it", { path, error: error.message })
       return false
     })
     const ms = Math.round(performance.now() - began)
-    if (ok) hostLog("machine", "folder prepared", { path, ms })
-    this.#send({ type: "prepared", path, ms, ok })
+    if (ok) hostLog("machine", "folder prepared", { path, ms, setup: setup ? `${setup.source}${setup.version ? ` ${setup.version}` : ""} ${setup.ok ? "passed" : "failed"} in ${setup.ms} ms` : undefined })
+    this.#send({ type: "prepared", path, ms, ok, ...(setup ? { setup } : {}) })
+  }
+
+  /** The recipe's refresh in the workspace, said in the machine's state; a failure is said there and in the log, never retried here. */
+  #refresh(path: string, why: string): void {
+    const refresh = this.#options.refresh
+    if (!refresh) return
+    void refresh(path, why).then((done) => {
+      if (!done) return
+      this.#state.refresh = done
+      if (done.ok) hostLog("machine", "the recipe's refresh ran", { path, why, ms: done.ms })
+      else hostWarn("machine", "the recipe's refresh failed", { path, why, ms: done.ms, failed: done.failed })
+      this.#publish()
+    }, (error: Error) => hostWarn("machine", "the recipe's refresh didn't run", { path, why, error: error.message }))
   }
 
   #openWorkspace(path: string, folder?: string): void {
@@ -487,7 +509,10 @@ export class MachineRuntime {
       const workspace: NonNullable<MachineRuntimeState["workspace"]> = { path, status, at: this.#iso() }
       if (reason) workspace.reason = reason
       this.#state.workspace = workspace
-      if (status === "opened") hostLog("machine", "workspace opened", { path })
+      if (status === "opened") {
+        hostLog("machine", "workspace opened", { path })
+        this.#refresh(path, "the workspace opened")
+      }
       else hostWarn("machine", "the workspace didn't open", { path, reason })
       this.#publish()
     }
@@ -765,6 +790,8 @@ export class MachineRuntime {
     this.#state.resumes += 1
     this.#state.lastResume = { at: this.#iso(), gapMs }
     hostLog("machine", "the clock jumped; the machine was paused or copied", { gapMs })
+    // Woken from a pause, its checkout is brought current again; a copy that's silenced instead never runs a turn there.
+    if (this.#workspace && this.#state.workspace?.status === "opened") this.#refresh(this.#workspace, "the machine woke")
     // The agent checks which: a copy is silenced, a machine that woke is told to connect.
     this.#send({ type: "resumed", gapMs })
     this.#changed()

@@ -18,9 +18,11 @@ import { GitHubPersonSchema } from "./github-person.js"
  * `github-person`. 9: and takes `ssh`, where the machine's SSH server listens. 10: and passes on the gateway's `borrow`
  * frames as `borrow`. 11: and takes `workspace`'s `folder`, on a slot of a person's own machine (`SlotFolders`). 12: and
  * takes `borrow-placing` and `borrow-placed`, so its agent links it while what its Thread borrows is still being placed
- * (`MachineRuntime.held`). An agent sends only what the host's `hello` says it takes.
+ * (`MachineRuntime.held`). 13: and takes `prepare`'s `setup`, the recipe version a snapshot is built with, answering
+ * `prepared` with what its setup did (`setup`), and runs the recipe's refresh as its workspace opens and as it wakes.
+ * An agent sends only what the host's `hello` says it takes.
  */
-export const MACHINE_AGENT_PROTOCOL = 12
+export const MACHINE_AGENT_PROTOCOL = 13
 
 /**
  * Set by the agent as it starts the host: the folder in memory that holds the machine's GitHub access, an hour-long
@@ -131,7 +133,13 @@ export const AgentMessageSchema = z.lazy(() => z.discriminatedUnion("type", [
    * A project base's clone, before its snapshot: the host does there what a start does first (every harness's MCP
    * servers, two listed by running their CLIs), so a copy's start finds it done. Answered with `prepared`.
    */
-  z.object({ type: z.literal("prepare"), path: z.string().regex(/^\/[^\0]*$/).max(4_096) }).strict(),
+  // `setup` (protocol 13): run the recipe's setup too, the account's published version when it's given (`version` and
+  // `recipe`), else the one committed in the clone. Without it, only what a start does first.
+  z.object({
+    type: z.literal("prepare"),
+    path: z.string().regex(/^\/[^\0]*$/).max(4_096),
+    setup: z.object({ version: z.number().int().positive().optional(), recipe: z.unknown().optional() }).strict().optional(),
+  }).strict(),
   /**
    * The harness the machine's Thread was made for, as the machine boots: the host runs what its start runs first, so
    * the start finds it in memory (`startPrefetch`). A hint: another harness's start runs as it would have.
@@ -159,6 +167,22 @@ export const AgentMessageSchema = z.lazy(() => z.discriminatedUnion("type", [
 export type AgentMessage = z.infer<typeof AgentMessageSchema>
 
 /** The machine runtime as the host sees it, for the agent's state page and the host's log. */
+/**
+ * What a snapshot's builder ran of the recipe's setup (protocol 13): where the recipe came from, its version when the
+ * account keeps it, each step's end and the end of the output. The builder holds no secret, so the log holds none.
+ */
+export type PreparedSetup = {
+  source: "account" | "committed" | "none"
+  version?: number
+  ok: boolean
+  ms: number
+  steps: Array<{ name: string; ok: boolean; code: number | null; ms: number; timedOut?: true }>
+  log: string
+}
+
+/** The recipe's refresh as the machine last ran it: when, why, how it ended; its output stays on the machine. */
+export type MachineRefresh = { at: string; why: string; ok: boolean; ms: number; failed?: string }
+
 export type MachineRuntimeState = {
   /** `none` before the agent's first link, `silent` after an unlink. */
   link: "none" | "connecting" | "connected" | "offline" | "silent"
@@ -190,6 +214,8 @@ export type MachineRuntimeState = {
   restore?: { state: "restoring" | "restored" | "none"; at: string; attempts: number; from?: number; ms?: number; failed?: string }
   /** The machine's recordings and artifacts against their caps, as last swept (`MachineArtifacts`). */
   artifacts?: ArtifactCapState
+  /** The recipe's refresh, as it last ran in the workspace (protocol 13). */
+  refresh?: MachineRefresh
 }
 
 export type ArtifactKind = "recordings" | "artifacts" | "media"
@@ -214,7 +240,7 @@ export type HostMessage =
    */
   | { type: "warm"; ms: number; loaded: string[] }
   /** A `prepare` is done, or failed and left to the start. */
-  | { type: "prepared"; path: string; ms: number; ok: boolean }
+  | { type: "prepared"; path: string; ms: number; ok: boolean; setup?: PreparedSetup }
   /**
    * The Thread's folder wasn't made (`workspace-failed`) and a move or a start asks for it: the agent asks the gateway
    * and clones again, and says how it went as it did the first time (`workspace`, `workspace-failed`).

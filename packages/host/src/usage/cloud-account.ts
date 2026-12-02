@@ -1,3 +1,4 @@
+import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupRepository, type SetupStatus } from "@mako/protocol/setup-builds"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
 import { AUTOMATIONS_PATH, CloudClaimSchema, CloudHookSchema, CloudRunsSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
 import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
@@ -1465,6 +1466,31 @@ export class CloudAccounts {
    */
   async askBases(repositories: CloudRepository[]): Promise<void> {
     await this.#call("bases.ask", "POST", "/v1/bases", { repositories })
+  }
+
+  /**
+   * A project's cloud snapshot setup: how its snapshot stands and its builds, a build's log, a build made again with the
+   * setup published now, or a test build from a branch or commit. Null from a cloud that keeps no setup builds.
+   */
+  async setupStatus(repository: SetupRepository): Promise<SetupStatus | null> {
+    const response = await this.#call("setup.status", "POST", SETUP_BUILD_PATHS.status, { repository }, false, [404])
+    if (response.status === 404) return null
+    return SetupStatusSchema.parse(await response.json())
+  }
+
+  async setupLog(repository: SetupRepository, build: string): Promise<string> {
+    const response = await this.#call("setup.log", "POST", SETUP_BUILD_PATHS.log, { repository, build })
+    return SetupLogSchema.parse(await response.json()).log
+  }
+
+  async setupRebuild(repository: SetupRepository): Promise<SetupStatus> {
+    const response = await this.#call("setup.rebuild", "POST", SETUP_BUILD_PATHS.rebuild, { repository })
+    return SetupStatusSchema.parse(await response.json())
+  }
+
+  async setupTest(repository: SetupRepository, ref: string): Promise<SetupStatus> {
+    const response = await this.#call("setup.test", "POST", SETUP_BUILD_PATHS.test, { repository, ref })
+    return SetupStatusSchema.parse(await response.json())
   }
 
   /**
