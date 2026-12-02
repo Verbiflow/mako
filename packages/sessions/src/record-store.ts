@@ -83,20 +83,31 @@ const READS_VERSION = 2
 /** The first format Mako released: a store from before it is moved aside. */
 const RELEASED_SCHEMA = 2
 /** Every table of the store, each guarded against an older build's writes once the format is raised (`guardStoreWrites`). */
-const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "session_changes", "remote_whole", "meta"] as const
+const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "session_changes", "remote_whole", "session_unit_changes", "meta"] as const
 /** Additive changes this build made to the format, each a name in `meta.additions`; a build that doesn't know one ignores what it added. */
-const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "remote-whole"]
+const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "remote-whole", "unit-changes"]
 /** Captures a store reads through to find a session's while they aren't indexed (`capturesFound`): a few milliseconds. */
 const UNINDEXED_CAPTURES = 20_000
 const LastCaptureSchema = z.object({ last: z.number().nullable() })
 /** A session's change count and the count a remote was found holding it whole at (`RecordStore.pushState`). */
 const PushStateSchema = z.object({ changes: z.number().nullable(), whole: z.number().nullable() }).optional()
+/**
+ * Where a session stands for a push to one remote: its change count, whether the remote was found holding it whole at
+ * that count, and when it was found whole at an earlier count, which (`wholeAt`): only units changed past it can send.
+ */
+export type PushState = { changes: number; whole: boolean; wholeAt?: number }
+const ChangedUnitsSchema = z.object({ unit: z.number() }).array()
+/** The most changed units a push looks at by the log (`changedUnits`); past it, it reads the session through. */
+const CHANGED_UNITS_MOST = 50_000
 /** A capture's time, as `lastCaptureAt` reads it. */
 const CaptureAtSchema = z.object({ at: z.number() }).optional()
 /** Each session's newest capture by `<harness>\n<native id>` (`RecordStore.captureHeads`), and the newest capture of all. */
 export type CaptureHeads = { heads: Map<string, number>; through: number }
-/** One batch of `RecordStore.exportFor`: at most `limit` versions, from the unit after `cursor`. */
-export type ExportPage = { limit?: number; cursor?: number }
+/**
+ * One batch of `RecordStore.exportFor`. `units`: the only units to look at, in unit order (`changedUnits`); every unit
+ * of the session without it.
+ */
+export type ExportPage = { limit?: number; cursor?: number; units?: readonly number[] }
 /** A unit as an export reads it, with what a remote is known to hold of it. */
 const ExportUnitSchema = z.object({ id: z.number(), key: z.string(), role: z.enum(["file", "row", "schema", "lines"]), head: z.number(), seen_path: z.string().nullable(), places: z.string().nullable(), held: z.number().nullable() })
 /** A version's columns as an export reads them. */
@@ -111,6 +122,7 @@ const ExportVersionSchema = z.object(EXPORT_VERSION_COLUMNS)
 const TableColumnsSchema = z.object({ name: z.string() }).array()
 /** Each unit's offset from its local numbering to the account's. */
 const UnitShiftsSchema = z.object({ key: z.string(), shift: z.number() }).array()
+const UnitShiftSchema = z.object({ shift: z.number() }).optional()
 /** One side of a version where two copies part: what a conflict names. */
 const VersionSideSchema = z.object({ seq: z.number(), kind: z.string(), size: z.number(), chunks: z.instanceof(Uint8Array) }).optional()
 const ExportRowSchema = ExportUnitSchema.extend({ ...EXPORT_VERSION_COLUMNS, shift: z.number(), held: z.number() })
@@ -1461,7 +1473,7 @@ export class RecordStore {
     const versions = Number(this.prepared(`DELETE FROM versions WHERE unit IN (${own})`).run(session).changes)
     const units = Number(this.prepared(`DELETE FROM units WHERE id IN (${own})`).run(session).changes)
     // What remotes are known to hold of it goes too: a session made later may be given its number again.
-    for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_session_units", "remote_sessions", "remote_whole", "session_changes"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
+    for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_session_units", "remote_sessions", "remote_whole", "session_changes", "session_unit_changes"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
     this.prepared("DELETE FROM sessions WHERE id = ?").run(session)
     // A capture that found one of these chunks held before they became candidates, and hasn't named it yet, starts over.
     this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(DROPPED)
@@ -1882,26 +1894,66 @@ export class RecordStore {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS session_changes (session INTEGER PRIMARY KEY, changes INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS remote_whole (remote TEXT NOT NULL, session INTEGER NOT NULL, changes INTEGER NOT NULL, PRIMARY KEY (remote, session)) WITHOUT ROWID;
-      CREATE TRIGGER IF NOT EXISTS session_changes_version AFTER INSERT ON versions BEGIN
-        INSERT INTO session_changes (session, changes) SELECT session, 1 FROM session_units WHERE unit = NEW.unit AND true
-          ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
-      END;
-      CREATE TRIGGER IF NOT EXISTS session_changes_unit AFTER INSERT ON session_units BEGIN
-        INSERT INTO session_changes (session, changes) VALUES (NEW.session, 1) ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
-      END;
-      CREATE TRIGGER IF NOT EXISTS session_changes_forgotten AFTER DELETE ON remote_session_units BEGIN
-        INSERT INTO session_changes (session, changes) VALUES (OLD.session, 1) ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
-      END;
-      CREATE TRIGGER IF NOT EXISTS session_changes_lowered AFTER UPDATE OF head, shift ON remote_session_units WHEN NEW.head < OLD.head OR NEW.shift != OLD.shift BEGIN
-        INSERT INTO session_changes (session, changes) VALUES (OLD.session, 1) ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
-      END;
     `)
+    this.logUnitChanges()
     const additions = new Set((meta("additions") ?? "").split(" ").filter(Boolean))
     if (ADDITIONS.some((name) => !additions.has(name)))
       this.db.prepare("INSERT INTO meta (key, value) VALUES ('additions', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run([...new Set([...additions, ...ADDITIONS])].join(" "))
     if (version === undefined) writeStoreFormat(this.db, "meta", { writableBy: SCHEMA_VERSION, readableBy: READS_VERSION }, this.formatWriter)
     else if (format && format.writableBy < SCHEMA_VERSION) this.raise()
     return "write"
+  }
+
+  /**
+   * Addition: which of a session's units changed, at which of its counts (`session_unit_changes`), written by the same
+   * triggers that count, so every build's writes are logged in the order they're counted. A push of a session a remote
+   * held whole at count W reads only the units logged past it (`changedUnits`): a Cursor chat of 645,856 units was read
+   * through at each push of a turn, 340 ms of CPU, to send its last few rows. The log is taken in one transaction with
+   * the triggers that write it, and the counts remotes were found whole at are forgotten then: one noted before it could
+   * stand for changes the log never saw. A unit's row goes when it leaves the session.
+   */
+  private logUnitChanges(): void {
+    if (this.db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'session_unit_changes'").get()) return
+    this.db.exec("BEGIN IMMEDIATE")
+    try {
+      if (!this.db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'session_unit_changes'").get()) {
+        // Each trigger counts, then logs at the count it just took: two triggers on one write fire in no order SQLite promises.
+        // A unit no longer in the session isn't logged: a session forgotten whole lets its units go first.
+        const counted = (session: string, unit: string) => `
+          INSERT INTO session_changes (session, changes) VALUES (${session}, 1) ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
+          INSERT INTO session_unit_changes (session, unit, changed) SELECT session, ${unit}, changes FROM session_changes
+            WHERE session = ${session} AND EXISTS (SELECT 1 FROM session_units WHERE session = ${session} AND unit = ${unit})
+            ON CONFLICT (session, unit) DO UPDATE SET changed = excluded.changed;`
+        this.db.exec(`
+          CREATE TABLE session_unit_changes (session INTEGER NOT NULL, unit INTEGER NOT NULL, changed INTEGER NOT NULL, PRIMARY KEY (session, unit)) WITHOUT ROWID;
+          CREATE INDEX session_unit_changes_by_count ON session_unit_changes (session, changed);
+          DROP TRIGGER IF EXISTS session_changes_version;
+          DROP TRIGGER IF EXISTS session_changes_unit;
+          DROP TRIGGER IF EXISTS session_changes_forgotten;
+          DROP TRIGGER IF EXISTS session_changes_lowered;
+          CREATE TRIGGER session_changes_version AFTER INSERT ON versions BEGIN
+            INSERT INTO session_changes (session, changes) SELECT session, 1 FROM session_units WHERE unit = NEW.unit AND true
+              ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
+            INSERT INTO session_unit_changes (session, unit, changed) SELECT su.session, su.unit, c.changes FROM session_units su
+              JOIN session_changes c ON c.session = su.session WHERE su.unit = NEW.unit AND true
+              ON CONFLICT (session, unit) DO UPDATE SET changed = excluded.changed;
+          END;
+          CREATE TRIGGER session_changes_unit AFTER INSERT ON session_units BEGIN ${counted("NEW.session", "NEW.unit")} END;
+          CREATE TRIGGER session_changes_forgotten AFTER DELETE ON remote_session_units BEGIN ${counted("OLD.session", "OLD.unit")} END;
+          CREATE TRIGGER session_changes_lowered AFTER UPDATE OF head, shift ON remote_session_units WHEN NEW.head < OLD.head OR NEW.shift != OLD.shift BEGIN
+            ${counted("OLD.session", "OLD.unit")}
+          END;
+          CREATE TRIGGER session_unit_changes_left AFTER DELETE ON session_units BEGIN
+            DELETE FROM session_unit_changes WHERE session = OLD.session AND unit = OLD.unit;
+          END;
+          DELETE FROM remote_whole;
+        `)
+      }
+      this.db.exec("COMMIT")
+    } catch (error) {
+      this.db.exec("ROLLBACK")
+      throw error
+    }
   }
 
   /**
@@ -2207,17 +2259,27 @@ export class RecordStore {
     let after = { unit: page.cursor ?? 0, seq: Number.MAX_SAFE_INTEGER }
     while (rows.length < wanted) {
       const most = Math.min(EXPORT_ROWS_A_READ, wanted - rows.length)
-      const through = z.object({ unit: z.number() }).optional()
+      // The units this read passes over: the session's next `EXPORT_UNITS_A_READ`, or the next of those it was given.
+      let through: number | undefined
+      let listed: string | undefined
+      if (page.units) {
+        const from = unitsFrom(page.units, after.unit)
+        const next = unitsFrom(page.units, after.unit + 1)
+        through = page.units[next + EXPORT_UNITS_A_READ - 1]
+        listed = JSON.stringify(page.units.slice(from, through === undefined ? undefined : next + EXPORT_UNITS_A_READ))
+      } else through = z.object({ unit: z.number() }).optional()
         .parse(this.committedRead("SELECT unit FROM session_units WHERE session = ? AND unit > ? ORDER BY unit LIMIT 1 OFFSET ?").get(found.id, after.unit, EXPORT_UNITS_A_READ - 1))?.unit
       // A newest-only store sends each unit from its newest whole version on: what came before it, a reader never reads.
       const newest = this.newestOnly ? "AND v.seq >= coalesce((SELECT max(w.seq) FROM versions w WHERE w.unit = u.id AND w.seq <= u.head AND w.kind != 'append'), 0)" : ""
+      // Units given are looked up one by one, the list first: a range of the session's would pass over all between them.
+      const units = listed === undefined ? "session_units su" : "json_each(?) listed CROSS JOIN session_units su ON su.unit = listed.value"
       const read = ExportRowSchema.array().parse(this.committedRead(`SELECT u.id, u.key, u.role, u.head, u.seen_path, u.places, coalesce(r.shift, 0) AS shift, coalesce(r.head, -1) AS held,
           v.seq, v.kind, v.at, v.size, v.digest, v.tail, v.chunks, v.detail, v.writer, v.writer_source
-        FROM session_units su JOIN units u ON u.id = su.unit
+        FROM ${units} JOIN units u ON u.id = su.unit
         LEFT JOIN remote_session_units r ON r.remote = ? AND r.session = su.session AND r.unit = u.id
         JOIN versions v ON v.unit = u.id AND v.seq > coalesce(r.head, -1) ${newest}
         WHERE su.session = ? AND su.unit >= ? AND su.unit <= ? AND (su.unit > ? OR v.seq > ?) AND u.head > coalesce(r.head, -1) ORDER BY su.unit, v.seq LIMIT ?`)
-        .all(remote, found.id, after.unit, through ?? Number.MAX_SAFE_INTEGER, after.unit, after.seq, most))
+        .all(...listed === undefined ? [] : [listed], remote, found.id, after.unit, through ?? Number.MAX_SAFE_INTEGER, after.unit, after.seq, most))
       rows.push(...read)
       const last = read.at(-1)
       if (read.length === most && last) after = { unit: last.id, seq: last.seq }
@@ -2292,11 +2354,20 @@ export class RecordStore {
       if (session === null) return
       await beginWriting(this.db, STORE_WRITE_WAIT_MS)
       try {
-        // The remote's numbers, each turned back into this store's by its unit's shift, which a reset remote keeps.
-        const shifts = new Map(UnitShiftsSchema
-          .parse(this.prepared("SELECT u.key, r.shift FROM remote_session_units r JOIN units u ON u.id = r.unit WHERE r.remote = ? AND r.session = ? AND r.shift != 0").all(remote, session))
-          .map((row) => [row.key, row.shift]))
-        if ("holdings" in held) this.prepared("DELETE FROM remote_session_units WHERE remote = ? AND session = ?").run(remote, session)
+        // The remote's numbers, each turned back into this store's by its unit's shift, which a reset remote keeps. Read for
+        // every unit for holdings, which replace them all; for a bundle, its own units' only: read for every unit the
+        // remote holds, 35 ms of CPU at each push of a turn of a 645,856-unit chat.
+        let shiftOf: (key: string) => number
+        if ("holdings" in held) {
+          const shifts = new Map(UnitShiftsSchema
+            .parse(this.prepared("SELECT u.key, r.shift FROM remote_session_units r JOIN units u ON u.id = r.unit WHERE r.remote = ? AND r.session = ? AND r.shift != 0").all(remote, session))
+            .map((row) => [row.key, row.shift]))
+          shiftOf = (key) => shifts.get(key) ?? 0
+          this.prepared("DELETE FROM remote_session_units WHERE remote = ? AND session = ?").run(remote, session)
+        } else {
+          const read = this.prepared("SELECT r.shift FROM units u JOIN remote_session_units r ON r.remote = ? AND r.session = ? AND r.unit = u.id WHERE u.harness = ? AND u.key = ?")
+          shiftOf = (key) => UnitShiftSchema.parse(read.get(remote, session, harness, key))?.shift ?? 0
+        }
         const heads = "holdings" in held ? Object.entries(held.holdings) : held.units.map((unit): [string, number] => [unit.key, unit.versions.at(-1)?.seq ?? -1])
         // A push's batch names up to 10,000 units: the loop turns between parts of it, the write lock kept.
         for (let from = 0; from < heads.length; from += REMOTE_HEADS_A_TURN) {
@@ -2308,7 +2379,10 @@ export class RecordStore {
             if (renumbered) this.renumbered.delete(named)
             const before = this.newestOnly && !("holdings" in held) ? this.remoteHeadOf(remote, session, harness, key) : undefined
             if (renumbered && head >= renumbered.from) this.noteRenumbered(remote, session, harness, key, head - renumbered.shift, renumbered.shift)
-            else this.noteRemoteHead(remote, session, harness, key, head - (shifts.get(key) ?? 0), shifts.get(key) ?? 0)
+            else {
+              const shift = shiftOf(key)
+              this.noteRemoteHead(remote, session, harness, key, head - shift, shift)
+            }
             if (before) this.dropOnceHeldPast(remote, session, before)
           }
         }
@@ -2368,7 +2442,7 @@ export class RecordStore {
    * holding it whole at that count (`noteRemoteWhole`): then a push has nothing to send. Null for a session the store
    * doesn't hold.
    */
-  pushState(remote: string, harness: string, nativeId: string): { changes: number; whole: boolean } | null {
+  pushState(remote: string, harness: string, nativeId: string): PushState | null {
     // A store this build only reads may not have the count: every push reads the session then, as before it.
     if (this.access !== "write") return null
     const row = PushStateSchema.parse(this.committedRead(`
@@ -2376,7 +2450,20 @@ export class RecordStore {
       LEFT JOIN remote_whole w ON w.remote = ? AND w.session = s.id WHERE s.harness = ? AND s.native_id = ?`).get(remote, harness, nativeId))
     if (!row) return null
     const changes = row.changes ?? 0
-    return { changes, whole: row.whole === changes }
+    return { changes, whole: row.whole === changes, ...row.whole !== null && row.whole < changes && { wholeAt: row.whole } }
+  }
+
+  /**
+   * The session's units that changed past its count `after` (`session_unit_changes`), in unit order, read by the count's
+   * index: what a push of a session a remote held whole at `after` looks at, and nothing else. Undefined past `most`,
+   * when reading the session through costs no more.
+   */
+  changedUnits(harness: string, nativeId: string, after: number, most = CHANGED_UNITS_MOST): number[] | undefined {
+    const units = ChangedUnitsSchema.parse(this.committedRead(`
+      SELECT c.unit FROM sessions s JOIN session_unit_changes c ON c.session = s.id AND c.changed > ?
+      WHERE s.harness = ? AND s.native_id = ? LIMIT ?`).all(after, harness, nativeId, most + 1)).map((row) => row.unit)
+    if (units.length > most) return undefined
+    return units.sort((left, right) => left - right)
   }
 
   /** A push of the session to `remote` ended with nothing left to send, as of `changes` (`pushState`, read as it began). */
@@ -4736,4 +4823,16 @@ function note(list: string[], versions: readonly string[]): void {
  */
 function unitsJoin(shared: boolean): string {
   return shared ? "CROSS JOIN" : "JOIN"
+}
+
+/** The first place in `units` (ascending) holding `unit` or one after it: `units.length` when there's none. */
+function unitsFrom(units: readonly number[], unit: number): number {
+  let low = 0
+  let high = units.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if ((units[middle] ?? Number.POSITIVE_INFINITY) < unit) low = middle + 1
+    else high = middle
+  }
+  return low
 }

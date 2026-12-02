@@ -80,7 +80,9 @@ function installLog(dir: string, role: string): void {
   const opened = openProcessLog(syncdLogPath(dir))
   log = opened
   scope = role === "backfill" ? "backfill" : "syncd"
-  for (const [method, level] of [["log", "info"], ["warn", "warn"], ["error", "error"]] as const) {
+  // `console.info` is a function of its own, not `console.log`: the uploads' own lines ("pushed slowly", "pushed after
+  // failing") went only to a stdio nobody reads until it was taken too.
+  for (const [method, level] of [["log", "info"], ["info", "info"], ["warn", "warn"], ["error", "error"]] as const) {
     const print = console[method]
     console[method] = (...args: unknown[]) => {
       print.apply(console, args)
@@ -105,7 +107,8 @@ function installLog(dir: string, role: string): void {
     // A report that resolves every socket's peer can hang a dying process (as the host's, `crash.ts`).
     Object.assign(process.report, { excludeNetwork: true })
     const last = kept.at(-1)
-    if (last) say("info", "a fatal-error report is kept", { report: join(reports, last) })
+    // Said by the daemon as it starts, not again by each backfill pass's process every ten minutes.
+    if (last && role !== "backfill") say("info", "a fatal-error report is kept", { report: join(reports, last) })
   } catch (error) {
     say("warn", "fatal-error reports are off", { error: error instanceof Error ? error.message : String(error) })
   }

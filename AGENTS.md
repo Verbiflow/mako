@@ -7577,6 +7577,13 @@ found by its key (`RecordStore.versionFor`): found from its session's side,
 each lookup read every unit of the session, 8.9 ms in a 645,856-row Cursor
 chat, and pushes of chats whose rows the account held at earlier versions
 (a push cut short, rows written again) held the daemon's loop up to 101 s.
+A push of a Session the account held whole at an earlier change count reads
+only the units changed since: the store's own triggers count each Session's
+changes (`session_changes`) and log the count each unit last changed at
+(`session_unit_changes`), whichever build wrote it, and `RecordSync.push`
+passes `RecordStore.changedUnits` to the export. A push of a turn of the
+645,856-row chat read every row, 340 ms of CPU; it reads the turn's rows, 1 ms
+(`test/push-changed-units.mjs`).
 `test/loop-holds.mjs` times each on a 25MB Cursor chat, a push of 30,000
 versions, a push of 4,000 units past their first versions and an SDK run of
 23,400 events against a 50 ms budget of the
@@ -7625,6 +7632,10 @@ says when its token is due (`renewAt`, the host's `renewAtMs`) and the
 daemon's `LinkCredential` asks the host for a fresh one (a `link-due` event,
 `ThreadCatalog.onLinkDue`) before a call goes on a due one; a call the gateway
 refuses with a 401 renews once and goes again (`GatewayHttpOptions.renew`).
+A wait for the host's answer ends at its own 10 s timer or when a later call
+finds it older than that by the clock, never left unanswered: a Mac that slept
+just after a push asked, and woke to an earlier timer's call, left that push
+waiting forever and its Session's reading copy hours behind.
 After the first scope the host gives its links before the scope and each on
 its own (`SessionUploads.#give`): a scope the held daemon didn't answer in 3 s
 once kept every renewed token from it, and six Fins' Sessions went "not
