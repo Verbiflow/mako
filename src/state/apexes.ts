@@ -10,7 +10,9 @@ import {
   type ApexGathered,
   gatherNeedsConfirm,
   type ApexRulesReading,
+  type Memory,
   type PersonLayers,
+  type Remembered,
   type RuleLayer,
 } from "@mako/host/contracts/apexes"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -187,6 +189,19 @@ export async function readPersonLayers(folder?: string): Promise<PersonLayers | 
 export async function forgetMemory(id: string): Promise<void> {
   await getMako().forgetMemory(id).catch(() => undefined)
   applyApexRules()
+}
+
+/** Everything agents are told to remember on this device (Settings › Memory); undefined when the host didn't answer. */
+export async function readRemembered(): Promise<Remembered | undefined> {
+  return getMako().remembered().catch(() => undefined)
+}
+
+/** A lesson the person edited, or one put back after Forget. */
+export async function putMemory(memory: Memory): Promise<boolean> {
+  const kept = await getMako().putMemory(memory).catch(() => false)
+  if (!kept) toast.error("The lesson wasn't saved", { description: "Its topic is at most 80 characters and the lesson at most 600." })
+  applyApexRules()
+  return kept
 }
 
 /** An Apex's digest from its roster and plan, as the host builds its note: the same function, so they can't differ. */

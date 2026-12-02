@@ -71,12 +71,15 @@ import {
   type ApexStandingLines,
   type ApexStart,
   type GatherRefused,
+  type KeptLayer,
+  type KeptNotes,
   type Memory,
   type MemoryScope,
   type MemorySaveInput,
   type MemorySaveResult,
   type RuleLayer,
   type RuleReading,
+  type Remembered,
 } from "../contracts/apexes.js"
 import { ApexMailHeldSchema, ApexMailSchema } from "@mako/protocol/apex-mail"
 import type { HostEvent } from "../contracts/host-events-boot.js"
@@ -172,7 +175,14 @@ interface ConversationReading {
 const RuleLayersFileSchema = z.looseObject({
   version: z.literal(1),
   you: z.string().max(RULE_LAYER_CHARS).optional(),
-  folders: z.record(z.string(), z.looseObject({ you: z.string().max(RULE_LAYER_CHARS).optional(), shared: z.string().max(RULE_LAYER_CHARS).optional() })).catch({}),
+  /** When each layer was last saved (absent from a build before Settings › Memory): what that page says of it. */
+  youAt: z.number().optional().catch(undefined),
+  folders: z.record(z.string(), z.looseObject({
+    you: z.string().max(RULE_LAYER_CHARS).optional(),
+    shared: z.string().max(RULE_LAYER_CHARS).optional(),
+    youAt: z.number().optional().catch(undefined),
+    sharedAt: z.number().optional().catch(undefined),
+  })).catch({}),
   memories: z.array(z.unknown()).catch([]),
 })
 type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
@@ -1264,13 +1274,14 @@ export class Apexes {
       return { chars: kept.length }
     }
     const file = this.layers()
-    if (layer === "you") file.you = words || undefined
+    const now = this.now()
+    if (layer === "you") Object.assign(file, { you: words || undefined, youAt: words ? now : undefined })
     else {
       if (!at.folder) return { refused: "invalid", why: "Name the folder these rules are for." }
       const key = folderKey(file.folders, at.folder)
       const folder = { ...file.folders[key] }
-      if (layer === "you-folder") folder.you = words || undefined
-      else folder.shared = words || undefined
+      if (layer === "you-folder") Object.assign(folder, { you: words || undefined, youAt: words ? now : undefined })
+      else Object.assign(folder, { shared: words || undefined, sharedAt: words ? now : undefined })
       file.folders[key] = folder
     }
     this.saveLayers(file)
@@ -1309,6 +1320,94 @@ export class Apexes {
     this.saveLayers(file)
     this.deps.emit({ type: "apex-rules" })
     return true
+  }
+
+  /**
+   * A lesson the person edited in Settings › Memory, or one put back after Forget: kept by its id, in the scope and
+   * folder it names; another lesson of that scope with the same topic gives way to it, as a save would replace it.
+   */
+  putMemory(memory: Memory): boolean {
+    const parsed = MemorySchema.safeParse(memory)
+    if (!parsed.success || (parsed.data.scope !== "you" && !parsed.data.folder)) return false
+    const { folder, ...rest } = parsed.data
+    const next: Memory = rest.scope === "you" ? rest : { ...rest, folder }
+    const file = this.layers()
+    const clash = (kept: Memory) => kept.id !== next.id && kept.scope === next.scope && sameFolder(kept.folder, next.folder) && kept.topic.toLowerCase() === next.topic.toLowerCase()
+    const memories = file.memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? []).filter((kept) => !clash(kept))
+    const at = memories.findIndex((kept) => kept.id === next.id)
+    if (at === -1) memories.push(next)
+    else memories[at] = next
+    file.memories = memories
+    this.saveLayers(file)
+    this.deps.emit({ type: "apex-rules" })
+    return true
+  }
+
+  /**
+   * Everything agents are told to remember on this device, for Settings › Memory: the person's layers in every folder,
+   * every lesson, and the rule files of each Thread that keeps notes. Read off the same files the notes are made of.
+   */
+  remembered(): Remembered {
+    const file = this.layers()
+    const layers: KeptLayer[] = []
+    if (file.you?.trim()) layers.push({ layer: "you", text: file.you, ...(file.youAt !== undefined && { at: file.youAt }) })
+    for (const [folder, kept] of Object.entries(file.folders)) {
+      if (kept.you?.trim()) layers.push({ layer: "you-folder", folder, text: kept.you, ...(kept.youAt !== undefined && { at: kept.youAt }) })
+      if (kept.shared?.trim()) layers.push({ layer: "folder", folder, text: kept.shared, ...(kept.sharedAt !== undefined && { at: kept.sharedAt }) })
+    }
+    const memories = file.memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
+    const notes: KeptNotes[] = []
+    let threads: string[]
+    try {
+      threads = readdirSync(join(this.deps.userRoot, "apexes"))
+    } catch {
+      threads = []
+    }
+    for (const thread of threads) {
+      if (!ThreadIdSchema.safeParse(thread).success) continue
+      const keeper = this.keeperOf(thread)
+      if (!keeper) continue
+      const rules = this.read(thread, RULES_FILE)?.trim()
+      const finRules = this.read(thread, FIN_RULES_FILE)?.trim()
+      if (!rules && !finRules) continue
+      const folder = this.folderOf(this.deps.agents()?.conversationFor(thread))
+      const changed = (name: string) => {
+        try {
+          return statSync(join(this.folder(thread), name)).mtimeMs
+        } catch {
+          return undefined
+        }
+      }
+      const rulesAt = rules ? changed(RULES_FILE) : undefined
+      const finRulesAt = finRules ? changed(FIN_RULES_FILE) : undefined
+      notes.push({
+        thread,
+        name: keeper.name,
+        deliberate: !keeper.led,
+        ...(folder && { folder }),
+        ...(rules && { rules }),
+        ...(rulesAt !== undefined && { rulesAt }),
+        ...(finRules && { finRules }),
+        ...(finRulesAt !== undefined && { finRulesAt }),
+      })
+    }
+    const titles: Record<string, string> = {}
+    for (const memory of memories) {
+      if (!memory.by || memory.by in titles) continue
+      const title = this.titleOf(memory.by)
+      if (title) titles[memory.by] = title
+    }
+    return { layers, memories, notes, titles }
+  }
+
+  /** A Thread's name as its row says it: its own title, else its session's. */
+  private titleOf(thread: string): string | undefined {
+    const id = ThreadIdSchema.safeParse(thread).data
+    if (!id) return undefined
+    const own = this.store()?.thread(id)?.title?.trim()
+    if (own) return own
+    const conversation = this.deps.agents()?.conversationFor(id)
+    return (conversation ? this.deps.live.session(conversation)?.title?.trim() : undefined) || undefined
   }
 
   /** The person's own layers for a folder, as Settings edits them. */

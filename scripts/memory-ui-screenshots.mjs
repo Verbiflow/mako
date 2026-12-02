@@ -1,0 +1,155 @@
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+// Settings › Memory on the mock bridge's Apex scene with `&memory` (`?mock&app=apex&memory`): the account's rules, the
+// person's everywhere and in two folders, the lessons agents saved, and the Apex's notes with what it learned. It checks
+// what each group lists and says, edits a lesson, forgets one and puts it back, and writes light and dark screenshots
+// into <out>. Run it under a scratch HOME: the mock reads nothing of the person's.
+//
+//   node scripts/memory-ui-screenshots.mjs <out> [--port 20041]
+if (process.versions.electron) {
+  void shoot().catch(async (error) => {
+    console.error(error)
+    const { app } = await import("electron")
+    app.exit(1)
+  })
+} else {
+  const args = process.argv.slice(2)
+  const out = resolve(args.find((arg) => !arg.startsWith("--") && args[args.indexOf(arg) - 1] !== "--port") ?? "memory-ui-screenshots")
+  const port = Number(args[args.indexOf("--port") + 1]) || 20041
+  const { createServer } = await import("vite")
+  const { default: electronPath } = await import("electron")
+  await mkdir(join(out, "electron"), { recursive: true })
+  const server = await createServer({ cacheDir: join(out, "vite-cache"), server: { host: "127.0.0.1", port, strictPort: true, hmr: false, watch: null } })
+  await server.listen()
+  await writeFile(join(out, "electron", "package.json"), JSON.stringify({ name: "mako-memory-ui-screenshots", main: fileURLToPath(import.meta.url) }))
+  const env = { ...process.env, MAKO_MEMORY_SHOTS: out, MAKO_MEMORY_URL: `http://127.0.0.1:${port}/` }
+  delete env.ELECTRON_RUN_AS_NODE
+  try {
+    const child = spawn(electronPath, [join(out, "electron")], { env, stdio: "inherit" })
+    process.exitCode = await new Promise((done, fail) => {
+      child.once("error", fail)
+      child.once("exit", (code) => done(code ?? 1))
+    })
+  } finally {
+    await server.close()
+  }
+  console.log(`Memory screenshots: ${out}`)
+}
+
+async function shoot() {
+  const { app, BrowserWindow, nativeTheme } = await import("electron")
+  const out = process.env.MAKO_MEMORY_SHOTS
+  const base = process.env.MAKO_MEMORY_URL
+  app.setPath("userData", join(out, "electron", "profile"))
+  await app.whenReady()
+  const window = new BrowserWindow({ width: 1440, height: 960, show: false, webPreferences: { contextIsolation: true, backgroundThrottling: false } })
+  const page = window.webContents
+  const evaluate = (code) => page.executeJavaScript(code).catch((error) => {
+    throw new Error(`${error.message}\n  in: ${code.slice(0, 300)}`)
+  })
+  page.on("console", (event) => {
+    if (event.level === "error") console.error(`renderer: ${event.message}`)
+  })
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms))
+  const until = async (code, what) => {
+    const end = Date.now() + 20_000
+    while (!(await evaluate(code))) {
+      if (Date.now() > end) {
+        await writeFile(join(out, "timed-out.png"), (await page.capturePage()).toPNG())
+        throw new Error(`Timed out: ${what}`)
+      }
+      await pause(50)
+    }
+  }
+  const capture = async (name) => {
+    await evaluate("document.fonts.ready.then(() => true)")
+    await pause(400)
+    await writeFile(join(out, name), (await page.capturePage()).toPNG())
+  }
+  // A row's words without its Edit and Forget, which are drawn (faded until focus) beside its title.
+  const UNACTIONED = "(node) => [...node.querySelectorAll('[data-memory-entry]')].concat(node.matches('[data-memory-entry]') ? [node] : []).reduce((words, row) => words.replace(row.querySelector('[data-memory-edit]')?.parentElement?.innerText ?? '\\u0000', ''), node.innerText).replace(/\\s+/g, ' ').trim()"
+  const text = (selector) => evaluate(`(${UNACTIONED})(document.querySelector(${JSON.stringify(selector)}) ?? document.createElement('div'))`)
+  const open = async (theme) => {
+    nativeTheme.themeSource = theme
+    await window.loadURL(`${base}?mock&app=apex&memory&idle=1&theme=${theme}`)
+    await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
+    await evaluate("window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'memory' })); true")
+    await until("document.querySelector('[data-settings-section=memory]')?.getAttribute('aria-current') === 'page'", "Settings › Memory")
+    await until("document.querySelectorAll('[data-memory-entry]').length > 0", "what agents remember")
+    await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => { prefsStore.set({ theme: '${theme}' }); return true })`)
+    await until(`document.documentElement.classList.contains('light') === ${theme === "light"}`, `the ${theme} theme`)
+  }
+
+  for (const theme of ["light", "dark"]) {
+    await open(theme)
+    const groups = await evaluate("[...document.querySelectorAll('[data-memory-group] h3')].map((node) => node.innerText.trim())")
+    assert.deepEqual(groups, ["Your account", "You, everywhere", "api", "mako", "Mobile polish"], "most general first: the account, everywhere, each folder, each Apex")
+    assert.match(await text("[data-memory-entry='role:forApexes']"), /Every Apex Keep the plan short.*Follows your account to every device · also in Settings › Fins · changed 8 days ago/, "the account's rules, where they came from and when")
+    assert.match(await text("[data-memory-entry='memory:m3']"), /commit messages Write the why.*Saved by the agent in “Tidy the release checklist” · for you everywhere · saved 9 days ago/, "a lesson names the Thread whose agent saved it")
+    assert.match(await text("[data-memory-entry='memory:m4']"), /screenshots .*for you in mako · confirmed 5 hours ago/, "confirmed again since it was saved")
+    assert.match(await text("[data-memory-group='folder:/Users/you/api']"), /Rules for api Migrations go in their own pull request.*test database Start it with npm run db:up/, "another folder's rules and lessons")
+    const learned = await evaluate(`[...document.querySelectorAll('[data-memory-entry^="learned:"]')].map(${UNACTIONED})`)
+    assert.equal(learned.length, 2, "each lesson the Apex learned on its own")
+    assert.match(learned[0], /^Learned The iPad sheet case needs the landscape run too.*RULES\.md · a correction Mobile polish wrote down · written \d+ days ago$/)
+    assert.match(await text("[data-memory-entry^='apex-fins:']"), /Its Fins' rules Open pull requests as drafts.*FIN-RULES\.md/)
+    const overflow = await evaluate("[...document.querySelectorAll('[data-memory-entry]')].filter((row) => [...row.querySelectorAll('.truncate')].some((each) => each.getBoundingClientRect().right > row.getBoundingClientRect().right + 0.5)).length")
+    assert.equal(overflow, 0, "no row's words run past its edge")
+    await capture(`memory-${theme}.png`)
+
+    // Under focus a row offers Edit and Forget; Edit opens its words in place.
+    await evaluate("document.querySelector('[data-memory-entry=\"memory:m1\"] [data-memory-edit]').focus(); true")
+    await capture(`memory-${theme}-row-actions.png`)
+    await evaluate("document.querySelector('[data-memory-entry=\"memory:m1\"] [data-memory-edit]').click(); true")
+    await until("Boolean(document.querySelector('[data-memory-entry=\"memory:m1\"] [data-memory-text]'))", "the lesson's editor")
+    await capture(`memory-${theme}-editing.png`)
+    if (theme === "dark") {
+      await evaluate(`(() => {
+        const field = document.querySelector('[data-memory-entry="memory:m1"] [data-memory-text]')
+        const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+        set.call(field, 'Run npm run test:phone and the iPad case before a PR that touches the web client.')
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+        return true
+      })()`)
+      await evaluate("document.querySelector('[data-memory-entry=\"memory:m1\"] [data-memory-save]').click(); true")
+      await until("!document.querySelector('[data-memory-text]') && document.querySelector('[data-memory-entry=\"memory:m1\"]').innerText.includes('and the iPad case')", "the edit, saved and shown")
+      assert.match(await text("[data-memory-entry='memory:m1']"), /confirmed a moment ago/, "an edit is the person confirming it")
+
+      // Forget, then Undo: gone from the list, then back as it was.
+      await evaluate("document.querySelector('[data-memory-entry=\"memory:m2\"] [data-memory-forget]').click(); true")
+      await until("!document.querySelector('[data-memory-entry=\"memory:m2\"]')", "the lesson forgotten")
+      await until("[...document.querySelectorAll('[data-sonner-toast]')].some((toast) => toast.innerText.includes('Forgot “reports”'))", "the toast with Undo")
+      await capture(`memory-${theme}-forgot.png`)
+      await evaluate("[...document.querySelectorAll('[data-sonner-toast] button')].find((button) => button.innerText.trim() === 'Undo').click(); true")
+      await until("Boolean(document.querySelector('[data-memory-entry=\"memory:m2\"]'))", "the lesson put back")
+
+      // Searching narrows the list to what matches, across every group.
+      await evaluate(`(() => {
+        const field = document.querySelector('[data-memory-section] input[aria-label="Search what agents remember"]')
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+        set.call(field, 'npm run')
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+        return true
+      })()`)
+      await until("document.querySelectorAll('[data-memory-entry]').length === 4", "what mentions npm run")
+      await capture(`memory-${theme}-search.png`)
+      await evaluate(`(() => {
+        const field = document.querySelector('[data-memory-section] input[aria-label="Search what agents remember"]')
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+        set.call(field, '')
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+        return true
+      })()`)
+      // Forget one thing the Apex learned: RULES.md keeps the rest.
+      await evaluate("document.querySelector('[data-memory-entry=\"learned:1ead1ead-0000-4000-8000-000000001ead:0\"] [data-memory-forget]').click(); true")
+      await until("document.querySelectorAll('[data-memory-entry^=\"learned:\"]').length === 1", "one Learned lesson left")
+      assert.match(await text("[data-memory-entry^='learned:']"), /Ask before bumping/, "the other lesson stays")
+      assert.match(await text("[data-memory-entry^='apex:']"), /Never merge without my word/, "and the Apex's rules above it")
+
+    }
+  }
+  app.exit(0)
+}
