@@ -47,7 +47,16 @@ try {
   const insert = db.prepare("INSERT INTO captures (session, at, versions, new_bytes, stored_bytes, ms, waited_ms, reads, longest_read_ms, rows_read, rows_matched) VALUES (?, ?, 1, 0, 0, 0, 0, 0, 0, 0, 0)")
   for (let at = 0; at < 50_000; at++) insert.run(1_000_000 + (at % 500), Date.now() + at)
   db.exec("COMMIT")
-  const plan = () => JSON.stringify(db.prepare("EXPLAIN QUERY PLAN SELECT at FROM captures WHERE session = ? ORDER BY id DESC LIMIT 1").all(1))
+  db.close()
+  // A connection plans by the schema it read: a new one each time, as a statement run after the index re-plans with it.
+  const plan = () => {
+    const look = new DatabaseSync(join(recordsPath, "records.sqlite"), { readOnly: true })
+    try {
+      return JSON.stringify(look.prepare("EXPLAIN QUERY PLAN SELECT at FROM captures WHERE session = ? ORDER BY id DESC LIMIT 1").all(1))
+    } finally {
+      look.close()
+    }
+  }
 
   // Its harness deletes it; read back a page at a time.
   await rm(ref.path, { force: true })
@@ -83,7 +92,6 @@ try {
     await store.close()
   }
   assert.match(plan(), /captures_by_session/, `a session's newest capture is read by the index: ${plan()}`)
-  db.close()
   const indexed = catalogOver()
   await indexed.scan()
   asked.restore = 0

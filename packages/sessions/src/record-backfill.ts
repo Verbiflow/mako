@@ -289,12 +289,14 @@ export class RecordBackfill {
     try {
       if (!this.indexed && this.store.access === "write") {
         const began = performance.now()
-        await this.store.indexCaptures().then(
-          () => { this.indexed = true },
-          (error: unknown) => this.log("Session records: the captures couldn't be indexed", { error: error instanceof Error ? error.message : String(error) }),
-        )
-        const ms = Math.round(performance.now() - began)
-        if (this.indexed && ms >= 1_000) this.log("Session records: captures indexed by session", { ms })
+        try {
+          await this.store.indexCaptures()
+          this.indexed = true
+          const ms = Math.round(performance.now() - began)
+          if (ms >= 1_000) this.log("Session records: captures indexed by session", { ms })
+        } catch (error) {
+          this.log("Session records: the captures couldn't be indexed", { error: error instanceof Error ? error.message : String(error) })
+        }
       }
       await this.walk(reason)
     } finally {

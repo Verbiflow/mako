@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { performance } from "node:perf_hooks"
 import { parseArgs } from "node:util"
+import { z } from "zod"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { namedWork } from "@mako/host/base/event-loop"
 import { followHostLog } from "@mako/host/base/host-log"
@@ -51,6 +52,8 @@ const ids = journals(conversations)
 const background = values.background ? journals(resolve(values.background)) : []
 if (values.background) cpSync(resolve(values.background), conversations, { recursive: true })
 const say = (line: string) => process.stderr.write(`${line}\n`)
+/** What the host's log says of a history read (`LiveSources.readBaseNow`). */
+const HistoryReadSchema = z.object({ conversation: z.string(), ms: z.number(), entries: z.number().optional() })
 
 const driver: ProviderLiveDriver = {
   ...noCapabilities,
@@ -96,12 +99,12 @@ try {
   const reads = new Map<string, { ms: number; entries: number }>()
   let readLines = 0
   followHostLog((line) => {
-    const conversation = line.fields?.conversation
-    if (line.scope !== "live" || typeof conversation !== "string") return
-    if (line.message === "history read from its session" || line.message.includes("history could not be read") || line.message.includes("stays as an earlier build")) {
-      readLines += 1
-      reads.set(conversation, { ms: Number(line.fields?.ms ?? 0), entries: Number(line.fields?.entries ?? 0) })
-    }
+    if (line.scope !== "live") return
+    if (line.message !== "history read from its session" && !line.message.includes("history could not be read") && !line.message.includes("stays as an earlier build")) return
+    const read = HistoryReadSchema.safeParse(line.fields)
+    if (!read.success) return
+    readLines += 1
+    reads.set(read.data.conversation, { ms: read.data.ms, entries: read.data.entries ?? 0 })
   })
   let pages = 0
   const opened = new Set<string>()

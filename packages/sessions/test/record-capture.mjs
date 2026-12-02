@@ -183,7 +183,7 @@ const ref = { harness: "codex", nativeId: "pace", path: "/home/pace.jsonl" }
     const held = []
     const store = {
       folder,
-      units: () => held,
+      holdsSession: () => held.length > 0,
       async capture() {
         held.push({ key: "session.jsonl" })
         return { versions: [], unchanged: 0, newChunks: 0, newBytes: 0, storedBytes: 0, ms: 1 }
