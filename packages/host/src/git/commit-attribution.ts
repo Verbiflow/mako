@@ -63,11 +63,11 @@ const AGENT_ADDRESSES = [
   "[0-9]+\\+(copilot|gemini-cli)@users\\.noreply\\.github\\.com",
 ]
 
-/** Names after "Generated with": a harness, or the model or app behind one. */
-const AGENT_NAMES = [
-  "claude code", "claude", "codex", "openai codex", "chatgpt", "cursor", "cursor agent", "opencode", "grok", "grok build",
-  "gemini cli", "gemini", "antigravity", "google antigravity", "devin", "windsurf", "github copilot", "copilot",
-]
+/**
+ * Names after "Generated with", as one alternation: the words agents write in credits, Mako's harnesses' and others'
+ * (Copilot, Windsurf), which no harness's definition holds, so not Mako's list of harnesses.
+ */
+const AGENT_NAMES = "claude code|claude|codex|openai codex|chatgpt|cursor|cursor agent|opencode|grok|grok build|gemini cli|gemini|antigravity|google antigravity|devin|windsurf|github copilot|copilot"
 
 /** A Mako App's bot's address as a rule (`mako-by-verbiflow`, a local gateway's `mako-local`): its trailer comes out before the hook adds it again last, so a commit has it once. */
 const MAKO_ADDRESS = "[0-9]+\\+mako(-[a-z0-9-]+)?\\[bot\\]@users\\.noreply\\.github\\.com"
@@ -80,7 +80,7 @@ const MAKO_ADDRESS = "[0-9]+\\+mako(-[a-z0-9-]+)?\\[bot\\]@users\\.noreply\\.git
  */
 const CREDIT_LINES = [
   `^co-authored-by:.*<(${AGENT_ADDRESSES.join("|")}|${MAKO_ADDRESS})>$`,
-  `^[^a-z0-9]*generated (with|by|using) \\[?(${AGENT_NAMES.join("|")})\\]?(\\([^)]*\\))?[.!]?( \\(.*\\))?[.!]?$`,
+  `^[^a-z0-9]*generated (with|by|using) \\[?(${AGENT_NAMES})\\]?(\\([^)]*\\))?[.!]?( \\(.*\\))?[.!]?$`,
   "^made-with: mako( |$)",
   "^made with \\[?mako\\]?([ (.]|$)",
 ]
