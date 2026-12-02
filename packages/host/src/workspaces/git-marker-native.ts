@@ -1,7 +1,10 @@
-import { readdirSync, statSync, watch, type FSWatcher } from "node:fs"
+import { existsSync, readdirSync, statSync, watch, type FSWatcher } from "node:fs"
 import { dirname, join, relative, sep } from "node:path"
 
-/** How often a marker not there yet, in the Git directory itself, is looked for (`FETCH_HEAD` before a first fetch). */
+/**
+ * How often a marker not there yet is looked for: one stat of its first missing part (`FETCH_HEAD` before a first
+ * fetch, `refs/remotes/origin/<prefix>` before a first push to it).
+ */
 const MISSING_POLL_MS = 5_000
 
 /**
@@ -9,11 +12,17 @@ const MISSING_POLL_MS = 5_000
  *
  * A file's watch is a kqueue handle; a folder's is a path in libuv's one FSEvents stream, which libuv makes again each
  * time a path joins or leaves it. So a folder that's there stays watched across its changes rather than being watched
- * anew at each, and a marker missing from the Git directory itself is polled, never heard through a watch of the Git
- * directory: fseventsd hands a folder's watcher every change beneath it, and in a repository's own Git directory that
- * is every object Git writes. The poll compares the marker's own stamp, taken as it's armed, rather than `watchFile`'s:
- * that one's first look, a moment later on libuv's thread pool, takes a file that appeared before it as where it began
- * and never reports it, so a `FETCH_HEAD` written just after the arm went unheard.
+ * anew at each.
+ *
+ * A marker that isn't there yet is looked for by a stat of its first missing part, every `pollMs`, for as long as it's
+ * missing, and moved to once that's there. Its nearest folder's watch hears it sooner, but can't be relied on to hear
+ * it at all: libuv starts its stream on its own thread from "now", after the watch has said it's ready and again each
+ * time a path joins it, and a busy fseventsd delivers late or never. On a Mac whose fseventsd held 10 GB, 1 of 30 first
+ * pushes went unheard by that watch for 30 s, and the rest came 0.8 to 5.6 s late. A marker missing from the Git
+ * directory itself is looked for alone: fseventsd hands a folder's watcher every change beneath it, and in a
+ * repository's own Git directory that is every object Git writes. The look asks whether the part is there now, not
+ * against `watchFile`'s first stat: that one, a moment after the arm on libuv's thread pool, takes a file that appeared
+ * before it as where it began and never reports it, so a `FETCH_HEAD` written just after the arm went unheard.
  */
 export function watchGitMarkersHere(gitDir: string, changed: () => void, markers: readonly string[], pollMs = MISSING_POLL_MS) {
   let closed = false
@@ -42,18 +51,19 @@ export function watchGitMarkersHere(gitDir: string, changed: () => void, markers
       // existing parent until that exact marker exists; unrelated index/lock events cannot invalidate PRs.
       const watched = nearest(path)
       const child = watched === path ? undefined : relative(watched, path).split(sep)[0]
-      if (watched === gitDir && child !== undefined) {
-        // Missing from the Git directory itself: its first missing part is looked for, and watched once it's there.
-        const file = join(gitDir, child)
+      if (child !== undefined) {
+        // Missing: its first missing part is looked for, and the marker armed again, deeper, once that's there.
+        const part = join(watched, child)
         const poll = setInterval(() => {
-          if (polls.get(path) !== poll || stamp(file) === "") return
-          arm(path, seen)
+          if (polls.get(path) === poll && existsSync(part)) arm(path, seen)
         }, pollMs)
         // Marker watches are non-persistent, so a reader CLI isn't held open by one.
         poll.unref()
         polls.set(path, poll)
-        if (previous !== undefined && seen !== previous) changed()
-        return
+        if (watched === gitDir) {
+          if (previous !== undefined && seen !== previous) changed()
+          return
+        }
       }
       const folder = watched === path && statSync(path).isDirectory()
       const watcher = watch(watched, { persistent: false }, (_event, filename) => {
