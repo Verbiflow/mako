@@ -145,13 +145,13 @@ describe("variables: no value is ever read back", () => {
 
 describe("variables: redaction", () => {
   const values = [
-    { name: "DATABASE_URL", value: "postgres://user:hunter22@db.internal/app" },
+    { name: "DATABASE_URL", value: "pg.internal:5432/app?password=hunter22" },
     { name: "DB_PASSWORD", value: "hunter22" },
     { name: "SHORT", value: "abc" },
   ]
 
   test("a value in text reads as its name, the longest first", () => {
-    const text = "connecting to postgres://user:hunter22@db.internal/app with hunter22"
+    const text = "connecting to pg.internal:5432/app?password=hunter22 with hunter22"
     assert.equal(redactValues(text, values), `connecting to ${hiddenValue("DATABASE_URL")} with ${hiddenValue("DB_PASSWORD")}`)
   })
 
