@@ -6,7 +6,7 @@ import { KeptRestoreSchema } from "./kept-restore.js"
 import type { StoredChunk } from "./record-chunks.js"
 import type { ExportPage, RecordStore } from "./record-store.js"
 import { UploadBudget, type UploadReservation } from "./upload-budget.js"
-import { inSlices, type Steps } from "./slices.js"
+import { inSlices } from "./slices.js"
 
 export type { RecordRemote } from "@mako/protocol/records"
 
@@ -325,7 +325,7 @@ export class RecordSync {
       // A turn's worth, reserved as one: it never waits behind packs for room (`UploadBudget.take`).
       const reservation = await this.#budget.take(RECORD_PUSH_WITH_BYTES, { turn: true })
       try {
-        small = await this.#small(withoutHeld(hashes, await inSlices(this.#heldBefore(part))))
+        small = await this.#small(withoutHeld(hashes, this.#heldBefore(part)))
         reservation.trim(small?.bytes ?? 0)
         const carried = small
         if (carried)
@@ -361,27 +361,30 @@ export class RecordSync {
    * which the remote took (a part goes on from what it holds). A push carries the rest: a file rewritten whole (a
    * reading copy, every write) names every chunk of it at each version, and carried them all, 94 bytes in 100 of a
    * week's copies already in the account. One the remote turns out not to hold is answered missing, and sent then.
-   * A part names up to 10,000 units, each looked up, so the lookups go as `Steps`, the loop turning between them.
    */
-  *#heldBefore(part: RecordBundle): Steps<Set<string>> {
+  #heldBefore(part: RecordBundle): Set<string> {
     const held = new Set<string>()
     for (const unit of part.units) {
       const first = unit.versions[0]
       if (!first || first.seq === 0) continue
       const before = this.#store.versionFor(this.#remote.id, part.harness, part.nativeId, unit.key, first.seq - 1)
       for (let at = 0; before && at < before.chunks.length; at += 64) held.add(before.chunks.slice(at, at + 64))
-      yield
     }
     return held
   }
 
   /**
    * The chunks named, read, if they come to no more than one push carries; undefined past that. Sized from the store's
-   * index first: a part past it once read up to a push's worth of chunk bodies to find out, each time. A part of a
-   * chat's rows names thousands of small chunks, so the sizing goes as `Steps`: in one stretch it held the loop 1.1 s.
+   * index first: a part past it once read up to a push's worth of chunk bodies to find out, each time.
    */
   async #small(hashes: readonly string[]): Promise<{ chunks: PackedChunk[]; bytes: number } | undefined> {
-    if (!(await inSlices(this.#fits(hashes)))) return undefined
+    let sized = 0
+    for (const hash of hashes) {
+      const stored = this.#store.storedBytes(hash)
+      if (stored === null) throw new Error(`The chunk ${hash} this store's versions name isn't in it`)
+      sized += CHUNK_HEADER_BYTES + stored
+      if (sized > RECORD_PUSH_WITH_BYTES) return undefined
+    }
     const chunks: PackedChunk[] = []
     let bytes = 0
     for (const hash of hashes) {
@@ -392,19 +395,6 @@ export class RecordSync {
       chunks.push(packed(hash, stored))
     }
     return { chunks, bytes }
-  }
-
-  /** Whether the chunks named come to no more than one push carries, by what the store's index says each takes. */
-  *#fits(hashes: readonly string[]): Steps<boolean> {
-    let sized = 0
-    for (const hash of hashes) {
-      const stored = this.#store.storedBytes(hash)
-      if (stored === null) throw new Error(`The chunk ${hash} this store's versions name isn't in it`)
-      sized += CHUNK_HEADER_BYTES + stored
-      if (sized > RECORD_PUSH_WITH_BYTES) return false
-      yield
-    }
-    return true
   }
 
   /**

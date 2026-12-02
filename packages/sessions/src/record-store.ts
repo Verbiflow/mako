@@ -2404,20 +2404,13 @@ export class RecordStore {
     })
   }
 
-  /**
-   * A unit's version as a remote numbers it (`seq`), and what it holds, for saying where two lines of it part and for
-   * what a push's part leaves out (`RecordSync.#heldBefore`); null when this store doesn't hold it. The unit is found by
-   * its key, then checked to be the session's: found from the session's side, each call read every unit of it, 8.9 ms
-   * in a Cursor chat of 645,856 units, once for each unit of a push's part, and such pushes held the sync daemon's
-   * loop up to 101 s.
-   */
+  /** A unit's version as a remote numbers it (`seq`), and what it holds, for saying where two lines of it part; null when this store doesn't hold it. */
   versionFor(remote: string, harness: string, nativeId: string, key: string, seq: number): { seq: number; kind: string; size: number; chunks: string } | null {
     const row = VersionSideSchema.parse(this.committedRead(`
-      SELECT v.seq, v.kind, v.size, v.chunks FROM sessions s JOIN units u ON u.harness = s.harness AND u.key = ?
-      JOIN session_units su ON su.session = s.id AND su.unit = u.id
+      SELECT v.seq, v.kind, v.size, v.chunks FROM sessions s JOIN session_units su ON su.session = s.id JOIN units u ON u.id = su.unit
       LEFT JOIN remote_session_units r ON r.remote = ? AND r.session = s.id AND r.unit = u.id
       JOIN versions v ON v.unit = u.id AND v.seq = ? - coalesce(r.shift, 0)
-      WHERE s.harness = ? AND s.native_id = ?`).get(key, remote, seq, harness, nativeId))
+      WHERE s.harness = ? AND s.native_id = ? AND u.key = ?`).get(remote, seq, harness, nativeId, key))
     return row ? { seq: row.seq, kind: row.kind, size: row.size, chunks: Buffer.from(row.chunks).toString("hex") } : null
   }
 
