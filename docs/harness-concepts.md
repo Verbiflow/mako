@@ -10,7 +10,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 | Codex | 2026-11-18 | 0.170.0 | its own listing (skills) |
 | Cursor | 2026-11-18 | SDK 1.4.1 | its own listing (skills, MCP) |
 | OpenCode | 2026-11-18 | 2.3.2 | its own listing (skills, MCP) |
-| Grok | 2026-11-18 | 1.0.89 | its own listing (skills, MCP) |
+| Grok | 2026-12-02 | 1.0.98 | its own listing (skills, MCP) |
 | Devin | 2026-11-18 | 3000.14.30821 | its own listing (skills, MCP) |
 | Antigravity | 2026-11-23 | 1.5.15 | the build searched only |
 
