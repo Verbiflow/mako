@@ -26,7 +26,7 @@ import type { HostJobs, JobDemand } from "./base/host-jobs.js"
 import type { Foreground } from "./base/foreground.js"
 import { heavy } from "./base/heavy-packages.js"
 import { processKeychain } from "./base/keychain.js"
-import { VariableValues } from "./base/variable-values.js"
+import { heldPrintsWriter, redactHeld, VariableValues } from "./base/variable-values.js"
 import type { HostWork } from "./base/event-loop.js"
 import { Admission } from "./base/admission.js"
 import { readPower } from "./base/power.js"
@@ -615,7 +615,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // A project's environment variables in the account: Settings lists, writes and deletes them, and a Thread here of a
   // project the person turned on here gets their values for its processes, in memory. Only a person's own Mac; a cloud
   // machine's host reads its agent's placed values only to hide them in what it records.
-  const variableValues = new VariableValues()
+  const variableValues = new VariableValues(heldPrintsWriter(records, environment.dataRoot))
   const projectVariables = fixtureDesk || config.machineAgentFd !== undefined
     ? undefined
     : new ProjectVariables({
@@ -1489,7 +1489,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   catalog.start()
   trace("catalog starting")
   const opened = await openConversations({
-    heldValues: () => variableValues.held(),
+    heldRedaction: () => variableValues.redaction(),
     harnessProcesses: () => children.processes(),
     history: () => late.history,
     // Routing asks the person's utility model, which opens with Git's methods below: until then, nothing to offer.
@@ -1800,7 +1800,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     outside: (thread) => late.attribution?.outside(thread).filter((entry) => entry.evidence === "strong").map(({ path, access, secret }) => ({ path, access, secret })) ?? [],
     history: (thread) => late.attribution?.threadHistory(thread),
     // Its plan and rules, and the profile of the Apex it is: on the machine it keeps and reads the same notes.
-    notes: (thread) => late.conversations?.apexes?.carriedNotes(thread),
+    // An Apex's notes are its agent's words: what it wrote of a held value goes as the value's name.
+    notes: (thread) => redactHeld(late.conversations?.apexes?.carriedNotes(thread), variableValues.redaction()),
     archived: (conversationId) => late.archivedHere?.(conversationId) ?? false,
     repositoryOf: (cwd) => folderRepository(git, cwd),
     sendRecords: (link, paths) => catalog.sendRecords(link, paths),
@@ -2451,6 +2452,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     buildSlots,
     leaseOf: (id) => late.conversations?.agents?.leaseOf(id),
     pullRequestLine: (id) => late.conversations?.commitAttribution.pullRequestLine(id),
+    hidden: (text) => redactHeld(text, variableValues.redaction()),
     dataRoot: environment.dataRoot,
     workspaces,
     // On a cloud machine a named secret is met by its environment or by a file the account's store gave the checkout.
@@ -2890,7 +2892,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const threadOutside = (thread: ThreadId) => late.attribution?.outside(thread).filter((entry) => entry.evidence === "strong").map(({ path, access, secret }) => ({ path, access, secret })) ?? []
   const threadHistory = (thread: ThreadId) => late.attribution?.threadHistory(thread)
   /** The Thread's notes files on this machine, which go back with it. */
-  const threadNotes = (thread: ThreadId) => late.conversations?.apexes?.carriedNotes(thread)
+  const threadNotes = (thread: ThreadId) => redactHeld(late.conversations?.apexes?.carriedNotes(thread), variableValues.redaction())
   /** On a cloud machine: its tracker, which saves the Thread as it changes and restores a lost machine's save. */
   const machineTracker = arrival && openMachineTracker({
     git,
@@ -2922,6 +2924,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   declareConversationMediaMethods(methods, conversationMedia)
   declareConversationMethods(methods, {
+    heldRedaction: () => variableValues.redaction(),
     // An Apex on another of the person's devices on its Fins here: held to this device's grant first.
     ...(deviceTrust && {
       agentCallTrust: (via: string, channel: string, args: Json[]) => agentCallTrust(deviceTrust, via, channel, args, (apex) => {

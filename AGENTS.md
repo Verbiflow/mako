@@ -1767,6 +1767,48 @@ too, which any non-strict reader of a WAL store leaves);
 installed app and a profile read an existing `~/.mako/accounts` as earlier
 builds wrote it, and that the lease is per root.
 
+The person's environment variables (`@mako/protocol/variables`) a host holds
+are hidden in everything Mako keeps or shows of a session, never only in what
+it draws live (`held-redaction.ts` in `@mako/sessions`). A host keeps no value
+anywhere: it writes the prints of what it holds (`VariableValues`,
+`HeldPrintsWriter`: each form of a value, as it is and JSON-escaped once and
+twice, by its length, a salted SHA-256 and 20 bits of a keyed rolling hash of
+its first `REDACT_MIN_CHARS` bytes) to a file of its own in
+`<records>/held/`, before any process it starts is given the value
+(`ProjectVariables.prepare` waits on `settled`), and a value the person types
+in Settings is printed at once (`saw`). A value it stops holding (changed,
+deleted, its Thread done) keeps its prints, `RETIRED_PER_NAME` a name, so what
+an agent printed of it before stays hidden in every later capture of the same
+file. A cloud machine's placed values are read where they are
+(`/run/mako/secrets/borrow/vars`) by every reader (`HeldPrints`). One pass
+over the bytes finds any number of values (a rolling hash, a bitmap of the
+prefixes, the digest checked where one matches), and with nothing held there
+is no pass at all. The record store masks each value as it captures
+(`RecordStore.capture`): a file streamed through `HeldRedaction.stream`, a
+transcript taken to its last whole line, so a value its harness is still
+writing is never taken in part, rows and lines and the rail's row. A mask is
+the value's own length (`[DATABASE_URL hidden***]`, `maskFor`), so every size,
+tail and offset the store keeps is the harness's file's: a capture appends
+from where the file was, and a restore compares a destination's file with
+what's held after masking it the same way, so a Mac whose transcript kept the
+value takes a Thread back by appending, never a fork. The harness's own file
+keeps what its agent printed, since it resumes from it, and stays where the
+value already is: what syncs, moves (`sendRecords` sends the store's
+chunks), is restored on another machine or read back is masked, and the
+history there reads the mask while the variable is in its processes'
+environment where that machine holds it; nothing puts a value back. What a
+host reads of a session from its reader (`hiddenLink` on the daemon's and
+the worker's wire: pages, entries, originals, followed writes, titles) and
+what a reading copy writes (`hiddenView`) hide each value as its name
+(`[NAME hidden]`), as `LiveEvents` does for every event a harness sends, and
+so do agents' tool inputs (briefs, reports, messages, answers), a pull
+request's title and body, and an Apex's carried notes. A value shorter than
+`REDACT_MIN_CHARS` is never hidden. Records captured before a value was held
+keep what they held. `packages/sessions/test/held-redaction.mjs` and
+`scripts/test-project-variables.ts` cover it, and
+`scripts/prove-held-values.ts` runs an agent on the scripted model printing
+one in a scratch home.
+
 The record store (`~/.mako/records`) holds every session in the rail, not
 only those written since Mako started. Each capture keeps the session's
 stamp (the catalog's bytes, mtime and revision of its records, plus its
