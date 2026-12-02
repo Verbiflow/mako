@@ -115,12 +115,10 @@ export function PluginsSection() {
                 />
                 <span className="min-w-0 flex-1 truncate font-mono text-ui">{plugin.id}</span>
                 {plugin.error ? (
-                  <span
-                    className="flex min-w-0 items-center gap-1 text-label text-negative"
-                    title={plugin.error}
-                  >
+                  // What it threw is read in the editor this row opens, where it's fixed; the row says only that.
+                  <span className="flex min-w-0 items-center gap-1 text-label text-caution">
                     <AlertTriangleIcon className="size-3 shrink-0" />
-                    <span className="max-w-56 truncate">{plugin.error}</span>
+                    {editing ? "Didn't load" : "Didn't load · Fix"}
                   </span>
                 ) : (
                   <span className="flex items-center gap-1 text-label text-positive/80">
@@ -163,10 +161,10 @@ export function PluginsSection() {
                       Save — reloads live
                     </Action>
                     <span className="text-label text-faint">⌘S saves too</span>
-                    {plugin.error ? (
-                      <span className="min-w-0 truncate text-label text-negative">{plugin.error}</span>
-                    ) : null}
                   </div>
+                  {plugin.error ? (
+                    <p data-plugin-error className="pt-2 font-mono text-label leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{plugin.error}</p>
+                  ) : null}
                 </div>
               ) : null}
             </div>

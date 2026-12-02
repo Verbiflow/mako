@@ -1495,6 +1495,7 @@ const inputs = {
         model: z.string().optional(),
       }),
     ]),
+  "mako:git-init": () => z.tuple([]),
   "mako:git-log": () => z.tuple([z.number().optional()]),
   "mako:git-push": () =>
     z.tuple([z.object({ cwd: z.string(), branch: z.string() })]),
@@ -3827,6 +3828,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:git-discard", "git"],
   ["mako:git-doctor", "git"],
   ["mako:git-generate-message", "git"],
+  ["mako:git-init", "git"],
   ["mako:git-log", "git"],
   ["mako:git-push", "git"],
   ["mako:git-remote", "git"],

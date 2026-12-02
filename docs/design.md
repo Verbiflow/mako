@@ -128,3 +128,9 @@ reduced motion; focus goes where it went before, since the element itself is gon
 
 A view keeps what it last showed through any transition of its session: a turn, starting, waking, reconnecting,
 failing, resting. A transition is a quiet status line, never content vanishing (`npm run test:fin-view-keeps-ui`).
+
+Something that went wrong is said where it happened, once, in plain words in `--muted-foreground` beside the one action
+that mends it: read again, preview again, start a Git repository, close a file that's gone, search as plain text
+(`MendLine` in `ui/kit.tsx`, `lib/mend.ts`). A view that showed something keeps it through a read that failed, with its
+age. The raw cause goes to the log, never on screen, and a failure nobody can act on goes only there. A failure isn't
+drawn in the diff's `--removed`; that hue is a removed line.

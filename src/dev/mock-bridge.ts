@@ -1679,6 +1679,7 @@ export function installMockBridge() {
     gitUnstage: async () => {},
     gitStageAll: async () => {},
     gitUnstageAll: async () => {},
+    gitInit: async () => {},
     gitDiscard: async () => ({ stash: "0".repeat(40) }),
     gitRestoreDiscarded: async () => {},
     gitChangedSince: async () => ({ base: "b".repeat(40), files: GIT.files }),

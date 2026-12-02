@@ -196,7 +196,7 @@ export function TerminalPanel() {
       ) : null}
       {(fault || phase === "error") && active ? (
         <div className="dock-alert flex h-10 shrink-0 items-center gap-3 bg-shell pr-1.5 pl-3 text-ui">
-          <span className="min-w-0 flex-1 truncate text-negative">
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">
             {fault ?? "Terminal connection lost. Reconnecting…"}
           </span>
           <button

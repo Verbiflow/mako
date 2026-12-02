@@ -94,7 +94,7 @@ const SavedComment = memo(function SavedComment({
         type="button"
         aria-label="Delete"
         onClick={() => review.remove(comment.id)}
-        className="pressable shrink-0 p-1 text-faint opacity-0 transition-opacity duration-100 group-hover:opacity-100 hover:text-removed"
+        className="pressable shrink-0 p-1 text-faint opacity-0 transition-opacity duration-100 group-hover:opacity-100 hover:text-negative"
       >
         <Trash2Icon className="size-3" />
       </button>

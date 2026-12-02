@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils"
+import type { Mend } from "@/lib/mend"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useState, type ComponentProps, type ReactNode } from "react"
 import { CheckIcon } from "lucide-react"
@@ -400,6 +401,21 @@ export function Blank({
           ))}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * What went wrong here, said once in quiet words beside the one action that mends it (`lib/mend.ts`). Never the diff's
+ * removed hue and never a raw error: a failure with nothing to do about it stays in the log.
+ */
+export function MendLine({ mend, className }: { mend: Mend; className?: string }) {
+  return (
+    <div role="status" data-mend className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-muted-foreground", className)}>
+      <span className="min-w-0">{mend.line}</span>
+      <Action size="xs" className="-my-0.5 text-foreground" onClick={mend.run}>
+        {mend.label}
+      </Action>
     </div>
   )
 }
