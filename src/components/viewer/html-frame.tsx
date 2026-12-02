@@ -53,6 +53,7 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
   const [source] = useState(url)
   const [height, setHeight] = useState<number>()
   const following = useRef<PageFollowing>({ taken: [] })
+  const held = useRef<number>(undefined)
   const heard = useRef(onReport)
   useEffect(() => {
     heard.current = onReport
@@ -64,7 +65,10 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
       const message = HeightMessage.safeParse(event.data)
       if (!message.success) return
       const fills = message.data.fills ?? false
-      const reported = fills ? Math.ceil(message.data.height) : followPage(following.current, Math.ceil(message.data.height), performance.now())
+      // A page that fills its viewport keeps the height its frame holds now: the viewport it measured may be one the
+      // frame has already left for a report still on its way.
+      const reported = fills ? (held.current ?? Math.ceil(message.data.height)) : followPage(following.current, Math.ceil(message.data.height), performance.now())
+      held.current = reported
       setHeight(reported)
       heard.current?.({ height: reported, drawn: message.data.drawn ?? true, settled: message.data.settled ?? true, fills })
     }

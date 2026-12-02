@@ -40,7 +40,7 @@ function remember(path: string, report: PageReport) {
  * the height (`box-content`), so the page's viewport is exactly the height it
  * reported: a page whose root is its viewport otherwise reports 2 px less
  * each time, and shrinks to the minimum. A page whose layout follows its
- * viewport (`fills`) keeps the height it reported last, with no "Show all",
+ * viewport (`fills`) keeps the height it's drawn at, with no "Show all",
  * and keeps it when drawn again. Until it reports a height, and when it
  * never does, it holds a picture's default shape. A page that loaded and
  * draws nothing (an app's `index.html`, whose script runs only in its app)
@@ -80,8 +80,10 @@ export function InlinePage({ hostRef, path, name, file, error, openPath, onExpan
   const heard = (next: PageReport) => {
     // A page drawn again that filled its viewport before keeps the height it had, rather than growing to find out again.
     if (report?.fills && !next.fills) return
-    remember(path, next)
-    setReport(next)
+    // One that finds it fills its viewport keeps the height it's drawn at, whatever viewport it measured on the way.
+    const kept = next.fills && size.height !== undefined ? { ...next, height: Number(size.height) } : next
+    remember(path, kept)
+    setReport(kept)
   }
   return (
     <div ref={hostRef} data-inline-file-preview={path} data-inline-page={empty ? "empty" : content === undefined ? "unmeasured" : "measured"} className="group/page not-prose relative my-3 w-full">

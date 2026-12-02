@@ -79,7 +79,7 @@ async function check() {
   const RECORD = `(() => {
     const trace = { start: performance.now(), frames: [], reports: [] }
     window.__pageFit = trace
-    addEventListener("message", (event) => { if (event.data?.type === "mako:page-height") trace.reports.push({ t: Math.round(performance.now() - trace.start), height: event.data.height }) })
+    addEventListener("message", (event) => { if (event.data?.type === "mako:page-height") trace.reports.push({ t: Math.round(performance.now() - trace.start), height: event.data.height, fills: event.data.fills, frame: document.querySelector("[data-page-frame]")?.clientHeight }) })
     const sample = () => {
       const frame = document.querySelector("[data-page-frame]")
       const height = frame ? frame.clientHeight : null
@@ -133,7 +133,7 @@ async function check() {
         console.log(JSON.stringify(result))
         if (recordOnly) continue
         // Every page is drawn before any is judged, so one run shows them all.
-        const expect = (ok, what) => ok || failures.push(`${name} ${run.mode}: ${what} (${result.heights})`)
+        const expect = (ok, what) => ok || failures.push(`${name} ${run.mode}: ${what} (${result.heights}; reports ${JSON.stringify(run.reports)})`)
         expect(turns === 0, "its frame never turns back on itself")
         if (fixture.fills) {
           expect(run.reports.length <= 3, `settles within two reports of its first, not ${run.reports.length}`)

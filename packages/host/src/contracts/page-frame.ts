@@ -4,7 +4,8 @@
  * in CSS pixels; `drawn` says whether anything in it takes up room (a page
  * whose script never ran is an empty root); `settled` that it has loaded,
  * scripts and all; `fills` that its layout follows its viewport, so `height`
- * is the height it was given and the last it reports. A reader that knows
+ * is only the viewport it measured, its frame should keep the height it holds,
+ * and the page reports nothing more. A reader that knows
  * only `height` keeps working, and a page that reports no `drawn` counts as
  * drawn.
  */
@@ -32,9 +33,10 @@ export const PAGE_MIN_HEIGHT = 120
  *   cap or, shown whole, for thousands of pixels. When the viewport moved
  *   since the last report, no element came or went, and the content moved by
  *   exactly as much as the viewport did, the page follows its viewport: it
- *   reports `fills` with the viewport's height, the one it has now, and
- *   stops reporting. Its frame keeps that height and the page scrolls inside
- *   it, as it would in a window that size. A page whose root is exactly its
+ *   reports `fills` and stops reporting. Its frame keeps the height it holds
+ *   then (not the viewport the page measured, which a report still on its
+ *   way may already have moved it from), and the page scrolls inside it, as
+ *   it would in a window that size. A page whose root is exactly its
  *   viewport reports the viewport's height and is settled from the start.
  * - A scrollbar that takes room (a Mac set to always show them, or a page
  *   that styles its own): the content crossing the viewport's height adds or
