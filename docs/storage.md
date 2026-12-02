@@ -24,7 +24,8 @@ Settings › Storage shows it, and agents read and run it through the `settings`
 | Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |
 | Installed packages | A finished Fin's checkout that uncommitted work keeps loses its `node_modules`/`.venv` after the quiet days. | |
 | Scratch | Registered scratch three quiet days after its Thread finishes, or once it's archived. | An agent-made `scratch` nothing registered, with its Thread's other data. |
-| Rewind checkpoints | The oldest settled ones past the 8 GiB budget. This includes checkpoints of removed worktrees and moved branches. | |
+| Thread data | A Thread's folder from before scratch had a place of its own, once the Thread is archived, or is a Fin that finished under closed Apexes and stayed quiet. Looked at hourly. | A finished personal Thread's, a Thread this Mac no longer lists, and a folder's shared app data. |
+| Rewind checkpoints | The oldest settled ones past the 8 GiB budget. This includes checkpoints of removed worktrees and moved branches. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought under it in passes seconds apart. | |
 | Update builds | A private build copy no build used for two weeks. | |
 
 A retired worktree comes back by itself: the next message to its Thread makes it again at its path.
@@ -58,7 +59,7 @@ Conversation journals stay on the Mac for now; opening a cold Thread reads them 
 
 **Whole history to the account.** On the cloud plan every captured session goes to the device's originals, not just the 7-day window's. The window goes first. The rest follows at 2 MiB/s and 20 sessions a minute, one push at a time. It waits on battery, in Low Power Mode, while other work keeps the cores busy, and for as long as the account's Retry-After asks. It resumes after a restart. Settings › Storage shows its progress while it runs.
 
-**Cursor SDK, on every plan.** Each agent keeps only its newest saved conversation (`cursor-sdk-collect.ts`). An ended Thread's agent goes once Mako's records hold it, read back identically, and comes back with the next message (`restoreKept`).
+**Cursor SDK, on every plan.** Each agent keeps only its newest saved conversation (`cursor-sdk-collect.ts`). The space that frees stays in the agent's file for its next steps; once the agent has been idle a day, the file is compacted. An ended Thread's agent goes once Mako's records hold it, read back identically, and comes back with the next message (`restoreKept`).
 
 
 Mako keeps its own copy of every harness transcript (session records).
@@ -107,7 +108,7 @@ Without the cloud plan nothing is cold: Mako never deletes the only copy of hist
 - Every store looks at an item again just before removing it. Removal moves the folder aside first, then deletes it.
 - Every removal is logged, and the last ones are listed in Settings › Storage.
 - A cold eviction is reversible from the account.
-- `npx tsx scripts/storage-dry-run.ts` reads a Mac's real stores and prints what each kind holds and what would go. It writes nothing.
+- `npx tsx scripts/storage-dry-run.ts` reads a Mac's real stores and prints what each kind holds and what would go. It writes nothing. It judges a Thread's last work by its journals, as the host does, not by when its records were last captured.
 
 ## Where each store's rules live
 
