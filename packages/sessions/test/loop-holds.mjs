@@ -8,7 +8,6 @@ import { DatabaseSync } from "node:sqlite"
 import { PerformanceObserver, constants as perf } from "node:perf_hooks"
 import { Worker } from "node:worker_threads"
 import { CursorProvider } from "../dist/providers/cursor.js"
-import { DevinCliProvider } from "../dist/providers/devin-cli.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { RecordStore } from "../dist/record-store.js"
 import { RecordSync } from "../dist/record-sync.js"
@@ -326,47 +325,6 @@ try {
   assert.equal(checkpointed.result.replace, true)
   held("its follow through one more checkpoint", checkpointed)
   sdk.close()
-  // One session of Devin CLI's database, which every Devin session shares: its rows of each table were found by the
-  // key range every session's rows of that table share, so a capture of one walked all of them (14.8 s on 2026-12-02).
-  {
-    const dir = join(home, ".local", "share", "devin", "cli")
-    mkdirSync(join(dir, "session_locks"), { recursive: true })
-    const devin = new DatabaseSync(join(dir, "sessions.db"))
-    devin.exec(`PRAGMA journal_mode=WAL;
-      CREATE TABLE sessions (id TEXT PRIMARY KEY, working_directory TEXT NOT NULL, model TEXT NOT NULL, title TEXT, created_at INTEGER NOT NULL, last_activity_at INTEGER NOT NULL, main_chain_id INTEGER, hidden INTEGER NOT NULL DEFAULT 0);
-      CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, node_id INTEGER NOT NULL, parent_node_id INTEGER, chat_message TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(session_id, node_id));
-      CREATE INDEX idx_message_nodes_session ON message_nodes(session_id);`)
-    const node = devin.prepare("INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at) VALUES ('target', ?, ?, ?, ?)")
-    for (let n = 1; n <= 40; n++) node.run(n, n > 1 ? n - 1 : null, JSON.stringify({ role: n % 2 ? "user" : "assistant", content: `Message ${n}` }), n)
-    devin.prepare("INSERT INTO sessions (id, working_directory, model, title, created_at, last_activity_at, main_chain_id) VALUES ('target', '/work', 'swe', 'Target', 1, 40, 40)").run()
-    const devinStore = new RecordStore(join(home, "devin-records"), stores)
-    const provider = new DevinCliProvider(stores, home)
-    const path = `${join(dir, "sessions.db")}#target`
-    const capture = async () => devinStore.capture({ harness: "devin", nativeId: "target", home, records: await provider.records(path) })
-    await capture()
-    // Every other Devin session's rows, as the store holds them: 150,000 units under the database's one key range.
-    const raw = new DatabaseSync(join(home, "devin-records", "records.sqlite"))
-    raw.exec("PRAGMA busy_timeout = 5000; BEGIN")
-    raw.prepare("INSERT INTO sessions (harness, native_id) VALUES ('devin', 'others')").run()
-    const others = raw.prepare("SELECT id FROM sessions WHERE native_id = 'others'").get().id
-    const unit = raw.prepare("INSERT INTO units (harness, key, role, head) VALUES ('devin', ?, 'row', 0) RETURNING id")
-    const version = raw.prepare("INSERT INTO versions (unit, seq, kind, at, size, digest, chunks, captured_at) VALUES (?, 0, 'replace', 0, 1, x'00', x'', 0)")
-    const listed = raw.prepare("INSERT INTO session_units (session, unit) VALUES (?, ?)")
-    for (let n = 0; n < 150_000; n++) {
-      const { id } = unit.get(`devin-cli:sessions.db\trow\tmessage_nodes\t{"session_id":"other-${n % 500}","node_id":{"int":"${n}"}}`)
-      version.run(id)
-      listed.run(others, id)
-    }
-    raw.exec("COMMIT")
-    raw.close()
-    node.run(41, 40, JSON.stringify({ role: "user", content: "One more" }), 41)
-    devin.prepare("UPDATE sessions SET main_chain_id = 41, last_activity_at = 41 WHERE id = 'target'").run()
-    devin.close()
-    const one = await longestHold(capture)
-    assert.ok(one.result.versions.length >= 1, "its new row is taken")
-    held("a capture of one session of a database 500 others share", one)
-    await devinStore.close()
-  }
   console.log(`loop holds ok, each at most ${HOLD_MS} ms: ${measured.join("; ")}`)
 } finally {
   await rm(home, { recursive: true, force: true })

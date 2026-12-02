@@ -48,7 +48,6 @@ import {
 } from "./providers/types.js"
 import { SessionArchive } from "./archive.js"
 import { ThreadRefSchema } from "./thread-schema.js"
-import { SLICE_MS } from "./slices.js"
 import type { KeptRestore } from "./kept-restore.js"
 import { ArchiveMigration, type ArchiveMigrationPassOptions, type ArchiveMigrationReport, type ArchiveMigrationSource } from "./archive-migration.js"
 import { AttachmentSweep, type AttachmentReaders } from "./attachment-sweep.js"
@@ -1827,42 +1826,23 @@ export class SessionCatalog {
     const store = this.recordWriter
     const uploads = this.originals?.uploads
     const pushed = store && uploads ? store.pushed(uploads.remote) : new Map<string, { capture: number }>()
-    // Each session's listed paths, found once: looked for in the whole catalog for each session asked, a pass of 1,000
-    // went through its 5,500 entries 1,000 times.
-    const listed = new Map<string, ThreadRef[]>()
-    for (const entry of this.byPath.values()) {
-      if (!entry.ref) continue
-      const key = `${entry.ref.harness}\n${entry.ref.nativeId}`
-      listed.set(key, [...listed.get(key) ?? [], entry.ref])
-    }
     const outcomes: ColdOutcome[] = []
-    // A session whose answer needs nothing read from disk resolves within the turn it began in: the loop turns between
-    // sessions by the clock, not by what each awaited. Asked of 1,000 at once, the hourly pass held the daemon's loop 5
-    // to 11 s on 2026-12-02.
-    let sliceAt = performance.now()
     for (const session of sessions) {
-      if (performance.now() - sliceAt >= SLICE_MS) {
-        await new Promise((resolve) => setImmediate(resolve))
-        sliceAt = performance.now()
-      }
-      const refs = listed.get(`${session.harness}\n${session.nativeId}`) ?? []
-      outcomes.push(await this.coldOne(session, evict, pushed, refs).catch((error: Error): ColdOutcome => ({ ...session, state: "kept", bytes: 0, why: `Its records couldn't be looked at: ${error.message}` })))
+      outcomes.push(await this.coldOne(session, evict, pushed).catch((error: Error): ColdOutcome => ({ ...session, state: "kept", bytes: 0, why: `Its records couldn't be looked at: ${error.message}` })))
     }
     return outcomes
   }
 
-  private async coldOne({ harness, nativeId }: HeldQuery, evict: boolean, pushed: ReadonlyMap<string, { capture: number }>, refs: readonly ThreadRef[]): Promise<ColdOutcome> {
+  private async coldOne({ harness, nativeId }: HeldQuery, evict: boolean, pushed: ReadonlyMap<string, { capture: number }>): Promise<ColdOutcome> {
     const kept = (why: string, bytes = 0): ColdOutcome => ({ harness, nativeId, state: "kept", bytes, why })
     const store = this.recordWriter
     const capture = this.records
     const uploads = this.originals?.uploads
     if (!store || !capture || this.readOnly || this.stopped) return kept("Mako keeps no records here.")
-    // Without their index (`RecordStore.indexCaptures`, a backfill pass's), finding a session's captures reads every
-    // capture of every session: 1.4 million on one Mac, 40 ms or more a session asked. The next pass asks again.
-    if (!store.capturesFound()) return kept("Mako is still indexing its records here.")
     const mark = store.coldMark(harness, nativeId)
     if (mark) return { harness, nativeId, state: "cold", bytes: mark.bytes }
     if (!uploads) return kept("This device keeps no records in the account.")
+    const refs = [...this.byPath.values()].flatMap((entry) => (entry.ref?.harness === harness && entry.ref.nativeId === nativeId ? [entry.ref] : []))
     if (!refs.length) return kept("Its harness no longer lists it: only its records hold it here.")
     for (const ref of refs) {
       const provider = this.ownerOf(ref.path)
