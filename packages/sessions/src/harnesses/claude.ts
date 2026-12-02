@@ -11,7 +11,7 @@ export const CLAUDE_HOOK_EVENTS = [
   "SessionStart", "SessionEnd", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact",
   "PreModelSwitch", "PostModelSwitch", "PermissionRequest", "PermissionDenied", "Setup", "TeammateIdle", "TaskCreated", "TaskCompleted",
   "Elicitation", "ElicitationResult", "ConfigChange", "WorktreeCreate", "WorktreeRemove", "InstructionsLoaded",
-  "CwdChanged", "FileChanged", "DirectoryAdded", "MessageDisplay", "PreSkillShellCommand",
+  "CwdChanged", "FileChanged", "DirectoryAdded", "MessageDisplay",
 ] as const
 
 /**
@@ -24,10 +24,7 @@ export const CLAUDE_HOOK_EVENTS = [
  * provenance: `data-flow-records`, a ledger of where each response's
  * content came from that accumulates through the file, `data-flow-incomplete`,
  * which marks that ledger as partial, and `derived-from`, the session this one
- * was made from (the last one wins). 2.1.334's are bookkeeping: `api-request-resumed`,
- * a paused model request taken up again, kept beside `api-request`, and
- * `denial-counts`, how often permission was refused (the last one wins).
- * `scripts/test-harness-records.ts` holds these
+ * was made from (the last one wins). `scripts/test-harness-records.ts` holds these
  * lists to the Claude Code the SDK bundles, naming what an upgrade adds.
  */
 export const CLAUDE_RECORD_TYPES: readonly string[] = [
@@ -39,7 +36,6 @@ export const CLAUDE_RECORD_TYPES: readonly string[] = [
   "mode", "permission-mode", "isolation-latch", "dev-mods", "memory-mode", "atis-latch",
   "worktree-state", "cost-state", "queue-operation", "observer-ref", "tools-used",
   "resume-head-vouch", "session-owner", "data-flow-records", "data-flow-incomplete", "derived-from",
-  "api-request-resumed", "denial-counts",
 ]
 
 /**
@@ -68,8 +64,6 @@ export const CLAUDE_RECORD_TYPES: readonly string[] = [
  * folder a main-thread shell call left its shell in, sent on the stream only to
  * a host whose PostToolUse matcher asks for it in place of its own hook
  * (`sendsShellCwd`); Mako's hooks don't ask, and no transcript keeps it.
- * 2.1.334's `ui_audio` is a sound clip for a host's own player, sent only on
- * the stream to a host that plays one; no transcript keeps it.
  */
 export const CLAUDE_SYSTEM_SUBTYPES: readonly string[] = [
   "agents_killed", "api_error", "api_retry", "away_summary", "background_tasks_changed",
@@ -88,7 +82,7 @@ export const CLAUDE_SYSTEM_SUBTYPES: readonly string[] = [
   "ui_panes", "ui_placed", "ui_scroll", "ui_status", "ui_toast",
   "vcs_state_changed", "worker_shutting_down", "session_writes_lost", "start_folder",
   "ui_notify", "ui_notify_cancel", "voice_call_talk", "late_allow_not_run",
-  "shell_cwd", "ui_audio",
+  "shell_cwd",
 ]
 
 /**
@@ -111,14 +105,7 @@ export const CLAUDE_SYSTEM_SUBTYPES: readonly string[] = [
  * no longer fit (`whole_texts_withdrawn`). 2.1.327's is context too: which
  * subagents have waited half a minute or more for a permission answer
  * (`agent_ask_notice`), so the model tells the person rather than taking a
- * chat message as that answer. 2.1.334's are context and bookkeeping: how a
- * prompt's attached file reached the model (`attachment_answer`, left out or
- * rendered), a new account's first-week check-ins (`first_week`), a plugin's
- * rules (`plugin_rules`), a reminder to report progress (`progress_reminder_sent`),
- * a Claude project's instructions carried into the session
- * (`projects_instructions`), the MCP servers a REPL session has
- * (`repl_mcp_servers`), and which tools a request offered or hid
- * (`tool_offer_record`). History draws none of them.
+ * chat message as that answer.
  */
 export const CLAUDE_ATTACHMENT_TYPES: readonly string[] = [
   "account_memory_recall", "advisor_stripped", "advisor_tool", "agent_listing_delta", "agent_mention",
@@ -149,8 +136,6 @@ export const CLAUDE_ATTACHMENT_TYPES: readonly string[] = [
   "instruction_files_not_loaded", "linked_plugin_tools_note", "tool_results_cut",
   "plugin_note", "prompt_as_file", "whole_texts_withdrawn",
   "agent_ask_notice",
-  "attachment_answer", "first_week", "plugin_rules", "progress_reminder_sent", "projects_instructions",
-  "repl_mcp_servers", "tool_offer_record",
 ]
 
 const MCP_RESOURCES = "Defined only beside an MCP server that offers resources; the capture runs with none."
@@ -174,9 +159,9 @@ const CLAUDE_REFUSALS = [
 export const CLAUDE_VOCABULARY = defineVocabulary({
   harness: "claude",
   checked: {
-    version: "2.1.334",
-    on: "2026-12-02",
-    against: "the model request of the SDK's Claude Code 2.1.334, which Mako runs, in every Mako mode (scripts/fixtures/native-tools; the same tools since 2.1.283, AskUserQuestion's, Bash's and DesignSync's descriptions reworded in 2.1.314, DesignSync's again and PushNotification's status optional in 2.1.319, none changed in 2.1.322, Agent's, AskUserQuestion's, ExitWorktree's, Monitor's, Skill's, ToolSearch's and Workflow's descriptions reworded in 2.1.326 with the same parameters, and AskUserQuestion's, Bash's and ListAgents' descriptions reworded in 2.1.327, ListAgents taking an optional page `cursor`, and CronCreate's, DesignSync's, ListAgents' and SendMessage's descriptions reworded in 2.1.334, ToolSearch's max_results optional), its print-run tools (scripts/fixtures/native-vocabulary/claude-init.json), and ~/.claude/projects through audit:tools as of 2026-10-06",
+    version: "2.1.327",
+    on: "2026-11-18",
+    against: "the model request of the SDK's Claude Code 2.1.327, which Mako runs, in every Mako mode (scripts/fixtures/native-tools; the same tools since 2.1.283, AskUserQuestion's, Bash's and DesignSync's descriptions reworded in 2.1.314, DesignSync's again and PushNotification's status optional in 2.1.319, none changed in 2.1.322, Agent's, AskUserQuestion's, ExitWorktree's, Monitor's, Skill's, ToolSearch's and Workflow's descriptions reworded in 2.1.326 with the same parameters, and AskUserQuestion's, Bash's and ListAgents' descriptions reworded in 2.1.327, ListAgents taking an optional page `cursor`), its print-run tools (scripts/fixtures/native-vocabulary/claude-init.json), and ~/.claude/projects through audit:tools as of 2026-10-06",
   },
   mcp: [],
   refusals: CLAUDE_REFUSALS,
@@ -228,9 +213,9 @@ export const CLAUDE_VOCABULARY = defineVocabulary({
   },
   concepts: {
     checked: {
-      version: "2.1.334",
-      on: "2026-12-02",
-      against: "SDK 0.3.334 types (HOOK_EVENTS, unchanged from 0.3.283 to 0.3.327, adds PreSkillShellCommand in 0.3.334, a skill's shell command before it runs, which Mako sets no hook for; mcpServersDelivery defaults to `initialize` from 0.3.334, which Mako sets itself; AgentDefinition's observer may name up to four agents in 0.3.326; Settings adds a plugin's `engines` and a sandbox auto-approval in 0.3.326 and a runner host's allowNestedModelAccessUnderForceLogin in 0.3.327, and AgentDefinition ignores an in-process MCP server in its mcpServers from 0.3.327, none of them where Mako reads or sets), code.claude.com docs (memory, hooks, skills, sub-agents, mcp, settings) as read on 2026-10-06, and the build the SDK bundles through harness:self-report",
+      version: "2.1.327",
+      on: "2026-11-18",
+      against: "SDK 0.3.327 types (HOOK_EVENTS, unchanged since 0.3.283; AgentDefinition's observer may name up to four agents in 0.3.326; Settings adds a plugin's `engines` and a sandbox auto-approval in 0.3.326 and a runner host's allowNestedModelAccessUnderForceLogin in 0.3.327, and AgentDefinition ignores an in-process MCP server in its mcpServers from 0.3.327, none of them where Mako reads or sets), code.claude.com docs (memory, hooks, skills, sub-agents, mcp, settings) as read on 2026-10-06, and the build the SDK bundles through harness:self-report",
     },
     instructions: {
       files: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/AGENTS.md"],
