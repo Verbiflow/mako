@@ -82,9 +82,11 @@ const READS_VERSION = 2
 /** The first format Mako released: a store from before it is moved aside. */
 const RELEASED_SCHEMA = 2
 /** Every table of the store, each guarded against an older build's writes once the format is raised (`guardStoreWrites`). */
-const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "meta"] as const
+const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "session_changes", "remote_whole", "meta"] as const
 /** Additive changes this build made to the format, each a name in `meta.additions`; a build that doesn't know one ignores what it added. */
-const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold"]
+const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "remote-whole"]
+/** Captures a store reads through to find a session's while they aren't indexed (`capturesFound`): a few milliseconds. */
+const UNINDEXED_CAPTURES = 20_000
 /** A capture's time, as `lastCaptureAt` reads it. */
 const CaptureAtSchema = z.object({ at: z.number() }).optional()
 /** Each session's newest capture by `<harness>\n<native id>` (`RecordStore.captureHeads`), and the newest capture of all. */
@@ -1247,6 +1249,15 @@ export class RecordStore {
     })
   }
 
+  /**
+   * Whether a session's captures are found without reading them all: indexed by session (`indexCaptures`), or few enough
+   * that reading them all is quick (a store its first backfill pass hasn't indexed yet).
+   */
+  capturesFound(): boolean {
+    if (this.prepared("SELECT 1 AS found FROM sqlite_master WHERE type = 'index' AND name = 'captures_by_session'").get()) return true
+    return (z.object({ last: z.number().nullable() }).parse(this.prepared("SELECT max(id) AS last FROM captures").get()).last ?? 0) < UNINDEXED_CAPTURES
+  }
+
   /** Captures that took versions or were slow, newest first. */
   captures(options: { harness?: string; nativeId?: string; limit?: number } = {}): CaptureSummary[] {
     return CaptureSummarySchema.array().parse(this.prepared(`
@@ -1414,7 +1425,7 @@ export class RecordStore {
     const versions = Number(this.prepared(`DELETE FROM versions WHERE unit IN (${own})`).run(session).changes)
     const units = Number(this.prepared(`DELETE FROM units WHERE id IN (${own})`).run(session).changes)
     // What remotes are known to hold of it goes too: a session made later may be given its number again.
-    for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_session_units", "remote_sessions"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
+    for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_session_units", "remote_sessions", "remote_whole", "session_changes"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
     this.prepared("DELETE FROM sessions WHERE id = ?").run(session)
     // A capture that found one of these chunks held before they became candidates, and hasn't named it yet, starts over.
     this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(DROPPED)
@@ -1826,6 +1837,29 @@ export class RecordStore {
     // `seq` plus `shift`. 0 but where the remote held a line of the unit this store lost and took its content anew.
     if (!TableColumnsSchema.parse(this.db.prepare("PRAGMA table_info(remote_session_units)").all()).some((column) => column.name === "shift"))
       this.db.exec("ALTER TABLE remote_session_units ADD COLUMN shift INTEGER NOT NULL DEFAULT 0")
+    // Addition: how often each session changed in a way a push could have something new to send for (a version added
+    // to one of its units, a unit added to it, what a remote is known to hold of it lowered or forgotten), counted by the
+    // store itself so every build's writes count; and the count at which each remote was found holding it whole
+    // (`noteRemoteWhole`). A push of a session the remote holds whole, nothing changed since, sends
+    // nothing and reads none of its units (`RecordSync.push`): a Cursor chat of 645,856 units was read through, 370 ms of
+    // CPU, to find nothing to send.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS session_changes (session INTEGER PRIMARY KEY, changes INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS remote_whole (remote TEXT NOT NULL, session INTEGER NOT NULL, changes INTEGER NOT NULL, PRIMARY KEY (remote, session)) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS session_changes_version AFTER INSERT ON versions BEGIN
+        INSERT INTO session_changes (session, changes) SELECT session, 1 FROM session_units WHERE unit = NEW.unit AND true
+          ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS session_changes_unit AFTER INSERT ON session_units BEGIN
+        INSERT INTO session_changes (session, changes) VALUES (NEW.session, 1) ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS session_changes_forgotten AFTER DELETE ON remote_session_units BEGIN
+        INSERT INTO session_changes (session, changes) VALUES (OLD.session, 1) ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS session_changes_lowered AFTER UPDATE OF head, shift ON remote_session_units WHEN NEW.head < OLD.head OR NEW.shift != OLD.shift BEGIN
+        INSERT INTO session_changes (session, changes) VALUES (OLD.session, 1) ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
+      END;
+    `)
     const additions = new Set((meta("additions") ?? "").split(" ").filter(Boolean))
     if (ADDITIONS.some((name) => !additions.has(name)))
       this.db.prepare("INSERT INTO meta (key, value) VALUES ('additions', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run([...new Set([...additions, ...ADDITIONS])].join(" "))
@@ -2290,6 +2324,32 @@ export class RecordStore {
       const session = this.sessionId(harness, nativeId, false)
       if (session === null) return
       await this.written(() => this.prepared("INSERT INTO remote_pushed (remote, session, capture, at) VALUES (?, ?, ?, ?) ON CONFLICT (remote, session) DO UPDATE SET capture = max(capture, excluded.capture), at = excluded.at").run(remote, session, capture, at))
+    })
+  }
+
+  /**
+   * How far the session has changed for a push (`session_changes`), as committed, and whether `remote` was found
+   * holding it whole at that count (`noteRemoteWhole`): then a push has nothing to send. Null for a session the store
+   * doesn't hold.
+   */
+  pushState(remote: string, harness: string, nativeId: string): { changes: number; whole: boolean } | null {
+    // A store this build only reads may not have the count: every push reads the session then, as before it.
+    if (this.access !== "write") return null
+    const row = z.object({ changes: z.number().nullable(), whole: z.number().nullable() }).optional().parse(this.committedRead(`
+      SELECT c.changes, w.changes AS whole FROM sessions s LEFT JOIN session_changes c ON c.session = s.id
+      LEFT JOIN remote_whole w ON w.remote = ? AND w.session = s.id WHERE s.harness = ? AND s.native_id = ?`).get(remote, harness, nativeId))
+    if (!row) return null
+    const changes = row.changes ?? 0
+    return { changes, whole: row.whole === changes }
+  }
+
+  /** A push of the session to `remote` ended with nothing left to send, as of `changes` (`pushState`, read as it began). */
+  noteRemoteWhole(remote: string, harness: string, nativeId: string, changes: number): Promise<void> {
+    this.writable()
+    return this.serially(async () => {
+      const session = this.sessionId(harness, nativeId, false)
+      if (session === null) return
+      await this.written(() => this.prepared("INSERT INTO remote_whole (remote, session, changes) VALUES (?, ?, ?) ON CONFLICT (remote, session) DO UPDATE SET changes = excluded.changes").run(remote, session, changes))
     })
   }
 
@@ -2840,7 +2900,10 @@ export class RecordStore {
     // An earlier build named this table's rows by its rowid alias, which names no row (`keyColumns`): the session lets
     // go of those units, and this capture takes the rows again under their identity, with bytes the store holds already.
     const alias = rowIdentity(source.db, table.table).alias
-    if (alias) this.retireAliasKeys(harness, session, `${name}\trow\t${table.table}\t`, alias)
+    // A table of a database many sessions share (`where`: the session's rows of it) names every session's rows under one
+    // key range: the session's own units are read from its side.
+    const shared = table.where !== undefined
+    if (alias) this.retireAliasKeys(harness, session, `${name}\trow\t${table.table}\t`, alias, shared)
     const located = positionColumns(source.db, table.table, keys)
     const positions = located?.columns
     const immutable = Boolean(table.immutable && keys.length && settled)
@@ -2860,7 +2923,7 @@ export class RecordStore {
       if (mark) this.clearMark(session, marked)
       // What the session holds loads with no read open, which would keep the harness from checkpointing meanwhile.
       source.end()
-      known = this.known(session, harness, `${name}\trow\t${table.table}\t`, `${name}\trow\t${table.table}\n`)
+      known = this.known(session, harness, `${name}\trow\t${table.table}\t`, `${name}\trow\t${table.table}\n`, shared)
       // In the read that lists the rows, so the mark names the rows this capture takes; under a schema not yet settled too, when it reads every row whole.
       digests = rowid ? this.keyDigests(source, table, rowid, keys, null) : null
     } else if (digests) report.rowsMatched += digests.keys.rowsBelow
@@ -3025,10 +3088,10 @@ export class RecordStore {
    * each no other session names, with what the store noted a remote holds of it. Their chunks are left unnamed, for a
    * sweep to take once nothing names them.
    */
-  private retireAliasKeys(harness: string, session: number, prefix: string, alias: string): void {
+  private retireAliasKeys(harness: string, session: number, prefix: string, alias: string, shared: boolean): void {
     const from = `${prefix}{${JSON.stringify(alias)}:`
     const units = UnitKeySchema.array().parse(this.prepared(`
-      SELECT u.id, u.key FROM session_units su JOIN units u ON u.id = su.unit
+      SELECT u.id, u.key FROM session_units su ${unitsJoin(shared)} units u ON u.id = su.unit
       WHERE su.session = ? AND u.harness = ? AND u.key >= ? AND u.key < ?`).all(session, harness, from, `${from}\uffff`))
     for (const unit of units) {
       const key = rowKeyOf(unit.key)
@@ -3043,11 +3106,11 @@ export class RecordStore {
     }
   }
 
-  /** The newest version of each of a session's units with keys in [from, to), in one read. */
-  private known(session: number, harness: string, from: string, to: string): Map<string, KnownUnit> {
+  /** The newest version of each of a session's units with keys in [from, to), in one read; `shared`, see `unitsJoin`. */
+  private known(session: number, harness: string, from: string, to: string, shared: boolean): Map<string, KnownUnit> {
     const known = new Map<string, KnownUnit>()
     for (const row of this.prepared(`
-      SELECT u.id, u.key, u.role, u.head, v.kind, v.size, v.digest FROM session_units su JOIN units u ON u.id = su.unit JOIN versions v ON v.unit = u.id AND v.seq = u.head
+      SELECT u.id, u.key, u.role, u.head, v.kind, v.size, v.digest FROM session_units su ${unitsJoin(shared)} units u ON u.id = su.unit JOIN versions v ON v.unit = u.id AND v.seq = u.head
       WHERE su.session = ? AND u.harness = ? AND u.key >= ? AND u.key < ?`).iterate(session, harness, from, to)) {
       const head = UnitHeadSchema.parse(row)
       known.set(head.key, { id: head.id, head: head.head, kind: head.kind, digest: head.digest ? Buffer.from(head.digest) : null, seen: false })
@@ -4576,4 +4639,15 @@ async function tailHash(path: string, size: number): Promise<Buffer> {
 /** Adds each of `versions` to `list` once, in the order they first come. */
 function note(list: string[], versions: readonly string[]): void {
   for (const version of versions) if (!list.includes(version)) list.push(version)
+}
+
+/**
+ * How a session's units of one key range are joined to its list of them. Found by the range in `units (harness, key)`
+ * (a plain join), a table of a database many sessions share is every session's rows: a capture of one Devin CLI session
+ * walked every Devin session's rows of each table, in one stretch of the sync daemon's loop (14.8 s on 2026-12-02).
+ * `shared` reads the session's own units instead (`CROSS JOIN` keeps `session_units` the outer loop), which a session's
+ * own database's range already is.
+ */
+function unitsJoin(shared: boolean): string {
+  return shared ? "CROSS JOIN" : "JOIN"
 }
