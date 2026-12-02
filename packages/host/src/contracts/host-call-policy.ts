@@ -243,6 +243,10 @@ const reads = [
   "mako:setup",
   /** Who the account's own GitHub token belongs to, read from the cloud; never the token. */
   "mako:github-token",
+  /** A project's cloud access as the account keeps it: roles and identities, never a credential. */
+  "mako:cloud-access",
+  /** Signs in to a cloud once with a one-off token the account mints, and throws the credentials away: a repeat tests again. */
+  "mako:cloud-access-test",
   /** Who the account's cloud commits and pull requests are authored as, read from the cloud. */
   "mako:github-authorship",
   /** Whether a cloud machine could clone a repository, read from the cloud; never a token. */
@@ -472,6 +476,9 @@ const replays = [
   /** The same token saved twice is kept once; removing it twice leaves it off. */
   "mako:github-token-save",
   "mako:github-token-remove",
+  /** A cloud's target for a project is kept by its kind: saving the same twice is one, removing it twice leaves none. */
+  "mako:cloud-access-save",
+  "mako:cloud-access-remove",
   /** Choosing who cloud commits are authored as a second time is the same choice. */
   "mako:github-authorship-save",
   /** Setting the mode a session already has is a no-op. */

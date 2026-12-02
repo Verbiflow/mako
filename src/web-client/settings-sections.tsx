@@ -1,10 +1,11 @@
-import { ActivityIcon, BellIcon, BotIcon, CpuIcon, GaugeIcon, CircleUserRoundIcon, FolderGit2Icon, GitPullRequestIcon, MessagesSquareIcon, PaletteIcon, WorkflowIcon } from "lucide-react"
+import { ActivityIcon, BellIcon, BotIcon, CloudIcon, CpuIcon, GaugeIcon, CircleUserRoundIcon, FolderGit2Icon, GitPullRequestIcon, MessagesSquareIcon, PaletteIcon, WorkflowIcon } from "lucide-react"
 import type { SettingsSection } from "@/components/settings/sections/manifest"
 import { AgentsSettings } from "./agents-settings"
 import { ModelsSettings } from "./models-settings"
 import { UsageSettings } from "./usage-settings"
 import { WebDevices } from "./devices"
 import { Fins } from "./fins"
+import { WebCloudAccess } from "./cloud-access-settings"
 import { AccountGroup, Appearance, Conversation, Diagnostics, Notifications, PullRequests, Setups, ThisBrowser } from "./settings"
 
 /**
@@ -24,6 +25,7 @@ export function webSettingsSections(onSetup: (project: string) => void): readonl
     { id: "appearance", title: "Appearance", group: "App", icon: PaletteIcon, keywords: ["theme", "dark", "light"], Component: Appearance },
     { id: "projects", aliases: ["setup", "apps"], title: "Projects", group: "Projects", icon: FolderGit2Icon, keywords: ["project", "setup", "files", "accounts", "environments"], Component: () => <Setups onOpen={onSetup} /> },
     { id: "pull-requests", aliases: ["git"], title: "Pull requests", group: "Projects", icon: GitPullRequestIcon, keywords: ["github", "token", "commits", "author"], Component: PullRequests },
+    { id: "cloud-access", title: "Cloud access", group: "Projects", icon: CloudIcon, keywords: ["cloud", "AWS", "IAM", "role", "Google Cloud", "GCP", "Azure", "Vault", "OIDC", "trust policy", "credentials"], Component: WebCloudAccess },
     { id: "account", aliases: ["devices"], title: "Account", group: "Mako", icon: CircleUserRoundIcon, keywords: ["sign out", "email", "browser", "devices", "mac", "machine", "phone", "add a machine"], Component: () => (
       <>
         <AccountGroup />

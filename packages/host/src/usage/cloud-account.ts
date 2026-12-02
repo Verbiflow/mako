@@ -95,6 +95,7 @@ import { clipReason, CloudRepositorySchema, type CloudRepository, type GitHubAcc
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudCarriedFileSchema, type CloudCarriedFile } from "../contracts/cloud-carried-files.js"
 import { GitHubTokenAnswerSchema, GitHubTokenListingSchema, type GitHubTokenListing } from "../contracts/github-person.js"
+import { CLOUD_ACCESS_UNAVAILABLE, CloudAccessAnswerSchema, CloudAccessProjectSchema, CloudAccessTestSchema, CloudTargetInputSchema, type CloudAccessAnswer, type CloudAccessProject, type CloudAccessTest, type CloudKind, type CloudTargetInput } from "../contracts/cloud-access.js"
 import { GitHubAuthorshipSchema, type CommitAuthor, type GitHubAuthorship } from "../contracts/github-authorship.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { SignInHoldersSchema, type SignInHolders } from "../contracts/sign-in-holders.js"
@@ -1121,6 +1122,37 @@ export class CloudAccounts {
   /** Turns it off: the account removes the token, and each cloud machine its copy before its next pull request. */
   async removeGitHubToken(): Promise<void> {
     await this.#call("github-token.remove", "DELETE", `${this.#accountPath()}/github-token`)
+  }
+
+  /**
+   * The account's cloud access (`cloud-access.ts`): every project with a target, or only `repository`
+   * (`https://github.com/<owner>/<repo>`), whose targets may be none. A cloud that doesn't know the route yet issues
+   * no cloud logins, which is said as such and not as a failure.
+   */
+  async cloudAccess(repository?: string): Promise<CloudAccessAnswer> {
+    const query = repository ? `?repository=${encodeURIComponent(CloudRepositorySchema.parse({ url: repository }).url)}` : ""
+    const response = await this.#call("cloud-access.read", "GET", `${this.#accountPath()}/cloud-access${query}`, undefined, false, [404])
+    return response.status === 404 ? CLOUD_ACCESS_UNAVAILABLE : CloudAccessAnswerSchema.parse(await response.json())
+  }
+
+  /** Sets one cloud's target for a project, replacing the one it had; the cloud's refusal is said in its words. */
+  async saveCloudAccess(repository: string, target: CloudTargetInput): Promise<CloudAccessProject> {
+    const body = { repository: CloudRepositorySchema.parse({ url: repository }).url, target: CloudTargetInputSchema.parse(target) }
+    const response = await this.#call("cloud-access.save", "PUT", `${this.#accountPath()}/cloud-access`, body)
+    return CloudAccessProjectSchema.parse(await response.json())
+  }
+
+  /** Removes one cloud's target: new tokens stop within minutes, and what a machine already holds lapses within the hour. */
+  async removeCloudAccess(repository: string, kind: CloudKind): Promise<void> {
+    const url = CloudRepositorySchema.parse({ url: repository }).url
+    await this.#call("cloud-access.remove", "DELETE", `${this.#accountPath()}/cloud-access?repository=${encodeURIComponent(url)}&kind=${encodeURIComponent(kind)}`)
+  }
+
+  /** Signs in to the cloud once as a test Thread of the project would, and says who it was or the cloud's refusal. */
+  async testCloudAccess(repository: string, kind: CloudKind): Promise<CloudAccessTest> {
+    const body = { repository: CloudRepositorySchema.parse({ url: repository }).url, kind }
+    const response = await this.#call("cloud-access.test", "POST", `${this.#accountPath()}/cloud-access/test`, body)
+    return CloudAccessTestSchema.parse(await response.json())
   }
 
   /**
