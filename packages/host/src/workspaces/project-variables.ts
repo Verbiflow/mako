@@ -81,6 +81,8 @@ export class ProjectVariables {
     const problem = variableNameProblem(write.name) ?? variableValueProblem(write.value)
     if (problem) throw new Error(problem)
     const { store, repository } = await this.#ready(folder, write.scope)
+    // Hidden from now on wherever this Mac records a session, before the account has it.
+    await this.#options.values.saw(write.name, write.value)
     const put: VariablePut = { name: write.name, scope: write.scope, value: write.value }
     if (write.scope === "project") put.repository = repository
     if (write.scope === "thread") put.thread = write.thread
@@ -120,8 +122,9 @@ export class ProjectVariables {
    */
   async prepare(checkout: string, thread: string): Promise<Record<string, string>> {
     const values = this.#options.values
-    const none = () => {
+    const none = async () => {
       values.hold(thread, {})
+      await values.settled()
       return {}
     }
     try {
@@ -142,6 +145,8 @@ export class ProjectVariables {
       const taken = await withDeadline(account.store.take(repository, thread), TAKE_WAIT_MS)
       this.#taken.set(thread, this.#now())
       values.hold(thread, taken.variables)
+      // The processes start once their values' prints are kept: what they write is hidden from its first capture.
+      await values.settled()
       return values.of(thread)
     } catch (error) {
       hostWarn("variables", "a Thread's variables weren't taken; it starts with what this host held", { thread, error: error instanceof Error ? error.message : String(error) })

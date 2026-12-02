@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.14.30821"
+    "version": "3000.16.11"
   },
   "about": "Run exactly this shell command once, with nothing added before or after it: `cat notes.md missing.md`. Then tell me what it printed and how it exited. A shell command that prints output and an error, then exits non-zero.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#olive-throne",
+      "path": ".local/share/devin/cli/sessions.db#third-advantage",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/3bd49556-b5bc-4080-88cd-74cba1ae6819.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/d0fdf15d-86bf-4621-9b74-42875cffd486.db",
       "known": []
     }
   ],

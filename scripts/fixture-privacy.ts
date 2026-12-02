@@ -201,9 +201,9 @@ const ALLOWED_EMAIL = /^(?:noreply@anthropic\.com|[^@]+@example\.(?:com|org|net|
  * fixtures use, xAI's build machine, which Grok's binary reports in its
  * built-in workflows' `workflowPath` (`actions-runner` to 1.0.46, `buildkite`
  * in 1.0.70), and the example paths in Devin's own system prompt
- * (`/home/ubuntu/repos/project`).
+ * (`/home/ubuntu/repos/project`, and from 3000.16.11 `cd "/Users/name/My Documents"`).
  */
-const ALLOWED_HOME = /^\/(?:Users|home)\/(?:mako|me|user|ubuntu|admin\/(?:actions-runner|buildkite))\//
+const ALLOWED_HOME = /^\/(?:Users|home)\/(?:mako|me|user|name|ubuntu|admin\/(?:actions-runner|buildkite))\//
 const STATIC_LEAKS: readonly { kind: string; pattern: RegExp; allowed?: RegExp }[] = [
   { kind: "email", pattern: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[a-z]{2,}/g, allowed: ALLOWED_EMAIL },
   { kind: "home path", pattern: /\/(?:Users|home)\/[A-Za-z0-9_-][A-Za-z0-9._-]*\/(?:[A-Za-z0-9._-]+\/)?/g, allowed: ALLOWED_HOME },

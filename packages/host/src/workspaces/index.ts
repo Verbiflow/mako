@@ -563,6 +563,8 @@ export interface WorkspaceMoversDeps {
   land?: LandBook
   /** A project's variables, for the agents' `environment_variables` tool: names only. `onMachine`: a cloud machine's host. */
   variables?: { projects: ProjectVariables | undefined; onMachine: boolean }
+  /** Text an agent gives Mako to publish (a pull request's title and body) with the values this host holds hidden. */
+  hidden?(text: string): string
 }
 
 export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers {
@@ -695,7 +697,7 @@ function worktreesChanged(worktrees: Workspaces["worktrees"], emit: (event: Host
   emit({ type: "github-changed" })
 }
 
-function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestLine, variables }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined): MakoTools[] {
+function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestLine, variables, hidden }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined): MakoTools[] {
   const { worktrees } = workspaces
   const cwd = (id: string) => live.session(id)?.cwd
   const changed = () => worktreesChanged(worktrees, emit)
@@ -716,6 +718,7 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     pullRequestsAs,
     ...(land && { land }),
     ...(pullRequestLine && { attribution: pullRequestLine }),
+    ...(hidden && { hidden }),
     threadOf: (id) => store?.journalPlacement(id)?.thread,
     turnOf: (id) => turnOf(live.snapshot(id)?.requests),
     title: (id) => {
