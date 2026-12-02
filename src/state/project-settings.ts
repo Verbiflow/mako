@@ -33,13 +33,12 @@ export const APPS_SECTION = "apps"
 /** The parts of a project's page a deep link can name: how its app runs, and what each place has for it. */
 export const PROJECT_APP_PART = "project-app"
 export const PROJECT_SETUP_PART = "project-setup"
-export const PROJECT_ENVIRONMENT_PART = "project-environment"
-export type ProjectPart = "app" | "setup" | "environment"
+export type ProjectPart = "app" | "setup"
 
 /** Settings, open on one project's page, at its app or its setup when asked, or on the list of projects. */
 export function openProjectSettings(root?: string, part?: ProjectPart): void {
   projectSettingsStore.set({ chosen: root })
-  const anchor = part === "app" ? PROJECT_APP_PART : part === "setup" ? PROJECT_SETUP_PART : part === "environment" ? PROJECT_ENVIRONMENT_PART : undefined
+  const anchor = part === "app" ? PROJECT_APP_PART : part === "setup" ? PROJECT_SETUP_PART : undefined
   window.dispatchEvent(new CustomEvent("mako:settings", { detail: root && anchor ? `${PROJECTS_SECTION}#${anchor}` : PROJECTS_SECTION }))
 }
 

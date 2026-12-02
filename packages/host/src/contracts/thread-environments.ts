@@ -37,11 +37,6 @@ export interface ThreadEnvironment extends Omit<ThreadEnvironmentValues, "usedAt
   scratchDir?: string
   /** The project recipe's names for these values, such as `PORT`, resolved for this Thread. */
   values?: Record<string, string>
-  /**
-   * The person's environment variables for this Thread (`@mako/protocol/variables`), on a Mac its project is turned on
-   * for: set on every process the host starts for it, and never shown, logged, answered or sent anywhere.
-   */
-  variables?: Record<string, string>
   recipe?: ThreadRecipeSummary
   /** Mako's Git hooks and this conversation's trailers file, which name the harness, model and Thread on each commit (`commit-attribution.ts`). */
   commits?: { hooks: string; file: string }

@@ -25,7 +25,6 @@ import type { HostMethods, RoutedCall, startWebHost } from "./transport/index.js
 import type { HostJobs, JobDemand } from "./base/host-jobs.js"
 import type { Foreground } from "./base/foreground.js"
 import { heavy } from "./base/heavy-packages.js"
-import { VariableValues } from "./base/variable-values.js"
 import type { HostWork } from "./base/event-loop.js"
 import { Admission } from "./base/admission.js"
 import { readPower } from "./base/power.js"
@@ -43,7 +42,7 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, projectKey, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, ProjectVariables, declareProjectVariablesMethods, readProjectRecipe, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, projectKey, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, readProjectRecipe, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
 import { hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
@@ -574,29 +573,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   shell.subscribed.onChange(followNeeded)
   atWork.onChange(followNeeded)
   followNeeded()
-  // A project's environment variables in the account: Settings lists, writes and deletes them, and a Thread here of a
-  // project the person turned on here gets their values for its processes, in memory. Only a person's own Mac; a cloud
-  // machine's host reads its agent's placed values only to hide them in what it records.
-  const variableValues = new VariableValues()
-  const projectVariables = fixtureDesk || config.machineAgentFd !== undefined
-    ? undefined
-    : new ProjectVariables({
-        git,
-        values: variableValues,
-        account: async () => {
-          const cloud = late.cloud
-          if (!cloud?.variables) return { blocked: "signed-out" as const }
-          const blocked = await cloud.cloudBlocked?.().catch(() => "signed-out" as const)
-          if (blocked) return { blocked }
-          return { store: cloud.variables, device: await cloud.deviceId().catch(() => undefined) }
-        },
-        repositoryOf: async (folder) => (await folderRepository(git, folder)).url,
-      })
-  if (config.machineAgentFd !== undefined && onLinux()) variableValues.followPlaced()
   const workspaces = openWorkspaces({
     git,
     probes,
-    ...(projectVariables && { variables: (checkout: string, thread: ThreadId) => projectVariables.prepare(checkout, thread) }),
     dataRoot: environment.dataRoot,
     recipes,
     // A recipe runs as its place says: a cloud machine's host is started by the machine's agent.
@@ -1291,7 +1270,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         recipe: (checkout) => readProjectRecipe(git, checkout, workspaces.recipes),
       })
   declareCarriedFilesMethods(methods, carriedFiles)
-  declareProjectVariablesMethods(methods, projectVariables)
   /** The account's archived cloud Threads, as its list said them last: what every window shows as archived of them. */
   /** The account's archived cloud Threads, as its list last said them; undefined until a list is read this run. */
   let accountArchived: { account: string; archived: ReadonlyMap<string, ArchivedThread> } | undefined
@@ -1429,7 +1407,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   catalog.start()
   trace("catalog starting")
   const opened = await openConversations({
-    heldValues: () => variableValues.held(),
     harnessProcesses: () => children.processes(),
     history: () => late.history,
     // Routing asks the person's utility model, which opens with Git's methods below: until then, nothing to offer.
@@ -2398,7 +2375,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     jobs: shell.jobs,
     person: shell.machineGitHubPerson,
     pullRequestsAs: config.machineAgentFd === undefined ? undefined : () => machinePullRequestsAs(),
-    variables: { projects: projectVariables, onMachine: config.machineAgentFd !== undefined },
     // One lander at a time on a base across the account, on a machine's credential or this device's sign-in; this
     // host's own lease where the account holds none.
     land: new AccountLandLeases({

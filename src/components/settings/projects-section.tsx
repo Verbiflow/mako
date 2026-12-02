@@ -11,7 +11,6 @@ import { chooseCloneInto, cloneDirectory, loadFound, useOpenProject, useRecentPr
 import { SearchSelect } from "@/components/ui/search-select"
 import { cn } from "@/lib/utils"
 import { AppPart, ProjectState } from "./project-app"
-import { EnvironmentSection } from "./project-environment"
 import { SetupPage } from "@/components/setup/setup-page"
 import { RoomSection } from "@/components/rail/room-section"
 import { desktop } from "@/state/desktop"
@@ -192,7 +191,6 @@ function ProjectPage({ root, onBack }: { root: string; onBack: () => void }) {
       <IconPart root={root} />
       <StartsFrom root={root} settings={settings} onSaved={setSettings} />
       <AppPart root={root} />
-      <EnvironmentSection root={root} />
       <section id={PROJECT_SETUP_PART} className="flex scroll-mt-9 flex-col gap-3" data-project-part="Setup">
         <h3 className="text-ui font-medium">Setup</h3>
         <SetupPage folder={root} />

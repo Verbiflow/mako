@@ -2804,35 +2804,6 @@ const inputs = {
       z.string(),
       z.object({ baseBranch: z.union([z.null(), z.string()]) }),
     ]),
-  "mako:project-variables": () => z.tuple([z.string()]),
-  "mako:project-variables-here": () => z.tuple([z.string(), z.boolean()]),
-  "mako:project-variables-remove": () =>
-    z.tuple([
-      z.string(),
-      z.object({
-        name: z.string(),
-        scope: z.union([
-          z.literal("thread"),
-          z.literal("project"),
-          z.literal("personal"),
-        ]),
-        thread: z.string().optional(),
-      }),
-    ]),
-  "mako:project-variables-write": () =>
-    z.tuple([
-      z.string(),
-      z.object({
-        name: z.string(),
-        scope: z.union([
-          z.literal("thread"),
-          z.literal("project"),
-          z.literal("personal"),
-        ]),
-        value: z.string(),
-        thread: z.string().optional(),
-      }),
-    ]),
   "mako:prompt": () =>
     z.tuple([
       z.string(),
@@ -4036,10 +4007,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:project-image", "git"],
   ["mako:project-settings", "workspaces"],
   ["mako:project-settings-save", "workspaces"],
-  ["mako:project-variables", "workspaces"],
-  ["mako:project-variables-here", "workspaces"],
-  ["mako:project-variables-remove", "workspaces"],
-  ["mako:project-variables-write", "workspaces"],
   ["mako:prompt", "workspaces"],
   ["mako:provider-connection-action", "harnesses"],
   ["mako:provider-connections", "harnesses"],
