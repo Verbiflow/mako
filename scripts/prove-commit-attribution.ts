@@ -17,6 +17,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { parseArgs } from "node:util"
+import { z } from "zod"
 import { invokeRuntime } from "@mako/host/transport/connection"
 import { MAKO_TRAILER, PULL_REQUEST_LINE } from "@mako/host/git/commit-attribution"
 import { benchHostReady, startBenchHost } from "./lib/bench-host.ts"
@@ -100,6 +101,9 @@ if (args[0] === "pr" && args[1] === "create") {
 }
 `
 
+/** What the stand-in keeps of each pull request: its body, and who wrote it last (`harness` or `host`). */
+const StandInPulls = z.array(z.object({ body: z.string(), by: z.enum(["harness", "host"]) }).loose())
+
 /** Harnesses whose own instructions to the model, in its first request, named a credit to add. */
 const told = new Set<string>()
 const scratchOf = new Map<string, string>()
@@ -162,7 +166,7 @@ try {
         const conversationId = randomUUID()
         await call("mako:live-start", harness, project, { conversationId, modeId: SHELL.get(harness)!.mode, title: "Credit proof", initialRequest: { id: randomUUID(), text: `Commit proof.txt, push and open its pull request. PROVE-CREDIT-${harness}`, attachments: [] } })
         let said = ""
-        const pulled = () => existsSync(store) ? JSON.parse(readFileSync(store, "utf8")) as Array<{ body: string; by: string }> : []
+        const pulled = () => existsSync(store) ? StandInPulls.parse(JSON.parse(readFileSync(store, "utf8"))) : []
         const want = { commit: `Add proof.txt\n\nRepo-Hook: ran${ON ? `\n${MAKO_TRAILER}` : ""}`, body: `## Summary\nAdds proof.txt.${ON ? `\n\n${PULL_REQUEST_LINE}` : ""}` }
         for (const deadline = Date.now() + 240_000; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 500))) {
           said = git("log", "-1", "--format=%B").trimEnd()
