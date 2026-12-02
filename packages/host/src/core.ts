@@ -7,7 +7,7 @@ import { machineUsagePath } from "@mako/protocol/account-usage"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
 import { decodeRuntimeValue, encodeRuntimeValue, type EncodedValue, type RuntimeEvent } from "./contracts/runtime-value.js"
-import { chooseRuntime } from "./contracts/harness-runtimes.js"
+import { chooseRuntime, type WantedRuntimes } from "./contracts/harness-runtimes.js"
 import { sessionAccessTier } from "./contracts/access.js"
 import { closedFinished, listedUnderApex } from "./contracts/agents.js"
 import type { LiveStartOptions } from "./contracts/live-conversations.js"
@@ -183,7 +183,7 @@ export interface Core {
   /** A window's call to control whose answer is known before control loads (`HostMethodsOptions.knownUnloaded`). */
   knownWithoutControl(channel: HostChannel, args: unknown[]): EncodedValue | undefined
   /** On a cloud machine: the sign-ins its agent was given, written where each harness reads them. */
-  installCloudSignIns(signIns: readonly CloudSignIn[], place: CloudSignInPlace): Promise<CloudSignInInstall[]>
+  installCloudSignIns(signIns: readonly CloudSignIn[], place: CloudSignInPlace, versions?: WantedRuntimes): Promise<CloudSignInInstall[]>
   /** On a cloud machine: loads what every start loads, before its image's snapshot; answers what it loaded. */
   warm(): Promise<string[]>
   /** On a cloud machine: the folder its agent prepared, where every client's tabs open. */
@@ -1763,21 +1763,29 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   late.harnessCheck = harnessCheck || undefined
   // The version of each harness this Mac runs, kept by the account for a Thread started in the cloud: its machine runs the
   // same build where the image's isn't interchangeable with it, so the Thread comes back here without an update. Said
-  // only to a cloud whose machines follow a device's build, once it changes and hourly.
+  // only to a cloud whose machines follow a device's build: looked at every two minutes (what the cloud runs is held ten),
+  // and said when it changed or an hour after it was last said.
   if (harnessCheck) {
-    let said: string | undefined
+    let said: { text: string; at: number } | undefined
+    let silent: string | undefined
+    const quiet = (why: string) => {
+      if (silent !== why) hostLog("cloud", "this Mac's harness versions aren't said to the account", { why })
+      silent = why
+    }
     const sayVersions = async () => {
-      const follows = await harnessCheck.follows()
       const account = late.cloud
-      if (!follows?.length || !account?.putHarnessVersions) return
+      if (!account?.putHarnessVersions) return quiet("no account")
+      const follows = await harnessCheck.follows()
+      if (!follows?.length) return quiet("the cloud's machines follow no harness's build, or it didn't say")
       const versions = Object.fromEntries(follows.map((harness) => [harness, harnesses.updates.restoreRuntime(harness).version]))
       const text = JSON.stringify(versions)
-      if (text === said) return
-      if (!(await account.putHarnessVersions(versions))) return
-      said = text
+      if (said?.text === text && Date.now() - said.at < 60 * 60_000) return
+      if (!(await account.putHarnessVersions(versions))) return quiet("the cloud keeps no device's versions")
+      said = { text, at: Date.now() }
+      silent = undefined
       hostLog("cloud", "this Mac's harness versions said to the account", { versions: Object.entries(versions).map(([harness, version]) => `${harness} ${version ?? "unknown"}`).join(", ") })
     }
-    shell.jobs.every(localWords("tell the account this Mac's harness versions"), 60 * 60_000, () => sayVersions().catch((error: Error) => hostWarn("cloud", "this Mac's harness versions weren't said to the account", { error: error.message })), { firstAfterMs: 60_000 })
+    shell.jobs.every(localWords("tell the account this Mac's harness versions"), 2 * 60_000, () => sayVersions().catch((error: Error) => hostWarn("cloud", "this Mac's harness versions weren't said to the account", { error: error.message })), { firstAfterMs: 30_000 })
   }
   // A person's Mac moves its Threads to the cloud (`mako:thread-move`); a machine takes them (`mako:move-arrive`).
   // A Thread the account continued while this Mac was away: its changes leave the main checkout only if every file is as
@@ -3329,9 +3337,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await tools.mcp.discover(homedir()).catch(() => undefined)
       return [...loaded, "harness versions", "MCP servers"]
     },
-    installCloudSignIns: async (signIns, place) => {
-      // The version each sign-in's Mac runs: what a Thread started here runs where the image's isn't interchangeable with it.
-      const versions = Object.fromEntries(signIns.flatMap((signIn) => (signIn.version === undefined ? [] : [[signIn.harness, signIn.version]])))
+    installCloudSignIns: async (signIns, place, given) => {
+      // The version each of the account's devices runs: what a Thread started here runs where the image's isn't interchangeable with it.
+      const versions = { ...Object.fromEntries(signIns.flatMap((signIn) => (signIn.version === undefined ? [] : [[signIn.harness, signIn.version]]))), ...given }
       if (Object.keys(versions).length) await late.runtimePins?.suggest(versions).catch((error: Error) => hostWarn("runtimes", "the account's harness versions weren't kept", { error: error.message }))
       const installed = await installCloudSignIns(providerHost.accountCapabilities, signIns, place)
       machineSignIns = installed
