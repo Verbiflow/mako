@@ -619,6 +619,23 @@ export const viewer = {
     if (document?.kind === "transcript") void viewer.readTranscript(document.id)
   },
 
+  /**
+   * Open `path` in a tab of its own, as ⌘Enter does: what the focused pane previews now stays as a kept tab, and the
+   * file opened is kept too, so the next file opened doesn't replace it.
+   */
+  openInNewTab(path: string, line?: number) {
+    const state = viewerStore.get()
+    const focused = state.panes.find((pane) => pane.id === state.focusedPaneId) ?? state.panes[0]
+    const preview = focused?.tabIds.find((id) => state.documents[id] && !state.documents[id].pinned)
+    if (preview) viewer.pin(preview)
+    const opening = viewer.open(path, line)
+    const placed = Object.values(viewerStore.get().documents).find(
+      (document) => document.kind === "file" && document.path === path && !document.threadPath && !document.liveId
+    )
+    if (placed) viewer.pin(placed.id)
+    return opening
+  },
+
   pin(id: string) {
     const state = viewerStore.get()
     const document = state.documents[id]

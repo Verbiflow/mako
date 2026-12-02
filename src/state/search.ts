@@ -1,5 +1,6 @@
 import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
+import { viewer } from "@/state/viewer"
 import type { SearchOptions, SearchResults } from "@/lib/types"
 import { causeText } from "@/lib/mend"
 
@@ -23,6 +24,8 @@ export interface SearchState {
   running: boolean
   /** The last search didn't come back; its cause is in the log and Search again is the fix. */
   failed: boolean
+  /** Counts every ask to open it, so asking again while it's open puts the caret back in its field. */
+  asked: number
 }
 
 const defaults: SearchOptions = { regex: false, caseSensitive: false, wholeWord: false, threads: true }
@@ -33,6 +36,7 @@ export const searchStore = createStore<SearchState>({
   options: defaults,
   running: false,
   failed: false,
+  asked: 0,
 })
 
 export const useSearch = createHook(searchStore)
@@ -79,7 +83,9 @@ function schedule() {
 export const search = {
   open(seed?: string) {
     if (!hasBridge()) return
-    searchStore.set({ open: true })
+    // Search stands over the agent's tab: a file tab in front of it would hide it, and its keys with it.
+    viewer.showAgent()
+    searchStore.set({ open: true, asked: searchStore.get().asked + 1 })
     if (seed !== undefined) search.setQuery(seed)
   },
 
