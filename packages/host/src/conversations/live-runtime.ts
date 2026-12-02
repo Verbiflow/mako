@@ -361,8 +361,6 @@ export interface Dependencies {
   ): ConversationTools | undefined | Promise<ConversationTools | undefined>
   /** The Thread's values for an agent process about to start; never blocks the start when they can't be had. */
   threadEnvironment?(conversationId: string, title?: string, cwd?: string): Promise<ThreadEnvironment | undefined>
-  /** The harness and model a prompt goes on, which the conversation's next commits name (`CommitAttribution.note`). */
-  commitMaker?(conversationId: string, maker: { harness: string; model?: string }): void
   /** The Threads each conversation's Thread leads (`Agents`). */
   agents?(): ConversationChildren | undefined
   /**
@@ -406,6 +404,8 @@ export interface Dependencies {
   restoreWorktree?(id: string, cwd: string): Promise<void> | undefined
   /** The conversation changed in a way that may let a waiting move go ahead (`LiveConversations.relocation`); called on the write path. */
   settled?(conversationId: string): void
+  /** A turn began: the conversation went to running. */
+  turnStarted?(conversationId: string): void
   /** A turn ended in `cwd`, failed or stopped included. */
   turnEnded?(conversationId: string, cwd: string): void
   /** The attribution journal, which counts what each turn changed (`LiveTurnChanges`); undefined until it opens. */

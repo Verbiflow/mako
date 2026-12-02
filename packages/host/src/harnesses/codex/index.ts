@@ -25,7 +25,6 @@ export const installCodex: ProviderModule = (host, context) => {
   installHarness(host, {
     provider: "codex",
     presentation: codexPresentation,
-    commits: { signs: false, name: "Codex", email: "codex@agents.mako.invalid" },
     diagnostics: {},
     usage: {
       context: implemented("Codex's own reading in `thread/tokenUsage/updated`."),

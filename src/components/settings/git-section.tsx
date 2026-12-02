@@ -34,8 +34,8 @@ export function GitSection() {
 }
 
 /**
- * Whether agents' commits and pull requests name the harness, model and Thread that made them: a `Made-with` trailer,
- * and a co-author for a harness that adds none. Only IDs, never a title. Agents change it through the settings tool too.
+ * Whether agents' commits and pull requests credit Mako: a `Co-authored-by: Mako` trailer, and a line at the end of a
+ * pull request. Harnesses' own credits are left out either way. Agents change it through the settings tool too.
  */
 function AgentCommits() {
   const on = useCommitAttribution((state) => state.on)
@@ -46,11 +46,11 @@ function AgentCommits() {
   return (
     <ListCard>
       <SettingRow
-        title="Name the agent on its commits"
-        description="Each commit and pull request an agent makes says which harness and model made it, and the Thread's ID: Made-with: Mako (Codex gpt-6.1) · Thread 1a2b3c4d."
+        title="Credit Mako in commits and pull requests"
+        description="Agents' commits list Mako's GitHub bot as a co-author, and their pull requests end with “Made with Mako”. You stay the author. Credits from Claude Code, Codex and other harnesses are left out either way."
       >
         <Toggle
-          label="Name the agent on its commits"
+          label="Credit Mako in commits and pull requests"
           on={on}
           onChange={() => void commitAttribution.set(!on)}
         />
