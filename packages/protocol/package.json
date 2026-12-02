@@ -48,7 +48,8 @@
     "./device-control": "./dist/device-control.js",
     "./land-lease": "./dist/land-lease.js",
     "./automations-cloud": "./dist/automations-cloud.js",
-    "./automations-cron": "./dist/automations-cron.js"
+    "./automations-cron": "./dist/automations-cron.js",
+    "./variables": "./dist/variables.js"
   },
   "files": [
     "dist"
