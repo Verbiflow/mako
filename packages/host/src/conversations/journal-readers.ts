@@ -47,6 +47,8 @@ export class JournalReaders {
   private readonly asked = new Map<number, Asked>()
   private next = 0
   private stopped = false
+  /** The first reader started and hasn't answered yet: the others start once it has (`fill`). */
+  private filling = false
   private closing?: Promise<void>
   private readonly retiring = new Set<Promise<number>>()
 
@@ -118,11 +120,20 @@ export class JournalReaders {
     const free = this.readers.reduce<Reader | undefined>((least, reader) => (!least || reader.busy < least.busy ? reader : least), undefined)
     if (free && (free.busy === 0 || this.readers.length >= READERS)) return free
     const reader = this.spawn()
-    // The first read starts every reader, the rest idle until a read comes: a reader takes 100 to 300 ms to load what
-    // it reads with, and a host starting reads its Fins in one at a time, so one reader was warm when 16 windows
-    // opened at once and three started then, each window's journal waiting for them (2026-12-02 bench).
-    if (this.readers.length === 1) while (this.readers.length < READERS) this.idleOut(this.spawn())
+    if (this.readers.length === 1) this.filling = true
     return reader
+  }
+
+  /**
+   * Once the first reader has answered, every other starts, and idles until a read comes: a reader takes 100 to
+   * 300 ms to load what it reads with, and a host starting reads its Fins in one at a time, so one reader was warm
+   * when 16 windows opened at once and three started then, each window's journal waiting for them (2026-12-02
+   * bench). Started with the first, they slowed its read.
+   */
+  private fill(): void {
+    if (!this.filling || this.stopped) return
+    this.filling = false
+    while (this.readers.length < READERS) this.idleOut(this.spawn())
   }
 
   private spawn(): Reader {
@@ -179,6 +190,7 @@ export class JournalReaders {
     reader.busy = Math.max(0, reader.busy - 1)
     if (!reader.busy) reader.worker.unref()
     if (!reader.busy) this.idleOut(reader)
+    this.fill()
     if ("error" in outcome) return asked.reject(new Error(`A journal reader couldn't read it: ${outcome.error}`))
     if ("scan" in outcome) return asked.scanned ? asked.scanned(outcome.scan) : asked.reject(new Error("The reader answered a read with a scan."))
     const { rows } = outcome

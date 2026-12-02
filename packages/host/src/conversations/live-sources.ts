@@ -118,6 +118,9 @@ export class LiveSources {
   private readonly newestReads = new Map<string, Promise<ThreadPage | null>>()
   /** Windows waiting for a history's newest page (`newestBase`), and what waits for there to be none (`windowsAnswered`). */
   private windowsAsking = 0
+  /** Since when some window has waited for a newest page (`windowsAsking`), and some window has read or waited at all. */
+  private askingSince = 0
+  private windowsSince = 0
   private readonly windowsQuiet: (() => void)[] = []
 
   constructor(access: SourcesAccess) {
@@ -515,6 +518,7 @@ export class LiveSources {
   async newestBase(source: BaseSource): Promise<ThreadPage | null> {
     const { dependencies } = this.access
     const path = this.located(source)
+    this.windowsBegin()
     this.windowsAsking += 1
     try {
       const staleHistory = dependencies.staleHistory
@@ -549,30 +553,44 @@ export class LiveSources {
   }
 
   /**
-   * Resolves once no window waits for a history's newest page (`newestBase`), or after `WINDOWS_FIRST_MS` however
-   * many still do: a person opening one Thread after another never holds a whole read back for long.
+   * Resolves once no window waits for a history's newest page (`newestBase`), or once windows have waited
+   * `WINDOWS_FIRST_MS` since they began: a window whose page never comes, or a person opening Thread after Thread,
+   * holds whole reads back that long at most, not that long for each page.
    */
   windowsAnswered(): Promise<void> {
-    return this.windowsQuietFor(() => this.windowsAsking === 0)
+    return this.windowsQuietFor(() => this.windowsAsking === 0, () => this.askingSince)
   }
 
   /** `windowsAnswered`, and no window reading a conversation in either (`windowSnapshot`): what bulk read-ins wait for. */
   windowsDone(): Promise<void> {
-    return this.windowsQuietFor(() => this.windowsAsking === 0 && this.personReads === 0)
+    return this.windowsQuietFor(() => this.windowsAsking === 0 && this.personReads === 0, () => this.windowsSince)
   }
 
-  private windowsQuietFor(quiet: () => boolean): Promise<void> {
-    if (quiet()) return Promise.resolve()
-    const until = performance.now() + WINDOWS_FIRST_MS
+  private windowsBegin(): void {
+    const now = performance.now()
+    if (this.windowsAsking === 0) this.askingSince = now
+    if (this.windowsAsking === 0 && this.personReads === 0) this.windowsSince = now
+  }
+
+  private windowsQuietFor(quiet: () => boolean, since: () => number): Promise<void> {
+    const due = () => since() + WINDOWS_FIRST_MS - performance.now()
+    if (quiet() || due() <= 0) return Promise.resolve()
     return new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, WINDOWS_FIRST_MS)
-      timer.unref?.()
-      const wait = () => {
-        if (!quiet() && performance.now() < until) return void this.windowsQuiet.push(wait)
-        clearTimeout(timer)
-        resolve()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let queued = false
+      const check = () => {
+        queued = false
+        if (timer) clearTimeout(timer)
+        const left = due()
+        if (quiet() || left <= 0) return resolve()
+        // Not unref'd: the work waiting here is what keeps the host going, and the wait is bounded.
+        timer = setTimeout(check, left)
+        if (!queued) {
+          queued = true
+          this.windowsQuiet.push(() => { if (queued) check() })
+        }
       }
-      this.windowsQuiet.push(wait)
+      check()
     })
   }
 
@@ -767,6 +785,7 @@ export class LiveSources {
    * once it lands the conversation's next revision says its history changed, which the window reads again.
    */
   async windowSnapshot(id: string): Promise<LiveSnapshot | null> {
+    this.windowsBegin()
     this.personReads += 1
     this.personReadAt = performance.now()
     try {
