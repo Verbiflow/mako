@@ -3,8 +3,8 @@ import { join } from "node:path"
 import { hiddenValue, REDACT_MIN_CHARS, VARIABLE_NAME } from "@mako/protocol/variables"
 
 /*
- * The values of the person's environment variables (`@mako/protocol/variables`) this host holds, in memory only, for
- * two uses: the processes it starts for a Thread get them in their environment (`threadVariables`, read by
+ * The values of the person's environment variables (`@mako/protocol/variables`) a host holds, in memory only, for two
+ * uses: the processes it starts for a Thread get them in their environment (`ThreadEnvironment.variables`, applied by
  * `applyThreadEnvironment`), and everything it records or shows of a conversation has them hidden (`redactHeld`).
  *
  * On a cloud machine they're the files its agent placed (`/run/mako/secrets/borrow/vars`, one per name), which every
@@ -12,38 +12,17 @@ import { hiddenValue, REDACT_MIN_CHARS, VARIABLE_NAME } from "@mako/protocol/var
  * Thread of a project the person turned on here. Nothing here is ever written anywhere, answered or logged.
  */
 
-type Held = { name: string; value: string }
-
-const byThread = new Map<string, Record<string, string>>()
-let placed: Held[] = []
-
-/** Keeps the values a Thread's processes get, replacing what it held; none forgets them. */
-export function holdThreadVariables(thread: string, values: Record<string, string>): void {
-  if (Object.keys(values).length) byThread.set(thread, { ...values })
-  else byThread.delete(thread)
-}
-
-/** The values a Thread's processes get, as the account last gave them to this host. */
-export function threadVariables(thread: string | undefined): Record<string, string> {
-  return thread ? { ...(byThread.get(thread) ?? {}) } : {}
-}
-
-/** Every value this host holds now: what its Threads were given, and what its machine's agent placed. */
-export function heldValues(): Held[] {
-  const all = [...placed]
-  for (const values of byThread.values()) for (const [name, value] of Object.entries(values)) all.push({ name, value })
-  return all
-}
+export type HeldValue = { name: string; value: string }
+type Held = HeldValue
 
 /** The variables' folder on a cloud machine: the agent's (`shell.sh` reads the same). */
 export const MACHINE_VARIABLES_DIR = join(process.env.MAKO_BORROW_DIR ?? "/run/mako/secrets/borrow", "vars")
 
-/** Reads the machine's placed variables again: each file a name, its content the value. */
+/** Reads a machine's placed variables: each file a name, its content the value. */
 export async function readPlacedVariables(dir = MACHINE_VARIABLES_DIR): Promise<Held[]> {
   const names: string[] = await readdir(dir).catch(() => [])
   const read = await Promise.all(names.filter((name) => VARIABLE_NAME.test(name)).map(async (name): Promise<Held> => ({ name, value: await readFile(join(dir, name), "utf8").catch(() => "") })))
-  placed = read.filter((each) => each.value.length > 0)
-  return placed
+  return read.filter((each) => each.value.length > 0)
 }
 
 /** Names only, for an agent's tool: the variables placed on this machine now. */
@@ -51,15 +30,44 @@ export async function placedVariableNames(dir = MACHINE_VARIABLES_DIR): Promise<
   return (await readPlacedVariables(dir)).map((each) => each.name).sort()
 }
 
-/**
- * Keeps the machine's placed values current while the host runs: read now and every `everyMs`, so a value changed in
- * Settings is hidden from the next update within that. Returns how to stop.
- */
-export function followPlacedVariables(dir = MACHINE_VARIABLES_DIR, everyMs = 2_000): () => void {
-  void readPlacedVariables(dir)
-  const timer = setInterval(() => void readPlacedVariables(dir), everyMs)
-  timer.unref()
-  return () => clearInterval(timer)
+/** What one host holds: each Thread's values on a Mac, and its machine's placed ones on a cloud machine. */
+export class VariableValues {
+  readonly #byThread = new Map<string, Record<string, string>>()
+  #placed: Held[] = []
+
+  /** Keeps the values a Thread's processes get, replacing what it held; none forgets them. */
+  hold(thread: string, values: Record<string, string>): void {
+    if (Object.keys(values).length) this.#byThread.set(thread, { ...values })
+    else this.#byThread.delete(thread)
+  }
+
+  /** The values a Thread's processes get, as the account last gave them to this host. */
+  of(thread: string | undefined): Record<string, string> {
+    return thread ? { ...(this.#byThread.get(thread) ?? {}) } : {}
+  }
+
+  /** Every value this host holds now: what its Threads were given, and what its machine's agent placed. */
+  held(): Held[] {
+    const all = [...this.#placed]
+    for (const values of this.#byThread.values()) for (const [name, value] of Object.entries(values)) all.push({ name, value })
+    return all
+  }
+
+  /** Reads the machine's placed values again. */
+  async readPlaced(dir = MACHINE_VARIABLES_DIR): Promise<void> {
+    this.#placed = await readPlacedVariables(dir)
+  }
+
+  /**
+   * Keeps the machine's placed values current while the host runs: read now and every `everyMs`, so a value changed in
+   * Settings is hidden from the next update within that. Returns how to stop.
+   */
+  followPlaced(dir = MACHINE_VARIABLES_DIR, everyMs = 2_000): () => void {
+    void this.readPlaced(dir)
+    const timer = setInterval(() => void this.readPlaced(dir), everyMs)
+    timer.unref()
+    return () => clearInterval(timer)
+  }
 }
 
 /**
@@ -68,7 +76,7 @@ export function followPlacedVariables(dir = MACHINE_VARIABLES_DIR, everyMs = 2_0
  * the JSON a conversation keeps, which is what anything recorded or shown of it is: each value is found as it's written
  * inside a JSON string, escaped as JSON escapes it, and replaced by its hidden form written the same way.
  */
-export function redactHeld<T>(value: T, held: readonly Held[] = heldValues()): T {
+export function redactHeld<T>(value: T, held: readonly Held[]): T {
   const values = held.filter((each) => each.value.length >= REDACT_MIN_CHARS)
   if (!values.length) return value
   const text = JSON.stringify(value)

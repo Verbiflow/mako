@@ -3,8 +3,9 @@ import { z } from "zod"
 import type { Git } from "@mako/git"
 import { variableNameProblem, variableValueProblem, VARIABLE_PRECEDENCE, type VariableListing, type VariablePut, type VariableScope, type VariablesAnswer, type VariablesTaken } from "@mako/protocol/variables"
 import { hostWarn } from "../base/host-log.js"
+import { localWords } from "@mako/protocol/computer-words"
 import type { MethodTable } from "../base/methods.js"
-import { holdThreadVariables, placedVariableNames } from "../base/variable-values.js"
+import { placedVariableNames, type VariableValues } from "../base/variable-values.js"
 import type { ProjectVariableRemove, ProjectVariableRow, ProjectVariablesView, ProjectVariableWrite } from "../contracts/project-variables.js"
 import { projectRoot } from "./thread-recipe.js"
 
@@ -29,6 +30,8 @@ export interface VariablesStore {
 
 export type ProjectVariablesOptions = {
   git: Git
+  /** What this host holds of the values: each Thread's, for its processes and to hide them in what's recorded. */
+  values: VariableValues
   /** The account's store and this device's ID, or why there's none now. */
   account(): Promise<{ store: VariablesStore; device: string | undefined } | { blocked: "signed-out" | "no-cloud" }>
   /** The project's GitHub repository, which the account knows it by; throws for a folder it can't. */
@@ -111,31 +114,38 @@ export class ProjectVariables {
   }
 
   /**
-   * Brings a Thread's values into memory for its processes when its project is on here (`holdThreadVariables`); off,
-   * it holds none. Never throws: a Thread whose values can't be taken now starts with what was held, and says why in
-   * the log, never with a value.
+   * A Thread's values for its processes when its project is on here, held in this host's memory (`VariableValues`);
+   * off, none. Never throws: a Thread whose values can't be taken now starts with what was held, and the log says why,
+   * never with a value.
    */
-  async prepare(checkout: string, thread: string): Promise<void> {
+  async prepare(checkout: string, thread: string): Promise<Record<string, string>> {
+    const values = this.#options.values
+    const none = () => {
+      values.hold(thread, {})
+      return {}
+    }
     try {
       const project = await projectRoot(this.#options.git, checkout)
       const repository = await this.#options.repositoryOf(project).catch(() => undefined)
-      if (!repository) return holdThreadVariables(thread, {})
+      if (!repository) return none()
       const known = this.#here.get(repository)
-      if (known === false) return holdThreadVariables(thread, {})
-      if (this.#now() - (this.#taken.get(thread) ?? -Infinity) < TAKE_FRESH_MS) return
+      if (known === false) return none()
+      if (this.#now() - (this.#taken.get(thread) ?? -Infinity) < TAKE_FRESH_MS) return values.of(thread)
       const account = await this.#options.account()
-      if ("blocked" in account) return holdThreadVariables(thread, {})
+      if ("blocked" in account) return none()
       if (known === undefined) {
         const answer = await withDeadline(account.store.list(repository), TAKE_WAIT_MS)
         const here = account.device !== undefined && (answer?.local?.devices.includes(account.device) ?? false)
         this.#here.set(repository, here)
-        if (!here) return holdThreadVariables(thread, {})
+        if (!here) return none()
       }
       const taken = await withDeadline(account.store.take(repository, thread), TAKE_WAIT_MS)
       this.#taken.set(thread, this.#now())
-      holdThreadVariables(thread, taken.variables)
+      values.hold(thread, taken.variables)
+      return values.of(thread)
     } catch (error) {
-      hostWarn("variables", "a Thread's variables weren't taken; it starts with what this Mac held", { thread, error: error instanceof Error ? error.message : String(error) })
+      hostWarn("variables", "a Thread's variables weren't taken; it starts with what this host held", { thread, error: error instanceof Error ? error.message : String(error) })
+      return values.of(thread)
     }
   }
 
@@ -208,10 +218,10 @@ export function registerVariableTools(server: McpServer, deps: { onMachine: bool
         const cwd = deps.cwd(conversationId())
         if (!cwd || !deps.variables) return text("This Mako keeps no project variables.")
         const view = await deps.variables.view(cwd)
-        if (view.state !== "ready" && view.state !== "no-repository") return text("The account's variables can't be read from this Mac now.")
+        if (view.state !== "ready" && view.state !== "no-repository") return text(localWords("The account's variables can't be read from this Mac now."))
         const listed = view.variables.filter((row) => !row.overridden && (row.scope !== "thread")).map((row) => `${row.name} (${row.scope === "personal" ? "the person's own" : "this project's"})`)
         if (!listed.length) return text("No variables are set for this project. The person adds them in Settings › Projects › Environment.")
-        return text(`${listed.join(", ")}. ${view.here ? "Every new process of this Thread on this Mac has them." : "They reach this project's cloud Threads; this Mac's Threads get them once the person turns the project on here in Settings."}`)
+        return text(`${listed.join(", ")}. ${localWords(view.here ? "Every new process of this Thread on this Mac has them." : "They reach this project's cloud Threads; this Mac's Threads get them once the person turns the project on here in Settings.")}`)
       } catch (error) {
         return text(`The variables couldn't be listed: ${error instanceof Error ? error.message : String(error)}`)
       }

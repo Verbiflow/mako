@@ -78,7 +78,7 @@ export function VariablesPart({ root }: { root: string }) {
       ) : !adding ? (
         <Row>
           <p className="text-label leading-relaxed text-faint">
-            None yet. Add an API key or a setting, and every Thread of {view.project.split("/").at(-1)} gets it in its environment, on a cloud machine and{view.here ? " on this Mac" : localWords(" on this Mac once it’s on below")}.
+            None yet. Add an API key or a setting, and every Thread of {view.project.split("/").at(-1)} gets it in its environment, on a cloud machine and{localWords(view.here ? " on this Mac" : " on this Mac once it’s on below")}.
           </p>
         </Row>
       ) : null}

@@ -213,7 +213,7 @@ export interface WorkspacesDeps {
   /** The host's probe child (`childProcessReader`), which reads the apps' processes too; one of its own without it. */
   probes?: ProcessReader
   /** Brings a Thread's variables into this host's memory before its processes start (`ProjectVariables.prepare`). */
-  variables?: (checkout: string, thread: ThreadId) => Promise<void>
+  variables?: (checkout: string, thread: ThreadId) => Promise<Record<string, string>>
 }
 
 export function openWorkspaces(deps: WorkspacesDeps): Workspaces {

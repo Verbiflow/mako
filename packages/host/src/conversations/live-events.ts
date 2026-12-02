@@ -368,7 +368,7 @@ export class LiveEvents {
     )
     // The person's variables this host holds are hidden in everything a conversation records and shows: what its
     // agent printed of one reads as its name. Every harness's updates come through here.
-    const updates = redactHeld(given)
+    const updates = redactHeld(given, this.access.dependencies.heldValues?.() ?? [])
     const prepared = updates.flatMap((item) => {
       try {
         return this.parts.assets.prepare(item)

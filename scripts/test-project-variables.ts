@@ -14,7 +14,7 @@ import { promisify } from "node:util"
 import { Git } from "@mako/git"
 import type { VariableListing, VariablePut, VariableScope } from "@mako/protocol/variables"
 import { hiddenValue } from "@mako/protocol/variables"
-import { holdThreadVariables, heldValues, placedVariableNames, readPlacedVariables, redactHeld, threadVariables } from "@mako/host/base/variable-values"
+import { VariableValues, placedVariableNames, redactHeld } from "@mako/host/base/variable-values"
 import { ProjectVariables, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "@mako/host/workspaces/project-variables"
 import { applyThreadEnvironment } from "@mako/host/workspaces/thread-environment"
 import { HostMethods } from "@mako/host/transport/methods"
@@ -38,7 +38,7 @@ const git = new Git()
 after(() => git.close())
 const REPOSITORY = "https://github.com/acme/shop"
 const DEVICE = "device-mac"
-/** Values that must never come back out of anything here but `threadVariables` and a process's environment. */
+/** Values that must never come back out of anything here but a Thread's held values and its processes' environment. */
 const VALUES = { project: "project-secret-41c9a7", personal: "personal-secret-8d2f10", thread: "thread-secret-c03e55", replaced: "replaced-secret-77ab21" }
 
 /** The account in memory, as the gateway keeps it: listings without values, values only to a device turned on. */
@@ -86,8 +86,8 @@ async function checkout(): Promise<string> {
   return root
 }
 
-function variablesFor(account: ReturnType<typeof memoryAccount>, now = () => Date.now()) {
-  return new ProjectVariables({ git, account: async () => ({ store: account.store, device: DEVICE }), repositoryOf: async () => REPOSITORY, now })
+function variablesFor(account: ReturnType<typeof memoryAccount>, now = () => Date.now(), values = new VariableValues()) {
+  return new ProjectVariables({ git, values, account: async () => ({ store: account.store, device: DEVICE }), repositoryOf: async () => REPOSITORY, now })
 }
 
 /** Nothing in `text` (a view, an answer, an update as JSON) holds any of the test's values. */
@@ -136,19 +136,21 @@ test("the window's methods, through the host's method table and its argument sch
 test("a Thread here of a project turned on gets the values in its processes' environment; off, none", async () => {
   const account = memoryAccount()
   let clock = 1_000_000
-  const variables = variablesFor(account, () => clock)
+  const values = new VariableValues()
+  const variables = variablesFor(account, () => clock, values)
   const root = await checkout()
   await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.project })
   await variables.write(root, { name: "MY_KEY", scope: "personal", value: VALUES.personal })
-  await variables.prepare(root, LOCAL_THREAD)
-  assert.deepEqual(threadVariables(LOCAL_THREAD), {}, "off for this Mac: nothing is taken")
+  assert.deepEqual(await variables.prepare(root, LOCAL_THREAD), {}, "off for this Mac: nothing is taken")
   assert.equal(account.takes(), 0)
+  assert.deepEqual(values.held(), [])
 
   await variables.setHere(root, true)
-  await variables.prepare(root, LOCAL_THREAD)
-  assert.deepEqual(threadVariables(LOCAL_THREAD), { MY_KEY: VALUES.personal, SHOP_KEY: VALUES.project })
+  const taken = await variables.prepare(root, LOCAL_THREAD)
+  assert.deepEqual(taken, { MY_KEY: VALUES.personal, SHOP_KEY: VALUES.project })
+  assert.deepEqual(values.of(LOCAL_THREAD), taken, "held in this host's memory, to hide them too")
   const env: NodeJS.ProcessEnv = {}
-  applyThreadEnvironment(env, { thread: ThreadIdSchema.parse(LOCAL_THREAD), app: AppKeySchema.parse("folder-0000000000000000"), host: "shop.thread.localhost", port: 20_000, ports: 10, dataDir: join(scratch, "data"), values: { PORT: "20000", SHOP_KEY: "the recipe's own" } })
+  applyThreadEnvironment(env, { thread: ThreadIdSchema.parse(LOCAL_THREAD), app: AppKeySchema.parse("folder-0000000000000000"), host: "shop.thread.localhost", port: 20_000, ports: 10, dataDir: join(scratch, "data"), values: { PORT: "20000", SHOP_KEY: "the recipe's own" }, variables: taken })
   assert.equal(env.MY_KEY, VALUES.personal)
   assert.equal(env.SHOP_KEY, "the recipe's own", "the recipe's values win a name they share")
   assert.equal(env.MAKO_THREAD_VARIABLES, "MY_KEY,SHOP_KEY")
@@ -161,38 +163,39 @@ test("a Thread here of a project turned on gets the values in its processes' env
   assert.equal(account.takes(), 1, "a burst of starts takes once")
   await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.replaced })
   clock += 10_000
-  await variables.prepare(root, LOCAL_THREAD)
-  assert.equal(threadVariables(LOCAL_THREAD).SHOP_KEY, VALUES.replaced, "a replaced value reaches the next process")
+  assert.equal((await variables.prepare(root, LOCAL_THREAD)).SHOP_KEY, VALUES.replaced, "a replaced value reaches the next process")
 
   await variables.setHere(root, false)
-  await variables.prepare(root, LOCAL_THREAD)
-  assert.deepEqual(threadVariables(LOCAL_THREAD), {}, "turned off, it holds none")
+  assert.deepEqual(await variables.prepare(root, LOCAL_THREAD), {}, "turned off, it holds none")
+  assert.deepEqual(values.held(), [])
 })
 
 test("every held value is hidden in a conversation's updates, however deep, and an update without one is the same object", () => {
-  holdThreadVariables("t-redact", { DB_PASSWORD: VALUES.thread, SHORT: "abc" })
-  const update = { kind: "tool", id: "1", input: { command: `psql --password ${VALUES.thread}` }, output: [{ text: `ok ${VALUES.thread} abc` }], at: 1 }
-  const hidden = redactHeld(update)
+  const values = new VariableValues()
+  values.hold(LOCAL_THREAD, { DB_PASSWORD: VALUES.thread, SHORT: "abc", QUOTED: 'say "hi"\\there' })
+  const update = { kind: "tool", id: "1", input: { command: `psql --password ${VALUES.thread}` }, output: [{ text: `ok ${VALUES.thread} abc` }, { text: 'and say "hi"\\there' }], at: 1 }
+  const hidden = redactHeld(update, values.held())
   assert.equal(hidden.input.command, `psql --password ${hiddenValue("DB_PASSWORD")}`)
   assert.equal(hidden.output[0]!.text, `ok ${hiddenValue("DB_PASSWORD")} abc`, "a value too short to hide stays")
+  assert.equal(hidden.output[1]!.text, `and ${hiddenValue("QUOTED")}`, "a value JSON escapes is found as written")
   holdsNoValue(JSON.stringify(hidden), "the hidden update")
   const plain = { kind: "text", text: "nothing secret here" }
-  assert.equal(redactHeld(plain), plain)
-  assert.ok(heldValues().some((each) => each.name === "DB_PASSWORD"))
-  holdThreadVariables("t-redact", {})
-  assert.equal(redactHeld(update), update, "nothing held, nothing changes")
+  assert.equal(redactHeld(plain, values.held()), plain)
+  values.hold(LOCAL_THREAD, {})
+  assert.equal(redactHeld(update, values.held()), update, "nothing held, nothing changes")
 })
 
-test("on a cloud machine, the values its agent placed are hidden too, and its agents' tool names them, never a value", async () => {
+test("on a cloud machine, the values its agent placed are hidden too, and named, never shown", async () => {
   const dir = join(scratch, "machine-vars")
   await mkdir(dir, { recursive: true })
   await writeFile(join(dir, "STRIPE_KEY"), VALUES.project)
   await writeFile(join(dir, "not a name"), "ignored")
-  await readPlacedVariables(dir)
-  assert.equal(redactHeld(`key=${VALUES.project}`), `key=${hiddenValue("STRIPE_KEY")}`)
+  const values = new VariableValues()
+  await values.readPlaced(dir)
+  assert.equal(redactHeld(`key=${VALUES.project}`, values.held()), `key=${hiddenValue("STRIPE_KEY")}`)
   assert.deepEqual(await placedVariableNames(dir), ["STRIPE_KEY"])
-  await readPlacedVariables(join(scratch, "none"))
-  assert.equal(redactHeld(`key=${VALUES.project}`), `key=${VALUES.project}`)
+  await values.readPlaced(join(scratch, "none"))
+  assert.equal(redactHeld(`key=${VALUES.project}`, values.held()), `key=${VALUES.project}`)
 })
 
 test("the agents' environment_variables tool answers names and scopes, never a value", async () => {

@@ -25,7 +25,7 @@ import type { HostMethods, RoutedCall, startWebHost } from "./transport/index.js
 import type { HostJobs, JobDemand } from "./base/host-jobs.js"
 import type { Foreground } from "./base/foreground.js"
 import { heavy } from "./base/heavy-packages.js"
-import { followPlacedVariables } from "./base/variable-values.js"
+import { VariableValues } from "./base/variable-values.js"
 import type { HostWork } from "./base/event-loop.js"
 import { Admission } from "./base/admission.js"
 import { readPower } from "./base/power.js"
@@ -577,10 +577,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // A project's environment variables in the account: Settings lists, writes and deletes them, and a Thread here of a
   // project the person turned on here gets their values for its processes, in memory. Only a person's own Mac; a cloud
   // machine's host reads its agent's placed values only to hide them in what it records.
+  const variableValues = new VariableValues()
   const projectVariables = fixtureDesk || config.machineAgentFd !== undefined
     ? undefined
     : new ProjectVariables({
         git,
+        values: variableValues,
         account: async () => {
           const cloud = late.cloud
           if (!cloud?.variables) return { blocked: "signed-out" as const }
@@ -590,7 +592,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         },
         repositoryOf: async (folder) => (await folderRepository(git, folder)).url,
       })
-  if (config.machineAgentFd !== undefined && onLinux()) followPlacedVariables()
+  if (config.machineAgentFd !== undefined && onLinux()) variableValues.followPlaced()
   const workspaces = openWorkspaces({
     git,
     probes,
@@ -1427,6 +1429,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   catalog.start()
   trace("catalog starting")
   const opened = await openConversations({
+    heldValues: () => variableValues.held(),
     harnessProcesses: () => children.processes(),
     history: () => late.history,
     // Routing asks the person's utility model, which opens with Git's methods below: until then, nothing to offer.
