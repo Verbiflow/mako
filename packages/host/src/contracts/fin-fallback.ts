@@ -242,6 +242,17 @@ export function limitNoticeId(facts: Pick<LimitFacts, "harness" | "account" | "u
 
 const RESET_MINUTE = 60_000
 
+/**
+ * The episode a reading of a limit belongs to: a kept notice's, for the same account and a reset `sameReset` takes as
+ * its own, else the reading's own (`limitNoticeId`). Rounding alone can't make two readings one: either side of a half
+ * minute, 13:00:29.500 from a harness's words and 13:00:30.478 from its account round to two minutes.
+ */
+export function episodeId(kept: readonly { id: string; until?: number }[], facts: Pick<LimitFacts, "harness" | "account" | "until">, now: number): string {
+  const own = limitNoticeId(facts, now)
+  if (facts.until === undefined) return own
+  return kept.find((notice) => notice.until !== undefined && sameReset(notice.until, facts.until) && limitNoticeId({ ...facts, until: notice.until }, now) === notice.id)?.id ?? own
+}
+
 /** Whether two readings name the one reset (`limitNoticeId`): within a minute of each other, or both none. */
 export function sameReset(a: number | undefined, b: number | undefined): boolean {
   return a === b || (a !== undefined && b !== undefined && Math.abs(a - b) < RESET_MINUTE)

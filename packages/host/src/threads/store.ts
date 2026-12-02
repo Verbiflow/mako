@@ -1388,13 +1388,17 @@ export class ThreadStore {
     this.syncVersion()
     const known = this.depth === 0 ? this.limitNoticesSeen.get(root) : undefined
     if (known !== undefined) return known ?? undefined
-    const rows = this.sql("SELECT record FROM limit_notices WHERE root_thread = ?").all(root).flatMap((row) => {
+    const notice = this.limitNoticesOf(root).filter((notice) => !notice.seen && !notice.gathering).sort((a, b) => b.at - a.at)[0]
+    if (this.depth === 0) this.limitNoticesSeen.set(root, notice ?? null)
+    return notice
+  }
+
+  /** Tree `root`'s notices, said or gathering. */
+  limitNoticesOf(root: string): LimitNotice[] {
+    return this.sql("SELECT record FROM limit_notices WHERE root_thread = ?").all(root).flatMap((row) => {
       const parsed = LimitNoticeSchema.safeParse(JSON.parse(RecordRowSchema.parse(row).record))
       return parsed.success ? [parsed.data] : []
     })
-    const notice = rows.filter((notice) => !notice.seen && !notice.gathering).sort((a, b) => b.at - a.at)[0]
-    if (this.depth === 0) this.limitNoticesSeen.set(root, notice ?? null)
-    return notice
   }
 
   /** Every tree's notices, said or gathering: what a host picks up from the last. */

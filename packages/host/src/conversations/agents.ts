@@ -14,7 +14,7 @@ import type { AgentToolRole, WaitSubscription } from "../contracts/agent-tools.j
 import type { Waiting } from "../contracts/notifications.js"
 import { finMovedText, finResumedText, worktreeRemadeText, worktreeRemadeWords } from "../contracts/resume-account.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
-import { isLimitAsk, limitNoticeId, limitNoticeLine, limitNoticeWords, movedLine, movedWords, outOfAccountsLine, placeKey, sameReset, stepKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackStep, type FinMove } from "../contracts/fin-fallback.js"
+import { episodeId, isLimitAsk, limitNoticeLine, limitNoticeWords, movedLine, movedWords, outOfAccountsLine, placeKey, sameReset, stepKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackStep, type FinMove } from "../contracts/fin-fallback.js"
 import { errorMessage } from "../base/error-message.js"
 import { insideOf, under, within } from "../base/path-style.js"
 import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } from "../contracts/fin-overlap.js"
@@ -6311,7 +6311,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   /**
    * A limit touched Fin `fin` of a tree: the tree's one notice gathers it (`NOTICE_GATHER_MS`), then says what ran out,
    * until when, what moved where and what waits. A moved Fin says nothing of its own; `to` is where it went, none for
-   * one with nowhere to go. One notice per account and reset (`limitNoticeId`). Kept as it happens, in the same step as
+   * one with nowhere to go. One notice per account and reset (`episodeId`). Kept as it happens, in the same step as
    * the move: a host that stops while it gathers leaves it to the next (`resume`).
    */
   private noteLimit(fin: string, limit: { harness: string; account?: string; until?: number }, to?: string, apex = false, held = false): boolean {
@@ -6320,7 +6320,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const { harness, account, until } = limit
     const root = this.rootOf(fin)
     const now = this.now()
-    const id = this.limits.get(root)?.id ?? limitNoticeId(limit, now)
+    // The episode's notice whichever reading of its reset came first: the Fins' from words, the Apex's to the millisecond.
+    const id = this.limits.get(root)?.id ?? episodeId(store.limitNoticesOf(root), limit, now)
     const first = { id, fin, harness, line: "", at: now, ...(until !== undefined && { until }), gathering: { ...(account && { account }), moved: [], stopped: 0 } }
     if (!store.gatherLimitNotice(root, first, to, apex, held)) {
       // Said already, and put away when nothing waited on it: a Fin that waits now brings it back, with the reset.
