@@ -1995,12 +1995,11 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 
 .review-request {
   background: var(--raised);
-  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 
+/* A tone up from the transcript, no outline; the findings inside part by a hairline, as a table's rows do. */
 .review-card {
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  background: var(--raised);
 }
 
 /* Not `> * + *`: no rule may have `*` after a sibling combinator (see `.mako-prose > *`). */
@@ -2045,7 +2044,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   color: var(--faint);
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  background: var(--fill-hover);
 }
 
 .review-priority[data-priority="0"] {

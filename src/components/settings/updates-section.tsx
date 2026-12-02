@@ -339,7 +339,7 @@ export function UpdatesSection() {
               </div>
               <IfCanChooseFolder>
                 <Action
-                  tone="outline"
+                  tone="tonal"
                   disabled={busy || building || pending}
                   onClick={() => void application.selectSource()}
                 >
@@ -465,7 +465,7 @@ export function UpdatesSection() {
           )}
           {ready && (
             <Action
-              tone={unsure ? "outline" : "solid"}
+              tone={unsure ? "tonal" : "solid"}
               size="md"
               disabled={busy || pending}
               onClick={() => void application.request("install")}
@@ -480,7 +480,7 @@ export function UpdatesSection() {
           )}
           {local && !unsure && (building || ready || !nothingToBuild) && (
             <Action
-              tone={ready ? "outline" : "solid"}
+              tone={ready ? "tonal" : "solid"}
               size="md"
               disabled={!installation.source || busy || building || pending}
               onClick={() => void application.build(ready ? undefined : text?.from ?? undefined)}
@@ -491,7 +491,7 @@ export function UpdatesSection() {
           )}
           {alternative && (
             <Action
-              tone="outline"
+              tone="tonal"
               size="md"
               disabled={!installation?.source || busy || pending}
               onClick={() => void application.build(alternative.from)}
@@ -502,7 +502,7 @@ export function UpdatesSection() {
           )}
           {local && installation.source && !building && !ready && (
             <Action
-              tone="outline"
+              tone="tonal"
               size="md"
               disabled={reading || pending}
               onClick={() => void application.checkSource(true)}
@@ -513,7 +513,7 @@ export function UpdatesSection() {
 
           {published && (
             <Action
-              tone={ready ? "outline" : "solid"}
+              tone={ready ? "tonal" : "solid"}
               size="md"
               disabled={
                 release.status === "checking" ||
@@ -530,7 +530,7 @@ export function UpdatesSection() {
           )}
           {installation?.distribution === "development" && (
             <Action
-              tone="outline"
+              tone="tonal"
               size="md"
               onClick={() => runCommand("app.reload-interface")}
             >

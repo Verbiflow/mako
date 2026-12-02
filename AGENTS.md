@@ -4325,8 +4325,10 @@ deliberate action and never rides along with a commit.
   44 px control row and status line, and keep their mic; a Thread's status
   line folds away while the on-screen keyboard is up and comes back as the
   field lets go, New's never; `test:composer-edges-ui` measures each). Hairlines stay
-  for content (a diff's file headers, a table) and controls (an input's or a
-  button's outline). **Every corner is square**, as the fin is: the radius tokens
+  for content (a diff's file headers, a table, an image's edge) and an input's
+  focus; a button is a tint (`Action tone="tonal"`) or bare, never outlined, and
+  `npm run lint` refuses a full `border` class outside the content edges
+  `eslint.config.js` lists. **Every corner is square**, as the fin is: the radius tokens
   (`--radius-*`) are all 0, so panes, rows, tabs, cards, fields, buttons,
   menus, dialogs, toasts, the composer, the prompt bubble and avatars meet
   at square corners. Only what means a dot (status dots, the unread sphere,

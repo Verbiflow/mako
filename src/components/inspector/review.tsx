@@ -47,7 +47,7 @@ export function Annotation({
   )
 
   return (
-    <div className="border-y border-hairline bg-surface/60 px-3 py-1.5">
+    <div className="bg-raised/60 px-3 py-1.5">
       {mine.map((comment) =>
         editing && draft?.id === comment.id ? (
           <Editor key={comment.id} initial={comment.body} />
@@ -133,7 +133,7 @@ function Editor({ initial }: { initial: string }) {
         className="w-full resize-none bg-raised px-2 py-1.5 text-ui leading-relaxed placeholder:text-faint focus:outline-none focus-visible:ring-1 focus-visible:ring-border"
       />
       <div className="mt-1 flex items-center gap-2">
-        <Action tone="outline" onClick={() => review.save(body)}>
+        <Action tone="tonal" onClick={() => review.save(body)}>
           Save
         </Action>
         <Action tone="ghost" onClick={() => review.cancel()}>
@@ -171,7 +171,7 @@ export function GutterAdd({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       className={cn(
         "pressable absolute top-1/2 left-1/2 flex size-4 -translate-x-1/2 -translate-y-1/2",
-        "items-center justify-center bg-raised text-faint ring-1 ring-hairline",
+        "items-center justify-center bg-raised text-faint",
         "transition-colors duration-100 hover:text-foreground"
       )}
     >

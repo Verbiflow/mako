@@ -52,11 +52,11 @@ export function IdentityMenu() {
       {cloud && cloud.status !== "signed-in" && cloud.status !== "unavailable" ? <MakoSignIn state={cloud} /> : null}
       {identity.kind === "none" ? <GitHubConnection /> : null}
 
-      <div className="-mx-1 mt-1 min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-hairline px-1 pt-1 pb-1.5">
+      <div className="-mx-1 mt-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pt-1 pb-1.5">
         <AccountLimits density="menu" />
       </div>
 
-      <div className="border-t border-hairline pt-1.5">
+      <div className="pt-1.5">
         <PauseAllRow />
         <FinishSetup />
         <button
@@ -174,7 +174,7 @@ function MakoSignIn({ state }: { state: Exclude<CloudAccountState, { status: "si
       detail={failure ?? notice?.message ?? "Sign in, or create one, in your browser."}
       tone={failure || notice ? "negative" : undefined}
     >
-      <Action size="xs" tone="outline" disabled={busy === "sign-in"} onClick={() => void cloudAccount.signIn()}>
+      <Action size="xs" tone="tonal" disabled={busy === "sign-in"} onClick={() => void cloudAccount.signIn()}>
         {busy === "sign-in" ? <Spinner /> : null}
         {notice ? "Sign in again" : "Sign in"}
       </Action>

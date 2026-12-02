@@ -89,7 +89,7 @@ function ThreadTitlesRow() {
       {key ? (
         <Toggle label="Title Threads" on={on} onChange={() => void nameThreads(!on)} />
       ) : (
-        <Action tone="outline" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "git#commit-messages" }))}>
+        <Action tone="tonal" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "git#commit-messages" }))}>
           Add a key
         </Action>
       )}

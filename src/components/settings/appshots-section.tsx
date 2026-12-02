@@ -217,7 +217,7 @@ function Grant({ title, description, granted, asking }: { title: string; descrip
           Allowed
         </span>
       ) : (
-        <Action tone="outline" disabled={asking} onClick={() => void requestAppshotPermissions()}>
+        <Action tone="tonal" disabled={asking} onClick={() => void requestAppshotPermissions()}>
           {asking ? "Asking macOS…" : "Allow"}
         </Action>
       )}
@@ -472,7 +472,7 @@ function ChordRecorder({
             onKeyDown={keyDown}
             onKeyUp={keyUp}
             onBlur={() => held.current.down.clear()}
-            className="pressable flex h-7 min-w-32 items-center justify-center bg-raised px-2 ring-1 ring-border"
+            className="pressable flex h-7 min-w-32 items-center justify-center bg-raised px-2"
           >
             {candidate ? <Keys keys={formatChord(candidate)} /> : <span className="text-label text-faint">Press keys</span>}
           </button>

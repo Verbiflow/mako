@@ -137,12 +137,12 @@ export function StorageSection() {
           <span className="flex-1 text-label text-faint">
             {busy === "measuring" || report?.measuring ? <Shimmer text="Measuring…" /> : report?.at ? `Measured ${formatRelative(report.at) === "now" ? "just now" : `${formatRelative(report.at)} ago`}` : ""}
           </span>
-          <Action tone="outline" size="xs" disabled={busy !== null} onClick={() => act("measuring", () => readStorage(true))}>
+          <Action tone="tonal" size="xs" disabled={busy !== null} onClick={() => act("measuring", () => readStorage(true))}>
             <RefreshCwIcon className="size-3" />
             Measure again
           </Action>
           <Action
-            tone="outline"
+            tone="tonal"
             size="xs"
             disabled={busy !== null || report?.collecting === true}
             title="Removes what Mako's collectors find nothing reads anymore, in stores no session has open"
@@ -164,7 +164,7 @@ export function StorageSection() {
           <span className="text-label text-faint">
             {report?.planning ? <Shimmer text="Looking through each Thread's folders…" /> : report?.reclaiming ? <Shimmer text="Removing…" /> : report?.plan ? `Looked ${formatRelative(report.plan.at) === "now" ? "just now" : `${formatRelative(report.plan.at)} ago`}` : ""}
           </span>
-          <Action tone="outline" size="xs" disabled={report?.planning === true || report?.reclaiming === true} onClick={() => settle("What can go wasn't looked at", planStorage)}>
+          <Action tone="tonal" size="xs" disabled={report?.planning === true || report?.reclaiming === true} onClick={() => settle("What can go wasn't looked at", planStorage)}>
             <RefreshCwIcon className="size-3" />
             Look again
           </Action>

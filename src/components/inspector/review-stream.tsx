@@ -354,7 +354,7 @@ function TurnBar({ scope, only, onOnly, away = false }: { scope: TurnScope; only
   const [undo, setUndo] = useState<TurnUndoScope | null>(null)
   const undone = useTurnRequest(scope)?.undone
   return (
-    <div data-turn-bar="" className="flex h-8 shrink-0 items-center gap-2 border-b border-hairline pr-1.5 pl-2.5 text-label">
+    <div data-turn-bar="" className="flex h-8 shrink-0 items-center gap-2 pr-1.5 pl-2.5 text-label">
       <label className="pressable flex min-w-0 cursor-pointer items-center gap-2 text-muted-foreground hover:text-foreground">
         <Toggle label="Only this thread's lines" on={only} onChange={() => onOnly(!only)} />
         <span className="truncate">Only this thread's lines</span>
@@ -442,7 +442,7 @@ function loader(scope: Scope, base: string | undefined, only: boolean): (path: s
 function ScopeMessage({ picker, text }: { picker: ReactNode; text: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-7 shrink-0 items-center gap-2 border-b border-hairline px-1.5 text-label text-faint">{picker}</div>
+      <div className="flex h-7 shrink-0 items-center gap-2 px-1.5 text-label text-faint">{picker}</div>
       <p role="status" className="p-3 text-label text-faint">{text}</p>
     </div>
   )
@@ -904,7 +904,7 @@ function ReviewFiles({ files, workspace, staged, scope, picker, bar, load, write
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-hairline pr-1.5 pl-1.5 text-label">
+      <div className="flex h-8 shrink-0 items-center gap-2 pr-1.5 pl-1.5 text-label">
         {picker}
         {counts ? (
           <TurnCounts files={counts.files} insertions={counts.insertions} deletions={counts.deletions} unsure={counts.unsure} />

@@ -155,14 +155,14 @@ function ThreadLoadingShell({
           <p className="mt-1">{error}</p>
           <div className="mt-3 flex gap-2">
             <Action
-              tone="outline"
+              tone="tonal"
               size="md"
               onClick={() => void threads.view(opening)}
             >
               Retry loading
             </Action>
             <Action
-              tone="outline"
+              tone="tonal"
               size="md"
               onClick={() => threads.closeViewer()}
             >

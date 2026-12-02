@@ -119,7 +119,7 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
             <section key={repository.root} className={cn("flex min-h-0 flex-col", expanded ? grow : "shrink-0")}>
               <button type="button" aria-label={repository.label} aria-expanded={expanded}
                 disabled={Boolean(pending)} title={repository.root}
-                className="pressable group flex h-8 w-full shrink-0 items-center gap-2 border-b border-hairline px-2.5 text-left transition-colors duration-100 hover:bg-fill-hover disabled:cursor-wait"
+                className="pressable group flex h-8 w-full shrink-0 items-center gap-2 px-2.5 text-left transition-colors duration-100 hover:bg-fill-hover disabled:cursor-wait"
                 onClick={() => {
                   if (repository.root === snapshot.root) setCollapsed((value) => !value)
                   else void select(repository.root)
@@ -443,7 +443,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
       )} />
 
       {showDiff ? (
-        <div className="relative flex min-h-0 flex-1 flex-col border-t border-hairline">
+        <div className="relative mt-1 flex min-h-0 flex-1 flex-col">
           {/* Closing from the pane itself, not only from the header: the thing
               you want gone is the thing your pointer is already over. */}
           <div className="flex h-7 shrink-0 items-center gap-1 px-2.5">
@@ -466,7 +466,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
             >
               <WrapTextIcon />
             </IconAction>
-            <span aria-hidden className="mx-1 h-4 w-px bg-hairline" />
+            <span aria-hidden className="w-2" />
             <IconAction
               label="Close the diff"
               size="xs"
@@ -900,7 +900,7 @@ function BranchChip({ onPickFile, onPickCommit }: {
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={4} data-branch-popover className="w-80 max-w-[calc(100vw-1rem)] p-0">
         {branch ? (
-          <div data-git-actions data-repository={root} className="flex h-10 items-center gap-2 border-b border-hairline pr-1.5 pl-3">
+          <div data-git-actions data-repository={root} className="flex h-10 items-center gap-2 pr-1.5 pl-3">
             <span className="tabular min-w-0 flex-1 truncate text-label text-faint">
               {ahead > 0 ? `${ahead} not pushed` : behind > 0 ? `${behind} incoming` : "Up to date"}
             </span>

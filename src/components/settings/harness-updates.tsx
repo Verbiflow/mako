@@ -100,7 +100,7 @@ export function RuntimeRow({
         {view.action ? (
           <Action
             size="xs"
-            tone="outline"
+            tone="tonal"
             disabled={pending || updating}
             aria-label={`${view.action.label} ${info.label ?? harnessLabel(provider)}`}
             onClick={() => void (view.action?.kind === "check" ? check() : runUpdate())}

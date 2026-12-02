@@ -122,7 +122,7 @@ function SideConversationPanel({ conversation, harness, side }: { conversation: 
       ) : null}
 
       <div className="flex items-end gap-2 px-3 pt-1 pb-2.5">
-        <label className="side-panel-field flex min-h-8 min-w-0 flex-1 items-center bg-surface px-2.5 py-1.5 shadow-[inset_0_0_0_1px_var(--hairline)]">
+        <label className="side-panel-field flex min-h-8 min-w-0 flex-1 items-center bg-raised px-2.5 py-1.5">
           <span className="sr-only">{exchanges.length ? "Follow-up side question" : "Side question"}</span>
           <textarea
             ref={field}

@@ -362,7 +362,7 @@ function MediaPreview({ file }: { file: FileContents }) {
   }
   return (
     <div className="flex min-h-56 flex-col items-center justify-center gap-2 p-6 text-center">
-      <span className="flex size-10 items-center justify-center bg-raised text-faint ring-1 ring-hairline ring-inset">
+      <span className="flex size-10 items-center justify-center bg-raised text-faint">
         <FileIcon className="size-4" />
       </span>
       <p className="text-ui font-medium text-muted-foreground">

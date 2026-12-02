@@ -70,7 +70,7 @@ export function SearchView() {
 
   return (
     <div className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-hairline px-2.5">
+      <div className="flex h-11 shrink-0 items-center gap-2 px-2.5">
         <SearchIcon className="size-3.5 shrink-0 text-faint" />
         <input
           ref={input}
@@ -161,7 +161,7 @@ function Summary({
 }) {
   if (query.trim().length < 2) return null
   return (
-    <div className="flex h-6 shrink-0 items-center gap-2 border-b border-hairline px-3 text-label text-faint">
+    <div className="flex h-6 shrink-0 items-center gap-2 px-3 text-label text-faint">
       {running ? (
         <span className=""><Shimmer text="Searching…" /></span>
       ) : results ? (
