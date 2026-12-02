@@ -3632,23 +3632,28 @@ AWS credentials and config file, a token file. The program hears names, counts,
 paths and env names only. A copy is deleted at its time (an hour, at most
 eight), on `d.forget`, and whenever the machine's host starts or stops; a host
 with no vault (a Mac) refuses to copy and points at `d.run` on the device
-(`test-device-copies.ts`). Where the project's cloud access gives the Thread an
+(`test-device-copies.ts`). Where the account's cloud access gives the Thread an
 AWS role (`$MAKO_CLOUD_ACCESS/access.json` lists an `aws` target,
 `MACHINE_CLOUD_ACCESS_ENV`), `d.credential({aws})` refuses, naming the role,
 and asks the device nothing: `aws` already works there. A copy made where no
 role is set says so in its `note`, pointing at Settings › Cloud access.
 
-Settings › Cloud access (`cloud-access.tsx`, the desktop's and a laptop
-browser's) keeps each project's cloud logins in the account
+Settings › Cloud access (`cloud-access.tsx`, one account page on the
+desktop, in a laptop's browser and, laid out for a finger, in a phone's or
+iPad's Settings) keeps the account's cloud connections
 (`contracts/cloud-access.ts`): the account is an OIDC issuer, and a cloud
 (AWS, Google Cloud, Azure, Vault, or any OIDC service) trusts tokens whose
-subject names the project's Threads. The host reads, sets, removes and tests
-them (`mako:cloud-access`, `-save`, `-remove`, `-test`), keeping nothing; a
-browser reaches the same routes through the gateway. The guided setup's
-trust policy, commands and CloudFormation template are pure text from the
-issuer and the project's subjects (`src/lib/cloud-access-setup.ts`,
-`test-cloud-access-setup.ts`); `scripts/cloud-access-ui-screenshots.mjs`
-draws the section from the mock bridge. An environment that issues no
+subject names the account (`account/<a>/*`; Azure's exactly, `account/<a>`).
+A connection is every cloud Thread, Apex and Fin's unless narrowed to some
+projects or Apexes; a Thread uses the narrowest that admits it. The host
+reads, connects, changes, removes and tests them (`mako:cloud-access`,
+`-connect`, `-save`, `-remove`, `-test`), keeping nothing; a browser reaches
+the same routes through the gateway. The guided setup's trust policy,
+commands and CloudFormation template are pure text from the issuer and the
+connection's subjects (`src/lib/cloud-access-setup.ts`,
+`test-cloud-access-setup.ts`); Google's `google.subject` is the token's
+`sub_hash`, as Google caps it at 127 bytes. `scripts/cloud-access-ui-screenshots.mjs`
+draws the page from the mock bridge. An environment that issues no
 cloud logins (`issuer: null`, or a cloud without the route) says only that.
 
 MCP uses top-level await and persistent lexical bindings; first-use documentation
@@ -4841,7 +4846,16 @@ the attention hue. The phone's flat lists name the project beside the title. Ope
 and leaves the rail as it was: its Fins open as tabs beside it, from its hung rows, its Overview or the composer's
 chip. The header's view menu: Group by (Apexes & Threads, Apexes with Fins, By project), Density (Detailed, Compact),
 then Recent and Archived; each its glyph, the one in use lit and checked, ⌥1–4 the four views in that order. The `⋯`
-and the filter repeat none of them. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
+and the filter repeat none of them. In Apexes & Threads and Apexes with Fins, a pinned Apex (Pin in its row's menu)
+leaves the list for a grid of tiles at the section's top (`ApexTile`: its avatar at 34 px, its name under it, its
+row's dot in the corner giving way to its menu under the pointer; three to a row at the rail's width, ⌘1–9 counting
+them first), and opens as its row does. The Apexes header's `⋯` makes folders (`apex-section.tsx`) in a project's row
+language and sorts them Manual, Updated (as last worked, the default) or Created; an Apex is dragged onto a folder's
+header to go in, onto the Apexes title to come out, and under Manual between rows to its place (`apex-drag.ts`; out of
+the rail the drag is the row's own `pressTab`). Folders stand above the Apexes in none; under Manual a new Apex goes
+to the top. All of it is `rail.apexes` (`contracts/apex-places.ts`), kept in prefs and following the account like the
+theme (`account-preferences.ts`); a folded folder is remembered there, and deleting one puts its Apexes back at the
+top level. `test-apex-folders-ui.mjs` and `test-apex-places.ts` hold it. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
 with nothing waiting, unread or given a Status, and not pinned) waits under one "N settled" line at the foot.
 
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's

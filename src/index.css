@@ -2940,7 +2940,9 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   flex-shrink: 0;
 }
 :root[data-tab-dragging],
-:root[data-tab-dragging] * {
+:root[data-tab-dragging] *,
+:root[data-apex-dragging],
+:root[data-apex-dragging] * {
   cursor: grabbing !important;
   user-select: none;
 }

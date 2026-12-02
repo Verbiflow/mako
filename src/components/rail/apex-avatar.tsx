@@ -23,7 +23,7 @@ export function ApexAvatar({ project, size = 16, className }: { project: ApexPro
   const style = { ...(hue !== undefined && { "--avatar-hue": hue }), width: size, height: size } as CSSProperties
   return (
     <span aria-hidden data-apex-avatar={hue ?? "neutral"} style={style} className={cn("rail-avatar flex shrink-0 items-center justify-center rounded-full", className)}>
-      <ApexMark className={size >= 20 ? "size-3.5" : "size-2.5"} />
+      <ApexMark className={size >= 30 ? "size-[18px]" : size >= 20 ? "size-3.5" : "size-2.5"} />
     </span>
   )
 }

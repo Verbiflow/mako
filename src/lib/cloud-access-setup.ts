@@ -1,16 +1,31 @@
-import { CLOUD_TOKEN_MINUTES, type CloudAccessProject } from "@mako/host/contracts/cloud-access"
+import { CLOUD_TOKEN_MINUTES, type CloudKind, type CloudScope } from "@mako/host/contracts/cloud-access"
 
 /**
- * What Settings › Cloud access hands the person to paste into their cloud: the trust each cloud needs for one
- * project's Threads, as AWS CLI commands, a CloudFormation template, gcloud, az and vault commands, or the bare facts
- * for any other OIDC service. Pure text from the account's issuer and the project's subjects; nothing here reaches a
- * cloud. Values the person hasn't typed yet stand as `<PLACEHOLDERS>` the commands name.
+ * What Settings › Cloud access hands the person to paste into their cloud: the trust each cloud needs for the
+ * account's Threads (or the projects a connection is narrowed to), as AWS CLI commands, a CloudFormation template,
+ * gcloud, az and vault commands, or the bare facts for any other OIDC service. Pure text from the account's issuer
+ * and subjects; nothing here reaches a cloud. Values the person hasn't typed yet stand as `<PLACEHOLDERS>` the
+ * commands name.
  */
 
-/** What every generator reads: the account's issuer and the project as the account names it. */
+/**
+ * What every generator reads: the account's issuer and ID, the subjects a connection's trust matches (`subjectsFor`),
+ * and the projects it's narrowed to, if any.
+ */
 export interface SetupFacts {
   issuer: string
-  project: Pick<CloudAccessProject, "project" | "subjects">
+  account: string
+  subjects: readonly string[]
+  projects?: readonly string[]
+}
+
+/** One federated credential, as `az ad app federated-credential create` takes it. */
+export interface AzureCredential {
+  name: string
+  issuer: string
+  subject: string
+  audiences: string[]
+  description: string
 }
 
 /** The audience AWS STS takes, and the one Entra's token exchange takes. */
@@ -22,13 +37,39 @@ export const VAULT_AUDIENCE = "vault"
 export const TOKEN_CLAIMS = [
   { claim: "iss", says: "the issuer above" },
   { claim: "sub", says: "account/<account>/project/<owner>/<repo>/thread/<thread>" },
+  { claim: "sub_hash", says: "the subject's SHA-256, base64url: 43 characters, for Google's 127-byte google.subject" },
   { claim: "aud", says: "the audience the cloud asked for" },
   { claim: "iat, exp", says: `when it was made, and ${CLOUD_TOKEN_MINUTES} minutes later` },
   { claim: "jti", says: "a new ID for each token" },
-  { claim: "account, project, repository", says: "whose project it is: owner/repo and its GitHub URL" },
+  { claim: "account, project, repository", says: "whose Thread it is, and its project: owner/repo and its GitHub URL" },
   { claim: "thread, machine", says: "the Thread and the cloud machine it runs on" },
   { claim: "apex, role", says: "the Apex's name for an Apex or its Fins; apex, fin or thread" },
 ] as const
+
+/**
+ * The subjects a connection's trust matches, as the account says them: every Thread of the account
+ * (`account/<a>/*`), or of each project named; Azure's exactly, with no pattern (`account/<a>`, or each project's).
+ */
+export function subjectsFor(kind: CloudKind, account: string, scope: CloudScope): string[] {
+  const base = `account/${account}`
+  if (kind === "azure") return scope.projects?.length ? scope.projects.map((project) => `${base}/project/${project}`) : [base]
+  return scope.projects?.length ? scope.projects.map((project) => `${base}/project/${project}/*`) : [`${base}/*`]
+}
+
+/** The whole account's facts for `kind`, and a scope's. */
+export function setupFacts(issuer: string, account: string, kind: CloudKind, scope: CloudScope): SetupFacts {
+  const facts: SetupFacts = { issuer, account, subjects: subjectsFor(kind, account, scope) }
+  if (scope.projects?.length) facts.projects = scope.projects
+  return facts
+}
+
+/** One subject as a policy's value, or several as a list. */
+const oneOrMany = (subjects: readonly string[]): string | string[] => (subjects.length === 1 ? subjects[0]! : [...subjects])
+
+/** How a trust is narrowed by hand, said under each cloud's setup. */
+export function narrowingWords(facts: SetupFacts): string {
+  return `To narrow it in your cloud, match account/${facts.account}/project/<owner>/<repo>/* for one project, or …/thread/<thread> for one Thread.`
+}
 
 /** The issuer as IAM names an OIDC provider and its condition keys: host and path, no scheme or trailing slash. */
 export function issuerHost(issuer: string): string {
@@ -47,10 +88,13 @@ function slug(project: string, most: number): string {
   return name.slice(0, most).replace(/-+$/, "")
 }
 
-/** A name for the project's role, app, pool or Vault role, the same in each cloud: `mako-acme-web`. */
+/** A name for one project's piece, where a cloud needs one each (Azure's credentials): `mako-acme-web`. */
 export function setupName(project: string, most = 64): string {
   return slug(project, most)
 }
+
+/** The names Settings suggests, the account's own in each cloud, the same whichever projects use them. */
+export const SETUP_NAMES = { awsRole: "mako-access", gcpPool: "mako", gcpProvider: "mako", gcpServiceAccount: "mako-access", azureApp: "Mako cloud access", vaultRole: "mako" } as const
 
 /** A shell argument, single-quoted where it needs to be. */
 function arg(value: string): string {
@@ -77,11 +121,11 @@ export function awsProviderArn(issuer: string, accountId?: string): string {
 }
 
 /** The role's ARN once made, from the account ID and role name: what the setup suggests pasting. */
-export function awsRoleArn(facts: SetupFacts, setup: AwsSetup): string | undefined {
-  return setup.accountId && AWS_ACCOUNT_ID.test(setup.accountId) ? `arn:aws:iam::${setup.accountId}:role/${or(setup.roleName, setupName(facts.project.project))}` : undefined
+export function awsRoleArn(setup: AwsSetup): string | undefined {
+  return setup.accountId && AWS_ACCOUNT_ID.test(setup.accountId) ? `arn:aws:iam::${setup.accountId}:role/${or(setup.roleName, SETUP_NAMES.awsRole)}` : undefined
 }
 
-/** The role's trust policy: Mako's issuer as a federated principal, its audience, and this project's Threads only. */
+/** The role's trust policy: Mako's issuer as a federated principal, its audience, and this account's Threads only. */
 export function awsTrustPolicy(facts: SetupFacts, setup: AwsSetup): string {
   const host = issuerHost(facts.issuer)
   return JSON.stringify({
@@ -92,7 +136,7 @@ export function awsTrustPolicy(facts: SetupFacts, setup: AwsSetup): string {
       Action: "sts:AssumeRoleWithWebIdentity",
       Condition: {
         StringEquals: { [`${host}:aud`]: AWS_AUDIENCE },
-        StringLike: { [`${host}:sub`]: facts.project.subjects.thread },
+        StringLike: { [`${host}:sub`]: oneOrMany(facts.subjects) },
       },
     }],
   }, null, 2)
@@ -103,13 +147,13 @@ export function awsTrustPolicy(facts: SetupFacts, setup: AwsSetup): string {
  * trust policy, printing the role's ARN. The role's permissions are the person's to attach.
  */
 export function awsCommands(facts: SetupFacts, setup: AwsSetup): string {
-  const role = or(setup.roleName, setupName(facts.project.project))
+  const role = or(setup.roleName, SETUP_NAMES.awsRole)
   return [
     "# 1. Trust Mako's issuer, once per AWS account (an existing provider is kept).",
     `aws iam get-open-id-connect-provider --open-id-connect-provider-arn ${awsProviderArn(facts.issuer, setup.accountId)} >/dev/null 2>&1 ||`,
     `  aws iam create-open-id-connect-provider --url ${arg(facts.issuer)} --client-id-list ${AWS_AUDIENCE}`,
     "",
-    `# 2. The role ${facts.project.project}'s Threads sign in as.`,
+    `# 2. The role ${facts.projects?.length ? `Threads of ${facts.projects.join(", ")}` : "your account's Threads"} sign in as.`,
     "cat > mako-trust-policy.json <<'JSON'",
     awsTrustPolicy(facts, setup),
     "JSON",
@@ -130,11 +174,12 @@ export function awsCommands(facts: SetupFacts, setup: AwsSetup): string {
  */
 export function awsTemplate(facts: SetupFacts, setup: AwsSetup): string {
   const host = issuerHost(facts.issuer)
-  const role = or(setup.roleName, setupName(facts.project.project))
+  const role = or(setup.roleName, SETUP_NAMES.awsRole)
   const q = (value: string) => JSON.stringify(value)
+  const whose = facts.projects?.length ? `Mako cloud Threads of ${facts.projects.join(", ")}` : "your Mako account's cloud Threads"
   return [
     `AWSTemplateFormatVersion: "2010-09-09"`,
-    `Description: ${q(`Lets Mako cloud Threads of ${facts.project.project} sign in with ${CLOUD_TOKEN_MINUTES}-minute credentials. No keys.`)}`,
+    `Description: ${q(`Lets ${whose} sign in with ${CLOUD_TOKEN_MINUTES}-minute credentials. No keys.`)}`,
     "Parameters:",
     "  CreateProvider:",
     "    Type: String",
@@ -166,7 +211,7 @@ export function awsTemplate(facts: SetupFacts, setup: AwsSetup): string {
     "              StringEquals:",
     `                ${q(`${host}:aud`)}: ${q(AWS_AUDIENCE)}`,
     "              StringLike:",
-    `                ${q(`${host}:sub`)}: ${q(facts.project.subjects.thread)}`,
+    `                ${q(`${host}:sub`)}: ${facts.subjects.length === 1 ? q(facts.subjects[0]!) : `[${facts.subjects.map(q).join(", ")}]`}`,
     "      # The permissions Threads need are yours to add here: ManagedPolicyArns or Policies.",
     "Outputs:",
     "  RoleArn:",
@@ -186,37 +231,53 @@ export interface GcpSetup {
   serviceAccount?: string
 }
 
-/** The project's own workload identity pool and its one provider: a pool per Mako project, so a binding to the pool is the project. */
-export function gcpNames(facts: SetupFacts) {
-  return { pool: setupName(facts.project.project, 32), provider: "mako" }
+/** The account's workload identity pool and its one provider: a pool of its own, which only this account's tokens pass. */
+export function gcpNames() {
+  return { pool: SETUP_NAMES.gcpPool, provider: SETUP_NAMES.gcpProvider }
 }
 
 /** The provider's full resource name, which tokens carry (after `https:`) as their audience. */
-export function gcpProvider(facts: SetupFacts, setup: GcpSetup): string {
-  const { pool, provider } = gcpNames(facts)
+export function gcpProvider(setup: GcpSetup): string {
+  const { pool, provider } = gcpNames()
   return `//iam.googleapis.com/projects/${or(setup.projectNumber, "<PROJECT_NUMBER>")}/locations/global/workloadIdentityPools/${pool}/providers/${provider}`
 }
 
-/** gcloud commands: the pool, its OIDC provider for this project's tokens, and the service account Threads act as. */
+/**
+ * How the provider maps a token: `google.subject` is the subject's hash (`sub_hash`, 43 characters), as Google caps
+ * it at 127 bytes and a long `owner/repo` would pass that; the account, project, Thread and role are attributes.
+ */
+export const GCP_ATTRIBUTE_MAPPING = "google.subject=assertion.sub_hash,attribute.account=assertion.account,attribute.project=assertion.project,attribute.thread=assertion.thread,attribute.role=assertion.role"
+
+/**
+ * Which tokens the provider takes: this account's (Mako's issuer is every account's, so the account is always named),
+ * and only the projects named, when the connection is narrowed to some.
+ */
+export function gcpCondition(facts: SetupFacts): string {
+  const account = `assertion.account=='${facts.account}'`
+  return facts.projects?.length ? `${account} && assertion.project in [${facts.projects.map((project) => `'${project}'`).join(", ")}]` : account
+}
+
+/** gcloud commands: the pool, its OIDC provider for this account's tokens, and the service account Threads act as. */
 export function gcpCommands(facts: SetupFacts, setup: GcpSetup): string {
-  const { pool, provider } = gcpNames(facts)
+  const { pool, provider } = gcpNames()
   const project = or(setup.projectId, "<PROJECT_ID>")
-  const account = or(setup.serviceAccount, `${setupName(facts.project.project, 30)}@${project}.iam.gserviceaccount.com`)
-  const resource = gcpProvider(facts, setup)
+  const account = or(setup.serviceAccount, `${SETUP_NAMES.gcpServiceAccount}@${project}.iam.gserviceaccount.com`)
+  const resource = gcpProvider(setup)
   return [
     `# Your project's number: gcloud projects describe ${project} --format='value(projectNumber)'`,
     "",
-    `# 1. A workload identity pool for ${facts.project.project}, and its provider trusting Mako's issuer.`,
+    "# 1. A workload identity pool for Mako, and its provider trusting Mako's issuer for your account's tokens.",
     `gcloud iam workload-identity-pools create ${pool} --project=${arg(project)} --location=global \\`,
-    `  --display-name=${arg(`Mako ${facts.project.project}`.slice(0, 32))}`,
+    `  --display-name=${arg("Mako")}`,
     `gcloud iam workload-identity-pools providers create-oidc ${provider} --project=${arg(project)} --location=global \\`,
     `  --workload-identity-pool=${pool} \\`,
     `  --issuer-uri=${arg(facts.issuer)} \\`,
     `  --allowed-audiences=${arg(`https:${resource}`)} \\`,
-    "  --attribute-mapping=google.subject=assertion.sub,attribute.project=assertion.project,attribute.thread=assertion.thread \\",
-    `  --attribute-condition=${arg(`assertion.project=='${facts.project.project}'`)}`,
+    `  --attribute-mapping=${GCP_ATTRIBUTE_MAPPING} \\`,
+    `  --attribute-condition=${arg(gcpCondition(facts))}`,
     "",
     "# 2. Let the pool act as the service account Threads use (give that account the roles they need).",
+    `#    To narrow it to one project, use principalSet://…/${pool}/attribute.project/<owner>/<repo> instead.`,
     `gcloud iam service-accounts add-iam-policy-binding ${arg(account)} --project=${arg(project)} \\`,
     "  --role=roles/iam.workloadIdentityUser \\",
     `  --member=${arg(`principalSet://iam.googleapis.com/projects/${or(setup.projectNumber, "<PROJECT_NUMBER>")}/locations/global/workloadIdentityPools/${pool}/*`)}`,
@@ -234,30 +295,44 @@ export interface AzureSetup {
   subscriptionId?: string
 }
 
-/** The federated credential Entra matches: the issuer, the project's subject exactly, and the token exchange's audience. */
-export function azureCredential(facts: SetupFacts): string {
-  return JSON.stringify({
-    name: setupName(facts.project.project, 120),
-    issuer: facts.issuer,
-    subject: facts.project.subjects.project,
-    audiences: [AZURE_AUDIENCE],
-    description: `Mako cloud Threads of ${facts.project.project}`,
-  }, null, 2)
+/**
+ * The federated credentials Entra matches: the issuer, a subject exactly, and the token exchange's audience. The
+ * account's one, or one a project named (an app keeps at most 20).
+ */
+export function azureCredentials(facts: SetupFacts): AzureCredential[] {
+  return facts.subjects.map((subject, index) => {
+    const project = facts.projects?.[index]
+    return {
+      name: project ? setupName(project, 120) : "mako-access",
+      issuer: facts.issuer,
+      subject,
+      audiences: [AZURE_AUDIENCE],
+      description: project ? `Mako cloud Threads of ${project}` : "Mako cloud Threads of your account",
+    }
+  })
 }
 
-/** az commands: an app registration and its service principal, the federated credential, and a role to grant. */
+/** One credential as `az ad app federated-credential create` takes it. */
+export function azureCredential(facts: SetupFacts, index = 0): string {
+  return JSON.stringify(azureCredentials(facts)[index], null, 2)
+}
+
+/** az commands: an app registration and its service principal, the federated credentials, and a role to grant. */
 export function azureCommands(facts: SetupFacts, setup: AzureSetup): string {
   const client = or(setup.clientId, "<CLIENT_ID>")
+  const credentials = azureCredentials(facts)
   return [
     "# 1. An app registration Threads sign in as (skip with an app of your own); note its appId.",
-    `az ad app create --display-name ${arg(`Mako ${facts.project.project}`)} --query appId --output tsv`,
+    `az ad app create --display-name ${arg(SETUP_NAMES.azureApp)} --query appId --output tsv`,
     `az ad sp create --id ${client}`,
     "",
-    `# 2. Trust Mako's tokens for ${facts.project.project}. Azure matches the subject exactly, so it's one credential per project.`,
-    "cat > mako-federated-credential.json <<'JSON'",
-    azureCredential(facts),
-    "JSON",
-    `az ad app federated-credential create --id ${client} --parameters mako-federated-credential.json`,
+    credentials.length === 1 && !facts.projects?.length
+      ? "# 2. Trust Mako's tokens for your account. Azure matches the subject exactly: every Thread's token names the account."
+      : "# 2. Trust Mako's tokens for each project. Azure matches the subject exactly, so it's one credential per project.",
+    ...credentials.flatMap((credential, index) => {
+      const file = credentials.length === 1 ? "mako-federated-credential.json" : `mako-federated-credential-${index + 1}.json`
+      return [`cat > ${file} <<'JSON'`, JSON.stringify(credential, null, 2), "JSON", `az ad app federated-credential create --id ${client} --parameters ${file}`]
+    }),
     "",
     "# 3. Give it the roles Threads need, for example:",
     `# az role assignment create --assignee ${client} --role Reader --scope /subscriptions/${or(setup.subscriptionId, "<SUBSCRIPTION_ID>")}`,
@@ -279,17 +354,17 @@ export interface VaultSetup {
 /** The mount Settings suggests: one of its own, so another JWT login on the same Vault is left as it is. */
 export const VAULT_MOUNT = "mako"
 
-/** vault commands: a JWT auth method trusting Mako's issuer, and a role bound to this project's Threads. */
+/** vault commands: a JWT auth method trusting Mako's issuer, and a role bound to this account's Threads. */
 export function vaultCommands(facts: SetupFacts, setup: VaultSetup): string {
   const mount = or(setup.mount, VAULT_MOUNT)
-  const role = or(setup.role, setupName(facts.project.project))
+  const role = or(setup.role, SETUP_NAMES.vaultRole)
   const namespace = setup.namespace?.trim() ? ` -namespace=${arg(setup.namespace.trim())}` : ""
   const policy = JSON.stringify({
     role_type: "jwt",
     user_claim: "sub",
     bound_audiences: [or(setup.audience, VAULT_AUDIENCE)],
     bound_claims_type: "glob",
-    bound_claims: { sub: facts.project.subjects.thread },
+    bound_claims: { sub: oneOrMany(facts.subjects) },
     token_policies: ["<YOUR_POLICY>"],
     token_ttl: `${CLOUD_TOKEN_MINUTES}m`,
     token_max_ttl: "1h",
@@ -299,7 +374,7 @@ export function vaultCommands(facts: SetupFacts, setup: VaultSetup): string {
     `vault auth enable${namespace} -path=${arg(mount)} jwt 2>/dev/null || true`,
     `vault write${namespace} auth/${mount}/config oidc_discovery_url=${arg(facts.issuer)} bound_issuer=${arg(facts.issuer)}`,
     "",
-    `# 2. The role ${facts.project.project}'s Threads log in as; name the policies they need.`,
+    `# 2. The role ${facts.projects?.length ? `Threads of ${facts.projects.join(", ")}` : "your account's Threads"} log in as; name the policies they need.`,
     `vault write${namespace} auth/${mount}/role/${arg(role)} - <<'JSON'`,
     policy,
     "JSON",
@@ -319,6 +394,6 @@ export function oidcFacts(facts: SetupFacts, audience?: string): Array<{ name: s
     { name: "JWKS", value: urls.jwks },
     { name: "Discovery", value: urls.discovery },
     { name: "Audience", value: or(audience, "<AUDIENCE>") },
-    { name: "Subject", value: facts.project.subjects.thread },
+    ...facts.subjects.map((subject) => ({ name: facts.subjects.length > 1 ? "Subjects like" : "Subject like", value: subject })),
   ]
 }

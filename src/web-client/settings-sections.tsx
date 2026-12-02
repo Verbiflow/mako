@@ -25,7 +25,7 @@ export function webSettingsSections(onSetup: (project: string) => void): readonl
     { id: "appearance", title: "Appearance", group: "App", icon: PaletteIcon, keywords: ["theme", "dark", "light"], Component: Appearance },
     { id: "projects", aliases: ["setup", "apps"], title: "Projects", group: "Projects", icon: FolderGit2Icon, keywords: ["project", "setup", "files", "accounts", "environments"], Component: () => <Setups onOpen={onSetup} /> },
     { id: "pull-requests", aliases: ["git"], title: "Pull requests", group: "Projects", icon: GitPullRequestIcon, keywords: ["github", "token", "commits", "author"], Component: PullRequests },
-    { id: "cloud-access", title: "Cloud access", group: "Projects", icon: CloudIcon, keywords: ["cloud", "AWS", "IAM", "role", "Google Cloud", "GCP", "Azure", "Vault", "OIDC", "trust policy", "credentials"], Component: WebCloudAccess },
+    { id: "cloud-access", title: "Cloud access", group: "Tools", icon: CloudIcon, keywords: ["cloud", "AWS", "IAM", "role", "Google Cloud", "GCP", "Azure", "Vault", "OIDC", "trust policy", "credentials", "account"], Component: WebCloudAccess },
     { id: "account", aliases: ["devices"], title: "Account", group: "Mako", icon: CircleUserRoundIcon, keywords: ["sign out", "email", "browser", "devices", "mac", "machine", "phone", "add a machine"], Component: () => (
       <>
         <AccountGroup />
