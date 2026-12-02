@@ -3,6 +3,7 @@ import { z } from "zod"
 import { attachmentFromUrl, proposedPlanBlock, type AttachmentContent, type ToolDetail } from "../content.js"
 import { event as marker, type Compaction, type TranscriptEvent } from "../events.js"
 import type { NativeRecordSample, UnreadRecord } from "../format.js"
+import { ReplyPhaseSchema, type ReplyPhase } from "../entries.js"
 import { codexRecordReading, CodexRolloutUsage, codexTokens } from "../harnesses/codex.js"
 import type { HarnessTokens } from "../harnesses/tokens.js"
 import { parseLine, unparsedLine, type LinePlace } from "../jsonl.js"
@@ -150,7 +151,7 @@ export type CodexRolloutEvent = RolloutBase & (
   | { kind: "user_message_event"; text: string }
   | { kind: "token_count_event"; usage?: CodexCallUsage }
   | { kind: "user_response"; id?: string; text: string; attachments?: AttachmentContent[] }
-  | { kind: "assistant_response"; id?: string; text: string; attachments?: AttachmentContent[] }
+  | { kind: "assistant_response"; id?: string; text: string; attachments?: AttachmentContent[]; phase?: ReplyPhase }
   | { kind: "plumbing_response" }
   | { kind: "reasoning_response"; id?: string; text: string }
   | { kind: "function_call_response"; callId?: string; name: string; input?: string; output?: string; error?: boolean; canceled?: boolean }
@@ -315,8 +316,11 @@ function parseResponseItem(root: CodexJsonObject, payload: CodexJsonObject, at: 
           const prompt = userResponse(payload["content"])
           return { kind: "user_response", id: stringValue(payload["id"]), at, text: prompt.text, attachments: prompt.attachments }
         }
-        case "assistant":
-          return { kind: "assistant_response", id: stringValue(payload["id"]), at, text: textOf(payload["content"]), attachments: responseAttachments(payload["content"]) }
+        case "assistant": {
+          // Codex's `MessagePhase`: a progress note (`commentary`) or the turn's answer (`final_answer`); older rollouts have none.
+          const phase = ReplyPhaseSchema.safeParse(payload["phase"]).data
+          return { kind: "assistant_response", id: stringValue(payload["id"]), at, text: textOf(payload["content"]), attachments: responseAttachments(payload["content"]), ...phase && { phase } }
+        }
         case "developer":
         case "system":
           return { kind: "plumbing_response", at }
@@ -985,7 +989,7 @@ export class CodexRecords {
           return out
         }
         this.content(out)
-        if (text) out.push(this.update({ kind: "text", ...event.id && { id: event.id }, text: codexPresentation(text), replace: true }, event.at))
+        if (text) out.push(this.update({ kind: "text", ...event.id && { id: event.id }, text: codexPresentation(text), ...event.phase && { phase: event.phase }, replace: true }, event.at))
         for (const attachment of event.attachments ?? []) out.push(this.update({ kind: "attachment", attachment }, event.at))
         return out
       }
