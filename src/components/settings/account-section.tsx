@@ -120,7 +120,7 @@ function SignedOutView({ state, cloud }: { state: Exclude<CloudAccountState, Sig
 
       {waiting ? (
         <div className="mt-6 flex flex-wrap items-center justify-center gap-1.5">
-          <Action tone="tonal" onClick={() => void cloudAccount.signIn()}>
+          <Action tone="outline" onClick={() => void cloudAccount.signIn()}>
             <ExternalLinkIcon />
             Open the page again
           </Action>
@@ -196,7 +196,7 @@ function SignedInView({ state, cloud }: { state: SignedIn; cloud: string | null 
             </div>
             <p className="mt-1 truncate text-ui text-muted-foreground">{account.email}</p>
           </div>
-          <Action tone="tonal" disabled={busy === "sign-out"} onClick={() => void cloudAccount.signOut()}>
+          <Action tone="outline" disabled={busy === "sign-out"} onClick={() => void cloudAccount.signOut()}>
             {busy === "sign-out" ? <Spinner /> : null}
             Sign out
           </Action>
@@ -464,7 +464,7 @@ function CloudSignInRowView({ row }: { row: CloudSignInRow }) {
       ) : null}
       {view.signIn ? (
         <Action
-          tone={view.negative ? "solid" : "tonal"}
+          tone={view.negative ? "solid" : "outline"}
           size="xs"
           aria-label={localWords(`Sign in to ${name} on this Mac`)}
           onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))}

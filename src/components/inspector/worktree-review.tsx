@@ -85,7 +85,7 @@ export function WorktreeReview() {
     : null
 
   return (
-    <section aria-label={`Since ${since}`} className="shrink-0 px-2.5 py-1.5 text-label">
+    <section aria-label={`Since ${since}`} className="shrink-0 border-b border-hairline px-2.5 py-1.5 text-label">
       <div className="flex h-5 items-center gap-1.5">
         <GitBranchIcon className="size-3.5 shrink-0 text-faint" />
         <span className="shrink-0 font-medium text-muted-foreground">Since {since}</span>
@@ -113,7 +113,7 @@ export function WorktreeReview() {
           <span className="min-w-0 flex-1 text-muted-foreground">
             {conflicts.length === 1 ? "1 file conflicts" : `${conflicts.length} files conflict`} with {updatedFrom ?? from}
           </span>
-          <Action size="xs" tone={asked ? "ghost" : "tonal"} disabled={asked} onClick={askAgent}>
+          <Action size="xs" tone={asked ? "ghost" : "outline"} disabled={asked} onClick={askAgent}>
             <span key={String(asked)} className="changing-label">{asked ? "Added to your message" : `Ask ${agent} to resolve it`}</span>
           </Action>
         </div>
@@ -133,7 +133,7 @@ export function WorktreeReview() {
         <span className="ml-auto flex items-center gap-1">
           {behind > 0 && !merge ? (
             <Explained reason={updateReason}>
-              <Action tone="tonal" size="xs" disabled={updating || changed} onClick={() => void update()} aria-label={`Update from ${from}: merge its ${plural(behind, "commit")} into ${worktree.branch}`}>
+              <Action tone="outline" size="xs" disabled={updating || changed} onClick={() => void update()} aria-label={`Update from ${from}: merge its ${plural(behind, "commit")} into ${worktree.branch}`}>
                 <ArrowDownIcon />
                 {updating ? "Updating…" : "Update"}
                 {updating ? null : <span className="tabular text-faint">{behind}</span>}

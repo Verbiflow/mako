@@ -194,7 +194,7 @@ function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
               type="button"
               data-fin-answer="review"
               onClick={() => reviewProposal(ask.ask.review!.project, ask.ask.review!.automation)}
-              className="pressable flex items-center gap-1.5 bg-foreground px-2 py-1 text-label text-background hover:opacity-90"
+              className="pressable flex items-center gap-1.5 border border-hairline bg-foreground px-2 py-1 text-label text-background hover:opacity-90"
             >
               Review the change
             </button>
@@ -203,7 +203,7 @@ function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
               data-fin-answer="refuse"
               disabled={sending}
               onClick={() => send({ allow: false })}
-              className="pressable flex items-center gap-1.5 px-2 py-1 text-label text-foreground bg-fill-hover hover:bg-fill-selected disabled:opacity-50"
+              className="pressable flex items-center gap-1.5 border border-hairline px-2 py-1 text-label text-foreground hover:bg-fill-hover disabled:opacity-50"
             >
               <XIcon className="size-3" />
               Decline
@@ -216,7 +216,7 @@ function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
               data-fin-answer="allow"
               disabled={sending}
               onClick={() => send({ allow: true })}
-              className="pressable flex items-center gap-1.5 bg-foreground px-2 py-1 text-label text-background hover:opacity-90 disabled:opacity-50"
+              className="pressable flex items-center gap-1.5 border border-hairline bg-foreground px-2 py-1 text-label text-background hover:opacity-90 disabled:opacity-50"
             >
               <CheckIcon className="size-3" />
               {approvalWords(ask.ask).allow}
@@ -227,8 +227,8 @@ function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
               disabled={sending}
               onClick={() => send({ allow: false })}
               className={cn(
-                "pressable flex items-center gap-1.5 px-2 py-1 text-label disabled:opacity-50",
-                ask.ask.named ? "text-foreground bg-fill-hover hover:bg-fill-selected" : "bg-fill-hover text-negative/80 hover:bg-negative/10 hover:text-negative"
+                "pressable flex items-center gap-1.5 border border-hairline px-2 py-1 text-label disabled:opacity-50",
+                ask.ask.named ? "text-foreground hover:bg-fill-hover" : "text-negative/80 hover:bg-negative/10 hover:text-negative"
               )}
             >
               <XIcon className="size-3" />
@@ -248,10 +248,10 @@ function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
                 disabled={sending}
                 onClick={() => send({ option: index })}
                 className={cn(
-                  "pressable flex items-center gap-1.5 px-2 py-1 text-label transition-colors disabled:opacity-50",
+                  "pressable flex items-center gap-1.5 border px-2 py-1 text-label transition-colors disabled:opacity-50",
                   recommended
-                    ? "bg-foreground text-background hover:opacity-90"
-                    : "text-foreground bg-fill-hover hover:bg-fill-selected"
+                    ? "border-hairline bg-foreground text-background hover:opacity-90"
+                    : "border-hairline text-foreground hover:bg-fill-hover"
                 )}
               >
                 {option.label}

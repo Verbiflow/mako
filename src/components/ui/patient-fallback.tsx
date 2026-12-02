@@ -17,7 +17,7 @@ export function PatientFallback({ what, children, className }: { what: string; c
       {children}
       <p aria-live="polite" className="flex items-center gap-2 px-4 py-2 text-ui text-faint">
         <span>Still loading {what}…</span>
-        <button type="button" className="pressable h-7 shrink-0 bg-fill-hover hover:bg-fill-selected px-2.5 text-ui text-foreground" onClick={() => location.reload()}>
+        <button type="button" className="pressable h-7 shrink-0 border border-hairline px-2.5 text-ui text-foreground" onClick={() => location.reload()}>
           Reload
         </button>
       </p>

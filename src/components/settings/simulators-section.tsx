@@ -140,7 +140,7 @@ function useSummary(setup: SimulatorSetup): Summary {
       going: false,
       mark: "ready",
       action: (
-        <Action tone="tonal" size="md" disabled={reading} onClick={() => simulatorSetup.load(true)} data-simulators-fix="check">
+        <Action tone="outline" size="md" disabled={reading} onClick={() => simulatorSetup.load(true)} data-simulators-fix="check">
           {reading ? <Spinner /> : null}
           {reading ? "Checking" : "Check again"}
         </Action>
@@ -240,7 +240,7 @@ function StepRow({ setup, step, index, primary }: { setup: SimulatorSetup; step:
       </div>
       {offered && step.fix ? (
         <div className="shrink-0 self-center">
-          <FixAction fix={step.fix} tone={primary ? "solid" : "tonal"} size="sm" label={said.action} busy={pressing === step.fix} disabled={busy || (pressing !== undefined && pressing !== step.fix)} />
+          <FixAction fix={step.fix} tone={primary ? "solid" : "outline"} size="sm" label={said.action} busy={pressing === step.fix} disabled={busy || (pressing !== undefined && pressing !== step.fix)} />
         </div>
       ) : step.state === "working" ? (
         <Spinner className="mt-1 size-3.5 shrink-0 text-faint" />
@@ -267,7 +267,7 @@ function StepGlyph({ state, index }: { state: SetupStep["state"]; index: number 
   )
 }
 
-function FixAction({ fix, tone, size, label, busy, disabled }: { fix: SetupFix; tone: "solid" | "tonal"; size: "sm" | "md"; label: string; busy: boolean; disabled?: boolean }) {
+function FixAction({ fix, tone, size, label, busy, disabled }: { fix: SetupFix; tone: "solid" | "outline"; size: "sm" | "md"; label: string; busy: boolean; disabled?: boolean }) {
   return (
     <Action tone={tone} size={size} disabled={busy || disabled} onClick={() => void simulatorSetup.press(fix)} data-simulators-fix={fix}>
       {busy ? <Spinner /> : null}

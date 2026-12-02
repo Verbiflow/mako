@@ -93,17 +93,17 @@ export function GitHubOnThisMac() {
               <code className="font-mono text-ui tracking-wider">{step.code}</code>
               <Action
                 size="xs"
-                tone="tonal"
+                tone="outline"
                 aria-label={localWords("Copy the code")}
                 onClick={() => void navigator.clipboard.writeText(step.code).then(() => setStep({ ...step, copied: true }))}
               >
                 {step.copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
               </Action>
-              <Action size="xs" tone="tonal" onClick={() => void githubConnect.openPage(step.url)}>
+              <Action size="xs" tone="outline" onClick={() => void githubConnect.openPage(step.url)}>
                 Open GitHub
               </Action>
               <Spinner className="size-3.5 text-faint" />
-              <Action size="xs" tone="tonal" onClick={() => void cancel()}>
+              <Action size="xs" tone="outline" onClick={() => void cancel()}>
                 Cancel
               </Action>
             </div>
@@ -115,7 +115,7 @@ export function GitHubOnThisMac() {
                   {`Use @${accountLogin}`}
                 </Action>
               ) : null}
-              <Action size="xs" tone={accountLogin ? "tonal" : "solid"} disabled={step.kind === "starting"} onClick={() => void start()}>
+              <Action size="xs" tone={accountLogin ? "outline" : "solid"} disabled={step.kind === "starting"} onClick={() => void start()}>
                 {step.kind === "starting" && !accountLogin ? <Spinner className="size-3" /> : null}
                 {step.kind === "failed" ? "Try again" : "Sign in to GitHub"}
               </Action>

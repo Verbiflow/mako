@@ -158,7 +158,7 @@ export function BranchSearch({ cwd, onBack, onChoose }: { cwd: string; onBack: (
   const loading = branches === undefined
   return (
     <div className="flex flex-col animate-in fade-in-0 slide-in-from-right-2 duration-150 ease-[var(--ease-out)]">
-      <div className="-mx-1 -mt-1 mb-1 flex items-center gap-1 px-1.5 py-1.5">
+      <div className="-mx-1 -mt-1 mb-1 flex items-center gap-1 border-b border-hairline px-1.5 py-1.5">
         <button
           type="button"
           aria-label="Back"
@@ -195,7 +195,7 @@ export function BranchSearch({ cwd, onBack, onChoose }: { cwd: string; onBack: (
         {loading && <p className="px-2 py-6 text-center text-ui text-faint">Reading branches…</p>}
       </div>
       {shown && (
-        <div title={shown.held} className="-mx-1 -mb-1 mt-1 flex min-h-8 items-center gap-3 px-3 py-1.5 text-label text-faint">
+        <div title={shown.held} className="-mx-1 -mb-1 mt-1 flex min-h-8 items-center gap-3 border-t border-hairline px-3 py-1.5 text-label text-faint">
           <span className={cn("flex shrink-0 items-center gap-1.5", shown.kind === "pull" && shown.held && "opacity-50")}>
             <Keys keys={formatChord("enter")} />
             {shown.primary.label}

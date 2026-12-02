@@ -67,7 +67,7 @@ export function CommitKeys() {
                 Generate calls the provider directly with your key. OpenAI, Anthropic, Google, or any OpenAI-compatible endpoint, including a local model.
               </p>
             </div>
-            <ConnectMenu providers={settings.providers} disabled={locked} label="Connect API key" tone="tonal" onPick={connect} />
+            <ConnectMenu providers={settings.providers} disabled={locked} label="Connect API key" tone="outline" onPick={connect} />
           </div>
         ) : connections.map((connection) => {
           const provider = providerOf(connection.provider)
@@ -188,7 +188,7 @@ function ConnectMenu({ providers, disabled, label, tone, onPick }: {
   providers: readonly UtilityProviderInfo[]
   disabled: boolean
   label: string
-  tone: "tonal" | "ghost"
+  tone: "outline" | "ghost"
   onPick(provider: UtilityProviderInfo): void
 }) {
   return (
@@ -200,7 +200,7 @@ function ConnectMenu({ providers, disabled, label, tone, onPick }: {
           <ChevronDownIcon className="text-faint" />
         </Action>
       </MenuTrigger>
-      <MenuContent align={tone === "tonal" ? "end" : "start"} className="w-72">
+      <MenuContent align={tone === "outline" ? "end" : "start"} className="w-72">
         {providers.map((provider) => (
           <MenuItem key={provider.id} onSelect={() => onPick(provider)} className="items-start py-2">
             <ProviderIcon provider={provider.id} tinted={false} className="mt-0.5 size-3.5 shrink-0" />

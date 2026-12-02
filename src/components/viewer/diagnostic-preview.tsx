@@ -127,7 +127,7 @@ export function DiagnosticPreview({
       aria-label={summary.title}
       className={`flex min-h-64 flex-col text-ui ${expanded ? "h-full" : ""}`}
     >
-      <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 border-b border-hairline p-4 sm:grid-cols-4">
         {summary.metrics.map((metric) => (
           <div key={metric.label}>
             <p className="text-label text-faint">{metric.label}</p>
@@ -215,7 +215,7 @@ export function DiagnosticPreview({
           </button>
         </div>
       ) : null}
-      <div className="space-y-1 px-4 py-3 text-label leading-relaxed text-faint">
+      <div className="space-y-1 border-t border-hairline px-4 py-3 text-label leading-relaxed text-faint">
         {summary.notes.map((note) => (
           <p key={note}>{note}</p>
         ))}

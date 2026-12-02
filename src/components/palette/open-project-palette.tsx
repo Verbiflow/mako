@@ -409,7 +409,7 @@ function OpenProjectDialog() {
       }}
     >
       <div onKeyDown={onKeyDown} className="overlay-panel w-full max-w-dialog overflow-hidden">
-        <div className="flex h-11 items-center gap-2.5 px-3.5">
+        <div className="flex h-11 items-center gap-2.5 border-b border-hairline px-3.5">
           {mode === "clone" ? <DownloadIcon className="size-3.5 shrink-0 text-faint" aria-hidden /> : mode === "create" ? <FolderPlusIcon className="size-3.5 shrink-0 text-faint" aria-hidden /> : <FolderOpenIcon className="size-3.5 shrink-0 text-faint" aria-hidden />}
           <input
             autoFocus

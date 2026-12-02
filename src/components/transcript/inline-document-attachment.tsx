@@ -49,7 +49,7 @@ export function InlineDocumentAttachment({
   return (
     <div
       ref={host}
-      className="not-prose my-3 overflow-hidden asset-surface bg-raised text-ui"
+      className="not-prose my-3 overflow-hidden asset-surface border border-hairline bg-surface text-ui"
       data-inline-document={name}
     >
       <div className="flex items-center gap-2 px-3 py-2.5">

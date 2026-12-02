@@ -280,7 +280,7 @@ export function SubagentBody({ call }: ToolViewProps) {
         </div>
       ) : null}
       {result ? (
-        <div className="pt-2">
+        <div className="border-t border-hairline pt-2">
           <p className="pb-1 text-label text-faint">
             {call.isError ? "Error" : call.isCutOff ? "Before it ended" : "Transcript and result"}
           </p>

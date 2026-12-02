@@ -27,10 +27,10 @@ export function ProposedPlanCard({ plan, streaming }: { plan: ProposedPlan; stre
     <section aria-label={`Plan: ${state.title}`} className="group/plan flex flex-col gap-1.5">
       <PlanLead state={state} folded={folded} onFold={state.superseded ? () => setOpened(folded) : undefined} />
       {folded ? null : (
-        <div className="relative bg-raised">
+        <div className="relative border border-hairline bg-card">
           <div
             className={cn(
-              "absolute top-2 right-2 z-10 flex items-center gap-0.5 bg-raised p-0.5",
+              "absolute top-2 right-2 z-10 flex items-center gap-0.5 bg-card p-0.5 ring-1 ring-hairline",
               "opacity-0 transition-opacity duration-150 group-hover/plan:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100"
             )}
           >
@@ -52,7 +52,7 @@ export function ProposedPlanCard({ plan, streaming }: { plan: ProposedPlan; stre
           </div>
           <ClampedPlan plan={plan} streaming={Boolean(streaming) && !state.complete} onOpen={() => openPlanTab(source, plan)} />
           {plan.truncated ? (
-            <p className="px-5 py-2.5 text-label text-faint">
+            <p className="border-t border-hairline px-5 py-2.5 text-label text-faint">
               The plan exceeded the capture limit. Export includes the saved portion; ask for a shorter plan before building.
             </p>
           ) : null}

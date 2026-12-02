@@ -178,7 +178,7 @@ export function PluginsSection() {
           New UI extension
         </Action>
         <IfCanReveal>
-          <Action tone="tonal" onClick={() => void pluginFiles.reveal()}>
+          <Action tone="outline" onClick={() => void pluginFiles.reveal()}>
             <FolderOpenIcon className="size-3" />
             Open folder
           </Action>

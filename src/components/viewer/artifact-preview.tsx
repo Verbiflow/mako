@@ -37,7 +37,7 @@ export function ArtifactPreview({
   )
   return (
     <div className="flex h-full min-h-96 flex-col">
-      <p className="px-4 py-2 text-label text-faint">
+      <p className="border-b border-hairline px-4 py-2 text-label text-faint">
         {kind ? `${kind} preview` : "Interactive preview"} · changes stay in
         this preview
       </p>

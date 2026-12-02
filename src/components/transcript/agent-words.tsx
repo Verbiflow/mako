@@ -41,7 +41,7 @@ export const AgentWordsCard = memo(function AgentWordsCard({ words, raw, timesta
       </div>
       <Prose text={body} className="mt-1.5 prompt-prose whitespace-normal" />
       {passedOn?.added ? (
-        <div data-passed-on-added className="mt-3">
+        <div data-passed-on-added className="mt-2.5 border-t border-hairline pt-2">
           <p className="text-label text-faint">{name} added</p>
           <Prose text={passedOn.added} className="mt-1 prompt-prose whitespace-normal text-muted-foreground" />
         </div>

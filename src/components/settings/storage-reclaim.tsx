@@ -117,9 +117,9 @@ function ClassCard({ kind, items, busy, open, onOpen, onRemove }: {
             <span className="flex-1 text-label text-faint">
               {confirming ? "Each folder is looked at again first; anything in use or holding work by then stays." : "Branches and conversations stay; a worktree comes back with its Thread's next message."}
             </span>
-            {confirming ? <Action tone="tonal" size="xs" onClick={() => setConfirming(false)}>Cancel</Action> : null}
+            {confirming ? <Action tone="outline" size="xs" onClick={() => setConfirming(false)}>Cancel</Action> : null}
             <Action
-              tone="tonal"
+              tone="outline"
               size="xs"
               disabled={busy}
               className={confirming ? "text-negative" : undefined}

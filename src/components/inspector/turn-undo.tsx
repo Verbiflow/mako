@@ -147,7 +147,7 @@ function Group({ title, detail, count, children }: { title: string; detail: stri
         <span className="text-faint">{detail}</span>
         <span className="tabular ml-auto text-faint">{count === 1 ? "1 file" : `${count} ${title === "Can't split" ? "stretches" : "files"}`}</span>
       </h3>
-      <ul className="overflow-hidden bg-shell/55">{children}</ul>
+      <ul className="divide-y divide-hairline overflow-hidden border border-hairline bg-surface">{children}</ul>
     </section>
   )
 }
@@ -224,7 +224,7 @@ function LeftRow({ left }: { left: TurnUndoLeft }) {
 function Backup({ name }: { name: string }) {
   const [copied, setCopied] = useState(false)
   return (
-    <div className="flex items-center gap-2 bg-shell/55 px-3 py-2">
+    <div className="flex items-center gap-2 border border-hairline bg-surface px-3 py-2">
       <span className="shrink-0 text-label text-faint">Kept before the undo</span>
       <code className="min-w-0 flex-1 truncate font-mono text-code text-muted-foreground" title={name}>{name}</code>
       <IconAction label={copied ? "Copied" : "Copy the ref"} size="xs" onClick={() => void navigator.clipboard.writeText(name).then(() => setCopied(true))}>

@@ -45,7 +45,7 @@ export function HotIndicator() {
     return (
       <div className="no-drag flex shrink-0 items-center gap-1 text-label">
         {world ? (
-          <span title={world.hint} className="bg-fill-hover px-1.5 py-0.5 text-muted-foreground">
+          <span title={world.hint} className="border border-hairline px-1.5 py-0.5 text-muted-foreground">
             {world.label}
           </span>
         ) : null}

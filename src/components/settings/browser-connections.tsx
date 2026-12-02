@@ -60,7 +60,7 @@ function ConnectionAction({ browser }: { browser: BrowserControlStatus }) {
   )
   return (
     <Action
-      tone={active ? "ghost" : "tonal"}
+      tone={active ? "ghost" : "outline"}
       disabled={pending}
       onClick={async () => {
         if (pending) return
@@ -260,7 +260,7 @@ export function BrowserConnections() {
         </details>
       ) : null}
       {setup ? (
-        <div className="mt-3 bg-shell/55 px-4 py-3 text-label leading-relaxed text-muted-foreground">
+        <div className="mt-3 border-l py-1 pl-4 text-label leading-relaxed text-muted-foreground">
           <p className="font-medium text-foreground">
             Add the Mako Browser extension
             {selected ? ` in ${browserTitle(selected)}` : ""}

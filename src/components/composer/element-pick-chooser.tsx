@@ -48,7 +48,7 @@ export function ElementPickChooser({ cwd, onChosen }: { cwd?: string; onChosen?:
 
   return (
     <div className="flex min-h-0 flex-col">
-      <div className="flex items-center gap-2 px-3 py-2.5">
+      <div className="flex items-center gap-2 border-b border-hairline px-3 py-2.5">
         <SearchIcon className="size-3.5 shrink-0 text-faint" />
         <input
           aria-label="Find a tab"
@@ -113,7 +113,7 @@ export function ElementPickChooser({ cwd, onChosen }: { cwd?: string; onChosen?:
           </Group>
         ) : null}
       </div>
-      <p className="px-3 py-2 text-label text-faint">
+      <p className="border-t border-hairline px-3 py-2 text-label text-faint">
         The tab comes forward; click what you mean and it lands here as context.
       </p>
     </div>

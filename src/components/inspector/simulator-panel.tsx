@@ -29,7 +29,7 @@ export function SimulatorPanel() {
           title="No simulator yet"
           body={host && !host.platforms.ios.ready ? host.platforms.ios.why : "Set up an iPhone and an iPad, and agents' Safari shows here as they drive it."}
           action={
-            <Action tone="tonal" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#simulators" }))}>
+            <Action tone="outline" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#simulators" }))}>
               Set up simulators
             </Action>
           }
@@ -40,7 +40,7 @@ export function SimulatorPanel() {
   const yours = simulator.claim?.thread === "person"
   return (
     <section data-simulator-panel={simulator.form} className="flex h-full flex-col" aria-label="Simulator">
-      <header className="flex h-10 shrink-0 items-center gap-2 px-3">
+      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-hairline px-3">
         <Segmented
           label="Simulator"
           value={simulatorKey(simulator)}
@@ -68,7 +68,7 @@ export function SimulatorPanel() {
       <div className="flex min-h-0 flex-1 items-center justify-center bg-shell/40 p-6 [container-type:size]">
         <Device simulator={simulator} screen={screen} frame={frame} touchable={yours} />
       </div>
-      <footer className="flex shrink-0 items-center gap-3 px-3 py-2">
+      <footer className="flex shrink-0 items-center gap-3 border-t border-hairline px-3 py-2">
         <p data-simulator-holder className="min-w-0 flex-1 text-pretty text-label text-muted-foreground">
           {refused ? <span className="text-negative">{refused}</span> : holderLine(simulator.claim)}
         </p>
@@ -77,7 +77,7 @@ export function SimulatorPanel() {
             Hand back
           </Action>
         ) : (
-          <Action tone="tonal" size="xs" onClick={() => void simulators.takeOver(simulator)} data-simulator-take-over>
+          <Action tone="outline" size="xs" onClick={() => void simulators.takeOver(simulator)} data-simulator-take-over>
             {simulator.claim ? "Take over" : "Open"}
           </Action>
         )}

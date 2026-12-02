@@ -145,7 +145,7 @@ function Broken({ setup, message, file }: { setup: ProjectAppSetup; message: str
         <p className="mt-1 text-label leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{message}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Action tone="tonal" data-app-setup-action="repair" onClick={() => void newThreadWith(setup.root, environmentRepairPrompt(message))}>
+        <Action tone="outline" data-app-setup-action="repair" onClick={() => void newThreadWith(setup.root, environmentRepairPrompt(message))}>
           Fix it in a new Thread
         </Action>
         <Action tone="ghost" onClick={() => void actions.copy(environmentRepairPrompt(message))}>
@@ -373,7 +373,7 @@ function CloudOff({ view, busy }: { view: CarriedFilesView; busy: string | undef
           </p>
         </div>
         {paths.length ? (
-          <Action tone="tonal" data-carried-files-action="copy" disabled={busy !== undefined} onClick={() => void decideCarriedFiles(view.project, true)}>
+          <Action tone="outline" data-carried-files-action="copy" disabled={busy !== undefined} onClick={() => void decideCarriedFiles(view.project, true)}>
             {busy === "copying" ? "Copying…" : "Copy to Mako Cloud"}
           </Action>
         ) : null}

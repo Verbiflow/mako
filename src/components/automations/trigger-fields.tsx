@@ -143,7 +143,7 @@ function TriggerRow({ index, trigger, cloudRegistered, problem, onChange, onRemo
   const Icon = TRIGGER_ICONS[trigger.kind]
   const waits = triggerWaits(trigger, cloudRegistered)
   return (
-    <div data-trigger-index={index} data-trigger-kind={trigger.kind} className="group/trigger flex flex-col gap-1.5 bg-shell/55 px-3 py-2.5">
+    <div data-trigger-index={index} data-trigger-kind={trigger.kind} className="group/trigger flex flex-col gap-1.5 bg-shell/55 px-3 py-2.5 [box-shadow:inset_0_0_0_0.5px_var(--hairline)]">
       <div className="flex min-w-0 items-start gap-2">
         <span className="flex h-7 shrink-0 items-center text-muted-foreground">
           <Icon aria-hidden className="size-3.5" />

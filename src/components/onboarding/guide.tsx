@@ -87,7 +87,7 @@ export function Guide() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent size="md" aria-label="What is where" className="flex max-h-[80vh] flex-col overflow-hidden p-0">
         <DialogTitle className="sr-only">What is where</DialogTitle>
-        <div className="flex h-11 shrink-0 items-center gap-2 px-3.5">
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-hairline px-3.5">
           <span className="text-ui font-medium">What is where</span>
           <span className="text-ui text-faint">and every key that does something</span>
           <button

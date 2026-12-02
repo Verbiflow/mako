@@ -85,15 +85,15 @@ export function StorageFreeUp({ parts, plan, busy, days, onDays, onFree, history
               {now.length > LISTED ? <ListCardRow className="text-label text-faint">And {now.length - LISTED} more, {formatBytes(sum(now.slice(LISTED)))}.</ListCardRow> : null}
               <ListCardRow className="flex items-center gap-2">
                 <span className="flex-1 text-label text-faint">Each is looked at again first; anything in use or holding work by then stays.</span>
-                <Action tone="tonal" size="xs" onClick={() => setConfirming(false)}>Cancel</Action>
-                <Action tone="tonal" size="xs" className="text-negative" disabled={busy} onClick={() => { setConfirming(false); onFree(now.map((item) => item.id)) }}>
+                <Action tone="outline" size="xs" onClick={() => setConfirming(false)}>Cancel</Action>
+                <Action tone="outline" size="xs" className="text-negative" disabled={busy} onClick={() => { setConfirming(false); onFree(now.map((item) => item.id)) }}>
                   <Trash2Icon className="size-3" />
                   Remove {now.length} ({formatBytes(freeable)})
                 </Action>
               </ListCardRow>
             </ListCard>
           ) : (
-            <Action tone="tonal" size="xs" disabled={busy} onClick={() => setConfirming(true)}>
+            <Action tone="outline" size="xs" disabled={busy} onClick={() => setConfirming(true)}>
               <Trash2Icon className="size-3" />
               Free up {formatBytes(freeable)}
             </Action>

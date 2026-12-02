@@ -22,7 +22,7 @@ export function CloudAccessSection() {
   const blocked = status && status !== "signed-in" ? (
     <div className="flex items-center gap-3" data-cloud-access="signed-out">
       <p className="min-w-0 flex-1 text-ui text-muted-foreground">Sign in to Mako to let cloud Threads sign in to your clouds.</p>
-      <Action size="sm" tone="tonal" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" }))}>Open Account</Action>
+      <Action size="sm" tone="outline" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" }))}>Open Account</Action>
     </div>
   ) : undefined
   return <CloudAccessSettings client={desktopCloudAccess} candidates={candidates} apexes={apexes} blocked={blocked} />

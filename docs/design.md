@@ -9,14 +9,8 @@ than its own. `src/index.css` holds the tokens and nothing else does. `npm run l
 - **Surfaces are tones, not boxes.** Chrome is `--shell`; a pane's body is `--surface`; anything raised above it
   (a prompt, a row's selection, a card) is `--raised` or a tint of the text colour (`--fill-hover`,
   `--fill-selected`). Sections part by tone and spacing, never a hairline, and nothing has an outline for its own
-  sake: a pane's header, a popover's search row, a menu's groups (`MenuSeparator` is a gap) and the bars over the
-  composer all sit on the tone they're on. Hairlines (`--hairline`) stay for content: a diff's file header, a table's
-  cells, a chart's grid, the guide line down a folded turn, an image's or a page's own edge. An input shows a ring only
-  while it has focus. One pane alone has no frame; of two side by side, the focused one is framed.
-- **Buttons are tints, not boxes.** The one primary action is solid (`--primary`); every other button is a tint of
-  the text colour (`Action tone="tonal"`: `--fill-hover`, a step deeper to `--fill-selected` on hover) or bare
-  (`ghost`, `quiet`). Rows grouped in Settings are a recessed tone (`ListCard`, `bg-shell/55`) with no line between
-  them. `npm run lint` refuses a full `border` class outside the content edges `eslint.config.js` lists.
+  sake. Hairlines (`--hairline`) stay for content (a diff's file header, a table) and an input's focus. One pane alone has no
+  frame; of two side by side, the focused one is framed.
 - **Shadows only float.** Menus, the palette, dialogs and toasts (`--elevation-*`) cast one, and the composer, which
   floats over the transcript (`--elevation-composer`, a tone up and never outlined); nothing else in a pane does.
 - **The ramp is warm neutrals**, quiet in both themes. Hue appears only where it means something.
@@ -69,8 +63,7 @@ Use these; don't redraw them.
 
 | Need | Use |
 | --- | --- |
-| A button | `Action`, `IconAction` (`ui/kit.tsx`), with `pressable`: `solid` for the one primary action, `tonal` for the rest that need to read as buttons, `ghost`/`quiet` in toolbars, `danger` |
-| Rows grouped together | `ListCard` (`ui/kit.tsx`): a recessed tone, rows parted by their padding |
+| A button | `Action`, `IconAction` (`ui/kit.tsx`), with `pressable` |
 | A small fact | `Chip` |
 | A switch | `Toggle` |
 | Something to read or act on above the composer | `Notice` (`ui/notice.tsx`), on the composer box's own edges: whatever stands over it (notices, the queue, a goal, a plan) is its width, on every form |
@@ -78,24 +71,16 @@ Use these; don't redraw them.
 | A tooltip | `ui/tooltip.tsx`, or `title` naming the action ("Send", "Copy") |
 | Loading | `Skeleton` for a shape to come, `Shimmer` for words at work, `Spinner` only inside a control that waits |
 | A list of an Apex's Fins | the Shiver card (`viewer/shiver-card.tsx`): needs you, working, queued, failed; done and idle folded. A row's time is how long the Fin has stood as it does (`since`): a working one's current turn, never its age |
-| A row of the left rail's fixed top | `RailRow` (`rail/rail-row.tsx`): New thread, Search, Inbox and the places beside them |
-| A surface of the right rail | `SideTab` in `SideTabs` (`stage/side-tab.tsx`): one 40px bar of words, the open tab on `--raised`, the rest muted with a hover fill; the desk's (`stage/side-rail.tsx`) and the browser's (`web-client/side-rail.tsx`) alike |
+| A row of a rail's fixed top | `RailRow` (`rail/rail-row.tsx`): the left rail's New thread and Inbox, the right rail's Changes and Files |
 | A message | `Prompt` and `FinReports` (`transcript/`), the avatar beside the message's last line |
 | The composer | the same in every view and on every client (`composer-frame.tsx`; the web app's `web-client/composer.tsx` draws the same box, its controls a finger's size on a phone or an iPad): in the transcript's column, one square box a tone up from the pane (`--raised`), floated by a soft shadow and never outlined, its fill lifting a breath while typing, the draft, then one row of plus, harness and model with its reasoning, send; under the box a quiet status line of where and how the work runs (this Mac or the cloud, the folder or branch, the access level in words, `--caution` only for full access) and the context reading at its end |
 
 ## The rails and tabs
 
-The window is two rails on the shell and the conversation between them, the one pane on `--surface`. The right rail
-opens on one bar of tabs (`SideRail`, `SideTabs`): a surface each in a fixed order, words without icons, the open one
-raised and the rest muted, on the shell with no line under it; what the open tab shows fills the rail below. A tab
-carries a quiet reading only where it asks for the eye (`2 need you` in `--attention`, a live control); as the bar
-narrows a reading shortens to its count, then to nothing, and the bar never scrolls or clips. Changes says its size in
-its own header (`+141 −246`). Agents shows only while there's someone to show: no Fins and nothing running, no tab.
-Changes is a list; what's read at length opens as a tab in the stage.
-
-Rows were the first design: a column of them took the rail's height from what it opened, read the same as the left
-rail's list so the two sides competed, and wouldn't fit a phone's sheet. One short bar costs 40px, says where you are
-in words, and is the same bar in the desk, a laptop's browser and the touch sheets.
+The window is two rails on the shell and the conversation between them, the one pane on `--surface`. The right rail is
+the left's twin: `SideRail`'s rows, one a surface in a fixed order, each with a quiet reading at its end (`+141 −246`,
+`2 need you` in `--attention`), and what a row opens under them. Agents shows only while there's someone to show:
+no Fins and nothing running, no row. Changes is a list; what's read at length opens as a tab.
 
 A tab is what someone opened on purpose: a file, a diff, a plan, a Session, the one Fin opened in place. Nothing gets a
 tab by starting. An Apex's Fins stand in the Shiver card and the rail; opened, a Fin gets one tab, and closing it is the

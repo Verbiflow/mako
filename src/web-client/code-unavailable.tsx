@@ -17,7 +17,7 @@ export function CodeSlowLine({ what, slow, className }: { what: string; slow: bo
     <p data-code-loading="" data-code-slow={slow ? "" : undefined} aria-live="polite" className={cn("flex items-center gap-2 text-ui text-faint", className)}>
       <span>{slow ? `Still loading ${what}…` : `Loading ${what}…`}</span>
       {slow ? (
-        <button type="button" className="pressable h-7 shrink-0 bg-fill-hover hover:bg-fill-selected px-2.5 text-ui text-foreground" onClick={() => location.reload()}>
+        <button type="button" className="pressable h-7 shrink-0 border border-hairline px-2.5 text-ui text-foreground" onClick={() => location.reload()}>
           Reload
         </button>
       ) : null}
@@ -52,7 +52,7 @@ export function CodeUnavailable({ what, retry, onClose }: { what: string; retry:
         <p className="max-w-[30ch] text-ui leading-relaxed text-faint">
           {stuck ? "This page won't fetch it again. Reload to load it fresh." : "Check your connection. Mako tries again once you're back online."}
         </p>
-        <button type="button" className="pressable mt-2 h-8 bg-fill-hover hover:bg-fill-selected px-3 text-ui" onClick={stuck ? () => location.reload() : () => void tryOnce()}>
+        <button type="button" className="pressable mt-2 h-8 border border-hairline px-3 text-ui" onClick={stuck ? () => location.reload() : () => void tryOnce()}>
           {stuck ? "Reload" : "Retry"}
         </button>
       </div>
@@ -73,11 +73,11 @@ export function CodeLine({ what, retry, className }: { what: string; retry: () =
         {what} couldn't load. {stuck ? "This page won't fetch it again." : "Mako tries again once you're back online."}
       </span>
       {stuck ? null : (
-        <button type="button" className="pressable h-7 shrink-0 bg-fill-hover hover:bg-fill-selected px-2.5 text-ui text-foreground" onClick={() => void tryOnce()}>
+        <button type="button" className="pressable h-7 shrink-0 border border-hairline px-2.5 text-ui text-foreground" onClick={() => void tryOnce()}>
           Retry
         </button>
       )}
-      <button type="button" className="pressable h-7 shrink-0 bg-fill-hover hover:bg-fill-selected px-2.5 text-ui text-foreground" onClick={() => location.reload()}>
+      <button type="button" className="pressable h-7 shrink-0 border border-hairline px-2.5 text-ui text-foreground" onClick={() => location.reload()}>
         Reload
       </button>
     </div>

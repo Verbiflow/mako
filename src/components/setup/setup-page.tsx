@@ -21,7 +21,7 @@ function AddMenu({ folder, place, open }: { folder: string; place: SetupPlaceVie
   return (
     <Menu {...(open && { defaultOpen: true })}>
       <MenuTrigger asChild>
-        <Action tone="tonal" size="sm" data-setup-add>
+        <Action tone="outline" size="sm" data-setup-add>
           <PlusIcon />
           Add
         </Action>
@@ -154,7 +154,7 @@ export function PhoneSetup({ folder }: { folder: string }) {
         <NeedsYou folder={folder} asks={place.asks} now={now} compact />
         <section className="flex flex-col gap-1.5">
           <div className="flex h-6 items-center px-1 text-label font-medium text-faint">{place.title}</div>
-          <div className="flex flex-col bg-shell/55">
+          <div className="flex flex-col divide-y divide-hairline bg-shell/55">
             {place.parts.map((part) => (
               <div key={part.part} className={cn(open === part.part && "bg-surface/40")}>
                 <PartSummaryRow part={part} now={now} away={Boolean(view.away)} open={open === part.part} onToggle={() => setOpen(open === part.part ? undefined : part.part)} />

@@ -113,7 +113,7 @@ export function SearchSelect({
           aria-haspopup="listbox"
           disabled={disabled}
           className={cn(
-            "pressable flex h-7 min-w-0 items-center gap-1.5 bg-raised px-2 text-ui text-foreground/90",
+            "pressable flex h-7 min-w-0 items-center gap-1.5 bg-raised px-2 text-ui text-foreground/90 ring-1 ring-hairline",
             "hover:bg-fill-hover aria-expanded:bg-fill-selected",
             className
           )}
@@ -130,7 +130,7 @@ export function SearchSelect({
           align="end"
           className="max-h-[var(--radix-popover-content-available-height)] w-[max(20rem,var(--radix-popover-trigger-width))] max-w-[var(--radix-popover-content-available-width)] gap-0 overflow-hidden p-0"
         >
-          <div className="flex h-9 shrink-0 items-center gap-2 px-2.5">
+          <div className="flex h-9 shrink-0 items-center gap-2 border-b border-hairline px-2.5">
             <SearchIcon className="size-3.5 shrink-0 text-faint" />
             <input
               autoFocus
@@ -219,7 +219,7 @@ export function SearchSelect({
               </p>
             ) : null}
           </div>
-          <div className="shrink-0 px-2.5 py-1.5 text-label text-faint">
+          <div className="shrink-0 border-t border-hairline px-2.5 py-1.5 text-label text-faint">
             {matching.length > 100
               ? `Showing 100 of ${matching.length} matches. Type to narrow the list.`
               : query.trim()

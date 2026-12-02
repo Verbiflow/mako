@@ -444,7 +444,7 @@ function CopyableBlock({
           void copy()
         }}
         className={cn(
-          "pressable absolute top-1 right-1 bg-raised p-1 backdrop-blur-sm",
+          "pressable absolute top-1 right-1 bg-raised p-1 ring-1 ring-hairline backdrop-blur-sm",
           "text-faint transition-opacity duration-100 hover:text-foreground",
           copied
             ? "opacity-100"

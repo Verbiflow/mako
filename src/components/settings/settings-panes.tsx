@@ -56,7 +56,7 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
   }
   return (
     <div className="flex min-h-0 flex-1">
-      <nav className="flex w-64 shrink-0 flex-col">
+      <nav className="flex w-64 shrink-0 flex-col border-r">
         <div className="p-3 pb-1">
           <label className="flex h-8 items-center gap-2 bg-raised px-2.5 focus-within:[box-shadow:inset_0_0_0_1px_var(--border)]">
             <SearchIcon className="size-3.5 shrink-0 text-faint" />

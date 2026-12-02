@@ -346,7 +346,7 @@ export function ComposePull({
               Ask {agent}
             </Action>
             {newSession ? (
-              <Action tone="tonal" size="sm" disabled={!branch} onClick={() => hand("new")}>
+              <Action tone="outline" size="sm" disabled={!branch} onClick={() => hand("new")}>
                 In a new session
               </Action>
             ) : null}

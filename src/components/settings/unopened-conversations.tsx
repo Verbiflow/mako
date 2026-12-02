@@ -22,7 +22,7 @@ export function UnopenedRailLine({ className }: { className?: string }) {
   const count = useUnopened((state) => state.conversations.length)
   if (!count) return null
   return (
-    <div data-unopened={count} className={cn("flex items-center gap-2 px-3 py-2 text-label text-muted-foreground", className)}>
+    <div data-unopened={count} className={cn("flex items-center gap-2 border-t border-hairline px-3 py-2 text-label text-muted-foreground", className)}>
       <span className="min-w-0 flex-1 truncate" title={`${counted(count)}. Each journal is kept as it was.`}>{short(count)}</span>
       <button type="button" onClick={openDiagnostics} className="pressable -my-0.5 h-5 shrink-0 px-1.5 text-label font-medium text-foreground/80 hover:bg-fill-hover hover:text-foreground">
         Show
@@ -42,7 +42,7 @@ export function UnopenedConversations() {
         <p className="text-label text-muted-foreground">Each journal is kept as it was, for recovery; nothing in it was removed.</p>
       </div>
       {conversations.map((each) => (
-        <div key={each.conversation} data-unopened-conversation={each.conversation} className="flex items-center gap-3 px-3 py-2">
+        <div key={each.conversation} data-unopened-conversation={each.conversation} className="flex items-center gap-3 border-t border-hairline px-3 py-2">
           <div className="min-w-0 flex-1">
             <p className="truncate font-mono text-label">{each.conversation}</p>
             <p className="text-label text-muted-foreground">{each.error}</p>

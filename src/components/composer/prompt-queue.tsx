@@ -143,7 +143,7 @@ export function PromptQueue({ onEdit }: { onEdit?: (request: PendingPrompt, body
     <section
       ref={exit}
       aria-label="Queued messages"
-      className="flex max-h-[min(240px,20dvh)] shrink-0 flex-col overflow-hidden rounded-none bg-raised/40"
+      className="flex max-h-[min(240px,20dvh)] shrink-0 flex-col overflow-hidden rounded-none border-b border-hairline bg-raised/40"
     >
       <div className="flex h-8 shrink-0 items-center gap-2 px-3 text-label text-faint">
         {waitsFor ? <ClockIcon className="size-3.5" /> : <CornerDownRightIcon className="size-3.5" />}
@@ -194,7 +194,7 @@ export function PromptQueue({ onEdit }: { onEdit?: (request: PendingPrompt, body
         </ExitScene>
       </div>
       {expanded && delivery.length > 20 ? (
-        <div className="flex items-center justify-between px-3 py-1 text-label text-faint">
+        <div className="flex items-center justify-between border-t border-hairline px-3 py-1 text-label text-faint">
           <button
             type="button"
             disabled={page === 0}
@@ -220,7 +220,7 @@ export function PromptQueue({ onEdit }: { onEdit?: (request: PendingPrompt, body
       {delivery.length > 2 ? (
         <button
           type="button"
-          className="pressable flex h-7 w-full items-center justify-center gap-1 text-label text-faint hover:bg-fill-hover hover:text-foreground"
+          className="pressable flex h-7 w-full items-center justify-center gap-1 border-t border-hairline text-label text-faint hover:bg-fill-hover hover:text-foreground"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
@@ -356,7 +356,7 @@ function QueueRow({
     // Laid out as it is from its first frame, not as a turn of the transcript (`.contain-turn`): that stands at 120 px
     // until it's found on screen, so a queue of two messages came up 31 px too tall for a frame and the conversation
     // above, with its "Jump to latest", moved up and back under the pointer.
-    <div className="group/queued px-3 py-2">
+    <div className="group/queued border-t border-hairline px-3 py-2">
       {editing ? (
         <div className="space-y-2">
           <textarea

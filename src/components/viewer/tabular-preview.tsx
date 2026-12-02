@@ -49,7 +49,7 @@ export function TabularPreview({ contents, path }: { contents: string; path: str
         </tbody>
       </table>
       {truncated ? (
-        <p className="sticky bottom-0 bg-raised/95 px-3 py-2 text-label text-faint">
+        <p className="sticky bottom-0 border-t border-hairline bg-surface/95 px-3 py-2 text-label text-faint">
           Preview limited to {MAX_ROWS} rows and {MAX_COLUMNS} columns.
         </p>
       ) : null}

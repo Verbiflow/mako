@@ -235,7 +235,7 @@ function ListPart({ folder, view, part, now, compact }: { folder: string; view: 
   return (
     <section data-setup-part={part.part} className={cn("flex flex-col", compact ? "gap-0.5" : "gap-1.5")}>
       <PartHead title={SETUP_PART_TITLES[part.part]} hint={compact ? undefined : partHint(part.part, view.place)} add={compact || away ? undefined : { label: SETUP_PART_ADDS[part.part], onClick: () => addTo(folder, part.part, view) }} flush={compact} />
-      <div className={cn("flex flex-col", compact ? undefined : "bg-shell/55")}>
+      <div className={cn("flex flex-col", compact ? undefined : "divide-y divide-hairline bg-shell/55")}>
         {part.rows.length ? (
           part.rows.map((row) => <Row key={row.id} folder={folder} place={view.id} row={row} now={now} compact={compact} />)
         ) : (
@@ -285,7 +285,7 @@ export function PartSummaryRow({ part, now, away, open, onToggle }: { part: Setu
 
 export function PartRows({ folder, view, part, now }: { folder: string; view: SetupPlaceView; part: SetupPartView; now: number }) {
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col divide-y divide-hairline border-t border-hairline">
       {part.rows.map((row) => <Row key={row.id} folder={folder} place={view.id} row={row} now={now} compact inset />)}
     </div>
   )
@@ -309,7 +309,7 @@ export function SetupReadFailed({ folder, why, className }: { folder: string; wh
   return (
     <div data-setup-failed className={cn("flex flex-col items-start gap-2", className)}>
       <p className="text-ui text-negative">Setup couldn&apos;t be read. {why}</p>
-      <Action tone="tonal" size="sm" className={ASK_TOUCH} disabled={trying} onClick={() => {
+      <Action tone="outline" size="sm" className={ASK_TOUCH} disabled={trying} onClick={() => {
         setTrying(true)
         void readSetup(folder).finally(() => setTrying(false))
       }}>

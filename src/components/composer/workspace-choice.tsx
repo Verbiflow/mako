@@ -189,7 +189,7 @@ function StartPoint({ point, choice, onSearch, onReset }: {
       : !choice && point ? startNotes(point) : []
   if (!place) return null
   return (
-    <div data-start-point={start?.kind ?? point?.standing.kind} className="mt-1 flex items-start pt-1">
+    <div data-start-point={start?.kind ?? point?.standing.kind} className="mt-1 flex items-start border-t border-hairline pt-1">
       <button type="button" onClick={onSearch} aria-label={`${verb} ${place}. Choose another branch or a pull request`} className="pressable group flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left hover:bg-fill-hover">
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1.5 text-ui">

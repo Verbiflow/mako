@@ -104,9 +104,9 @@ export function AppshotButton({
         align="start"
         sideOffset={10}
         aria-label="Attach appshot"
-        className="w-96 max-w-[calc(100vw-2rem)] gap-0 overflow-hidden p-0"
+        className="w-96 max-w-[calc(100vw-2rem)] gap-0 overflow-hidden border border-border p-0"
       >
-        <div className="flex items-center gap-2 px-3 py-2.5">
+        <div className="flex items-center gap-2 border-b border-hairline px-3 py-2.5">
           <SearchIcon className="size-3.5 shrink-0 text-faint" />
           <input
             aria-label="Find a window"
@@ -146,7 +146,7 @@ export function AppshotButton({
                 className="pressable group min-w-0 p-1.5 text-left outline-none hover:bg-fill-hover focus-visible:bg-fill-selected"
                 aria-label={`Capture ${window.app}: ${window.title || "Window"}`}
               >
-                <div className="flex aspect-video items-center justify-center overflow-hidden bg-background">
+                <div className="flex aspect-video items-center justify-center overflow-hidden border border-hairline bg-background">
                   {window.thumbnail ? (
                     <img
                       src={`data:${window.thumbnail.mimeType};base64,${window.thumbnail.data}`}
@@ -182,7 +182,7 @@ export function AppshotButton({
             ))}
           </div>
         </div>
-        <div className="flex items-center gap-2 px-3 py-2 text-label text-faint">
+        <div className="flex items-center gap-2 border-t border-hairline px-3 py-2 text-label text-faint">
           <span className="min-w-0 flex-1">Adds the window’s picture and its elements to your draft</span>
           <button
             type="button"

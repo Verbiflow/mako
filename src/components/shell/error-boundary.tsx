@@ -94,18 +94,18 @@ export class ErrorBoundary extends Component<
           </p>
         </div>
 
-        <pre className="max-h-40 w-full max-w-dialog overflow-auto bg-surface p-3 text-left font-mono text-label leading-relaxed text-faint">
+        <pre className="max-h-40 w-full max-w-dialog overflow-auto bg-surface p-3 text-left font-mono text-label leading-relaxed text-faint ring-1 ring-hairline">
           {error.message}
           {!surface && info ? info.split("\n").slice(0, 6).join("\n") : ""}
         </pre>
 
         <div className="flex flex-wrap items-center justify-center gap-2">
           {!surface && (
-            <Action tone="tonal" size="md" onClick={this.retry}>
+            <Action tone="outline" size="md" onClick={this.retry}>
               Try again
             </Action>
           )}
-          <Action tone="tonal" size="md" onClick={() => location.reload()}>
+          <Action tone="outline" size="md" onClick={() => location.reload()}>
             Reload the window
           </Action>
           {desktop.available() && desktop.canReveal() ? (

@@ -99,7 +99,7 @@ function ProjectMenu({ cwd, children }: { cwd: string | undefined; children: Rea
     >
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent align="start" sideOffset={6} collisionPadding={8} className="w-80 gap-0 p-0" data-project-menu>
-        <div className="flex h-9 items-center gap-2 px-3">
+        <div className="flex h-9 items-center gap-2 border-b border-hairline px-3">
           <SearchIcon className="size-3.5 shrink-0 text-faint" aria-hidden />
           <input
             autoFocus
@@ -136,7 +136,7 @@ function ProjectMenu({ cwd, children }: { cwd: string | undefined; children: Rea
               {project.path === cwd ? <span className="shrink-0 text-label text-faint">Here</span> : <span className="shrink-0 text-label text-faint">{formatRelative(project.at)}</span>}
             </button>
           ))}
-          <div className="h-2" />
+          <div className="mx-1 my-1 h-px bg-hairline" />
           {actionsList.map((action, offset) => {
             const at = projects.length + offset
             const Icon = action.icon

@@ -262,7 +262,7 @@ function ProviderRow({
         <Collapse open={expanded}>
           <div
             id={detailsId}
-            className="mt-3 ml-11 space-y-3 pt-3 @max-[400px]:ml-0"
+            className="mt-3 ml-11 space-y-3 border-t border-hairline pt-3 @max-[400px]:ml-0"
           >
             {connection ? (
               <>

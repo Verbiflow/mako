@@ -56,7 +56,7 @@ export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: Pers
       </p>
       {next?.choice ? <button type="button" data-limit-use={next.harness}
         disabled={busy} onClick={() => { void go() }}
-        className={cn("pressable flex shrink-0 items-center px-2.5 text-label text-foreground bg-fill-hover hover:bg-fill-selected disabled:opacity-50", compact ? "h-9" : "h-7")}>
+        className={cn("pressable flex shrink-0 items-center border border-hairline px-2.5 text-label text-foreground hover:bg-fill-hover disabled:opacity-50", compact ? "h-9" : "h-7")}>
         {`Continue on ${next.label}`}
       </button> : null}
     </div>

@@ -76,7 +76,7 @@ export function PullRequestsAsMe({ tokens, authorships, repository }: { tokens: 
                 {expiry.lapsed ? `${expiry.text}. Cloud pull requests stop until you replace it.` : expiry.text}
               </p>
             </div>
-            <Action size="xs" tone={expiry.lapsed ? "tonal" : "quiet"} disabled={busy !== undefined} onClick={() => setAsking(true)}>
+            <Action size="xs" tone={expiry.lapsed ? "outline" : "quiet"} disabled={busy !== undefined} onClick={() => setAsking(true)}>
               Replace token
             </Action>
           </ListCardRow>
@@ -136,7 +136,7 @@ function CommitAuthorship({ authorship, hasToken, asking, onAddToken }: {
         <ListCardRow className="flex items-center gap-2 text-label">
           <InfoIcon className="size-3.5 shrink-0 text-faint" />
           <span className="min-w-0 flex-1 text-muted-foreground">{FALLBACK_WORDS}</span>
-          <Action size="xs" tone="tonal" onClick={onAddToken}>Add token</Action>
+          <Action size="xs" tone="outline" onClick={onAddToken}>Add token</Action>
         </ListCardRow>
       ) : null}
       {error ? <ListCardRow className="text-label text-negative"><p role="alert">{error}</p></ListCardRow> : null}
@@ -168,7 +168,7 @@ function TokenForm({ busy, error, replacing, onCancel, onOpenGitHub, onSave, onE
             Pick the repositories cloud Threads should push to, and give it these repository permissions:
           </p>
         </div>
-        <Action size="xs" tone="tonal" onClick={onOpenGitHub}>
+        <Action size="xs" tone="outline" onClick={onOpenGitHub}>
           New token on GitHub
           <ArrowUpRightIcon />
         </Action>

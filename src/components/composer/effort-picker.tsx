@@ -92,7 +92,7 @@ export function EffortPicker({ disabled }: { disabled?: boolean }) {
             </button>
           )
         })}
-        <div className="mt-1 flex items-center justify-end gap-1 px-2 pt-1.5 text-label text-faint">
+        <div className="mt-1 flex items-center justify-end gap-1 border-t border-hairline px-2 pt-1.5 text-label text-faint">
           cycle
           <Keys keys={formatChord("mod+.")} />
         </div>

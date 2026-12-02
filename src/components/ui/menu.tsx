@@ -166,7 +166,7 @@ export function MenuRadioItem({
 
 export function MenuSeparator({ className }: { className?: string }) {
   const Separator = useContext(Flavor) === "context" ? ContextMenuPrimitive.Separator : DropdownMenu.Separator
-  return <Separator className={cn("h-2", className)} />
+  return <Separator className={cn("-mx-1 my-1 h-px bg-hairline", className)} />
 }
 
 export function MenuLabel({ children }: { children: ReactNode }) {

@@ -111,7 +111,7 @@ export function CheckoutChip({ cwd }: { cwd: string | undefined }) {
           ) : null}
           {worktree ? (
             <>
-              <DropdownMenu.Separator className="h-2" />
+              <DropdownMenu.Separator className="mx-1 my-1 h-px bg-hairline" />
               <DropdownMenu.Item data-checkout-action="remove-worktree" className={item} onSelect={() => { void removeWorktree(worktree) }}>
                 <Trash2Icon className="size-3.5" />Remove worktree, keep branch
               </DropdownMenu.Item>

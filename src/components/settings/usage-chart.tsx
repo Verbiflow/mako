@@ -123,7 +123,7 @@ export function UsageChart({
                       </div>
                     ) : null
                   )}
-                  <div className="mt-1 flex items-center justify-between gap-2 pt-1 tabular-nums">
+                  <div className="mt-1 flex items-center justify-between gap-2 border-t border-hairline pt-1 tabular-nums">
                     <span className="text-muted-foreground">Total</span>
                     <span className="font-medium">{readout(shown.period.total, metric)}</span>
                   </div>

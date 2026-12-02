@@ -34,14 +34,14 @@ export function ComposerAdditions({ onAttach, onReference, ...controls }: Compos
           <PaperclipIcon className="size-4 text-muted-foreground" />Attach a file
         </button>
         <Slot name="composer.controls" {...controls} dismiss={() => setOpen(false)} />
-        <div className="h-2" />
+        <div className="my-1 border-t border-hairline" />
         <button type="button" data-add="reference" className={itemClass} onClick={() => reference("@")}>
           <AtSignIcon className="size-4 text-muted-foreground" />Add context<span className="ml-auto text-label text-faint">@</span>
         </button>
         <button type="button" data-add="skill" className={itemClass} onClick={() => reference("/")}>
           <BookOpenIcon className="size-4 text-muted-foreground" />Use a skill or command<span className="ml-auto text-label text-faint">/</span>
         </button>
-        <div className="h-2" />
+        <div className="my-1 border-t border-hairline" />
         <button type="button" data-add="mcp" className={itemClass} onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#mcp-servers" })) }}>
           <PlugIcon className="size-4 text-muted-foreground" />Manage MCP tools
         </button>

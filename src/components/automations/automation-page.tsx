@@ -50,7 +50,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 text-ui text-faint">
         <p>This automation isn't in {projectName(project)}'s file any more.</p>
-        <Action tone="tonal" onClick={() => goAutomations({ kind: "list" })}>
+        <Action tone="outline" onClick={() => goAutomations({ kind: "list" })}>
           Back to Automations
         </Action>
       </div>
@@ -79,11 +79,11 @@ export function AutomationPage({ project, id }: { project: string; id: string })
           <Toggle label={localWords(`${definition.name} on this Mac`)} on={local.enabled} onChange={() => void automations.setEnabled(project, id, !local.enabled)} />
           <span data-automation-switch-words>{local.enabled ? "On" : "Off"} {localWords("on this Mac")}</span>
         </label>
-        <Action tone="tonal" data-automation-page-run onClick={() => void automations.runNow(project, id)} title="Run now (R)">
+        <Action tone="outline" data-automation-page-run onClick={() => void automations.runNow(project, id)} title="Run now (R)">
           <PlayIcon />
           Run now
         </Action>
-        <Action tone="tonal" data-automation-page-edit onClick={() => editAutomation(project, id)} title="Edit (E)">
+        <Action tone="outline" data-automation-page-edit onClick={() => editAutomation(project, id)} title="Edit (E)">
           <PencilLineIcon />
           Edit
           <Keys keys={["E"]} />
@@ -105,7 +105,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
               <h2 className="text-ui font-medium text-foreground">{local.approvedDefinition === undefined ? "Not yet approved: it runs nothing until you approve what it says" : "Changed since you approved it: it runs nothing until you approve what it says now"}</h2>
               <AutomationDiff proposal={{ change: "update", ...(local.approvedDefinition !== undefined && { before: local.approvedDefinition }), after: JSON_VALUE.parse(JSON.parse(JSON.stringify(definition))) }} />
               <div>
-                <Action tone="tonal" data-automation-page-approve onClick={() => void automations.setEnabled(project, id, true, true)}>
+                <Action tone="outline" data-automation-page-approve onClick={() => void automations.setEnabled(project, id, true, true)}>
                   Approve and turn on
                 </Action>
               </div>
@@ -179,7 +179,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             <Part title="Earlier proposals" wide>
               <div className="flex flex-col gap-2">
                 {decided.map((proposal) => (
-                  <div key={proposal.id} className="bg-shell/55 px-3.5 py-3">
+                  <div key={proposal.id} className="bg-shell/55 px-3.5 py-3 [box-shadow:inset_0_0_0_0.5px_var(--hairline)]">
                     <ProposalBlock proposal={proposal} onDecide={async () => false} />
                   </div>
                 ))}

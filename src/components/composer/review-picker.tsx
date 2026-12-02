@@ -141,7 +141,7 @@ function ReviewChoices({ cwd }: { cwd?: string }) {
   const commitChoices = choices.slice(2)
 
   return (
-    <section ref={exit} aria-label="Code review" data-review-picker className="review-picker animate-enter shrink-0">
+    <section ref={exit} aria-label="Code review" data-review-picker className="review-picker animate-enter shrink-0 border-b border-hairline">
       <header className="flex h-8 items-center gap-2 px-3 text-label">
         <ScanSearchIcon className="size-3.5 shrink-0 text-faint" aria-hidden />
         <span className="shrink-0 font-medium text-muted-foreground">Code review</span>
@@ -188,7 +188,7 @@ function ReviewChoices({ cwd }: { cwd?: string }) {
       )}
 
       {tooOld ? null : (
-        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 py-1.5 text-label text-faint">
+        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-hairline px-3 py-1.5 text-label text-faint">
           <Keys keys={["↑", "↓"]} /> to choose, <Keys keys={["↵"]} /> to review, <Keys keys={["Esc"]} /> to close.
           {running ? <span className="ml-auto">It starts once the current turn ends.</span> : null}
         </p>
