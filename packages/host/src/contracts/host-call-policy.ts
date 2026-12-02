@@ -239,6 +239,7 @@ const reads = [
   "mako:cloud-sign-ins",
   /** A project's carried files and where each stands in the cloud, read, never sent. */
   "mako:cloud-carried-files",
+  "mako:project-variables",
   /** A project's Setup: what each place reads of itself and what the broker grants, read, never changed. */
   "mako:setup",
   /** Who the account's own GitHub token belongs to, read from the cloud; never the token. */
@@ -473,6 +474,10 @@ const replays = [
   "mako:cloud-carried-files-decide",
   /** Keeping a file on this Mac, or copying it again, a second time is the same end state. */
   "mako:cloud-carried-files-keep",
+  /** A variable written again with the same value, deleted again, or a project turned on again: the same end state. */
+  "mako:project-variables-write",
+  "mako:project-variables-remove",
+  "mako:project-variables-here",
   /** The same token saved twice is kept once; removing it twice leaves it off. */
   "mako:github-token-save",
   "mako:github-token-remove",

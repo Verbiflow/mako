@@ -22,10 +22,13 @@ import { checkoutOf, processPort, projectRoot, readRecipe, recipeValues } from "
 import { linkedCarry, linkedEntries, missingEntries, missingText } from "./worktree-carry.js"
 import type { Recipe, RecipeAccounts, RecipeWhere } from "./thread-recipe.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { threadVariables } from "../base/variable-values.js"
 
-const VARIABLES = ["MAKO_SESSION_ID", "MAKO_THREAD_ID", "MAKO_THREAD_HOST", "MAKO_THREAD_PORT", "MAKO_THREAD_PORTS", "MAKO_THREAD_URL", "MAKO_THREAD_DATA_DIR", "MAKO_APP_DATA_DIR", "MAKO_THREAD_SCRATCH_DIR", "MAKO_THREAD_VALUES", "MAKO_COMMIT_ATTRIBUTION"] as const
+const VARIABLES = ["MAKO_SESSION_ID", "MAKO_THREAD_ID", "MAKO_THREAD_HOST", "MAKO_THREAD_PORT", "MAKO_THREAD_PORTS", "MAKO_THREAD_URL", "MAKO_THREAD_DATA_DIR", "MAKO_APP_DATA_DIR", "MAKO_THREAD_SCRATCH_DIR", "MAKO_THREAD_VALUES", "MAKO_THREAD_VARIABLES", "MAKO_COMMIT_ATTRIBUTION"] as const
 /** Lists the recipe's names Mako set, so a Mako started inside a Thread can clear them. */
 const RECIPE_NAMES = "MAKO_THREAD_VALUES"
+/** Lists the names of the person's variables Mako set (`threadVariables`), for the same. */
+const VARIABLE_NAMES = "MAKO_THREAD_VARIABLES"
 /** A Thread unused this long gives its ports to a new one when every block is held. */
 const RECLAIM_AFTER_MS = 7 * 24 * 60 * 60 * 1000
 const CLAIM_ATTEMPTS = 3
@@ -39,7 +42,7 @@ const MISSING_FRESH_MS = 30_000
  * inherited from a Mako that was itself started from a Thread.
  */
 export function applyThreadEnvironment(env: NodeJS.ProcessEnv, environment?: ThreadEnvironment): void {
-  for (const name of env[RECIPE_NAMES]?.split(",") ?? []) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) delete env[name]
+  for (const name of [...(env[RECIPE_NAMES]?.split(",") ?? []), ...(env[VARIABLE_NAMES]?.split(",") ?? [])]) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) delete env[name]
   for (const name of VARIABLES) delete env[name]
   if (!environment) return
   if (environment.thread) env.MAKO_THREAD_ID = environment.thread
@@ -52,6 +55,11 @@ export function applyThreadEnvironment(env: NodeJS.ProcessEnv, environment?: Thr
   env.MAKO_THREAD_DATA_DIR = environment.threadDataDir ?? environment.dataDir
   if (environment.scratchDir) env.MAKO_THREAD_SCRATCH_DIR = environment.scratchDir
   if (environment.commits) applyCommitHooks(env, environment.commits)
+  // The person's variables for a Thread of a project they turned on here, held in memory only; the recipe's own values,
+  // such as a Thread's port, are set after them and win a name they share.
+  const variables = Object.entries(threadVariables(environment.thread))
+  for (const [name, value] of variables) env[name] = value
+  if (variables.length) env[VARIABLE_NAMES] = variables.map(([name]) => name).join(",")
   const values = Object.entries(environment.values ?? {})
   for (const [name, value] of values) env[name] = value
   if (values.length) env[RECIPE_NAMES] = values.map(([name]) => name).join(",")
@@ -146,6 +154,11 @@ export interface ThreadEnvironmentDependencies {
   scratch?: (thread: ThreadId) => Promise<string>
   /** Separate registered agent artifacts; app state remains at dataRoot/<AppKey>. */
   threadData?: { path(thread: ThreadId): string; ensure(thread: ThreadId): Promise<string> }
+  /**
+   * Brings the person's variables for a Thread in `checkout` into this host's memory (`holdThreadVariables`), when
+   * its project is turned on here: what the Thread's processes then get. Never throws; never answers a value.
+   */
+  variables?: (checkout: string, thread: ThreadId) => Promise<void>
 }
 
 /**
@@ -215,6 +228,7 @@ export class ThreadEnvironments {
     if (launched?.thread === placed.thread && launched.scratchDir) environment.scratchDir = launched.scratchDir
     await mkdir(environment.dataDir, { recursive: true, mode: 0o700 })
     if (!checkout) return environment
+    await this.dependencies.variables?.(checkout, placed.thread)
     let read: Awaited<ReturnType<typeof readRecipe>>
     try {
       read = await readRecipe(this.git, checkout, environment, this.dependencies.recipesRoot, this.dependencies.where, this.dependencies.recipes)

@@ -46,6 +46,7 @@ export { threadArchived } from "./thread-scratch.js"
 export { DEFAULT_WORKTREE_RETENTION } from "./worktree-retention.js"
 import { WatchReadings } from "./watch-readings.js"
 import { commandEnvironment, environmentTools, registerEnvironmentTools, type EnvironmentTools } from "./environment-tools.js"
+import { registerVariableTools, type ProjectVariables } from "./project-variables.js"
 import { spareInstaller } from "./spare-install.js"
 import { isSpareCheckout } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
@@ -88,6 +89,7 @@ export { captureCarry, cloneRepository, openCarry, placeOutside, planOutsideRetu
 export { mergeReturned, sameCheckout, unchangedSince } from "./move-merge.js"
 export { ProjectMissingError } from "./worktree-reattach.js"
 export { CloudCarriedFiles, declareCarriedFilesMethods } from "./cloud-carried-files.js"
+export { ProjectVariables, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "./project-variables.js"
 export { declareSetupMethods, SetupViews, type SetupViewDeps } from "./setup-view.js"
 export { projectRecipe, readProjectRecipe, type ProjectRecipeRead } from "./thread-recipe.js"
 export { answeredElsewhere, elsewhereRefusal, type ElsewhereFolder } from "./elsewhere.js"
@@ -210,6 +212,8 @@ export interface WorkspacesDeps {
   daemonRestarts?: DaemonRestarts
   /** The host's probe child (`childProcessReader`), which reads the apps' processes too; one of its own without it. */
   probes?: ProcessReader
+  /** Brings a Thread's variables into this host's memory before its processes start (`ProjectVariables.prepare`). */
+  variables?: (checkout: string, thread: ThreadId) => Promise<void>
 }
 
 export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
@@ -238,7 +242,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         if (!threadData) throw new Error("Thread data ownership is unavailable.")
         return threadData.ensure(thread)
       },
-    }, recipesRoot: recipes, where: deps.where, recipes: deps.recipes })
+    }, recipesRoot: recipes, where: deps.where, recipes: deps.recipes, ...(deps.variables && { variables: deps.variables }) })
     : null
   const fileHistory = childHistory(undefined, deps.watchReadings, deps.daemonRestarts)
   const checkpointHistory = childHistory(undefined, new WatchReadings((message, fields) => hostLog("checkpoints", message, fields)), deps.daemonRestarts, deps.turnsNear ? undefined : CHECKPOINT_HISTORY_IDLE_MS, { role: "checkpoints", ...(deps.turnsNear && { kept: { idleMs: CHECKPOINT_HISTORY_IDLE_MS, while: deps.turnsNear } }) })
@@ -551,6 +555,8 @@ export interface WorkspaceMoversDeps {
   pullRequestsAs?(): Promise<PullRequestsAs | undefined>
   /** The turns at each base, the account's where it holds them (`AccountLandLeases`); this host's own when absent. */
   land?: LandBook
+  /** A project's variables, for the agents' `environment_variables` tool: names only. `onMachine`: a cloud machine's host. */
+  variables?: { projects: ProjectVariables | undefined; onMachine: boolean }
 }
 
 export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers {
@@ -682,7 +688,7 @@ function worktreesChanged(worktrees: Workspaces["worktrees"], emit: (event: Host
   emit({ type: "github-changed" })
 }
 
-function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestLine }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined): MakoTools[] {
+function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestLine, variables }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined): MakoTools[] {
   const { worktrees } = workspaces
   const cwd = (id: string) => live.session(id)?.cwd
   const changed = () => worktreesChanged(worktrees, emit)
@@ -714,6 +720,7 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     (server, conversationId) => registerWorkspaceTools(server, workspace, conversationId),
     ...(appTools ? [(server, conversationId) => registerEnvironmentTools(server, appTools, conversationId)] satisfies MakoTools[] : []),
     (server, conversationId) => registerPullRequestTools(server, pulls, conversationId, (id) => sessionAccessTier(live.session(id)) === "full"),
+    ...(variables ? [(server, conversationId) => registerVariableTools(server, { onMachine: variables.onMachine, cwd, variables: variables.projects }, conversationId)] satisfies MakoTools[] : []),
   ]
 }
 

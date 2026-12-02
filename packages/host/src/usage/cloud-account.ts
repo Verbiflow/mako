@@ -94,6 +94,7 @@ import type { AccountSkill, AccountSkillList } from "../contracts/account-skills
 import { clipReason, CloudRepositorySchema, type CloudRepository, type GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudCarriedFileSchema, type CloudCarriedFile } from "../contracts/cloud-carried-files.js"
+import { VARIABLES_PATHS, VariablePutAnswerSchema, VariableRemoveAnswerSchema, VariablesAnswerSchema, VariablesLocalAnswerSchema, VariablesTakenSchema, type VariableListing, type VariablePut, type VariableScope, type VariablesAnswer, type VariablesTaken } from "@mako/protocol/variables"
 import { GitHubTokenAnswerSchema, GitHubTokenListingSchema, type GitHubTokenListing } from "../contracts/github-person.js"
 import { CLOUD_ACCESS_UNAVAILABLE, CloudAccessAnswerSchema, CloudAccessProjectSchema, CloudAccessTestSchema, CloudTargetInputSchema, type CloudAccessAnswer, type CloudAccessProject, type CloudAccessTest, type CloudKind, type CloudTargetInput } from "../contracts/cloud-access.js"
 import { GitHubAuthorshipSchema, type CommitAuthor, type GitHubAuthorship } from "../contracts/github-authorship.js"
@@ -1201,6 +1202,46 @@ export class CloudAccounts {
   }
 
   /**
+   * The environment variables a project's Threads get (`@mako/protocol/variables`): the person's own, the project's
+   * (`repository`) and a Thread's (`thread`), each by name, scope, writer and time, never a value. Undefined from a
+   * cloud that keeps none.
+   */
+  async variables(repository: string | undefined, thread?: string): Promise<VariablesAnswer | undefined> {
+    const query = new URLSearchParams({ ...(repository ? { repository } : {}), ...(thread ? { thread } : {}) })
+    const response = await this.#call("variables.list", "GET", `${VARIABLES_PATHS.list(this.#accountId())}${query.size ? `?${query}` : ""}`, undefined, false, [404])
+    if (response.status === 404) return undefined
+    return VariablesAnswerSchema.parse(await response.json())
+  }
+
+  /** Writes one variable, new or replacing; answered with its listing. The value goes up once and never comes back. */
+  async putVariable(put: VariablePut): Promise<VariableListing> {
+    const response = await this.#call("variables.put", "PUT", VARIABLES_PATHS.list(this.#accountId()), put)
+    return VariablePutAnswerSchema.parse(await response.json()).variable
+  }
+
+  /** Deletes one variable at its scope; whether there was one. */
+  async removeVariable(name: string, scope: VariableScope, where: { repository?: string; thread?: string }): Promise<boolean> {
+    const query = new URLSearchParams({ name, scope, ...(where.repository ? { repository: where.repository } : {}), ...(where.thread ? { thread: where.thread } : {}) })
+    const response = await this.#call("variables.remove", "DELETE", `${VARIABLES_PATHS.list(this.#accountId())}?${query}`)
+    return VariableRemoveAnswerSchema.parse(await response.json()).removed
+  }
+
+  /** This Mac takes (or stops taking) a project's variables for its own Threads; the devices that do now. */
+  async variablesHere(repository: string, on: boolean): Promise<string[]> {
+    const response = await this.#call("variables.local", "PUT", VARIABLES_PATHS.local(this.#accountId()), { repository, on })
+    return VariablesLocalAnswerSchema.parse(await response.json()).devices
+  }
+
+  /**
+   * The values of a project's variables for one of this Mac's own Threads of it, which only a Mac turned on for the
+   * project gets: kept in the host's memory and given to the processes it starts, never shown, logged or answered.
+   */
+  async takeVariables(repository: string, thread?: string): Promise<VariablesTaken> {
+    const response = await this.#call("variables.take", "POST", VARIABLES_PATHS.take(this.#accountId()), { repository, ...(thread ? { thread } : {}) })
+    return VariablesTakenSchema.parse(await response.json())
+  }
+
+  /**
    * A cloud Thread in this account, its machine working in a clone of `repository`. Made again under the same ID, it's
    * the same Thread. `prepare`: made ahead of its first message as the person writes it, and asked again while they
    * do; `ready` says whether its machine runs with its runtime connected. `harness`: the one its first message is for,
@@ -1581,8 +1622,12 @@ export class CloudAccounts {
   }
 
   #accountPath(): string {
+    return `/v1/accounts/${encodeURIComponent(this.#accountId())}`
+  }
+
+  #accountId(): string {
     if (!this.#stored) throw new CloudAccountError(localWords("This Mac isn't signed in to Mako."))
-    return `/v1/accounts/${encodeURIComponent(this.#stored.account.id)}`
+    return this.#stored.account.id
   }
 
   /** The browsers signed in to the account on the cloud's pages, the one used last first. */
