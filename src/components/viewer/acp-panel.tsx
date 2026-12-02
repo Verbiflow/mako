@@ -48,6 +48,9 @@ import {
   XIcon,
 } from "lucide-react"
 import { Orb } from "@/components/ui/orb/orb"
+import { AgentAsks } from "@/components/composer/agent-ask-card"
+import { AskCard, AskChoice, AskQuiet, AskSend, QuestionStep } from "@/components/composer/ask-stepper"
+import { useQuestionSteps } from "@/components/composer/use-question-steps"
 import { ExitScene } from "@/components/ui/exit"
 import { useExit } from "@/components/ui/exit-motion"
 
@@ -110,6 +113,7 @@ export function AcpPanel({ asks = true, compact = false }: { asks?: boolean; com
             <ExitScene scene={session.id}>
               <Permission />
               <SessionQuestion />
+              <AgentAsks />
             </ExitScene>
           )}
         </div>
@@ -539,7 +543,7 @@ export function GonePermission({ permission }: { permission: LivePermissionReque
             setContinuing(true)
             void continueTurn(key, "provider-exited").finally(() => setContinuing(false))
           }}
-          className="pressable flex items-center gap-1.5 border border-hairline bg-foreground px-2 py-1 text-label text-background hover:opacity-90 disabled:opacity-50"
+          className="pressable flex h-7 items-center gap-1.5 bg-foreground px-2 text-label text-background hover:opacity-90 disabled:opacity-50"
         >
           <PlayIcon className="size-3 fill-current" strokeWidth={0} />
           {continuing ? "Continuing…" : "Continue turn"}
@@ -548,7 +552,7 @@ export function GonePermission({ permission }: { permission: LivePermissionReque
           type="button"
           disabled={canceling}
           onClick={() => void acp.cancel()}
-          className="pressable border border-hairline px-2 py-1 text-label text-muted-foreground hover:text-foreground disabled:opacity-50"
+          className="pressable h-7 bg-fill-hover px-2 text-label text-foreground hover:bg-fill-selected disabled:opacity-50"
         >
           Stop
         </button>
@@ -563,66 +567,55 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
   // Devin and Codex ask to run `mako: app_start`; the row names Mako's own tools in words.
   const tool = identifyTool({ acpKind: permission.kind, title: permission.title })
   const makoTool = tool.server === "mako" && tool.kind === "mcp" ? tool.label : undefined
+  const asked = makoTool ?? bareCommand(permission.title)
   return (
-    <div data-permission={permission.id} className="animate-enter shrink-0 bg-surface/60 px-4 py-2.5">
-      <p className="flex items-center gap-1.5 text-ui text-foreground/90">
-        {permission.kind ? (
-          <ToolGlyph
-            kind={tool.kind}
-            className="size-3.5 shrink-0 text-attention/90"
-          />
-        ) : (
-          <ShieldQuestionIcon className="size-3.5 shrink-0 text-attention/90" />
-        )}
-        <span className={cn("min-w-0 truncate", !makoTool && !permission.detail && "font-mono")}>{makoTool ?? bareCommand(permission.title)}</span>
-      </p>
+    <AskCard
+      askKey={`permission:${permission.id}`}
+      data-permission={permission.id}
+      summary={`Waiting for your answer: ${asked}`}
+      head={
+        <>
+          {permission.kind ? (
+            <ToolGlyph kind={tool.kind} className="size-3.5 shrink-0 text-attention/90" />
+          ) : (
+            <ShieldQuestionIcon className="size-3.5 shrink-0 text-attention/90" />
+          )}
+          <span className={cn("min-w-0 truncate", !makoTool && !permission.detail && "font-mono")}>{asked}</span>
+        </>
+      }
+      footer={
+        permission.kind === "authentication" ? (
+          <AskQuiet onClick={() => acp.answerPermission(null)}>Cancel sign-in</AskQuiet>
+        ) : null
+      }
+    >
       {permission.detail ? (
-        <p data-request-detail className="max-w-prose pt-0.5 pb-2 text-label text-muted-foreground">{permission.detail}</p>
+        <p data-request-detail className="max-w-prose text-label text-muted-foreground">{permission.detail}</p>
       ) : permission.kind === "authentication" ? (
-        <p className="pt-0.5 pb-2 text-label text-faint">Continue with the provider's sign-in flow. Your prompt waits until sign-in succeeds.</p>
+        <p className="text-label text-faint">Continue with the provider's sign-in flow. Your prompt waits until sign-in succeeds.</p>
       ) : permission.options.some((option) => option.kind === "allow_always") ? (
         // Said only where there is a "how long" to choose: a plain Allow or Deny says it all.
-        <p className="pt-0.5 pb-2 text-label text-faint">Choose how long to allow it.</p>
-      ) : (
-        <div className="h-2" />
-      )}
+        <p className="text-label text-faint">Choose how long to allow it.</p>
+      ) : null}
       <div className="flex flex-wrap gap-1.5">
-        {permission.options.map((option) => {
+        {permission.options.map((option, index) => {
           const allow = option.kind?.startsWith("allow") === true
           const always = option.kind === "allow_always"
           return (
-            <button
+            <AskChoice
               key={option.optionId}
-              type="button"
+              n={index + 1}
+              tone={allow && !always ? "primary" : always ? "quiet" : "refuse"}
               data-permission-option={option.kind ?? "other"}
               onClick={() => acp.answerPermission(option.optionId)}
-              className={cn(
-                "pressable flex items-center gap-1.5 border px-2 py-1 text-label transition-colors",
-                allow && !always
-                  ? "border-hairline bg-foreground text-background hover:opacity-90"
-                  : always
-                    ? "border-foreground/20 text-foreground hover:bg-fill-hover"
-                    : "border-hairline text-negative/80 hover:bg-negative/10 hover:text-negative"
-              )}
             >
-              {always ? (
-                <CheckCheckIcon className="size-3" />
-              ) : allow ? (
-                <CheckIcon className="size-3" />
-              ) : (
-                <XIcon className="size-3" />
-              )}
+              {always ? <CheckCheckIcon className="size-3" /> : allow ? <CheckIcon className="size-3" /> : <XIcon className="size-3" />}
               {option.name}
-            </button>
+            </AskChoice>
           )
         })}
-        {permission.kind === "authentication" ? (
-          <button type="button" onClick={() => acp.answerPermission(null)} className="pressable border border-hairline px-2 py-1 text-label text-muted-foreground hover:text-foreground">
-            Cancel sign-in
-          </button>
-        ) : null}
       </div>
-    </div>
+    </AskCard>
   )
 }
 
@@ -640,6 +633,11 @@ function SessionQuestion() {
   }} onAnswer={answers => acp.answerQuestion(question.id, answers)} dismissLabel="Dismiss" />
 }
 
+/**
+ * The agent's questions, one at a time over the composer (`ask-stepper.tsx`): "2 of 4", 1–9 for its answers, a
+ * single-choice question moving on by itself, and Send answers (⌘↩) once every question it needs is answered. Cancel
+ * (or Dismiss) answers nothing, as before; Later only folds the card.
+ */
 function QuestionPermission({
   permission,
   onAnswer = answers => acp.answerPermission(null, answers ?? undefined),
@@ -655,130 +653,53 @@ function QuestionPermission({
     setSubmitting(true)
     void Promise.resolve(onAnswer(values)).finally(() => setSubmitting(false))
   }
-  const questions = permission.questions ?? []
-  const [answers, setAnswers] = useState<Record<string, string[]>>(() =>
-    Object.fromEntries(
-      questions
-        .filter((question) => question.defaultValues?.length)
-        .map((question) => [question.id, question.defaultValues ?? []])
-    )
-  )
-  const complete = questions.every(
-    (question) =>
-      question.required === false ||
-      answers[question.id]?.some((answer) => answer.trim().length > 0)
-  )
+  const form = useQuestionSteps(permission.questions ?? EMPTY_QUESTIONS)
+  const ready = form.complete()
+  const send = () => {
+    if (ready) answer(form.payload())
+  }
+  const count = form.shown.length
+  const current = form.current
   const exit = useExit<HTMLDivElement>(`question:${permission.id}`, { transcript: true })
   return (
-    <div ref={exit} className="animate-enter shrink-0 bg-surface/60 px-4 py-3">
-      <p className="flex items-center gap-1.5 pb-2 text-ui text-foreground/90">
-        <ShieldQuestionIcon className="size-3.5 shrink-0 text-attention/90" />
-        <span className="min-w-0 truncate">{permission.title}</span>
-      </p>
-      <div className="max-h-72 space-y-3 overflow-y-auto">
-        {questions.map((question) => (
-          <fieldset key={question.id} className="space-y-1.5">
-            <legend className="text-ui font-medium text-foreground/90">
-              {question.header || question.question}
-            </legend>
-            {question.header && question.question !== question.header ? (
-              <p className="text-label text-faint">{question.question}</p>
-            ) : null}
-            {question.options.length ? (
-              <div className="flex flex-wrap gap-1.5">
-                {question.options.map((option) => {
-                  const value = option.value ?? option.label
-                  const selected =
-                    answers[question.id]?.includes(value) === true
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      title={option.description || undefined}
-                      onClick={() =>
-                        setAnswers((current) => ({
-                          ...current,
-                          [question.id]:
-                            question.valueType === "string-array"
-                              ? selected
-                                ? (current[question.id] ?? []).filter(
-                                    (answer) => answer !== value
-                                  )
-                                : [...(current[question.id] ?? []), value]
-                              : [value],
-                        }))
-                      }
-                      className={cn(
-                        "pressable border px-2 py-1 text-label",
-                        selected
-                          ? "border-foreground/20 bg-fill-selected text-foreground"
-                          : "border-hairline text-muted-foreground hover:bg-fill-hover hover:text-foreground"
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  )
-                })}
-              </div>
-            ) : null}
-            {!question.options.length || question.allowOther ? (
-              <input
-                type={
-                  question.isSecret
-                    ? "password"
-                    : question.valueType === "number" ||
-                        question.valueType === "integer"
-                      ? "number"
-                      : "text"
-                }
-                step={question.valueType === "integer" ? 1 : undefined}
-                value={answers[question.id]?.[0] ?? ""}
-                placeholder={
-                  question.options.length ? "Other answer" : "Type your answer"
-                }
-                onChange={(event) =>
-                  setAnswers((current) => ({
-                    ...current,
-                    [question.id]: [event.target.value],
-                  }))
-                }
-                className="h-8 w-full border border-hairline bg-surface px-2 text-ui text-foreground placeholder:text-faint focus:outline-none"
-              />
-            ) : null}
-          </fieldset>
-        ))}
-      </div>
-      <div className="flex items-center justify-end gap-1.5 pt-3">
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={() => answer(null)}
-          className="pressable border border-hairline px-2 py-1 text-label text-muted-foreground hover:text-foreground"
-        >
-          {dismissLabel}
-        </button>
-        <button
-          type="button"
-          disabled={!complete || submitting}
-          onClick={() =>
-            answer(
-              Object.fromEntries(
-                Object.entries(answers)
-                  .filter(([id]) => questions.some(question => question.id === id))
-                  .map(([id, values]) => [
-                    id,
-                    values.map((value) => value.trim()).filter(Boolean),
-                  ])
-                  .filter(([, values]) => values.length > 0)
-              )
-            )
-          }
-          className="pressable bg-foreground px-2 py-1 text-label text-background disabled:opacity-40"
-        >
-          Send answers
-        </button>
-      </div>
+    <div ref={exit}>
+      <AskCard
+        askKey={`question:${permission.id}`}
+        at={form.at}
+        steps={count}
+        onStep={form.setAt}
+        busy={submitting}
+        summary={count > 1 ? `${count} questions wait for your answers` : "A question waits for your answer"}
+        head={
+          <>
+            <ShieldQuestionIcon className="size-3.5 shrink-0 text-attention/90" />
+            <span className="min-w-0 truncate">{permission.title}</span>
+          </>
+        }
+        onSend={send}
+        footer={
+          <>
+            <AskQuiet disabled={submitting} onClick={() => answer(null)}>{dismissLabel}</AskQuiet>
+            <AskSend label="Send answers" ready={ready} busy={submitting} onSend={send} />
+          </>
+        }
+      >
+        {current ? (
+          <QuestionStep
+            key={current.id}
+            question={current}
+            values={form.answers[current.id] ?? EMPTY_VALUES}
+            disabled={submitting}
+            onPick={(value) => form.pick(current, value)}
+            onType={(text) => form.type(current, text)}
+            onNext={form.next}
+            onSend={send}
+          />
+        ) : null}
+      </AskCard>
     </div>
   )
 }
 
+const EMPTY_QUESTIONS: NonNullable<LivePermissionRequest["questions"]> = []
+const EMPTY_VALUES: readonly string[] = []

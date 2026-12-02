@@ -36,7 +36,7 @@ export function AccountSpend() {
         Every computer and cloud machine of your account, as each last told it, {ACCOUNT_SINCE[windowId]}. Your phone shows the same.
       </p>
       {places.length ? (
-        <ul className="flex flex-col bg-surface px-1.5 py-1 ring-1 ring-hairline" data-usage-places>
+        <ul className="flex flex-col bg-shell/55 px-1.5 py-1" data-usage-places>
           {places.map((place) => (
             <li key={place.id} className="flex items-center gap-2 px-1.5 py-1" data-usage-place={place.kind}>
               <span className="min-w-0 truncate text-ui">{place.name}</span>
@@ -49,7 +49,7 @@ export function AccountSpend() {
         </ul>
       ) : null}
       {limits.length ? (
-        <ul className="flex flex-col bg-surface px-1.5 py-1 ring-1 ring-hairline" data-usage-account-limits>
+        <ul className="flex flex-col bg-shell/55 px-1.5 py-1" data-usage-account-limits>
           {limits.map((reading) => (
             <li key={`${reading.harness}:${reading.account}`} className="flex items-center gap-2 px-1.5 py-1">
               <HarnessIcon harness={reading.harness} className="size-3.5" />

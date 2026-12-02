@@ -1,7 +1,7 @@
 import { readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { randomUUID } from "node:crypto"
-import { hostWarn } from "../base/host-log.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
 import { SnapshotBudgetSettingsSchema, type SnapshotBudgetEntry, type SnapshotBudgetReport, type SnapshotBudgetSettings, type SnapshotSettlement } from "../contracts/snapshot-budget.js"
 import { snapshotPayloadBytes } from "./snapshot-git.js"
 import type { SnapshotRecord } from "./snapshot-retention.js"
@@ -32,6 +32,16 @@ const REFUSED_RETRY_MS = 60 * 60_000
 /** What one pass removes at most, and how many it tries; a pass that removed some schedules the next. */
 const PASS_REMOVALS = 64
 const PASS_ATTEMPTS = 128
+/** How long after a settled turn a pass looks: turns settle in bursts. */
+const SETTLED_PASS_MS = 60_000
+/**
+ * How soon a pass follows one that removed some while the store is still over its budget. A minute, as after a settled
+ * turn, left 64 checkpoints a minute: on 2026-12-01 one Mac's 11,194 over the budget, about a megabyte each, would
+ * have taken three and a half hours of the host running, and none went until a turn settled or an hour had passed.
+ */
+const DRAIN_PASS_MS = 5_000
+/** While a store is brought under its budget, what went is logged this often, and once it's done. */
+const DRAIN_LOG_MS = 5 * 60_000
 
 /** One payload budget over all conversations/repositories in this host profile. */
 export class SnapshotBudget {
@@ -48,6 +58,9 @@ export class SnapshotBudget {
   #reservedBytes = 0
   #closed = false
   #timer: NodeJS.Timeout | undefined
+  #timerAt = 0
+  /** What the passes bringing the store under its budget removed so far, and when that was last logged. */
+  #drained: { removed: number; bytes: number; passes: number; since: number; logged: number } | undefined
   /** When each checkpoint's eviction was last refused. */
   #refused = new Map<string, number>()
   /** Whether each workspace is blocked, by the settlement evidence that says so: each pass asks it of every record. */
@@ -191,7 +204,7 @@ export class SnapshotBudget {
     return this.#pass
   }
   async #run(): Promise<SnapshotBudgetReport> {
-    const reserved = this.#reservedBytes
+    const started = Date.now(), reserved = this.#reservedBytes
     let report = await this.#plan(reserved)
     if (this.#reservedBytes > reserved) report = await this.#plan(this.#reservedBytes)
     if (report.settings.mode !== "evict" || this.#closed) return report
@@ -227,8 +240,31 @@ export class SnapshotBudget {
       }
     }
     report.remainingBytes = this.#recordBytes() + this.#untrackedBytes()
-    if (report.remainingBytes > this.#settings.maxBytes && report.entries.some(row => row.removed)) this.changed()
+    const removed = report.entries.filter(row => row.removed)
+    // Still over with some gone: the next pass soon, until it's under or nothing more can go.
+    const draining = report.remainingBytes > this.#settings.maxBytes && removed.length > 0
+    if (draining) this.#schedule(DRAIN_PASS_MS)
+    this.#tally(report, removed, draining, started)
     return report
+  }
+  /** One line for the passes that bring a store under its budget: every few minutes while they run, and when done. */
+  #tally(report: SnapshotBudgetReport, removed: readonly SnapshotBudgetEntry[], draining: boolean, started: number): void {
+    if (removed.length) {
+      const drained = this.#drained ??= { removed: 0, bytes: 0, passes: 0, since: started, logged: started }
+      drained.removed += removed.length; drained.passes++
+      for (const row of removed) drained.bytes += row.bytes
+    }
+    const drained = this.#drained
+    if (!drained || (draining && Date.now() - drained.logged < DRAIN_LOG_MS)) return
+    // Done but still over: what the guards keep (running turns, unproven settlement, legacy checkpoints).
+    const kept = !draining && report.remainingBytes > this.#settings.maxBytes ? report.entries.filter(row => !row.removed && !row.eligible) : []
+    hostLog("checkpoints", draining ? "evicting rewind checkpoints over the budget" : "rewind checkpoints evicted", {
+      removed: drained.removed, freed: drained.bytes, passes: drained.passes, left: report.remainingBytes, budget: this.#settings.maxBytes,
+      ...(kept.length && { kept: kept.length, keptBytes: kept.reduce((sum, row) => sum + row.bytes, 0) }),
+      ms: Date.now() - drained.since,
+    })
+    drained.logged = Date.now()
+    if (!draining) this.#drained = undefined
   }
   /** Eviction is best effort. Missing evidence or overage never denies a new rewind point. */
   async prepareCapture(additionalBytes: number): Promise<void> {
@@ -243,12 +279,16 @@ export class SnapshotBudget {
     return this.#settings.mode !== "evict" || (this.#inventoryKnown && this.#deps.records().every(row => Boolean(row.storage) || this.#legacyBytes.has(row.id)) &&
       this.#recordBytes() + this.#untrackedBytes(currentId) + additionalBytes <= this.#settings.maxBytes)
   }
-  changed(): void {
-    if (this.#closed || this.#timer) return
+  /** A turn settled: a pass a minute later, unless one is due sooner. */
+  changed(): void { this.#schedule(SETTLED_PASS_MS) }
+  #schedule(afterMs: number): void {
+    if (this.#closed || (this.#timer && this.#timerAt <= Date.now() + afterMs)) return
+    clearTimeout(this.#timer)
+    this.#timerAt = Date.now() + afterMs
     this.#timer = setTimeout(() => {
       this.#timer = undefined
       void this.settings().then(settings => settings.mode === "evict" ? this.run() : undefined).catch(() => undefined)
-    }, 60_000)
+    }, afterMs)
     this.#timer.unref()
   }
   close(): void { this.#closed = true; clearTimeout(this.#timer); this.#timer = undefined }

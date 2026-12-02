@@ -244,7 +244,7 @@ export function UsageDetails({
         {reports(declared.tokens) || reports(declared.cost) ? <Spent spend={spend} declared={declared} harness={harness} sideQuestions={sideQuestions} changes={changes} /> : null}
         {usage.native ? <HarnessTotal native={usage.native} declared={declared} harness={harness} /> : null}
       </div>
-      <div className="shrink-0 border-t border-hairline p-1">
+      <div className="shrink-0 p-1">
         <CompactionControl onStart={onCompact} />
       </div>
     </div>
@@ -329,7 +329,7 @@ function Categories({ breakdown }: { breakdown: ContextBreakdown }) {
     return items.length ? [{ label, items }] : []
   })
   return (
-    <section className="flex flex-col gap-1 border-t border-hairline px-3 py-2.5" data-context-categories>
+    <section className="flex flex-col gap-1 px-3 py-2.5" data-context-categories>
       {used.map((category, index) => (
         <Row key={category.name} label={category.name} value={formatTokens(category.tokens)}>
           <span className={cn("size-2 shrink-0", INK[Math.min(index, INK.length - 1)])} />
@@ -390,7 +390,7 @@ function Spent({ spend, declared, harness, sideQuestions, changes }: { spend: Co
       : undefined
   const turns = spend.turns === 1 ? "1 turn" : `${spend.turns} turns`
   return (
-    <section className="flex flex-col gap-1 border-t border-hairline px-3 py-2.5" data-session-spend>
+    <section className="flex flex-col gap-1 px-3 py-2.5" data-session-spend>
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-label text-faint">Spent in this conversation</span>
         {spend.turns ? <span className="text-label text-faint tabular-nums">{spend.running ? `${turns}, one running` : spend.since ? `${turns}, plus work since` : turns}</span> : null}
@@ -465,7 +465,7 @@ function HarnessTotal({ native, declared, harness }: { native: NonNullable<LiveS
   const tokens = reports(declared.tokens) ? total(native.tokens) : undefined
   if (!tokens && native.cost === undefined) return null
   return (
-    <section className="flex flex-col gap-1 border-t border-hairline px-3 py-2.5" data-harness-total>
+    <section className="flex flex-col gap-1 px-3 py-2.5" data-harness-total>
       <span className="text-label text-faint">{harnessLabel(harness)}&rsquo;s own count for this session</span>
       {tokens ? <Row label="Tokens" value={formatTokens(tokens)} /> : null}
       {native.cost !== undefined && reports(declared.cost) ? <Row label="Cost" value={formatUsd(native.cost)} /> : null}

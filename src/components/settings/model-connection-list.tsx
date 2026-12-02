@@ -59,7 +59,7 @@ export function ModelConnections() {
             sign in to are each agent's own, above.
           </p>
         </div>
-        <Action size="xs" tone="outline" onClick={() => setAdding(true)} className="shrink-0">
+        <Action size="xs" tone="tonal" onClick={() => setAdding(true)} className="shrink-0">
           <PlusIcon />
           Add a connection
         </Action>

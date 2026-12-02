@@ -78,7 +78,7 @@ export function McpSignInRailLine({ className }: { className?: string }) {
   const more = servers.length - 1
   return (
     // The rail is narrow: the button says what to do, and its title why (`serverLine`).
-    <div data-mcp-sign-ins={servers.length} className={cn("flex items-center gap-2 border-t border-hairline px-3 py-2 text-label text-muted-foreground", className)}>
+    <div data-mcp-sign-ins={servers.length} className={cn("flex items-center gap-2 px-3 py-2 text-label text-muted-foreground", className)}>
       {first.way === "settings" ? (
         <>
           <span className="min-w-0 flex-1 truncate" title={serverLine(first)}>{first.server} didn't start</span>

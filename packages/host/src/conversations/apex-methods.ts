@@ -11,6 +11,7 @@ import {
   type ApexCreateResult,
   type ApexEntry,
   type ApexGatherResult,
+  type ApexReleaseResult,
   type ApexPlanReading,
   type BetweenRow,
   type ApexProfileResult,
@@ -19,6 +20,7 @@ import {
   type Memory,
   type MemorySaveInput,
   type MemorySaveResult,
+  type Remembered,
   type RuleLayer,
 } from "../contracts/apexes.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
@@ -68,6 +70,12 @@ export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | 
   methods.handle("mako:apex-demote", (thread: string): { released: string[] } | ApexRefused => apexes()?.demote(ThreadIdSchema.parse(thread)) ?? UNAVAILABLE)
   methods.handle("mako:apex-gather", async (apex: string, threads: string[], confirm?: boolean): Promise<ApexGatherResult> =>
     apexes()?.gather(ThreadIdSchema.parse(apex), ThreadsSchema.parse(threads), confirm === true, "person") ?? UNAVAILABLE)
+  // Remove from Apex: a Fin is a Thread of its own again, and isn't offered as "Part of" that Apex again.
+  methods.handle("mako:apex-release", (thread: string): ApexReleaseResult => {
+    const released: ApexReleaseResult = apexes()?.release(ThreadIdSchema.parse(thread)) ?? { refused: "unavailable", why: UNAVAILABLE.why }
+    if ("released" in released) belonging()?.dismiss(released.released.thread)
+    return released
+  })
   methods.handle("mako:apex-seen", (thread: string): void => apexes()?.seen(ThreadIdSchema.parse(thread)))
   methods.handle("mako:apex-plan-read", (thread: string): ApexPlanReading => apexes()?.plan(ThreadIdSchema.parse(thread)) ?? { text: "", chars: 0 })
   /** An Apex's Between Apexes list, for its Overview here or on the phone (`Apexes.between`). */
@@ -83,6 +91,9 @@ export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | 
   methods.handle("mako:rule-layers", (folder?: string): { you: string; youFolder: string; folder: string; memories: Memory[] } =>
     apexes()?.personLayers(folder) ?? { you: "", youFolder: "", folder: "", memories: [] })
   methods.handle("mako:memory-forget", (id: string): boolean => apexes()?.forgetMemory(id) ?? false)
+  // Settings › Memory: everything agents are told to remember here, and a lesson the person edited or put back.
+  methods.handle("mako:remembered", (): Remembered => apexes()?.remembered() ?? { layers: [], memories: [], notes: [], titles: {} })
+  methods.handle("mako:memory-put", (memory: Memory): boolean => apexes()?.putMemory(memory) ?? false)
   // The tools, the caller named by the door.
   methods.handle("mako:apex-act", async (caller: AgentCaller, input: ApexActInput): Promise<ApexActResult> => machineAsPerson(caller) ? MACHINE : (await apexes()?.act(caller, input)) ?? UNAVAILABLE)
   methods.handle("mako:memory-save", (caller: AgentCaller, input: MemorySaveInput): MemorySaveResult => machineAsPerson(caller) ? MACHINE : apexes()?.memoryAct(caller, input) ?? UNAVAILABLE)

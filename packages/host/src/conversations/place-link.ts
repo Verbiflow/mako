@@ -5,6 +5,11 @@ import { decodeRuntimeValue } from "../contracts/runtime-value.js"
 import { gatewayHostCalls } from "../transport/index.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { PlaceLink } from "./agent-places.js"
+import { agentCallDigest, agentCallParts, GRANTED_AGENT_CHANNELS, withAuth } from "../contracts/agent-call-trust.js"
+import type { DeviceCallAuth } from "@mako/protocol/device-trust"
+
+/** What signs this device's call on another device under the grant it gave (control's `DeviceTrustHost.callerAuth`). */
+export type DeviceCallSigner = (device: string, call: { thread: string; apex?: string; action: string; digest: string }) => Promise<DeviceCallAuth | undefined>
 
 const CALL_LOG: GatewayCallLog = { warn: (message, fields) => hostWarn("agent-places", message, fields), info: (message, fields) => hostLog("agent-places", message, fields) }
 
@@ -16,7 +21,7 @@ const RUNS_THREADS: ReadonlySet<string> = new Set(["desktop", "runtime"])
  * call to one's runtime (`d-<device>`) or to a cloud Thread's machine, as this device, the way its windows' calls to
  * another device's conversations go. One connection is kept, and made again when this device signs in anew.
  */
-export function placeLink(account: () => Pick<CloudAccount, "deviceId" | "devices" | "session"> | undefined): PlaceLink & { close(): void } {
+export function placeLink(account: () => Pick<CloudAccount, "deviceId" | "devices" | "session"> | undefined, sign?: DeviceCallSigner): PlaceLink & { close(): void } {
   let held: { deviceId: string; session: ClientSessionOverSockets } | undefined
   const connected = async () => {
     const cloud = account()
@@ -34,8 +39,15 @@ export function placeLink(account: () => Pick<CloudAccount, "deviceId" | "device
       const listed = await account()?.devices?.()
       return (listed?.devices ?? []).filter((device) => device.kind === undefined || RUNS_THREADS.has(device.kind)).map((device) => ({ id: device.id, name: device.name, ...(device.platform && { platform: device.platform }) }))
     },
-    call: async (target, channel, args, how) => {
+    call: async (target, channel, given, how) => {
       const { session, deviceId } = await connected()
+      // A call that acts on the device it reaches carries what that device checks its grant by, signed for it alone.
+      let args = given
+      const parts = sign && target.kind === "device" && GRANTED_AGENT_CHANNELS.has(channel) ? agentCallParts(given) : undefined
+      if (parts && sign && target.kind === "device") {
+        const auth = await sign(target.device, { thread: parts.thread, apex: parts.thread, action: channel, digest: await agentCallDigest(channel, parts.bare) }).catch(() => undefined)
+        if (auth) args = withAuth(parts, auth)
+      }
       const actor: Actor = { kind: "client", client: "desktop", deviceId }
       const runtime = target.kind === "device" ? `d-${target.device}` : undefined
       const passive = how?.passive === true

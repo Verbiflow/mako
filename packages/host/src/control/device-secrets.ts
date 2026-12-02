@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto"
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import { findExecutable } from "../base/executable.js"
 import { hostCommand } from "../base/host-command.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
+import { MACHINE_CLOUD_ACCESS_ENV, MachineAwsAccessSchema, MachineCloudAccessSchema } from "../contracts/machine-agent.js"
 
 /*
  * A device's sign-ins copied to a cloud Thread, one at a time, only when asked (`control.device(name).cookies(site)`,
@@ -126,6 +127,29 @@ export async function exportCredential(command: JsonObject): Promise<CredentialC
   return { kind: "gh", host, token }
 }
 
+/**
+ * On a cloud machine, the AWS role its Thread already reaches AWS as through the project's cloud access, as its agent
+ * lists it (`MACHINE_CLOUD_ACCESS_ENV`); undefined where the project has none for this Thread, or off a cloud machine.
+ * A file that can't be read says none: the copy it would have prevented is still the person's to ask for.
+ */
+export async function federatedAwsRole(folder = process.env[MACHINE_CLOUD_ACCESS_ENV]): Promise<{ roleArn: string; region?: string } | undefined> {
+  if (!folder) return undefined
+  try {
+    const access = MachineCloudAccessSchema.parse(JSON.parse(await readFile(join(folder, "access.json"), "utf8")))
+    const aws = MachineAwsAccessSchema.safeParse(access.targets.find((target) => target.kind === "aws")).data
+    return aws ? { roleArn: aws.roleArn, ...(aws.region && { region: aws.region }) } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Why an AWS profile isn't copied where the project's role reaches AWS. */
+export const awsRoleRefusal = (roleArn: string) =>
+  `This Thread already reaches AWS as ${roleArn} through the project's cloud access: 15-minute credentials Mako refreshes. Run aws here as is; nothing was copied.`
+
+/** What a copy of a device's AWS profile says, made only where the project has no AWS role. */
+export const AWS_COPY_NOTE = "No AWS role is set up for this project, so this is a copy of the device's profile. Connect AWS in Settings › Cloud access to use 15-minute credentials instead."
+
 /** What a copy says of itself to the Thread: never a value. */
 export type CopySummary = {
   name: string
@@ -138,6 +162,8 @@ export type CopySummary = {
   cookieNames?: string[]
   localStorage?: number
   use: string
+  /** What the Thread should tell its person about the copy. */
+  note?: string
 }
 
 type Held = { summary: CopySummary; name: string; folder: string; timer: NodeJS.Timeout }
@@ -251,6 +277,7 @@ export class Vault {
         files: { credentials, config },
         env,
         use: `AWS_SHARED_CREDENTIALS_FILE=${credentials} AWS_CONFIG_FILE=${config} AWS_PROFILE=${copy.profile} aws …`,
+        note: AWS_COPY_NOTE,
       }, folder, ms)
     }
     const folder = await this.#folder(owner, `gh-${copy.host}`)

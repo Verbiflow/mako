@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { RESET_MARGIN_MS } from "@mako/host/contracts/delivery-retry"
+import { WAITED_UNTIL, waitedWords } from "@mako/host/contracts/fin-fallback"
 import { strandedTurn } from "@mako/host/contracts/turn-continuation"
 import { AgentsWorld, type WorldAccount } from "./agents-world.ts"
 
@@ -80,9 +81,11 @@ export async function usageResetControls(root: string): Promise<void> {
           continue
         }
         const waiting = count()
+        const waitedLines = () => snapshot().blocks.filter((block) => block.type === "event" && block.label.startsWith(WAITED_UNTIL))
         world.live.wakeDue(reset - 1)
         await delay(20)
         assert.equal(count(), waiting, "nothing dispatches before reset")
+        assert.equal(waitedLines().length, 0, "nothing is said of the wait while it lasts")
         delete accounts[0]!.spentUntil
         world.live.wakeDue(reset + RESET_MARGIN_MS + 1)
         // Both queued from one Apex, so they may go as one turn (`foldQueued`): an ID folded into another finishes with it.
@@ -90,6 +93,10 @@ export async function usageResetControls(root: string): Promise<void> {
         for (const text of ["Queued before limit", "Queued during limit"])
           assert.equal(world.prompts.filter(prompt => prompt.conversation === id && prompt.text.includes(text)).length, 1)
         assert.equal(snapshot().session.harness, "claude")
+        // How the episode ended, said once in its transcript: the wait, its reset's time, and no question.
+        const said = waitedLines()
+        assert.equal(said.length, 1, "one line says the wait ended")
+        assert.deepEqual(said[0]!.type === "event" && [said[0]!.label, said[0]!.detail], [waitedWords(reset, continuation.retry!.since).label, "the usage limit reset"])
       } finally { await world.close() }
     }
   }

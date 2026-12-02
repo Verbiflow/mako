@@ -54,6 +54,7 @@ const fixtureReads = [
   "mako:apex-plan-read",
   "mako:apex-rules-read",
   "mako:rule-layers",
+  "mako:remembered",
   "mako:thread-titles",
   "mako:worktrees",
   /** Reads and watches HEAD files; runs no git. Finds worktrees made outside Mako. */

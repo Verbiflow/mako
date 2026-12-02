@@ -21,7 +21,7 @@ import type { AgentCaller, TreeBudget } from "@mako/host/contracts/agents"
 import type { ProviderBinding, ResumeVerdict } from "@mako/host/contracts/conversation-control"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
-import type { LivePermissionRequest, LivePermissionResponse, LiveSessionMode, LiveSessionState } from "@mako/host/contracts/providers-acp"
+import type { LivePermissionRequest, LivePermissionResponse, LiveSessionMode, LiveSessionState, LiveSessionUsage, TokenCounts } from "@mako/host/contracts/providers-acp"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
 import type { ProcessReads } from "@mako/host/conversations/agent-runs"
 import { Agents, ROOM_WATCH_JOB, type AgentsDeps } from "@mako/host/conversations/agents"
@@ -281,6 +281,15 @@ export interface WorldOptions {
   verifySource?: AgentsDeps["verifySource"]
   /** The most access a Fin placed here from another device may have (`AgentsDeps.placedCeiling`). */
   placedCeiling?: AgentsDeps["placedCeiling"]
+  /**
+   * What each scripted turn spends, as its harness's meter would read it after the turn: the driver adds it to the
+   * session's running usage (`LiveSessionUsage.tokens`, `cost`) as it ends, so Mako measures the turn's spend as it does
+   * a real harness's. `size`/`used` set the context reading the session reports with it.
+   */
+  spend?: (turn: ScriptedTurn) => { tokens: TokenCounts; cost?: number; used?: number; size?: number } | undefined
+  /** Each harness's account as memory holds it (`AgentsDeps.standing`). */
+  standing?: AgentsDeps["standing"]
+  price?: AgentsDeps["price"]
 }
 
 /** A message a scripted harness took: a turn's prompt, or a steer into a running one. */
@@ -485,6 +494,8 @@ export class AgentsWorld {
       ...(this.options.cloudFins && { cloudFins: this.options.cloudFins }),
       ...(this.options.verifySource && { verifySource: this.options.verifySource }),
       ...(this.options.placedCeiling && { placedCeiling: this.options.placedCeiling }),
+      ...(this.options.standing && { standing: this.options.standing }),
+      ...(this.options.price && { price: this.options.price }),
       archived: (conversation) => this.archived.has(conversation),
     }
     const agents = new Agents(deps)
@@ -781,7 +792,9 @@ export class AgentsWorld {
           this.ends.delete(id)
           emit({ type: "live-update", id: binding, update: { kind: "text", text: reply } })
           if (end.limit) emit({ type: "live-update", id: binding, update: { kind: "event", label: "Rate limited", detail: "Reached your usage limit", tone: "warning", limit: end.limit } })
-          const ended = { ...(this.live.snapshot(id)?.session ?? session), id: binding }
+          const before = this.live.snapshot(id)?.session ?? session
+          const spent = this.options.spend?.({ world: this, conversation: id, harness, text, caller: this.caller(id) })
+          const ended = { ...before, id: binding, ...(spent && { usage: metered(before.usage, spent) }) }
           emit({ type: "live-session", session: end.fail ? { ...ended, status: "failed", lastStop: end.lastStop ?? "failed", error: end.fail, failureEvidence: end.failureEvidence ?? providerTextEvidence(end.fail) } : { ...ended, status: "ready", lastStop: undefined, error: undefined, failureEvidence: undefined } })
         })()
         this.running.add(turn)
@@ -817,6 +830,18 @@ export class AgentsWorld {
         await this.options.launching?.(id)
       },
     }
+  }
+}
+
+/** A session's meter after a turn that spent `spent`: its running totals grown by it, and its context as the turn left it. */
+function metered(usage: LiveSessionUsage | undefined, spent: { tokens: TokenCounts; cost?: number; used?: number; size?: number }): LiveSessionUsage {
+  const was = usage?.tokens ?? { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
+  return {
+    ...usage,
+    tokens: { input: was.input + spent.tokens.input, cacheRead: was.cacheRead + spent.tokens.cacheRead, cacheWrite: was.cacheWrite + spent.tokens.cacheWrite, output: was.output + spent.tokens.output },
+    ...(spent.cost !== undefined && { cost: { amount: (usage?.cost?.amount ?? 0) + spent.cost, currency: "USD" } }),
+    ...(spent.used !== undefined && { used: spent.used }),
+    ...(spent.size !== undefined && { size: spent.size }),
   }
 }
 

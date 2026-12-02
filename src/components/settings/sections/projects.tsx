@@ -49,5 +49,8 @@ export const section = {
     "carry",
     "linked",
   ],
+  rows: [
+    { title: "Clone into", keywords: ["clone", "projects folder", "where clones go"] },
+  ],
   Component: ProjectsSection,
 } as const satisfies SettingsSection

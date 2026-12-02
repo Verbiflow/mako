@@ -23,7 +23,10 @@ export interface RecipeView {
   values: Record<string, string>
   processes: RecipeProcessView[]
   checks: { quick?: RecipeCheckStepView[]; full?: RecipeCheckStepView[] }
-  prepare: { command: string; inputs: string[]; outputs: string[]; link: boolean }[]
+  /** The recipe's setup (`setup`, once `prepare`): `base` steps are what a cloud snapshot is built with. */
+  prepare: { command: string; inputs: string[]; outputs: string[]; link: boolean; phase?: "base" | "thread" }[]
+  /** Fast steps run at each start: before a Thread's app starts, and as a cloud machine opens its checkout or wakes. */
+  refresh?: { name: string; command: string; timeoutSeconds?: number }[]
   /** Files Git ignores that new Threads get from the main checkout; `credentials` for one named like an env or key file. */
   carry: { path: string; link: boolean; credentials: boolean }[]
   oneAtATime: boolean

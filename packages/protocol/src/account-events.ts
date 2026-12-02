@@ -82,6 +82,12 @@ export const AccountEventSchema = z.lazy(() => z.discriminatedUnion("type", [
    */
   z.object({ type: z.literal("sign-ins-changed"), revision: z.number().int().positive() }),
   /**
+   * The account's device trust changed (`device-trust.ts`): a key added, rotated or removed, a grant given or revoked,
+   * a pairing begun or answered. Each device reads it again (`DEVICE_TRUST_PATH`) when `revision` is past its own, so a
+   * revocation reaches the device it names as soon as that device is connected.
+   */
+  z.object({ type: z.literal("device-trust-changed"), revision: z.number().int().positive() }),
+  /**
    * A project's recipe versions changed at the account's authority (`recipes.ts`): saved, published, proved or adopted,
    * by a device or a machine. A device whose store mirrors `repository` asks for its changes again; the answer of a
    * cloud that says these carries `pushed` (`RecipeChanges.pushed`).

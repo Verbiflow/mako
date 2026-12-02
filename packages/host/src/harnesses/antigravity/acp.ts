@@ -85,10 +85,13 @@ export const antigravityAcp: ProviderAcpSource = {
   goals: { kind: "mako", reason: "Mako drives the goal between turns." },
   review: { kind: "mako", reason: "Mako sends the review prompt." },
   sideQuestions: { kind: "not-built", reason: "Mako has no separate Antigravity side session." },
-  // Measured 2026-11-27 on agy 1.5.16 against a stand-in model: a prompt sent 3 s into a 12 s command ended the running
-  // prompt at once (`end_turn`) and carried the turn on; the model heard it at its next step, once the command went to
-  // the background at its `WaitMsBeforeAsync` (10 s). A Stop ended the turn in 30 ms. The person's steer restarts it.
-  steering: { kind: "supported", landing: "restart", hears: "at its next step, once the command it's running returns or goes to the background (it waits up to 10 s)",
+  // Measured 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home: a prompt sent while the model
+  // streamed its thinking was in the very next model request, 2 s later; one sent 2 s into a command reached the model
+  // 1.6 s later, as the command went to the background at its `WaitMsBeforeAsync` (3 s), and the command ran on to its
+  // end. `session/cancel` (a Stop, and what a restart sends first) killed that command: agy cancels with
+  // `kill_background_tasks=true`. So the person's steer goes into the turn too, never by stopping it: on 2026-12-02 a
+  // restart for the person's message killed two 15-minute commands the agent had left running in the background.
+  steering: { kind: "supported", hears: "at its next step: once its model's reply ends, or once the command it's running returns or goes on in the background (it waits up to 10 s), which keeps running",
     via: "A prompt sent while a turn runs ends the running prompt and carries the turn on, read at its next step.", wire: "concurrent-prompt" },
   // agy 1.5.16 lists Default, Accept edits and Plan; it has no session mode that asks nothing (`yolo`, `bypass` are
   // unknown, `auto` needs a sandbox not rolled out), and `--dangerously-skip-permissions` holds for the whole process.

@@ -11,6 +11,7 @@ import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import { backgroundCommandTurn, codexGoalTurn, subagentTurn, type ProviderTurnCause } from "@mako/sessions/provider-turn"
 import { goalContinuePrompt } from "@mako/host/contracts/live-goals"
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
+import { waitedWords } from "@mako/host/contracts/fin-fallback"
 import { entriesToMessages } from "@/lib/entry-messages"
 import { toExchanges, type Exchange as ExchangeData } from "@/lib/exchanges"
 import { Exchange } from "@/components/transcript/exchange"
@@ -475,6 +476,11 @@ const CASES: EventCase[] = [
     id: "marker-limit-moved",
     title: "A usage limit, and the move after it: neither reads as a failure",
     exchanges: live([go, reply("a1", "Running the suite."), marker({ label: "Turn failed", detail: "Your team has reached its usage limit Please reach out to an admin to increase your limit, or return on 11/8/2026 when your usage resets.", tone: "error" }), marker({ label: "Moved to Claude Code", detail: "Cursor is at its limit until Sun, 12:00 AM PST" })]),
+  },
+  {
+    id: "marker-limit-waited",
+    title: "A usage limit waited out: its one line once the reset sent the turn on, and the turn going on",
+    exchanges: live([go, reply("a1", "Running the suite."), marker({ label: "Turn failed", detail: "You've hit your usage limit · resets 3:10pm (America/Los_Angeles)", tone: "error" }), marker(waitedWords(Date.UTC(2026, 9, 12, 22, 10), at(0))), reply("a2", "Picking up where the limit stopped it: the suite passes.")], "claude"),
   },
   {
     id: "marker-auth-failed",

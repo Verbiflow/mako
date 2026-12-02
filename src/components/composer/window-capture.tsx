@@ -47,7 +47,7 @@ export function WindowCapturePreview({
   const url = loaded?.kind === "ready" ? loaded.url : undefined
   return (
     <div className="flex flex-col">
-      <div className="flex min-h-11 items-center gap-2.5 border-b border-hairline px-3 py-2">
+      <div className="flex min-h-11 items-center gap-2.5 px-3 py-2">
         {icon ? <img src={icon} alt="" className="size-5 shrink-0" /> : <AppWindowMacIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-ui font-medium text-foreground">{app}</span>
@@ -118,7 +118,7 @@ export function WindowCapturePreview({
         ) : null}
       </div>
       {shown ? (
-        <p className="min-h-8 truncate border-t border-hairline px-3 py-1.5 font-mono text-code text-muted-foreground">
+        <p className="min-h-8 truncate px-3 py-1.5 font-mono text-code text-muted-foreground">
           {hovered ? outlineLine({ role: hovered.role, name: hovered.name, value: hovered.value, box: hovered.box, states: hovered.flags }) : "Point at a box to see the line the agent reads for it."}
         </p>
       ) : null}

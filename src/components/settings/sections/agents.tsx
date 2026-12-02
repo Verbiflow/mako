@@ -36,5 +36,8 @@ export const section = {
     "transcript replay",
   ],
   perHarness: true,
+  rows: [
+    { title: "Gateways and local models", anchor: "connections", keywords: ["gateway", "local model", "ollama", "openai compatible", "endpoint", "connection"] },
+  ],
   Component: AgentsSection,
 } as const satisfies SettingsSection

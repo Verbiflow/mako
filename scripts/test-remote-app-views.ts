@@ -58,7 +58,7 @@ const view = async (folder: string): Promise<ThreadAppView> => {
   return { kind: "ready", project: "fixture", phase, processes: [{ name: "web", state: phase, port: 21363 }], checks: [] }
 }
 const unused = (): never => { throw new Error("This fixture never starts an app or reads a real process/file") }
-const desk: DeskApp = { view, start: unused, stop: unused, restart: unused, check: unused, makeRoom: unused, takeTurn: unused, output: unused, probe: unused, marks: unused, room: unused, stopApps: unused, setup: unused }
+const desk: DeskApp = { view, start: unused, stop: unused, restart: unused, check: unused, makeRoom: unused, takeTurn: unused, output: unused, probe: unused, marks: unused, room: unused, stopApps: unused, setup: unused, rollback: unused, rollbackTarget: unused }
 const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb() {}, declaring: async () => {}, work: unwatchedWork })
 const publisher = new SessionPublisher({ appsFollowing: () => sampler.remoteConversations(), appPosition: () => hints.position("apps"), rows: () => [], now: clock.now, schedule: () => {} })
 const hints = new ViewHints((event) => publisher.own(event))

@@ -12,6 +12,8 @@ import type { PreferenceName, PreferenceValue } from "../contracts/preferences.j
 export interface FinPreferences {
   value<Name extends PreferenceName>(name: Name): PreferenceValue<Name> | undefined
   has(name: PreferenceName): boolean
+  /** When the edit in effect was made; 0 or undefined when that isn't known. */
+  editedAt?(name: PreferenceName): number | undefined
   /** The person's own edit, made now. */
   change<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null): void
   /** Another program's edit, made at `at`; kept if it's later than the one in effect. */
@@ -101,7 +103,12 @@ export class FinDefaultsStore {
     const { chosen, rules, forFins, forApexes, ceiling, onRunOut, moveOnLimit } = this.#synced()
     const policy = withoutEmpty({ ...rules, ...(forFins && { forFins }), ...(forApexes && { forApexes }) })
     const runOut = runOutOf(onRunOut, moveOnLimit)
-    return { chosen: { ...chosen }, used: { ...used }, policy, ...(limit !== undefined && { limit }), ceiling: ceiling ?? FIN_CEILING, onRunOut: runOut.choice, ...(runOut.chosen && { onRunOutChosen: true as const }) }
+    // When each role's rules were written, where the account knows it (an edit offered from an older file is at 0).
+    const at = (name: "fins.forFins" | "fins.forApexes", text: string | undefined) => (text ? this.#preferences?.editedAt?.(name) || undefined : undefined)
+    const forFinsAt = at("fins.forFins", forFins)
+    const forApexesAt = at("fins.forApexes", forApexes)
+    const roleRulesAt = { ...(forFinsAt && { forFins: forFinsAt }), ...(forApexesAt && { forApexes: forApexesAt }) }
+    return { chosen: { ...chosen }, used: { ...used }, policy, ...(limit !== undefined && { limit }), ceiling: ceiling ?? FIN_CEILING, onRunOut: runOut.choice, ...(runOut.chosen && { onRunOutChosen: true as const }), ...(Object.keys(roleRulesAt).length && { roleRulesAt }) }
   }
 
   /**

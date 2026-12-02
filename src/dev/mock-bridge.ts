@@ -33,7 +33,7 @@ import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORK
 import { mockStorage } from "./mock-storage"
 import { mockProjects } from "./mock-projects"
 import type { BetweenRow } from "@mako/host/contracts/apexes"
-import { addMockBetween, mockApexes, mockBelonging, mockRoutingRecords, mockSentBack } from "./mock-apexes"
+import { addMockBetween, mockApexes, mockBelonging, mockGathers, mockReleases, mockRoutingRecords, mockSentBack } from "./mock-apexes"
 import type { RoutingRecord } from "@mako/host/contracts/routing"
 import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
@@ -71,9 +71,12 @@ import { ENVIRONMENT_SETUP_PROMPT } from "@mako/host/contracts/thread-environmen
 import { playSetupTurn } from "./mock-setup-turn"
 import { MOCK_GITHUB_USER_ID, mockCloudAccount } from "./mock-cloud-account"
 import { mockCarriedFiles } from "./mock-carried-files"
+import { mockProjectVariables } from "./mock-project-variables"
+import { mockEnvironmentSetup } from "./mock-environment-setup"
 import { mockSetup } from "./mock-setup"
 import { mockSimulators } from "./mock-simulators"
 import { mockGitHubToken } from "./mock-github-token"
+import { mockCloudAccess } from "./mock-cloud-access"
 import { mockModelConnections } from "./mock-model-connections"
 import { matchPullRequests, pullSearchLimit, type PullRequestListing } from "@mako/host/contracts/pull-request-search"
 import { mockSetupMoment } from "./mock-thread-app"
@@ -707,6 +710,9 @@ export function installMockBridge() {
       },
       /** The handoffs the person sent back from this window. */
       sentBacks: () => [...mockSentBack()],
+      /** Move into Apex and Remove from Apex, as this window asked its host. */
+      gathers: () => [...mockGathers()],
+      releases: () => [...mockReleases()],
       /** The host's routing record of a task in a conversation, as `mako:routing-of` would read it. */
       routed(record: RoutingRecord) {
         mockRoutingRecords.push(record)
@@ -1229,7 +1235,13 @@ export function installMockBridge() {
         { id: "rule-quick", when: "Quick lookups, renames and one-line fixes", target: { harness: "cursor", settings: { model: "composer-2.5", options: { fast: true } } } },
       ],
       otherwise: { harness: "claude" },
+      // Settings › Memory's scene (`&memory`): the person's rules for every Apex and every Fin, as their account keeps them.
+      ...(new URLSearchParams(globalThis.location?.search).has("memory") && {
+        forApexes: "Keep the plan short. Say what needs me in one line, first.",
+        forFins: "Open pull requests as drafts. Never merge.",
+      }),
     },
+    ...(new URLSearchParams(globalThis.location?.search).has("memory") && { roleRulesAt: { forApexes: Date.now() - 8 * 86_400_000, forFins: Date.now() - 2 * 86_400_000 } }),
     capacity: { atOnce: 17, auto: 17, why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false },
     ceiling: 64,
     onRunOut: "continue",
@@ -1675,6 +1687,7 @@ export function installMockBridge() {
     gitUnstage: async () => {},
     gitStageAll: async () => {},
     gitUnstageAll: async () => {},
+    gitInit: async () => {},
     gitDiscard: async () => ({ stash: "0".repeat(40) }),
     gitRestoreDiscarded: async () => {},
     gitChangedSince: async () => ({ base: "b".repeat(40), files: GIT.files }),
@@ -2184,8 +2197,11 @@ export function installMockBridge() {
     ...mockCloudAccount(emit),
     ...mockSimulators(emit),
     ...mockCarriedFiles(),
+    ...mockProjectVariables(),
+    ...mockEnvironmentSetup(),
     ...mockSetup(),
     ...mockGitHubToken(),
+    ...mockCloudAccess(),
     ...mockModelConnections(),
     providerConnections: async () => [],
     providerConnectionAction: async () => {
@@ -3317,9 +3333,13 @@ export function installMockBridge() {
         status: "ready",
         currentMode: approved ? (MOCK_PLAN_APPROVALS.get(snapshot.session.harness)?.after ?? null) : snapshot.session.currentMode,
       }
+      // What each approval was answered with, for a check to read (`window.mockPermissionAnswers`).
+      mockPermissionAnswers.push({ conversation: id, request: requestId, response })
       const updates: LiveUpdate[] = asked.implementsPlan
         ? [{ kind: "text", text: approved ? "Plan approved. Implementing it now — Finished." : "Still planning. Tell me what to change." }]
-        : []
+        : response.kind === "answers"
+          ? [{ kind: "text", text: `Thanks. Going with ${Object.values(response.answers).map((values) => values.join(" and ")).join("; ")}.` }]
+          : []
       const next = { ...snapshot, session, permissions: [], revision: snapshot.revision + 1, blocks: reduceLiveUpdates(snapshot.blocks, withHarness(snapshot.session.harness, updates)) }
       liveSnapshots.set(id, next)
       acpSessions.set(id, session)
@@ -4314,6 +4334,37 @@ const MOCK_PLAN_APPROVALS = new Map<string, MockPlanApproval>([
 
 let mockPlans = 0
 
+const mockPermissionAnswers: { conversation: string; request: string; response: LivePermissionResponse }[] = []
+Object.assign(globalThis, { mockPermissionAnswers })
+
+/** "Ask me some questions": a question form of four, one of each shape the card steps through. */
+function mockQuestions(session: LiveSessionState, request: LiveRequest): LivePermissionRequest {
+  return {
+    id: `questions-${request.id}`,
+    sessionId: session.id,
+    title: "Before I change the retry logic",
+    kind: "other",
+    options: [],
+    questions: [
+      { id: "scope", header: "Scope", question: "Which part should the change cover?", isSecret: false, allowOther: false, options: [
+        { label: "Only the retry module", description: "src/net/retry.ts and its test" },
+        { label: "Every caller", description: "The webhooks and the sync job too" },
+      ] },
+      { id: "backoff", header: "Backoff", question: "How should waits between attempts grow?", isSecret: false, allowOther: true, options: [
+        { label: "Exponential", description: "1s, 2s, 4s, with jitter" },
+        { label: "Linear", description: "1s, 2s, 3s" },
+        { label: "Fixed", description: "1s every time" },
+      ] },
+      { id: "checks", header: "Checks", question: "Which checks should run before I call it done?", isSecret: false, allowOther: false, valueType: "string-array", options: [
+        { label: "Unit tests", description: "" },
+        { label: "Lint", description: "" },
+        { label: "Typecheck", description: "" },
+      ] },
+      { id: "name", header: "Branch", question: "What should the branch be called?", isSecret: false, allowOther: false, options: [] },
+    ],
+  }
+}
+
 interface MockReply {
   updates: LiveUpdate[]
   permission?: LivePermissionRequest
@@ -4411,6 +4462,16 @@ function mockReply(
   tuning: SessionSettings | undefined
 ): MockReply {
   const user: LiveUpdate = { kind: "user", requestId: request.id, text: request.text }
+  if (/ask me some questions/i.test(request.text))
+    return { updates: [user, { kind: "text", text: "A few things before I change the retry logic." }], permission: mockQuestions(session, request) }
+  if (/ask before running/i.test(request.text))
+    return {
+      updates: [user, { kind: "text", text: "I'll run the suite to check the retry change." }],
+      permission: {
+        id: `approval-${request.id}`, sessionId: session.id, title: "npm test -- --run src/net", kind: "execute",
+        options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "always", name: "Always allow", kind: "allow_always" }, { optionId: "deny", name: "Deny", kind: "reject_once" }],
+      },
+    }
   const planning = tuning?.options?.plan === true ||
     session.modes.some((mode) => mode.id === session.currentMode && mode.access === "plan")
   if (!planning && /re-?renders? on every token/i.test(request.text)) return { updates: [user, { kind: "text", text: [

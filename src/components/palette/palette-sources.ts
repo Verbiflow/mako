@@ -15,6 +15,7 @@ import { recentProjects } from "@/state/open-project"
 import { useRailRanks } from "@/state/rail-ranks"
 import { useChatFolders } from "@/state/chat-folders"
 import { openProjectSettings } from "@/state/project-settings"
+import { settingsItems, type SettingsEntry } from "@/components/palette/settings-items"
 import { useAutomations } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
 import { inboxModel, openInboxItem, useInbox, sameItems, type InboxAsk } from "@/state/inbox"
@@ -306,13 +307,6 @@ export function useAutomationItems(open: boolean): PaletteItem[] {
   }, [open, projects])
 }
 
-export interface SettingsEntry {
-  id: string
-  title: string
-  group: string
-  keywords: readonly string[]
-  onSearch?: (query: string) => void
-}
 
 /**
  * Settings' sections and what each is found by ("theme" finds Appearance), read from Settings' own list through
@@ -332,25 +326,6 @@ export function useSettingsItems(open: boolean, load: (() => Promise<readonly Se
     }
   }, [open, sections, load])
   return useMemo(() => (open && sections ? settingsItems(sections) : []), [open, sections])
-}
-
-/** Settings' sections as rows: each opens its section, at what was typed when a section can find it there. */
-export function settingsItems(sections: readonly SettingsEntry[]): PaletteItem[] {
-  return sections.map((section): PaletteItem => ({
-    id: `settings:${section.id}`,
-    group: "settings",
-    title: section.title,
-    fields: fieldsOf(section.title, ...section.keywords),
-    primary: 1,
-    meta: `Settings · ${section.group}`,
-    icon: { kind: "glyph", name: "setting" },
-    queryOnly: true,
-    run: (query) => {
-      const term = query.trim().toLowerCase()
-      if (term) section.onSearch?.(term)
-      window.dispatchEvent(new CustomEvent("mako:settings", { detail: section.id }))
-    },
-  }))
 }
 
 /** A laptop browser's Threads (`WebThread`, folded from the account's list), as the palette's rows. */

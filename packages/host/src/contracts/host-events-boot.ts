@@ -210,6 +210,8 @@ export type HostEventBody =
   | { type: "keep-awake"; state: import("./keep-awake.js").KeepAwakeState }
   /** The person's conversation settings changed (`ConversationSettings`). */
   | { type: "conversation-settings"; settings: import("./turn-continuation.js").ConversationSettings }
+  /** Device grants here changed (`DeviceTrustHost`): a grant given or revoked, an ask waiting, a pairing's step; window-wide. */
+  | { type: "device-trust-changed" }
   /** Something happened to the account's devices (`@mako/protocol/account-events`); `mine` when it's about this Mac. */
   | { type: "cloud-account-event"; seq: number; at: string; event: AccountDeviceEvent; mine: boolean }
   /** A runtime's installed or public version was read, or an update moved; window-wide. */

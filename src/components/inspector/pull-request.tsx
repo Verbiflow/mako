@@ -346,7 +346,7 @@ export function ComposePull({
               Ask {agent}
             </Action>
             {newSession ? (
-              <Action tone="outline" size="sm" disabled={!branch} onClick={() => hand("new")}>
+              <Action tone="tonal" size="sm" disabled={!branch} onClick={() => hand("new")}>
                 In a new session
               </Action>
             ) : null}
@@ -381,7 +381,7 @@ function PullSummary({ pull, loading, root }: { pull: Pull; loading: boolean; ro
             pull.state === "merged"
               ? "text-foreground"
               : pull.state === "closed"
-                ? "text-removed"
+                ? "text-negative"
                 : pull.draft
                   ? "text-faint"
                   : "text-added"
@@ -423,7 +423,7 @@ function PullSummary({ pull, loading, root }: { pull: Pull; loading: boolean; ro
           <span
             className={cn(
               "flex items-center gap-1",
-              checks.failed > 0 ? "text-removed" : checks.running > 0 || checks.cancelled > 0 ? "text-caution" : "text-added"
+              checks.failed > 0 ? "text-negative" : checks.running > 0 || checks.cancelled > 0 ? "text-caution" : "text-added"
             )}
           >
             {checks.failed > 0 ? (
@@ -453,7 +453,7 @@ function PullSummary({ pull, loading, root }: { pull: Pull; loading: boolean; ro
           <span>review needed</span>
         ) : null}
 
-        {pull.mergeable === "conflicting" ? <span className="text-removed">conflicts</span> : null}
+        {pull.mergeable === "conflicting" ? <span className="text-negative">conflicts</span> : null}
       </div>
     </div>
   )

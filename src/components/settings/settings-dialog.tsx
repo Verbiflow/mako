@@ -9,6 +9,7 @@ import { SettingsPanes } from "@/components/settings/settings-panes"
 import { section as agents } from "@/components/settings/sections/agents"
 import { section as models } from "@/components/settings/sections/models"
 import { section as fins } from "@/components/settings/sections/fins"
+import { section as memory } from "@/components/settings/sections/memory"
 import { section as usage } from "@/components/settings/sections/usage"
 import { section as appearance } from "@/components/settings/sections/appearance"
 import { section as notifications } from "@/components/settings/sections/notifications"
@@ -16,6 +17,7 @@ import { section as conversation } from "@/components/settings/sections/conversa
 import { section as keyboard } from "@/components/settings/sections/keyboard"
 import { section as projects } from "@/components/settings/sections/projects"
 import { section as git } from "@/components/settings/sections/git"
+import { section as cloudAccess } from "@/components/settings/sections/cloud-access"
 import { section as integrations } from "@/components/settings/sections/integrations"
 import { section as skills } from "@/components/settings/sections/skills"
 import { section as plugins } from "@/components/settings/sections/plugins"
@@ -28,6 +30,7 @@ const SECTIONS: readonly SettingsSection[] = [
   agents,
   models,
   fins,
+  memory,
   usage,
   appearance,
   notifications,
@@ -35,6 +38,7 @@ const SECTIONS: readonly SettingsSection[] = [
   keyboard,
   projects,
   git,
+  cloudAccess,
   integrations,
   skills,
   plugins,
@@ -69,14 +73,16 @@ export function SettingsDialog({
   const version = useUpdates((state) => state.version)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  // A deep link may name a group within its section, as `git#commit-messages`.
+  // A deep link may name a setting or a group within its section, as `git#depth` or `git#commit-messages`.
   const [sectionId = "", anchor] = section.split("#")
   const active = SECTIONS.find((entry) => entry.id === sectionId || entry.aliases?.includes(sectionId)) ?? SECTIONS[0]
+  // Each time Settings is asked for, the setting it names is lit again, even the one already shown.
+  const [askedAt, setAskedAt] = useState(() => performance.now())
   useEffect(() => {
-    if (!open || !anchor) return
-    const frame = requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: "start" }))
-    return () => cancelAnimationFrame(frame)
-  }, [open, anchor])
+    const asked = () => setAskedAt(performance.now())
+    window.addEventListener("mako:settings", asked)
+    return () => window.removeEventListener("mako:settings", asked)
+  }, [])
 
   return (
     <DialogPrimitive.Root
@@ -108,7 +114,7 @@ export function SettingsDialog({
         >
           <DialogPrimitive.Title className="sr-only">Settings</DialogPrimitive.Title>
           <header className="drag-region window-controls-clear flex h-[38px] shrink-0 items-center">
-            <div className="window-inset flex h-full w-64 shrink-0 items-center border-r pr-2">
+            <div className="window-inset flex h-full w-64 shrink-0 items-center pr-2">
               <DialogPrimitive.Close className="pressable no-drag flex h-7 items-center gap-1.5 px-2 text-ui text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground">
                 <ArrowLeftIcon className="size-3.5" />
                 Back
@@ -124,6 +130,7 @@ export function SettingsDialog({
             onQuery={setQuery}
             onSectionChange={onSectionChange}
             searchRef={searchRef}
+            asked={open && anchor ? { anchor, at: askedAt } : undefined}
             foot={
               <>
                 <button

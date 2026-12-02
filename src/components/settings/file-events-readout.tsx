@@ -38,7 +38,7 @@ export function FileEventsReadout({ service }: { service: FileEventsService }) {
             <p className="truncate text-ui">Now</p>
             <p className={`text-label leading-relaxed ${degraded ? "text-caution" : "text-faint"}`}>{nowText(service)}</p>
           </div>
-          {degraded && !service.restarting ? <Action tone="outline" onClick={() => void fileEvents.restart()}>Restart it</Action> : null}
+          {degraded && !service.restarting ? <Action tone="tonal" onClick={() => void fileEvents.restart()}>Restart it</Action> : null}
           {service.restarting ? <span className="shrink-0 text-label text-faint">Restarting…</span> : null}
         </div>
         <div className="px-3 py-2">

@@ -191,7 +191,7 @@ function CommitEditor({
   return (
     <div data-commit-box data-busy={drafting || busy || pushState.kind === "pushing" || undefined} data-drafting={drafting || undefined} className="shrink-0 px-2 pt-2 pb-2">
       <BorderBeam size="md" colorVariant="mono" theme={theme} active={drafting} brightness={1.8} borderRadius={0}>
-      <div className="commit-editor relative overflow-hidden bg-raised ring-1 ring-hairline focus-within:ring-border">
+      <div className="commit-editor relative overflow-hidden bg-raised focus-within:ring-1 focus-within:ring-border">
         <textarea
           aria-label="Commit message"
           ref={field}
@@ -216,7 +216,7 @@ function CommitEditor({
               {draftState.suggestion.message}
             </pre>
             <div className="mt-2 flex gap-1">
-              <Action size="xs" tone="outline" onClick={() => commitDrafts.accept(cwd)}>
+              <Action size="xs" tone="tonal" onClick={() => commitDrafts.accept(cwd)}>
                 Use draft
               </Action>
               <Action size="xs" onClick={() => commitDrafts.dismiss(cwd)}>
@@ -390,7 +390,7 @@ function Notice({
       trailing={action}
       onDismiss={onDismiss}
       role={role}
-      className="mx-1 rounded-none border-t border-hairline"
+      className="mx-1 rounded-none"
       data-commit-notice={tone}
     >
       {children}

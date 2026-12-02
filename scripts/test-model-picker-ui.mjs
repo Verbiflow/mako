@@ -13,8 +13,11 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * and its list scrolls inside it to a visible end. The harness it marks is the button's, and pointing at another
  * changes neither; choosing one changes both. The selected model is in view and checked. Typing goes to the search,
  * ArrowDown leaves it for the list, Escape closes the picker alone and gives focus back to the button, a click
- * outside closes it, and a window made shorter while it's open keeps it inside. Every check runs however the last
- * went, so one run names all that fail. Screenshots go to `MAKO_UI_SHOTS` (else the printed scratch folder).
+ * outside closes it, and a window made shorter while it's open keeps it inside. Then the composer's picker: each model
+ * says its quota left and its price, and ←/→ on a model's row steps its reasoning (another model's row makes it the
+ * composer's first), in Your models and in a harness's list, where ArrowLeft with no level to go to still closes the
+ * list. Every check runs however the last went, so one run names all that fail. Screenshots go to `MAKO_UI_SHOTS` (else
+ * the printed scratch folder).
  */
 
 if (process.versions.electron) {
@@ -95,7 +98,7 @@ async function checkWindow() {
       console.error(`FAIL: ${label}${value === false ? "" : ` (${JSON.stringify(value)})`}`)
     }
   }
-  const KEYS = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38 }
+  const KEYS = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39 }
   const press = async (key) => {
     const named = KEYS[key]
     const params = named ? { key, code: key, windowsVirtualKeyCode: named } : { key, code: `Key${key.toUpperCase()}`, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
@@ -240,6 +243,89 @@ async function checkWindow() {
     await expect("the keyboard lands on the chosen harness", `document.activeElement?.matches('[data-picker-harness][aria-checked=true]') || document.activeElement?.outerHTML.slice(0, 80)`)
     await expect("a tall window gives the list its full height, or all the room its side has", `(() => { const l = document.querySelector('${MENU} [data-model-list]'); const menu = document.querySelector('${MENU}'); const full = Math.abs(l.clientHeight - Math.min(l.scrollHeight, parseFloat(getComputedStyle(l).maxHeight))) <= 1; const bounded = menu.offsetHeight >= parseFloat(getComputedStyle(menu).maxHeight) - 1; return full || bounded || [l.clientHeight, l.scrollHeight, menu.offsetHeight] })()`)
     await capture("06-open-900.png")
+    await press("Escape")
+
+    guard.at("the composer's picker")
+    await navigate(window, `${base}?mock&plugins=none`)
+    await until(`document.querySelector('.composer-box [data-model-picker]') !== null`, "the composer draws its model picker", 30_000)
+    const PICKER = `.composer-box [data-model-picker]`
+    const ROWS = `[role=menu] [data-your-model]`
+    await click(PICKER)
+    await until(`document.querySelector('${ROWS}') !== null`, "the composer's picker opens on Your models")
+    await until(`document.querySelector('[role=menu] [data-model-quota]') !== null`, "the accounts' readings arrive", 5_000).catch(() => undefined)
+    await capture("07-composer-picker.png")
+    await expect("Your models rows say their quota left", `[...document.querySelectorAll('${ROWS} [data-model-quota]')].some((node) => /^(\\d+% left|out( until .+)?)$/.test(node.textContent)) || [...document.querySelectorAll('${ROWS}')].map((row) => row.textContent)`)
+    await expect("Your models rows say their price tier", `[...document.querySelectorAll('${ROWS} [data-model-price]')].some((node) => /^\\$+$/.test(node.textContent) && /At API prices: .* per million tokens/.test(node.title)) || [...document.querySelectorAll('${ROWS}')].map((row) => row.textContent)`)
+    await expect("the heading says ←/→ change effort", `document.querySelector('[role=menu] [data-effort-keys]')?.textContent.includes('effort') === true`)
+
+    const effortOf = (selector) => `(document.querySelector(${JSON.stringify(selector)})?.querySelector('[data-row-effort]')?.getAttribute('data-row-effort') ?? null)`
+    const ACTIVE = `${ROWS}[data-active]`
+    const stepRow = await evaluate(`(() => { const row = document.querySelector('${ACTIVE}'); if (!row) return null; row.focus(); return row.getAttribute('data-your-model') })()`)
+    if (!stepRow) failures.push("Your models marks the composer's model")
+    else {
+      const before = await evaluate(effortOf(ACTIVE))
+      await press("ArrowRight")
+      await frames()
+      const up = await evaluate(effortOf(ACTIVE))
+      await expect(`→ on ${stepRow} raises its effort (${before} → ${up})`, `${JSON.stringify(up)} !== null && ${JSON.stringify(up)} !== ${JSON.stringify(before)}`)
+      await expect("the picker stays open", `document.querySelector('${ROWS}') !== null`)
+      await press("ArrowLeft")
+      await frames()
+      await expect("← puts it back a level", `${effortOf(ACTIVE)} === ${JSON.stringify(before)}`)
+      await press("ArrowLeft")
+      await frames()
+      const down = await evaluate(effortOf(ACTIVE))
+      await expect(`← again lowers it (${before} → ${down})`, `${JSON.stringify(down)} !== ${JSON.stringify(before)}`)
+      await capture("08-effort-stepped.png")
+      await expect("the composer's chip says the new effort", `document.querySelector('${PICKER}').textContent.includes(${JSON.stringify(down)})`)
+    }
+
+    guard.at("another model's row")
+    const otherModel = await evaluate(`(() => {
+      const rows = [...document.querySelectorAll('${ROWS}:not([data-active])')]
+      const row = rows.find((each) => each.getAttribute('data-your-model'))
+      if (!row) return null
+      row.dataset.otherModel = ''
+      row.focus()
+      return row.getAttribute('data-your-model')
+    })()`)
+    if (!otherModel) console.log("skip: Your models lists one model")
+    else {
+      await press("ArrowRight")
+      await frames()
+      await expect(`→ on ${otherModel}'s row makes it the composer's model, the picker still open`, `document.querySelector('${ROWS}[data-other-model]')?.hasAttribute('data-active') === true || document.querySelector('${ROWS}[data-other-model]')?.outerHTML.slice(0, 200)`)
+      await expect("its row says its effort", `${effortOf(`${ROWS}[data-other-model]`)} !== null`)
+      await capture("09-other-row-stepped.png")
+    }
+    await press("Escape")
+    await until(GONE, "Escape closes the composer's picker", 3_000).catch(() => undefined)
+
+    guard.at("a harness's list")
+    await click(PICKER)
+    await until(`document.querySelector('${ROWS}') !== null`, "the picker opens again")
+    const harnessRow = `[role=menu] [role=menuitem][aria-haspopup=menu][data-state]`
+    await evaluate(`(() => { const rows = [...document.querySelectorAll('${harnessRow}')]; const row = rows.find((each) => each.querySelector('.font-medium')) ?? rows[0]; row.dataset.harnessRow = ''; row.focus(); return true })()`)
+    await press("ArrowRight")
+    await until(`document.querySelectorAll('[role=menu]').length === 2 && document.querySelector('[role=menu] [data-model-row][aria-checked=true]') !== null`, "the harness's list opens beside it", 3_000).catch(() => undefined)
+    const checked = `[role=menu] [data-model-row][aria-checked=true]`
+    const listed = await evaluate(`(() => { const row = document.querySelector('${checked}'); if (!row) return null; row.focus(); return row.getAttribute('data-model-row') })()`)
+    if (!listed) failures.push("the harness's list checks the composer's model")
+    else {
+      const before = await evaluate(`document.querySelector('${checked} [data-row-effort]')?.textContent ?? null`)
+      await press("ArrowRight")
+      await frames()
+      const after = await evaluate(`document.querySelector('${checked} [data-row-effort]')?.textContent ?? null`)
+      await expect(`→ on ${listed} in its harness's list raises its effort (${before} → ${after})`, `${JSON.stringify(after)} !== null && ${JSON.stringify(after)} !== ${JSON.stringify(before)}`)
+      await expect("the harness's list stays open", `document.querySelectorAll('[role=menu]').length === 2`)
+      await expect("its rows say their price", `document.querySelector('${checked} [data-model-price]') !== null`)
+      await expect("the list says its account's room once, at its head, not on every row", `document.querySelectorAll('[role=menu] [data-harness-quota]').length === 1 && document.querySelectorAll('[role=menu]:last-of-type [data-model-row] [data-model-quota]').length < 2`)
+      await capture("10-harness-list-stepped.png")
+      // Past its lowest level ← is the menu's again, which closes the list as it always did.
+      for (let step = 0; step < 8 && (await evaluate(`document.querySelectorAll('[role=menu]').length`)) === 2; step += 1) await press("ArrowLeft")
+      await until(`document.querySelectorAll('[role=menu]').length === 1`, "← past the lowest level closes the list", 3_000).catch(() => undefined)
+      await expect("← past the lowest level closes the harness's list", `document.querySelectorAll('[role=menu]').length === 1`)
+      await expect("the composer's chip ends on the lowest level", `document.querySelector('${PICKER}').textContent.includes('Low')`)
+    }
     await press("Escape")
   } finally {
     guard.done()

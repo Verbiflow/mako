@@ -300,10 +300,8 @@
   --duration-panel-out: 200ms;
 
   /*
-   * OpenCode OC-2 uses #080808 / #161616 / #242424 with warm #f1ece8 text.
-   * Mako keeps that depth ladder but adds a restrained warm cast so
-   * recessed chrome does not read as featureless black. Four planes, not a
-   * continuous ramp:
+   * A near-black depth ladder with a restrained warm cast, so recessed chrome
+   * does not read as featureless black. Four planes, not a continuous ramp:
    *
    *   shell    the window itself: titlebar, rail, chrome. Shadowless.
    *   surface  an edge-to-edge workspace pane or content card.
@@ -311,7 +309,8 @@
    *   popover  floating surfaces — menus, palette, dialogs — always paired
    *            with --elevation-overlay.
    *
-   * Structural panes use borders for separation; overlays carry elevation.
+   * Panes and sections part by tone and spacing, never a line; only overlays
+   * (and the composer floating over its transcript) carry elevation.
    */
   --shell: oklch(0.175 0.009 50);
   --surface: oklch(0.222 0.006 50);
@@ -381,6 +380,14 @@
     0 16px 32px oklch(0.05 0.002 40 / 30%),
     0 8px 16px oklch(0.05 0.002 40 / 30%),
     0 0 0 0.5px oklch(0.93 0.004 50 / 16%), 0 -0.5px 0 0 var(--rim-light);
+  /*
+   * The composer floats a tone up on its pane with a soft shadow beneath and the rim light along its top, never an
+   * outline; typing lifts its fill a breath (`--composer-lift`).
+   */
+  --elevation-composer:
+    0 12px 32px oklch(0.05 0.002 40 / 32%), 0 2px 8px oklch(0.05 0.002 40 / 22%),
+    0 -0.5px 0 0 var(--rim-light);
+  --composer-lift: color-mix(in oklab, var(--foreground) 3.5%, transparent);
 
   /* Hue appears only where it carries meaning, re-tuned warm. */
   --positive: oklch(0.72 0.1 150);
@@ -479,14 +486,6 @@
 
   /* A dark sphere in daylight: the highlight is a grey sheen, the rim near black. */
   --mark-highlight: oklch(0.5 0.004 45);
-  /*
-   * The composer floats a tone up on its pane with a soft shadow beneath and the rim light along its top, never an
-   * outline; typing lifts its fill a breath (`--composer-lift`).
-   */
-  --elevation-composer:
-    0 12px 32px oklch(0.05 0.002 40 / 32%), 0 2px 8px oklch(0.05 0.002 40 / 22%),
-    0 -0.5px 0 0 var(--rim-light);
-  --composer-lift: color-mix(in oklab, var(--foreground) 3.5%, transparent);
   --mark-shade: oklch(0.08 0.002 40);
 
   /* No rim light in daylight; the ring darkens instead. */
@@ -891,6 +890,25 @@ diffs-container {
  * ------------------------------------------------------------------ */
 
 /*
+ * A setting a search or a deep link landed on (`revealSetting`): lit with the selection's tone, held a moment, then
+ * faded, so the eye finds it without a border. Spread a little past its row on either side by its shadow's tone.
+ */
+@keyframes setting-reveal {
+  0%,
+  35% {
+    background-color: var(--fill-selected);
+    box-shadow: 0 0 0 0.5rem var(--fill-selected);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0.5rem transparent;
+  }
+}
+[data-setting-reveal] {
+  animation: setting-reveal 2.2s var(--ease-out) both;
+}
+
+/*
  * The palette. Opened by keyboard dozens of times a day, so it moves only enough to be seen arriving: opacity and a
  * 0.98 scale on the menu's tokens, out a little faster. The caret is in its field on the chord's frame either way.
  */
@@ -968,6 +986,39 @@ diffs-container {
 }
 
 @layer components {
+  /*
+   * The key that presses an answer, drawn as the kit's key cap beside its words without being one of them
+   * (`ask-stepper.tsx`): a button still reads "Allow once", so what finds it by its words still does.
+   */
+  [data-key-hint]::before,
+  [data-keys-after]::after {
+    display: inline-flex;
+    height: 18px;
+    min-width: 18px;
+    align-items: center;
+    justify-content: center;
+    padding-inline: 4px;
+    font: var(--text-label) / 1 var(--font-sans);
+    background: var(--raised);
+    color: var(--faint);
+    box-shadow: inset 0 0 0 1px var(--hairline);
+  }
+
+  [data-key-hint]::before {
+    content: attr(data-key-hint);
+  }
+
+  [data-keys-after]::after {
+    content: attr(data-keys-after);
+  }
+
+  [data-key-inverted][data-key-hint]::before,
+  [data-key-inverted][data-keys-after]::after {
+    background: color-mix(in oklab, var(--background) 15%, transparent);
+    color: var(--background);
+    box-shadow: none;
+  }
+
   .skeleton-rows > * {
     --skeleton-row: sibling-index();
   }
@@ -1996,12 +2047,11 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 
 .review-request {
   background: var(--raised);
-  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 
+/* A tone up from the transcript, no outline; the findings inside part by a hairline, as a table's rows do. */
 .review-card {
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  background: var(--raised);
 }
 
 /* Not `> * + *`: no rule may have `*` after a sibling combinator (see `.mako-prose > *`). */
@@ -2046,7 +2096,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   color: var(--faint);
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  background: var(--fill-hover);
 }
 
 .review-priority[data-priority="0"] {
@@ -3123,7 +3173,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 
 /*
  * Avatars: a muted tile in the seed's hue with its letter the same hue deepened, quiet in both themes; an Apex's is
- * solid with the fin cut out. The letter is 9.5 px, the one glyph outside the three type sizes: a 16 px tile holds no
+ * round, its mark (a lead fin and its pod) in that ink. The letter is 9.5 px, the one glyph outside the three type sizes: a 16 px tile holds no
  * 12 px capital.
  */
 .rail-avatar {
@@ -3141,6 +3191,11 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 .rail-avatar:has(img) {
   background: var(--fill-selected);
+}
+/* An Apex of no project (a chat's) takes no hue: its round tile is a tint of the text colour. */
+.rail-avatar[data-apex-avatar="neutral"] {
+  background: var(--fill-selected);
+  color: var(--muted-foreground);
 }
 
 /*
@@ -3160,6 +3215,10 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   height: 6px;
   border-radius: 50%;
   background: var(--foreground);
+}
+/* At rest a row's end holds no dot and keeps no room for one: the title runs on to the time. */
+[data-row-end] > .status-dot[data-live-mark="idle"]:empty {
+  display: none;
 }
 .status-dot[data-live-mark="needs"] .status-dot-fill { background: var(--attention); }
 .status-dot[data-live-mark="failed"] .status-dot-fill { background: var(--negative); }

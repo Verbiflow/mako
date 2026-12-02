@@ -27,6 +27,10 @@ export type RailSortBy = "recent" | "created" | "name"
 export const RAIL_GROUPINGS = ["apexes", "apex-fins", "project", "recent", "archived"] as const
 export type RailGrouping = (typeof RAIL_GROUPINGS)[number]
 
+/** How much an Apex's row says: its name, its project and its Fins on two lines (the default), or its name alone. */
+export const RAIL_DENSITIES = ["detailed", "compact"] as const
+export type RailDensity = (typeof RAIL_DENSITIES)[number]
+
 interface PreferenceStringMap {
   [key: string]: string
 }
@@ -68,6 +72,7 @@ export interface Prefs {
   railScope: RailScope
   railSortBy: RailSortBy
   railGrouping: RailGrouping
+  railDensity: RailDensity
   providerModes: PreferenceStringMap
   /**
    * Enter during a running turn steers it when the provider can; Cmd/Ctrl+Enter
@@ -90,6 +95,8 @@ export interface Prefs {
   wrapDiff: boolean
   /** How Files lists changes: the folded tree, or one row per folder with its files under it. */
   filesView: "tree" | "folders"
+  /** Changes keeps test files (`lib/test-files.ts`) out of its list, counted on one quiet line that shows them. */
+  foldTestFiles: boolean
   /** New Threads start in their own Git worktree instead of the project folder. */
   newThreadsInWorktree: boolean
   /** Where Open project clones repositories and makes new projects; unset, where most recent projects are. */
@@ -184,6 +191,7 @@ const defaults: Prefs = {
   railScope: "all",
   railSortBy: "recent",
   railGrouping: "apexes",
+  railDensity: "detailed",
   landWith: {},
   removeLandedOnArchive: false,
   providerModes: {},
@@ -197,6 +205,7 @@ const defaults: Prefs = {
   diffStyle: "unified",
   wrapDiff: false,
   filesView: "tree",
+  foldTestFiles: false,
   commitAnalysis: "fast",
   usageMetric: "cost",
   usageWindow: "month",
@@ -452,6 +461,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     diffStyle: readChoice(value.diffStyle, ["unified", "split"], defaults.diffStyle),
     wrapDiff: readBoolean(value.wrapDiff, defaults.wrapDiff),
     filesView: readChoice(value.filesView, ["tree", "folders"], defaults.filesView),
+    foldTestFiles: readBoolean(value.foldTestFiles, defaults.foldTestFiles),
     commitAnalysis: readChoice(value.commitAnalysis, ["fast", "deep"], defaults.commitAnalysis),
     usageMetric: readChoice(value.usageMetric, ["cost", "tokens"], defaults.usageMetric),
     usageWindow: readChoice(value.usageWindow, USAGE_WINDOWS, defaults.usageWindow),
@@ -476,6 +486,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     ),
     composerHarness: readComposerHarness(value.composerHarness),
     railGrouping: readChoice(value.railGrouping, RAIL_GROUPINGS, defaults.railGrouping),
+    railDensity: readChoice(value.railDensity, RAIL_DENSITIES, defaults.railDensity),
     landWith: readStringRecord(value.landWith),
     removeLandedOnArchive: readBoolean(value.removeLandedOnArchive, defaults.removeLandedOnArchive),
     providerModes: readStringRecord(value.providerModes),
