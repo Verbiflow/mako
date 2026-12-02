@@ -2770,15 +2770,16 @@ export class ThreadStore {
 
   /**
    * A Thread the person moved into an Apex goes back to being a Thread of its own (`origin: attached`, or a terminal's
-   * session they filed there, `linked` by the person), or a Fin is handed to another Apex (`handed`, which a started
-   * one may be too): its edge goes, its reports stay. Nothing else removes an edge.
+   * session they filed there, `linked` by the person), or a Fin of other origins `also` names lets go: one handed to
+   * another Apex (`started`), or one the person takes out of its Apex (`started`, `linked`). Its edge goes, its reports
+   * stay. A `discovered` run is its Apex's own process and never goes. Nothing else removes an edge.
    */
-  releaseEdge(child: string, handed = false): ThreadParent | undefined {
+  releaseEdge(child: string, also: readonly Exclude<ThreadParent["origin"], "discovered">[] = []): ThreadParent | undefined {
     return this.write(() => {
       const kept = this.sql("SELECT record FROM thread_parents WHERE child_thread = ?").get(child)
       const edge = kept ? ThreadParentSchema.safeParse(JSON.parse(RecordRowSchema.parse(kept).record)).data : undefined
       const filed = edge?.origin === "linked" && edge.startedBy.kind === "person"
-      if (!edge || (edge.origin !== "attached" && !filed && !(handed && edge.origin === "started"))) return undefined
+      if (!edge || (edge.origin !== "attached" && !filed && !also.some((origin) => origin === edge.origin))) return undefined
       this.sql("DELETE FROM thread_parents WHERE child_thread = ?").run(child)
       return edge
     })

@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { z } from "zod"
 import { DEVICE_TRANSFER_BATCH_BYTES } from "@mako/protocol/device-control"
+import { callDigest, capabilityOf, DeviceCallAuthSchema, type DeviceCallAuth } from "@mako/protocol/device-trust"
 import { deviceFamily, deviceHealth } from "../contracts/account-devices.js"
 import { ACCESS_TIER_NAMES, type AccessTier } from "../contracts/access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
@@ -10,7 +11,8 @@ import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { DeviceAuditEntry } from "../contracts/device-access.js"
 import { maskSecrets, type DeviceAccess } from "./device-access.js"
 import { DeviceJobs, onDevice } from "./device-exec.js"
-import { COPY_DEFAULT_MS, COPY_MOST_MS, CredentialCopySchema, exportCredential, exportSite, SiteCopySchema, SiteSchema, type Vault } from "./device-secrets.js"
+import type { TrustCheck, TrustOutcome } from "./device-trust.js"
+import { awsRoleRefusal, COPY_DEFAULT_MS, COPY_MOST_MS, CredentialCopySchema, exportCredential, exportSite, federatedAwsRole, SiteCopySchema, SiteSchema, type Vault } from "./device-secrets.js"
 import { EntriesSchema, type Entry, type TransferStore } from "./device-transfer.js"
 import { Forwards, TunnelEnds } from "./device-tunnel.js"
 
@@ -21,9 +23,17 @@ import { Forwards, TunnelEnds } from "./device-tunnel.js"
  * of its own, so state holds across calls as it does here. An offline device answers at once.
  */
 
-/** Who calls from another device: its Thread, as its person reads it, and the access the person gave that Thread. */
-export const RemoteCallerSchema = z.lazy(() => z.object({ thread: z.string().min(1).max(200), label: z.string().max(200), tier: z.enum(ACCESS_TIER_NAMES) }))
+/**
+ * Who calls from another device: its Thread, as its person reads it, and the access the person gave that Thread; and
+ * what this device checks its grant by (`auth`, `@mako/protocol/device-trust`), which a caller from before grants lacks.
+ */
+export const RemoteCallerSchema = z.lazy(() => z.object({ thread: z.string().min(1).max(200), label: z.string().max(200), tier: z.enum(ACCESS_TIER_NAMES), auth: DeviceCallAuthSchema.optional() }))
 export type RemoteCaller = z.infer<typeof RemoteCallerSchema>
+
+/** What a call's digest covers: who calls (without what it carries to be checked) and the command, as both ends read them. */
+export function remoteCallDigest(caller: Pick<RemoteCaller, "thread" | "label" | "tier">, command: JsonObject): Promise<string> {
+  return callDigest({ caller: { thread: caller.thread, label: caller.label, tier: caller.tier }, command })
+}
 
 /** At most what one file, recording or screenshot carries between devices, inline. */
 export const REMOTE_FILE_BYTES = 12 * 1024 * 1024
@@ -93,6 +103,8 @@ export interface RemoteHostParts {
   store?: TransferStore
   /** The person's switch for Threads elsewhere, and the audit of what they did here (`DeviceAccess`). */
   access?: DeviceAccess
+  /** Each call's grant, checked under the person's protection mode (`DeviceTrustHost`). */
+  trust?: { check(call: TrustCheck): Promise<TrustOutcome> }
 }
 
 const XferManifestSchema = z.object({ action: z.literal("xfer-manifest"), path: z.string().min(1).max(4096), exclude: z.array(z.string().max(255)).max(64).optional() }).strict()
@@ -174,9 +186,13 @@ export class RemoteControlHost {
     const action = ActionSchema.parse(command).action
     const began = performance.now()
     const from: DeviceAuditEntry["from"] = via.startsWith("cloud:") ? "cloud" : "device"
+    let trusted: TrustOutcome | undefined
     const audit = (outcome: DeviceAuditEntry["outcome"], extra: { why?: string; bytes?: number; what?: string } = {}) => {
-      if (UNAUDITED.has(action) && outcome === "done") return
+      // A call that ran though enforce would have refused it is written down whatever it was.
+      if (UNAUDITED.has(action) && outcome === "done" && !(trusted?.run && trusted.trust === "would-refuse")) return
       const what = extra.what ?? asked(command)
+      const grant = trusted?.grant
+      const trust = trusted ? (trusted.run ? trusted.trust : "refused") : undefined
       this.#parts.access?.record({
         at: new Date().toISOString(),
         from,
@@ -190,6 +206,9 @@ export class RemoteControlHost {
         ...(extra.why && { why: extra.why.slice(0, 300) }),
         ms: Math.round(performance.now() - began),
         ...(extra.bytes !== undefined && { bytes: extra.bytes }),
+        ...(trust && { trust }),
+        ...(trusted?.refusal && { refusal: trusted.refusal }),
+        ...(grant && { grant: grant.id, scope: `${grant.scope.kind === "apex" ? "Apex" : "Thread"} ${grant.scope.label}`.slice(0, 200) }),
       })
     }
     const setting = await this.#parts.access?.setting()
@@ -202,6 +221,22 @@ export class RemoteControlHost {
     if (refused) {
       audit("refused", { why: `access ${caller.tier}` })
       throw new Error(refused)
+    }
+    if (this.#parts.trust) {
+      const auth = caller.auth
+      trusted = await this.#parts.trust.check({
+        via,
+        thread: caller.thread,
+        label: caller.label,
+        ...(auth && { auth }),
+        action,
+        needs: capabilityOf(action, command),
+        digest: () => remoteCallDigest(caller, command),
+      })
+      if (!trusted.run) {
+        audit("refused", { why: trusted.why })
+        throw new Error(`${this.#device()} refused it (${trusted.refusal}): ${trusted.why}`)
+      }
     }
     const binding = `remote:${via}:${caller.thread}`
     this.#touch(binding)
@@ -364,6 +399,11 @@ export interface RemoteControlDeps {
   call(device: AccountDevice, channel: "mako:control-remote", args: readonly JsonValue[], signal: AbortSignal): Promise<JsonValue>
   /** The calling conversation's Thread, as its person reads it, and its access. */
   caller(conversationId: string): RemoteCaller | undefined
+  /**
+   * What a call to `device` carries for its grant to be checked (`@mako/protocol/device-trust`): the grant, a runner's
+   * certificate and the request signed for this call. None from a host that can't sign one, as before grants.
+   */
+  authorize?(conversationId: string, device: AccountDevice, caller: RemoteCaller, command: JsonObject): Promise<DeviceCallAuth | undefined>
   /** Where the calling Thread's files go (its data folder): what comes back from a device lands there. */
   dataDir(conversationId: string): string | undefined
   /** Since when the account's stream has held a device quiet (`device-quiet`); undefined while it hasn't, or unheard. */
@@ -654,7 +694,7 @@ export class RemoteControl {
       const seen = health.state === "quiet" ? health.since : Date.parse(device.lastSeenAt ?? "")
       throw new Error(`${device.name} is offline${Number.isFinite(seen) ? ` (last seen ${ago(now - seen)} ago)` : ""}; it can't be woken remotely. Choose another device, or start a Fin for it with place: device:${device.name}, which waits for it.`)
     }
-    const send = (asked: JsonObject, within = signal) => this.#send(device, [caller, asked], within)
+    const send = (asked: JsonObject, within = signal) => this.#send(conversationId, device, caller, asked, within)
     switch (command.action) {
       case "files": return this.#files(conversationId, device, caller, command, signal)
       case "pull": {
@@ -674,6 +714,9 @@ export class RemoteControl {
       case "credential": {
         const vault = this.#vaultOr()
         const asked = CredentialAskSchema.parse(command)
+        // Where the project's cloud access gives this Thread an AWS role, that's how it reaches AWS: nothing is asked of the device.
+        const role = asked.aws !== undefined ? await federatedAwsRole() : undefined
+        if (role) throw new Error(awsRoleRefusal(role.roleArn))
         const copy = CredentialCopySchema.parse(await send({ action: "secret-credential", ...(asked.aws !== undefined ? { aws: asked.aws } : { gh: asked.gh ?? "" }) }))
         return vault.keepCredential(conversationId, device.name, copy, copyMs(asked.ttlMinutes))
       }
@@ -683,7 +726,7 @@ export class RemoteControl {
         return this.#forwards.open(conversationId, device.name, { host: asked.host ?? "127.0.0.1", port: asked.port }, asked.listen, (each) => send(each, new AbortController().signal))
       }
     }
-    const value = await this.#send(device, [caller, command], signal)
+    const value = await this.#send(conversationId, device, caller, command, signal)
     return this.#landed(conversationId, device.name, value)
   }
 
@@ -691,7 +734,10 @@ export class RemoteControl {
    * One operation to `device`, held to `REMOTE_CONTROL_MS` and to the caller's own cancel, its failures in the device's
    * words: the link's own say "this cloud Thread", which a device isn't.
    */
-  async #send(device: AccountDevice, args: readonly JsonValue[], signal: AbortSignal): Promise<JsonValue> {
+  async #send(conversationId: string, device: AccountDevice, caller: RemoteCaller, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+    // What the device checks the call's grant by: signed here, for this one call, never kept.
+    const auth = await this.#deps.authorize?.(conversationId, device, caller, command)
+    const args: readonly JsonValue[] = [auth ? { ...caller, auth } : caller, command]
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(REMOTE_CONTROL_MS)])
     const unconfirmed = `whether it ran there isn't known: look (observe, status) before repeating it.`
     let stop: (() => void) | undefined
@@ -718,7 +764,7 @@ export class RemoteControl {
     const here = this.#deps.dataDir(conversationId)
     if (!here) throw new Error("This Thread has no data folder here to bring files into.")
     if (command.op === "get") {
-      const got = InlineFileSchema.parse(await this.#send(device, [caller, { action: "files", op: "get", path: String(command.path) }], signal))
+      const got = InlineFileSchema.parse(await this.#send(conversationId, device, caller, { action: "files", op: "get", path: String(command.path) }, signal))
       const path = join(here, "devices", safeName(device.name), safeName(got.name))
       mkdirSync(dirname(path), { recursive: true })
       writeFileSync(path, Buffer.from(got.data, "base64"))
@@ -727,7 +773,7 @@ export class RemoteControl {
     const local = String(command.local)
     const source = isAbsolute(local) ? local : join(here, local)
     const file = inline(source)
-    return FileMovedSchema.parse(await this.#send(device, [caller, { action: "files", op: "put", path: String(command.path), name: file.name, data: file.data }], signal))
+    return FileMovedSchema.parse(await this.#send(conversationId, device, caller, { action: "files", op: "put", path: String(command.path), name: file.name, data: file.data }, signal))
   }
 
   /** What came back inline (a recording's video and timeline) is written into this Thread's data folder, its path there. */

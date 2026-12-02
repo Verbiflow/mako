@@ -133,6 +133,8 @@ export interface CursorSweepStamp {
   mtimeMs: number
   /** `COLLECT_RULE` of the pass: a store left by an older marking is swept again. */
   rule?: number
+  /** Whether the agent was dormant (`DORMANT_MS`) at the pass: one that went dormant since is swept once more, to compact. */
+  dormant?: boolean
 }
 
 export const CURSOR_QUIET_MS = 30 * 60_000
@@ -142,6 +144,15 @@ export const STALE_RUN_MS = 24 * 60 * 60_000
 export const COLLECT_RULE = 2
 const BATCH_ROWS = 256
 export const VACUUM_MIN_BYTES = 64 * 1024 * 1024
+const VACUUM_SHARE = 8
+/**
+ * An agent whose index rows haven't moved for a day is dormant: what a sweep freed in its store waits for steps that may
+ * never come, so it goes back to the disk from a sixteenth of the file and 16 MiB. Under an eighth and 64 MiB it stayed
+ * in the file: on 2026-12-01 one Mac's 76 stores held 0.68 GB free after their pass, none over the line.
+ */
+export const DORMANT_MS = 24 * 60 * 60_000
+export const DORMANT_VACUUM_MIN_BYTES = 16 * 1024 * 1024
+const DORMANT_VACUUM_SHARE = 16
 /** How deep the marking follows nested protobuf messages. */
 const MAX_DEPTH = 8
 const HEX_ID = /[0-9a-f]{64}/g
@@ -266,11 +277,12 @@ function sweepAgent(options: CursorCollectOptions, directory: string, store: str
   const sweep: CursorCheckpointSweep = {
     directory, outcome: "skipped", blobs: 0, roots: 0, marked: 0, placed: 0, deleted: 0, stranded: 0, deletedBytes: 0, fileBefore, fileAfter: fileBefore, vacuumed: false, ms: 0,
   }
+  let dormant = false
   const done = (reason?: CursorSweepReason): CursorCheckpointSweep => {
     if (reason) sweep.reason = reason
     sweep.fileAfter = storeBytes(store)
     // Only a sweep that went through marks the store as done: one skipped or cut short is looked at again.
-    if (sweep.outcome === "collected" && !reason) sweep.stamp = stampOf(store)
+    if (sweep.outcome === "collected" && !reason) sweep.stamp = { ...stampOf(store), ...dormant && { dormant } }
     sweep.ms = Math.round(performance.now() - started)
     return sweep
   }
@@ -280,9 +292,11 @@ function sweepAgent(options: CursorCollectOptions, directory: string, store: str
   const still = Math.min(now - agent.updatedMs, now - lastWrite(store))
   if (agent.running && still < STALE_RUN_MS) return done("running")
   if (still < (options.quietMs ?? CURSOR_QUIET_MS)) return done("recent")
+  // The index's rows, not the store's last write: a sweep writes the store itself.
+  dormant = !agent.running && now - agent.updatedMs >= DORMANT_MS
   const before = options.stamps?.get(directory)
   const current = stampOf(store)
-  if (before && before.rule === COLLECT_RULE && before.size === current.size && before.mtimeMs === current.mtimeMs) return done("unchanged")
+  if (before && before.rule === COLLECT_RULE && before.size === current.size && before.mtimeMs === current.mtimeMs && (before.dormant || !dormant)) return done("unchanged")
   let database: DatabaseSync
   try {
     database = options.dryRun ? options.stores.open(store, { timeout: 2_000 }) : options.stores.openForWriting(store)
@@ -293,7 +307,7 @@ function sweepAgent(options: CursorCollectOptions, directory: string, store: str
   try {
     database.exec("PRAGMA busy_timeout = 0")
     sweep.outcome = "collected"
-    outcome = collectStore(database, options, store, agent, sweep)
+    outcome = collectStore(database, options, store, agent, sweep, dormant)
   } catch {
     sweep.outcome = "skipped"
     outcome = "unreadable"
@@ -305,7 +319,7 @@ function sweepAgent(options: CursorCollectOptions, directory: string, store: str
 }
 
 /** Marks, then deletes the superseded roots and what only they reached; the reason it stopped short, if it did. */
-function collectStore(database: DatabaseSync, options: CursorCollectOptions, store: string, agent: IndexedAgent, sweep: CursorCheckpointSweep): CursorSweepReason | undefined {
+function collectStore(database: DatabaseSync, options: CursorCollectOptions, store: string, agent: IndexedAgent, sweep: CursorCheckpointSweep, dormant: boolean): CursorSweepReason | undefined {
   const newest = () => RowidSchema.parse(database.prepare("SELECT max(rowid) AS rowid FROM blobs").get()).rowid ?? 0
   const through = newest()
   const read = database.prepare("SELECT data FROM blobs WHERE id = ?")
@@ -413,7 +427,7 @@ function collectStore(database: DatabaseSync, options: CursorCollectOptions, sto
       if (!committed) database.exec("ROLLBACK")
     }
   }
-  return compact(database, options, store, sweep)
+  return compact(database, options, store, sweep, dormant)
 }
 
 /** Whether the index still holds the agent exactly as the sweep marked it. */
@@ -433,9 +447,10 @@ function unmoved(options: CursorCollectOptions, agent: IndexedAgent): boolean {
   }
 }
 
-/** VACUUM once what went is worth it and the disk can hold what's kept twice over. */
-function compact(database: DatabaseSync, options: CursorCollectOptions, store: string, sweep: CursorCheckpointSweep): CursorSweepReason | undefined {
-  const verdict = vacuumVerdict(database, options.vacuumMinBytes ?? VACUUM_MIN_BYTES, (options.freeBytes ?? diskFree)(store))
+/** VACUUM once what went is worth it and the disk can hold what's kept twice over; a dormant agent's at a smaller share. */
+function compact(database: DatabaseSync, options: CursorCollectOptions, store: string, sweep: CursorCheckpointSweep, dormant: boolean): CursorSweepReason | undefined {
+  const least = options.vacuumMinBytes ?? (dormant ? DORMANT_VACUUM_MIN_BYTES : VACUUM_MIN_BYTES)
+  const verdict = vacuumVerdict(database, least, (options.freeBytes ?? diskFree)(store), dormant ? DORMANT_VACUUM_SHARE : VACUUM_SHARE)
   if (verdict !== "vacuum") return verdict
   database.exec("VACUUM")
   database.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()
@@ -444,16 +459,16 @@ function compact(database: DatabaseSync, options: CursorCollectOptions, store: s
 }
 
 /**
- * Whether a VACUUM of `database` is worth it: at least `least` bytes and an eighth of the file free, and room on the
- * disk (`room` bytes) for what's kept twice over. Undefined when it isn't worth it. An eighth, not more: on 2026-12-01
- * a 1.9 GB store's superseded roots were 0.31 GB, which a quarter left in the file.
+ * Whether a VACUUM of `database` is worth it: at least `least` bytes and a `share`th of the file free (an eighth unless
+ * said), and room on the disk (`room` bytes) for what's kept twice over. Undefined when it isn't worth it. An eighth,
+ * not more: on 2026-12-01 a 1.9 GB store's superseded roots were 0.31 GB, which a quarter left in the file.
  */
-export function vacuumVerdict(database: DatabaseSync, least: number, room: number): "vacuum" | "no room to compact" | undefined {
+export function vacuumVerdict(database: DatabaseSync, least: number, room: number, share = VACUUM_SHARE): "vacuum" | "no room to compact" | undefined {
   const pages = PragmaSchema.parse(database.prepare("PRAGMA page_count").get())["page_count"] ?? 0
   const free = PragmaSchema.parse(database.prepare("PRAGMA freelist_count").get())["freelist_count"] ?? 0
   const pageSize = PragmaSchema.parse(database.prepare("PRAGMA page_size").get())["page_size"] ?? 4096
   const freeBytes = free * pageSize
-  if (freeBytes < least || freeBytes * 8 < pages * pageSize) return undefined
+  if (freeBytes < least || freeBytes * share < pages * pageSize) return undefined
   const kept = (pages - free) * pageSize
   return room < kept * 2 + VACUUM_MIN_BYTES ? "no room to compact" : "vacuum"
 }

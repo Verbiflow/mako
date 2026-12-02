@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState, type ReactNode } from "react"
 import type { CarriedFilesView, CarriedFileView } from "@mako/host/contracts/cloud-carried-files"
 import type { ProjectAppSetup, RecipeProofSummary, RecipeVersionView, RecipeView } from "@mako/host/contracts/project-app"
 import { environmentRepairPrompt } from "@mako/host/contracts/thread-environments"
-import { Action, Blank, Chip, Eyebrow, ListCard, ListCardRow } from "@/components/ui/kit"
+import { Action, Blank, Chip, Eyebrow, ListCard, ListCardRow, MendLine } from "@/components/ui/kit"
+import { mend, type Mend } from "@/lib/mend"
 import { Shimmer } from "@/components/ui/shimmer"
 import { Skeleton } from "@/components/ui/skeleton"
 import { changeWithAgent } from "@/state/recipe-change"
@@ -36,14 +37,15 @@ async function newThreadWith(root: string, text: string) {
  */
 export function AppPart({ root }: { root: string }) {
   const [setup, setSetup] = useState<ProjectAppSetup | null>(null)
-  const [failure, setError] = useState<string | null>(null)
-  const error = threadAppDriver()?.setup ? failure : "This Mako can't run apps."
-  const read = useCallback(() => {
+  const [failure, setFailure] = useState<Mend | null>(null)
+  const runs = Boolean(threadAppDriver()?.setup)
+  // A read that fails keeps the recipe read before; the line says so with the read again.
+  const read = useCallback(function read(): void {
     const driver = threadAppDriver()
     if (!driver?.setup) return
     void driver.setup(root).then(
-      (next) => { setSetup(next); setError(null) },
-      (reason) => setError(reason instanceof Error ? reason.message : String(reason)),
+      (next) => { setSetup(next); setFailure(null) },
+      (reason) => setFailure(mend("The project's app wasn't read", reason, "Read again", read)),
     )
   }, [root])
   useEffect(() => {
@@ -52,6 +54,8 @@ export function AppPart({ root }: { root: string }) {
     window.addEventListener("focus", again)
     return () => window.removeEventListener("focus", again)
   }, [read])
+  // A Mako that runs no apps (a browser's) has nothing to show or do here.
+  if (!runs) return null
   return (
     <section id={PROJECT_APP_PART} className="flex scroll-mt-9 flex-col gap-4" data-project-part="App">
       <div className="flex items-center gap-3">
@@ -62,8 +66,8 @@ export function AppPart({ root }: { root: string }) {
           </Action>
         ) : null}
       </div>
-      {error ? <p className="text-ui text-negative">The project&apos;s app couldn&apos;t be read: {error}</p> : null}
-      {!setup && !error ? <p className="text-ui text-faint"><Shimmer text="Reading the recipe…" /></p> : null}
+      {failure ? <MendLine mend={failure} /> : null}
+      {!setup && !failure ? <p className="text-ui text-faint"><Shimmer text="Reading the recipe…" /></p> : null}
       {setup?.recipe.kind === "none" ? <NotSetUp setup={setup} /> : null}
       {setup?.recipe.kind === "invalid" ? <Broken setup={setup} message={setup.recipe.message} file={setup.recipe.file} /> : null}
       {setup?.recipe.kind === "ready" ? <Recipe state={setup.recipe} root={setup.root} /> : null}
@@ -141,7 +145,7 @@ function Broken({ setup, message, file }: { setup: ProjectAppSetup; message: str
         <p className="mt-1 text-label leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{message}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Action tone="outline" data-app-setup-action="repair" onClick={() => void newThreadWith(setup.root, environmentRepairPrompt(message))}>
+        <Action tone="tonal" data-app-setup-action="repair" onClick={() => void newThreadWith(setup.root, environmentRepairPrompt(message))}>
           Fix it in a new Thread
         </Action>
         <Action tone="ghost" onClick={() => void actions.copy(environmentRepairPrompt(message))}>
@@ -369,7 +373,7 @@ function CloudOff({ view, busy }: { view: CarriedFilesView; busy: string | undef
           </p>
         </div>
         {paths.length ? (
-          <Action tone="outline" data-carried-files-action="copy" disabled={busy !== undefined} onClick={() => void decideCarriedFiles(view.project, true)}>
+          <Action tone="tonal" data-carried-files-action="copy" disabled={busy !== undefined} onClick={() => void decideCarriedFiles(view.project, true)}>
             {busy === "copying" ? "Copying…" : "Copy to Mako Cloud"}
           </Action>
         ) : null}

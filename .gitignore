@@ -55,6 +55,7 @@ build/*.iconset
 build/make-icns
 build/mako-notification-status
 build/mako-sleep-watch
+build/mako-device-key
 build/mako-video
 build/mako-video.exe
 build/cua-driver.exe

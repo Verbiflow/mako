@@ -385,6 +385,11 @@ export class WorkspaceGit {
   // Writes start through an open repository without awaiting, so each joins the queue in the order it arrived.
   async stage(paths: string[]): Promise<void> { await (this.git.knownRepository(this.target) ?? await this.repository()).stage(paths) }
   async unstage(paths: string[]): Promise<void> { await (this.git.knownRepository(this.target) ?? await this.repository()).unstage(paths) }
+  /** `git init` in the workspace's folder, unless it's already in a repository. */
+  async init(): Promise<void> {
+    if (await this.root()) return
+    await this.git.output(this.cwdValue, ["init"])
+  }
   async stageAll(): Promise<void> { await (this.git.knownRepository(this.target) ?? await this.repository()).stageAll() }
   async unstageAll(): Promise<void> { await (this.git.knownRepository(this.target) ?? await this.repository()).unstageAll() }
   async discard(paths: string[]): Promise<{ stash: string }> {

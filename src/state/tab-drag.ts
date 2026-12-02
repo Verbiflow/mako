@@ -1,5 +1,7 @@
 import { createHook, createStore } from "@/state/store"
-import { apexesStore, confirmLowered, moveIntoApex } from "@/state/apexes"
+import { apexesStore, confirmMoveIn, moveIntoApex } from "@/state/apexes"
+import { threadTitlesStore } from "@/state/thread-titles"
+import { windowRoutesStore } from "@/state/window-routes"
 import { onScreenSession, openInPane, openTabInPane, tabFor } from "@/state/session-panes"
 import type { SessionTab } from "@/state/thread-sessions"
 import { viewerStore, type PaneSession, type PaneSide } from "@/state/viewer"
@@ -25,6 +27,8 @@ interface TabDrag {
   shown?: PaneSession
   /** The conversation's token, for a sidebar row: dropped on the composer, it becomes a chip there. */
   reference?: string
+  /** A sidebar row that may become an Apex's Fin: a Thread of its own here, not an Apex, not archived. */
+  movable?: boolean
 }
 
 export const tabDragStore = createStore<{ drag: TabDrag | null; zone: DropZone | null }>({ drag: null, zone: null })
@@ -38,8 +42,9 @@ const EDGE = 0.28
 function zoneAt(x: number, y: number, drag: TabDrag): DropZone | null {
   const under = document.elementFromPoint(x, y)
   if (drag.reference && under?.closest("[data-composer]")) return { composer: true }
-  // A sidebar row over a deliberate Apex's row moves into it (Move into Apex), never onto itself.
-  const apex = drag.reference ? under?.closest<HTMLElement>("[data-apex-drop]")?.dataset.apexDrop : undefined
+  // A sidebar row over an Apex's row here moves into it (Move into Apex), never onto itself. A window that routes has
+  // no host of its own to move it.
+  const apex = drag.movable && !windowRoutesStore.get().routes ? under?.closest<HTMLElement>("[data-apex-drop]")?.dataset.apexDrop : undefined
   if (apex) return apex === drag.thread ? null : { apex }
   // Over a tab strip the tab is still among tabs, not in a chat.
   if (under?.closest('[role="tablist"]')) return null
@@ -95,13 +100,17 @@ function draggedTab(drag: TabDrag): SessionTab | undefined {
   return opened?.thread === drag.thread ? tabFor(opened) : undefined
 }
 
-/** A sidebar row dropped on an Apex: what was on screen comes back, and the Thread moves into the Apex. */
+/**
+ * A sidebar row dropped on an Apex, a deliberate one or a Thread that leads Fins: what was on screen comes back, and
+ * the Thread moves into the Apex.
+ */
 function moveInto(drag: TabDrag, apex: string): void {
   const shown = drag.shown ? tabFor(drag.shown) : undefined
   const pane = viewerStore.get().focusedPaneId
   if (drag.shown && shown && pane) openTabInPane(pane, drag.shown.thread, shown)
-  const target = apexesStore.get().byThread[apex]
-  if (target) void moveIntoApex(target, [drag.thread], confirmLowered)
+  const name = apexesStore.get().byThread[apex]?.name ?? threadTitlesStore.get().byThread[apex]?.title
+    ?? document.querySelector(`[data-apex-drop="${CSS.escape(apex)}"] [data-row-title]`)?.textContent ?? "the Apex"
+  void moveIntoApex({ thread: apex, name }, [drag.thread], confirmMoveIn)
 }
 
 function drop(drag: TabDrag, zone: DropZone): void {

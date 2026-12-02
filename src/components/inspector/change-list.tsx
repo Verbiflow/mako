@@ -11,11 +11,14 @@ export function ChangeList({
   compact,
   fitContent = false,
   renderRow,
+  after,
 }: {
   rows: TreeRow[]
   compact: boolean
   fitContent?: boolean
   renderRow: (row: TreeRow) => ReactNode
+  /** A line under the last row, in the same scroll (the folded test files' count). */
+  after?: ReactNode
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [range, setRange] = useState({ first: 0, count: 32 })
@@ -61,7 +64,7 @@ export function ChangeList({
         "min-h-0 overflow-y-auto overscroll-contain px-2 py-1",
         compact ? "max-h-[34%] shrink-0" : fitContent ? "shrink" : "flex-1"
       )}
-      style={fitContent ? { flexBasis: rows.length * ROW_HEIGHT + 8 } : undefined}
+      style={fitContent ? { flexBasis: rows.length * ROW_HEIGHT + 8 + (after ? ROW_HEIGHT + 4 : 0) } : undefined}
       onKeyDown={(event) => {
         if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return
         const target = event.target
@@ -116,6 +119,7 @@ export function ChangeList({
           </div>
         ))}
       </div>
+      {after ? <div role="none" className="pt-1">{after}</div> : null}
     </div>
   )
 }

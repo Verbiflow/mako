@@ -73,7 +73,7 @@ export function StopApexCard({ thread, phone, onApex, onAll, onClose }: { thread
         <span className="truncate">{words}</span>
       </div>
       <div className="grid grid-cols-2 gap-1.5">
-        <Action size={phone ? "md" : "sm"} tone="outline" autoFocus onClick={onApex} className={phone ? "h-10" : undefined}>
+        <Action size={phone ? "md" : "sm"} tone="tonal" autoFocus onClick={onApex} className={phone ? "h-10" : undefined}>
           Stop the {APEX_WORD} only
         </Action>
         <Action size={phone ? "md" : "sm"} tone="danger" onClick={onAll} title={`Stop the ${APEX_WORD} and ${finsWord(working + others)}`} className={phone ? "h-10" : undefined}>

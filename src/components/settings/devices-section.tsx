@@ -3,6 +3,7 @@ import { useEffect, useMemo } from "react"
 import { XIcon } from "lucide-react"
 import { Devices, type MachineSheetProps } from "@/components/settings/devices"
 import { DeviceAccessPanel } from "@/components/settings/device-access"
+import { DeviceGrantsPanel } from "@/components/settings/device-grants"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { IconAction } from "@/components/ui/kit"
 import { useAcp } from "@/state/acp"
@@ -28,6 +29,7 @@ export function DevicesSection() {
     <div className="flex animate-enter flex-col gap-6" data-testid="devices-section">
       <AccountDevices state={account.state} cloud={account.cloud} />
       <AccessFromElsewhere />
+      <DeviceGrantsPanel label={localWords("this Mac")} />
     </div>
   )
 }

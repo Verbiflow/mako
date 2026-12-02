@@ -1,4 +1,5 @@
 import { usageLimitWords } from "@mako/host/contracts/provider-failure"
+import { WAITED_UNTIL } from "@mako/host/contracts/fin-fallback"
 import type { Exchange } from "@/lib/exchanges"
 import {
   COMPACTION_FAILED,
@@ -149,6 +150,7 @@ function glyphOf(note: TranscriptEvent): EventGlyph {
   const known = LABEL_GLYPHS.get(note.label)
   if (known) return known
   if (note.label.endsWith(" plugin didn't load")) return "plugin"
+  if (note.label.startsWith(WAITED_UNTIL)) return "limit"
   return note.tone ?? "notice"
 }
 
@@ -160,9 +162,12 @@ export function limitFailure(note: Pick<TranscriptEvent, "label" | "detail">): b
   return note.label === TURN_FAILED && usageLimitWords(note.detail)
 }
 
-/** A line saying a limit moved a Thread on, or what it did to a tree: the Thread's "Moved to …", or the tree's "… ran out …". */
+/**
+ * A line saying what came of a limit: the Thread's "Moved to …", the tree's "… ran out …", or "Waited until …" once a
+ * wait for its reset ended.
+ */
 function saysMove(note: Pick<TranscriptEvent, "label">): boolean {
-  return note.label.startsWith("Moved to ") || / ran out( until |$)/.test(note.label)
+  return note.label.startsWith("Moved to ") || note.label.startsWith(WAITED_UNTIL) || / ran out( until |$)/.test(note.label)
 }
 
 /** The notes of an exchange that stand, given the notes of the one after it: a limit's gives way to a line saying what came of it. */

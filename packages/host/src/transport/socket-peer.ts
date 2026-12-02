@@ -27,8 +27,8 @@ export { lineageOf }
 /** The calls an agent below full access makes over the socket: its own tools' doors, which act for its Session and ask the person where they must. */
 export const AGENT_DOORS: ReadonlySet<string> = new Set([...AGENT_TOOLS.map((tool) => tool.channel), ...THREAD_TOOLS.map((tool) => tool.channel)])
 
-/** Reads that are the person's alone: their accounts, sign-ins and tokens. */
-const PERSON_READS = /account|sign-in|token|login|secret|credential|telemetry/
+/** Reads that are the person's alone: their accounts, sign-ins, tokens and the clouds their projects reach. */
+const PERSON_READS = /account|sign-in|token|login|secret|credential|telemetry|cloud-access/
 
 /** Whether a call needs to know who makes it: anything but a read that says nothing of the person's accounts. */
 export function peerMatters(channel: string): boolean {

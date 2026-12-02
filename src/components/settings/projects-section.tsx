@@ -11,6 +11,7 @@ import { chooseCloneInto, cloneDirectory, loadFound, useOpenProject, useRecentPr
 import { SearchSelect } from "@/components/ui/search-select"
 import { cn } from "@/lib/utils"
 import { AppPart, ProjectState } from "./project-app"
+import { EnvironmentSection } from "./project-environment"
 import { SetupPage } from "@/components/setup/setup-page"
 import { RoomSection } from "@/components/rail/room-section"
 import { desktop } from "@/state/desktop"
@@ -24,6 +25,7 @@ import {
   useProjectSettingsChoice,
 } from "@/state/project-settings"
 import { threadAppDriver } from "@/state/thread-app"
+import { openCloudAccess } from "@/state/cloud-access"
 import { ProjectAvatar, ProjectIconTile } from "@/components/rail/rail-avatars"
 import { GENERATED_ICONS, generatedIconFor, isGeneratedIconId, projectIdentity } from "@/lib/project-icons"
 import { chooseProjectIconFor, useChosenProjectIcon, useProjectIcon } from "@/state/repo-avatars"
@@ -190,6 +192,7 @@ function ProjectPage({ root, onBack }: { root: string; onBack: () => void }) {
       <IconPart root={root} />
       <StartsFrom root={root} settings={settings} onSaved={setSettings} />
       <AppPart root={root} />
+      <EnvironmentSection root={root} />
       <section id={PROJECT_SETUP_PART} className="flex scroll-mt-9 flex-col gap-3" data-project-part="Setup">
         <h3 className="text-ui font-medium">Setup</h3>
         <SetupPage folder={root} />
@@ -303,6 +306,19 @@ function Cloud({ settings }: { settings: ProjectSettingsView | null }) {
           ) : null}
         </div>
       </ListCardRow>
+      {cloud ? (
+        <ListCardRow>
+          <div className="flex items-center gap-3">
+            <span className="min-w-0 flex-1">
+              <span className="block text-ui font-medium text-foreground">Cloud access</span>
+              <span className="mt-0.5 block text-label leading-relaxed text-muted-foreground">AWS, Google Cloud, Azure and Vault roles its cloud Threads sign in as, with 15-minute credentials.</span>
+            </span>
+            <Action size="sm" tone="tonal" data-project-cloud-access onClick={() => openCloudAccess(`https://github.com/${cloud}`)}>
+              Open
+            </Action>
+          </div>
+        </ListCardRow>
+      ) : null}
     </Part>
   )
 }
@@ -346,7 +362,7 @@ function CloneInto() {
                 Use recent projects' folder
               </Action>
             ) : null}
-            <Action tone="outline" size="sm" data-clone-into onClick={() => void chooseCloneInto()}>
+            <Action tone="tonal" size="sm" data-clone-into onClick={() => void chooseCloneInto()}>
               Choose…
             </Action>
           </div>

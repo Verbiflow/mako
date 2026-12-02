@@ -23,7 +23,7 @@ export function HarnessesBehind({ behind, way, handOff = false, disabled = false
   // Updated outside Mako (another app's, a command): weighed again on focus, or now when the person says so.
   const elsewhere = behind.some((each) => each.offer.kind !== "update")
   return (
-    <div data-harness-behind={way} className="mt-1 flex flex-col gap-2 border-t border-hairline px-2 pt-2.5 pb-1.5">
+    <div data-harness-behind={way} className="mt-1 flex flex-col gap-2 px-2 pt-2.5 pb-1.5">
       <div className="flex flex-col gap-0.5">
         <p className="text-ui font-medium text-foreground">{words.title}</p>
         <p className="text-label leading-relaxed text-muted-foreground">{words.detail}</p>
@@ -52,7 +52,7 @@ export function HarnessesBehind({ behind, way, handOff = false, disabled = false
               Check again
             </Action>
           ) : <span />}
-          <Action tone={words.update ? "ghost" : "outline"} data-harness-anyway disabled={disabled} onClick={onAnyway}>
+          <Action tone={words.update ? "ghost" : "tonal"} data-harness-anyway disabled={disabled} onClick={onAnyway}>
             {words.anyway}
           </Action>
         </div>

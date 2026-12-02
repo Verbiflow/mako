@@ -281,15 +281,16 @@ function PreviewCard({
             {rate.shown} of {rate.full} fps
           </span>
         )}
-        {error && (
-          <p
+        {/* A look that failed leaves the view before it, said with the time it was taken; the next look replaces both. */}
+        {error && preview?.frame ? (
+          <span
             role="status"
-            className="glass-control pointer-events-none absolute inset-x-2 bottom-2 truncate px-2 py-1 text-label text-muted-foreground"
-            title={error}
+            data-control-preview-stale
+            className="glass-control tabular pointer-events-none absolute bottom-2 left-2 flex h-6 items-center rounded-full px-2 text-label text-muted-foreground"
           >
-            {error}
-          </p>
-        )}
+            {`As of ${new Date(preview.frame.capturedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`}
+          </span>
+        ) : null}
       </div>
       {working && (
         <span aria-hidden className="control-preview-rim">

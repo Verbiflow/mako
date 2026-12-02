@@ -171,7 +171,7 @@ export function AppShell() {
                   }
                   action={
                     <Action
-                      tone="outline"
+                      tone="tonal"
                       size="md"
                       className="mt-2"
                       onClick={() => location.reload()}

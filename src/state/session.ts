@@ -1,3 +1,4 @@
+import { deviceTrust } from "@/state/device-trust"
 import { finDefaultsStore } from "./fin-defaults"
 import { followWindowShown, type WindowShownFollower } from "@/state/window-hidden"
 import { accounts } from "@/state/accounts"
@@ -503,6 +504,10 @@ function apply(event: HostEvent) {
   }
   if (event.type === "keep-awake") {
     keepAwake.settled(event.state)
+    return
+  }
+  if (event.type === "device-trust-changed") {
+    deviceTrust.changed()
     return
   }
   if (event.type === "runtime-updates") {

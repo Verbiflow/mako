@@ -6,6 +6,7 @@ import { ViewChips, type ListView } from "@/components/ui/list"
 import { useListKeys } from "@/components/ui/use-list-keys"
 import { IconAction } from "@/components/ui/kit"
 import { BoardList } from "@/components/pulls/board-list"
+import { stepSection } from "@/components/pulls/section-step"
 import { ProblemLines } from "@/components/pulls/board-rows"
 import { copyReference } from "@/components/pulls/board-words"
 import { usePanelFolders } from "@/components/pulls/pulls-offered"
@@ -69,6 +70,7 @@ export function PullsPanel() {
       if (event.key === "o" && row) { void desktop.openUrl(row.url); return true }
       if (event.key === "c" && row) { copyReference(row); return true }
       if (event.key === "r") { void readBoard(folders, view, "refresh"); return true }
+      if (event.key === "]" || event.key === "[") return stepSection(root.current, "panel", key, event.key === "]" ? 1 : -1, (next) => setPullsView("panel", { selected: next }))
       return false
     },
   })

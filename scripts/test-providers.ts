@@ -640,8 +640,10 @@ assert.deepEqual(
 }
 {
   // Steering: a prompt sent into a running agy turn ends the running prompt at once (`end_turn`) and carries the turn on.
-  // The turn stays running until the prompt carrying it ends; the person's steer stops the turn and goes as the next one.
-  assert.deepEqual(antigravityAcp.steering, { ...antigravityAcp.steering, kind: "supported", landing: "restart", wire: "concurrent-prompt" })
+  // The turn stays running until the prompt carrying it ends. The person's steer goes into it too (landing native): a
+  // restart's cancel would kill the commands it left running in the background.
+  assert.deepEqual(antigravityAcp.steering, { ...antigravityAcp.steering, kind: "supported", wire: "concurrent-prompt" })
+  assert.equal("landing" in antigravityAcp.steering, false)
   let ended: AcpTurnResult | undefined
   const turn = new AcpPromptTurn((result) => { ended = result })
   let firstEnds!: () => void

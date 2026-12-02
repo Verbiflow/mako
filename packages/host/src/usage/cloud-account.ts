@@ -1,3 +1,5 @@
+import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
+import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupRepository, type SetupStatus } from "@mako/protocol/setup-builds"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
 import { AUTOMATIONS_PATH, CloudClaimSchema, CloudHookSchema, CloudRunsSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
 import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
@@ -94,7 +96,9 @@ import type { AccountSkill, AccountSkillList } from "../contracts/account-skills
 import { clipReason, CloudRepositorySchema, type CloudRepository, type GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudCarriedFileSchema, type CloudCarriedFile } from "../contracts/cloud-carried-files.js"
+import { VARIABLES_PATHS, VariablePutAnswerSchema, VariableRemoveAnswerSchema, VariablesAnswerSchema, VariablesLocalAnswerSchema, VariablesTakenSchema, type VariableListing, type VariablePut, type VariableScope, type VariablesAnswer, type VariablesTaken } from "@mako/protocol/variables"
 import { GitHubTokenAnswerSchema, GitHubTokenListingSchema, type GitHubTokenListing } from "../contracts/github-person.js"
+import { CLOUD_ACCESS_UNAVAILABLE, CloudAccessAnswerSchema, CloudAccessProjectSchema, CloudAccessTestSchema, CloudTargetInputSchema, type CloudAccessAnswer, type CloudAccessProject, type CloudAccessTest, type CloudKind, type CloudTargetInput } from "../contracts/cloud-access.js"
 import { GitHubAuthorshipSchema, type CommitAuthor, type GitHubAuthorship } from "../contracts/github-authorship.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { SignInHoldersSchema, type SignInHolders } from "../contracts/sign-in-holders.js"
@@ -1001,6 +1005,27 @@ export class CloudAccounts {
   }
 
   /**
+   * The account's device trust (`@mako/protocol/device-trust`): the person's key list, the grants their devices gave,
+   * revocations and pairings. `null` from a cloud that keeps none.
+   */
+  async deviceTrust(): Promise<DeviceTrust | null> {
+    const response = await this.#call("devices.trust", "GET", DEVICE_TRUST_PATH, undefined, false, [404])
+    return response.status === 404 ? null : DeviceTrustSchema.parse(await response.json())
+  }
+
+  /** One object for the account's device trust (an entry, a grant, a revocation, a pairing's step), and its answer. */
+  async postDeviceTrust(path: string, body: JsonValue, method: "POST" | "DELETE" = "POST"): Promise<TrustPostAnswer> {
+    const response = await this.#call("devices.trust-post", method, path, method === "POST" ? body : undefined, false, [400, 404, 409])
+    if (response.status === 404) return { ok: false, why: "Mako's cloud doesn't keep device grants yet." }
+    return TrustPostAnswerSchema.parse(await response.json())
+  }
+
+  /** The cloud this Mac is signed in to, by its origin: what every device-trust object names as its `env`. */
+  cloudOrigin(): string | undefined {
+    return this.#stored ? this.#cloud?.origin : undefined
+  }
+
+  /**
    * The account's store of harness sign-ins, which its cloud machines run under: why this Mac can't use it now
    * (signed out, or an account without the cloud), or undefined when it can.
    */
@@ -1124,6 +1149,37 @@ export class CloudAccounts {
   }
 
   /**
+   * The account's cloud access (`cloud-access.ts`): every project with a target, or only `repository`
+   * (`https://github.com/<owner>/<repo>`), whose targets may be none. A cloud that doesn't know the route yet issues
+   * no cloud logins, which is said as such and not as a failure.
+   */
+  async cloudAccess(repository?: string): Promise<CloudAccessAnswer> {
+    const query = repository ? `?repository=${encodeURIComponent(CloudRepositorySchema.parse({ url: repository }).url)}` : ""
+    const response = await this.#call("cloud-access.read", "GET", `${this.#accountPath()}/cloud-access${query}`, undefined, false, [404])
+    return response.status === 404 ? CLOUD_ACCESS_UNAVAILABLE : CloudAccessAnswerSchema.parse(await response.json())
+  }
+
+  /** Sets one cloud's target for a project, replacing the one it had; the cloud's refusal is said in its words. */
+  async saveCloudAccess(repository: string, target: CloudTargetInput): Promise<CloudAccessProject> {
+    const body = { repository: CloudRepositorySchema.parse({ url: repository }).url, target: CloudTargetInputSchema.parse(target) }
+    const response = await this.#call("cloud-access.save", "PUT", `${this.#accountPath()}/cloud-access`, body)
+    return CloudAccessProjectSchema.parse(await response.json())
+  }
+
+  /** Removes one cloud's target: new tokens stop within minutes, and what a machine already holds lapses within the hour. */
+  async removeCloudAccess(repository: string, kind: CloudKind): Promise<void> {
+    const url = CloudRepositorySchema.parse({ url: repository }).url
+    await this.#call("cloud-access.remove", "DELETE", `${this.#accountPath()}/cloud-access?repository=${encodeURIComponent(url)}&kind=${encodeURIComponent(kind)}`)
+  }
+
+  /** Signs in to the cloud once as a test Thread of the project would, and says who it was or the cloud's refusal. */
+  async testCloudAccess(repository: string, kind: CloudKind): Promise<CloudAccessTest> {
+    const body = { repository: CloudRepositorySchema.parse({ url: repository }).url, kind }
+    const response = await this.#call("cloud-access.test", "POST", `${this.#accountPath()}/cloud-access/test`, body)
+    return CloudAccessTestSchema.parse(await response.json())
+  }
+
+  /**
    * Who the account's cloud commits and pull requests are authored as (`github-authorship.ts`), and what that means for
    * pull requests now; null from a cloud that doesn't keep it yet.
    */
@@ -1166,6 +1222,50 @@ export class CloudAccounts {
     const query = `repository=${encodeURIComponent(repository)}${path === undefined ? "" : `&path=${encodeURIComponent(path)}`}`
     const response = await this.#call("carried-files.remove", "DELETE", `${this.#accountPath()}/carried-files?${query}`)
     return z.object({ removed: z.array(z.string()) }).parse(await response.json()).removed
+  }
+
+  /**
+   * The environment variables a project's Threads get (`@mako/protocol/variables`): the person's own, the project's
+   * (`repository`) and a Thread's (`thread`), each by name, scope, writer and time, never a value. Undefined from a
+   * cloud that keeps none.
+   */
+  async variables(repository: string | undefined, thread?: string): Promise<VariablesAnswer | undefined> {
+    const query = new URLSearchParams()
+    if (repository) query.set("repository", repository)
+    if (thread) query.set("thread", thread)
+    const response = await this.#call("variables.list", "GET", `${VARIABLES_PATHS.list(this.#accountId())}${query.size ? `?${query}` : ""}`, undefined, false, [404])
+    if (response.status === 404) return undefined
+    return VariablesAnswerSchema.parse(await response.json())
+  }
+
+  /** Writes one variable, new or replacing; answered with its listing. The value goes up once and never comes back. */
+  async putVariable(put: VariablePut): Promise<VariableListing> {
+    const response = await this.#call("variables.put", "PUT", VARIABLES_PATHS.list(this.#accountId()), put)
+    return VariablePutAnswerSchema.parse(await response.json()).variable
+  }
+
+  /** Deletes one variable at its scope; whether there was one. */
+  async removeVariable(name: string, scope: VariableScope, where: { repository?: string; thread?: string }): Promise<boolean> {
+    const query = new URLSearchParams({ name, scope })
+    if (where.repository) query.set("repository", where.repository)
+    if (where.thread) query.set("thread", where.thread)
+    const response = await this.#call("variables.remove", "DELETE", `${VARIABLES_PATHS.list(this.#accountId())}?${query}`)
+    return VariableRemoveAnswerSchema.parse(await response.json()).removed
+  }
+
+  /** This Mac takes (or stops taking) a project's variables for its own Threads; the devices that do now. */
+  async variablesHere(repository: string, on: boolean): Promise<string[]> {
+    const response = await this.#call("variables.local", "PUT", VARIABLES_PATHS.local(this.#accountId()), { repository, on })
+    return VariablesLocalAnswerSchema.parse(await response.json()).devices
+  }
+
+  /**
+   * The values of a project's variables for one of this Mac's own Threads of it, which only a Mac turned on for the
+   * project gets: kept in the host's memory and given to the processes it starts, never shown, logged or answered.
+   */
+  async takeVariables(repository: string, thread?: string): Promise<VariablesTaken> {
+    const response = await this.#call("variables.take", "POST", VARIABLES_PATHS.take(this.#accountId()), thread ? { repository, thread } : { repository })
+    return VariablesTakenSchema.parse(await response.json())
   }
 
   /**
@@ -1391,6 +1491,31 @@ export class CloudAccounts {
   }
 
   /**
+   * A project's cloud snapshot setup: how its snapshot stands and its builds, a build's log, a build made again with the
+   * setup published now, or a test build from a branch or commit. Null from a cloud that keeps no setup builds.
+   */
+  async setupStatus(repository: SetupRepository): Promise<SetupStatus | null> {
+    const response = await this.#call("setup.status", "POST", SETUP_BUILD_PATHS.status, { repository }, false, [404])
+    if (response.status === 404) return null
+    return SetupStatusSchema.parse(await response.json())
+  }
+
+  async setupLog(repository: SetupRepository, build: string): Promise<string> {
+    const response = await this.#call("setup.log", "POST", SETUP_BUILD_PATHS.log, { repository, build })
+    return SetupLogSchema.parse(await response.json()).log
+  }
+
+  async setupRebuild(repository: SetupRepository): Promise<SetupStatus> {
+    const response = await this.#call("setup.rebuild", "POST", SETUP_BUILD_PATHS.rebuild, { repository })
+    return SetupStatusSchema.parse(await response.json())
+  }
+
+  async setupTest(repository: SetupRepository, ref: string): Promise<SetupStatus> {
+    const response = await this.#call("setup.test", "POST", SETUP_BUILD_PATHS.test, { repository, ref })
+    return SetupStatusSchema.parse(await response.json())
+  }
+
+  /**
    * Says whether the person is at this Mac (`cloud-attention.ts`): a notice for them waits in the account while they
    * are. A gateway from before notices doesn't know the route, and is left alone.
    */
@@ -1549,8 +1674,12 @@ export class CloudAccounts {
   }
 
   #accountPath(): string {
+    return `/v1/accounts/${encodeURIComponent(this.#accountId())}`
+  }
+
+  #accountId(): string {
     if (!this.#stored) throw new CloudAccountError(localWords("This Mac isn't signed in to Mako."))
-    return `/v1/accounts/${encodeURIComponent(this.#stored.account.id)}`
+    return this.#stored.account.id
   }
 
   /** The browsers signed in to the account on the cloud's pages, the one used last first. */

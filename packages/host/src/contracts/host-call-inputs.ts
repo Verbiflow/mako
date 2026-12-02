@@ -25,6 +25,78 @@ const sharedInput1 = () =>
       forwards: z.string().optional(),
       epoch: z.number().optional(),
       records: z.literal(true).optional(),
+      auth: z
+        .object({
+          v: z.literal(1),
+          cert: z.object({
+            kind: z.literal("runner"),
+            v: z.literal(1),
+            env: z.string(),
+            account: z.string(),
+            issuer: z.union([
+              z.object({ kind: z.literal("platform"), key: z.string() }),
+              z.object({
+                kind: z.literal("device"),
+                key: z.string(),
+                device: z.string(),
+              }),
+            ]),
+            runner: z.string(),
+            at: z.number(),
+            expires: z.number(),
+            sig: z.string(),
+            thread: z.string().optional(),
+            apex: z.string().optional(),
+            machine: z.string().optional(),
+          }),
+          req: z.object({
+            device: z.string(),
+            thread: z.string(),
+            action: z.string(),
+            digest: z.string(),
+            nonce: z.string(),
+            at: z.number(),
+            apex: z.string().optional(),
+          }),
+          sig: z.string(),
+          grant: z
+            .object({
+              kind: z.literal("grant"),
+              v: z.literal(1),
+              id: z.string(),
+              env: z.string(),
+              account: z.string(),
+              device: z.string(),
+              key: z.string(),
+              scope: z.union([
+                z.object({
+                  kind: z.literal("thread"),
+                  thread: z.string(),
+                  label: z.string(),
+                }),
+                z.object({
+                  kind: z.literal("apex"),
+                  apex: z.string(),
+                  label: z.string(),
+                }),
+              ]),
+              caps: z.array(
+                z.union([
+                  z.literal("run"),
+                  z.literal("files"),
+                  z.literal("computer"),
+                  z.literal("ports"),
+                  z.literal("sign-ins"),
+                ])
+              ),
+              at: z.number(),
+              expires: z.number(),
+              sig: z.string(),
+              renews: z.string().optional(),
+            })
+            .optional(),
+        })
+        .optional(),
     }),
   ])
 const sharedInput2 = () =>
@@ -212,6 +284,78 @@ const inputs = {
           ]),
         }),
         reason: z.string().optional(),
+        auth: z
+          .object({
+            v: z.literal(1),
+            cert: z.object({
+              kind: z.literal("runner"),
+              v: z.literal(1),
+              env: z.string(),
+              account: z.string(),
+              issuer: z.union([
+                z.object({ kind: z.literal("platform"), key: z.string() }),
+                z.object({
+                  kind: z.literal("device"),
+                  key: z.string(),
+                  device: z.string(),
+                }),
+              ]),
+              runner: z.string(),
+              at: z.number(),
+              expires: z.number(),
+              sig: z.string(),
+              thread: z.string().optional(),
+              apex: z.string().optional(),
+              machine: z.string().optional(),
+            }),
+            req: z.object({
+              device: z.string(),
+              thread: z.string(),
+              action: z.string(),
+              digest: z.string(),
+              nonce: z.string(),
+              at: z.number(),
+              apex: z.string().optional(),
+            }),
+            sig: z.string(),
+            grant: z
+              .object({
+                kind: z.literal("grant"),
+                v: z.literal(1),
+                id: z.string(),
+                env: z.string(),
+                account: z.string(),
+                device: z.string(),
+                key: z.string(),
+                scope: z.union([
+                  z.object({
+                    kind: z.literal("thread"),
+                    thread: z.string(),
+                    label: z.string(),
+                  }),
+                  z.object({
+                    kind: z.literal("apex"),
+                    apex: z.string(),
+                    label: z.string(),
+                  }),
+                ]),
+                caps: z.array(
+                  z.union([
+                    z.literal("run"),
+                    z.literal("files"),
+                    z.literal("computer"),
+                    z.literal("ports"),
+                    z.literal("sign-ins"),
+                  ])
+                ),
+                at: z.number(),
+                expires: z.number(),
+                sig: z.string(),
+                renews: z.string().optional(),
+              })
+              .optional(),
+          })
+          .optional(),
       }),
     ]),
   "mako:agents-capabilities": () => z.tuple([]),
@@ -334,9 +478,9 @@ const inputs = {
             at: z.number(),
           })
           .optional(),
+        id: z.string(),
         parent: z.object({ thread: z.string(), session: z.string() }),
         child: z.string(),
-        id: z.string(),
         report: z.object({
           id: z.string(),
           child: z.string(),
@@ -496,6 +640,78 @@ const inputs = {
             })
             .optional(),
         }),
+        auth: z
+          .object({
+            v: z.literal(1),
+            cert: z.object({
+              kind: z.literal("runner"),
+              v: z.literal(1),
+              env: z.string(),
+              account: z.string(),
+              issuer: z.union([
+                z.object({ kind: z.literal("platform"), key: z.string() }),
+                z.object({
+                  kind: z.literal("device"),
+                  key: z.string(),
+                  device: z.string(),
+                }),
+              ]),
+              runner: z.string(),
+              at: z.number(),
+              expires: z.number(),
+              sig: z.string(),
+              thread: z.string().optional(),
+              apex: z.string().optional(),
+              machine: z.string().optional(),
+            }),
+            req: z.object({
+              device: z.string(),
+              thread: z.string(),
+              action: z.string(),
+              digest: z.string(),
+              nonce: z.string(),
+              at: z.number(),
+              apex: z.string().optional(),
+            }),
+            sig: z.string(),
+            grant: z
+              .object({
+                kind: z.literal("grant"),
+                v: z.literal(1),
+                id: z.string(),
+                env: z.string(),
+                account: z.string(),
+                device: z.string(),
+                key: z.string(),
+                scope: z.union([
+                  z.object({
+                    kind: z.literal("thread"),
+                    thread: z.string(),
+                    label: z.string(),
+                  }),
+                  z.object({
+                    kind: z.literal("apex"),
+                    apex: z.string(),
+                    label: z.string(),
+                  }),
+                ]),
+                caps: z.array(
+                  z.union([
+                    z.literal("run"),
+                    z.literal("files"),
+                    z.literal("computer"),
+                    z.literal("ports"),
+                    z.literal("sign-ins"),
+                  ])
+                ),
+                at: z.number(),
+                expires: z.number(),
+                sig: z.string(),
+                renews: z.string().optional(),
+              })
+              .optional(),
+          })
+          .optional(),
         mode: z.union([z.literal("wait"), z.literal("background")]).optional(),
         wake: z
           .union([
@@ -738,6 +954,8 @@ const inputs = {
         placedBecause: z.string().optional(),
       }),
     ]),
+  "mako:agents-status": () =>
+    z.tuple([sharedInput1(), z.object({ detail: z.boolean().optional() })]),
   "mako:agents-stop": () =>
     z.tuple([
       sharedInput1(),
@@ -849,6 +1067,78 @@ const inputs = {
           forwards: z.string().optional(),
           epoch: z.number().optional(),
           records: z.literal(true).optional(),
+          auth: z
+            .object({
+              v: z.literal(1),
+              cert: z.object({
+                kind: z.literal("runner"),
+                v: z.literal(1),
+                env: z.string(),
+                account: z.string(),
+                issuer: z.union([
+                  z.object({ kind: z.literal("platform"), key: z.string() }),
+                  z.object({
+                    kind: z.literal("device"),
+                    key: z.string(),
+                    device: z.string(),
+                  }),
+                ]),
+                runner: z.string(),
+                at: z.number(),
+                expires: z.number(),
+                sig: z.string(),
+                thread: z.string().optional(),
+                apex: z.string().optional(),
+                machine: z.string().optional(),
+              }),
+              req: z.object({
+                device: z.string(),
+                thread: z.string(),
+                action: z.string(),
+                digest: z.string(),
+                nonce: z.string(),
+                at: z.number(),
+                apex: z.string().optional(),
+              }),
+              sig: z.string(),
+              grant: z
+                .object({
+                  kind: z.literal("grant"),
+                  v: z.literal(1),
+                  id: z.string(),
+                  env: z.string(),
+                  account: z.string(),
+                  device: z.string(),
+                  key: z.string(),
+                  scope: z.union([
+                    z.object({
+                      kind: z.literal("thread"),
+                      thread: z.string(),
+                      label: z.string(),
+                    }),
+                    z.object({
+                      kind: z.literal("apex"),
+                      apex: z.string(),
+                      label: z.string(),
+                    }),
+                  ]),
+                  caps: z.array(
+                    z.union([
+                      z.literal("run"),
+                      z.literal("files"),
+                      z.literal("computer"),
+                      z.literal("ports"),
+                      z.literal("sign-ins"),
+                    ])
+                  ),
+                  at: z.number(),
+                  expires: z.number(),
+                  sig: z.string(),
+                  renews: z.string().optional(),
+                })
+                .optional(),
+            })
+            .optional(),
         }),
         input: z.record(z.string(), z.json()),
       }),
@@ -917,6 +1207,7 @@ const inputs = {
         purpose: z.union([z.null(), z.string()]).optional(),
       }),
     ]),
+  "mako:apex-release": () => z.tuple([z.string()]),
   "mako:apex-route": () =>
     z.tuple([
       z.object({
@@ -1134,6 +1425,99 @@ const inputs = {
   "mako:clear-crashes": () => z.tuple([]),
   "mako:clear-queue": () => z.tuple([]),
   "mako:close-tab": () => z.tuple([z.string()]),
+  "mako:cloud-access": () => z.tuple([z.string().optional()]),
+  "mako:cloud-access-remove": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.literal("aws"),
+        z.literal("gcp"),
+        z.literal("azure"),
+        z.literal("vault"),
+        z.literal("oidc"),
+      ]),
+    ]),
+  "mako:cloud-access-save": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({
+          kind: z.literal("aws"),
+          roleArn: z.string(),
+          scope: z.union([
+            z.object({ kind: z.literal("project") }),
+            z.object({
+              kind: z.literal("apexes"),
+              apexes: z.array(z.string()),
+            }),
+          ]),
+          region: z.string().optional(),
+        }),
+        z.object({
+          kind: z.literal("gcp"),
+          provider: z.string(),
+          scope: z.union([
+            z.object({ kind: z.literal("project") }),
+            z.object({
+              kind: z.literal("apexes"),
+              apexes: z.array(z.string()),
+            }),
+          ]),
+          serviceAccount: z.string().optional(),
+          projectId: z.string().optional(),
+        }),
+        z.object({
+          kind: z.literal("azure"),
+          tenantId: z.string(),
+          clientId: z.string(),
+          scope: z.union([
+            z.object({ kind: z.literal("project") }),
+            z.object({
+              kind: z.literal("apexes"),
+              apexes: z.array(z.string()),
+            }),
+          ]),
+          subscriptionId: z.string().optional(),
+        }),
+        z.object({
+          kind: z.literal("vault"),
+          address: z.string(),
+          role: z.string(),
+          scope: z.union([
+            z.object({ kind: z.literal("project") }),
+            z.object({
+              kind: z.literal("apexes"),
+              apexes: z.array(z.string()),
+            }),
+          ]),
+          mount: z.string().optional(),
+          namespace: z.string().optional(),
+          audience: z.string().optional(),
+        }),
+        z.object({
+          kind: z.literal("oidc"),
+          audience: z.string(),
+          scope: z.union([
+            z.object({ kind: z.literal("project") }),
+            z.object({
+              kind: z.literal("apexes"),
+              apexes: z.array(z.string()),
+            }),
+          ]),
+        }),
+      ]),
+    ]),
+  "mako:cloud-access-test": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.literal("aws"),
+        z.literal("gcp"),
+        z.literal("azure"),
+        z.literal("vault"),
+        z.literal("oidc"),
+      ]),
+    ]),
   "mako:cloud-account": () => z.tuple([]),
   "mako:cloud-browser-session-end": () => z.tuple([z.string()]),
   "mako:cloud-browser-sessions": () => z.tuple([]),
@@ -1208,6 +1592,78 @@ const inputs = {
           z.literal("edits"),
           z.literal("chat"),
         ]),
+        auth: z
+          .object({
+            v: z.literal(1),
+            cert: z.object({
+              kind: z.literal("runner"),
+              v: z.literal(1),
+              env: z.string(),
+              account: z.string(),
+              issuer: z.union([
+                z.object({ kind: z.literal("platform"), key: z.string() }),
+                z.object({
+                  kind: z.literal("device"),
+                  key: z.string(),
+                  device: z.string(),
+                }),
+              ]),
+              runner: z.string(),
+              at: z.number(),
+              expires: z.number(),
+              sig: z.string(),
+              thread: z.string().optional(),
+              apex: z.string().optional(),
+              machine: z.string().optional(),
+            }),
+            req: z.object({
+              device: z.string(),
+              thread: z.string(),
+              action: z.string(),
+              digest: z.string(),
+              nonce: z.string(),
+              at: z.number(),
+              apex: z.string().optional(),
+            }),
+            sig: z.string(),
+            grant: z
+              .object({
+                kind: z.literal("grant"),
+                v: z.literal(1),
+                id: z.string(),
+                env: z.string(),
+                account: z.string(),
+                device: z.string(),
+                key: z.string(),
+                scope: z.union([
+                  z.object({
+                    kind: z.literal("thread"),
+                    thread: z.string(),
+                    label: z.string(),
+                  }),
+                  z.object({
+                    kind: z.literal("apex"),
+                    apex: z.string(),
+                    label: z.string(),
+                  }),
+                ]),
+                caps: z.array(
+                  z.union([
+                    z.literal("run"),
+                    z.literal("files"),
+                    z.literal("computer"),
+                    z.literal("ports"),
+                    z.literal("sign-ins"),
+                  ])
+                ),
+                at: z.number(),
+                expires: z.number(),
+                sig: z.string(),
+                renews: z.string().optional(),
+              })
+              .optional(),
+          })
+          .optional(),
       }),
       z.record(z.string(), z.json()),
     ]),
@@ -1260,6 +1716,48 @@ const inputs = {
   "mako:device-access": () => z.tuple([]),
   "mako:device-access-set": () => z.tuple([z.boolean()]),
   "mako:device-threads-set": () => z.tuple([z.string(), z.boolean()]),
+  "mako:device-trust": () => z.tuple([]),
+  "mako:device-trust-act": () =>
+    z.tuple([
+      z.union([
+        z.object({
+          kind: z.literal("mode"),
+          mode: z.union([
+            z.literal("off"),
+            z.literal("observe"),
+            z.literal("enforce"),
+          ]),
+        }),
+        z.object({
+          kind: z.literal("answer"),
+          ask: z.string(),
+          answer: z.union([
+            z.literal("apex"),
+            z.literal("thread"),
+            z.literal("deny"),
+          ]),
+        }),
+        z.object({ kind: z.literal("revoke"), grant: z.string() }),
+        z.object({ kind: z.literal("renew"), grant: z.string() }),
+        z.object({ kind: z.literal("pair-start") }),
+        z.object({ kind: z.literal("pair-answer"), pairing: z.string() }),
+        z.object({
+          kind: z.literal("pair-confirm"),
+          pairing: z.string(),
+          code: z.string(),
+        }),
+        z.object({ kind: z.literal("pair-cancel"), pairing: z.string() }),
+        z.object({ kind: z.literal("remove-key"), device: z.string() }),
+        z.object({ kind: z.literal("allow-again"), key: z.string() }),
+        z.object({ kind: z.literal("refresh") }),
+      ]),
+    ]),
+  "mako:device-trust-proof-call": () =>
+    z.tuple([
+      z.string(),
+      z.union([z.literal("mako:agents-list"), z.literal("mako:agents-read")]),
+      z.string(),
+    ]),
   "mako:element-pick-cancel": () => z.tuple([z.string()]),
   "mako:element-pick-start": () =>
     z.tuple([
@@ -1273,6 +1771,11 @@ const inputs = {
     ]),
   "mako:element-pick-targets": () => z.tuple([]),
   "mako:element-pick-wait": () => z.tuple([z.string(), z.number()]),
+  "mako:environment-setup": () => z.tuple([z.string()]),
+  "mako:environment-setup-log": () => z.tuple([z.string(), z.string()]),
+  "mako:environment-setup-rebuild": () => z.tuple([z.string()]),
+  "mako:environment-setup-rollback": () => z.tuple([z.string()]),
+  "mako:environment-setup-test": () => z.tuple([z.string(), z.string()]),
   "mako:external-editors": () => z.tuple([]),
   "mako:file-events-dismiss": () => z.tuple([]),
   "mako:file-events-restart": () => z.tuple([]),
@@ -1399,6 +1902,7 @@ const inputs = {
         model: z.string().optional(),
       }),
     ]),
+  "mako:git-init": () => z.tuple([]),
   "mako:git-log": () => z.tuple([z.number().optional()]),
   "mako:git-push": () =>
     z.tuple([z.object({ cwd: z.string(), branch: z.string() })]),
@@ -2340,6 +2844,23 @@ const inputs = {
     ]),
   "mako:measure-update-again": () => z.tuple([]),
   "mako:memory-forget": () => z.tuple([z.string()]),
+  "mako:memory-put": () =>
+    z.tuple([
+      z.object({
+        id: z.string(),
+        scope: z.union([
+          z.literal("folder"),
+          z.literal("you"),
+          z.literal("you-folder"),
+        ]),
+        topic: z.string(),
+        lesson: z.string(),
+        savedAt: z.number(),
+        confirmedAt: z.number(),
+        folder: z.string().optional(),
+        by: z.string().optional(),
+      }),
+    ]),
   "mako:memory-save": () =>
     z.tuple([
       sharedInput1(),
@@ -2642,6 +3163,7 @@ const inputs = {
     ]),
   "mako:notify-dismiss": () => z.tuple([z.string()]),
   "mako:open-in-editor": () => z.tuple([z.string(), z.string().optional()]),
+  "mako:open-notification-settings": () => z.tuple([]),
   "mako:open-preview-window": () => z.tuple([]),
   "mako:open-session": () => z.tuple([z.string()]),
   "mako:open-tab": () =>
@@ -2707,6 +3229,35 @@ const inputs = {
       z.string(),
       z.object({ baseBranch: z.union([z.null(), z.string()]) }),
     ]),
+  "mako:project-variables": () => z.tuple([z.string()]),
+  "mako:project-variables-here": () => z.tuple([z.string(), z.boolean()]),
+  "mako:project-variables-remove": () =>
+    z.tuple([
+      z.string(),
+      z.object({
+        name: z.string(),
+        scope: z.union([
+          z.literal("thread"),
+          z.literal("project"),
+          z.literal("personal"),
+        ]),
+        thread: z.string().optional(),
+      }),
+    ]),
+  "mako:project-variables-write": () =>
+    z.tuple([
+      z.string(),
+      z.object({
+        name: z.string(),
+        scope: z.union([
+          z.literal("thread"),
+          z.literal("project"),
+          z.literal("personal"),
+        ]),
+        value: z.string(),
+        thread: z.string().optional(),
+      }),
+    ]),
   "mako:prompt": () =>
     z.tuple([
       z.string(),
@@ -2738,6 +3289,7 @@ const inputs = {
     z.tuple([z.string(), z.string(), z.literal("preview").optional()]),
   "mako:reconnect-host": () => z.tuple([]),
   "mako:relaunch": () => z.tuple([]),
+  "mako:remembered": () => z.tuple([]),
   "mako:repo-avatar": () => z.tuple([z.string()]),
   "mako:report-crash": () =>
     z.tuple([
@@ -3573,6 +4125,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-send", "conversations"],
   ["mako:agents-settle", "conversations"],
   ["mako:agents-start", "conversations"],
+  ["mako:agents-status", "conversations"],
   ["mako:agents-stop", "conversations"],
   ["mako:agents-wait", "conversations"],
   ["mako:apex-act", "conversations"],
@@ -3594,6 +4147,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-plan-read", "conversations"],
   ["mako:apex-plan-save", "conversations"],
   ["mako:apex-promote", "conversations"],
+  ["mako:apex-release", "conversations"],
   ["mako:apex-route", "conversations"],
   ["mako:apex-rule-save", "conversations"],
   ["mako:apex-rules-read", "conversations"],
@@ -3639,6 +4193,10 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:clear-crashes", "application"],
   ["mako:clear-queue", "workspaces"],
   ["mako:close-tab", "workspaces"],
+  ["mako:cloud-access", "usage"],
+  ["mako:cloud-access-remove", "usage"],
+  ["mako:cloud-access-save", "usage"],
+  ["mako:cloud-access-test", "usage"],
   ["mako:cloud-account", "usage"],
   ["mako:cloud-browser-session-end", "usage"],
   ["mako:cloud-browser-sessions", "usage"],
@@ -3692,10 +4250,18 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:device-access", "control"],
   ["mako:device-access-set", "control"],
   ["mako:device-threads-set", "usage"],
+  ["mako:device-trust", "control"],
+  ["mako:device-trust-act", "control"],
+  ["mako:device-trust-proof-call", "control"],
   ["mako:element-pick-cancel", "control"],
   ["mako:element-pick-start", "control"],
   ["mako:element-pick-targets", "control"],
   ["mako:element-pick-wait", "control"],
+  ["mako:environment-setup", "workspaces"],
+  ["mako:environment-setup-log", "workspaces"],
+  ["mako:environment-setup-rebuild", "workspaces"],
+  ["mako:environment-setup-rollback", "workspaces"],
+  ["mako:environment-setup-test", "workspaces"],
   ["mako:external-editors", "workspaces"],
   ["mako:file-events-dismiss", "workspaces"],
   ["mako:file-events-restart", "workspaces"],
@@ -3725,6 +4291,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:git-discard", "git"],
   ["mako:git-doctor", "git"],
   ["mako:git-generate-message", "git"],
+  ["mako:git-init", "git"],
   ["mako:git-log", "git"],
   ["mako:git-push", "git"],
   ["mako:git-remote", "git"],
@@ -3852,6 +4419,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:mcp-sync-preview", "tools"],
   ["mako:measure-update-again", "application"],
   ["mako:memory-forget", "conversations"],
+  ["mako:memory-put", "conversations"],
   ["mako:memory-save", "conversations"],
   ["mako:merge-pull", "git"],
   ["mako:model-connection-add", "harnesses"],
@@ -3903,6 +4471,10 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:project-image", "git"],
   ["mako:project-settings", "workspaces"],
   ["mako:project-settings-save", "workspaces"],
+  ["mako:project-variables", "workspaces"],
+  ["mako:project-variables-here", "workspaces"],
+  ["mako:project-variables-remove", "workspaces"],
+  ["mako:project-variables-write", "workspaces"],
   ["mako:prompt", "workspaces"],
   ["mako:provider-connection-action", "harnesses"],
   ["mako:provider-connections", "harnesses"],
@@ -3914,6 +4486,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:read-file", "workspaces"],
   ["mako:read-live-file", "conversations"],
   ["mako:relaunch", "application"],
+  ["mako:remembered", "conversations"],
   ["mako:repo-avatar", "git"],
   ["mako:report-crash", "application"],
   ["mako:rerun-checks", "git"],

@@ -17,7 +17,7 @@ import {
   type RefObject,
 } from "react"
 import type { SelectedLineRange } from "@pierre/diffs"
-import { Action, IconAction } from "@/components/ui/kit"
+import { Action, Blank, IconAction } from "@/components/ui/kit"
 import { Divider } from "@/components/shell/divider"
 import { GitDiffPreviewView } from "@/components/inspector/git-diff-preview"
 import { GitLoading } from "@/components/inspector/git-loading"
@@ -303,7 +303,7 @@ function EmptyPane({ paneId, canClose }: { paneId: string; canClose: boolean }) 
     <div data-pane-empty className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-ui text-faint">
       <p>Nothing is open in this pane.</p>
       {canClose ? (
-        <Action tone="outline" size="md" onClick={() => closeWorkbenchPane(paneId)}>
+        <Action tone="tonal" size="md" onClick={() => closeWorkbenchPane(paneId)}>
           Close pane
         </Action>
       ) : null}
@@ -340,7 +340,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
       (hasRichPreview(document.path) || Boolean(document.file?.artifactPreview)))
   return (
     <>
-      <div className="flex h-8 shrink-0 items-center gap-1 border-b border-hairline px-2">
+      <div className="flex h-8 shrink-0 items-center gap-1 px-2">
         {document.kind === "transcript" ? (
           <TranscriptControls document={document} />
         ) : (
@@ -417,7 +417,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
         )}
       >
         {document.error ? (
-          <p className="p-4 text-ui text-removed">{document.error}</p>
+          <Unread document={document} />
         ) : document.loading ? (
           <GitLoading kind="diff" label={`Reading ${document.kind === "transcript" ? document.title : document.path}`} />
         ) : document.kind === "diff" && document.diff ? (
@@ -579,4 +579,25 @@ function hasRichPreview(path: string) {
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
+}
+
+/**
+ * A tab with nothing to show because its read failed: what happened in a few words and the one thing to do. A file
+ * that's no longer on disk closes; anything else reads again. The cause itself is in the log (`viewer.ts`).
+ */
+function Unread({ document }: { document: ViewerDocument }) {
+  const paneId = useViewer((state) => state.panes.find((pane) => pane.tabIds.includes(document.id))?.id)
+  const gone = document.kind === "file" && /ENOENT|no such file|not found|doesn.t exist/i.test(document.error ?? "")
+  return gone && paneId ? (
+    <Blank
+      title={`${document.title} isn't on disk anymore`}
+      body="It was moved or deleted since it opened."
+      action={<Action size="sm" className="mt-1" onClick={() => viewer.closeTab(paneId, document.id)}>Close tab</Action>}
+    />
+  ) : (
+    <Blank
+      title={`${document.title} couldn't be read`}
+      action={<Action size="sm" className="mt-1" onClick={() => viewer.retry(document.id)}>Read again</Action>}
+    />
+  )
 }
