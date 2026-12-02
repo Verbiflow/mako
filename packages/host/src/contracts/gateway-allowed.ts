@@ -94,6 +94,7 @@ const ALLOWED: readonly string[] = [
   "mako:git-unstage",
   "mako:git-stage-all",
   "mako:git-unstage-all",
+  "mako:git-init",
   "mako:git-discard",
   "mako:git-restore-discarded",
   "mako:git-commit",

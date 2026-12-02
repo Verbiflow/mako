@@ -1044,6 +1044,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<GitDiff>("mako:git-since-diff", base, path),
     gitStageAll: () => invokeTrustedHost<void>("mako:git-stage-all"),
     gitUnstageAll: () => invokeTrustedHost<void>("mako:git-unstage-all"),
+    /** Makes the workspace's folder a Git repository (`git init`), for a project that isn't one yet. */
+    gitInit: () => invokeTrustedHost<void>("mako:git-init"),
     gitCommit: (message: string, options?: { amend?: boolean }) =>
       invokeTrustedHost<void>("mako:git-commit", message, options),
     gitPush: (input: GitPushInput) =>

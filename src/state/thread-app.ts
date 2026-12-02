@@ -5,6 +5,7 @@ import { getMako } from "@/lib/bridge"
 import { actions } from "@/state/session"
 import { createHook, createStore } from "@/state/store"
 import { stage } from "@/state/stage"
+import { causeText } from "@/lib/mend"
 import type { AppCheckStepView, AppCheckView, AppMark, AppOutputKey, AppPrepareView, AppProbeView, AppProcessView, RoomView, ThreadAppView } from "@mako/host/contracts/thread-app"
 import type { ProjectAppSetup } from "@mako/host/contracts/project-app"
 
@@ -180,7 +181,8 @@ export function probeThreadApp(cwd: string, { again = false } = {}): void {
   probe(cwd).then(
     (view) => put({ looking: false, view }),
     (error) => {
-      const failed: AppProbeState = { looking: false, error: error instanceof Error ? error.message : String(error) }
+      console.warn(`The app's look outside its folder didn't finish ${JSON.stringify({ error: causeText(error) })}`)
+      const failed: AppProbeState = { looking: false, error: causeText(error) }
       if (current?.view) failed.view = current.view
       put(failed)
     }

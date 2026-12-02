@@ -164,7 +164,7 @@ export function TerminalViewport({
       ) : null}
       {fault ? (
         <div role="alert" className={cn(bar, "z-20")}>
-          <span className="min-w-0 flex-1 truncate text-negative">{fault}</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">{fault}</span>
           <button
             type="button"
             onClick={() => terminalActions.resync(session.id)}
