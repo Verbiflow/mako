@@ -1,0 +1,8 @@
+{
+  "why": "Builds a cloud machine's image keeps beside each harness's tested one, for the devices most likely to run them: a build outside the harness's interchangeable span (HarnessVersions.interchangeable), so a Thread from such a device moves without waiting on an install. OpenCode 2.1.4 and Codex 0.164.0 are the newest below their spans; Grok 1.0.100 is the newest release past its tested one. Any other version is installed as the Thread arrives (RuntimePins).",
+  "builds": [
+    { "harness": "opencode", "version": "2.1.4" },
+    { "harness": "codex", "version": "0.164.0" },
+    { "harness": "grok", "version": "1.0.100" }
+  ]
+}

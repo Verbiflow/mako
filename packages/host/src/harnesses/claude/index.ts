@@ -19,6 +19,7 @@ import { claudeUsageHistory } from "./usage-history.js"
 import { claudePresentation } from "./presentation.js"
 import { CLAUDE_AUTH_LOG } from "./auth-diagnostics.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { claudeRuntimeKit } from "./runtime-kit.js"
 
 export const installClaude: ProviderModule = (host, context) => installHarness(host, {
   provider: "claude",
@@ -77,6 +78,7 @@ export const installClaude: ProviderModule = (host, context) => installHarness(h
     provider: "claude",
     primary: true,
     versions: CLAUDE_VERSIONS,
+    runtimeKit: claudeRuntimeKit,
     binary: (env) => claudeRuntime(env)?.executable ?? null,
     ...claudeReleasePolicy,
     // Sessions run the Claude Code build the Agent SDK ships inside Mako; a host made without it installs that build.

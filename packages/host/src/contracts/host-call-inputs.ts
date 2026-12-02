@@ -3016,6 +3016,9 @@ const inputs = {
             })
           )
           .optional(),
+        runtimes: z
+          .record(z.string(), z.union([z.null(), z.string()]))
+          .optional(),
       }),
     ]),
   "mako:move-stage": () =>

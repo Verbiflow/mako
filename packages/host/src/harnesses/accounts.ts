@@ -157,6 +157,7 @@ export class HarnessAccounts {
   private readonly soleReadAt = new Map<string, number>()
   private gate: ((provider: string) => Promise<void>) | undefined
   private route: ((provider: string, env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>) | undefined
+  private runtime: ((provider: string, env: NodeJS.ProcessEnv, starting: boolean) => Promise<NodeJS.ProcessEnv>) | undefined
   private readonly capabilities: ProviderRegistry<ProviderAccountCapability>
 
   constructor(capabilities: ProviderRegistry<ProviderAccountCapability>, root: AccountRoot, revisions = new CredentialRevisions()) {
@@ -489,6 +490,15 @@ export class HarnessAccounts {
     this.gate = gate
   }
 
+  /**
+   * What every launch's environment goes through first: on a cloud machine, pointed at the build of the harness the
+   * Thread runs there (`RuntimePins.apply`), so its sessions, discoveries and sign-ins all run that build. `starting`:
+   * a session or run's launch, which waits for its build to be chosen and in place (`RuntimePins.ensure`).
+   */
+  pinRuntimes(runtime: (provider: string, env: NodeJS.ProcessEnv, starting: boolean) => Promise<NodeJS.ProcessEnv>): void {
+    this.runtime = runtime
+  }
+
   /** What every launch's environment goes through last: the person's model routes, for a harness whose adapter takes them. */
   routeLaunches(route: (provider: string, env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>): void {
     this.route = route
@@ -504,7 +514,8 @@ export class HarnessAccounts {
     options: { trackCredential?: boolean; holder?: AccountHolder; account?: string } = {}
   ): Promise<AccountLaunch> {
     if (options.trackCredential !== false) await this.gate?.(provider)
-    const env = childProcessEnv(base)
+    const child = childProcessEnv(base)
+    const env = this.runtime ? await this.runtime(provider, child, options.holder !== undefined) : child
     const capability = this.capabilities.get(provider)
     if (!capability) return { env: await this.routed(provider, env), account: { name: "default" }, selection: { kind: "unavailable" } }
     const pinned = capability.mode === "selectable" && options.account !== undefined ? selectionOf(options.account) : undefined
