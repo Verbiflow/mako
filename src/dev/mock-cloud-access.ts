@@ -28,9 +28,9 @@ export function mockCloudAccess() {
     return { ...input, id, audience, subjects: subjectsFor(input.kind, account, input.scope), updatedAt }
   }
   const connections: CloudConnection[] = scene === "empty" ? [] : [
-    facts({ kind: "aws", roleArn: "arn:aws:iam::123456789012:role/mako-cloud-access", region: "us-west-2", scope: {} }, undefined, at(6)),
+    facts({ kind: "aws", roleArn: "arn:aws:iam::123456789012:role/mako-access", region: "us-west-2", scope: {} }, undefined, at(6)),
     facts({ kind: "aws", roleArn: "arn:aws:iam::123456789012:role/mako-acme-api-deploy", region: "us-west-2", scope: { projects: ["acme/api"] } }, undefined, at(3)),
-    facts({ kind: "gcp", provider: "//iam.googleapis.com/projects/555000111/locations/global/workloadIdentityPools/mako/providers/mako", serviceAccount: `mako-cloud-access@${gcpProject}.iam.gserviceaccount.com`, projectId: gcpProject, scope: {} }, undefined, at(6)),
+    facts({ kind: "gcp", provider: "//iam.googleapis.com/projects/555000111/locations/global/workloadIdentityPools/mako/providers/mako", serviceAccount: `mako-access@${gcpProject}.iam.gserviceaccount.com`, projectId: gcpProject, scope: {} }, undefined, at(6)),
     facts({ kind: "vault", address: "https://vault.acme.example:8200", role: "mako", mount: "mako", scope: { apexes: ["Release"] } }, undefined, at(2)),
   ]
   const pause = () => new Promise((resolve) => setTimeout(resolve, 500))

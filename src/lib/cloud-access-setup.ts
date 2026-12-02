@@ -94,7 +94,7 @@ export function setupName(project: string, most = 64): string {
 }
 
 /** The names Settings suggests, the account's own in each cloud, the same whichever projects use them. */
-export const SETUP_NAMES = { awsRole: "mako-cloud-access", gcpPool: "mako", gcpProvider: "mako", gcpServiceAccount: "mako-cloud-access", azureApp: "Mako cloud access", vaultRole: "mako" } as const
+export const SETUP_NAMES = { awsRole: "mako-access", gcpPool: "mako", gcpProvider: "mako", gcpServiceAccount: "mako-access", azureApp: "Mako cloud access", vaultRole: "mako" } as const
 
 /** A shell argument, single-quoted where it needs to be. */
 function arg(value: string): string {
@@ -303,7 +303,7 @@ export function azureCredentials(facts: SetupFacts): AzureCredential[] {
   return facts.subjects.map((subject, index) => {
     const project = facts.projects?.[index]
     return {
-      name: project ? setupName(project, 120) : "mako-cloud-access",
+      name: project ? setupName(project, 120) : "mako-access",
       issuer: facts.issuer,
       subject,
       audiences: [AZURE_AUDIENCE],

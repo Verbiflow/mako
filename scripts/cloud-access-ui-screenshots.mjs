@@ -56,8 +56,8 @@ try {
   for (const theme of ["light", "dark"]) {
     await shot(`cloud-access-account-${theme}.png`, `theme=${theme}&test=aws&claims`, 1100, (text) => {
       assert.match(text, /Connect a cloud once, and every cloud Thread, Apex and Fin in your account can sign in to it/)
-      assert.match(text, /AWS arn:aws:iam::123456789012:role\/mako-cloud-access Every Thread, Apex and Fin/, "the account's AWS role, everyone's")
-      assert.match(text, /Works .*Signed in as arn:aws:sts::123456789012:assumed-role\/mako-cloud-access\/mako-settings-test/)
+      assert.match(text, /AWS arn:aws:iam::123456789012:role\/mako-access Every Thread, Apex and Fin/, "the account's AWS role, everyone's")
+      assert.match(text, /Works .*Signed in as arn:aws:sts::123456789012:assumed-role\/mako-access\/mako-settings-test/)
       assert.match(text, /arn:aws:iam::123456789012:role\/mako-acme-api-deploy Only acme\/api/, "a second role, narrowed to one project")
       assert.match(text, /Add another AWS connection/)
       assert.match(text, /mako on vault\.acme\.example:8200 Only Release, and its Fins/)

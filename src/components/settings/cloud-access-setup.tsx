@@ -119,7 +119,7 @@ function AwsSetupForm(props: SetupProps) {
               {view === "cli" ? (
                 <Code text={awsCommands(facts, setup)} note={`Run these with a profile that can manage IAM. The provider is made once per AWS account; the role prints its ARN. Then attach the permissions Threads need. ${narrowingWords(facts)}`} />
               ) : view === "template" ? (
-                <Code text={awsTemplate(facts, setup)} file="mako-cloud-access.yaml" note="Create a stack with it in the CloudFormation console, or with aws cloudformation deploy and CAPABILITY_NAMED_IAM. Set CreateProvider to false where the account already trusts Mako. Add the role’s permissions where the template says." />
+                <Code text={awsTemplate(facts, setup)} file="mako-access.yaml" note="Create a stack with it in the CloudFormation console, or with aws cloudformation deploy and CAPABILITY_NAMED_IAM. Set CreateProvider to false where the account already trusts Mako. Add the role’s permissions where the template says." />
               ) : (
                 <Code text={awsTrustPolicy(facts, setup)} note={`For a role you make yourself: paste it as the role’s trust relationship. The account needs Mako’s OIDC provider, as the AWS CLI commands make it. ${narrowingWords(facts)}`} />
               )}
@@ -132,7 +132,7 @@ function AwsSetupForm(props: SetupProps) {
             <>
               <div className={arnColumns}>
                 <Labelled label="Role ARN" problem={roleArn.trim() && !AWS_ROLE_ARN.test(roleArn.trim()) ? "An IAM role’s ARN: arn:aws:iam::<account>:role/<name>" : undefined}>
-                  <Field value={roleArn} placeholder="arn:aws:iam::123456789012:role/mako-cloud-access" aria-label="Role ARN" spellCheck={false} onChange={(event) => setTypedArn(event.target.value)} className="font-mono" />
+                  <Field value={roleArn} placeholder="arn:aws:iam::123456789012:role/mako-access" aria-label="Role ARN" spellCheck={false} onChange={(event) => setTypedArn(event.target.value)} className="font-mono" />
                 </Labelled>
                 <Labelled label="Region (optional)">
                   <Field value={region} placeholder="us-west-2" aria-label="Region" spellCheck={false} onChange={(event) => setRegion(event.target.value)} className="font-mono" />

@@ -83,13 +83,13 @@ assert.deepEqual(JSON.parse(awsTrustPolicy(facts, { accountId: "123456789012" })
 assert.deepEqual(JSON.parse(awsTrustPolicy(narrowedFacts, { accountId: "123456789012" })), trust(["account/acct_123/project/acme/web/*", "account/acct_123/project/acme/api/*"]), "narrowed: each project's pattern")
 assert.equal(awsRoleArn({}), undefined, "no ARN to suggest before the account is typed")
 assert.equal(awsRoleArn({ accountId: "12345" }), undefined)
-assert.equal(awsRoleArn({ accountId: "123456789012" }), "arn:aws:iam::123456789012:role/mako-cloud-access")
+assert.equal(awsRoleArn({ accountId: "123456789012" }), "arn:aws:iam::123456789012:role/mako-access")
 assert.ok(CloudConnectionInputSchema.safeParse({ kind: "aws", roleArn: awsRoleArn({ accountId: "123456789012", roleName: "ci-deploy" }), scope: {} }).success, "the suggested ARN is one the account takes")
 
 const aws = awsCommands(facts, { accountId: "123456789012" })
 assert.match(aws, /aws iam create-open-id-connect-provider --url https:\/\/api\.example\.test\/oidc --client-id-list sts\.amazonaws\.com/)
 assert.match(aws, /aws iam get-open-id-connect-provider --open-id-connect-provider-arn arn:aws:iam::123456789012:oidc-provider\/api\.example\.test\/oidc >\/dev\/null 2>&1 \|\|/, "an existing provider is kept")
-assert.match(aws, /aws iam create-role --role-name mako-cloud-access /)
+assert.match(aws, /aws iam create-role --role-name mako-access /)
 assert.match(aws, /# 2\. The role your account's Threads sign in as\./)
 const heredoc = /cat > mako-trust-policy\.json <<'JSON'\n([\s\S]*?)\nJSON\n/.exec(aws)
 assert.ok(heredoc, "the policy is written whole before the role uses it")
@@ -114,7 +114,7 @@ assert.equal(template.Resources.MakoProvider.Condition, "MakeProvider")
 assert.equal(template.Resources.MakoProvider.Properties.Url, issuer)
 assert.deepEqual(template.Resources.MakoProvider.Properties.ClientIdList, ["sts.amazonaws.com"])
 assert.equal(template.Resources.MakoRole.Type, "AWS::IAM::Role")
-assert.equal(template.Resources.MakoRole.Properties.RoleName, "mako-cloud-access")
+assert.equal(template.Resources.MakoRole.Properties.RoleName, "mako-access")
 const statement = template.Resources.MakoRole.Properties.AssumeRolePolicyDocument.Statement[0]!
 assert.equal(statement.Action, "sts:AssumeRoleWithWebIdentity")
 assert.deepEqual(statement.Condition, {
@@ -143,7 +143,7 @@ assert.match(gcp, /--attribute-condition='assertion\.account=='\\''acct_123'\\''
 assert.match(gcp, /add-iam-policy-binding deploy@acme-prod\.iam\.gserviceaccount\.com --project=acme-prod/)
 assert.match(gcp, /--member='principalSet:\/\/iam\.googleapis\.com\/projects\/555000111\/locations\/global\/workloadIdentityPools\/mako\/\*'/)
 assert.match(gcpCommands(gcpFacts, {}), /<PROJECT_ID>/)
-assert.match(gcpCommands(gcpFacts, {}), /mako-cloud-access@<PROJECT_ID>\.iam\.gserviceaccount\.com/)
+assert.match(gcpCommands(gcpFacts, {}), /mako-access@<PROJECT_ID>\.iam\.gserviceaccount\.com/)
 assert.equal(gcpCondition(setupFacts(issuer, account, "gcp", { projects: ["acme/web", "acme/api"] })), "assertion.account=='acct_123' && assertion.project in ['acme/web', 'acme/api']")
 
 // A very long owner/repo: the Thread's subject is past Google's 127 bytes; google.subject is its 43-character hash.
@@ -163,7 +163,7 @@ assert.ok(CloudScopeSchema.safeParse({ projects: [longProject] }).success)
 
 // Azure: the account's subject exactly, the token exchange's audience; one credential a project when narrowed.
 assert.deepEqual(JSON.parse(azureCredential(setupFacts(issuer, account, "azure", {}))), {
-  name: "mako-cloud-access",
+  name: "mako-access",
   issuer,
   subject: "account/acct_123",
   audiences: ["api://AzureADTokenExchange"],
