@@ -1,6 +1,7 @@
 import { useMemo } from "react"
 import {
   multiRepositoryKeys,
+  needsYou,
   rowCode,
   type BoardIssue,
   type BoardProject,
@@ -13,8 +14,9 @@ import { useSections } from "@/components/pulls/use-sections"
 import { toggleFolded, usePullsView, type BoardPlace } from "@/state/pulls-view"
 
 /*
- * The sections of a board, for the panel and the page alike: by state in their fixed order (or by repository, the
- * page's Display choice), each folding under its header, merged and closed folded until opened.
+ * The sections of a board, for the panel and the page alike: pull requests by their next step in a fixed order (or by
+ * repository, the page's Display choice), each folding under its header with its count, empty ones left out, merged
+ * and closed folded until opened. `[` and `]` step between them (`section-step.ts`).
  */
 
 type Row = BoardPull | BoardIssue
@@ -49,7 +51,8 @@ export function BoardList({ place, kind, rows, projects, now, selected, onSelect
             key={key}
             label={section.label}
             count={section.rows.length}
-            attention={section.key === "needs-you"}
+            attention={section.key === "needs-you" || (section.key === "attention" && section.rows.some((row) => "head" in row && needsYou(row)))}
+            data-board-section={key}
             folded={closed}
             onFold={() => toggleFolded(place, key, closed)}
             className={place === "panel" ? "pt-1.5 first:pt-0" : undefined}

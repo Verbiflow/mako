@@ -4306,6 +4306,24 @@ wanted — the package compares against the empty tree there. And
 push publishes work off the machine, so it stays a separately-labelled
 deliberate action and never rides along with a commit.
 
+The Pull requests page and panel (`src/components/pulls/`) list open pull
+requests by their next step, in one order from `PULL_SECTIONS`
+(`contracts/project-pulls.ts`): Ready to merge, Needs attention (a failing
+check, changes requested, a conflict with its base or a base it must catch up
+with, a review asked of the person), Waiting on checks, Waiting on review
+(green but held by branch rules), Draft, then the week's Merged and Closed,
+folded. Empty sections hide; each counts its rows; a row says its reason in
+words, in the attention hue only when it waits on the person (`needsYou`, what
+the tab's reading and the Needs you view count). `j`/`k` walk, `[`/`]` step
+between sections and open a folded one as they enter it. Everything comes from
+`ProjectBoard`'s REST reads, each a conditional GET (`If-None-Match`; a 304
+costs no rate limit) and never GraphQL: whether one merges is GitHub's
+`mergeable_state` of the pull request itself, asked only of one nothing else
+holds back, when its head or `updated_at` moves and every ten minutes after
+(`MERGE_FRESH_MS`); opening one answers it too. `test:project-board` holds the
+sections and the polling budget; `test:pulls-ui` the page's and panel's order,
+counts, words and keys.
+
 ## Design rules
 
 `docs/design.md` is the one reference: tokens, shape, the fin, the components to use and the motion rules, in a page.
