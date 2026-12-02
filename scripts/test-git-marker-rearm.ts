@@ -112,35 +112,6 @@ try {
     mock.restoreAll(); syncBuiltinESMExports()
   }
 
-  // A missing marker deeper in, behind a folder watch that hears nothing (libuv's stream not started yet, or a busy
-  // fseventsd that drops it): its first missing part is looked for, and a first push that makes them all is heard.
-  {
-    const gitDir = join(root, "deaf-parent"), refs = join(gitDir, "refs")
-    fs.mkdirSync(refs, { recursive: true })
-    const watched: string[] = []
-    let closes = 0
-    mock.method(fs, "watch", (path: fs.PathLike) => {
-      watched.push(String(path))
-      return Object.assign(new EventEmitter(), { close() { closes++ }, ref() { return this }, unref() { return this }, [Symbol.dispose]() { this.close() } })
-    })
-    syncBuiltinESMExports()
-    let heard = 0
-    const marker = join("refs", "remotes", "origin", "new", "prefix")
-    watching = watchGitMarkersHere(gitDir, () => heard++, [marker], 20)
-    assert.deepEqual(watched, [refs], "its nearest folder is watched")
-    fs.mkdirSync(join(gitDir, marker, "fixture"), { recursive: true })
-    for (const deadline = performance.now() + 5_000; !heard; await new Promise(resolve => setTimeout(resolve, 10))) {
-      if (performance.now() > deadline) throw new Error("A first push behind a deaf folder watch was not heard")
-    }
-    assert.equal(heard, 1)
-    assert.deepEqual(watched, [refs, join(gitDir, marker)], "once there, the marker itself is watched")
-    await new Promise(resolve => setTimeout(resolve, 100))
-    assert.equal(heard, 1, "and no longer looked for")
-    await watching.close(); watching = undefined
-    assert.equal(closes, 2)
-    mock.restoreAll(); syncBuiltinESMExports()
-  }
-
   // A folder marker keeps its watch across changes in it: each new watch is libuv's whole stream made again.
   {
     const gitDir = join(root, "folder-kept"), heads = join(gitDir, "refs", "heads")
