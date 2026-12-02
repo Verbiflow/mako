@@ -168,6 +168,8 @@ async function gateway(thread: string, apex?: string): Promise<string> {
 }
 
 let finRunner: MachineRunner | undefined
+/** Lets what a runner reads behind its calls arrive. */
+const settle = () => new Promise((done) => setTimeout(done, 100))
 const RunnerAsk = z.object({ runner: z.string() })
 const Listening = z.object({ port: z.number() })
 const caller: RemoteCaller = { thread: "journal-cloud", label: "Fix the flaky test", tier: "full" }
@@ -214,9 +216,13 @@ try {
     assert.equal(entry?.grant, account.grants[0]!.id, "the audit names the grant")
   }
 
-  // ── Allowed: the next call carries the grant, and nobody is asked again.
+  // ── Allowed: the next call is served by the Mac's own record of the grant while the machine reads its grants again
+  // behind it, and the one after carries the grant; nobody is asked again.
   clock += 5_000
   {
+    await (await cloudCall(machine, mac, { action: "observe" })).run()
+    assert.equal((await mac.access.recent(1))[0]?.trust, "granted")
+    await settle()
     const call = await cloudCall(machine, mac, { action: "exec-stop", job: "j" })
     assert.equal(call.auth?.grant?.id, account.grants[0]!.id, "the runner carries the grant")
     await call.run().catch(() => undefined)
@@ -308,6 +314,8 @@ try {
     await assert.rejects(call.run(), /grant-revoked/)
     assert.equal(prompts.length, asked, "not asked again")
     clock += 31_000
+    await assert.rejects((await cloudCall(machine, mac, { action: "observe" })).run(), /grant-revoked/)
+    await settle()
     const fresh = await cloudCall(machine, mac, { action: "observe" })
     assert.equal(fresh.auth?.grant, undefined, "the account no longer gives the machine a revoked grant")
     await assert.rejects(fresh.run(), /grant-revoked/)

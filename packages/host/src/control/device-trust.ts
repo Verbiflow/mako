@@ -323,9 +323,9 @@ export class DeviceTrustHost {
     // No grant that serves (none, one too narrow, one expired or revoked) is the one fault the person can answer.
     if (ANSWERABLE.has(verdict.refusal) && call.needs) {
       const scope = { thread: verdict.thread ?? call.thread, ...(verdict.apex && { apex: verdict.apex }), via: call.via, label: call.label }
-      // A grant this device gave that the account hasn't taken yet (it isn't on the person's list, or was away) can't
-      // reach the caller to carry: this device's own record of it serves until it does.
-      const kept = this.#unpublishedFor(scope, call.needs)
+      // A grant this device gave that its caller doesn't carry yet (the account hasn't taken it, or the caller reads its
+      // grants again behind its calls): this device's own record of it serves, its request checked all the same.
+      const kept = this.#issuedFor(scope, call.needs)
       if (kept) return { run: true, trust: "granted", grant: kept }
       const held = this.#denied(scope)
       if (held?.why === "revoked") return { run: false, refusal: "grant-revoked", why: `The person revoked ${call.label}'s grant on ${facts.name}. It's asked about again only once they allow it again there, in Settings › Devices.` }
@@ -344,9 +344,9 @@ export class DeviceTrustHost {
     return this.#state.denied.find((each) => each.until > now && (each.key === `thread:${scope.thread}` || (scope.apex !== undefined && each.key === `apex:${scope.apex}`)))
   }
 
-  #unpublishedFor(scope: { thread: string; apex?: string }, needs: DeviceCapability): Grant | undefined {
+  #issuedFor(scope: { thread: string; apex?: string }, needs: DeviceCapability): Grant | undefined {
     const now = this.#now()
-    return this.#state.issued.find((grant) => this.#state.unpublished.includes(grant.id) && grant.expires > now && !this.#state.revoked.includes(grant.id) && grant.caps.includes(needs)
+    return this.#state.issued.find((grant) => grant.expires > now && !this.#state.revoked.includes(grant.id) && grant.caps.includes(needs)
       && (grant.scope.kind === "thread" ? grant.scope.thread === scope.thread : grant.scope.apex === scope.apex))
   }
 

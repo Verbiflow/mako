@@ -32,7 +32,9 @@ export class MachineRunner {
   #signer: Promise<TrustSigner> | undefined
   #cert: { cert: RunnerCert } | { unserved: number } | undefined
   #certing: Promise<RunnerCert | undefined> | undefined
-  #grants: { at: number; grants: Promise<Grant[]> } | undefined
+  /** The grants as last read, and when that read began; a read under way is `#reading`. */
+  #grants: { at: number; grants: Grant[] } | undefined
+  #reading: Promise<void> | undefined
 
   constructor(link: () => RunnerLink | null, fetching: typeof fetch = fetch, now: () => number = Date.now) {
     this.#link = link
@@ -75,28 +77,36 @@ export class MachineRunner {
     return this.#certing
   }
 
+  /**
+   * The grant `device` gave this machine's Thread or Apex, from the grants as last read: the first read is waited for,
+   * and later ones go on behind the calls (every `GRANTS_FRESH_MS`, or `GRANTS_AGAIN_MS` after a call found none), so a
+   * call never waits on the account for them. A call that goes without one is served by the device's own record of a
+   * grant it just gave.
+   */
   async #grantsFor(device: string, cert: RunnerCert): Promise<Grant | undefined> {
+    if (!this.#grants) await this.#readGrants()
     const now = this.#now()
-    const kept = this.#grants
-    if (!kept || now - kept.at > GRANTS_FRESH_MS) this.#readGrants()
-    const pick = (grants: Grant[]) => grants
+    const pick = (grants: readonly Grant[]) => grants
       .filter((grant) => grant.device === device && grant.expires > now && (grant.scope.kind === "thread" ? grant.scope.thread === cert.thread : grant.scope.apex === cert.apex || grant.scope.apex === cert.thread))
       .sort((left, right) => (left.scope.kind === right.scope.kind ? right.expires - left.expires : left.scope.kind === "thread" ? -1 : 1))[0]
-    let found = pick(await this.#grants!.grants)
-    if (!found && now - this.#grants!.at > GRANTS_AGAIN_MS) {
-      // The device may have just granted it (its person answered its prompt): read again once before going without.
-      this.#readGrants()
-      found = pick(await this.#grants!.grants)
-    }
+    const found = pick(this.#grants?.grants ?? [])
+    const age = now - (this.#grants?.at ?? 0)
+    if (age > GRANTS_FRESH_MS || (!found && age > GRANTS_AGAIN_MS)) void this.#readGrants()
     return found
   }
 
-  #readGrants(): void {
-    const grants = (async () => {
-      const called = await this.#call(machineDeviceGrantsPath).catch(() => undefined)
-      return called?.status === 200 ? (MachineGrantsAnswerSchema.safeParse(JSON.parse(called.text)).data?.grants ?? []) : []
+  #readGrants(): Promise<void> {
+    this.#reading ??= (async () => {
+      const at = this.#now()
+      try {
+        const called = await this.#call(machineDeviceGrantsPath).catch(() => undefined)
+        const grants = called?.status === 200 ? (MachineGrantsAnswerSchema.safeParse(JSON.parse(called.text)).data?.grants ?? []) : []
+        this.#grants = { at, grants }
+      } finally {
+        this.#reading = undefined
+      }
     })()
-    this.#grants = { at: this.#now(), grants }
+    return this.#reading
   }
 
   /** What a call to `device` carries: its grant, the runner's certificate and the request signed for it; none unsigned. */
