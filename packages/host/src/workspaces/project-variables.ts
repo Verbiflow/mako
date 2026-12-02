@@ -15,11 +15,14 @@ import { projectRoot } from "./thread-recipe.js"
  * window or an agent reads; the one way one reaches this Mac is `prepare`, for a Thread's processes, into memory.
  */
 
+/** Which project's or Thread's variable a removal names, beside its scope. */
+export type VariableWhere = { repository?: string; thread?: string }
+
 /** The account's side, as this Mac's device reaches it (`CloudAccount.variables`). */
 export interface VariablesStore {
   list(repository: string | undefined, thread?: string): Promise<VariablesAnswer | undefined>
   put(put: VariablePut): Promise<VariableListing>
-  remove(name: string, scope: VariableScope, where: { repository?: string; thread?: string }): Promise<boolean>
+  remove(name: string, scope: VariableScope, where: VariableWhere): Promise<boolean>
   here(repository: string, on: boolean): Promise<string[]>
   take(repository: string, thread?: string): Promise<VariablesTaken>
 }
@@ -75,14 +78,20 @@ export class ProjectVariables {
     const problem = variableNameProblem(write.name) ?? variableValueProblem(write.value)
     if (problem) throw new Error(problem)
     const { store, repository } = await this.#ready(folder, write.scope)
-    await store.put({ name: write.name, scope: write.scope, value: write.value, ...(write.scope === "project" ? { repository } : {}), ...(write.scope === "thread" && write.thread ? { thread: write.thread } : {}) })
+    const put: VariablePut = { name: write.name, scope: write.scope, value: write.value }
+    if (write.scope === "project") put.repository = repository
+    if (write.scope === "thread") put.thread = write.thread
+    await store.put(put)
     this.#taken.clear()
     return this.view(folder)
   }
 
   async remove(folder: string, remove: ProjectVariableRemove): Promise<ProjectVariablesView> {
     const { store, repository } = await this.#ready(folder, remove.scope)
-    await store.remove(remove.name, remove.scope, { ...(remove.scope === "project" ? { repository } : {}), ...(remove.scope === "thread" && remove.thread ? { thread: remove.thread } : {}) })
+    const where: VariableWhere = {}
+    if (remove.scope === "project") where.repository = repository
+    if (remove.scope === "thread") where.thread = remove.thread
+    await store.remove(remove.name, remove.scope, where)
     this.#taken.clear()
     return this.view(folder)
   }

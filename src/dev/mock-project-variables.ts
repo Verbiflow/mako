@@ -39,7 +39,9 @@ export function mockProjectVariables() {
     projectVariablesWrite: (folder: string, write: ProjectVariableWrite) =>
       settle(folder, (project) => {
         const held = project.variables.find((row) => same(row, write))
-        const row: ProjectVariableRow = { name: write.name, scope: write.scope, ...(write.thread ? { thread: write.thread } : {}), updatedAt: Date.now(), updatedBy: mac, ...(held?.reach ? { reach: { threads: held.reach.threads, current: 0 } } : {}) }
+        const row: ProjectVariableRow = { name: write.name, scope: write.scope, updatedAt: Date.now(), updatedBy: mac }
+        if (write.thread) row.thread = write.thread
+        if (held?.reach) row.reach = { threads: held.reach.threads, current: 0 }
         if (row.reach) setTimeout(() => projects.set(folder, { ...view(folder), variables: view(folder).variables.map((each) => (same(each, write) ? { ...each, reach: { threads: row.reach!.threads, current: row.reach!.threads } } : each)) }), 1_500)
         return { ...project, variables: [...project.variables.filter((each) => !same(each, write)), row].sort((left, right) => left.name.localeCompare(right.name)) }
       }),

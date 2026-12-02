@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { redactValues, REDACT_MIN_CHARS, VARIABLE_NAME } from "@mako/protocol/variables"
+import { hiddenValue, REDACT_MIN_CHARS, VARIABLE_NAME } from "@mako/protocol/variables"
 
 /*
  * The values of the person's environment variables (`@mako/protocol/variables`) this host holds, in memory only, for
@@ -40,8 +40,8 @@ export const MACHINE_VARIABLES_DIR = join(process.env.MAKO_BORROW_DIR ?? "/run/m
 
 /** Reads the machine's placed variables again: each file a name, its content the value. */
 export async function readPlacedVariables(dir = MACHINE_VARIABLES_DIR): Promise<Held[]> {
-  const names = await readdir(dir).catch(() => [] as string[])
-  const read = await Promise.all(names.filter((name) => VARIABLE_NAME.test(name)).map(async (name) => ({ name, value: await readFile(join(dir, name), "utf8").catch(() => "") })))
+  const names: string[] = await readdir(dir).catch(() => [])
+  const read = await Promise.all(names.filter((name) => VARIABLE_NAME.test(name)).map(async (name): Promise<Held> => ({ name, value: await readFile(join(dir, name), "utf8").catch(() => "") })))
   placed = read.filter((each) => each.value.length > 0)
   return placed
 }
@@ -63,39 +63,21 @@ export function followPlacedVariables(dir = MACHINE_VARIABLES_DIR, everyMs = 2_0
 }
 
 /**
- * `value` with every held value hidden behind its name (`[NAME hidden]`), in every string it holds, however deep:
- * the same object when nothing is held or hidden, so a conversation's updates cost nothing while no variable is set.
+ * `value` with every held value hidden behind its name (`[NAME hidden]`), in every string it holds, however deep: the
+ * same object when nothing is held or hidden, so a conversation's updates cost nothing while no variable is set. Read as
+ * the JSON a conversation keeps, which is what anything recorded or shown of it is: each value is found as it's written
+ * inside a JSON string, escaped as JSON escapes it, and replaced by its hidden form written the same way.
  */
 export function redactHeld<T>(value: T, held: readonly Held[] = heldValues()): T {
   const values = held.filter((each) => each.value.length >= REDACT_MIN_CHARS)
   if (!values.length) return value
-  const shortest = Math.min(...values.map((each) => each.value.length))
-  const walk = (item: unknown, depth: number): unknown => {
-    if (typeof item === "string") return item.length < shortest ? item : redactValues(item, values)
-    if (depth > 32 || item === null || typeof item !== "object") return item
-    if (Array.isArray(item)) {
-      let changed = false
-      const out = item.map((entry) => {
-        const next = walk(entry, depth + 1)
-        if (next !== entry) changed = true
-        return next
-      })
-      return changed ? out : item
-    }
-    if (!isPlain(item)) return item
-    let changed = false
-    const out: Record<string, unknown> = {}
-    for (const [key, entry] of Object.entries(item)) {
-      const next = walk(entry, depth + 1)
-      if (next !== entry) changed = true
-      out[key] = next
-    }
-    return changed ? out : item
-  }
-  return walk(value, 0) as T
-}
-
-function isPlain(item: object): item is Record<string, unknown> {
-  const prototype = Object.getPrototypeOf(item)
-  return prototype === Object.prototype || prototype === null
+  const text = JSON.stringify(value)
+  if (text === undefined) return value
+  const escaped = values.map(({ name, value: secret }) => ({ name: JSON.stringify(hiddenValue(name)).slice(1, -1), value: JSON.stringify(secret).slice(1, -1) }))
+  if (!escaped.some((each) => text.includes(each.value))) return value
+  let hidden = text
+  for (const each of escaped.sort((left, right) => right.value.length - left.value.length)) hidden = hidden.split(each.value).join(each.name)
+  // SAFETY: `hidden` is `value`'s own JSON with only the contents of strings changed, each string still JSON-escaped, so
+  // it parses back to a value of the same shape as `value`.
+  return JSON.parse(hidden) as T
 }

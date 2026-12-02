@@ -17,8 +17,8 @@ import {
 import { useThreadTitles } from "@/state/thread-titles"
 import { localWords } from "@mako/protocol/computer-words"
 
-const SCOPE_WORDS: Record<VariableScope, string> = { project: "This project", personal: "Just me, every project", thread: "One Thread" }
-const SCOPE_CHIPS: Record<VariableScope, string> = { project: "Project", personal: "Personal", thread: "Thread" }
+const SCOPE_WORDS = { project: "This project", personal: "Just me, every project", thread: "One Thread" } satisfies Record<VariableScope, string>
+const SCOPE_CHIPS = { project: "Project", personal: "Personal", thread: "Thread" } satisfies Record<VariableScope, string>
 /** How long the quiet word after a change stays. */
 const SAID_MS = 8_000
 
@@ -143,7 +143,7 @@ function VariableRow({ root, row, busy }: { root: string; row: ProjectVariableRo
           submit="Replace"
           onCancel={() => setMode("view")}
           onSubmit={async (value) => {
-            if (await writeProjectVariable(root, { name: row.name, scope: row.scope, value, ...(row.thread ? { thread: row.thread } : {}) })) setMode("view")
+            if (await writeProjectVariable(root, { name: row.name, scope: row.scope, value, thread: row.thread })) setMode("view")
           }}
         />
       ) : null}
@@ -159,7 +159,7 @@ function VariableRow({ root, row, busy }: { root: string; row: ProjectVariableRo
             className="text-negative"
             data-variable-action="delete-confirm"
             disabled={working}
-            onClick={() => void removeProjectVariable(root, { name: row.name, scope: row.scope, ...(row.thread ? { thread: row.thread } : {}) }).then((done) => done && setMode("view"))}
+            onClick={() => void removeProjectVariable(root, { name: row.name, scope: row.scope, thread: row.thread }).then((done) => done && setMode("view"))}
           >
             {working ? "Deleting…" : "Delete"}
           </Action>
@@ -226,7 +226,7 @@ function AddRow({ root, view, onDone }: { root: string; view: ProjectVariablesVi
     setBusy(true)
     const typed = value
     setValue("")
-    const done = await writeProjectVariable(root, { name, scope, value: typed, ...(scope === "thread" ? { thread } : {}) })
+    const done = await writeProjectVariable(root, { name, scope, value: typed, thread: scope === "thread" ? thread : undefined })
     setBusy(false)
     if (done) onDone()
     else nameRef.current?.focus()

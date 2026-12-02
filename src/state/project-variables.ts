@@ -32,9 +32,8 @@ function settled(folder: string, view: ProjectVariablesView | undefined, failure
   })
 }
 
-function messageOf(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error)
-  // The host's own wrapping says which call; the person needs only what went wrong.
+/** The host's own wrapping says which call; the person needs only what went wrong. */
+function said(text: string): string {
   return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, "")
 }
 
@@ -46,7 +45,7 @@ export async function readProjectVariables(folder: string): Promise<ProjectVaria
     settled(folder, view)
     return view
   } catch (error) {
-    settled(folder, undefined, messageOf(error))
+    settled(folder, undefined, said(error instanceof Error ? error.message : String(error)))
     return undefined
   }
 }
@@ -58,7 +57,7 @@ async function change(folder: string, what: string, work: () => Promise<ProjectV
     settled(folder, view)
     return view
   } catch (error) {
-    settled(folder, undefined, messageOf(error))
+    settled(folder, undefined, said(error instanceof Error ? error.message : String(error)))
     return undefined
   }
 }

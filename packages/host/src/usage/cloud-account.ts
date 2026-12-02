@@ -1207,7 +1207,9 @@ export class CloudAccounts {
    * cloud that keeps none.
    */
   async variables(repository: string | undefined, thread?: string): Promise<VariablesAnswer | undefined> {
-    const query = new URLSearchParams({ ...(repository ? { repository } : {}), ...(thread ? { thread } : {}) })
+    const query = new URLSearchParams()
+    if (repository) query.set("repository", repository)
+    if (thread) query.set("thread", thread)
     const response = await this.#call("variables.list", "GET", `${VARIABLES_PATHS.list(this.#accountId())}${query.size ? `?${query}` : ""}`, undefined, false, [404])
     if (response.status === 404) return undefined
     return VariablesAnswerSchema.parse(await response.json())
@@ -1221,7 +1223,9 @@ export class CloudAccounts {
 
   /** Deletes one variable at its scope; whether there was one. */
   async removeVariable(name: string, scope: VariableScope, where: { repository?: string; thread?: string }): Promise<boolean> {
-    const query = new URLSearchParams({ name, scope, ...(where.repository ? { repository: where.repository } : {}), ...(where.thread ? { thread: where.thread } : {}) })
+    const query = new URLSearchParams({ name, scope })
+    if (where.repository) query.set("repository", where.repository)
+    if (where.thread) query.set("thread", where.thread)
     const response = await this.#call("variables.remove", "DELETE", `${VARIABLES_PATHS.list(this.#accountId())}?${query}`)
     return VariableRemoveAnswerSchema.parse(await response.json()).removed
   }
@@ -1237,7 +1241,7 @@ export class CloudAccounts {
    * project gets: kept in the host's memory and given to the processes it starts, never shown, logged or answered.
    */
   async takeVariables(repository: string, thread?: string): Promise<VariablesTaken> {
-    const response = await this.#call("variables.take", "POST", VARIABLES_PATHS.take(this.#accountId()), { repository, ...(thread ? { thread } : {}) })
+    const response = await this.#call("variables.take", "POST", VARIABLES_PATHS.take(this.#accountId()), thread ? { repository, thread } : { repository })
     return VariablesTakenSchema.parse(await response.json())
   }
 

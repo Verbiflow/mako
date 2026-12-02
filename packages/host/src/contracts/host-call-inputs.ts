@@ -1236,12 +1236,6 @@ const inputs = {
   "mako:cloud-carried-files-decide": () => z.tuple([z.string(), z.boolean()]),
   "mako:cloud-carried-files-keep": () =>
     z.tuple([z.string(), z.string(), z.boolean()]),
-  "mako:project-variables": () => z.tuple([z.string()]),
-  "mako:project-variables-write": () =>
-    z.tuple([z.string(), z.object({ name: z.string().max(64), scope: z.enum(["thread", "project", "personal"]), value: z.string().max(4_096), thread: z.string().max(128).optional() }).strict()]),
-  "mako:project-variables-remove": () =>
-    z.tuple([z.string(), z.object({ name: z.string().max(64), scope: z.enum(["thread", "project", "personal"]), thread: z.string().max(128).optional() }).strict()]),
-  "mako:project-variables-here": () => z.tuple([z.string(), z.boolean()]),
   "mako:cloud-device-remove": () => z.tuple([z.string()]),
   "mako:cloud-devices": () => z.tuple([]),
   "mako:cloud-offer-projects": () => z.tuple([z.array(z.string())]),
@@ -2807,6 +2801,35 @@ const inputs = {
       z.string(),
       z.object({ baseBranch: z.union([z.null(), z.string()]) }),
     ]),
+  "mako:project-variables": () => z.tuple([z.string()]),
+  "mako:project-variables-here": () => z.tuple([z.string(), z.boolean()]),
+  "mako:project-variables-remove": () =>
+    z.tuple([
+      z.string(),
+      z.object({
+        name: z.string(),
+        scope: z.union([
+          z.literal("thread"),
+          z.literal("project"),
+          z.literal("personal"),
+        ]),
+        thread: z.string().optional(),
+      }),
+    ]),
+  "mako:project-variables-write": () =>
+    z.tuple([
+      z.string(),
+      z.object({
+        name: z.string(),
+        scope: z.union([
+          z.literal("thread"),
+          z.literal("project"),
+          z.literal("personal"),
+        ]),
+        value: z.string(),
+        thread: z.string().optional(),
+      }),
+    ]),
   "mako:prompt": () =>
     z.tuple([
       z.string(),
@@ -3751,10 +3774,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-carried-files", "workspaces"],
   ["mako:cloud-carried-files-decide", "workspaces"],
   ["mako:cloud-carried-files-keep", "workspaces"],
-  ["mako:project-variables", "workspaces"],
-  ["mako:project-variables-write", "workspaces"],
-  ["mako:project-variables-remove", "workspaces"],
-  ["mako:project-variables-here", "workspaces"],
   ["mako:cloud-device-remove", "usage"],
   ["mako:cloud-devices", "usage"],
   ["mako:cloud-offer-projects", "conversations"],
@@ -4012,6 +4031,10 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:project-image", "git"],
   ["mako:project-settings", "workspaces"],
   ["mako:project-settings-save", "workspaces"],
+  ["mako:project-variables", "workspaces"],
+  ["mako:project-variables-here", "workspaces"],
+  ["mako:project-variables-remove", "workspaces"],
+  ["mako:project-variables-write", "workspaces"],
   ["mako:prompt", "workspaces"],
   ["mako:provider-connection-action", "harnesses"],
   ["mako:provider-connections", "harnesses"],

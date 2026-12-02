@@ -17,6 +17,19 @@ import { hiddenValue } from "@mako/protocol/variables"
 import { holdThreadVariables, heldValues, placedVariableNames, readPlacedVariables, redactHeld, threadVariables } from "@mako/host/base/variable-values"
 import { ProjectVariables, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "@mako/host/workspaces/project-variables"
 import { applyThreadEnvironment } from "@mako/host/workspaces/thread-environment"
+import { HostMethods } from "@mako/host/transport/methods"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { AppKeySchema } from "@mako/host/contracts/thread-environments"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { z } from "zod"
+
+/** A tool's answer, as the agent's client reads it: its text parts. */
+const CallSchema = z.object({ content: z.array(z.object({ type: z.literal("text"), text: z.string() })) })
+/** A local Thread's ID, as the Thread store makes them. */
+const LOCAL_THREAD = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"
 
 const run = promisify(execFile)
 const scratch = await mkdtemp(join(tmpdir(), "mako-project-variables-"))
@@ -38,12 +51,13 @@ function memoryAccount() {
   const store: VariablesStore = {
     list: async (repository, thread) => {
       assert.ok(repository === undefined || repository === REPOSITORY)
-      const variables = [...kept.values()].map((each) => each.listing).filter((listing) => listing.scope !== "thread" || thread === "*" || listing.thread === thread)
-      return { variables: structuredClone(variables), ...(repository ? { local: { devices: [...here] } } : {}) }
+      const variables = structuredClone([...kept.values()].map((each) => each.listing).filter((listing) => listing.scope !== "thread" || thread === "*" || listing.thread === thread))
+      return repository ? { variables, local: { devices: [...here] } } : { variables }
     },
     put: async (put) => {
       puts.push(structuredClone(put))
-      const listing: VariableListing = { name: put.name, scope: put.scope, ...(put.thread ? { thread: put.thread } : {}), updatedAt: Date.now(), updatedBy: { kind: "device", name: "Test Mac" } }
+      const listing: VariableListing = { name: put.name, scope: put.scope, updatedAt: Date.now(), updatedBy: { kind: "device", name: "Test Mac" } }
+      if (put.thread) listing.thread = put.thread
       kept.set(key(put.name, put.scope, put.thread), { listing, value: put.value })
       return structuredClone(listing)
     },
@@ -76,9 +90,8 @@ function variablesFor(account: ReturnType<typeof memoryAccount>, now = () => Dat
   return new ProjectVariables({ git, account: async () => ({ store: account.store, device: DEVICE }), repositoryOf: async () => REPOSITORY, now })
 }
 
-/** Nothing in `value`, however deep, holds any of the test's values. */
-function holdsNoValue(value: unknown, what: string) {
-  const text = JSON.stringify(value)
+/** Nothing in `text` (a view, an answer, an update as JSON) holds any of the test's values. */
+function holdsNoValue(text: string, what: string) {
   for (const secret of Object.values(VALUES)) assert.ok(!text.includes(secret), `${what} holds a value`)
 }
 
@@ -89,7 +102,7 @@ test("Settings' view lists names, scopes and writers, marks what a project's own
   await variables.write(root, { name: "API_TOKEN", scope: "personal", value: VALUES.personal })
   let view = await variables.write(root, { name: "API_TOKEN", scope: "project", value: VALUES.project })
   view = await variables.write(root, { name: "API_TOKEN", scope: "thread", thread: "t-1", value: VALUES.thread })
-  holdsNoValue(view, "the view")
+  holdsNoValue(JSON.stringify(view), "the view")
   assert.deepEqual(view.variables.map((row) => [row.scope, row.overridden]), [["thread", undefined], ["project", undefined], ["personal", "project"]])
   assert.equal(view.repository, REPOSITORY)
   assert.equal(view.here, false)
@@ -100,22 +113,24 @@ test("Settings' view lists names, scopes and writers, marks what a project's own
   assert.deepEqual(view.variables.map((row) => row.scope), ["project", "personal"])
 })
 
-test("the window's methods answer views, and none of them a value", async () => {
+test("the window's methods, through the host's method table and its argument schemas, answer views, and none of them a value", async () => {
   const account = memoryAccount()
   const variables = variablesFor(account)
   const root = await checkout()
-  const handlers = new Map<string, (...args: unknown[]) => unknown>()
-  declareProjectVariablesMethods({ handle: (channel: string, listener: (...args: unknown[]) => unknown) => void handlers.set(channel, listener) } as never, variables)
-  assert.deepEqual([...handlers.keys()].sort(), ["mako:project-variables", "mako:project-variables-here", "mako:project-variables-remove", "mako:project-variables-write"])
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb() {}, declaring: async () => {}, work: unwatchedWork })
+  declareProjectVariablesMethods(methods, variables)
   const answers = [
-    await handlers.get("mako:project-variables-write")!(root, { name: "SHOP_KEY", scope: "project", value: VALUES.project }),
-    await handlers.get("mako:project-variables-write")!(root, { name: "SHOP_KEY", scope: "project", value: VALUES.replaced }),
-    await handlers.get("mako:project-variables")!(root),
-    await handlers.get("mako:project-variables-here")!(root, true),
-    await handlers.get("mako:project-variables-remove")!(root, { name: "SHOP_KEY", scope: "project" }),
+    await methods.invoke("mako:project-variables-write", [root, { name: "SHOP_KEY", scope: "project", value: VALUES.project }]),
+    await methods.invoke("mako:project-variables-write", [root, { name: "SHOP_KEY", scope: "project", value: VALUES.replaced }]),
+    await methods.invoke("mako:project-variables", [root]),
+    await methods.invoke("mako:project-variables-here", [root, true]),
+    await methods.invoke("mako:project-variables-remove", [root, { name: "SHOP_KEY", scope: "project" }]),
   ]
-  for (const [index, answer] of answers.entries()) holdsNoValue(answer, `answer ${index}`)
-  assert.throws(() => handlers.get("mako:project-variables-write")!(root, { name: "A", scope: "project", value: "v", extra: VALUES.project }), "a write takes only its own fields")
+  for (const [index, answer] of answers.entries()) holdsNoValue(answer ?? "", `answer ${index}`)
+  assert.equal(account.puts.length, 2)
+  await methods.invoke("mako:project-variables-write", [root, { name: "EXTRA", scope: "project", value: "a-value-of-its-own", extra: VALUES.project }])
+  holdsNoValue(JSON.stringify(account.puts.at(-1)), "a write's own fields: anything more is left out before it reaches the account")
+  await assert.rejects(methods.invoke("mako:project-variables-write", [root, { name: "A", scope: "project", value: "x".repeat(4_097) }]))
 })
 
 test("a Thread here of a project turned on gets the values in its processes' environment; off, none", async () => {
@@ -125,15 +140,15 @@ test("a Thread here of a project turned on gets the values in its processes' env
   const root = await checkout()
   await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.project })
   await variables.write(root, { name: "MY_KEY", scope: "personal", value: VALUES.personal })
-  await variables.prepare(root, "t-local")
-  assert.deepEqual(threadVariables("t-local"), {}, "off for this Mac: nothing is taken")
+  await variables.prepare(root, LOCAL_THREAD)
+  assert.deepEqual(threadVariables(LOCAL_THREAD), {}, "off for this Mac: nothing is taken")
   assert.equal(account.takes(), 0)
 
   await variables.setHere(root, true)
-  await variables.prepare(root, "t-local")
-  assert.deepEqual(threadVariables("t-local"), { MY_KEY: VALUES.personal, SHOP_KEY: VALUES.project })
+  await variables.prepare(root, LOCAL_THREAD)
+  assert.deepEqual(threadVariables(LOCAL_THREAD), { MY_KEY: VALUES.personal, SHOP_KEY: VALUES.project })
   const env: NodeJS.ProcessEnv = {}
-  applyThreadEnvironment(env, { thread: "t-local" as never, app: "folder-0000000000000000" as never, host: "shop.thread.localhost", port: 20_000, ports: 10, dataDir: join(scratch, "data"), values: { PORT: "20000", SHOP_KEY: "the recipe's own" } })
+  applyThreadEnvironment(env, { thread: ThreadIdSchema.parse(LOCAL_THREAD), app: AppKeySchema.parse("folder-0000000000000000"), host: "shop.thread.localhost", port: 20_000, ports: 10, dataDir: join(scratch, "data"), values: { PORT: "20000", SHOP_KEY: "the recipe's own" } })
   assert.equal(env.MY_KEY, VALUES.personal)
   assert.equal(env.SHOP_KEY, "the recipe's own", "the recipe's values win a name they share")
   assert.equal(env.MAKO_THREAD_VARIABLES, "MY_KEY,SHOP_KEY")
@@ -142,16 +157,16 @@ test("a Thread here of a project turned on gets the values in its processes' env
   applyThreadEnvironment(nested, undefined)
   assert.equal(nested.MY_KEY, undefined)
 
-  await variables.prepare(root, "t-local")
+  await variables.prepare(root, LOCAL_THREAD)
   assert.equal(account.takes(), 1, "a burst of starts takes once")
   await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.replaced })
   clock += 10_000
-  await variables.prepare(root, "t-local")
-  assert.equal(threadVariables("t-local").SHOP_KEY, VALUES.replaced, "a replaced value reaches the next process")
+  await variables.prepare(root, LOCAL_THREAD)
+  assert.equal(threadVariables(LOCAL_THREAD).SHOP_KEY, VALUES.replaced, "a replaced value reaches the next process")
 
   await variables.setHere(root, false)
-  await variables.prepare(root, "t-local")
-  assert.deepEqual(threadVariables("t-local"), {}, "turned off, it holds none")
+  await variables.prepare(root, LOCAL_THREAD)
+  assert.deepEqual(threadVariables(LOCAL_THREAD), {}, "turned off, it holds none")
 })
 
 test("every held value is hidden in a conversation's updates, however deep, and an update without one is the same object", () => {
@@ -160,7 +175,7 @@ test("every held value is hidden in a conversation's updates, however deep, and 
   const hidden = redactHeld(update)
   assert.equal(hidden.input.command, `psql --password ${hiddenValue("DB_PASSWORD")}`)
   assert.equal(hidden.output[0]!.text, `ok ${hiddenValue("DB_PASSWORD")} abc`, "a value too short to hide stays")
-  holdsNoValue(hidden, "the hidden update")
+  holdsNoValue(JSON.stringify(hidden), "the hidden update")
   const plain = { kind: "text", text: "nothing secret here" }
   assert.equal(redactHeld(plain), plain)
   assert.ok(heldValues().some((each) => each.name === "DB_PASSWORD"))
@@ -187,12 +202,15 @@ test("the agents' environment_variables tool answers names and scopes, never a v
   await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.project })
   await variables.write(root, { name: "MY_KEY", scope: "personal", value: VALUES.personal })
   await variables.write(root, { name: "SHOP_KEY", scope: "personal", value: VALUES.replaced })
-  const tools = new Map<string, (input: unknown) => Promise<{ content: Array<{ text: string }> }>>()
-  const server = { registerTool: (name: string, _spec: unknown, handler: (input: unknown) => Promise<{ content: Array<{ text: string }> }>) => void tools.set(name, handler) }
-  registerVariableTools(server as never, { onMachine: false, cwd: () => root, variables }, () => "c-1")
-  const answer = await tools.get("environment_variables")!({})
+  const server = new McpServer({ name: "mako-test", version: "1" })
+  registerVariableTools(server, { onMachine: false, cwd: () => root, variables }, () => "c-1")
+  const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair()
+  const client = new Client({ name: "test", version: "1" })
+  await Promise.all([server.connect(serverEnd), client.connect(clientEnd)])
+  after(() => client.close())
+  const answer = CallSchema.parse(await client.callTool({ name: "environment_variables", arguments: {} }))
   const text = answer.content.map((part) => part.text).join("\n")
-  holdsNoValue(answer, "the tool's answer")
+  holdsNoValue(JSON.stringify(answer), "the tool's answer")
   assert.match(text, /SHOP_KEY \(this project's\)/)
   assert.match(text, /MY_KEY \(the person's own\)/)
   assert.ok(!/SHOP_KEY \(the person's own\)/.test(text), "a name the project overrides is listed once, as the project's")
