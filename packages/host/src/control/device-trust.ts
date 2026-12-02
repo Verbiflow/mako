@@ -35,6 +35,8 @@ import type { DeviceKey, DeviceKeys } from "./device-key.js"
 const DAY_MS = 86_400_000
 /** A Thread the person refused isn't asked about again for this long. */
 const DENIED_MS = DAY_MS
+/** How long a call waits on the person's answer, inside its own minute. */
+const ASK_WAIT_MS = 45_000
 /** An ask nobody answered stays answerable from Settings for this long. */
 const ASK_KEPT_MS = 10 * 60_000
 /** A pairing's code may be typed wrong this many times before the pairing ends. */
@@ -370,7 +372,9 @@ export class DeviceTrustHost {
   async #ask(scope: Pending["scope"], call: TrustCheck, facts: TrustFacts): Promise<"thread" | "apex" | "deny" | undefined> {
     const key = `${scope.via}:${scope.thread}`
     const held = this.#pending.get(key)
-    if (held && held.until > this.#now()) return held.answered
+    // The call waits inside its own minute; the ask stays answerable from Settings after it.
+    const within = (answered: Promise<"thread" | "apex" | "deny" | undefined>) => Promise.race([answered, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ASK_WAIT_MS).unref())])
+    if (held && held.until > this.#now()) return within(held.answered)
     const place = call.via.startsWith("cloud:") ? "the cloud" : await this.#nameOf(call.via.slice(call.via.indexOf(":") + 1))
     let answer!: Pending["answer"]
     const answered = new Promise<"thread" | "apex" | "deny" | undefined>((resolve) => {
@@ -394,9 +398,7 @@ export class DeviceTrustHost {
     void prompt?.then((said) => {
       if (said === "thread" || said === "apex" || said === "deny") void this.#answer(view.id, said)
     }, () => undefined)
-    // The call waits inside its own minute; the ask stays answerable from Settings after it.
-    const waited = await Promise.race([answered, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 45_000).unref())])
-    return waited
+    return within(answered)
   }
 
   async #nameOf(device: string): Promise<string> {
