@@ -1436,10 +1436,25 @@ its profile written with its Session before its harness starts, `LiveStartOption
 (`apex` tool, `create`). Back to a Thread (`demote`) drops the profile and keeps its files and the Fins it started;
 the Threads moved into it are their own again (`ThreadStore.releaseEdge`, `origin: attached` only).
 Move into Apex (`gather`, a Thread's menu, a drag onto the Apex's row, `apex gather`) writes an `attached` edge for
-an existing top-level Thread in the Apex's folder: one Apex per Thread, and each refusal said in Mako's words
-(`gatherWords`: a Fin of a Fin, an Apex itself, archived, another folder, another Apex's, another device, or wider
-access, which moves in at the Apex's access once the person confirms). The Apex hears who joined once, as Mako's
-note after its turn (the `apex` service actor). `hand` gives one of its Fins to another Apex the same way.
+an existing top-level Thread: one Apex per Thread, and each refusal said in Mako's words (`gatherWords`: a Fin of a
+Fin, an Apex itself, archived, another Apex's, another device, not yet run here). The Apex is a deliberate one or any
+top-level Thread that leads Fins, named by its Thread's title; any Apex row of this device's is a drop target
+(`data-apex-drop`, `tab-drag.ts`), lit `--fill-selected` while a Thread that can move (not an Apex, not archived) is
+over it, and Esc puts the drag back. Only what changes who reads the Thread asks the person (`gatherNeedsConfirm`): a
+Thread of another project (`other-folder`), which once confirmed keeps working in its own folder while its Apex and
+that Apex's Fins read it. Wider access than the Apex's is lowered to it (`asked.access`): the person's move goes in at
+once and its toast says so; an agent's `gather` or `hand` names it and passes `confirm` once the person agreed. The
+Apex hears who joined, once per move (keyed by the edge's time, so a Thread taken out and moved in again is news
+again), as Mako's note after its turn (the `apex` service actor, `joinedNote`), and from then on the Thread's turns
+report to it as any Fin's do. `hand` gives one of its Fins to another Apex the same way. Remove from Apex
+(`mako:apex-release`, `Apexes.release`, the right-click menu of a Fin's row under its Apex in the rail and in its
+Overview, `FinContextMenu`) lets a Fin go: one moved in, filed, linked or started; never a harness's own subagent
+(`discovered`, its Apex's process) nor one placed on or led from another device, whose record it is there. Its edge
+goes (`ThreadStore.releaseEdge`), so it's a Thread of its own in every device's list again (the host's rows drop a
+child, `childThread`, and the Apex's row its Fin), its Apex hears it left (`releasedNote`) and its turns no longer
+reach it; the router doesn't offer it as Part of that Apex again, and the toast's Undo moves it back.
+`test-apexes.ts` holds the rules, `test-apex-adopt-ui.mjs` the drag and the menu by trusted input on the mock desk,
+and `prove-apex-adopt.ts` all of it on a real host in a scratch home, OpenCode answered by the scripted model.
 Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the folder (`<user root>/rule-layers.json`),
 the Apex's own and its Fins' (a Fin reads its Apex's Fin rules each turn, never the Apex's own); the person's rules
 for every Apex and every Fin stay their own lines. Each layer is a standing line of Mako's note (`ruleLayerLines`,

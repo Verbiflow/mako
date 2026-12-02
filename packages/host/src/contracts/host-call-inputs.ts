@@ -917,6 +917,7 @@ const inputs = {
         purpose: z.union([z.null(), z.string()]).optional(),
       }),
     ]),
+  "mako:apex-release": () => z.tuple([z.string()]),
   "mako:apex-route": () =>
     z.tuple([
       z.object({
@@ -3594,6 +3595,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-plan-read", "conversations"],
   ["mako:apex-plan-save", "conversations"],
   ["mako:apex-promote", "conversations"],
+  ["mako:apex-release", "conversations"],
   ["mako:apex-route", "conversations"],
   ["mako:apex-rule-save", "conversations"],
   ["mako:apex-rules-read", "conversations"],
