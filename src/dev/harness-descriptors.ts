@@ -2026,9 +2026,8 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         "reason": "Mako does not read the Google billing balance."
       },
       "limitSwitch": {
-        "state": "absent",
-        "by": "mako",
-        "reason": "Mako reads no account limit windows: agy 1.5.22's `agy usage` reads a Google sign-in's quota and refuses a Gemini API key, and Mako hasn't seen its output yet. A turn Gemini refused for a quota or rate limit reads as that limit, with its window and reset where the error names them."
+        "state": "implemented",
+        "via": "The Google sign-in's five-hour and weekly quota for each model group from `agy usage --json` (its shape read from agy 1.5.22's binary, not yet from a signed-in run), and a refused turn's quota or rate-limit error, with its window and reset where the error names them. A Gemini API key has no quota for agy to read."
       },
       "toolSpend": {
         "state": "absent",
