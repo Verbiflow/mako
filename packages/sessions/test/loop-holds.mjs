@@ -353,7 +353,7 @@ try {
     const version = raw.prepare("INSERT INTO versions (unit, seq, kind, at, size, digest, chunks, captured_at) VALUES (?, 0, 'replace', 0, 1, x'00', x'', 0)")
     const listed = raw.prepare("INSERT INTO session_units (session, unit) VALUES (?, ?)")
     for (let n = 0; n < 150_000; n++) {
-      const { id } = unit.get(`devin-cli\trow\tmessage_nodes\t{"node_id":${n},"session_id":"other-${n % 500}"}`)
+      const { id } = unit.get(`devin-cli:sessions.db\trow\tmessage_nodes\t{"session_id":"other-${n % 500}","node_id":{"int":"${n}"}}`)
       version.run(id)
       listed.run(others, id)
     }
