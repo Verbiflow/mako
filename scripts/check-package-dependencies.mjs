@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import { builtinModules } from "node:module"
 import { join } from "node:path"
 import ts from "typescript"
+import { z } from "zod"
 
 /**
  * Each package under packages/ installs on its own, where the app's dependencies aren't there to borrow: every package
@@ -45,10 +46,14 @@ for (const folder of (await readdir("packages")).sort()) {
  * `@bufbuild/protobuf` shipped only as the Cursor SDK's own dependency until SDK 1.5 dropped it.
  */
 const app = JSON.parse(await readFile("package.json", "utf8"))
+/** A `build.files` entry that copies a folder in; the others are glob strings. */
+const CopiedFolder = z.object({ from: z.string(), to: z.string() })
 const shipped = new Map()
-for (const entry of app.build.files)
-  if (typeof entry === "object" && entry.from.startsWith("packages/"))
-    shipped.set(JSON.parse(await readFile(join(entry.from, "package.json"), "utf8")).name, entry.from)
+for (const entry of app.build.files) {
+  const copied = CopiedFolder.safeParse(entry)
+  if (copied.success && copied.data.from.startsWith("packages/"))
+    shipped.set(JSON.parse(await readFile(join(copied.data.from, "package.json"), "utf8")).name, copied.data.from)
+}
 for (const [name, root] of shipped) {
   if (app.dependencies[name]) continue
   const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"))
