@@ -55,7 +55,7 @@ export function VariablesPart({ root }: { root: string }) {
         <Row>
           <div className="flex items-center gap-3">
             <p className="min-w-0 flex-1 text-label leading-relaxed text-muted-foreground">Your account keeps a project&apos;s secrets and settings, encrypted, and gives them to its Threads wherever they run.</p>
-            <Action tone="outline" onClick={() => void cloudAccount.signIn()}>Sign in</Action>
+            <Action tone="tonal" onClick={() => void cloudAccount.signIn()}>Sign in</Action>
           </div>
         </Row>
       </Part>
@@ -155,7 +155,7 @@ function VariableRow({ root, row, busy }: { root: string; row: ProjectVariableRo
           <Action size="xs" className="text-muted-foreground" onClick={() => setMode("view")}>Keep</Action>
           <Action
             size="xs"
-            tone="outline"
+            tone="tonal"
             className="text-negative"
             data-variable-action="delete-confirm"
             disabled={working}

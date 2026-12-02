@@ -246,7 +246,7 @@ export function SignInCard({ signIn, label, who }: { signIn: AccountSignIn; labe
           {login?.url ? (
             <>
               <Action
-                tone="outline"
+                tone="tonal"
                 size="xs"
                 title={host ? `Opens ${host}` : undefined}
                 onClick={() => accountActions.openSignInPage()}

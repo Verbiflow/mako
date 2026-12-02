@@ -40,7 +40,7 @@ export function PlanDocumentView({ document, of }: { document: ViewerDocument; o
   const preview = document.renderMode === "preview"
   return (
     <TranscriptSourceContext value={of.source}>
-      <div className="flex h-8 shrink-0 items-center gap-1 border-b border-hairline px-2">
+      <div className="flex h-8 shrink-0 items-center gap-1 px-2">
         <span className="min-w-0 flex-1 truncate px-1 text-label text-faint" title={title}>
           {state.awaiting && !state.built ? "Proposed plan" : state.label}
         </span>
@@ -53,7 +53,7 @@ export function PlanDocumentView({ document, of }: { document: ViewerDocument; o
         <PlanMenu plan={plan} state={state} onBuild={build} building={building !== null} />
         {!state.superseded && state.ready ? (
           <>
-            <Action size="xs" tone="outline" disabled={building !== null} onClick={() => build("new")}>
+            <Action size="xs" tone="tonal" disabled={building !== null} onClick={() => build("new")}>
               <SendIcon />
               {building === "new" ? "Opening…" : "Build in new session"}
             </Action>
@@ -67,7 +67,7 @@ export function PlanDocumentView({ document, of }: { document: ViewerDocument; o
         ) : null}
       </div>
       {state.superseded && latest ? (
-        <div className="flex shrink-0 items-center gap-2 border-b border-hairline bg-raised/50 px-3 py-1.5 text-label text-muted-foreground">
+        <div className="flex shrink-0 items-center gap-2 bg-raised/50 px-3 py-1.5 text-label text-muted-foreground">
           <span className="min-w-0 flex-1 truncate">A newer revision of this plan follows: {proposedPlanTitle(latest.text)}</span>
           <Action size="xs" tone="quiet" onClick={() => openPlanTab(of.source, latest)}>
             Open newest

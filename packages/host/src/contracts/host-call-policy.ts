@@ -246,6 +246,9 @@ const reads = [
   "mako:project-variables",
   /** A project's Setup: what each place reads of itself and what the broker grants, read, never changed. */
   "mako:setup",
+  /** A project's setup in Settings › Projects › Environment, and one cloud build's log: read, never changed. */
+  "mako:environment-setup",
+  "mako:environment-setup-log",
   /** Who the account's own GitHub token belongs to, read from the cloud; never the token. */
   "mako:github-token",
   /** A project's cloud access as the account keeps it: roles and identities, never a credential. */
@@ -482,6 +485,8 @@ const replays = [
   "mako:project-variables-write",
   "mako:project-variables-remove",
   "mako:project-variables-here",
+  /** Asking for the snapshot to be made again while one is made is the same build. */
+  "mako:environment-setup-rebuild",
   /** The same token saved twice is kept once; removing it twice leaves it off. */
   "mako:github-token-save",
   "mako:github-token-remove",

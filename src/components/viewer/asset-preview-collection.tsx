@@ -45,11 +45,11 @@ export function AssetPreviewCollection<T extends PreviewAsset>({ items, render, 
   return <div ref={host} data-asset-collection className={`not-prose my-3 min-w-0 text-ui ${className ?? ""}`}>
     <div className="flex flex-wrap gap-2" aria-label="Attachments">
       {items.map(item => <div key={item.id} className="group relative min-w-0 max-w-full">
-        <button type="button" aria-label={`Show ${item.name}`} aria-pressed={id === item.id} data-copy-file={item.path} data-asset-selected={id === item.id} onClick={() => setSelected(id === item.id ? null : item.id)} className={`asset-surface pressable flex h-11 max-w-full items-center gap-2.5 border px-3 text-left ${id === item.id ? "border-border bg-fill-selected text-foreground" : "border-hairline bg-surface text-muted-foreground hover:bg-fill-hover hover:text-foreground"}`}>
+        <button type="button" aria-label={`Show ${item.name}`} aria-pressed={id === item.id} data-copy-file={item.path} data-asset-selected={id === item.id} onClick={() => setSelected(id === item.id ? null : item.id)} className={`asset-surface pressable flex h-11 max-w-full items-center gap-2.5 px-3 text-left ${id === item.id ? "bg-fill-selected text-foreground" : "bg-fill-hover text-muted-foreground hover:text-foreground"}`}>
           <FileIcon path={item.name} mimeType={item.mimeType} className="size-4 shrink-0" />
           <span className="max-w-52 truncate text-label font-medium">{item.caption ?? item.name}</span>
         </button>
-        {onRemove ? <button type="button" aria-label={`Remove ${item.name}`} onClick={() => onRemove(item.id)} className="asset-surface pressable absolute -right-1 -top-1 grid size-5 place-items-center border border-hairline bg-popover text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"><XIcon className="size-3" /></button> : null}
+        {onRemove ? <button type="button" aria-label={`Remove ${item.name}`} onClick={() => onRemove(item.id)} className="asset-surface pressable absolute -right-1 -top-1 grid size-5 place-items-center bg-popover shadow-(--elevation-card) text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"><XIcon className="size-3" /></button> : null}
       </div>)}
     </div>
     {asset ? <AssetPreviewContext value={owner}><div key={asset.id} className="mt-2 [&>[data-inline-file-preview]]:my-0 [&>[data-inline-document]]:my-0">{render(asset)}</div></AssetPreviewContext> : null}

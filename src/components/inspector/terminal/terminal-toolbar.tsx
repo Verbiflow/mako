@@ -23,7 +23,7 @@ export function TerminalToolbar() {
     <div
       role="toolbar"
       aria-label="Terminal actions"
-      className="flex h-full shrink-0 items-stretch border-l border-hairline"
+      className="flex h-full shrink-0 items-stretch"
     >
       <button
         type="button"

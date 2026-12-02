@@ -313,7 +313,7 @@ function Cloud({ settings }: { settings: ProjectSettingsView | null }) {
               <span className="block text-ui font-medium text-foreground">Cloud access</span>
               <span className="mt-0.5 block text-label leading-relaxed text-muted-foreground">AWS, Google Cloud, Azure and Vault roles its cloud Threads sign in as, with 15-minute credentials.</span>
             </span>
-            <Action size="sm" tone="outline" data-project-cloud-access onClick={() => openCloudAccess(`https://github.com/${cloud}`)}>
+            <Action size="sm" tone="tonal" data-project-cloud-access onClick={() => openCloudAccess(`https://github.com/${cloud}`)}>
               Open
             </Action>
           </div>
@@ -362,7 +362,7 @@ function CloneInto() {
                 Use recent projects' folder
               </Action>
             ) : null}
-            <Action tone="outline" size="sm" data-clone-into onClick={() => void chooseCloneInto()}>
+            <Action tone="tonal" size="sm" data-clone-into onClick={() => void chooseCloneInto()}>
               Choose…
             </Action>
           </div>

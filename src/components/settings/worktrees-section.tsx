@@ -138,7 +138,7 @@ export function WorktreesSection() {
                 {worktrees.length ? `${plural(worktrees.length, "worktree")} · ${formatBytes(measured)} of their own files` : ""}
               </span>
               <Action
-                tone="outline"
+                tone="tonal"
                 size="xs"
                 disabled={busy || landed.length === 0}
                 title="Removes worktrees whose work is on their project's branch, or that never made a commit, when removing them loses nothing and nothing runs in them"

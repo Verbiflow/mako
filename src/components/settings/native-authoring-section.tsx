@@ -158,7 +158,7 @@ function EntryRow({ view, source, entry, plan }: { view: AuthoringView; source: 
           {run ? <p className="mt-0.5 truncate font-mono text-label text-muted-foreground" title={run}>{run}</p> : null}
         </div>
         {view.operations.trust.supported && writable && entry.trust && entry.trust.state !== "trusted" && entry.trust.state !== "managed" ? (
-          <Action size="xs" tone="outline" disabled={busy || editing} onClick={() => void authoring.preview({ kind: "trust", entryId: entry.id })}>Trust</Action>
+          <Action size="xs" tone="tonal" disabled={busy || editing} onClick={() => void authoring.preview({ kind: "trust", entryId: entry.id })}>Trust</Action>
         ) : null}
         {view.operations.edit.supported && writable && editableDraft(entry) ? (
           <Action size="xs" disabled={busy || editing} onClick={() => { const draft = editableDraft(entry); if (draft) authoring.edit({ mode: "edit", entryId: entry.id, draft }) }}>Edit</Action>

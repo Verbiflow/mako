@@ -79,13 +79,13 @@ export function OriginalDialog({ entries, onClose }: { entries: readonly Recorde
           target?.focus()
         }}
         className="flex h-[min(80vh,760px)] w-[calc(100vw-32px)] max-w-content flex-col overflow-hidden p-0">
-        <div className="flex h-11 shrink-0 items-center gap-3 border-b border-hairline pr-3 pl-4">
+        <div className="flex h-11 shrink-0 items-center gap-3 pr-3 pl-4">
           <DialogTitle className="shrink-0">Original</DialogTitle>
           {recordFile(current) ? <FilePath file={recordFile(current)!} /> : <div className="flex-1" />}
         </div>
         <div className={cn("grid min-h-0 flex-1", listed ? "grid-cols-[208px_minmax(0,1fr)]" : "grid-cols-1")}>
           {listed ? (
-            <div ref={list} role="listbox" aria-label="Entries" onKeyDown={step} className="min-h-0 overflow-y-auto border-r border-hairline p-1.5">
+            <div ref={list} role="listbox" aria-label="Entries" onKeyDown={step} className="min-h-0 overflow-y-auto bg-shell/55 p-1.5">
               {entries.map((each) => {
                 const key = keyOf(each)
                 const chosen = key === keyOf(current)
@@ -225,7 +225,7 @@ function RowView({ table, rowKey, columns }: { table: string; rowKey: Readonly<R
   const long = all.filter((column) => !short.includes(column))
   return (
     <div className="flex flex-col gap-2">
-      <div className="border border-hairline px-3 py-2">
+      <div className="bg-raised px-3 py-2">
         <p className="pb-1 text-label text-muted-foreground">{table} · {keyWords(rowKey)}</p>
         <dl className="grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-4 gap-y-0.5 font-mono text-label">
           {short.map(([column, value]) => (
@@ -274,7 +274,7 @@ function SourceBlock({ head, text }: { head: string; text: string }) {
         </div>
         <HighlightedCode source={shown} language={formatted !== undefined ? "json" : "text"} streaming={false} />
         {shown.length < source.length ? (
-          <button type="button" className="pressable w-full border-t border-hairline py-1.5 text-label text-muted-foreground hover:text-foreground" onClick={() => setWhole(true)}>
+          <button type="button" className="pressable w-full py-1.5 text-label text-muted-foreground hover:text-foreground" onClick={() => setWhole(true)}>
             Show all {formatBytes(source.length)}
           </button>
         ) : null}

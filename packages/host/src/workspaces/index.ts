@@ -1,3 +1,4 @@
+import { RecipeRefresh } from "./setup-runs.js"
 import type { PriorityClass } from "../contracts/leases.js"
 import { AppDataRetention } from "./app-data-retention.js"
 import { ColdWorktrees, type ColdAccount } from "./cold-worktrees.js"
@@ -91,7 +92,9 @@ export { ProjectMissingError } from "./worktree-reattach.js"
 export { CloudCarriedFiles, declareCarriedFilesMethods } from "./cloud-carried-files.js"
 export { ProjectVariables, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "./project-variables.js"
 export { declareSetupMethods, SetupViews, type SetupViewDeps } from "./setup-view.js"
-export { projectRecipe, readProjectRecipe, type ProjectRecipeRead } from "./thread-recipe.js"
+export { projectRecipe, readProjectRecipe, recipePath, type ProjectRecipeRead } from "./thread-recipe.js"
+export { failedWords, RecipeRefresh, runBaseSetup, type BaseSetup, type SetupRun } from "./setup-runs.js"
+export { declareEnvironmentSetupMethods, EnvironmentSetups } from "./environment-setup.js"
 export { answeredElsewhere, elsewhereRefusal, type ElsewhereFolder } from "./elsewhere.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"
@@ -146,6 +149,8 @@ export interface Workspaces {
   cold: ColdWorktrees | null
   /** The recipe Mako keeps for each project, one file per repository, outside every checkout. */
   recipes: string | undefined
+  /** Each checkout's last run of its recipe's refresh steps, one at a time per checkout. */
+  refresh: RecipeRefresh
   /** Where recipes run here: this computer or a cloud machine. */
   where: RecipeWhere | undefined
   /** Whose app a key is, in words: a Worktree Thread's, or a folder's that Threads share. */
@@ -483,6 +488,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       resolves: (repoRoot, ref) => worktrees.resolves(repoRoot, ref),
     } : null,
     recipes,
+    refresh: new RecipeRefresh({ root: join(deps.dataRoot, "refresh") }),
     retention,
     scratch,
     threadData,
@@ -629,6 +635,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     ...(deps.leaseOf && { leaseOf: deps.leaseOf }),
     traces: new TraceRefresh(),
     recipesRoot: workspaces.recipes,
+    refresh: workspaces.refresh,
     where: workspaces.where,
     hasSecret: deps.hasSecret,
     recipes: deps.recipes,

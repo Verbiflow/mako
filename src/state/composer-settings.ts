@@ -429,6 +429,39 @@ export function cycleComposerRole(role: "reasoning" | "speed"): string | null {
   )
 }
 
+/** A model's reasoning setting that can be changed here: its levels in the provider's order, lowest first. */
+function reasoningLevels(model: SessionModel | undefined): { id: string; values: SettingValue[]; start: SettingValue | undefined } | undefined {
+  const option = model?.options.find((entry) => entry.role === "reasoning" && entry.disabledReason === undefined)
+  if (!option) return undefined
+  const values: SettingValue[] = option.kind === "boolean" ? [false, true] : option.kind === "select" ? option.values.map((choice) => choice.value) : []
+  return values.length > 1 ? { id: option.id, values, start: optionDefault(option) } : undefined
+}
+
+/**
+ * The model picker's ←/→ on a model's row: that model's reasoning one level down (`-1`) or up (`1`) on `target`. A
+ * model `target` doesn't run yet becomes its model first, then steps from the level it starts on. True when the model
+ * or its level changed; false when nothing could (the model has no levels to change, or none that way), so the key is
+ * left to the menu.
+ */
+export function stepComposerReasoning(target: ComposerTarget, model: string, step: -1 | 1, profile?: HarnessProfile): boolean {
+  const before = composerSettingsInput(target, profile)
+  const switching = before.model?.id !== model
+  if (switching) {
+    const catalog = profile ?? providerStore.get().contexts[providerProfileKey(target.harness, target.cwd)] ?? providerStore.get().profiles[target.harness]
+    if (!reasoningLevels(modelByIdentity(catalog?.models ?? [], model))) return false
+    chooseComposerModel(target, model)
+  }
+  const { model: running, resolved } = switching ? composerSettingsInput(target, profile) : before
+  const levels = reasoningLevels(running)
+  if (!levels) return switching
+  const current = resolved.settings.options?.[levels.id] ?? levels.start
+  const at = levels.values.findIndex((value) => String(value) === String(current))
+  const next = levels.values[at === -1 ? (step > 0 ? 0 : levels.values.length - 1) : at + step]
+  if (next === undefined) return switching
+  chooseComposerOption(target, levels.id, next)
+  return true
+}
+
 /**
  * What a new conversation in `harness` starts on, as Settings shows it: the
  * provider's defaults under the saved preference, with no workspace's

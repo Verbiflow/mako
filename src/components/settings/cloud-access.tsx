@@ -276,7 +276,7 @@ function CloudRow({ kind, client, repository, facts, project, target, apexes, on
               <Action size="xs" className="text-muted-foreground" disabled={mode !== "idle"} onClick={() => setMode("confirming")}>Disconnect</Action>
             </span>
           ) : mode === "setting-up" ? null : (
-            <Action size="xs" tone="outline" disabled={!facts} data-cloud-connect={kind} onClick={() => setMode("setting-up")}>Connect</Action>
+            <Action size="xs" tone="tonal" disabled={!facts} data-cloud-connect={kind} onClick={() => setMode("setting-up")}>Connect</Action>
           )}
         </div>
         {target && test ? <TestOutcome test={test} target={target} /> : null}

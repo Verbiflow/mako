@@ -50,7 +50,7 @@ export function DesktopPermissions({ permissions, onAllow, onRemove }: { permiss
             <div className="flex shrink-0 items-center gap-3">
               {copy.status ? <span className="text-label text-muted-foreground">{copy.status}</span> : null}
               {copy.action ? (
-                <Action tone="outline" onClick={copy.action === "allow" ? onAllow : onRemove}>
+                <Action tone="tonal" onClick={copy.action === "allow" ? onAllow : onRemove}>
                   {copy.label}
                 </Action>
               ) : null}

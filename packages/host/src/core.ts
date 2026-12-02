@@ -44,7 +44,7 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, projectKey, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, ProjectVariables, declareProjectVariablesMethods, readProjectRecipe, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, projectKey, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, declareEnvironmentSetupMethods, EnvironmentSetups, ProjectVariables, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
 import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
@@ -62,7 +62,7 @@ import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
 import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, callGateAnswer, CallNotes, heldAnswer, HookCall, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudSignIn, CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
-import type { CarriedFile } from "./contracts/machine-agent.js"
+import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
 import { machineOffer, presentMachine, processMachine } from "./base/machine.js"
 import { hostPlatform, nodePlatform, onLinux, onMac, onWindows } from "./base/platform.js"
@@ -205,8 +205,10 @@ export interface Core {
   machineSaves: { working(busy: boolean): void; settle(why: string): Promise<void> } | undefined
   /** On a cloud machine: its recordings and artifacts, held to their caps. */
   machineArtifacts: MachineArtifacts | undefined
-  /** On a project base's builder: what a start in `path` does first, done before its snapshot. */
-  prepareFolder(path: string): Promise<void>
+  /** On a project base's builder: what a start in `path` does first, done before its snapshot, with the recipe's setup. */
+  prepareFolder(path: string, setup?: { version?: number; recipe?: unknown }): Promise<PreparedSetup | undefined>
+  /** On a cloud machine: the recipe's refresh in its workspace, as it opens and as the machine wakes. */
+  refreshMachine(path: string, why: string): Promise<MachineRefresh | undefined>
   /** On a cloud machine as it boots: what `harness`'s start runs first, run ahead (`startPrefetch`). */
   prefetchStart(harness: string): Promise<PrefetchOutcome | undefined>
   /** Then, once its sign-in is installed: what its start asks its service first (`startPrefetch.signedIn`). */
@@ -1329,7 +1331,28 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       })
   declareCarriedFilesMethods(methods, carriedFiles)
   declareProjectVariablesMethods(methods, projectVariables)
-  /** The account's archived cloud Threads, as its list said them last: what every window shows as archived of them. */
+  // Settings › Projects › Environment: the recipe's setup and refresh, and the project's cloud snapshot builds.
+  declareEnvironmentSetupMethods(methods, fixtureDesk || config.machineAgentFd !== undefined ? undefined : new EnvironmentSetups({
+    app: async (folder) => {
+      const desk = late.movers?.appTools?.desk
+      if (!desk) throw new Error("This Mako can't run apps.")
+      return desk.setup(folder)
+    },
+    rollbackTarget: async (folder) => late.movers?.appTools?.desk.rollbackTarget(folder),
+    rollback: async (folder) => {
+      const desk = late.movers?.appTools?.desk
+      if (!desk) throw new Error("This Mako can't run apps.")
+      return desk.rollback(folder)
+    },
+    repository: async (folder) => folderRepository(git, folder).catch(() => undefined),
+    cloud: async () => {
+      const cloud = late.cloud
+      const blocked = cloud ? await cloud.cloudBlocked?.().catch(() => "signed-out" as const) : "signed-out"
+      if (blocked) return { kind: "off", why: blocked }
+      return cloud?.setupBuilds ? { kind: "on", store: cloud.setupBuilds } : { kind: "off", why: "no-cloud" }
+    },
+    lastRefresh: (checkout) => workspaces.refresh.last(checkout),
+  }))
   /** The account's archived cloud Threads, as its list last said them; undefined until a list is read this run. */
   let accountArchived: { account: string; archived: ReadonlyMap<string, ArchivedThread> } | undefined
   // A cloud machine runs its conversations itself; only a person's own Mac starts them on one.
@@ -3250,8 +3273,29 @@ export async function openCore(shell: CoreShell): Promise<Core> {
      * 1.5 to 3.5 s on a copy (2026-10-20); a copy of a base made after this finds the listing in its host's memory,
      * and its user root's file (`mcpListingsPath`), kept while nothing either CLI reads has changed.
      */
-    prepareFolder: async (path) => {
+    prepareFolder: async (path, setup) => {
       await tools.mcp.discover(path)
+      // Asked for (protocol 13), the setup's base steps, so every Thread started from the snapshot finds them done.
+      if (!setup) return undefined
+      const processes = workspaces.processes
+      const asked: Parameters<typeof runBaseSetup>[0] = { git, path, env: process.env }
+      if (setup.version !== undefined && setup.recipe !== undefined) asked.given = { version: setup.version, recipe: setup.recipe }
+      if (processes) asked.done = { read: async (checkout) => (await processes.prepared(checkout)).done, save: (checkout, done) => processes.savePrepared(checkout, { done }) }
+      return runBaseSetup(asked)
+    },
+    refreshMachine: async (path, why) => {
+      const root = workspaces.recipes
+      // The account's newest version first, as a start here reads it.
+      if (root) await recipes.forRead(await recipePath(git, root, path), path).catch(() => undefined)
+      const recipe = await projectRecipe(git, path, root)
+      if (!recipe?.refresh?.length) return undefined
+      // Through bash, whose environment file gives it what the Thread borrows, as every harness's shell has it.
+      const run = await workspaces.refresh.run(path, recipe, process.env, why)
+      if (!run) return undefined
+      const refreshed: MachineRefresh = { at: new Date(run.at).toISOString(), why, ok: run.ok, ms: run.ms }
+      const failed = failedWords(run)
+      if (failed) refreshed.failed = failed
+      return refreshed
     },
     machineLinked: async (link) => {
       machineLink = link

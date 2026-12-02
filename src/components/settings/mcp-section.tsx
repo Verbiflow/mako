@@ -36,7 +36,7 @@ export function ComputerUse() {
           {state.permissions.desktop ? null : !state.permissions.accessibility ||
           state.permissions.screenRecording !== "granted" ? (
             <Action
-              tone="outline"
+              tone="tonal"
               onClick={() => void mcp.requestComputerPermissions()}
             >
               Allow access
@@ -73,7 +73,7 @@ export function ComputerUse() {
           </span>
           {state.driver.outdated ? (
             <Action
-              tone="outline"
+              tone="tonal"
               disabled={state.updatingDriver}
               onClick={() => void mcp.updateComputerDriver()}
             >
@@ -268,7 +268,7 @@ export function McpServers() {
                   </div>
                   <span className="flex shrink-0 items-start gap-1.5">
                     <Action
-                      tone="outline"
+                      tone="tonal"
                       disabled={
                         disabled ||
                         targets.length === 0 ||
@@ -295,7 +295,7 @@ export function McpServers() {
 
           <div className="flex items-center gap-2 pt-3">
             <Action
-              tone="outline"
+              tone="tonal"
               disabled={state.status === "loading"}
               onClick={() => void mcp.load()}
             >

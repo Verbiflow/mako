@@ -2720,6 +2720,18 @@ reader, so a harness that gains its own history drops what Mako's journals
 measured of it; `scripts/test-usage-truth.ts` holds every harness's real
 records to totals worked out by hand.
 
+The model picker says, beside each model, how much of its plan's limit is left
+for it and how dear it is, from readings Mako already holds: the active
+account's usage windows (the fullest that applies, a scoped one only for the
+models it names: "62% left", "out until 3:10 PM") and one price table for the
+host's estimates and the window alike (`contracts/model-prices.ts`, which
+`usage/pricing.ts` reads), as a tier of four by its blended list rate
+(`priceTier`), its rates at API prices in the tip. ←/→ on a model's row steps
+that model's reasoning (`stepComposerReasoning`, making it the composer's model
+first); with no level that way the key is the menu's, so ArrowLeft still closes
+a harness's list. `scripts/test-model-readings.ts` and `test:model-picker-ui`
+hold both.
+
 ## The hot path
 
 Token streaming must never re-send the session. The host emits `stream` with
@@ -4306,6 +4318,24 @@ wanted — the package compares against the empty tree there. And
 push publishes work off the machine, so it stays a separately-labelled
 deliberate action and never rides along with a commit.
 
+The Pull requests page and panel (`src/components/pulls/`) list open pull
+requests by their next step, in one order from `PULL_SECTIONS`
+(`contracts/project-pulls.ts`): Ready to merge, Needs attention (a failing
+check, changes requested, a conflict with its base or a base it must catch up
+with, a review asked of the person), Waiting on checks, Waiting on review
+(green but held by branch rules), Draft, then the week's Merged and Closed,
+folded. Empty sections hide; each counts its rows; a row says its reason in
+words, in the attention hue only when it waits on the person (`needsYou`, what
+the tab's reading and the Needs you view count). `j`/`k` walk, `[`/`]` step
+between sections and open a folded one as they enter it. Everything comes from
+`ProjectBoard`'s REST reads, each a conditional GET (`If-None-Match`; a 304
+costs no rate limit) and never GraphQL: whether one merges is GitHub's
+`mergeable_state` of the pull request itself, asked only of one nothing else
+holds back, when its head or `updated_at` moves and every ten minutes after
+(`MERGE_FRESH_MS`); opening one answers it too. `test:project-board` holds the
+sections and the polling budget; `test:pulls-ui` the page's and panel's order,
+counts, words and keys.
+
 ## Design rules
 
 `docs/design.md` is the one reference: tokens, shape, the fin, the components to use and the motion rules, in a page.
@@ -4325,8 +4355,10 @@ deliberate action and never rides along with a commit.
   44 px control row and status line, and keep their mic; a Thread's status
   line folds away while the on-screen keyboard is up and comes back as the
   field lets go, New's never; `test:composer-edges-ui` measures each). Hairlines stay
-  for content (a diff's file headers, a table) and controls (an input's or a
-  button's outline). **Every corner is square**, as the fin is: the radius tokens
+  for content (a diff's file headers, a table, an image's edge) and an input's
+  focus; a button is a tint (`Action tone="tonal"`) or bare, never outlined, and
+  `npm run lint` refuses a full `border` class outside the content edges
+  `eslint.config.js` lists. **Every corner is square**, as the fin is: the radius tokens
   (`--radius-*`) are all 0, so panes, rows, tabs, cards, fields, buttons,
   menus, dialogs, toasts, the composer, the prompt bubble and avatars meet
   at square corners. Only what means a dot (status dots, the unread sphere,
