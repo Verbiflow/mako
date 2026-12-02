@@ -4831,7 +4831,16 @@ the attention hue. The phone's flat lists name the project beside the title. Ope
 and leaves the rail as it was: its Fins open as tabs beside it, from its hung rows, its Overview or the composer's
 chip. The header's view menu: Group by (Apexes & Threads, Apexes with Fins, By project), Density (Detailed, Compact),
 then Recent and Archived; each its glyph, the one in use lit and checked, ⌥1–4 the four views in that order. The `⋯`
-and the filter repeat none of them. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
+and the filter repeat none of them. In Apexes & Threads and Apexes with Fins, a pinned Apex (Pin in its row's menu)
+leaves the list for a grid of tiles at the section's top (`ApexTile`: its avatar at 34 px, its name under it, its
+row's dot in the corner giving way to its menu under the pointer; three to a row at the rail's width, ⌘1–9 counting
+them first), and opens as its row does. The Apexes header's `⋯` makes folders (`apex-section.tsx`) in a project's row
+language and sorts them Manual, Updated (as last worked, the default) or Created; an Apex is dragged onto a folder's
+header to go in, onto the Apexes title to come out, and under Manual between rows to its place (`apex-drag.ts`; out of
+the rail the drag is the row's own `pressTab`). Folders stand above the Apexes in none; under Manual a new Apex goes
+to the top. All of it is `rail.apexes` (`contracts/apex-places.ts`), kept in prefs and following the account like the
+theme (`account-preferences.ts`); a folded folder is remembered there, and deleting one puts its Apexes back at the
+top level. `test-apex-folders-ui.mjs` and `test-apex-places.ts` hold it. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
 with nothing waiting, unread or given a Status, and not pinned) waits under one "N settled" line at the foot.
 
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's

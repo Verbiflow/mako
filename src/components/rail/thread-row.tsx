@@ -36,6 +36,7 @@ import { renameThreadTitle, useThreadTitles } from "@/state/thread-titles"
 import { openFoldedThread, sessionPromptedAt } from "@/state/thread-sessions"
 import { onScreenSession } from "@/state/session-panes"
 import { pressTab, useTabDrag } from "@/state/tab-drag"
+import { pressApex } from "@/components/rail/apex-drag"
 import { followCheckouts } from "@/state/checkout-heads"
 import { appMarkOf, useThreadApp } from "@/state/thread-app"
 import { useLeavingWorktrees, useWorktrees, useWorktreeSummaries, workingFolder, worktreeAt } from "@/state/worktrees"
@@ -376,7 +377,11 @@ export const ThreadRow = memo(function ThreadRow({
           open()
           // Dragged into the chat, the row opens beside what was there.
           // Dropped on the composer instead, it becomes a chip there.
-          if (thread) pressTab(event, { thread, title, shown, reference: threadToken(ref.harness, threadReferenceId(ref)), movable: !apex && !archived }, event.currentTarget)
+          if (!thread) return
+          const tab = { thread, title, shown, reference: threadToken(ref.harness, threadReferenceId(ref)), movable: !apex && !archived }
+          const source = event.currentTarget
+          // An Apex where the rail arranges them moves among them first (`apex-drag.ts`); out of the rail it's this drag.
+          if (!(apex && pressApex(event, { thread, title, project: apexProject }, (press) => pressTab(press, tab, source)))) pressTab(event, tab, source)
         }}
         onClick={(event) => {
           if (pickByClick(pickRow, event, railThreadRowKeys)) return

@@ -29,6 +29,7 @@ const SUITES = [
   "test:authoring-ui",
   "test:background-work-ui",
   "test:fin-pips-ui",
+  "test:apex-folders-ui",
   "test:apex-adopt-ui",
   "test:placed-fin-ui",
   "test:model-connections-ui",

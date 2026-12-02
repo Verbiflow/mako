@@ -4,7 +4,7 @@ import { ProjectDragLayer } from "@/components/rail/project-drag-layer"
 import { orderByHand, placedByHand, useProjectOrder } from "@/state/project-order"
 import { WorkGlyph } from "@/components/rail/work-status"
 import { foldedAsDone, useThreadMarks } from "@/state/thread-marks"
-import { rowThread } from "@/state/thread-groups"
+import { rowStarted, rowThread } from "@/state/thread-groups"
 import { railThreadRows } from "@/components/rail/rail-keys"
 import { archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
 import { markThreads, markedUnread } from "@/state/thread-marks"
@@ -43,7 +43,8 @@ import {
   type ThreadFolderActivity,
 } from "@/lib/thread-folders"
 import { useRowFlip } from "@/components/rail/use-row-flip"
-import { EMPTY_FOLD, foldThreads, foldedThreadState, presenceStatusOf, unreadReview, type FoldRow, type ThreadFold } from "@/lib/thread-fold"
+import { useFoldAway } from "@/components/rail/use-fold-away"
+import { EMPTY_FOLD, foldThreads, foldedThreadState, presenceStatusOf, unreadReview, type FoldedThread, type FoldRow, type ThreadFold } from "@/lib/thread-fold"
 import { railSearchStore, setRailSearching, useRailSearch } from "@/state/rail-search"
 import { useThreadGroups } from "@/state/thread-groups"
 import { RailTip } from "@/components/rail/rail-tip"
@@ -64,6 +65,8 @@ import { useApexes } from "@/state/apexes"
 import { runCommand } from "@/extend/commands"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { ApexesOpen } from "@/components/rail/apexes-open"
+import { ApexesMenu, ApexSection } from "@/components/rail/apex-section"
+import { useApexDrag } from "@/components/rail/apex-drag"
 import { RAIL_DENSITIES, RAIL_GROUPINGS, type RailDensity, type RailGrouping } from "@/state/prefs"
 import {
   canonicalThreadRefs,
@@ -180,8 +183,14 @@ const staysHidden = (folder: ThreadFolder, hidden: readonly string[]) => folder.
 function byLatestMove(left: AcpPresence, right: AcpPresence): number {
   return (right.movedAt ?? right.createdAt) - (left.movedAt ?? left.createdAt)
 }
-/** A row of the organised list: a catalog row or a conversation, when it last moved, and its Thread. */
-type OrganisedRow = { key: string; at: string; thread: string | undefined } & ({ kind: "native"; ref: ThreadRef } | { kind: "live"; presence: AcpPresence })
+/** When a row's Thread began: its first Session's start, of every Session a folded row stands for. */
+function threadStarted(row: { createdAt?: number; startedAt?: string }, folded: FoldedThread | undefined): number {
+  const starts = (folded?.members ?? []).map((member) => rowStarted(member.kind === "native" ? member.ref : member.presence)).filter((at) => !Number.isNaN(at))
+  return starts.length ? Math.min(...starts) : rowStarted(row)
+}
+
+/** A row of the organised list: a catalog row or a conversation, when it last moved, when its Thread began, and its Thread. */
+type OrganisedRow = { key: string; at: string; thread: string | undefined; created: number } & ({ kind: "native"; ref: ThreadRef } | { kind: "live"; presence: AcpPresence })
 
 const INITIAL_TIME = Date.now()
 const NO_FOLDERS: ThreadFolder[] = []
@@ -190,8 +199,6 @@ const NO_LIVE: AcpPresence[] = []
 const NO_RANKS: FolderRanks = {}
 /** How long what the rail ranks on stays still, once the catalog is ready, before it's saved for the next window. */
 const SAVE_QUIET_MS = 2_000
-/** How long a folder takes to fold away (`duration-200` on its rows' grid), and a little past it. */
-const FOLD_MS = 250
 
 /**
  * What's typed in the search box, as the list takes it: at a transition's priority, so a keystroke is drawn in the
@@ -204,23 +211,6 @@ function useSought(): string {
     startTransition(() => setSought(query))
   }), [])
   return sought
-}
-
-/**
- * Whether what folds away under a header is drawn: while it's open, and for the length of its fold after it closes.
- * `fold` is called by whatever is about to open or close it. A closed folder's rows aren't in the page: with "More
- * folders" open they were several hundred rows, each with its subscriptions, drawn into no height.
- */
-function useFoldAway(closed: boolean) {
-  const [folding, setFolding] = useState(false)
-  const timer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  const fold = useCallback(() => {
-    window.clearTimeout(timer.current)
-    setFolding(true)
-    timer.current = window.setTimeout(() => setFolding(false), FOLD_MS)
-  }, [])
-  return { drawn: !closed || folding, folding, fold }
 }
 
 /**
@@ -292,6 +282,8 @@ export function AgentThreads() {
     [nativeRefs, owners, pinned]
   )
   const pinnedProjects = usePrefs((prefs) => prefs.pinnedProjects)
+  // How the person arranged the Apexes (folders, the sort): the rows glide when it changes, and ⌘1–9 count afresh.
+  const apexPlaces = usePrefs((prefs) => prefs.railApexes)
   const hiddenProjects = usePrefs((prefs) => prefs.hiddenProjects)
   const [showHidden, setShowHidden] = useState(false)
   const collapsed = usePrefs((prefs) => prefs.collapsedGroups)
@@ -616,15 +608,15 @@ export function AgentThreads() {
     if (!organised) return null
     const pinnedAt = new Map(pinned.map((path, index) => [path, index]))
     const rows: OrganisedRow[] = [
-      ...shownRefs.filter((ref) => showsInRecent(ref, threadActivity[ref.path])).map((ref): OrganisedRow => ({ kind: "native", key: ref.path, at: shownRanks[ref.path]?.at ?? ref.updatedAt ?? "", ref, thread: rowThread(ref, threadOf) })),
-      ...shownLive.map((presence): OrganisedRow => ({ kind: "live", key: presence.key, at: new Date(presence.movedAt ?? presence.createdAt).toISOString(), presence, thread: rowThread(presence, threadOf) })),
+      ...shownRefs.filter((ref) => showsInRecent(ref, threadActivity[ref.path])).map((ref): OrganisedRow => ({ kind: "native", key: ref.path, at: shownRanks[ref.path]?.at ?? ref.updatedAt ?? "", ref, thread: rowThread(ref, threadOf), created: threadStarted(ref, fold.byLead.get(ref.path)) })),
+      ...shownLive.map((presence): OrganisedRow => ({ kind: "live", key: presence.key, at: new Date(presence.movedAt ?? presence.createdAt).toISOString(), presence, thread: rowThread(presence, threadOf), created: threadStarted(presence, fold.byLead.get(presence.key)) })),
     ].sort((a, b) => b.at.localeCompare(a.at))
     const apexes: OrganisedRow[] = []
     const others: OrganisedRow[] = []
     for (const row of rows) (row.thread && apexThreads.has(row.thread) ? apexes : others).push(row)
     const pinnedFirst = [...others.filter((row) => pinnedAt.has(row.key)).sort((a, b) => pinnedAt.get(a.key)! - pinnedAt.get(b.key)!), ...others.filter((row) => !pinnedAt.has(row.key))]
     return { apexes, others: pinnedFirst }
-  }, [organised, shownRefs, shownLive, shownRanks, threadActivity, threadOf, apexThreads, pinned])
+  }, [organised, shownRefs, shownLive, shownRanks, threadActivity, threadOf, apexThreads, pinned, fold])
   // Threads at rest wait under one "N settled" line at the list's foot: Done for three days, as in a project, or quiet
   // for a week with nothing waiting, unread or given a Status. A pinned one stays.
   const settledKeys = useThreadMarks((state) => {
@@ -664,8 +656,8 @@ export function AgentThreads() {
   }, [folders, hiddenProjects, rowlessKeys, handOrder, unfiltered, now, revealed, sortBy])
   // The rows' order can change only when one of these does; the glide reads the page again then, and at no other draw.
   const rowOrder = useMemo(
-    () => ({ folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden }),
-    [folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden]
+    () => ({ folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden, apexPlaces }),
+    [folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden, apexPlaces]
   )
   useRowFlip(scroller, `${grouping}:${searchActive}`, rowOrder)
   const inboxOpen = useInboxView((state) => state.open || state.automations || state.pulls)
@@ -718,7 +710,7 @@ export function AgentThreads() {
         if (cap) cap.textContent = `⌘${index + 1}`
       } else delete row.dataset.jumpIndex
     }
-  }, [folders, held, jumpHints, shownRefs, shownLive, pages, showAllPinned, showAllFolders, collapsed, showHidden])
+  }, [folders, held, jumpHints, shownRefs, shownLive, pages, showAllPinned, showAllFolders, collapsed, showHidden, sections, apexPlaces])
 
   return (
     <FolderDrop className="flex min-h-0 flex-1 flex-col" data-rail-drop>
@@ -1569,7 +1561,7 @@ function SectionTitle({ id, label, count, action, className }: { id: string; lab
         {label}
         {count ? <span className="tabular font-normal text-faint/60">{count}</span> : null}
       </h3>
-      {action ? <span className="flex opacity-0 transition-opacity duration-100 group-hover/section:opacity-100 group-hover/rail:opacity-100 focus-within:opacity-100">{action}</span> : null}
+      {action ? <span className="flex opacity-0 transition-opacity duration-100 group-hover/section:opacity-100 group-hover/rail:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">{action}</span> : null}
     </div>
   )
 }
@@ -1614,6 +1606,10 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
   const rested = settledSet.size ? sections.others.filter((row) => settledSet.has(row.key)) : []
   const shown = open.slice(0, pages * THREAD_PAGE)
   const more = open.length - shown.length
+  // Every Apex has its Thread (it's how it's known for one); its catalog row is what a pinned tile draws.
+  const apexRows = useMemo(() => sections.apexes.flatMap((row) => (row.thread ? [{ ...row, thread: row.thread, tileRef: row.kind === "native" ? row.ref : undefined }] : [])), [sections.apexes])
+  // An Apex dragged over the title goes to the top level, out of any folder.
+  const dropOnTop = useApexDrag((state) => state.drag?.into === "")
   return (
     <div className="pt-0.5" data-organised={finsShown ? "apex-fins" : "apexes"}>
       <DraftThreads />
@@ -1621,11 +1617,15 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
         id="apexes"
         label="Apexes"
         count={sections.apexes.length}
-        action={routed ? undefined : <SectionAction label="New Apex" onClick={() => runCommand("apex.new")}><PlusIcon className="size-3.5" /></SectionAction>}
+        className={cn("transition-colors duration-100", dropOnTop && "bg-fill-selected")}
+        action={<>
+          {routed ? null : <SectionAction label="New Apex" onClick={() => runCommand("apex.new")}><PlusIcon className="size-3.5" /></SectionAction>}
+          <ApexesMenu />
+        </>}
       />
       <ApexesOpen value={finsShown}>
-        {sections.apexes.length ? (
-          sections.apexes.map((row) => organisedRow(row, fold, now, true))
+        {apexRows.length ? (
+          <ApexSection rows={apexRows} fold={fold} row={(row) => organisedRow(row, fold, now, true)} />
         ) : routed ? (
           <p className="px-2 pb-1 text-label text-faint">No Apexes yet</p>
         ) : (
