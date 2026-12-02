@@ -26,6 +26,11 @@ export interface HarnessVocabulary<Tool extends string = string> {
   lacks?: { readonly [Kind in ToolKind]?: string }
   /** How the harness names tool `t` on MCP server `s`, besides Mako's own `mcp__s__t`. */
   mcp: readonly McpNaming[]
+  /**
+   * Why a tool `tools` doesn't name reads as its name alone, never by one of its arguments: the harness's arguments
+   * are its own and their order says nothing (agy's `schedule` read "Tool 600" from its `DurationSeconds`).
+   */
+  unknownByName?: string
   concepts: HarnessConcepts
   storage: HarnessStorage
   /**

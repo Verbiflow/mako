@@ -1,9 +1,9 @@
 import { watch, type FSWatcher } from "node:fs"
-import { open, readdir, readFile } from "node:fs/promises"
+import { open, readdir, readFile, stat } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
-import { agyConversationPath, agyStepCallId, agySubagentsFolder, AgySubagentRecord } from "@mako/sessions"
+import { agyConversationPath, agyStepCallId, agySubagentsFolder, AgySubagentRecord, agyWorkflowOrigin, type AgyWorkflowOrigin } from "@mako/sessions"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import type { NativeAgentObservation } from "../../contracts/native-agents.js"
 import type { AcpAgentObserver } from "../acp-source.js"
@@ -21,7 +21,10 @@ const SummaryRow = z.object({ status: z.string(), killed: z.union([z.number(), z
 const StartCall = z.object({ toolCallId: z.string(), rawInput: z.object({ Prompt: z.string().optional() }).optional() })
 const NamedCall = z.object({ name: z.string() })
 /** Calls that start, message or end a subagent: what changes the roster, so it's read again at once. */
-const AGENT_CALLS = new Set(["invoke_subagent", "manage_subagents", "send_message", "define_subagent"])
+const AGENT_CALLS = new Set(["invoke_subagent", "manage_subagents", "send_message", "define_subagent", "run_workflow"])
+/** How long before the observer started a conversation may have been made and still be one of this launch's workflow agents. */
+const WORKFLOW_SLACK_MS = 5_000
+const stores = { open: (path: string) => openReadOnly(path, { timeout: 150 }).database }
 /** The end of a transcript read for a subagent's newest step: a step is a line, and a line seldom passes this. */
 const TAIL_BYTES = 64 * 1024
 const LIMIT = 256
@@ -30,6 +33,8 @@ interface Input {
   nativeId: string
   env: NodeJS.ProcessEnv
   observedAgents?: readonly NativeAgentObservation[]
+  /** Host epoch ms the session started here: a workflow agent's conversation is no older. Now when not given. */
+  since?: number
   publish(agent: NativeAgentObservation): void
 }
 
@@ -40,6 +45,9 @@ interface Input {
  * step that started it), keeps whether it runs, went idle or was killed in its summaries, and appends each of its
  * steps to its own transcript. A subagent is working until agy says it's idle, its newest step its activity; idle, it
  * has answered, its last words the summary; killed, it was stopped. Its row is the call that started it (`toolId`).
+ * A workflow's agents keep no record there: each names the `run_workflow` call that made it in its own conversation's
+ * metadata (`agyWorkflowOrigin`), so once the session runs a workflow, conversations made since the observer started
+ * are read for it, and each agent is its call's row as a subagent is.
  */
 export class AntigravityAgents implements AcpAgentObserver {
   private readonly input: Input
@@ -47,6 +55,9 @@ export class AntigravityAgents implements AcpAgentObserver {
   private readonly prompts = new Map<string, string>()
   private readonly emitted = new Map<string, string>()
   private readonly calls = new Map<string, string>()
+  /** Since the session's first `run_workflow`: conversations looked at for the workflow run that made them, and what each said. */
+  private workflows: Map<string, AgyWorkflowOrigin | null> | undefined
+  private readonly since: number
   private watcher: FSWatcher | undefined
   private timer: ReturnType<typeof setTimeout> | undefined
   private reading = false
@@ -55,6 +66,7 @@ export class AntigravityAgents implements AcpAgentObserver {
 
   constructor(input: Input) {
     this.input = input
+    this.since = input.since ?? Date.now()
     const conversation = agyConversationPath(input.env, input.nativeId)
     this.data = conversation && dirname(dirname(conversation))
     for (const agent of input.observedAgents ?? []) this.emitted.set(agent.nativeId, JSON.stringify(agent))
@@ -69,6 +81,7 @@ export class AntigravityAgents implements AcpAgentObserver {
     if (!name || !AGENT_CALLS.has(name)) return
     const call = StartCall.safeParse(update).data
     if (name === "invoke_subagent" && call?.rawInput?.Prompt) this.prompts.set(call.toolCallId, call.rawInput.Prompt.slice(0, 8192))
+    if (name === "run_workflow") this.workflows ??= new Map()
     this.schedule(0)
   }
 
@@ -124,20 +137,70 @@ export class AntigravityAgents implements AcpAgentObserver {
           const record = await readRecord(join(agySubagentsFolder(data, parent), name))
           if (!record) continue
           parents.push(record.conversationId)
-          const agent = await this.read(data, parent, record)
-          working ||= agent.state.kind === "working"
-          const key = JSON.stringify(agent)
-          if (this.emitted.get(agent.nativeId) === key) continue
-          this.emitted.set(agent.nativeId, key)
-          this.input.publish(agent)
+          working = this.publish(await this.read(data, parent, record)) || working
         }
       }
+      // A workflow's agents keep no record in its parent's folder: each names the run that made it in its own metadata.
+      for (const [child, origin] of await this.workflowAgents(data))
+        working = this.publish(await this.readWorkflow(data, child, origin)) || working
     } finally {
       this.reading = false
       // A subagent's steps land in its own transcript, which nothing here watches: read again while one works.
       const again = this.again
       this.again = false
       this.schedule(again ? 0 : working ? 1500 : 30_000)
+    }
+  }
+
+  /** Hands on an agent that changed; whether it's working. */
+  private publish(agent: NativeAgentObservation): boolean {
+    const key = JSON.stringify(agent)
+    if (this.emitted.get(agent.nativeId) !== key) {
+      this.emitted.set(agent.nativeId, key)
+      this.input.publish(agent)
+    }
+    return agent.state.kind === "working"
+  }
+
+  /**
+   * This session's workflow agents: the conversations made since the observer started whose metadata names a
+   * `run_workflow` of this session. One agy is still making is looked at again on the next scan.
+   */
+  private async workflowAgents(data: string): Promise<[string, AgyWorkflowOrigin][]> {
+    const looked = this.workflows
+    if (!looked) return []
+    const folder = join(data, "conversations")
+    for (const name of await readdir(folder).catch(() => [])) {
+      const child = name.endsWith(".db") ? name.slice(0, -3) : undefined
+      if (!child || child === this.input.nativeId || looked.has(child) || looked.size >= LIMIT * 4) continue
+      const info = await stat(join(folder, name)).catch(() => undefined)
+      if (!info || (info.birthtimeMs || info.mtimeMs) < this.since - WORKFLOW_SLACK_MS) {
+        looked.set(child, null)
+        continue
+      }
+      const origin = agyWorkflowOrigin(stores, join(folder, name))
+      if (origin !== undefined) looked.set(child, origin)
+    }
+    const mine: [string, AgyWorkflowOrigin][] = []
+    for (const [child, origin] of looked) if (origin?.parent === this.input.nativeId) mine.push([child, origin])
+    return mine
+  }
+
+  private async readWorkflow(data: string, child: string, origin: AgyWorkflowOrigin): Promise<NativeAgentObservation> {
+    const status = summaryOf(join(data, "conversation_summaries.db"), child)
+    const last = await lastStep(join(data, "brain", child, ".system_generated", "logs", "transcript.jsonl"))
+    const words = last?.type === "PLANNER_RESPONSE" && !last.tool_calls?.length ? last.content?.trim() : undefined
+    return {
+      nativeId: child,
+      parentNativeId: origin.parent,
+      ...origin.toolId && { toolId: origin.toolId, nativeRunId: origin.toolId },
+      title: (origin.role ?? "Workflow agent").slice(0, 512),
+      work: "agent",
+      transcript: { path: join(data, "conversations", child + ".db") },
+      source: "agy workflow agent metadata, summary and transcript",
+      state: status?.killed ? { kind: "canceled" }
+        : status?.status === "CASCADE_RUN_STATUS_IDLE" ? { kind: "completed", ...words && { summary: words.slice(0, 8192) } }
+          : { kind: "working", ...activityOf(last) && { activity: activityOf(last) } },
     }
   }
 

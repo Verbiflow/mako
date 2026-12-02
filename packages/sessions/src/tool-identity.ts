@@ -216,6 +216,8 @@ const HARNESSES: ReadonlyMap<string, Vocabulary> = new Map(VOCABULARIES.map((dec
 
 /** How each harness names MCP tools; a harness with no vocabulary may use any form but Cursor's. */
 const MCP_NAMING: ReadonlyMap<string, readonly McpNaming[]> = new Map(VOCABULARIES.map((declared) => [declared.harness, declared.mcp]))
+/** The harnesses whose tools no vocabulary names read by their name alone (`HarnessVocabulary.unknownByName`). */
+const BY_NAME: ReadonlySet<string> = new Set(VOCABULARIES.flatMap((declared) => declared.unknownByName ? [declared.harness] : []))
 const ANY_MCP_NAMING: readonly McpNaming[] = ["s__t", "s: t", "s.t"]
 
 /** Mako's own `mako` server is worded by tool in `mako-tools.ts` (`makoToolWords`), for every surface at once. */
@@ -387,7 +389,10 @@ export function identifyTool(source: ToolSource): ToolIdentity {
   if (spec) return describe(source, name, spec)
   const mcp = mcpName(name, mcpForms(source.harness)) ?? titledMcp(source.title, name)
   if (mcp) return describeMcp(source, name, mcp, sourceArguments(source))
-  return describe(source, name, { kind: acp ?? "other", label: acp ? undefined : humanToolName(name) })
+  // ACP's `other` says nothing of the tool, so the tool's own name does (agy sends `other` for most of its tools).
+  const unknown = describe(source, name, { kind: acp ?? "other", label: acp && acp !== "other" ? undefined : humanToolName(name) })
+  if (source.harness && BY_NAME.has(source.harness) && (unknown.kind === "other" || unknown.kind === "mcp")) delete unknown.target
+  return unknown
 }
 
 /**
@@ -472,13 +477,39 @@ function computerLabel(tool: string): string {
   return `Computer: ${humanToolName(action).toLowerCase()}`
 }
 
+/** The first argument given as words: a number or a flag alone says nothing of what the call does ("Tool 600"). */
 function firstScalar(args: JsonRecord | undefined): string | undefined {
   if (!args) return undefined
   for (const value of Object.values(args)) {
-    const text = textOf(value)
+    const text = Words.safeParse(value).data?.trim()
     if (text) return firstLine(text)
   }
   return undefined
+}
+
+const Words = z.string()
+const Seconds = z.number().positive()
+
+/** A span of seconds as a timer's row says it: "45s", "10 min", "2 h 30 min". */
+function secondsWords(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)}s`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes} min`
+  return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`
+}
+
+/**
+ * A timer's row (agy's `schedule`): how long it waits at most or the schedule it repeats on, what it waits for, then
+ * what it will do: "up to 10 min for task-483 · Check live GPU calibration…", "on 0 9 * * * · Post the summary".
+ * `TimerCondition` names a background task as `<session>/<task>`, and fires the timer early when that task ends.
+ */
+function timerWords(args: JsonRecord | undefined, keys: FieldKeys | undefined): string | undefined {
+  const seconds = Seconds.safeParse(args?.["DurationSeconds"]).data
+  const cron = textOf(args?.["CronExpression"])
+  const condition = textOf(args?.["TimerCondition"])
+  const when = cron ? `on ${cron}` : seconds ? `up to ${secondsWords(seconds)}` : undefined
+  const waits = [when, condition && `for ${condition.split("/").at(-1)}`].filter(Boolean).join(" ")
+  return [waits, firstLine(field(args, "description", keys))].filter(Boolean).join(" · ") || undefined
 }
 
 function fill(identity: ToolIdentity, kind: ToolKind, args: JsonRecord | undefined, keys: FieldKeys | undefined, input: string | undefined): void {
@@ -669,7 +700,7 @@ function targetFor(kind: ToolKind, identity: ToolIdentity, args: JsonRecord | un
         textOf(args?.["text"]) ?? textOf(args?.["key"]) ?? firstLine(textOf(args?.["expression"])) ?? textOf(args?.["topic"]) ?? textOf(args?.["method"])
     case "wait": {
       const milliseconds = Number(textOf(args?.["duration_ms"]))
-      return Number.isFinite(milliseconds) && milliseconds > 0 ? `${milliseconds / 1000}s` : textOf(args?.["reason"])
+      return Number.isFinite(milliseconds) && milliseconds > 0 ? `${milliseconds / 1000}s` : timerWords(args, keys) ?? textOf(args?.["reason"])
     }
     case "todo": case "plan-exit": case "think": case "image": case "agents": case "mcp": case "other":
       return field(args, "description", keys) ?? (kind === "other" || kind === "mcp" ? firstScalar(args) : undefined)

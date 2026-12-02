@@ -2,6 +2,7 @@
 // home against a scripted Gemini endpoint (scripts/fixtures/native-decoding/antigravity/subagents): the parent
 // conversation invoked a `research` subagent that read a file and answered.
 import assert from "node:assert/strict"
+import { z } from "zod"
 import { cp, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -14,6 +15,8 @@ import type { SessionUpdate } from "@agentclientprotocol/sdk"
 import type { JsonObject } from "@mako/host/contracts/json"
 import { ANTIGRAVITY_ACP_HOOKS, agyArtifact, agyMcpName } from "@mako/sessions/harnesses"
 import { AntigravityAgents } from "@mako/host/harnesses/antigravity/agents"
+import { identifyTool } from "@mako/sessions/tool-identity"
+import { readFileSync } from "node:fs"
 import type { NativeAgentObservation } from "@mako/host/contracts/native-agents"
 
 /** A frame as agy sends it: ACP's fields with agy's own `name`, which ACP's types don't declare. */
@@ -119,6 +122,24 @@ try {
     const kids = await store.children(join(conversations, "758a1d6b-5577-459e-9100-47d592ec3318.db"))
     assert.deepEqual(kids?.map(({ nativeId, toolId, title, state }) => ({ nativeId, toolId, title, state: state.kind })), [
       { nativeId: "c841993e-31bc-4a86-aac8-7d9b6e972bd7", toolId: "6fc6c2cf-dc4b-4556-be0e-c11f1524fe9a", title: "Helper", state: "complete" }])
+    // Its own metadata names the run that made it, so it's its parent's child and never a row of its own.
+    const listed = (await Promise.all((await store.discover()).map((file) => store.peek(file)))).filter((row) => row !== null)
+    assert.deepEqual(listed.map((row) => row.nativeId), ["758a1d6b-5577-459e-9100-47d592ec3318"], "a workflow agent's conversation is not a Thread of its own")
+    const agent = await store.read(join(conversations, "c841993e-31bc-4a86-aac8-7d9b6e972bd7.db"))
+    assert.deepEqual(agent?.ref.childOf && { nativeId: agent.ref.childOf.nativeId, toolId: agent.ref.childOf.toolId },
+      { nativeId: "758a1d6b-5577-459e-9100-47d592ec3318", toolId: "6fc6c2cf-dc4b-4556-be0e-c11f1524fe9a" })
+    // Live, the same: once the session runs a workflow, its agent is observed under the call.
+    const home = join(conversations, "..", "..", "..")
+    const observed: NativeAgentObservation[] = []
+    const live = new AntigravityAgents({ nativeId: "758a1d6b-5577-459e-9100-47d592ec3318", env: { HOME: home }, since: 0, publish: (each) => observed.push(each) })
+    try {
+      live.observe({ sessionId: "758a1d6b-5577-459e-9100-47d592ec3318", update: sent({ sessionUpdate: "tool_call", toolCallId: "6fc6c2cf-dc4b-4556-be0e-c11f1524fe9a", title: "Run run_workflow", status: "in_progress",
+        rawInput: { Description: "One helper answers", Script: "agent(...)", WaitMsBeforeAsync: 10000 }, name: "run_workflow" }) })
+      for (const end = Date.now() + 5000; !observed.length; await delay(20)) assert.ok(Date.now() < end, "the workflow agent is observed")
+      const seen = observed.at(-1)!
+      assert.deepEqual({ nativeId: seen.nativeId, parent: seen.parentNativeId, toolId: seen.toolId, title: seen.title, state: seen.state.kind },
+        { nativeId: "c841993e-31bc-4a86-aac8-7d9b6e972bd7", parent: "758a1d6b-5577-459e-9100-47d592ec3318", toolId: "6fc6c2cf-dc4b-4556-be0e-c11f1524fe9a", title: "Helper", state: "completed" })
+    } finally { live.dispose() }
   }]] as const) {
     const scratch = await mkdtemp(join(tmpdir(), `mako-agy-${fixture}-`))
     try {
@@ -158,6 +179,21 @@ try {
     content: [{ type: "diff", path: "/x/implementation_plan.md", newText: "# Plan" }] })), undefined)
   assert.equal(agyArtifact(sent({ sessionUpdate: "tool_call_update", toolCallId: "f", status: "completed", rawInput: { Path: "/x/a.py", Content: "x" },
     content: [{ type: "diff", path: "/x/a.py", newText: "x" }] })), undefined, "a file that isn't an artifact stays a write")
+  // A timer reads as what it waits for and what it will do, from the call a person's session sent (timer-schedule.json):
+  // never "Tool 600", a number among its arguments.
+  const timerFixture = z.object({ steps: z.array(z.object({ decoded: z.array(z.object({ update: z.json() })) })) })
+    .parse(JSON.parse(readFileSync(join(import.meta.dirname, "fixtures/native-decoding/antigravity/timer-schedule.json"), "utf8")))
+  const timerCall = z.object({ name: z.string(), input: z.string(), toolKind: z.string(), title: z.string() }).parse(timerFixture.steps[0]!.decoded[0]!.update)
+  const timer = identifyTool({ harness: "antigravity", name: timerCall.name, input: timerCall.input, acpKind: timerCall.toolKind, title: timerCall.title })
+  assert.deepEqual({ kind: timer.kind, label: timer.label, target: timer.target }, { kind: "wait", label: "Timer", target: "up to 10 min for task-483 · Check live GPU calibration task-483 progress or completion" })
+  const recurring = identifyTool({ harness: "antigravity", name: "schedule", input: JSON.stringify({ CronExpression: "*/5 * * * *", Prompt: "Look at the queue", MaxIterations: 3 }), acpKind: "other" })
+  assert.equal(recurring.target, "on */5 * * * * · Look at the queue")
+  // A tool no vocabulary knows says its name, never an argument's value, and no number anywhere is a title.
+  const unknown = identifyTool({ harness: "antigravity", name: "tune_gpu", input: JSON.stringify({ Seconds: 600, Label: "calibration" }), acpKind: "other", title: "Run tune_gpu" })
+  assert.deepEqual({ label: unknown.label, target: unknown.target }, { label: "Tune gpu", target: undefined })
+  const nameless = identifyTool({ harness: "antigravity", input: JSON.stringify({ DurationSeconds: 600 }), acpKind: "other", title: "Run something" })
+  assert.ok(!nameless.target?.includes("600"), `a nameless call isn't titled by a number (${nameless.label} ${nameless.target})`)
+  console.log("PASS: a timer reads as its wait and its prompt; no Antigravity call is titled by a number")
   console.log("antigravity subagents, plans and documents: ok")
 } finally {
   await rm(home, { recursive: true, force: true })
