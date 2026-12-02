@@ -34,6 +34,7 @@ const SUITES = [
   "test:model-connections-ui",
   "test:model-picker-ui",
   "test:settings-rows-ui",
+  "test:search-keys-ui",
   "test:provider-ui",
   "test:side-rail-ui",
   "test:lazy-pieces-ui",

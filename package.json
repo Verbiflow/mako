@@ -42,6 +42,7 @@
     "test:inbox-count": "esbuild scripts/test-inbox-count.ts --bundle --platform=node --format=esm --packages=external --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-inbox-count.mjs --log-level=warning && node node_modules/.tmp/test-inbox-count.mjs",
     "test:palette-ui": "node scripts/test-palette-ui.mjs",
     "test:settings-rows-ui": "node scripts/test-settings-rows-ui.mjs",
+    "test:search-keys-ui": "node scripts/test-search-keys-ui.mjs",
     "test:model-picker-ui": "node scripts/test-model-picker-ui.mjs",
     "test:palette-rank": "tsx --tsconfig tsconfig.app.json scripts/test-palette-rank.ts",
     "test:automations-ui": "node scripts/test-automations-ui.mjs",
