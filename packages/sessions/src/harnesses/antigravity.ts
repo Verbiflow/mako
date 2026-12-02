@@ -25,7 +25,7 @@ export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
     edit_file: { kind: "edit", keys: { path: ["Path"] } },
     search_web: { kind: "web-search" },
     run_workflow: { kind: "code", label: "Workflow", keys: { description: ["Description"], code: ["Script"], path: ["ScriptPath"] } },
-    swarm: { kind: "agents", keys: { description: ["title", "action"] } },
+    swarm: { kind: "agents", label: "Swarm", keys: { description: ["name", "title", "action"] } },
     ask_question: { kind: "question" },
     // The live checklist, drawn as the plan it is (`ANTIGRAVITY_ACP_HOOKS.restated`, `agyStepEntries`).
     update_steps: { kind: "todo", unlisted: "agy 1.5.19 added it; the recorded definitions are 1.5.15's." },

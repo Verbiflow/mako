@@ -175,7 +175,8 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
       if (steps) return [{ type: "plan", id, entries: agyPlanEntries(steps).map(({ content, status }) => ({ content, status })) }]
     }
     const result = kind === AGY_STEP.generic ? wordsAt(messageAt(messageAt(step, 140), 2), 1) : ""
-    const output = name === "run_command" ? agyCommandOutput(result) : result
+    // Every tool's result opens with when it ran, which the row says itself.
+    const output = agyCommandOutput(result)
     const tool: Entry = {
       type: "tool", id: wordsAt(call, 1) || id, name: agyMcpName(name),
       ...status && { status }, ...input && { input }, ...output && { output },
@@ -232,6 +233,27 @@ async function agySubagentRecord(dataDirectory: string, parent: string, child: s
   try { return AgySubagentRecord.safeParse(JSON.parse(await readFile(join(agySubagentsFolder(dataDirectory, parent), child + ".json"), "utf8"))).data }
   catch { return undefined }
 }
+/** A workflow agent's line in its `run_workflow` result: `[agent:self] Helper: done (<conversation>)`. */
+const WORKFLOW_AGENT = /^- \[agent:[^\]]*\] ([^:\n]*): [^\n]*\(([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\)/gm
+
+/** The agents a conversation's workflows ran, each by the `run_workflow` call that ran it. */
+export function agyWorkflowAgents(stores: Pick<NativeStores, "open">, path: string): { toolId: string; nativeId: string; role?: string }[] {
+  const found: { toolId: string; nativeId: string; role?: string }[] = []
+  try {
+    const db = stores.open(path)
+    try {
+      for (const raw of db.prepare("SELECT idx, step_type, step_payload FROM steps WHERE step_type = ? ORDER BY idx").iterate(AGY_STEP.generic)) {
+        const row = step.parse(raw)
+        for (const entry of agyStepEntries(row.idx, row.step_type, row.step_payload)) {
+          if (entry.type !== "tool" || entry.name !== "run_workflow" || !entry.output || !entry.id) continue
+          for (const [, role, nativeId] of entry.output.matchAll(WORKFLOW_AGENT)) found.push({ toolId: entry.id, nativeId: nativeId!, ...role?.trim() && { role: role.trim() } })
+        }
+      }
+    } finally { db.close() }
+  } catch { /* A conversation that can't be read names no workflow agents. */ }
+  return found
+}
+
 /** The id of the call step `idx` of a conversation ran, as its transcript draws it (`agyStepEntries`). */
 export function agyStepCallId(stores: Pick<NativeStores, "open">, path: string, idx: number): string | undefined {
   try {
@@ -334,6 +356,15 @@ export class AntigravityProvider implements SessionProvider {
             updatedAt: child.last_modified_time,
           })
           pending.push({ parent: child.conversation_id, spawnedBy: child.conversation_id })
+        }
+        // A workflow's agents name no parent in the summaries (agy 1.5.22): its `run_workflow` result names each.
+        const known = new Set(listed.map((each) => each.nativeId))
+        for (const { toolId, nativeId, role } of agyWorkflowAgents(this.stores, join(root.path, "conversations", next.parent + ".db"))) {
+          if (known.has(nativeId) || listed.length >= CHILD_LIMIT) continue
+          known.add(nativeId)
+          const childPath = join(root.path, "conversations", nativeId + ".db")
+          listed.push({ nativeId, toolId, ...next.spawnedBy && { spawnedBy: next.spawnedBy }, ...role && { title: role },
+            ...existsSync(childPath) ? { path: childPath, state: { kind: "complete" } } : { state: { kind: "missing", reason: "agy no longer keeps the workflow agent's conversation" } } })
         }
       }
       return listed
