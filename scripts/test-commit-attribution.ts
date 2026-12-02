@@ -167,7 +167,7 @@ try {
     ["Made with Mako (Codex gpt-6.1) · Thread 1a2b3c4d", false],
     [PULL_REQUEST_LINE, false],
     ["Co-authored-by: Ada Lovelace <ada@example.com>", true],
-    ["Co-authored-by: Someone <someone@anthropic.com>", true],
+    ["Co-authored-by: Someone <noreply-ada@anthropic.com>", true],
     ["Co-authored-by: Someone <noreply@anthropic.community>", true],
     ["Generated with care", true],
     ["Generated with Claude Code, then rewritten by hand", true],
