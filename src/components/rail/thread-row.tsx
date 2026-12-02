@@ -10,9 +10,9 @@ import { ChevronRightIcon, HourglassIcon, XIcon } from "lucide-react"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { appMarkLabel, purposeWords, titleTone } from "@/lib/rail-marks"
 import { StatusDot } from "@/components/rail/status-dot"
-import { focusApex } from "@/state/rail-focus"
 import { ApexesOpen } from "@/components/rail/apexes-open"
-import { ApexAvatar } from "@/components/rail/apex-avatar"
+import { ApexAvatar, ApexProjectLabel, type ApexProject } from "@/components/rail/apex-avatar"
+import { useApexProject } from "@/components/rail/apex-project"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { JumpCap, WorkGlyph } from "@/components/rail/work-status"
@@ -101,6 +101,9 @@ export const ROW_SURFACE =
 export const ROW_ACTIONS =
   "pointer-events-none absolute inset-y-0 right-0 z-[1] flex items-center pl-4 pr-1 opacity-0 transition-opacity duration-100 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-visible:pointer-events-auto group-focus-visible:opacity-100 [.group:has(:focus-visible)_&]:pointer-events-auto [.group:has(:focus-visible)_&]:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100"
 
+/** On a two-line row the controls stand where its time does, beside its name, and leave the line under it alone. */
+export const TWO_LINE_ACTIONS = "items-start pt-0.5"
+
 /**
  * A row's one trailing slot at rest: a ring while an Apex's Fins work, the status the person set, then how long ago
  * the row moved, or "Failed" in its place (faint: the fin already lists over). Hover gives the slot to the row's
@@ -162,6 +165,24 @@ export function ApexFold({ thread, open, label, children }: { thread: string; op
   )
 }
 
+/**
+ * An Apex row's second line, faint: its project's own icon and name, then where its Fins stand in the words every
+ * surface uses. The project gives way first, so the counts keep their room.
+ */
+export function ApexLine({ project, line }: { project: ApexProject | undefined; line: string | undefined }) {
+  return (
+    <span data-apex-detail className="flex min-w-0 items-center gap-1.5 text-label leading-4 text-faint">
+      {project ? (
+        <>
+          <ApexProjectLabel project={project} className="max-w-[60%]" />
+          <span aria-hidden className="shrink-0 text-faint/60">·</span>
+        </>
+      ) : null}
+      <span data-apex-line className="rail-fade min-w-0 flex-1">{line ?? "No Fins yet"}</span>
+    </span>
+  )
+}
+
 function foldRowTarget(row: FoldRow): ThreadTarget {
   return row.kind === "native" ? nativeThreadTarget(row.ref) : { kind: "live", id: row.key }
 }
@@ -172,7 +193,6 @@ export const ThreadRow = memo(function ThreadRow({
   indent,
   showFolder,
   detailed,
-  alone,
 }: {
   threadRef: ThreadRef
   /** Set when this row stands for a Thread with several Sessions. */
@@ -180,10 +200,8 @@ export const ThreadRow = memo(function ThreadRow({
   indent?: boolean
   /** In a list of every project's Threads: the row leads with its project's icon, and names it in its tip. */
   showFolder?: boolean
-  /** An Apex in the rail's Apexes: two lines, its name and where its Fins stand. */
+  /** An Apex in the rail's Apexes: two lines, its name, then its project and where its Fins stand. */
   detailed?: boolean
-  /** The Apex heading its own view, which lists its Fins itself: none hang under the row. */
-  alone?: boolean
 }) {
   useHarnessIdentity()
   const override = usePrefs((prefs) => prefs.titleOverrides[ref.path])
@@ -264,8 +282,6 @@ export const ThreadRow = memo(function ThreadRow({
   )
 
   const open = () => {
-    // An Apex opened from its row shows its Fins in the rail too, by where each stands (`ApexFocus`).
-    if (apex && thread) focusApex(thread)
     if (folded) openFoldedThread(folded.thread, folded.members)
     else void threads.view(ref)
   }
@@ -316,15 +332,25 @@ export const ThreadRow = memo(function ThreadRow({
   const statusLabel = threadStatusLabel(status, markHarness)
   const dot = <StatusDot state={unreadMark ? "unread" : threadMarkState(status)} label={statusLabel} />
   const projectName = ref.cwd ? (threadFolderKey(ref) ? workspaceName(project ?? ref.cwd) : "tmp") : undefined
+  // An Apex is two lines wherever it isn't under its project's header: its name, then its project and its Fins.
+  const apexProject = useApexProject(apex ? ref : undefined)
+  const twoLines = Boolean(apex && thread && (detailed || showFolder))
   const lead = apex && thread ? (
     <ApexFold thread={thread} open={fins.open} label={statusLabel}>
-      <ApexAvatar thread={thread} size={detailed ? 22 : 16} />
+      <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} />
     </ApexFold>
   ) : showFolder && ref.cwd && projectName ? (
     <span data-row-project className="flex size-[18px] shrink-0 items-center justify-center opacity-85">
       <ProjectAvatar name={projectName} folder={project ?? ref.cwd} className="size-3.5" />
     </span>
   ) : null
+
+  const end = (
+    <>
+      {health ? <HealthMarks health={health} /> : null}
+      <RowEnd status={status} updatedAt={apex && workedAt !== undefined ? new Date(workedAt).toISOString() : ref.updatedAt} finsWorking={fins.working && !working} work={work} dot={dot} />
+    </>
+  )
 
   return (
     <>
@@ -409,8 +435,8 @@ export const ThreadRow = memo(function ThreadRow({
         data-kept={ref.archived ? (ref.copyOnly ? "copy" : "records") : undefined}
         data-work-status={work ?? undefined}
         data-marked-unread={unreadMark || undefined}
-        data-row-detailed={detailed || undefined}
-        className={cn(ROW_SURFACE, !lead && "pl-2.5", detailed && "h-11 gap-2.5", dropping && "bg-fill-selected")}
+        data-row-detailed={twoLines || undefined}
+        className={cn(ROW_SURFACE, !lead && "pl-2.5", twoLines && "h-11 gap-2.5", dropping && "bg-fill-selected")}
       >
         {lead}
         {editing !== null ? (
@@ -432,21 +458,24 @@ export const ThreadRow = memo(function ThreadRow({
           />
         ) : (
           <span className="flex min-w-0 flex-1 flex-col">
-            <span
-              data-row-title
-              onDoubleClick={(event) => {
-                event.stopPropagation()
-                setEditing(override ?? named ?? ref.title ?? "")
-              }}
-              className={cn("rail-fade min-w-0 text-ui", titleTone(lit, status, { work, unread: unreadMark }))}
-            >
-              {title}
+            {/* Two lines: the time stands beside the name, so the line under it has the row's whole width. */}
+            <span className="flex min-w-0 items-center gap-2">
+              <span
+                data-row-title
+                onDoubleClick={(event) => {
+                  event.stopPropagation()
+                  setEditing(override ?? named ?? ref.title ?? "")
+                }}
+                className={cn("rail-fade min-w-0 flex-1 text-ui", titleTone(lit, status, { work, unread: unreadMark }))}
+              >
+                {title}
+              </span>
+              {twoLines ? end : null}
             </span>
-            {detailed ? <span data-apex-line className="rail-fade min-w-0 text-label leading-4 text-faint">{fins.line ?? "No Fins yet"}</span> : null}
+            {twoLines ? <ApexLine project={apexProject} line={fins.line} /> : null}
           </span>
         )}
-        {health ? <HealthMarks health={health} /> : null}
-        <RowEnd status={status} updatedAt={apex && workedAt !== undefined ? new Date(workedAt).toISOString() : ref.updatedAt} finsWorking={fins.working && !working} work={work} dot={dot} />
+        {twoLines && editing === null ? null : end}
         {/* The row's controls float over its trailing edge on hover or focus
             (`.rail-row-actions`), so the title keeps its width. They also stay
             while a menu inside is open: the menu is portaled, so focus leaves
@@ -454,7 +483,7 @@ export const ThreadRow = memo(function ThreadRow({
             labels. */}
         <span
           data-tip-quiet
-          className={cn("rail-row-actions", ROW_ACTIONS)}
+          className={cn("rail-row-actions", ROW_ACTIONS, twoLines && TWO_LINE_ACTIONS)}
           onClick={(event) => event.stopPropagation()}
         >
           <ArchiveButton {...menu} />
@@ -463,7 +492,7 @@ export const ThreadRow = memo(function ThreadRow({
         </span>
       </div>
     </ThreadContextMenu>
-    {apex && !alone ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
+    {apex ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
     </>
   )
 })

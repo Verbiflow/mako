@@ -82,6 +82,11 @@ async function check() {
       fin: apex?.querySelector('[data-apex-mark]') !== null,
       height: Math.round(apex?.getBoundingClientRect().height),
       line: apex?.querySelector('[data-apex-line]')?.textContent ?? null,
+      project: apex?.querySelector('[data-apex-detail] [data-apex-project]')?.textContent ?? null,
+      projectTile: apex?.querySelector('[data-apex-detail] [data-project-avatar]') !== null,
+      lineEnd: Math.round(apex?.querySelector('[data-apex-detail]')?.getBoundingClientRect().right ?? 0),
+      timeEnd: Math.round(apex?.querySelector('[data-row-end]')?.getBoundingClientRect().right ?? 0),
+      avatarHue: apex?.querySelector('[data-apex-avatar]')?.dataset.apexAvatar ?? null,
       asking: [...document.querySelectorAll('.thread-jump-scope [data-asking-fin]')].map((row) => ({ thread: row.dataset.askingFin, text: row.innerText.replace(/\\s+/g, ' '), active: row.dataset.active === 'true' || row.hasAttribute('data-active') })),
       rail: document.querySelector('.thread-jump-scope').innerText,
       rows: [...document.querySelectorAll('.thread-jump-scope [data-flip-key], .thread-jump-scope [data-asking-fin]')].map((row) => ({ key: row.dataset.flipKey ?? 'fin:' + row.dataset.askingFin, top: Math.round(row.getBoundingClientRect().top) })),
@@ -110,6 +115,10 @@ async function check() {
   // In the rail's Apexes (its default) an Apex is two lines: its name, and where its Fins stand in the words every surface uses.
   assert.equal(rail.height, 44, "the Apex's row is two lines, 44 px")
   assert.equal(rail.line, rollupLine(counts), "its second line says where its Fins stand")
+  assert.equal(rail.project, "mako", "and, before that, the project it was started in, by name")
+  assert.equal(rail.projectTile, true, "with the project's own square icon")
+  assert.ok(rail.lineEnd >= rail.timeEnd - 1, `the second line runs under the time, the row's whole width: ${rail.lineEnd} against ${rail.timeEnd}`)
+  assert.notEqual(rail.avatarHue, "neutral", "an Apex of a project wears its project's hue")
   const asking = orderedChildren(roster).filter((agent) => childGroup(childStateOf(agent)) === "needs")
   assert.deepEqual(rail.asking.map((row) => row.thread), asking.map((agent) => agent.child.thread), "the Fins that need you hang under the Apex, oldest first")
   for (const row of rail.asking) assert.ok(row.text.length > 0 && (await evaluate(`document.querySelector('[data-asking-fin="${row.thread}"] [data-asking-line]')?.textContent ?? ''`)).length > 0, `${row.text}: its ask under its name`)

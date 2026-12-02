@@ -9,7 +9,7 @@ import { railThreadRows } from "@/components/rail/rail-keys"
 import { archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
 import { markThreads, markedUnread } from "@/state/thread-marks"
 import { everyWhileShown } from "@/lib/window-shown"
-import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { RailAnnouncer } from "@/components/rail/thread-status"
 import type { RailAsk } from "@/lib/rail-announcement"
 import {
@@ -61,7 +61,6 @@ import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
 import { checkoutSentence, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
 import { finLeaders, useRailAcp } from "@/state/acp-state"
 import { useApexes } from "@/state/apexes"
-import { focusApex, useRailFocus } from "@/state/rail-focus"
 import { runCommand } from "@/extend/commands"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { ApexesOpen } from "@/components/rail/apexes-open"
@@ -89,7 +88,6 @@ import {
   Menu,
   MenuContent,
   MenuItem,
-  MenuLabel,
   MenuSeparator,
   MenuTrigger,
 } from "@/components/ui/menu"
@@ -114,6 +112,8 @@ import {
   CheckIcon,
   ClockIcon,
   ChevronDownIcon,
+  FolderIcon,
+  ListTreeIcon,
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
@@ -163,7 +163,6 @@ const FOLDER_LEAD_ROWS = 4
 const PAGE_ROWS = 5
 const PINNED_ROWS = 8
 /** An Apex on its own in the rail: loaded the first time one is opened, so the window's start carries none of it. */
-const ApexFocus = lazy(() => import("@/components/rail/apex-focus"))
 /** Threads the rail's Threads list draws before "Show more", and how many each press adds: the rest wait unrendered. */
 const THREAD_PAGE = 40
 const FOLDER_ROWS = 6
@@ -300,7 +299,6 @@ export function AgentThreads() {
   const byProject = !searchActive && grouping === "project"
   // Apexes on top and every other Thread under them, as one list: the default, and with every Apex's Fins shown.
   const organised = !searchActive && (grouping === "apexes" || grouping === "apex-fins")
-  const focused = useRailFocus((state) => state.apex)
   // Every Thread that leads Fins, and every Apex made on purpose before its first: by value, so a Fin's step draws nothing.
   const leaders = useRailAcp(finLeaders)
   const deliberate = useApexes((state) => Object.keys(state.byThread).sort().join("\n"))
@@ -347,8 +345,7 @@ export function AgentThreads() {
       // ⌥1–4 organise the rail as its view menu lists them, from anywhere but a text field (where ⌥ types a character).
       if (event.altKey && !event.shiftKey && !event.defaultPrevented && !typing && /^Digit[1-4]$/.test(event.code)) {
         event.preventDefault()
-        focusApex(null)
-        setPref("railGrouping", RAIL_GROUPINGS[Number(event.code.slice(5)) - 1]!)
+        setPref("railGrouping", KEYED_GROUPINGS[Number(event.code.slice(5)) - 1]!)
         return
       }
       if (event.altKey || event.defaultPrevented) return
@@ -632,14 +629,6 @@ export function AgentThreads() {
     for (const row of sections.others) if (foldedAsDone(state.byThread[row.thread ?? ""], now)) keys += `${row.key}\n`
     return keys
   })
-  // The Apex shown on its own heads its view as its own row: the same row, opening it the same way, with its menu.
-  const focusedRow = useMemo(() => {
-    if (!focused) return null
-    const ref = shownRefs.find((each) => rowThread(each, threadOf) === focused)
-    if (ref) return <ThreadRow threadRef={ref} folded={fold.byLead.get(ref.path)} detailed alone />
-    const presence = shownLive.find((each) => rowThread(each, threadOf) === focused)
-    return presence ? <LiveAgentRow presence={presence} folded={fold.byLead.get(presence.key)} now={now} detailed alone /> : null
-  }, [focused, shownRefs, shownLive, threadOf, fold, now])
   const showPages = useCallback((key: string, next: number) => setPages((prev) => ({ ...prev, [key]: next })), [])
   const hiddenFold = useFoldAway(!showHidden)
   // The folders that would draw a header and nothing under it, by key: every Thread in them is pinned or folded as
@@ -669,7 +658,7 @@ export function AgentThreads() {
     () => ({ folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden }),
     [folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden]
   )
-  useRowFlip(scroller, `${grouping}:${searchActive}:${focused ?? ""}`, rowOrder)
+  useRowFlip(scroller, `${grouping}:${searchActive}`, rowOrder)
   const inboxOpen = useInboxView((state) => state.open || state.automations || state.pulls)
   const quietPinned = held
   const shownPinned = showAllPinned
@@ -734,8 +723,8 @@ export function AgentThreads() {
           return
         }
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
-        // Threads, an Apex's Fins hung under it or shown on their own, and the Apex view's Back and head are one column.
-        const ROWS = "[data-thread-row], [data-fin-row], [data-rail-nav]"
+        // Threads and the Fins hung under an Apex are one column.
+        const ROWS = "[data-thread-row], [data-fin-row]"
         const current =
           event.target instanceof HTMLElement
             ? event.target.closest<HTMLElement>(ROWS)
@@ -754,15 +743,8 @@ export function AgentThreads() {
     >
       <RailAnnouncer asks={asks} />
       <RailTop />
-      {focused ? (
-        <Suspense fallback={<div className="flex-1" />}>
-          <ApexFocus apex={focused} head={focusedRow} />
-        </Suspense>
-      ) : (
-        <RailHeader counts={counts} filter={filter} />
-      )}
-      {/* Kept while an Apex is shown on its own, out of sight: Back returns to the list where it was. */}
-      <div className={cn("scroll-fade-scope flex min-h-0 flex-1 flex-col", focused && "hidden")}>
+      <RailHeader counts={counts} filter={filter} />
+      <div className="scroll-fade-scope flex min-h-0 flex-1 flex-col">
         <span
           ref={topFade}
           aria-hidden
@@ -994,8 +976,6 @@ function RailHeader({
           </MenuTrigger>
           <MenuContent align="end" sideOffset={4} className="min-w-56">
             <CustomizeItems />
-            <MenuSeparator />
-            <RailOptionsItems />
           </MenuContent>
         </Menu>
       </span>
@@ -1005,27 +985,57 @@ function RailHeader({
 
 /** What each way of organising the rail is called, in its view menu and on its header. */
 const GROUPING_WORDS = {
-  apexes: "Apexes and Threads",
+  apexes: "Apexes & Threads",
   "apex-fins": "Apexes with their Fins",
   project: "By project",
   recent: "Recent",
   archived: "Archived",
 } satisfies Record<RailGrouping, string>
 
-/** What each way shows, under its name in the menu. */
-const GROUPING_HINTS = {
-  apexes: "Apexes on top, every other Thread below",
-  "apex-fins": "Each Apex with every Fin it runs",
-  project: "Threads under their projects",
-  recent: "Every Thread, newest first",
-  archived: "Threads you archived",
-} satisfies Record<RailGrouping, string>
+/** Each way's glyph, before its name in the menu and on the header. */
+function GroupingIcon({ grouping, className }: { grouping: RailGrouping; className?: string }) {
+  const glyph = cn("size-3.5 shrink-0", className)
+  switch (grouping) {
+    case "apexes":
+      return <ApexMark className={glyph} />
+    case "apex-fins":
+      return <ListTreeIcon aria-hidden className={glyph} />
+    case "project":
+      return <FolderIcon aria-hidden className={glyph} />
+    case "recent":
+      return <ClockIcon aria-hidden className={glyph} />
+    case "archived":
+      return <ArchiveIcon aria-hidden className={glyph} />
+  }
+}
+
+/** The ways ⌥1–4 pick, in the menu's order; Archived, a shelf rather than a way to list what's going on, has no key. */
+const KEYED_GROUPINGS = RAIL_GROUPINGS.filter((value) => value !== "archived")
 
 /**
  * The rail's view: its header names how the rail is organised, and opens the ways to organise it, the choice kept for
- * the next window. ⌥1 to ⌥4 pick one from anywhere outside a text field.
+ * the next window. Each way is its glyph and its name, the one in use lit with a check at its end; ⌥1 to ⌥4 pick one
+ * from anywhere outside a text field, and Archived stands apart under them.
  */
 function RailView({ grouping }: { grouping: RailGrouping }) {
+  const item = (value: RailGrouping, index: number) => {
+    const chosen = grouping === value
+    return (
+      <MenuItem
+        key={value}
+        role="menuitemradio"
+        aria-checked={chosen}
+        data-rail-show={value}
+        onSelect={() => setPref("railGrouping", value)}
+        className={cn("gap-2.5 pr-1.5", chosen && "bg-fill-selected data-[highlighted]:bg-fill-selected")}
+      >
+        <GroupingIcon grouping={value} className={chosen ? "text-foreground" : "text-muted-foreground"} />
+        <span className={cn("min-w-0 flex-1 truncate", chosen ? "text-foreground" : "text-foreground/85")}>{GROUPING_WORDS[value]}</span>
+        {index < KEYED_GROUPINGS.length ? <span className="tabular pl-3 text-label text-faint">⌥{index + 1}</span> : null}
+        <span className="flex size-3.5 shrink-0 items-center justify-center">{chosen ? <CheckIcon aria-hidden className="size-3.5 text-foreground" /> : null}</span>
+      </MenuItem>
+    )
+  }
   return (
     <Menu modal={false}>
       <MenuTrigger asChild>
@@ -1033,44 +1043,20 @@ function RailView({ grouping }: { grouping: RailGrouping }) {
           type="button"
           data-rail-threads-heading
           data-rail-view={grouping}
-          aria-label={`Organise the sidebar: ${GROUPING_WORDS[grouping]}`}
-          className="pressable -ml-1.5 flex h-6 min-w-0 items-center gap-1 px-1.5 text-label font-medium text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground"
+          aria-label={`Sidebar view: ${GROUPING_WORDS[grouping]}`}
+          className="pressable -ml-1.5 flex h-6 min-w-0 items-center gap-1.5 px-1.5 text-label font-medium text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground"
         >
+          <GroupingIcon grouping={grouping} className="size-3" />
           <span className="truncate">{GROUPING_WORDS[grouping]}</span>
-          <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+          <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
         </button>
       </MenuTrigger>
-      <MenuContent align="start" sideOffset={4} className="min-w-64">
-        <MenuLabel>Organise the sidebar</MenuLabel>
-        {RAIL_GROUPINGS.map((value, index) => (
-          <MenuItem key={value} role="menuitemradio" aria-checked={grouping === value} data-rail-show={value} onSelect={() => setPref("railGrouping", value)} className="items-start py-1.5">
-            <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">{grouping === value ? <CheckIcon className="size-3.5" /> : null}</span>
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span>{GROUPING_WORDS[value]}</span>
-              <span className="text-label text-faint">{GROUPING_HINTS[value]}</span>
-            </span>
-            {index < 4 ? <span className="mt-0.5 text-label text-faint">⌥{index + 1}</span> : null}
-          </MenuItem>
-        ))}
+      <MenuContent align="start" sideOffset={4} className="min-w-60">
+        {KEYED_GROUPINGS.map(item)}
+        <MenuSeparator />
+        {item("archived", KEYED_GROUPINGS.length)}
       </MenuContent>
     </Menu>
-  )
-}
-
-/** The Projects header's `⋯`: the other ways to list Threads. */
-function RailOptionsItems() {
-  const grouping = usePrefs((prefs) => prefs.railGrouping)
-  return (
-    <>
-      <MenuItem data-rail-show="archived" onSelect={() => setPref("railGrouping", grouping === "archived" ? "apexes" : "archived")}>
-        <ArchiveIcon className="size-3.5" />Archived threads
-        {grouping === "archived" ? <CheckIcon className="ml-auto size-3.5" /> : null}
-      </MenuItem>
-      <MenuItem data-rail-show="recent" onSelect={() => setPref("railGrouping", grouping === "recent" ? "apexes" : "recent")}>
-        <ClockIcon className="size-3.5" />Recent, all projects
-        {grouping === "recent" ? <CheckIcon className="ml-auto size-3.5" /> : null}
-      </MenuItem>
-    </>
   )
 }
 
@@ -1091,8 +1077,7 @@ function HarnessFilter({
   const [open, setOpen] = useState(false)
   const sortBy = usePrefs((prefs) => prefs.railSortBy)
   const scope = usePrefs((prefs) => prefs.railScope)
-  const grouping = usePrefs((prefs) => prefs.railGrouping)
-  const on = filter.length > 0 || scope === "workspace" || sortBy !== "recent" || grouping !== "apexes"
+  const on = filter.length > 0 || scope === "workspace" || sortBy !== "recent"
 
   const section = "px-2 pt-2 pb-1 text-label font-medium text-faint/80"
   const row = (active: boolean) =>
@@ -1122,25 +1107,6 @@ function HarnessFilter({
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={6} collisionPadding={8} className="max-h-[var(--radix-popover-content-available-height)] w-56 overflow-y-auto overscroll-contain p-1">
-        <p className={section}>Show</p>
-        {RAIL_GROUPINGS.map((value) => [value, GROUPING_WORDS[value]] as const).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            data-rail-show={value}
-            onClick={() => {
-              setPref("railGrouping", value)
-              setOpen(false)
-            }}
-            className={row(grouping === value)}
-          >
-            <span className="flex-1">{label}</span>
-            {grouping === value ? (
-              <CheckIcon className="size-3 text-foreground" />
-            ) : null}
-          </button>
-        ))}
-
         <p className={section}>Agents</p>
         {[...counts.entries()]
           .filter(([harness]) => harness in harnessLabels())
@@ -1520,7 +1486,7 @@ const FolderSection = memo(function FolderSection({
               type="button"
               onClick={() => onPages(folder.key, pages + 1)}
               data-folder-more={more}
-              className="flex h-7 w-full items-center pl-[34px] text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
+              className="flex h-7 w-full items-center pl-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
             >
               Show {more} more
             </button>
@@ -1529,7 +1495,7 @@ const FolderSection = memo(function FolderSection({
               type="button"
               onClick={() => onPages(folder.key, 0)}
               data-folder-less
-              className="flex h-7 w-full items-center pl-[34px] text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
+              className="flex h-7 w-full items-center pl-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
             >
               Show less
             </button>
@@ -1540,10 +1506,11 @@ const FolderSection = memo(function FolderSection({
               aria-expanded={showDone}
               data-folder-done={folded.size}
               onClick={() => setShowDone((current) => !current)}
-              className="flex h-7 w-full items-center gap-2 pl-[30px] text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
+              className="flex h-7 w-full items-center gap-2 pl-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
             >
               <WorkGlyph status="done" className="text-faint" />
-              {showDone ? "Fold the done" : `${folded.size} done`}
+              {folded.size} done
+              <ChevronRightIcon className={cn("size-3 transition-transform duration-200 ease-out", showDone && "rotate-90")} />
             </button>
           ) : null}
           {/* The Done Threads it holds, under it, all of them: they're out of the project's paging. */}
