@@ -738,6 +738,8 @@ const inputs = {
         placedBecause: z.string().optional(),
       }),
     ]),
+  "mako:agents-status": () =>
+    z.tuple([sharedInput1(), z.object({ detail: z.boolean().optional() })]),
   "mako:agents-stop": () =>
     z.tuple([
       sharedInput1(),
@@ -3573,6 +3575,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-send", "conversations"],
   ["mako:agents-settle", "conversations"],
   ["mako:agents-start", "conversations"],
+  ["mako:agents-status", "conversations"],
   ["mako:agents-stop", "conversations"],
   ["mako:agents-wait", "conversations"],
   ["mako:apex-act", "conversations"],

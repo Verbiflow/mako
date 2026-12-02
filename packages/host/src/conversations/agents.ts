@@ -123,6 +123,8 @@ import {
   type AgentsListInput,
   type AgentsListed,
   type AgentsListResult,
+  type AgentsStatusInput,
+  type AgentsStatusResult,
   type AgentsReadInput,
   type AgentsReadResult,
   type AgentsReportInput,
@@ -159,7 +161,8 @@ import { agentWords, answerText, COLLIDE_FILES, collisionLine, sharingWords, FOC
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import type { FinAtWork } from "./fin-cost-sampler.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
-import { resetWords, type HarnessLimit } from "../contracts/account-usage.js"
+import { resetWords, type BillingRoute, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
+import { conversationBuckets, harnessRow, spendOf, statusAnswer, type Price, type SpendBucket, type StatusFinFacts } from "./agent-status.js"
 import { signInPause, signInResuming } from "../contracts/sign-in-hold.js"
 import { FIN_LIMIT, finPolicyNote, placeFull, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
 import { AFTER_LIMIT, ASK_OPTIONS, type FinAsk, type NativeAgent } from "../contracts/native-agents.js"
@@ -457,6 +460,13 @@ export interface AgentsDeps {
   catalogOf?(harness: string): readonly SessionModel[] | undefined
   /** `harness`'s account in use when it's at its limit (`HarnessAccounts.limited`); undefined while it has room. */
   limited?(harness: string): Promise<HarnessLimit | undefined>
+  /**
+   * `harness`'s account in use, or `account` (one a conversation is pinned to), as memory holds it (`HarnessAccounts.heldStanding`):
+   * how it's billed and its last reading of limits. Never a read of its usage; `agents_status` says it has none without it.
+   */
+  standing?(harness: string, account?: string): Promise<HarnessStanding>
+  /** What tokens of `model` cost at API prices where the harness said no cost (`priceEstimate`); undefined for a model with no price. */
+  price?: Price
   /** The harnesses in the person's order (Settings › Models), most preferred first: where a Fin goes when its Apex's harness is at its limit. */
   harnessOrder?(): Promise<readonly string[]>
   /** The person's rules for which work goes to which harness and model (Settings › Fins). */
@@ -3029,6 +3039,132 @@ export class Agents implements AgentOperations, ConversationChildren {
         else if (strip.under) strips.push({ ...strip, place: where })
       }
     }))
+  }
+
+  /**
+   * `agents_status`: the Apex's work in one read (`AgentsStatus`), from what this host holds: each Fin's state and row as
+   * the list reads them, the Shiver's spend from the conversations in memory (and a harness's own totals for one that
+   * isn't), and each harness's account as its last reading left it (`AgentsDeps.standing`). No journal is read in, no
+   * transcript read and no provider asked: a conversation memory doesn't hold is counted in `spend.unread`.
+   */
+  async status(caller: AgentCaller, input: AgentsStatusInput): Promise<AgentsStatusResult> {
+    const apex = this.apexOf(caller)
+    if ("refused" in apex) return apex
+    const store = this.store()!
+    const now = this.now()
+    const live = this.deps.live
+    const fins: StatusFinFacts[] = []
+    for (const edge of store.edges().children(apex.thread)) {
+      const state = this.stateOf(edge)
+      const reading = this.childReading(edge)
+      const latest = this.latestOf(edge.child)
+      const pulls = this.openPRsOf(edge)
+      const harness = reading.harness ?? this.harnessOf(edge)
+      const limit = state.kind === "working" ? this.limitWaitOf(reading.conversation, harness, now) : undefined
+      const runsOn = reading.runsOn ? finTuningLine(reading.runsOn) : reading.model ?? edge.asked.model
+      fins.push({
+        name: edge.name,
+        state,
+        harness,
+        ...(runsOn && { runsOn }),
+        ...(edge.placed && edge.asked.place && { where: edge.asked.place }),
+        startedAt: edge.createdAt,
+        ...(state.kind === "working" && reading.quiet && { quietSince: reading.quiet.since }),
+        ...(latest && { report: { status: latest.status, ...(latest.unfinished && { unfinished: true as const }), line: latest.unfinished ? latest.summary.split("\n", 1)[0]! : reportPhase(latest) ?? latest.summary.split("\n", 1)[0]!, at: latest.at } }),
+        ...(pulls.length && { prs: pulls }),
+        ...(limit && { limit }),
+      })
+    }
+    for (const { placeholder, queued } of this.heldFor(apex.thread))
+      fins.push({ name: placeholder.name, state: { kind: "queued", ...queued }, harness: placeholder.asked.harness ?? this.harnessOf(placeholder), ...(placeholder.asked.model && { runsOn: placeholder.asked.model }), startedAt: placeholder.createdAt })
+
+    // What the Shiver spent: the Apex's Thread and every Thread under it, each by the conversations it ran here.
+    const threads: { thread: string; placed: boolean; name?: string }[] = [{ thread: apex.thread, placed: false }]
+    const visit = (parent: string, depth: number) => {
+      if (depth > 64) return
+      for (const edge of store.edges().children(parent)) {
+        threads.push({ thread: edge.child, placed: Boolean(edge.placed), ...(parent === apex.thread && { name: edge.name }) })
+        visit(edge.child, depth + 1)
+      }
+    }
+    visit(apex.thread, 0)
+    const conversations = threads.map((each) => ({ ...each, conversations: each.placed ? [] : this.conversationsOfThread(each.thread) }))
+    // Each harness's account as memory holds it, read once for each account a conversation here is pinned to.
+    const standings = new Map<string, Promise<HarnessStanding>>()
+    const standing = (harness: string, account?: string) => {
+      const key = `${harness}\u0000${account ?? ""}`
+      let found = standings.get(key)
+      if (!found) {
+        found = this.deps.standing?.(harness, account).catch((): HarnessStanding => ({ route: "unknown" })) ?? Promise.resolve({ route: "unknown" as const })
+        standings.set(key, found)
+      }
+      return found
+    }
+    const routes = new Map<string, BillingRoute>()
+    for (const { conversations: owned } of conversations)
+      for (const conversation of owned) {
+        const harness = live.session(conversation)?.harness
+        if (!harness) continue
+        const pinned = live.pinnedAccount(conversation, harness)
+        routes.set(`${conversation}\u0000${harness}`, (await standing(harness, pinned)).route)
+      }
+    const routeIn = (conversation: string) => (harness: string) => routes.get(`${conversation}\u0000${harness}`) ?? "unknown"
+    const spent: SpendBucket[][] = []
+    let unread = 0
+    let counted = 0
+    for (const each of conversations) {
+      if (each.placed) {
+        unread += 1
+        continue
+      }
+      const buckets = each.conversations.map((conversation) => {
+        const held = live.held(conversation)
+        return conversationBuckets(held, live.session(conversation), routeIn(conversation), this.deps.price, now, held && settingsIn(held)?.model)
+      })
+      if (!buckets.length || buckets.some((bucket) => bucket === undefined)) unread += 1
+      else counted += 1
+      const held = buckets.flatMap((bucket) => (bucket ? [bucket] : []))
+      spent.push(...held)
+      if (each.name !== undefined) {
+        const fin = fins.find((candidate) => candidate.name === each.name)
+        const total = held.flat()
+        if (fin && total.length) fin.spent = { usd: total.reduce((sum, bucket) => sum + bucket.usd, 0), tokens: total.reduce((sum, bucket) => sum + bucket.tokens, 0) }
+      }
+    }
+
+    // Each harness the Apex and its Fins run on, with how much its account has left.
+    const apexHarness = apex.conversation ? live.session(apex.conversation)?.harness : undefined
+    const used = new Map<string, number>()
+    if (apexHarness) used.set(apexHarness, 0)
+    for (const fin of fins) {
+      if (fin.where || fin.harness === "unknown") continue
+      // At work: running here, not waiting out its limit's reset.
+      const working = (fin.state.kind === "working" || fin.state.kind === "starting") && !fin.limit ? 1 : 0
+      used.set(fin.harness, (used.get(fin.harness) ?? 0) + working)
+    }
+    const harnesses = await Promise.all([...used].map(async ([harness, working]) => harnessRow(harness, await standing(harness), working, now)))
+
+    const tree = this.treeCounts(this.rootOf(apex.thread))
+    const limit = this.placeLimit(HERE)
+    const atWork = fins.some((fin) => fin.state.kind === "working" || fin.state.kind === "starting" || fin.state.kind === "queued")
+    // What its Apex must answer: reading on is then what it should do, not ending its turn.
+    const asks = fins.some((fin) => (fin.state.kind === "blocked" && fin.state.on !== "person") || (fin.state.kind === "ended" && fin.state.decision?.on === "lead"))
+    return statusAnswer({
+      fins,
+      room: { tree: { running: tree.running, of: this.budget.running }, ...(limit.place === "device" && { here: { working: this.working(HERE), of: limit.atOnce } }) },
+      spend: { models: spendOf(spent), threads: counted, unread },
+      harnesses,
+      ...(apex.conversation && !apex.away && { context: live.session(apex.conversation)?.usage }),
+      ...(atWork && !asks && { next: AFTER_LIST }),
+    }, input.detail === true, now)
+  }
+
+  /** What a working Fin waits on when its turn only waits out its harness's usage limit: nothing of it runs till the reset. */
+  private limitWaitOf(conversation: string | undefined, harness: string, now: number): string | undefined {
+    if (!conversation || this.deps.live.atWork(conversation)) return undefined
+    const reset = this.deps.live.held(conversation)?.requests.find((request) => waitsOnLimit(request))
+    const until = reset?.retry?.until ?? reset?.retry?.at
+    return reset ? `${this.deps.harnessLabel(harness)}'s usage limit${until ? ` resets ${resetWords(until, now)}` : ""}` : undefined
   }
 
   async read(caller: AgentCaller, input: AgentsReadInput): Promise<AgentsReadResult> {

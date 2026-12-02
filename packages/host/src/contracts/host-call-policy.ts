@@ -179,6 +179,8 @@ const reads = [
   "mako:agents-list",
   "mako:agents-read",
   "mako:agents-wait",
+  /** How an Apex's work stands (`agents_status`): read from memory, changes nothing. */
+  "mako:agents-status",
   /** What this host offers as a place for Fins, as it stands. */
   "mako:agents-capabilities",
   /** Simulators' setup line as it stands, re-read when asked; changes nothing on this Mac. */

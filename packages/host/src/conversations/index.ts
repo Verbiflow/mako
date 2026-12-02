@@ -36,6 +36,7 @@ import { LiveHistoryReader } from "./live-history-reader.js"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-history.js"
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
 import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
+import { priceEstimate } from "../usage/index.js"
 import { harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
@@ -577,6 +578,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       },
       catalogOf: (harness) => harnesses.profiles.held(harness)?.models,
       limited: async (harness) => (await harnesses.accounts.limited(harness)) ?? undefined,
+      standing: (harness, account) => harnesses.accounts.heldStanding(harness, account),
+      price: (model, tokens, at) => priceEstimate(model, tokens, at)?.amount,
       finPolicy: () => deps.finDefaults?.reading().policy,
       accounts: (harness, on, all) => harnesses.accounts.standing(harness, on, all),
       connections: async (harness) => {

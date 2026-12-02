@@ -127,6 +127,7 @@ const ALLOWED: readonly string[] = [
   // a machine is never the person at these doors), and the person's own device calls them as the person.
   "mako:agents-report",
   "mako:agents-wait",
+  "mako:agents-status",
   "mako:agents-link",
   "mako:agents-settle",
   "mako:threads-move",

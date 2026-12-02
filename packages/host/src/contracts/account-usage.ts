@@ -69,6 +69,23 @@ export interface HarnessLimit {
   instead?: string
 }
 
+/**
+ * How what a harness's account spends is paid for: by its plan (`subscription`, whose windows run out and reset), by
+ * the token at an API key's prices (`api`), or `unknown` while nothing Mako holds says which.
+ */
+export type BillingRoute = "subscription" | "api" | "unknown"
+
+/**
+ * A harness's account as memory holds it, read for nothing (`HarnessAccounts.heldStanding`): which, how it's billed, and its
+ * last good reading of limits, if one was taken.
+ */
+export interface HarnessStanding {
+  /** As a person reads it: the login's email, or the name Mako keeps it under. */
+  account?: string
+  route: BillingRoute
+  usage?: Extract<AccountUsage, { status: "ok" }>
+}
+
 /** "1:00 PM PST", or "Wed 1:00 PM PST" past today: when a limit resets, in this host's time zone. */
 export function resetWords(until: number, now: number): string {
   const day = (at: number) => new Date(at).toDateString()

@@ -403,7 +403,7 @@ sync right after its parent's (`uploadScope`). How a Fin stands is computed,
 never stored (`childState(edge, thread, journal)`). `Agents`
 (`conversations/agents.ts`) starts, follows, delivers and ends them; each
 verb is defined once in `contracts/agent-tools.ts` as `mako:agents-<verb>`
-(start, move, link, list, read, report, stop, wait), its schema generated from the
+(start, move, link, list, read, report, stop, wait, status), its schema generated from the
 handler, and reaches the agent three ways from the one projection
 (`conversations/agent-tools.ts`): the in-Thread `mako` server, `mako agents
 <verb>` and `mako mcp`, the caller named by `MAKO_SESSION_ID`. A start
@@ -1324,6 +1324,28 @@ check-in). A finished Fin's digest line
 line, at most `FINISHED_CHARS`, with how many more characters the
 report holds (`agents_read` gives them), and every artifact by its ref with
 its label beside it.
+`agents_status` is an Apex's work in one read (`AgentsStatus`, `Agents.status`,
+`conversations/agent-status.ts`), so it paces itself on numbers, not on a
+list it reads row by row: its Fins counted as every surface counts them
+(`rollup`), except that one waiting out its harness's usage limit is queued,
+and why each queued one waits (`StatusWait`: a slot, the limit, its device,
+Fins it starts after, or a start held for it to decide); the Fins that aren't
+idle or done named, at most `STATUS_LISTED`, each with its harness and model,
+where it runs, age, last report and open pull requests (`detail` names every
+one, with what each spent and its pull requests' links); its tree's running
+budget and this device's Fins at once; what the Shiver spent by model and
+billing route (`BillingRoute`: subscription, API key, or unknown); each
+harness it runs on with what's left of the window that runs out first, its
+reset and how old the reading is; and its own context left. All of it is what
+memory holds: a conversation's measured turns (`conversationBuckets`, the
+composer meter's sums by model) or, out of memory, its harness's own session
+totals, else it's counted `unread` and never read in; an account's last good
+reading (`HarnessAccounts.heldStanding`, which reads the selection's file and no
+usage). A figure is at API prices (`STATUS_SPEND_BASIS`). Its tool description
+and the server's instructions say when to call it: before planning more Fins
+and when asked how it's going, never to poll. `test:agents-status` holds the
+parts and an Apex on the scripted model with a Fin in every state reading it
+through its `mako` server: its compact answer for 8 Fins is about 520 tokens (1.7 KB), `detail` about 610, and `prove-agents-status.ts` does it on a real host with OpenCode on the scripted model in a scratch home. What a lead's issues would be (things that need the person, per Apex) are the Overview's Needs you (its Fins' asks, answered in place) and On your list (the plan's Waiting on you lines), and the Inbox has every Apex's: there is no separate Issues tab.
 A Fin reads its Shiver, its Apex and the other open Fins it started, with `agents_list`
 `scope: shiver` (`AgentsShiver`): the Apex's title, harness, whether it works and
 its last step, what it was asked when it is a Fin too, and each other Fin as
