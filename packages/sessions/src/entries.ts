@@ -135,6 +135,13 @@ const stream = RecordRefSchema.optional()
  * written before them serializes as it did.
  */
 const message = { model: z.string().optional(), usage: TurnUsageSchema.optional() }
+/**
+ * What a harness says one of its replies is: `commentary`, a note on its progress while it works; `final_answer`, its
+ * answer to the turn. Codex tags each message (its `MessagePhase`); other harnesses leave it unset, which says nothing.
+ */
+export const ReplyPhaseSchema = z.enum(["commentary", "partial_answer", "final_answer"])
+export type ReplyPhase = z.infer<typeof ReplyPhaseSchema>
+const phase = ReplyPhaseSchema.optional()
 export const plan = z.array(z.object({ content: z.string(), status: z.string() }))
 /**
  * The call never returned a result: its turn ended while it was still
@@ -204,7 +211,7 @@ export const EntrySchema = z.lazy(() => z.discriminatedUnion("type", [
     record,
     stream,
   }),
-  z.object({ type: z.literal("text"), text: z.string(), id, at, record, stream, ...message }),
+  z.object({ type: z.literal("text"), text: z.string(), phase, id, at, record, stream, ...message }),
   z.object({ type: z.literal("thinking"), text: z.string(), id, at, record, stream, ...message }),
   z.object({ type: z.literal("attachment"), attachment: AttachmentContentSchema, id, at, record, stream, ...message }),
   z.object({

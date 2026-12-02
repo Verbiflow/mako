@@ -160,7 +160,7 @@ class EntryDrawing {
           this.append(entry, at, [proposedPlan(entry)])
           break
         case "text":
-          this.append(entry, at, [{ type: "text", text: entry.text }])
+          this.append(entry, at, [entry.phase ? { type: "text", text: entry.text, phase: entry.phase } : { type: "text", text: entry.text }])
           break
         case "thinking":
           this.append(entry, at, [{ type: "thinking", thinking: entry.text }])
