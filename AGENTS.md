@@ -4454,12 +4454,10 @@ counts, words and keys.
   a device frame drawn to its hardware keeps the hardware's corners.
 - **Two rails and the conversation between them; a tab is opened on purpose.**
   The right rail is on the shell like the left: `SideRail` draws one bar of
-  tabs (`SideTab`: the surface's `icon` at 16px and its name, the names going
-  but the open tab's as the bar narrows, then that one; its name and key in a
+  icon tabs (`SideTab`, the surface's `icon` at 16px, named with its key in a
   tooltip), a surface each in a fixed order, each with its `reading` as a small
-  count or dot after the name (files changed, pull requests open, who needs the
-  person in the attention hue, a live control), the open surface's `actions` at
-  the bar's end, and `useOffered` keeps a tab
+  count or dot beside the icon (files changed, pull requests open, who needs the
+  person in the attention hue, a live control), and `useOffered` keeps a tab
   away while nothing stands behind it. A touch sheet draws the same tabs as words. A reading
   selects its own fact, so a token repaints no row. Changes is a list and a
   diff opens as a tab (`changesView` keeps Review, every diff in one scroll,

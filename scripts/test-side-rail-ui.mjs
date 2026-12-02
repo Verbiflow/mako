@@ -8,8 +8,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
  * The right rail and the tab model on the mock bridge's Apex (`?mock&app=apex`), the web desk and the phone. The rail
- * is one bar of tabs on the left rail's tone, a tab a surface in a fixed order, its icon and name (the names going as
- * it narrows, the open tab's last), counts after them, needs-you in the attention hue, arrows
+ * is one bar of icon tabs on the left rail's tone, a tab a surface in a fixed order named in its tooltip, counts beside
+ * the icons, needs-you in the attention hue, arrows
  * between tabs, Agents offered only with someone to show; Changes counts its lines in its own header, beside the
  * branch chip that opens push and history. Changes is a list and a diff opens as
  * a tab; a Fin has no tab until it's opened, then one, and giving it up leaves none. In a laptop's browser the rail is
@@ -132,7 +132,7 @@ async function check() {
   await until("document.querySelector('[data-side-rail] [aria-selected=true]')?.dataset.surfaceId === 'changes'", "Changes from its row")
   assert.equal(await selectedRow(), "changes", "the rail on Changes once it's picked")
 
-  // Tabs: one 40px bar of 28px tabs, a 16px icon each and the open tab's name; the open one on the selected fill, the rest muted.
+  // Tabs: one 40px bar of 28px icon tabs, a 16px icon each and no words; the open one on the selected fill, the rest muted.
   // Read once the bar's transitions have finished: five runners read Changes' background as `oklab(0 0 0 / 0)`, the
   // first step of a colour easing from transparent, right as it opened. A failure says what was running as it was read.
   const tabs = await evaluate(`(async () => {
@@ -152,10 +152,10 @@ async function check() {
   })()`)
   assert.equal(tabs.bar, 40, "a 40px bar")
   assert.equal(tabs.changes.height, 28, "28px tabs")
-  assert.equal(tabs.changes.icons, 1, "Changes leads with its icon")
-  assert.equal(tabs.files.icons, 1, "Files leads with its icon")
+  assert.equal(tabs.changes.icons, 1, "Changes is its icon")
+  assert.equal(tabs.files.icons, 1, "Files is its icon")
   assert.equal(tabs.changes.icon, 16, "a 16px icon")
-  assert.equal(await evaluate("document.querySelector('[data-side-rail] [data-surface-id=changes] [data-tab-name]')?.textContent"), "Changes", "the open tab says its name")
+  assert.equal(tabs.changes.words + tabs.files.words, "", "no words on the tabs, only in their names and tooltips")
   assert.equal(tabs.changes.top, tabs.files.top, "on one line")
   assert.equal(tabs.changes.background, tabs.raised, `the open tab on the selected fill (${tabs.easing} transitions running as it was read, its background then ${tabs.caught})`)
   assert.equal(tabs.files.color, tabs.muted, "the others muted")
@@ -195,8 +195,7 @@ async function check() {
   await capture("desk-tab-tooltip.png")
   await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 4, y: 450 })
 
-  // Names go as the bar narrows, all but the open tab's, then that one, then the counts; measured from its width, and the
-  // bar never scrolls or clips.
+  // Counts go as the bar narrows, measured from its width, and the bar never scrolls or clips.
   const companion = "document.querySelector('.companion-panel')"
   const widen = async (width) => {
     await evaluate(`${companion}.style.width = '${width}px'; true`)
@@ -207,10 +206,7 @@ async function check() {
   for (const width of [720, 420, 340]) {
     await widen(width)
     fitAt[width] = (await assertFits(`the panel at ${width}`)).fit
-    if (fitAt[width] === "words" || fitAt[width] === "count") assert.equal(await evaluate("document.querySelector('[data-surface-id=agents] [data-tab-reading]')?.textContent"), "2", "needs you is its count after the name")
-    const names = await evaluate("[...document.querySelectorAll('[data-side-rail] [role=tab]')].map((tab) => Boolean(tab.querySelector('[data-tab-name]')))")
-    if (fitAt[width] === "words") assert.ok(names.every(Boolean), `every tab named at ${width}`)
-    if (fitAt[width] === "count") assert.deepEqual(names, await evaluate("[...document.querySelectorAll('[data-side-rail] [role=tab]')].map((tab) => tab.getAttribute('aria-selected') === 'true')"), `the open tab's name alone at ${width}`)
+    if (fitAt[width] === "words" || fitAt[width] === "count") assert.equal(await evaluate("document.querySelector('[data-surface-id=agents] [data-tab-reading]')?.textContent"), "2", "needs you is its count beside the icon")
     await capture(`desk-tabs-${width}.png`)
   }
   assert.equal(fitAt[720], "words", "a wide panel shows every count")

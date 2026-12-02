@@ -2,9 +2,9 @@ import { createContext, useCallback, useContext, useLayoutEffect, useRef, useSta
 import { flushSync } from "react-dom"
 
 /**
- * How much a tab bar's tabs say, from the most to the least: every tab's icon, name and count (`words`); the open tab's
- * name alone with the counts (`count`); icons and counts (`bare`); icons alone, a word tab drawn tighter (`tight`). The
- * bar picks the first that fits its real width, so the tabs never scroll and never clip.
+ * How much a tab bar's readings say, from the most to the least: their words ("2 need you"), a count ("2"), nothing
+ * (the words only in the tab's tooltip and name), and nothing with the tabs drawn tighter. The bar picks the first that
+ * fits its real width, so the tabs never scroll and never clip.
  */
 export const TAB_FITS = ["words", "count", "bare", "tight"] as const
 export type TabFit = (typeof TAB_FITS)[number]
@@ -70,13 +70,7 @@ export function useTabBarFit(bar: RefObject<HTMLElement | null>, row: RefObject<
     if (!outer || !inner) return
     // Only the bar is watched: redrawing the tabs inside an observer that also watches them is a ResizeObserver loop.
     // What changes the tabs' own width is a label or a reading's words (`changed`), or the font arriving.
-    // Refitted in the next frame, not inside the observer's callback: a fit that shows or hides the tabs' names moves
-    // what other observers on the page watch, and redrawing it within this callback was a ResizeObserver loop.
-    let frame = 0
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(measure)
-    })
+    const observer = new ResizeObserver(() => measure())
     observer.observe(outer)
     // Out of the layout effect (no flushSync inside one), still before the first paint.
     queueMicrotask(measure)
@@ -89,7 +83,6 @@ export function useTabBarFit(bar: RefObject<HTMLElement | null>, row: RefObject<
     })
     return () => {
       live = false
-      cancelAnimationFrame(frame)
       observer.disconnect()
     }
   }, [bar, row, measure])
