@@ -15,13 +15,16 @@ export class LinkCredential {
   #current: RecordsLink
   readonly #ask: (() => void) | undefined
   readonly #now: () => number
+  readonly #withinMs: number
   /** Calls waiting for a renewed link, and when the ask they wait on was made. */
   #waiting: { since: number; done: Promise<void>; resolve: () => void } | undefined
 
-  constructor(link: RecordsLink, ask?: () => void, now: () => number = Date.now) {
+  /** `withinMs`: how long a call waits for the host's answer, `LINK_RENEWED_WITHIN_MS` but in a test. */
+  constructor(link: RecordsLink, ask?: () => void, now: () => number = Date.now, withinMs = LINK_RENEWED_WITHIN_MS) {
     this.#current = link
     this.#ask = ask
     this.#now = now
+    this.#withinMs = withinMs
   }
 
   get current(): RecordsLink {
@@ -47,25 +50,34 @@ export class LinkCredential {
     await this.#renewal()
   }
 
+  /**
+   * The wait for the host's next link. One older than `withinMs` by the clock is over, whether or not its
+   * timer has fired: its calls go on with what they hold, and the call that found it asks again. Each timer ends only
+   * its own wait. Before, the next call's wait took the old one's place unanswered, and the old timer answered the new
+   * one: a push that asked just before the Mac slept, the first call on waking coming from a look before that timer,
+   * waited forever, and its Session's reading copy stayed hours behind (2026-12-02).
+   */
   #renewal(): Promise<void> {
     if (!this.#ask) return Promise.resolve()
     const now = this.#now()
-    if (this.#waiting && now - this.#waiting.since < LINK_RENEWED_WITHIN_MS) return this.#waiting.done
-    let resolve = () => {}
-    const done = new Promise<void>((settle) => (resolve = settle))
-    const timer = setTimeout(() => this.#answered(), LINK_RENEWED_WITHIN_MS)
-    timer.unref?.()
-    this.#waiting = { since: now, done, resolve: () => {
+    const before = this.#waiting
+    if (before && now - before.since < this.#withinMs) return before.done
+    before?.resolve()
+    let settle = () => {}
+    const done = new Promise<void>((resolve) => (settle = resolve))
+    const waiting = { since: now, done, resolve: () => {
       clearTimeout(timer)
-      resolve()
+      if (this.#waiting === waiting) this.#waiting = undefined
+      settle()
     } }
+    const timer = setTimeout(waiting.resolve, this.#withinMs)
+    timer.unref?.()
+    this.#waiting = waiting
     this.#ask()
     return done
   }
 
   #answered(): void {
-    const waiting = this.#waiting
-    this.#waiting = undefined
-    waiting?.resolve()
+    this.#waiting?.resolve()
   }
 }

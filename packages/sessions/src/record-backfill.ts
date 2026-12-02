@@ -233,14 +233,15 @@ export class RecordBackfill {
   }
 
   /**
-   * Runs a pass: at `start` always, otherwise when one is owed (cut short,
-   * or the lock was held) or the last ended `PASS_EVERY_MS` ago. A wake
-   * during a pass is folded into it.
+   * Runs a pass: at `start` (the catalog's) and as a `pass` (the process the
+   * sync daemon starts for one, every ten minutes: `mako-syncd --backfill`)
+   * always, otherwise when one is owed (cut short, or the lock was held) or
+   * the last ended `PASS_EVERY_MS` ago. A wake during a pass is folded into it.
    */
-  wake(reason: "start" | "again" = "again"): Promise<void> {
+  wake(reason: "start" | "pass" | "again" = "again"): Promise<void> {
     if (this.stopped) return Promise.resolve()
     if (this.running) return this.running
-    if (reason !== "start" && !this.owed && Date.now() - this.lastEndedAt < PASS_EVERY_MS) return Promise.resolve()
+    if (reason === "again" && !this.owed && Date.now() - this.lastEndedAt < PASS_EVERY_MS) return Promise.resolve()
     const running = this.guarded(reason).finally(() => {
       this.running = null
     })

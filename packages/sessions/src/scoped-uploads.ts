@@ -339,6 +339,8 @@ export class ScopedUploads {
   #lookedAt: number | undefined
   /** Names each push while it runs, for the watch on the process's loop. */
   readonly #work: WorkUnderWay | undefined
+  /** What a push's name begins with: each store's uploads their own, so a hold says whose push ran, and since when. */
+  readonly #pushName: string
   /** The bytes this process's uploads share (`UploadBudget`); while it sheds, no push starts. */
   readonly #budget: UploadBudget | undefined
   readonly #unhear: () => void
@@ -347,9 +349,10 @@ export class ScopedUploads {
     store: RecordStore,
     remote: RecordRemote,
     log: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void,
-    options: { now?: () => number; bytesPerSecond?: number; work?: WorkUnderWay; budget?: UploadBudget; history?: HistoryPace } = {}
+    options: { now?: () => number; bytesPerSecond?: number; work?: WorkUnderWay; pushName?: string; budget?: UploadBudget; history?: HistoryPace } = {}
   ) {
     this.#work = options.work
+    this.#pushName = options.pushName ?? "push"
     this.#store = store
     this.#remote = remote
     this.#log = log
@@ -804,7 +807,7 @@ export class ScopedUploads {
   #start(session: Pushing, key: string, history = false): void {
     // The capture this push is sure to carry whole: whatever lands while it runs is behind it, and goes next.
     const head = this.#heads?.get(key) ?? 0
-    const done = namedWork(this.#work, `push ${session.harness} ${session.nativeId.slice(0, 8)}`, () => this.#push(session, key, head, history)).finally(() => {
+    const done = namedWork(this.#work, `${this.#pushName} ${session.harness} ${session.nativeId.slice(0, 8)}`, () => this.#push(session, key, head, history)).finally(() => {
       this.#landed.set(key, ++this.#landings)
       this.#flights.delete(key)
       this.#pump()

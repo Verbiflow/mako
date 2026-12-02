@@ -197,7 +197,7 @@ export class ReadingCopies {
     if (!link || this.#stopped) return
     const store = this.#open()
     const remote = new LinkCredential(link, this.#linkDue)
-    this.#uploads = new ScopedUploads(store, this.#remote(remote), this.#log, { bytesPerSecond: COPIES_BYTES_PER_SECOND, ...this.#work && { work: this.#work }, ...this.#budget && { budget: this.#budget } })
+    this.#uploads = new ScopedUploads(store, this.#remote(remote), this.#log, { bytesPerSecond: COPIES_BYTES_PER_SECOND, pushName: "push copy", ...this.#work && { work: this.#work }, ...this.#budget && { budget: this.#budget } })
     this.#link = remote
     if (this.#scope) this.#uploads.scope(this.#scope)
     // The uploads look too, not only after a copy: a push waiting to go again goes on time, and a wake is seen (`SLEPT_MS`).

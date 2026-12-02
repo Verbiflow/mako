@@ -28,6 +28,29 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   assert.deepEqual(await Promise.all([waiting, again]), ["Bearer c", "Bearer c"], "each goes with the renewed token")
 }
 
+{
+  // A call that asked just before the Mac slept, the host never answering: on waking, the clock is past its wait, and
+  // the first call to ask again comes from a look whose timer fired before the wait's own. Every call still goes.
+  // Before, the second wait took the first's place and the first's timer answered the second: a reading copy's push
+  // waited forever, and its Session's copy stayed hours behind.
+  let clock = Date.now()
+  let asked = 0
+  const credential = new LinkCredential(link("due", clock - 1), () => asked++, () => clock, 50)
+  const went = []
+  const first = credential.authorization().then((token) => went.push(`first ${token}`))
+  clock += 1_071_000
+  const second = credential.authorization().then((token) => went.push(`second ${token}`))
+  assert.equal(asked, 2, "the call after the sleep asks again")
+  const outcome = await Promise.race([Promise.all([first, second]).then(() => "both went"), delay(1_000).then(() => "a call waits still")])
+  assert.equal(outcome, "both went", went.join(", "))
+  assert.deepEqual(went.sort(), ["first Bearer due", "second Bearer due"], "a host that never answers is waited out, by each call")
+
+  // A host that answers late answers the wait that's open.
+  const third = credential.authorization()
+  credential.current = link("renewed", clock + 60_000)
+  assert.equal(await third, "Bearer renewed")
+}
+
 const home = await mkdtemp(join(tmpdir(), "mako-link-renewal-"))
 const realFetch = globalThis.fetch
 try {

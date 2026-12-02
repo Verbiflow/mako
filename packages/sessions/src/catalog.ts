@@ -767,7 +767,8 @@ export class SessionCatalog {
 
   /** One backfill pass now, without watching the stores (`mako-syncd --backfill`); settles once it ends. */
   backfillNow(): Promise<void> {
-    return this.backfill?.wake("start") ?? Promise.resolve()
+    // Said as a `pass`: each pass's process is new, and its line said `start` as if the daemon had restarted.
+    return this.backfill?.wake("pass") ?? Promise.resolve()
   }
 
   /**

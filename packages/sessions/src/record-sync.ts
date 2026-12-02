@@ -216,7 +216,9 @@ export class RecordSync {
       // nothing to send.
       const state = this.#store.pushState(this.#remote.id, harness, nativeId)
       if (state?.whole) return { versions: 0, held: 0, chunks: 0, bytes: 0, requests: 0, ms: 0 }
-      const report = await this.#push(harness, nativeId, true)
+      // Held whole at an earlier count: only the units changed since can have anything to send, and only they are read.
+      const units = state?.wholeAt === undefined ? undefined : this.#store.changedUnits(harness, nativeId, state.wholeAt)
+      const report = await this.#push(harness, nativeId, true, units)
       // As of what it read as it began: what changed meanwhile counts past it, and the next push reads the session again.
       if (state) await this.#store.noteRemoteWhole(this.#remote.id, harness, nativeId, state.changes)
       return report
@@ -228,7 +230,8 @@ export class RecordSync {
     return this.#turn(`pull ${harness} ${nativeId}`, () => this.#pull(harness, nativeId))
   }
 
-  async #push(harness: string, nativeId: string, retry: boolean): Promise<SyncReport> {
+  /** `units`: the only units with anything to send (`RecordStore.changedUnits`); every unit of the session without it. */
+  async #push(harness: string, nativeId: string, retry: boolean, units?: readonly number[]): Promise<SyncReport> {
     const started = performance.now()
     const report: SyncReport = { versions: 0, held: 0, chunks: 0, bytes: 0, requests: 0, ms: 0 }
     // Units held back by a chunk the remote refused: their versions from that chunk's on wait, the rest go.
@@ -239,7 +242,7 @@ export class RecordSync {
     let cursor: number | undefined
     for (;;) {
       // A batch at a time, so a long session is never held whole: the remote's mirror moves with each part pushed.
-      const batch: ExportPage = { limit: PUSH_VERSIONS }
+      const batch: ExportPage = { limit: PUSH_VERSIONS, ...units && { units } }
       if (cursor !== undefined) batch.cursor = cursor
       const page = await inSlices(this.#store.exportSteps(this.#remote.id, harness, nativeId, batch))
       if (!page?.bundle.units.length) break
