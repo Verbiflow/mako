@@ -25,13 +25,19 @@ class Aborted extends Error {}
 function moduleStub(value) {
   return new.target ? new Aborted() : value
 }
+const ConnectError = class extends Error {}
 Object.assign(moduleStub, {
   MethodKind: { BiDiStreaming: "bidi" },
   isMessage: () => true,
   $r: class { constructor(fields) { Object.assign(this, fields) } },
   T$: (inputs) => inputs,
-  ConnectError: class extends Error {},
+  ConnectError,
   Code: { DeadlineExceeded: 4 },
+  // 1.5's bundle reaches the same exports by minified names: MethodKind, isMessage, ConnectError and Code.
+  I: { BiDiStreaming: "bidi" },
+  K: () => true,
+  T: ConnectError,
+  C: { DeadlineExceeded: 4 },
 })
 
 function transportClass(source) {
