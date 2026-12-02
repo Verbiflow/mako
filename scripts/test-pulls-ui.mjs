@@ -10,7 +10,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * The Pull requests panel on the mock bridge (`?mock`), whose project holds three repositories: `acme/api` and
  * `acme/web` list, `acme/infra` can't be read. The tab reads "3 needs you" in the attention hue; rows sit in their
  * sections by next step, coded `name#n`, each saying what's in its way; the failed repository is one line with its one
- * fix; merged and closed fold; the keys walk, step between sections (opening a folded one), and switch to Issues. `--url <base>` uses a running Vite server. Run by hand: `npm run test:pulls-ui`.
+ * fix; merged shows its latest few and closed folds; the keys walk, step between sections (opening a folded one), and switch to Issues. `--url <base>` uses a running Vite server. Run by hand: `npm run test:pulls-ui`.
  */
 
 if (process.versions.electron) {
@@ -94,7 +94,8 @@ async function check() {
   await click("[data-side-rail] [data-surface-id=pulls]")
   await until("document.querySelectorAll('[data-pulls-panel] [data-pull]').length > 0", "the panel's rows")
   const sections = await evaluate("[...document.querySelectorAll('[data-pulls-panel] [data-list-section]')].map((section) => section.dataset.listSection + (section.dataset.folded ? ' (folded)' : ''))")
-  assert.deepEqual(sections, ["Ready to merge", "Needs attention", "Waiting on checks", "Waiting on review", "Draft", "Merged (folded)", "Closed (folded)"], "the sections by next step, history folded")
+  assert.deepEqual(sections, ["Ready to merge", "Needs attention", "Waiting on checks", "Waiting on review", "Draft", "Merged", "Closed (folded)"], "the sections by next step; Merged open on its latest few, Closed folded")
+  assert.equal(await evaluate("document.querySelectorAll('[data-pulls-panel] [data-list-section=\"Merged\"] [data-pull]').length"), 2, "both merged pull requests, under the few the panel shows")
   const counts = await evaluate("[...document.querySelectorAll('[data-pulls-panel] [data-list-section]')].map((section) => `${section.dataset.listSection} ${section.querySelector('h2 .tabular')?.textContent}`)")
   assert.deepEqual(counts.slice(0, 5), ["Ready to merge 2", "Needs attention 4", "Waiting on checks 1", "Waiting on review 1", "Draft 1"], "each section counts its rows")
   const codes = await evaluate("[...document.querySelectorAll('[data-pulls-panel] [data-list-section=\"Needs attention\"] [data-pull]')].map((row) => row.innerText.split('\\n').filter(Boolean)[0])")
@@ -109,7 +110,10 @@ async function check() {
   const problem = await evaluate("document.querySelector('[data-pulls-panel] [data-board-problem]')?.innerText")
   assert.match(problem, /acme\/infra couldn't be read: this login can't see it\s*Open on GitHub/, "the failed repository is one line with its one fix")
   assert.equal(await evaluate("document.querySelectorAll('[data-pulls-panel] [data-board-problem]').length"), 1, "only the failed repository says so")
-  assert.match(await evaluate("document.querySelector('[data-board-footer]').innerText"), /9 open · 3 repositories · read/, "the footer counts")
+  assert.equal(await evaluate("Boolean(document.querySelector('[data-board-footer]'))"), false, "no footer under the list")
+  assert.match(await evaluate("document.querySelector('[data-pulls-panel] [data-board-freshness]').dataset.boardFreshness"), /^3 repositories · read/, "how fresh it is, in Read again's tooltip")
+  const marks = await evaluate("Object.fromEntries([...document.querySelectorAll('[data-pulls-panel] [data-pull]')].map((row) => [row.dataset.pull, [...row.querySelectorAll('svg')].filter((svg) => !svg.closest('[data-row-actions]')).length]))")
+  assert.equal(marks["acme/api#418"], 1, "a ready row's one mark is its glyph: passing checks and a second pull request icon aren't drawn again")
 
   // Keys while the panel holds focus: j walks, ] and [ step between sections, ] into a folded one opens it, a folded
   // section opens on its header, 2 switches to Issues.
@@ -127,7 +131,7 @@ async function check() {
     await until(`${panelSelected} === '${next}'`, `] reaches ${next}`)
   }
   await key("]")
-  await until(`${panelSelected} === 'acme/api#409' && !document.querySelector('[data-pulls-panel] [data-list-section="Merged"]').dataset.folded`, "] into Merged opens it")
+  await until(`${panelSelected} === 'acme/api#409' && !document.querySelector('[data-pulls-panel] [data-list-section="Merged"]').dataset.folded`, "] into Merged lands on its first row")
   await click("[data-pulls-panel] [data-list-section='Closed'] h2 button")
   await until("!document.querySelector('[data-pulls-panel] [data-list-section=\"Closed\"]').dataset.folded", "the closed section opens on its header")
   await key("2")

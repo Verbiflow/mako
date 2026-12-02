@@ -1,16 +1,25 @@
-import { useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react"
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type KeyboardEvent, type ReactNode } from "react"
 import { TabBarFitContext, TabWordsContext, useTabBarFit, useTabFit, useTabWords } from "@/components/stage/side-tab-fit"
+import { Keys } from "@/components/ui/kit"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
+/** Whether the tab a reading sits in is drawn as its icon: the reading is then a count or a dot beside it. */
+const IconTabContext = createContext(false)
+
 /**
- * One tab of the right panel's bar: its word and, where it asks for the eye, a small reading after it. Active sits on
- * the raised surface; the rest are muted with a hover fill. No icons: the words are short and the bar is one line.
- * The desktop's panel and the browser's (`web-client/side-rail.tsx`) draw the same tab. What a reading stands for is
- * in the tab's name and, once the bar has had to shorten it, its tooltip.
+ * One tab of the right panel's bar. On the desk (and a laptop's browser) it's the surface's icon, 16px, with a small
+ * count beside it where one asks for the eye; its name, what the count stands for and its key are in the tooltip. A
+ * touch sheet has no pointer to ask a tooltip, so there the tab is its word. The open tab sits on a quiet fill; the
+ * rest are muted with a hover fill.
  */
-export function SideTab({ label, active, reading, touch = false, className, ...rest }: Omit<ComponentProps<"button">, "children"> & {
+export function SideTab({ label, active, icon: Icon, keys, reading, touch = false, className, ...rest }: Omit<ComponentProps<"button">, "children"> & {
   label: string
   active: boolean
+  /** The surface's mark. Left out (a plugin's surface without one, a touch sheet), the tab is its word. */
+  icon?: ComponentType<{ className?: string }>
+  /** The chord that opens it, for the tooltip. */
+  keys?: string[]
   reading?: ReactNode
   /** A tablet's or phone's sheet: the same tab at a finger's height. */
   touch?: boolean
@@ -20,45 +29,82 @@ export function SideTab({ label, active, reading, touch = false, className, ...r
   // A label or a reading's words changing is what can change the bar's widths; the bar's own fit changing is not.
   useLayoutEffect(() => changed(), [changed, label, words])
   const named = words ? `${label}, ${words}` : label
-  return (
+  const iconic = Boolean(Icon) && !touch
+  const tab = (
     <button
       type="button"
       role="tab"
       aria-label={named}
-      title={words && fit !== "words" ? named : undefined}
+      title={!iconic && words && fit !== "words" ? named : undefined}
       aria-selected={active}
       tabIndex={active ? 0 : -1}
       data-open={active || undefined}
       data-fit={fit}
+      data-icon-tab={iconic || undefined}
       className={cn(
-        "pressable flex shrink-0 items-center gap-1.5 text-ui whitespace-nowrap transition-colors duration-100",
-        touch ? "h-10" : "h-7",
-        fit === "tight" ? "px-1.5" : "px-2.5",
-        active ? "bg-raised text-foreground" : "text-muted-foreground hover:bg-fill-hover hover:text-foreground",
+        "pressable flex shrink-0 items-center whitespace-nowrap transition-colors duration-100",
+        iconic
+          ? "h-7 min-w-7 justify-center gap-1 px-1.5"
+          : cn("gap-1.5 text-ui", touch ? "h-10" : "h-7", fit === "tight" ? "px-1.5" : "px-2.5"),
+        active
+          ? iconic ? "bg-fill-selected text-foreground" : "bg-raised text-foreground"
+          : "text-muted-foreground hover:bg-fill-hover hover:text-foreground",
         className
       )}
       {...rest}
     >
-      {label}
+      {iconic && Icon ? <Icon className="size-4 shrink-0" /> : label}
       {/* Kept mounted whatever the fit, so a reading's words stay in the tab's name while it shows none of them. */}
-      {reading ? <TabWordsContext.Provider value={setWords}><span className={fit === "bare" || fit === "tight" ? "hidden" : "contents"}>{reading}</span></TabWordsContext.Provider> : null}
+      {reading ? (
+        <IconTabContext.Provider value={iconic}>
+          <TabWordsContext.Provider value={setWords}>
+            <span className={fit === "bare" || fit === "tight" ? "hidden" : "contents"}>{reading}</span>
+          </TabWordsContext.Provider>
+        </IconTabContext.Provider>
+      ) : null}
     </button>
+  )
+  if (!iconic) return tab
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{tab}</TooltipTrigger>
+      <TooltipContent side="bottom" data-tab-tooltip className="gap-2">
+        <span>
+          {label}
+          {words ? <span className="opacity-60"> · {words}</span> : null}
+        </span>
+        {keys?.length ? <Keys keys={keys} inverted /> : null}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
 /**
- * A tab's reading, as the bar has room for it: its words, then only its count (in the same hue), then nothing. The words
- * go to the tab's name and tooltip whichever is shown.
+ * A tab's reading, as the bar has room for it. A word tab says its words, then only its count (in the same hue), then
+ * nothing; an icon tab says its count beside the icon, or a dot where the reading has no number (a live control). The
+ * words go to the tab's name and tooltip whichever is shown.
  */
-export function TabReading({ words, count, attention = false, title }: {
+export function TabReading({ words, count, attention = false, live = false, title }: {
   words: string
-  /** What it shortens to when the bar is tight; left out, it goes with the words. */
+  /** What it shortens to when the bar is tight, and what an icon tab shows; left out, it goes with the words. */
   count?: string
   attention?: boolean
+  /** Something running now: an icon tab marks it with a dot in the positive hue. */
+  live?: boolean
   title?: string
 }) {
   const fit = useTabFit()
+  const iconic = useContext(IconTabContext)
   useTabWords(words)
+  if (iconic) {
+    if (fit === "bare" || fit === "tight") return null
+    if (!count) return <span data-tab-reading="dot" aria-hidden className={cn("size-1.5 shrink-0 rounded-full", attention ? "bg-attention" : live ? "bg-positive" : "bg-faint")} />
+    return (
+      <span data-tab-reading="count" className={cn("tabular shrink-0 text-label leading-none", attention ? "font-medium text-attention" : "text-faint")}>
+        {count}
+      </span>
+    )
+  }
   const shown = fit === "words" ? words : fit === "count" ? count : undefined
   if (!shown) return null
   return (
@@ -70,7 +116,7 @@ export function TabReading({ words, count, attention = false, title }: {
 
 /**
  * The bar the tabs sit in: 40px, one line, never scrolling or clipping. As its real width runs out the readings say
- * less (`useTabBarFit`): their words, a count, nothing, then tighter tabs.
+ * less (`useTabBarFit`): their words (a count beside an icon), a count, nothing, then tighter tabs.
  */
 export function SideTabs({ label, touch = false, children }: { label: string; touch?: boolean; children: ReactNode }) {
   const bar = useRef<HTMLElement>(null)
@@ -85,7 +131,7 @@ export function SideTabs({ label, touch = false, children }: { label: string; to
       aria-orientation="horizontal"
       data-side-rail
       data-fit={fit}
-      className={cn("flex shrink-0 items-center overflow-hidden px-1.5", touch ? "h-12" : "h-10")}
+      className={cn("flex shrink-0 items-center overflow-hidden", touch ? "h-12 px-1.5" : "h-10 px-2")}
       onKeyDown={moveInTabs}
     >
       <div ref={row} className="flex w-max shrink-0 items-center gap-0.5">

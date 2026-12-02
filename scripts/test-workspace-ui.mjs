@@ -257,7 +257,8 @@ async function checkWindow() {
   await evaluate(`window.testSentinel = 'unchanged'`)
   const updateResponse = await fetch(`${base}__mako-test-update`, { method: "POST" })
   assert.equal(await updateResponse.text(), "notified")
-  await until(`document.body.textContent.includes('changes ready')`)
+  // Changes ready: a dot on Reload UI, its tooltip saying what.
+  await until(`Boolean(document.querySelector('button[aria-label="Reload UI"] [data-dot]'))`)
   assert.equal(await evaluate("window.testSentinel"), "unchanged")
   assert.equal(await evaluate(`document.querySelector('.composer-input').value`), "Review ")
   await click('[data-fixture="running"]')
