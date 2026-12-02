@@ -1973,8 +1973,9 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         "via": "ACP `session/set_mode`."
       },
       "nativeAgents": {
-        "state": "implemented",
-        "via": "`invoke_subagent` calls, the subagent records agy keeps beside the conversation, their summaries and transcripts."
+        "state": "absent",
+        "by": "mako",
+        "reason": "ACP tool updates do not identify a child session."
       },
       "backgroundStop": {
         "state": "absent",

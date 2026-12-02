@@ -53,7 +53,7 @@
             "kind": "tool",
             "id": "513e9c08-3cb9-4a4e-9e35-cd9552c9dafd",
             "title": "File home/.gemini/mako-key/brain/3df3618b-81d4-47d5-8046-4e04b12dcda5/implementation_plan.md",
-            "name": "write_file",
+            "name": "(undefined)",
             "toolKind": "edit",
             "status": "in_progress",
             "input": "{\n  \"ArtifactMetadata\": {\n    \"RequestFeedback\": true,\n    \"Summary\": \"Offline regression plan\",\n    \"UserFacing\": true\n  },\n  \"Content\": \"# Implementation plan\\n\\nRun the offline regression.\",\n  \"Path\": \"/fixture/home/.gemini/mako-key/brain/3df3618b-81d4-47d5-8046-4e04b12dcda5/implementation_plan.md\"\n}",

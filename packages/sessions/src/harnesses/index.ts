@@ -23,7 +23,6 @@ export {
   GrokTurnUsage, grokUnrecorded, GROK_UPDATES, grokUpdateReading, grokLineMillis, grokTurnsBetween, type GrokTurnRecord, grokWakingChild, GrokWokenSpend,
 } from "./grok.js"
 export { CURSOR_MESSAGE_PARTS } from "./cursor.js"
-export { agyArtifact, agyMcpName, agyPlanEntries, AgySteps, ANTIGRAVITY_ACP_HOOKS } from "./antigravity.js"
 export { OPENCODE_ASSISTANT_CONTENT, OPENCODE_LEGACY_PARTS, OPENCODE_MESSAGES, OpenCodeSavedTokens, openCodeTokens, OpenCodeTokens } from "./opencode.js"
 export { planFeedbackMessage, planFeedbackOf } from "./plan-feedback.js"
 

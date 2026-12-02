@@ -1,16 +1,15 @@
 import { BinaryReader, WireType } from "@bufbuild/protobuf"
 import { existsSync, readdirSync } from "node:fs"
-import { readdir, readFile, stat } from "node:fs/promises"
+import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import type { Entry, ThreadRef } from "../format.js"
-import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, AgySteps, agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
+import { agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
 import { tokenSum, type HarnessTokens } from "../harnesses/tokens.js"
 import type { NativeStores } from "../read-only-sqlite.js"
 import type { NativeFile, SessionProvider } from "./types.js"
-import { CHILD_LIMIT, type ChildTranscript } from "../children.js"
 
 const idFile = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.db$/i
 export const AGY_KEY_DATA = "mako-antigravity-key"
@@ -169,35 +168,16 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
     const endedAt = instantAt(messageAt(metadata, 8))
     const status = STEP_STATUS.get(numberAt(step, 4))
     const input = wordsAt(call, 3)
-    // The live checklist draws as the plan it sends, as it did live (`ANTIGRAVITY_ACP_HOOKS`).
-    if (name === "update_steps") {
-      const steps = parsedJson(AgySteps, input)?.steps
-      if (steps) return [{ type: "plan", id, entries: agyPlanEntries(steps).map(({ content, status }) => ({ content, status })) }]
-    }
-    const result = kind === AGY_STEP.generic ? wordsAt(messageAt(messageAt(step, 140), 2), 1) : ""
-    const output = name === "run_command" ? agyCommandOutput(result) : result
-    const tool: Entry = {
-      type: "tool", id: wordsAt(call, 1) || id, name: agyMcpName(name),
+    const output = kind === AGY_STEP.generic ? wordsAt(messageAt(messageAt(step, 140), 2), 1) : ""
+    return [{
+      type: "tool", id: wordsAt(call, 1) || id, name,
       ...status && { status }, ...input && { input }, ...output && { output },
       ...at && { at }, ...endedAt && status !== "pending" && { endedAt },
-    }
-    // A document it wrote for the person is drawn after its write, as it was live (`agyArtifact`).
-    const written = name === "write_file" && status === "completed" ? parsedJson(WrittenFile, input) : undefined
-    const made = written && agyArtifact({ sessionUpdate: "tool_call_update", toolCallId: tool.id ?? id, status: "completed", rawInput: written,
-      content: [{ type: "diff", path: written.Path, newText: written.Content }] })
-    return made?.kind === "attachment" ? [tool, { type: "attachment", id: `${id}-document`, attachment: made.attachment }] : [tool]
+    }]
   } catch {
     // A newer build that changed a payload keeps the step where it stood.
     return unread("unreadable")
   }
-}
-
-const WrittenFile = z.object({ Path: z.string(), Content: z.string() }).loose()
-
-/** A call's arguments as `schema` reads them; undefined when they aren't JSON of that shape. */
-function parsedJson<Arguments extends z.ZodType>(schema: Arguments, text: string): z.infer<Arguments> | undefined {
-  try { return schema.safeParse(JSON.parse(text)).data }
-  catch { return undefined }
 }
 
 /** The conversation's workspace folders, as the summary keeps them: a JSON list of `file:` URIs. */
@@ -211,37 +191,6 @@ const Workspaces = z.string().transform((text, context) => {
 const tableNames = z.array(z.object({ name: z.string() }))
 const summary = z.object({ title: z.string(), preview: z.string(), workspace_uris: z.string(), last_modified_time: z.string(), step_count: z.number() })
 const step = z.object({ idx: z.number(), step_type: z.number(), step_payload: z.instanceof(Uint8Array).nullable() })
-const childRow = z.object({ parent_conversation_id: z.string(), agent_name: z.string() })
-const childSummary = z.object({ conversation_id: z.string(), parent_conversation_id: z.string(), agent_name: z.string(), status: z.string(), killed: z.union([z.number(), z.boolean()]).transform(Boolean), last_modified_time: z.string() })
-const columns = z.array(z.object({ name: z.string() }))
-/** Whether the summaries say which conversation started each subagent's (agy 1.5.19 does; 1.5.15 kept no subagents there). */
-function linksChildren(db: ReturnType<NativeStores["open"]>): boolean {
-  return columns.parse(db.prepare("PRAGMA table_info(conversation_summaries)").all()).some(({ name }) => name === "parent_conversation_id")
-}
-/** The record agy keeps of a subagent in its parent's folder: what it was started as, and the parent's step that did. */
-export const AgySubagentRecord = z.lazy(() => z.object({
-  conversationId: z.string(),
-  subagentDescriptor: z.object({ typeName: z.string().optional(), role: z.string().optional() }).optional(),
-  state: z.string().optional(),
-  spawnStepIndex: z.number().int().nonnegative().optional(),
-}))
-export function agySubagentsFolder(dataDirectory: string, parent: string): string {
-  return join(dataDirectory, "brain", parent, ".system_generated", "subagents")
-}
-async function agySubagentRecord(dataDirectory: string, parent: string, child: string): Promise<z.infer<typeof AgySubagentRecord> | undefined> {
-  try { return AgySubagentRecord.safeParse(JSON.parse(await readFile(join(agySubagentsFolder(dataDirectory, parent), child + ".json"), "utf8"))).data }
-  catch { return undefined }
-}
-/** The id of the call step `idx` of a conversation ran, as its transcript draws it (`agyStepEntries`). */
-export function agyStepCallId(stores: Pick<NativeStores, "open">, path: string, idx: number): string | undefined {
-  try {
-    const db = stores.open(path)
-    try {
-      const payload = step.safeParse(db.prepare("SELECT idx, step_type, step_payload FROM steps WHERE idx = ?").get(idx)).data?.step_payload
-      return payload ? wordsAt(messageAt(messageAt(messageFields(payload), 5), 4), 1) || undefined : undefined
-    } finally { db.close() }
-  } catch { return undefined }
-}
 const metadataRow = z.object({ data: z.instanceof(Uint8Array) })
 export class AntigravityProvider implements SessionProvider {
   readonly harness = "antigravity"
@@ -283,12 +232,6 @@ export class AntigravityProvider implements SessionProvider {
     return files
   }
   async peek(file: NativeFile): Promise<ThreadRef | null> {
-    const ref = await this.ref(file)
-    // A subagent's conversation is its parent's child (`children`), never a row of its own.
-    return ref && !ref.childOf ? ref : null
-  }
-  /** A conversation as its summary row lists it, a subagent's with the conversation that started it. */
-  private async ref(file: NativeFile): Promise<ThreadRef | null> {
     const root = this.root(file.path)
     if (!root) return null
     const nativeId = basename(file.path, ".db")
@@ -297,51 +240,13 @@ export class AntigravityProvider implements SessionProvider {
       const row = summary.safeParse(db.prepare("SELECT title, preview, workspace_uris, last_modified_time, step_count FROM conversation_summaries WHERE conversation_id = ?").get(nativeId)).data
       if (!row || !row.step_count) return null
       const uri = Workspaces.safeParse(row.workspace_uris).data?.[0]
-      const parent = linksChildren(db) ? childRow.safeParse(db.prepare("SELECT parent_conversation_id, agent_name FROM conversation_summaries WHERE conversation_id = ?").get(nativeId)).data : undefined
-      const childOf = parent?.parent_conversation_id ? { nativeId: parent.parent_conversation_id, path: join(dirname(file.path), parent.parent_conversation_id + ".db") } : undefined
-      return { harness: this.harness, nativeId, path: file.path, title: row.title || row.preview.slice(0, 120) || (childOf && parent?.agent_name) || "",
-        cwd: uri?.startsWith("file:") ? fileURLToPath(uri) : undefined, updatedAt: row.last_modified_time, bytes: file.bytes, ...(childOf && { childOf }) }
-    } finally { db.close() }
-  }
-  /**
-   * The subagents a conversation started, nested ones included, as agy's summaries link them (`parent_conversation_id`,
-   * agy 1.5.19). Each is the call that started it in the parent: the subagent's record in the parent's folder names
-   * the step (`spawnStepIndex`), whose call is the one the parent's transcript drew.
-   */
-  async children(path: string): Promise<ChildTranscript[] | null> {
-    const root = this.root(path)
-    if (!root) return null
-    const db = this.stores.open(join(root.path, "conversation_summaries.db"))
-    const listed: ChildTranscript[] = []
-    try {
-      if (!linksChildren(db)) return []
-      const query = db.prepare("SELECT conversation_id, parent_conversation_id, agent_name, status, killed, last_modified_time FROM conversation_summaries WHERE parent_conversation_id = ?")
-      const pending: { parent: string; spawnedBy?: string }[] = [{ parent: basename(path, ".db") }]
-      for (let next = pending.shift(); next && listed.length < CHILD_LIMIT; next = pending.shift()) {
-        for (const raw of query.iterate(next.parent)) {
-          const child = childSummary.safeParse(raw).data
-          if (!child || !idFile.test(child.conversation_id + ".db")) continue
-          const record = await agySubagentRecord(root.path, next.parent, child.conversation_id)
-          const childPath = join(root.path, "conversations", child.conversation_id + ".db")
-          const toolId = record?.spawnStepIndex === undefined ? undefined : agyStepCallId(this.stores, join(root.path, "conversations", next.parent + ".db"), record.spawnStepIndex)
-          const running = child.status !== "CASCADE_RUN_STATUS_IDLE" && !child.killed
-          listed.push({
-            nativeId: child.conversation_id, path: childPath,
-            ...toolId && { toolId }, ...next.spawnedBy && { spawnedBy: next.spawnedBy },
-            ...(record?.subagentDescriptor?.role ?? child.agent_name) && { title: record?.subagentDescriptor?.role ?? child.agent_name },
-            ...child.agent_name && { role: record?.subagentDescriptor?.typeName ?? child.agent_name },
-            state: running ? { kind: "partial", reason: "agy says the subagent is still running" } : { kind: "complete" },
-            updatedAt: child.last_modified_time,
-          })
-          pending.push({ parent: child.conversation_id, spawnedBy: child.conversation_id })
-        }
-      }
-      return listed
+      return { harness: this.harness, nativeId, path: file.path, title: row.title || row.preview.slice(0, 120),
+        cwd: uri?.startsWith("file:") ? fileURLToPath(uri) : undefined, updatedAt: row.last_modified_time, bytes: file.bytes }
     } finally { db.close() }
   }
   async read(path: string) {
     const file = await this.stat(path)
-    const ref = file && await this.ref(file)
+    const ref = file && await this.peek(file)
     if (!ref) return null
     const db = this.stores.open(path)
     try {
@@ -377,18 +282,13 @@ export class AntigravityProvider implements SessionProvider {
   async records(path: string) {
     const root = this.root(path)
     if (!root) return null
-    // A session's records hold its subagents' too: each is a conversation of the same store (`children`).
-    const children = (await this.children(path) ?? []).flatMap((child) => child.path ? [child] : [])
-    const databases = []
-    for (const conversation of [{ nativeId: basename(path, ".db"), path }, ...children]) {
-      if (!conversation.path || !existsSync(conversation.path)) continue
-      const db = this.stores.open(conversation.path)
-      try {
-        const tables = tableNames.parse(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all())
-        databases.push({ path: conversation.path, tables: tables.map(({ name }) => ({ table: name })) })
-      } finally { db.close() }
-      databases.push({ path: join(root.path, "conversation_summaries.db"), tables: [{ table: "conversation_summaries", where: "conversation_id = ?", params: [conversation.nativeId] }] })
-    }
-    return { roots: [root], files: [], databases }
+    const db = this.stores.open(path)
+    try {
+      const tables = tableNames.parse(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all())
+      return { roots: [root], files: [], databases: [
+        { path, tables: tables.map(({ name }) => ({ table: name })) },
+        { path: join(root.path, "conversation_summaries.db"), tables: [{ table: "conversation_summaries", where: "conversation_id = ?", params: [basename(path, ".db")] }] },
+      ] }
+    } finally { db.close() }
   }
 }
