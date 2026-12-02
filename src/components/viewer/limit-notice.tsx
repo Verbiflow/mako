@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils"
  * needs acknowledging. What moved is the transcript's line, never this.
  */
 export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: PersonAsk; compact: boolean }) {
-  const [found, setFound] = useState<{ key: string; next: Awaited<ReturnType<typeof nextPlace>> }>()
+  const [found, setFound] = useState<{ held: string; next: Awaited<ReturnType<typeof nextPlace>> }>()
   const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState(false)
   // When the card came, for its reset's words: today's reset says its time alone, a later one its day too.
@@ -25,14 +25,18 @@ export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: Pers
   const waiting = ask.limit?.waiting
   const active = waiting !== undefined
   const notice = ask.ask.id
-  const key = `${notice}:${waiting?.version ?? ""}:${waiting?.count}:${waiting?.at}:${waiting?.resets}:${accounts}:${room}:${refresh}`
-  const next = found?.key === key ? found.next : undefined
+  // The held work the place is for, and a press of it: a place found for other work, or before a press, is never shown.
+  const held = `${notice}:${waiting?.version ?? ""}:${waiting?.count}:${waiting?.at}:${waiting?.resets}:${refresh}`
+  const key = `${held}:${accounts}:${room}`
+  // Asked again as accounts and their room change, the place found for this work stays while the answer comes: the
+  // accounts' readings land one by one as the desk opens, and the button went and came back with each.
+  const next = found?.held === held ? found.next : undefined
   useEffect(() => {
     if (!active) return
     let current = true
-    void nextPlace(apex, notice).then(value => { if (current) setFound({ key, next: value }) })
+    void nextPlace(apex, notice).then(value => { if (current) setFound({ held, next: value }) })
     return () => { current = false }
-  }, [apex, notice, active, key])
+  }, [apex, notice, active, key, held])
   if (!waiting) return null
   const go = async () => {
     if (busy || !next?.choice) return
