@@ -12,6 +12,9 @@ export interface SetupBuildsStore {
   test(repository: SetupRepository, ref: string): Promise<SetupStatus>
 }
 
+/** The account's builds as this Mac reaches them, or why it can't. */
+export type SetupCloud = { kind: "on"; store: SetupBuildsStore } | { kind: "off"; why: "signed-out" | "no-cloud" }
+
 export interface EnvironmentSetupDeps {
   /** The project's recipe written out (`DeskApp.setup`). */
   app(folder: string): Promise<ProjectAppSetup>
@@ -20,7 +23,7 @@ export interface EnvironmentSetupDeps {
   /** The project's GitHub repository and branch, which its snapshot is made from; undefined for one that has none. */
   repository(folder: string): Promise<SetupRepository | undefined>
   /** The account's builds, or why there are none: signed out, or an account without the cloud. */
-  cloud(): Promise<SetupBuildsStore | "signed-out" | "no-cloud">
+  cloud(): Promise<SetupCloud>
   /** This Mac's last refresh of a checkout (`RecipeRefresh.last`). */
   lastRefresh(checkout: string): Promise<SetupRun | undefined>
 }
@@ -45,12 +48,13 @@ export class EnvironmentSetups {
     if (rollback) view.rollback = rollback
     if (refresh) {
       const failed = failedWords(refresh)
-      view.refresh = { at: refresh.at, ok: refresh.ok, ms: refresh.ms, ...(failed ? { failed } : {}) }
+      view.refresh = { at: refresh.at, ok: refresh.ok, ms: refresh.ms }
+      if (failed) view.refresh.failed = failed
     }
-    if (typeof cloud === "string") view.cloud = { off: cloud }
+    if (cloud.kind === "off") view.cloud = { off: cloud.why }
     else if (repository) {
       try {
-        const status = await cloud.status(repository)
+        const status = await cloud.store.status(repository)
         view.cloud = status ? { status } : { off: "no-cloud" }
       } catch (error) {
         view.cloud = { problem: error instanceof Error ? error.message : String(error) }
@@ -61,12 +65,11 @@ export class EnvironmentSetups {
 
   async #store(folder: string): Promise<{ store: SetupBuildsStore; repository: SetupRepository }> {
     const cloud = await this.#deps.cloud()
-    if (cloud === "signed-out") throw new Error("Sign in to Mako to build the project's cloud snapshot.")
-    if (cloud === "no-cloud") throw new Error("This account doesn't have Mako Cloud.")
+    if (cloud.kind === "off") throw new Error(cloud.why === "signed-out" ? "Sign in to Mako to build the project's cloud snapshot." : "This account doesn't have Mako Cloud.")
     const app = await this.#deps.app(folder)
     const repository = await this.#deps.repository(app.root)
     if (!repository) throw new Error("This project has no GitHub repository, so the cloud can't build it.")
-    return { store: cloud, repository }
+    return { store: cloud.store, repository }
   }
 
   async log(folder: string, build: string): Promise<string> {
@@ -79,8 +82,9 @@ export class EnvironmentSetups {
     await this.#deps.rollback(folder)
     const cloud = await this.#deps.cloud()
     const app = await this.#deps.app(folder)
-    const repository = typeof cloud === "string" ? undefined : await this.#deps.repository(app.root).catch(() => undefined)
-    if (typeof cloud !== "string" && repository) await cloud.rebuild(repository).catch(() => undefined)
+    const repository = cloud.kind === "on" ? await this.#deps.repository(app.root).catch(() => undefined) : undefined
+    // The snapshot is made again with the version brought back; one that can't be asked now is made at its next use.
+    if (cloud.kind === "on" && repository) await cloud.store.rebuild(repository).catch(() => undefined)
     return this.view(folder)
   }
 

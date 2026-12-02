@@ -1311,8 +1311,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     cloud: async () => {
       const cloud = late.cloud
       const blocked = cloud ? await cloud.cloudBlocked?.().catch(() => "signed-out" as const) : "signed-out"
-      if (blocked) return blocked
-      return cloud?.setupBuilds ?? "no-cloud"
+      if (blocked) return { kind: "off", why: blocked }
+      return cloud?.setupBuilds ? { kind: "on", store: cloud.setupBuilds } : { kind: "off", why: "no-cloud" }
     },
     lastRefresh: (checkout) => workspaces.refresh.last(checkout),
   }))
@@ -3214,13 +3214,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       // Asked for (protocol 13), the setup's base steps, so every Thread started from the snapshot finds them done.
       if (!setup) return undefined
       const processes = workspaces.processes
-      return runBaseSetup({
-        git,
-        path,
-        ...(setup.version !== undefined && setup.recipe !== undefined ? { given: { version: setup.version, recipe: setup.recipe } } : {}),
-        env: process.env,
-        ...(processes ? { done: { read: async (checkout) => (await processes.prepared(checkout)).done, save: (checkout, done) => processes.savePrepared(checkout, { done }) } } : {}),
-      })
+      const asked: Parameters<typeof runBaseSetup>[0] = { git, path, env: process.env }
+      if (setup.version !== undefined && setup.recipe !== undefined) asked.given = { version: setup.version, recipe: setup.recipe }
+      if (processes) asked.done = { read: async (checkout) => (await processes.prepared(checkout)).done, save: (checkout, done) => processes.savePrepared(checkout, { done }) }
+      return runBaseSetup(asked)
     },
     refreshMachine: async (path, why) => {
       const root = workspaces.recipes
@@ -3231,8 +3228,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       // Through bash, whose environment file gives it what the Thread borrows, as every harness's shell has it.
       const run = await workspaces.refresh.run(path, recipe, process.env, why)
       if (!run) return undefined
+      const refreshed: MachineRefresh = { at: new Date(run.at).toISOString(), why, ok: run.ok, ms: run.ms }
       const failed = failedWords(run)
-      return { at: new Date(run.at).toISOString(), why, ok: run.ok, ms: run.ms, ...(failed ? { failed } : {}) }
+      if (failed) refreshed.failed = failed
+      return refreshed
     },
     machineLinked: async (link) => {
       machineLink = link

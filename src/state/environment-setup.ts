@@ -7,13 +7,16 @@ import { createHook, createStore } from "@/state/store"
  * refresh, this Mac's last refresh, and the cloud snapshot's builds with their logs. The host keeps the truth; this
  * mirrors its answers, and while a build runs reads them again every few seconds until it ends.
  */
+/** A build's log as read: its text, or why it couldn't be. */
+export type SetupLogRead = { kind: "read"; text: string } | { kind: "failed"; why: string }
+
 interface EnvironmentSetupState {
   byFolder: Record<string, EnvironmentSetupView>
   /** A change asked and not answered yet, by folder: `rollback`, `rebuild` or `test`. */
   busy: Record<string, string>
   failed: Record<string, string>
   /** Builds' logs as read, by folder and build. */
-  logs: Record<string, Record<string, string | { failed: string }>>
+  logs: Record<string, Record<string, SetupLogRead>>
 }
 
 export const environmentSetupStore = createStore<EnvironmentSetupState>({ byFolder: {}, busy: {}, failed: {}, logs: {} })
@@ -89,11 +92,11 @@ export function testSetup(folder: string, ref: string) {
 }
 
 export async function readSetupLog(folder: string, build: string) {
-  const keep = (log: string | { failed: string }) =>
+  const keep = (log: SetupLogRead) =>
     environmentSetupStore.set((state) => ({ ...state, logs: { ...state.logs, [folder]: { ...state.logs[folder], [build]: log } } }))
   try {
-    keep(await getMako().environmentSetupLog(folder, build))
+    keep({ kind: "read", text: await getMako().environmentSetupLog(folder, build) })
   } catch (error) {
-    keep({ failed: error instanceof Error ? error.message : String(error) })
+    keep({ kind: "failed", why: error instanceof Error ? error.message : String(error) })
   }
 }

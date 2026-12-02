@@ -484,7 +484,9 @@ export class MachineRuntime {
     })
     const ms = Math.round(performance.now() - began)
     if (ok) hostLog("machine", "folder prepared", { path, ms, setup: setup ? `${setup.source}${setup.version ? ` ${setup.version}` : ""} ${setup.ok ? "passed" : "failed"} in ${setup.ms} ms` : undefined })
-    this.#send({ type: "prepared", path, ms, ok, ...(setup ? { setup } : {}) })
+    const prepared: Extract<HostMessage, { type: "prepared" }> = { type: "prepared", path, ms, ok }
+    if (setup) prepared.setup = setup
+    this.#send(prepared)
   }
 
   /** The recipe's refresh in the workspace, said in the machine's state; a failure is said there and in the log, never retried here. */

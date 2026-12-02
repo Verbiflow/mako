@@ -236,10 +236,10 @@ function BuildRow({ root, build, open, onToggle }: { root: string; build: SetupB
         <div className="mb-2 max-h-72 overflow-auto bg-raised px-3 py-2">
           {log === undefined ? (
             <span className="text-label text-faint"><Shimmer text="Reading the log…" /></span>
-          ) : typeof log === "string" ? (
-            <pre className="whitespace-pre-wrap font-mono text-label leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{log || "No output."}</pre>
+          ) : log.kind === "read" ? (
+            <pre className="whitespace-pre-wrap font-mono text-label leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{log.text || "No output."}</pre>
           ) : (
-            <span className="text-label text-faint">The log couldn’t be read: {log.failed}</span>
+            <span className="text-label text-faint">The log couldn’t be read: {log.why}</span>
           )}
         </div>
       </Collapse>

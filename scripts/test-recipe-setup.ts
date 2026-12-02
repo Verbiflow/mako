@@ -1,3 +1,4 @@
+import "./lib/scratch-git.mjs"
 import { Git } from "@mako/git"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
@@ -8,7 +9,7 @@ import { join } from "node:path"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/thread-environments"
 import { environmentTools } from "@mako/host/workspaces/environment-tools"
-import { EnvironmentSetups, type SetupBuildsStore } from "@mako/host/workspaces/environment-setup"
+import { EnvironmentSetups, type SetupBuildsStore, type SetupCloud } from "@mako/host/workspaces/environment-setup"
 import { portListening } from "@mako/host/workspaces/thread-environment"
 import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
 import { TraceRefresh } from "@mako/host/workspaces/app-probe"
@@ -194,7 +195,7 @@ process.on("SIGTERM", () => process.exit(0))
         return status
       },
     }
-    let cloud: SetupBuildsStore | "signed-out" | "no-cloud" = store
+    let cloud: SetupCloud = { kind: "on", store }
     const setups = new EnvironmentSetups({
       app: (folder) => tools.desk.setup(folder),
       rollbackTarget: (folder) => tools.desk.rollbackTarget(folder),
@@ -212,10 +213,10 @@ process.on("SIGTERM", () => process.exit(0))
     await setups.test(project, "feature/x")
     await setups.rollback(project)
     assert.deepEqual(asked, ["test https://github.com/example/app feature/x", "rebuild https://github.com/example/app"], "a rollback builds the snapshot again with it")
-    cloud = "no-cloud"
+    cloud = { kind: "off", why: "no-cloud" }
     assert.deepEqual((await setups.view(project)).cloud, { off: "no-cloud" })
     await assert.rejects(setups.test(project, "main"), /doesn't have Mako Cloud/)
-    cloud = { ...store, status: async () => { throw new Error("unreachable") } }
+    cloud = { kind: "on", store: { ...store, status: async () => { throw new Error("unreachable") } } }
     assert.deepEqual((await setups.view(project)).cloud, { problem: "unreachable" })
   } finally {
     await tools.stop("thread").catch(() => undefined)

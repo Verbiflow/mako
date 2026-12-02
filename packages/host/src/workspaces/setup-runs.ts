@@ -42,6 +42,8 @@ export const SetupRunSchema = z.object({
   log: z.string(),
 }).strict()
 export type SetupRun = z.infer<typeof SetupRunSchema>
+/** A run as a checkout keeps it, with the checkout it ran in. */
+const KeptRunSchema = SetupRunSchema.extend({ checkout: z.string() })
 
 export type SetupStepSpec = { name: string; command: string; timeoutMs: number }
 
@@ -53,7 +55,8 @@ export function logTail(text: string, max = SETUP_LOG_MAX): string {
   return `…\n${line >= 0 && line < 200 ? cut.slice(line + 1) : cut}`
 }
 
-type Failed = Error & { stdout?: string; code?: number | string; signal?: string; killed?: boolean }
+/** How a failed command comes back from `hostCommand`: its output so far, its exit code, and whether it was stopped. */
+const FailedSchema = z.object({ message: z.string(), stdout: z.string().optional(), code: z.unknown().optional(), killed: z.boolean().optional() })
 
 /** Runs `steps` in order in `cwd`, stopping at the first that fails. */
 export async function runSetupSteps(steps: readonly SetupStepSpec[], options: { cwd: string; env: NodeJS.ProcessEnv; why: string; now?: () => number }): Promise<SetupRun> {
@@ -76,14 +79,17 @@ export async function runSetupSteps(steps: readonly SetupStepSpec[], options: { 
       log += stdout
       runs.push({ name: step.name, ok: true, code: 0, ms: Math.round(performance.now() - stepBegan) })
     } catch (error) {
-      const failed = error as Failed
+      const failed = FailedSchema.safeParse(error).data ?? { message: String(error) }
+      const code = z.number().int().safeParse(failed.code).data ?? null
       // Stopped by its deadline: the runner kills its group and says so, by signal or by the exit that follows.
       const timedOut = failed.killed === true && performance.now() - stepBegan >= step.timeoutMs
       log += failed.stdout ?? ""
       if (timedOut) log += `\nStopped after ${Math.round(step.timeoutMs / 1000)} s.\n`
-      else if (typeof failed.code === "number") log += `\nExited with ${failed.code}.\n`
+      else if (code !== null) log += `\nExited with ${code}.\n`
       else log += `\n${failed.message.split("\n")[0]}\n`
-      runs.push({ name: step.name, ok: false, code: typeof failed.code === "number" ? failed.code : null, ms: Math.round(performance.now() - stepBegan), ...(timedOut ? { timedOut: true as const } : {}) })
+      const ran: SetupStepRun = { name: step.name, ok: false, code, ms: Math.round(performance.now() - stepBegan) }
+      if (timedOut) ran.timedOut = true
+      runs.push(ran)
       break
     }
     if (!log.endsWith("\n")) log += "\n"
@@ -148,9 +154,10 @@ export class RecipeRefresh {
     const text = await readFile(this.#file(checkout), "utf8").catch(() => undefined)
     if (text === undefined) return undefined
     // Kept with the checkout it ran in, which the run as read leaves out.
-    const kept: unknown = JSON.parse(text)
-    const parsed = SetupRunSchema.safeParse(kept && typeof kept === "object" ? Object.fromEntries(Object.entries(kept).filter(([key]) => key !== "checkout")) : kept)
-    return parsed.success ? parsed.data : undefined
+    const parsed = KeptRunSchema.safeParse(JSON.parse(text))
+    if (!parsed.success) return undefined
+    const { checkout: ranIn, ...run } = parsed.data
+    return ranIn === checkout ? run : undefined
   }
 
   /** Where a checkout's last refresh is kept, for its log. */
@@ -206,11 +213,12 @@ export async function runBaseSetup(options: {
         if (parsed.success) recipe = parsed.data
         else problem = `${RECIPE_PATH}: ${recipeIssues(parsed.error)}`
       } catch (error) {
-        problem = `${RECIPE_PATH} isn't JSON: ${(error as Error).message}`
+        problem = `${RECIPE_PATH} isn't JSON: ${error instanceof Error ? error.message : String(error)}`
       }
     }
   }
-  const at = { source, ...(version !== undefined ? { version } : {}) }
+  const at: Pick<BaseSetup, "source" | "version"> = { source }
+  if (version !== undefined) at.version = version
   if (problem) return { ...at, ok: false, ms: Math.round(performance.now() - began), steps: [], log: `${problem}\n` }
   const steps = recipe ? baseSteps(recipe) : []
   if (!steps.length) return { ...at, ok: true, ms: Math.round(performance.now() - began), steps: [], log: recipe ? "The setup has no base steps.\n" : "The project has no recipe.\n" }

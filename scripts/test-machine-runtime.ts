@@ -24,7 +24,7 @@ import { compactLiveBatch, type LiveBatch } from "@mako/host/contracts/live-conv
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { MachineRuntime, PASSING_EVENTS, type MachineRuntimeOptions } from "@mako/host/usage/machine-runtime"
 import { hostLog, hostWarn } from "@mako/host/base/host-log"
-import type { AgentMessage, ArtifactCapState, HostMessage, MachineRuntimeState } from "@mako/host/contracts/machine-agent"
+import type { AgentMessage, ArtifactCapState, HostMessage, MachineRuntimeState, MachineRefresh } from "@mako/host/contracts/machine-agent"
 import { hostCallInput, hostOperations, hostReplyValue, toHostOperation } from "@mako/host/contracts/host-operations"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
@@ -149,7 +149,9 @@ function machineAgent(options: { dataRoot: string; now?: () => number; work?: ()
     },
     refresh: async (path, why) => {
       refreshed.push(`${path} ${why}`)
-      return { at: new Date().toISOString(), why, ok: !path.endsWith("/broken"), ms: 3, ...(path.endsWith("/broken") ? { failed: "migrate exited with 1" } : {}) }
+      const ran: MachineRefresh = { at: new Date().toISOString(), why, ok: !path.endsWith("/broken"), ms: 3 }
+      if (path.endsWith("/broken")) ran.failed = "migrate exited with 1"
+      return ran
     },
     prefetchStart: async (harness) => {
       prefetched.push(harness)

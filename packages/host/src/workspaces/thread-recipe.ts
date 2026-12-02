@@ -604,15 +604,11 @@ function recipeText(recipe: Recipe): string {
  * A recipe as a person or an agent reads it, and as a project commits it: its install steps under `setup`, their name
  * since they were `prepare`, which a recipe may still say. Read back, it's the same recipe.
  */
-export function writtenRecipe(recipe: Recipe): Record<string, unknown> {
+export type WrittenRecipe = Omit<Recipe, "prepare"> & { setup?: PrepareStep[] }
+export function writtenRecipe(recipe: Recipe): WrittenRecipe {
   const { prepare, ...rest } = recipe
-  const written: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(rest)) {
-    written[key] = value
-    // Where `prepare` stood among the fields, so a diff of an older recipe shows the rename alone.
-    if (key === "checks" && prepare.length) written.setup = prepare
-  }
-  if (prepare.length && !("setup" in written)) written.setup = prepare
+  const written: WrittenRecipe = rest
+  if (prepare.length) written.setup = prepare
   return written
 }
 

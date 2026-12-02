@@ -11,7 +11,7 @@ import { applyControlEnvironment } from "../base/control-launch.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironment } from "../contracts/thread-environments.js"
 import { THREAD_PORT_COUNT, THREAD_PORT_FIRST } from "../contracts/thread-environments.js"
 import type { AppActionOutcome, AppCheckStepView, AppCheckView, AppMark, AppOutputChunk, AppOutputCursor, AppOutputKey, AppProbeView, AppProcessView, RoomApp, RoomFit, RoomView, SetupProgress, SetupStep, ThreadAppView } from "../contracts/thread-app.js"
-import type { ProjectAppSetup, ProjectRecipeState, RecipeProcessView, RecipeProofSummary, RecipeVersionView } from "../contracts/project-app.js"
+import type { ProjectAppSetup, ProjectRecipeState, RecipeProcessView, RecipeProofSummary, RecipeVersionView, RecipeView } from "../contracts/project-app.js"
 import { applyThreadEnvironment, type FolderApp } from "./thread-environment.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { GUIDE_CHOICES, guideText, type GuideSection } from "./environment-guide.js"
@@ -79,6 +79,7 @@ import {
   placedProofs,
   writtenRecipe,
   type RecipeVersion,
+  type WrittenRecipe,
 } from "./thread-recipe.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -2173,7 +2174,7 @@ interface RecipeSummary {
   /** Where recipe_save writes, when that isn't the file in use. */
   savedIn?: string
   ignored?: string
-  contents?: Record<string, unknown> | string
+  contents?: WrittenRecipe | string
 }
 
 function recipeSummary(read: Awaited<ReturnType<typeof readRecipe>>, history: VersionHistory | undefined, now: number, listed: boolean, whole: boolean): RecipeSummary | string {
@@ -2250,8 +2251,16 @@ async function recipeState(read: Read, app: AppKey, account?: { behind?: string 
         const check = recipe.checks[tier]
         return check === undefined ? [] : [[tier, Array.isArray(check) ? check : [{ command: check }]]]
       })),
-      prepare: recipe.prepare.map((step) => ({ command: step.command, inputs: step.inputs, outputs: step.outputs ?? [], link: step.link === true, ...(step.phase ? { phase: step.phase } : {}) })),
-      ...(recipe.refresh?.length ? { refresh: recipe.refresh.map((step) => ({ name: step.name, command: step.command, ...(step.timeoutSeconds ? { timeoutSeconds: step.timeoutSeconds } : {}) })) } : {}),
+      prepare: recipe.prepare.map((step) => {
+        const view: RecipeView["prepare"][number] = { command: step.command, inputs: step.inputs, outputs: step.outputs ?? [], link: step.link === true }
+        if (step.phase) view.phase = step.phase
+        return view
+      }),
+      refresh: (recipe.refresh ?? []).map((step) => {
+        const view: NonNullable<RecipeView["refresh"]>[number] = { name: step.name, command: step.command }
+        if (step.timeoutSeconds) view.timeoutSeconds = step.timeoutSeconds
+        return view
+      }),
       carry: (recipe.carry ?? []).map((entry) => ({ ...entry, credentials: holdsCredentials(entry.path) })),
       oneAtATime: recipe.oneAtATime ?? false,
     },
