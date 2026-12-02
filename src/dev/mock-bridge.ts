@@ -72,6 +72,7 @@ import { playSetupTurn } from "./mock-setup-turn"
 import { MOCK_GITHUB_USER_ID, mockCloudAccount } from "./mock-cloud-account"
 import { mockCarriedFiles } from "./mock-carried-files"
 import { mockProjectVariables } from "./mock-project-variables"
+import { mockEnvironmentSetup } from "./mock-environment-setup"
 import { mockSetup } from "./mock-setup"
 import { mockSimulators } from "./mock-simulators"
 import { mockGitHubToken } from "./mock-github-token"
@@ -2191,6 +2192,7 @@ export function installMockBridge() {
     ...mockSimulators(emit),
     ...mockCarriedFiles(),
     ...mockProjectVariables(),
+    ...mockEnvironmentSetup(),
     ...mockSetup(),
     ...mockGitHubToken(),
     ...mockCloudAccess(),

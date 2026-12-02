@@ -1,3 +1,4 @@
+import type { SetupRepository, SetupStatus } from "@mako/protocol/setup-builds"
 import type { LandLeaseAnswer, LandLeaseAsk } from "@mako/protocol/land-lease"
 import { join } from "node:path"
 import type { AutomationCloudApi } from "../workspaces/index.js"
@@ -107,6 +108,13 @@ export interface CloudAccount {
   askBases(repositories: CloudRepository[]): Promise<void>
   /** How the cloud stands these repositories' bases, without asking for them again; null from a cloud that doesn't say. */
   baseStandings?(repositories: CloudRepository[]): Promise<Array<{ repository: CloudRepository; standing: BaseStanding }> | null>
+  /** A project's cloud snapshot setup (`CloudAccount.setupStatus` and the rest); `status` is null from a cloud that keeps no setup builds. */
+  setupBuilds?: {
+    status(repository: SetupRepository): Promise<SetupStatus | null>
+    log(repository: SetupRepository, build: string): Promise<string>
+    rebuild(repository: SetupRepository): Promise<SetupStatus>
+    test(repository: SetupRepository, ref: string): Promise<SetupStatus>
+  }
   /** This Mac's account as it stands: who, and whether it has the cloud. */
   account?(): Promise<CloudAccountView>
   /** Asks the cloud again what the account has, now: an invite (later a payment) lands at once. */
@@ -580,6 +588,12 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     createThread: (threadId, repository, options) => cloud.createThread(threadId, repository, options),
     askBases: (repositories) => cloud.askBases(repositories),
     baseStandings: (repositories) => cloud.baseStandings(repositories),
+    setupBuilds: {
+      status: (repository) => cloud.setupStatus(repository),
+      log: (repository, build) => cloud.setupLog(repository, build),
+      rebuild: (repository) => cloud.setupRebuild(repository),
+      test: (repository, ref) => cloud.setupTest(repository, ref),
+    },
     account: () => cloud.ready(),
     checkPlan: () => cloud.checkPlan(),
     signIns: async () => sync?.current(),

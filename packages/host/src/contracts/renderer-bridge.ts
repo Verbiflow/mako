@@ -101,6 +101,7 @@ import type { GitHubCliInstall, GitHubSignInEnd, GitHubSignInStart } from "./git
 import type { SignInHolders } from "./sign-in-holders.js"
 import type { CarriedFilesView } from "./cloud-carried-files.js"
 import type { ProjectVariableRemove, ProjectVariablesView, ProjectVariableWrite } from "./project-variables.js"
+import type { EnvironmentSetupView } from "./environment-setup.js"
 import type { GitHubTokenListing } from "./github-person.js"
 import type { CloudAccessAnswer, CloudAccessProject, CloudAccessTest, CloudKind, CloudTargetInput } from "./cloud-access.js"
 import type { CommitAuthor, GitHubAuthorship } from "./github-authorship.js"
@@ -741,6 +742,12 @@ export function createMakoBridge(transport: BridgeTransport) {
     projectVariablesWrite: (folder: string, write: ProjectVariableWrite) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-write", folder, write),
     projectVariablesRemove: (folder: string, remove: ProjectVariableRemove) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-remove", folder, remove),
     projectVariablesHere: (folder: string, on: boolean) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-here", folder, on),
+    /** Settings › Projects › Environment: the project's setup, refresh and cloud snapshot builds. */
+    environmentSetup: (folder: string) => invokeTrustedHost<EnvironmentSetupView>("mako:environment-setup", folder),
+    environmentSetupLog: (folder: string, build: string) => invokeTrustedHost<string>("mako:environment-setup-log", folder, build),
+    environmentSetupRollback: (folder: string) => invokeTrustedHost<EnvironmentSetupView>("mako:environment-setup-rollback", folder),
+    environmentSetupRebuild: (folder: string) => invokeTrustedHost<EnvironmentSetupView>("mako:environment-setup-rebuild", folder),
+    environmentSetupTest: (folder: string, ref: string) => invokeTrustedHost<EnvironmentSetupView>("mako:environment-setup-test", folder, ref),
     /* A project's Setup: what each place has for it and where each thing stands, and the person's taps on it. */
     setup: (folder: string) => invokeTrustedHost<SetupView>("mako:setup", folder),
     setupAct: (folder: string, act: SetupAct) => invokeTrustedHost<SetupActOutcome>("mako:setup-act", folder, act),
