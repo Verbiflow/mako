@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { resetWords } from "@mako/host/contracts/account-usage"
-import { fallbackOrder, limitNoticeId, modelFamily, movedLine, sameReset, stepKey, type FallbackInput } from "@mako/host/contracts/fin-fallback"
+import { episodeId, fallbackOrder, limitNoticeId, modelFamily, movedLine, sameReset, stepKey, type FallbackInput } from "@mako/host/contracts/fin-fallback"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { AccessTier } from "@mako/host/contracts/access"
@@ -390,6 +390,15 @@ try {
     assert.equal(limitNoticeId({ harness: "claude", account: "you", until: at + 978 }, 0), limitNoticeId({ harness: "claude", account: "you", until: at }, 0), "the same notice for the same reset")
     assert.notEqual(limitNoticeId({ harness: "claude", account: "you", until: at + 3_600_000 }, 0), limitNoticeId({ harness: "claude", account: "you", until: at }, 0), "another reset is another episode")
     assert.ok(sameReset(at, at + 978) && !sameReset(at, at + 3_600_000) && sameReset(undefined, undefined) && !sameReset(at, undefined))
+    // Either side of a half minute the two round to two minutes; the second reading joins the episode the first began.
+    const words = { harness: "claude", account: "you", until: at + 29_500 }, account = { ...words, until: at + 30_478 }
+    assert.notEqual(limitNoticeId(account, 0), limitNoticeId(words, 0))
+    assert.equal(episodeId([{ id: limitNoticeId(words, 0), until: words.until }], account, 0), limitNoticeId(words, 0), "the same episode, read to the millisecond")
+    assert.equal(episodeId([{ id: limitNoticeId(words, 0), until: words.until }], { ...account, account: "work" }, 0), limitNoticeId({ ...account, account: "work" }, 0), "another account's is its own")
+    assert.equal(episodeId([{ id: limitNoticeId(words, 0), until: words.until }], { ...words, until: at + 3_600_000 }, 0), limitNoticeId({ ...words, until: at + 3_600_000 }, 0), "another reset is its own")
+    // The two readings either side of a half minute, where rounding each to its minute names two: 1 in 61 runs read
+    // RESET (now + 3 h, to the millisecond) there and said the episode twice.
+    const reset = Math.floor(RESET / 60_000) * 60_000 + 29_500
     const held = { claude: named("personal"), codex: named("default") }
     let finLimited = false
     let spent!: () => void
@@ -403,14 +412,14 @@ try {
         // The Apex at work when its Fins run out, so it meets the limit itself, later, with its own reading.
         if (turn.text.includes("HOLD")) {
           await turn.world.hold(turn.conversation)
-          turn.world.endWith(turn.conversation, { limit: { resetsAt: RESET + 978 }, fail: WEEKLY })
+          turn.world.endWith(turn.conversation, { limit: { resetsAt: reset + 978 }, fail: WEEKLY })
           return ""
         }
         if (turn.harness === "claude" && turn.text.includes("You're fin:") && !finLimited) {
           finLimited = true
           await out
-          held.claude[0]!.spentUntil = RESET
-          turn.world.endWith(turn.conversation, { limit: { resetsAt: RESET }, fail: WEEKLY })
+          held.claude[0]!.spentUntil = reset
+          turn.world.endWith(turn.conversation, { limit: { resetsAt: reset }, fail: WEEKLY })
           return "Partial labels."
         }
         return "Done."
