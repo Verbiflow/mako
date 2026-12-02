@@ -10,6 +10,8 @@ import type { ListedJournal } from "./live-journal.js"
 const LISTERS = Math.max(1, Math.min(4, availableParallelism() - 1))
 /** Journals a lister takes at least: fewer aren't worth a thread of their own. */
 const PER_LISTER = 40
+/** How long a lister has for its share: past it, what it hasn't listed is listed on the host's thread. */
+const LISTER_MS = 15_000
 
 const PostSchema = z.union([
   // A summary holds keys whose value is undefined, which `z.json()` refuses; its shape is the lister's own build's.
@@ -43,9 +45,14 @@ function listOn(root: string, ids: readonly string[]): Promise<[string, ListedJo
     const finish = () => {
       if (settled) return
       settled = true
+      clearTimeout(late)
       void worker.stop().catch(() => undefined)
       resolve(read)
     }
+    const late = setTimeout(() => {
+      hostWarn("journal", "a journal lister took too long; the rest are listed on the host's thread", { listed: read.length, of: ids.length })
+      finish()
+    }, LISTER_MS)
     worker.on("message", (message) => {
       const post = PostSchema.safeParse(message)
       if (!post.success) return

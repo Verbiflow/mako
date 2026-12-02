@@ -108,6 +108,8 @@ async function stop(host: ReturnType<typeof startHost>): Promise<void> {
   host.kill("SIGTERM")
   await Promise.race([gone, delay(60_000)])
   if (host.exitCode === null && host.signalCode === null) {
+    // What it was doing, for the run that hung: the log goes with the world at the next run.
+    spawnSync("cp", [logFile(), join(dir, `hung-${Date.now()}.log`)])
     host.kill("SIGKILL")
     throw new Error("the host didn't quit within a minute")
   }
@@ -192,7 +194,7 @@ for (let run = 0; run < Number(values.runs); run += 1) {
     holds: { count: holds.length, maxMs: holds[0]?.ms ?? 0, over50: holds.filter((hold) => hold.ms > 50).length, lateP95: late[Math.floor(late.length * 0.95)] ?? 0, lateP99: late[Math.floor(late.length * 0.99)] ?? 0 },
     longest: holds.slice(0, 8),
     ...named && { named },
-    log: lines.filter((line) => /core step|catalog (placed|drawn|discovery)|read in Fins|domains .* loaded|compacted|event loop held/.test(line)).map((line) => line.slice(11, 700)),
+    log: lines.filter((line) => /core step|catalog (placed|drawn|discovery)|read in Fins|domains .* loaded|compacted|event loop held|last host left|stopping/.test(line)).map((line) => line.slice(11, 700)),
   }
   results.push(result)
   if (values.out) writeFileSync(values.out, JSON.stringify(results, null, 2))
