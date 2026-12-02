@@ -147,6 +147,9 @@ export { HarnessTool, declareHarnessToolMethods } from "./harness-tool.js"
 export { AutomationTool, declareAutomationToolMethods } from "./automation-tool.js"
 export { ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, threadToolText, type ThreadToolDoor } from "./thread-move-tool.js"
 
+/** The rewind budget's first pass after the host starts, with Settings › Storage's first collection. */
+const REWIND_BUDGET_FIRST_MS = 10 * 60_000
+
 /** Live turns and their journals, headless native runs, and who owns each conversation. */
 export interface Conversations {
   snapshotBudget?: SnapshotBudget
@@ -379,9 +382,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   workspaceSnapshots.followHistory(workspaces.checkpointHistory)
   const settlement = new SnapshotSettlementReader(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false)
   workspaceSnapshots.followSettlement(() => settlement.read())
+  // Hourly, and first a while after the host starts: a store over its budget is brought under it whether or not a turn
+  // settles. The first pass came an hour in, so a store an update made evictable waited for work to start it.
   deps.jobs.every("settled rewind snapshot budget", 60 * 60_000, async () => {
     if ((await workspaceSnapshots.budget.settings()).mode === "evict") await workspaceSnapshots.budget.run()
-  })
+  }, { firstAfterMs: REWIND_BUDGET_FIRST_MS })
   const listed = await listJournals(join(dataRoot, "conversations"))
   // Idle providers stay warm by this machine's memory, where the host reads it; two of them where it doesn't.
   const capacity = deps.finCapacity

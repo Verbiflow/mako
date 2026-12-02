@@ -412,8 +412,9 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       registered: (thread) => existsSync(join(shared, "scratch-owners", `${thread}.json`)),
     })
   }
-  // Reconsider registered worlds left by a crash once conversations have opened, then hourly.
-  if (scratch) deps.jobs.every("retire owned Thread scratch", SCRATCH_PASS_MS, async () => { await scratch?.run(); await threadData?.run() }, { firstAfterMs: 60_000 })
+  // Reconsider registered worlds left by a crash once conversations have opened, then hourly; with them, what Threads
+  // left in their data folders before scratch had a place of its own, once it's expendable now.
+  if (scratch) deps.jobs.every("retire owned Thread scratch", SCRATCH_PASS_MS, async () => { await scratch?.run(); await threadData?.run(); await appData?.run() }, { firstAfterMs: 60_000 })
   if (retention && !deps.readOnly) deps.jobs.every("retire finished Thread worktrees", WORKTREE_RETENTION_MS, async () => { await retention.run() })
   const cold = worktrees && store && shared && retention && !deps.readOnly ? new ColdWorktrees({
     root: worktrees.root,
