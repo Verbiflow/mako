@@ -1,5 +1,5 @@
 import type { PeerAgent } from "./transport/index.js"
-import { cloudFinLimits, type AccountApex } from "./conversations/index.js"
+import { cloudFinLimits, type AccountApex, type ListedJournal } from "./conversations/index.js"
 import { untilStopped, type HostStopping } from "./base/host-stopping.js"
 import { randomBytes } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
@@ -126,6 +126,8 @@ const STOP_SLOW_MS: readonly number[] = [2_000, 10_000]
 
 export interface CoreShell {
   config: HostConfig
+  /** Every saved journal's listing, begun on worker threads as the core's modules loaded (`listJournalsAhead`). */
+  journals?: Promise<ReadonlyMap<string, ListedJournal> | undefined>
   /** On a cloud machine: asks its agent to make the Thread's folder again, false where it can't be asked. */
   retryMachineWorkspace?(): boolean
   /** On a cloud machine: asks its agent to place the project's carried files from the account's store again, and waits. */
@@ -1574,6 +1576,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     work: shell.work,
     jobs: shell.jobs,
     mcpSnapshot: (cwd, starting) => tools.mcp.discover(cwd, starting),
+    ...(shell.journals && { journals: shell.journals }),
     // A launch takes its session and its servers without control. On a Mac the simulator tools its `mako` server
     // offers follow the setup line, which control reads: it loads first there, as it has by then anyway.
     tools: async (bindingId, conversationId) => {

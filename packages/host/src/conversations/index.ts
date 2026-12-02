@@ -30,7 +30,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { CommitAttribution, editPull, openPullsFrom, PullRequestCredit } from "../git/index.js"
 import { WorktreeThreadState } from "./worktree-thread-state.js"
 import { LiveConversations } from "./live-conversations.js"
-import { listJournals } from "./live-records.js"
+import { listJournals, type ListedJournal } from "./live-records.js"
 import type { Dependencies as LiveDependencies } from "./live-runtime.js"
 import { NativeRequests } from "./native-requests.js"
 import { SharedConversations, type ConversationRoutingResult } from "./shared-conversations.js"
@@ -114,6 +114,7 @@ export { callThreadOf } from "./live-runtime.js"
 export { makoNote } from "./mako-note.js"
 export { OwnerFiles } from "./owner-files.js"
 export { CheckoutRepositories, ListedRepositories } from "./listed-repositories.js"
+export type { ListedJournal } from "./live-records.js"
 export { CloudMoves, namedUuid } from "./cloud-moves.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
@@ -208,6 +209,8 @@ export interface Conversations {
 }
 
 export interface ConversationsDeps {
+  /** Every saved journal's listing, read ahead on worker threads (`listJournalsAhead`); listed here when none, or one left out. */
+  journals?: Promise<ReadonlyMap<string, ListedJournal> | undefined>
   /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
   heldRedaction?(): HeldRedaction | null
   /**
@@ -408,7 +411,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   deps.jobs.every("settled rewind snapshot budget", 60 * 60_000, async () => {
     if ((await workspaceSnapshots.budget.settings()).mode === "evict") await workspaceSnapshots.budget.run()
   }, { firstAfterMs: REWIND_BUDGET_FIRST_MS })
-  const listed = await listJournals(join(dataRoot, "conversations"))
+  const listed = await listJournals(join(dataRoot, "conversations"), await deps.journals)
   // Idle providers stay warm by this machine's memory, where the host reads it; two of them where it doesn't.
   const capacity = deps.finCapacity
   const warmProviders = capacity?.warm && capacity.look && capacity.subscribeMemoryPressure
