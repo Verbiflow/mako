@@ -3123,7 +3123,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 
 /*
  * Avatars: a muted tile in the seed's hue with its letter the same hue deepened, quiet in both themes; an Apex's is
- * solid with the fin cut out. The letter is 9.5 px, the one glyph outside the three type sizes: a 16 px tile holds no
+ * round, its mark (a lead fin and its pod) in that ink. The letter is 9.5 px, the one glyph outside the three type sizes: a 16 px tile holds no
  * 12 px capital.
  */
 .rail-avatar {
