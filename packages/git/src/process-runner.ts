@@ -55,7 +55,15 @@ function ownChild(child: ChildProcess): void {
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()))
   const cleanup: ProcessRunner["close"] = async (_child, first) => {
     let ending = endings.get(child)
-    if (!ending) { ending = stopGroup(child, first ?? "SIGTERM"); endings.set(child, ending) }
+    if (!ending) {
+      ending = stopGroup(child, first ?? "SIGTERM")
+      endings.set(child, ending)
+      // A stop that failed (a member that outlived SIGKILL, a process table a loaded machine couldn't read in time) isn't
+      // kept as the answer: the next close asks the group again. Kept, every later close of the child failed at once,
+      // its process long gone (2026-11-30: two Fins' sessions that never moved off their harness).
+      const stopping = ending
+      ending.catch(() => { if (endings.get(child) === stopping) endings.delete(child) })
+    }
     await ending
     let timer: ReturnType<typeof setTimeout> | undefined
     try { await Promise.race([closed, new Promise<void>((resolve) => { timer = setTimeout(resolve, 100) })]) }

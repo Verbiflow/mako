@@ -6,6 +6,7 @@ import { disconnectNativeAgents, endWithTurns, isActiveNativeAgent, NativeAgentO
 import type { LivePermissionRequest, LiveSessionState } from "../contracts/providers-acp.js"
 import { holdForSignIn } from "../contracts/sign-in-hold.js"
 import { hostWarn } from "../base/host-log.js"
+import { redactHeld } from "../base/variable-values.js"
 import { errorMessage } from "../base/error-message.js"
 import { drawnWhileOpening, liveUpdateWeight, queueLiveUpdate } from "@mako/sessions/live-content"
 import type { LiveCompactions } from "./live-compactions.js"
@@ -361,10 +362,13 @@ export class LiveEvents {
   }
 
   /** The conversation's updates, queued for its next flush. */
-  take(resident: Resident, updates: LiveBatch["updates"]): void {
+  take(resident: Resident, given: LiveBatch["updates"]): void {
     const dispatching = resident.snapshot.requests.some(
       (request) => request.status === "dispatching"
     )
+    // The person's variables this host holds are hidden in everything a conversation records and shows: what its
+    // agent printed of one reads as its name. Every harness's updates come through here.
+    const updates = redactHeld(given, this.access.dependencies.heldValues?.() ?? [])
     const prepared = updates.flatMap((item) => {
       try {
         return this.parts.assets.prepare(item)

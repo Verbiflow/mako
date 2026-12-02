@@ -111,7 +111,7 @@ async function check() {
   // The Apex, its twelve Fins, and the rail as a first boot opens it.
   await viewport(1440, 900)
   await load("/?mock&app=apex")
-  await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the Apex in the rail")
+  await until("Boolean(document.querySelector('.thread-jump-scope [data-apex-row] [data-apex-ask]'))", "the Apex in the rail")
   await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
   await until("Boolean(document.querySelector('[data-shiver]'))", "the Shiver card")
   await until("Boolean(document.querySelector('[data-side-rail]'))", "the right rail")
@@ -267,7 +267,7 @@ async function check() {
   // A window of 1100 keeps the rail beside the chat: both drawn, neither covering the other.
   await viewport(1100, 760)
   await load("/?mock&app=apex")
-  await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the Apex at 1100")
+  await until("Boolean(document.querySelector('.thread-jump-scope [data-apex-row] [data-apex-ask]'))", "the Apex at 1100")
   await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
   await until("Boolean(document.querySelector('[data-shiver]')) && Boolean(document.querySelector('[data-side-rail]'))", "the Shiver card and the rail at 1100")
   const narrow = await evaluate(`(() => {
@@ -285,7 +285,7 @@ async function check() {
   await capture("desk-1100.png")
   await viewport(1440, 900)
   await load("/?mock&app=apex")
-  await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the Apex again")
+  await until("Boolean(document.querySelector('.thread-jump-scope [data-apex-row] [data-apex-ask]'))", "the Apex again")
 
   // A Thread with no Fins and nothing alongside has no Agents row.
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Refactor the composer')).click(); true")

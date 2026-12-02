@@ -1,3 +1,4 @@
+import { RUN_OUT_TITLE } from "@/lib/run-out-words"
 import { CpuIcon } from "lucide-react"
 import { ModelsSection } from "@/components/settings/models-section"
 import type { SettingsSection } from "./manifest"
@@ -7,6 +8,10 @@ export const section = {
   title: "Models",
   group: "Agents",
   icon: CpuIcon,
-  keywords: ["model", "loadout", "effort", "reasoning", "fast", "default", "recommended", "picker", "harness", "order", "setup", "connection", "subscription", "gateway", "api key", "openrouter", "bedrock", "local", "ollama", "lm studio", "endpoint"],
+  keywords: ["model", "your models", "loadout", "pin", "shortcut", "run out", "runs out", "limit", "wait", "continue", "next", "effort", "reasoning", "fast", "default", "recommended", "picker", "harness", "order", "setup"],
+  rows: [
+    { title: "Your models", anchor: "your-models", keywords: ["order", "pin", "shortcut", "default model", "drag"] },
+    { title: RUN_OUT_TITLE, anchor: "run-out", keywords: ["run out", "runs out", "limit", "wait", "continue", "ask", "next harness", "fallback"] },
+  ],
   Component: ModelsSection,
 } as const satisfies SettingsSection

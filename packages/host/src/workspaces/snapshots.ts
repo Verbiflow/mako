@@ -1,5 +1,6 @@
 import { hostWarn } from "../base/host-log.js"
 import { SnapshotBudget } from "./snapshot-budget.js"
+import { SnapshotCatalog, SnapshotGroupSchema as GroupSchema, type SnapshotGroup as GroupRecord } from "./snapshot-catalog.js"
 import type { SnapshotSettlement } from "../contracts/snapshot-budget.js"
 import { createHash, randomUUID } from "node:crypto"
 import {
@@ -33,7 +34,6 @@ import {
 } from "../contracts/workspace-snapshots.js"
 
 import {
-  SnapshotRecordSchema as RecordSchema,
   SnapshotRetentionPolicySchema,
   pruneSnapshotRecords,
   retainedSnapshotBytes,
@@ -167,12 +167,6 @@ export type CheckpointTrees =
 /** What changed between two checkpoints, file by file, as `TreeComparison` reads one repository's. */
 export type CheckpointComparison = Pick<TreeComparison, "root" | "files" | "preview" | "close">
 
-/** A checkpoint of a workspace of several repositories: one of each, by its folder in the workspace. */
-const GroupSchema = WorkspaceSnapshotSchema.extend({
-  parts: z.array(z.object({ path: z.string().min(1), id: z.string().uuid() })).min(1).max(64),
-})
-type GroupRecord = z.infer<typeof GroupSchema>
-
 /**
  * Whether one folder holds the other, or is it. `relative` answers in the system's own separator, and on Windows with
  * another drive's absolute path, so `..\x` and `D:\x` are outside too: read as `/`, they made every two folders overlap.
@@ -192,42 +186,28 @@ function partId(forkId: string, part: string): string {
 }
 
 export function expandBudgetSnapshotIds(db: DatabaseSync, ids: readonly string[]): Set<string> {
-  const expanded = new Set(ids)
-  for (const id of ids) {
-    const row = db.prepare("SELECT value FROM groups WHERE id=?").get(id)
-    if (!row) continue
-    for (const part of GroupSchema.parse(JSON.parse(RowSchema.parse(row).value)).parts) expanded.add(part.id)
+  return new SnapshotCatalog(db).expand(ids)
+}
+
+/** What rewinds under way hold: their target, the state they expect, and their backup. */
+function restoreHolds(db: DatabaseSync): string[] {
+  const held: string[] = []
+  for (const row of db.prepare("SELECT value FROM restores").iterate()) {
+    const operation = OperationSchema.parse(JSON.parse(RowSchema.parse(row).value))
+    if (operation.state === "applying") held.push(operation.plan.targetId, operation.plan.expectedId, operation.backupId)
   }
-  return expanded
+  return held
 }
 
 /** The same durable holds used by the host and its read-only storage preview. */
 export function protectedBudgetSnapshots(db: DatabaseSync, activeScopes: readonly string[] = []): Set<string> {
-  const records = budgetSnapshotRecords(db), held = new Set<string>()
-  const groups = db.prepare("SELECT value FROM groups").all().map(row => GroupSchema.parse(JSON.parse(RowSchema.parse(row).value)))
-  for (const record of records) {
-    if (record.retiring || (record.retainUntil ?? 0) > Date.now() || activeScopes.some(scope => foldersOverlap(scope, record.scope))) held.add(record.id)
-  }
-  for (const row of db.prepare("SELECT value FROM restores").iterate()) {
-    const operation = OperationSchema.parse(JSON.parse(RowSchema.parse(row).value))
-    if (operation.state === "applying") {
-      held.add(operation.plan.targetId); held.add(operation.plan.expectedId); held.add(operation.backupId)
-    }
-  }
-  const edges = new Map<string, string[][]>()
-  for (const group of groups) {
-    const parts = group.parts.map(part => part.id)
-    edges.set(group.id, [...edges.get(group.id) ?? [], parts])
-    for (const part of parts) edges.set(part, [...edges.get(part) ?? [], parts])
-  }
-  const queue = [...held]
-  for (let index = 0; index < queue.length; index++) for (const parts of edges.get(queue[index]!) ?? []) for (const part of parts) {
-    if (!held.has(part)) { held.add(part); queue.push(part) }
-  }
-  return held
+  return heldSnapshots(new SnapshotCatalog(db), db, activeScopes)
+}
+function heldSnapshots(catalog: SnapshotCatalog, db: DatabaseSync, activeScopes: readonly string[]): Set<string> {
+  return catalog.held((scope) => activeScopes.some((active) => foldersOverlap(active, scope)), restoreHolds(db))
 }
 export function budgetSnapshotRecords(db: DatabaseSync): SnapshotRecord[] {
-  return db.prepare("SELECT value FROM snapshots").all().map(row => RecordSchema.parse(JSON.parse(RowSchema.parse(row).value)))
+  return [...new SnapshotCatalog(db).records()]
 }
 
 /** Submodules nested this deep are taken; deeper ones are left to their own repository. */
@@ -235,6 +215,8 @@ const SUBMODULE_DEPTH = 3
 
 export class WorkspaceSnapshots {
   private readonly db: DatabaseSync
+  /** The catalog's records and groups, parsed once: every write below goes through it. */
+  private readonly catalog: SnapshotCatalog
   /** Live-file reads and rewinds, in scope order; private sealing is independent. */
   private readonly queues = new Map<string, Promise<unknown>>()
   /** Captures that have released the live index but still own their private payloads. */
@@ -298,9 +280,11 @@ export class WorkspaceSnapshots {
         ON snapshots (json_extract(value, '$.scope'), json_extract(value, '$.createdAt') DESC, id DESC);
       CREATE TABLE IF NOT EXISTS restores (id TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+    this.catalog = new SnapshotCatalog(this.db)
     this.budget = new SnapshotBudget({
       root,
       records: () => this.budgetRecords(),
+      record: id => this.catalog.record(id),
       protectedIds: () => this.budgetProtectedIds(),
       settlement: () => this.settlement(),
       expand: ids => this.budgetIds(ids),
@@ -315,33 +299,46 @@ export class WorkspaceSnapshots {
 
   followSettlement(reader: () => SnapshotSettlement | Promise<SnapshotSettlement>): void { this.settlement = reader }
 
-  private budgetRecords(): SnapshotRecord[] {
-    return budgetSnapshotRecords(this.db)
+  private budgetRecords(): readonly SnapshotRecord[] {
+    return this.catalog.records()
   }
-  private budgetIds(ids: readonly string[]): Set<string> { return expandBudgetSnapshotIds(this.db, ids) }
+  private budgetIds(ids: readonly string[]): Set<string> { return this.catalog.expand(ids) }
   private budgetProtectedIds(): Set<string> {
-    return protectedBudgetSnapshots(this.db, [...[...this.runs.values()].map(run => run.scope), ...this.restoring])
+    return heldSnapshots(this.catalog, this.db, [...[...this.runs.values()].map(run => run.scope), ...this.restoring])
   }
+  /**
+   * Eviction removes only the checkpoint's own folder, so it needs neither its workspace nor a rewind to it to be
+   * possible: a workspace that's gone, or whose branch moved on, can't be rewound to anyway. It took the workspace's
+   * index lock and checked its HEAD, so on 2026-11-30 one Mac kept 12.4 GB of its 20.8 GB of checkpoints for worktrees
+   * removed since, over the 8 GiB budget, and every pass retried the same oldest ones. It waits its turn in the
+   * workspace's queue, after any capture there, and takes the index lock where the repository is still there.
+   */
   private removeBudgetRecord(expected: SnapshotRecord, authorised: () => Promise<boolean>, enabled: () => boolean): Promise<boolean> {
-    return this.locked(expected.scope, async () => {
-      const record = this.get(expected.id)
-      if (JSON.stringify(record) !== JSON.stringify(expected) || !record.storage || this.budgetProtectedIds().has(record.id)) return false
-      await this.validateRepository(record)
-      const path = join(this.root, record.id), info = await lstat(path, { bigint: true })
-      if (!info.isDirectory() || info.isSymbolicLink() || await realpath(path) !== join(await realpath(this.root), record.id)) throw new Error("Checkpoint ownership changed; eviction was refused.")
-      if (!await authorised()) return false
-      // No await between current settings/record/holds and durable retirement admission.
-      if (!enabled() || JSON.stringify(this.get(record.id)) !== JSON.stringify(record) || this.budgetProtectedIds().has(record.id)) return false
-      this.db.prepare("UPDATE snapshots SET value=? WHERE id=?").run(JSON.stringify({ ...record, retiring: true }), record.id)
-      const retired = join(this.root, `.budget-retiring-${record.id}`)
-      await rename(path, retired)
-      const current = await lstat(retired, { bigint: true })
-      if (current.dev !== info.dev || current.ino !== info.ino || !current.isDirectory() || current.isSymbolicLink()) throw new Error("Checkpoint retirement is unconfirmed; it is retained for review.")
-      await rm(retired, { recursive: true, force: false })
-      this.db.prepare("DELETE FROM snapshots WHERE id=?").run(record.id)
-      for (const [scope, last] of this.lastTaken) if (last.id === record.id) this.lastTaken.delete(scope)
-      return true
+    return this.queued(expected.scope, async () => {
+      await Promise.allSettled(this.captures.get(expected.scope) ?? [])
+      const repository = await this.git.openRepository(expected.scope).catch(() => null)
+      const retire = () => this.retireBudgetRecord(expected, authorised, enabled)
+      return repository ? repository.withLockedIndex(retire) : retire()
     })
+  }
+
+  private async retireBudgetRecord(expected: SnapshotRecord, authorised: () => Promise<boolean>, enabled: () => boolean): Promise<boolean> {
+    const record = this.get(expected.id)
+    if (JSON.stringify(record) !== JSON.stringify(expected) || !record.storage || this.budgetProtectedIds().has(record.id)) return false
+    const path = join(this.root, record.id), info = await lstat(path, { bigint: true })
+    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(path) !== join(await realpath(this.root), record.id)) throw new Error("Checkpoint ownership changed; eviction was refused.")
+    if (!await authorised()) return false
+    // No await between current settings/record/holds and durable retirement admission.
+    if (!enabled() || JSON.stringify(this.get(record.id)) !== JSON.stringify(record) || this.budgetProtectedIds().has(record.id)) return false
+    this.catalog.update({ ...record, retiring: true })
+    const retired = join(this.root, `.budget-retiring-${record.id}`)
+    await rename(path, retired)
+    const current = await lstat(retired, { bigint: true })
+    if (current.dev !== info.dev || current.ino !== info.ino || !current.isDirectory() || current.isSymbolicLink()) throw new Error("Checkpoint retirement is unconfirmed; it is retained for review.")
+    await rm(retired, { recursive: true, force: false })
+    this.catalog.delete(record.id)
+    for (const [scope, last] of this.lastTaken) if (last.id === record.id) this.lastTaken.delete(scope)
+    return true
   }
 
   /** Follows the watcher's history, so a turn whose workspace nothing changed in since the last checkpoint takes that one. */
@@ -800,7 +797,7 @@ export class WorkspaceSnapshots {
       protectedIds.add(operation.backupId)
     }
     return pruneSnapshotRecords({
-      db: this.db,
+      catalog: this.catalog,
       root: this.root,
       scope,
       gitDir,
@@ -1007,7 +1004,7 @@ export class WorkspaceSnapshots {
                 await this.restoreFiles(partial, backup)
               }
             )
-            this.db.prepare("DELETE FROM restores WHERE id=?").run(plan.fork.id)
+            this.catalog.other("DELETE FROM restores WHERE id=?", plan.fork.id)
           } catch (recoveryError) {
             throw new AggregateError(
               [error, recoveryError],
@@ -1091,12 +1088,11 @@ export class WorkspaceSnapshots {
   }
 
   private saveGroup(group: GroupRecord): WorkspaceSnapshot {
-    this.db.prepare("INSERT OR REPLACE INTO groups VALUES (?, ?)").run(group.id, JSON.stringify(group))
+    this.catalog.saveGroup(group)
     // A group whose repositories' checkpoints are all gone is forgotten with them.
     for (const row of this.db.prepare("SELECT id, value FROM groups WHERE json_extract(value, '$.scope')=?").all(group.scope)) {
       const kept = GroupSchema.parse(JSON.parse(RowSchema.parse(row).value))
-      if (kept.parts.every((part) => !this.db.prepare("SELECT 1 FROM snapshots WHERE id=?").get(part.id)))
-        this.db.prepare("DELETE FROM groups WHERE id=?").run(kept.id)
+      if (kept.parts.every((part) => !this.catalog.record(part.id))) this.catalog.deleteGroup(kept.id)
     }
     return this.groupSummary(group)
   }
@@ -1155,9 +1151,7 @@ export class WorkspaceSnapshots {
   }
 
   private saveOperation(operation: RestoreOperation): void {
-    this.db
-      .prepare("INSERT OR REPLACE INTO restores VALUES (?, ?)")
-      .run(operation.plan.fork.id, JSON.stringify(operation))
+    this.catalog.other("INSERT OR REPLACE INTO restores VALUES (?, ?)", operation.plan.fork.id, JSON.stringify(operation))
   }
   private assertNoPending(scope: string, except?: string): void {
     if (
@@ -1172,12 +1166,9 @@ export class WorkspaceSnapshots {
   }
   private get(id: string): SnapshotRecord {
     SnapshotIdSchema.parse(id)
-    const row = this.db
-      .prepare("SELECT value FROM snapshots WHERE id=?")
-      .get(id)
-    if (!row)
+    const record = this.catalog.record(id)
+    if (!record)
       throw new Error("This workspace checkpoint is no longer available")
-    const record = RecordSchema.parse(JSON.parse(RowSchema.parse(row).value))
     if (record.retiring) throw new Error("This checkpoint retirement is unconfirmed; it is retained for review.")
     return record
   }
@@ -1185,16 +1176,10 @@ export class WorkspaceSnapshots {
     return WorkspaceSnapshotSchema.parse(record)
   }
   private retain(record: SnapshotRecord): void {
-    this.db.prepare("UPDATE snapshots SET value=? WHERE id=?").run(
-      JSON.stringify({
-        ...record,
-        retainUntil: Math.max(
-          record.retainUntil ?? 0,
-          Date.now() + this.retention.previewTtlMs
-        ),
-      }),
-      record.id
-    )
+    this.catalog.update({
+      ...record,
+      retainUntil: Math.max(record.retainUntil ?? 0, Date.now() + this.retention.previewTtlMs),
+    })
   }
   private objects(...records: SnapshotRecord[]) {
     return {
@@ -1334,10 +1319,7 @@ export class WorkspaceSnapshots {
   private async reclaimOrphans(scope: string): Promise<void> {
     if (this.orphanBytes.has(scope)) return
     const known = new Set<string>()
-    for (const row of this.db
-      .prepare("SELECT id FROM snapshots WHERE json_extract(value, '$.scope')=?")
-      .iterate(scope))
-      known.add(z.string().uuid().parse(row.id))
+    for (const record of this.catalog.scope(scope)) known.add(record.id)
     this.orphanBytes.set(scope, await reclaimSnapshotOrphans(this.root, scope, known))
   }
 
@@ -1611,9 +1593,7 @@ export class WorkspaceSnapshots {
       const objects = await privateSnapshotObjects(this.git, scope, directory, facts, this.waiting.has(scope))
       if (!since && !head.endsWith(":unborn")) {
         const previous = await this.publishing(scope, async () => {
-          const row = this.db.prepare(`SELECT value FROM snapshots WHERE json_extract(value, '$.scope') = ?
-            ORDER BY json_extract(value, '$.createdAt') DESC, id DESC LIMIT 1`).get(scope)
-          const previous = row ? RecordSchema.parse(JSON.parse(RowSchema.parse(row).value)) : undefined
+          const previous = this.catalog.scope(scope)[0]
           if (previous) this.pin(pins, previous.id)
           return previous
         })
@@ -1747,7 +1727,7 @@ export class WorkspaceSnapshots {
         try {
           while (await this.pruneLocked(scope, gitDir, undefined, payloadBytes));
           if (
-            (await retainedSnapshotBytes(this.db, this.root, scope)) +
+            (await retainedSnapshotBytes(this.catalog, this.root, scope)) +
               (this.orphanBytes.get(scope) ?? 0) +
               payloadBytes >
             this.retention.maxStorageBytes
@@ -1756,9 +1736,7 @@ export class WorkspaceSnapshots {
           hostWarn("checkpoints", "Workspace rewind eviction failed; retaining the new checkpoint over budget.")
         }
         if (!this.budget.withinTarget(payloadBytes, id)) hostWarn("checkpoints", "Total rewind storage is over budget or unknown; retaining the new checkpoint.")
-        this.db
-          .prepare("INSERT INTO snapshots VALUES (?, ?)")
-          .run(id, JSON.stringify(record))
+        this.catalog.insert(record)
       })
     } catch (error) {
       await rm(directory, { recursive: true, force: true })

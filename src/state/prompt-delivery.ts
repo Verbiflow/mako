@@ -112,27 +112,37 @@ export function makoPrompts(requests: readonly LiveRequest[]): Map<string, MakoP
   return prompts
 }
 
-/** A part of a message several went as (`LiveRequest.joined`), drawn as who wrote it: Mako's line, an agent's card, or plain words. */
-export type FoldedPromptPart =
+/**
+ * A part of a message several went as (`LiveRequest.joined`), drawn as who wrote it: Mako's line, an agent's card, the
+ * person's own message, or plain words. `at` is when a folded part was sent, as its separator says.
+ */
+export type FoldedPromptPart = (
   | { kind: "pull"; line: string; url?: string }
   | { kind: "wait"; line: string; detail?: string }
   | { kind: "agent"; words: AgentWords; raw: string }
+  | { kind: "person"; text: string }
   | { kind: "words"; text: string }
+) & { at?: number }
 
 /**
  * A message several went as, as its parts (`foldedParts`), each drawn as who wrote it: Mako's note as its line, an
- * Apex's message as its card. Read from the words alone, so a saved transcript draws as a live one. Undefined for a
- * message that went alone.
+ * Apex's message as its card, the person's message as theirs. The person's message is never folded into another's
+ * (`foldQueued`): when it's there it carries the turn, so a first part that is neither Mako's nor an agent's is the
+ * person's. Read from the words alone, so a saved transcript draws as a live one. Undefined for a message that went
+ * alone.
  */
 export function foldedPromptParts(text: string): FoldedPromptPart[] | undefined {
   const parts = foldedParts(text)
   if (!parts) return undefined
-  return parts.map((part): FoldedPromptPart => {
+  return parts.map((part, index): FoldedPromptPart => {
     const words = part.text.trim()
+    const sent = part.at ? Date.parse(part.at) : Number.NaN
+    const at = Number.isFinite(sent) ? { at: sent } : {}
     const mako = savedMakoPrompt(words)
-    if (mako?.kind === "pull" || mako?.kind === "wait") return mako
+    if (mako?.kind === "pull" || mako?.kind === "wait") return { ...mako, ...at }
     const agent = agentWords(words)
-    return agent ? { kind: "agent", words: agent, raw: words } : { kind: "words", text: words }
+    if (agent) return { kind: "agent", words: agent, raw: words, ...at }
+    return index === 0 ? { kind: "person", text: words } : { kind: "words", text: words, ...at }
   })
 }
 

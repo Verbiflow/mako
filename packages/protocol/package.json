@@ -31,6 +31,7 @@
     "./continues": "./dist/continues.js",
     "./recipes": "./dist/recipes.js",
     "./recipes-http": "./dist/recipes-http.js",
+    "./setup-builds": "./dist/setup-builds.js",
     "./gateway-http": "./dist/gateway-http.js",
     "./conformance": "./dist/conformance.js",
     "./attribution-conformance": "./dist/attribution-conformance.js",
@@ -45,9 +46,12 @@
     "./tree-notices": "./dist/tree-notices.js",
     "./apex-mail": "./dist/apex-mail.js",
     "./apex-cloud": "./dist/apex-cloud.js",
+    "./device-control": "./dist/device-control.js",
+    "./device-trust": "./dist/device-trust.js",
     "./land-lease": "./dist/land-lease.js",
     "./automations-cloud": "./dist/automations-cloud.js",
-    "./automations-cron": "./dist/automations-cron.js"
+    "./automations-cron": "./dist/automations-cron.js",
+    "./variables": "./dist/variables.js"
   },
   "files": [
     "dist"

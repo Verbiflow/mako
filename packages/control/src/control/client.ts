@@ -1201,6 +1201,113 @@ export class TabNavigationError extends Error {
 const DeviceListSchema = z.array(z.object({ name: z.string(), kind: z.string(), online: z.boolean(), you: z.literal(true).optional(), lastSeen: z.string().optional() }))
 const FileMovedSchema = z.object({ path: z.string(), bytes: z.number() })
 
+const JobReadSchema = z.object({
+  job: z.string(),
+  from: z.number(),
+  next: z.number(),
+  output: z.string(),
+  skipped: z.number().optional(),
+  running: z.boolean(),
+  exitCode: z.number().nullable().optional(),
+  signal: z.string().nullable().optional(),
+  ms: z.number(),
+})
+type JobRead = z.infer<typeof JobReadSchema>
+const TransferResultSchema = z.object({ path: z.string(), files: z.number(), bytes: z.number(), sent: z.number(), reused: z.number(), written: z.number(), removed: z.number(), ms: z.number(), mbps: z.number(), wireMbps: z.number() })
+const TransferRunningSchema = z.object({ running: z.literal(true), transfer: z.string(), what: z.string(), bytes: z.number(), sent: z.number(), ms: z.number() })
+const TransferAnswerSchema = z.union([TransferResultSchema, TransferRunningSchema])
+const ForwardResultSchema = z.object({ local: z.string(), port: z.number(), to: z.string() })
+const ClosedSchema = z.object({ closed: z.boolean() })
+const ForgotSchema = z.object({ forgot: z.number() })
+const CopySummarySchema = z.object({
+  name: z.string(),
+  kind: z.enum(["cookies", "aws", "gh"]),
+  from: z.string(),
+  expiresAt: z.string(),
+  files: z.record(z.string(), z.string()),
+  env: z.record(z.string(), z.string()).optional(),
+  cookies: z.number().optional(),
+  cookieNames: z.array(z.string()).optional(),
+  localStorage: z.number().optional(),
+  use: z.string(),
+})
+const CopySummariesSchema = z.array(CopySummarySchema)
+/** A copy of a device's sign-in kept for this Thread, as it describes itself: names, counts and paths, never values. */
+export type CopySummary = z.infer<typeof CopySummarySchema>
+const ForwardListSchema = z.array(z.object({ local: z.string(), to: z.string(), connections: z.number(), up: z.number(), down: z.number() }))
+
+/** A command on another device: its shell line, folder (`~` is that device's home), extra environment and input. */
+export interface RunOptions {
+  cmd: string
+  cwd?: string
+  env?: Record<string, string>
+  stdin?: string
+  /** Ends the command past this long. */
+  timeoutMs?: number
+  /** Each piece of output as it comes. */
+  onOutput?: (text: string) => void
+  /** How much of the output the result keeps, its end: 200,000 characters by default. */
+  keep?: number
+}
+export type RunResult = { exitCode: number | null; signal: string | null; output: string; skipped: number; ms: number }
+export type TransferOptions = { exclude?: string[]; replace?: boolean }
+export type TransferResult = z.infer<typeof TransferResultSchema>
+/** A transfer still under way when its call answered: wait on it with `transfer(id)` in a later cell. */
+export type TransferRunning = z.infer<typeof TransferRunningSchema>
+export type ForwardResult = z.infer<typeof ForwardResultSchema>
+
+/** A command left running on another device (`control.device(name).start`). */
+export interface DeviceJob {
+  readonly id: string
+  /** Output from `after` (the last read's `next`), waiting up to `waitMs` (20 s at most) for some. */
+  read(options?: { after?: number; waitMs?: number }): Promise<JobRead>
+  write(data: string, options?: { end?: boolean }): Promise<void>
+  stop(): Promise<void>
+  /** Follows it to its end. */
+  wait(options?: { onOutput?: (text: string) => void; keep?: number }): Promise<RunResult>
+}
+
+const transferArgs = (options: TransferOptions): JsonObject => ({ ...(options.exclude && { exclude: options.exclude }), ...(options.replace && { replace: true }) })
+
+async function startJob(call: ControlCall, options: Omit<RunOptions, "onOutput" | "keep">): Promise<DeviceJob> {
+  const first = JobReadSchema.parse(await call("exec", {
+    cmd: options.cmd,
+    ...(options.cwd && { cwd: options.cwd }),
+    ...(options.env && { env: options.env }),
+    ...(options.stdin !== undefined && { stdin: options.stdin }),
+    ...(options.timeoutMs && { timeoutMs: options.timeoutMs }),
+    waitMs: 2_000,
+  }))
+  let pending: JobRead | undefined = first
+  const job: DeviceJob = {
+    id: first.job,
+    read: async (read = {}) => JobReadSchema.parse(await call("exec-read", { job: first.job, after: read.after ?? 0, ...(read.waitMs !== undefined && { waitMs: read.waitMs }) })),
+    write: async (data, write = {}) => void await call("exec-write", { job: first.job, data, ...(write.end && { end: true }) }),
+    stop: async () => void await call("exec-stop", { job: first.job }),
+    wait: async (wait = {}) => {
+      const keep = wait.keep ?? 200_000
+      let output = ""
+      let skipped = 0
+      let read = pending ?? (await job.read())
+      pending = undefined
+      for (;;) {
+        skipped += read.skipped ?? 0
+        if (read.output) {
+          wait.onOutput?.(read.output)
+          output += read.output
+          if (output.length > keep) {
+            skipped += output.length - keep
+            output = output.slice(-keep)
+          }
+        }
+        if (!read.running) return { exitCode: read.exitCode ?? null, signal: read.signal ?? null, output, skipped, ms: read.ms }
+        read = await job.read({ after: read.next })
+      }
+    },
+  }
+  return job
+}
+
 /** One of the person's devices as `control.devices()` lists it. */
 export interface ControlDevice {
   name: string
@@ -1217,6 +1324,10 @@ export interface ControlDevice {
 export function controlClient(call: ControlCall, device?: { name: string; local: ControlCall }) {
   const local = device?.local ?? call
   const remote = (name: string): ControlCall => (action, args) => local("device", { device: name, command: { ...args, action } })
+  const onlyDevice = (verb: string): ControlCall => {
+    if (!device) throw new Error(`control.${verb} is for another device: control.device(name).${verb}. Here, do it directly.`)
+    return call
+  }
   const bindPage = (value: JsonValue) => {
     const target = z
       .object({
@@ -1316,6 +1427,49 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
         return FileMovedSchema.parse(await call("files", { op: "put", local, path }))
       },
     }),
+    /**
+     * A command on another device, its output streamed: answers once it ended, with its exit code and output (at most
+     * `keep` characters of it, the end kept), calling `onOutput` with each piece as it comes.
+     */
+    run: async (options: RunOptions): Promise<RunResult> => {
+      const job = await startJob(onlyDevice("run"), options)
+      return job.wait({ ...(options.onOutput && { onOutput: options.onOutput }), ...(options.keep !== undefined && { keep: options.keep }) })
+    },
+    /** A command on another device, left running: read its output as it comes, write to it, stop it. */
+    start: (options: Omit<RunOptions, "onOutput" | "keep">): Promise<DeviceJob> => startJob(onlyDevice("start"), options),
+    /** A file or folder on another device into `local` here (this Thread's data folder when relative), by content. */
+    pull: async (path: string, local?: string, options: TransferOptions = {}): Promise<TransferResult | TransferRunning> =>
+      TransferAnswerSchema.parse(await onlyDevice("pull")("pull", { path, ...(local && { local }), ...transferArgs(options) })),
+    /** A file or folder here (this Thread's data folder when relative) to `path` on another device, by content. */
+    push: async (local: string, path: string, options: TransferOptions = {}): Promise<TransferResult | TransferRunning> =>
+      TransferAnswerSchema.parse(await onlyDevice("push")("push", { local, path, ...transferArgs(options) })),
+    /** A pull or push that answered `running`, waited on again: its result once it's done, or where it stands. */
+    transfer: async (id: string): Promise<TransferResult | TransferRunning> =>
+      TransferAnswerSchema.parse(await onlyDevice("transfer")("transfer", { transfer: id })),
+    /**
+     * A port on another device's network, here: connections to the answer's `local` (127.0.0.1 and a port) reach
+     * `host:port` as that device would (its localhost by default, a LAN or VPN host by name).
+     */
+    forward: async (options: { port: number; host?: string; listen?: number }): Promise<ForwardResult> =>
+      ForwardResultSchema.parse(await onlyDevice("forward")("forward", { port: options.port, ...(options.host && { host: options.host }), ...(options.listen && { listen: options.listen }) })),
+    /**
+     * One site's cookies and local storage from the person's browser on that device, copied into this cloud machine's
+     * memory for this Thread alone: the answer names files and counts, never a value. Deleted after `ttlMinutes`
+     * (60 by default, 480 at most), on forget, or when the machine stops.
+     */
+    cookies: async (site: string, options: { browser?: string; ttlMinutes?: number } = {}): Promise<CopySummary> =>
+      CopySummarySchema.parse(await onlyDevice("cookies")("cookies", { site, ...(options.browser && { browser: options.browser }), ...(options.ttlMinutes && { ttlMinutes: options.ttlMinutes }) })),
+    /** One CLI credential from that device, as its own CLI gives it: an AWS profile ({aws}) or a GitHub host's token ({gh}). */
+    credential: async (which: { aws: string } | { gh: string }, options: { ttlMinutes?: number } = {}): Promise<CopySummary> =>
+      CopySummarySchema.parse(await onlyDevice("credential")("credential", { ...which, ...(options.ttlMinutes && { ttlMinutes: options.ttlMinutes }) })),
+    /** The copies this Thread holds here, by name, with when each is deleted. */
+    copies: async (): Promise<CopySummary[]> => CopySummariesSchema.parse(await onlyDevice("copies")("copies", {})),
+    /** Deletes one copy by name (cookies:github.com, aws:prod, gh:github.com), or every copy of this Thread's. */
+    forget: async (name?: string) => ForgotSchema.parse(await onlyDevice("forget")("forget", { ...(name && { name }) })),
+    /** The forwards this Thread holds here, to any device, with what each carried. */
+    forwards: async () => ForwardListSchema.parse(await onlyDevice("forwards")("forwards", {})),
+    /** Closes the forward listening on `local` here. */
+    unforward: async (local: number) => ClosedSchema.parse(await onlyDevice("unforward")("unforward", { local })),
     /** Every device on the person's account, this one first (`you`), each with whether it's online now. */
     devices: async (): Promise<ControlDevice[]> => DeviceListSchema.parse(await local("devices", {})),
     /** The same control API on another of the person's devices; an offline one answers at once, never hangs. */

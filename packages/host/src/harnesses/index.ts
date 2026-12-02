@@ -246,3 +246,5 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, appRoot
     harnesses.profiles.get(harness, force, cwd ?? (await workspace()))
   )
 }
+
+export { ProviderProcessOutlivedError } from "./provider-process.js"

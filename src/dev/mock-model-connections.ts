@@ -33,7 +33,7 @@ const HARNESSES: HarnessModelRoutes[] = [
 const OLLAMA_MODELS: ConnectionModel[] = [{ id: "gpt-oss:20b" }, { id: "qwen3-coder:30b" }, { id: "llama3.2:latest" }]
 
 /**
- * Settings › Models › Connections for `?mock`: an OpenRouter key and Ollama on
+ * Gateways and local models for `?mock`: an OpenRouter key and Ollama on
  * this Mac, with Ollama running and LM Studio not. `connections=0` starts with
  * none. Check access answers after a moment; a key ending `refused` is
  * refused, and a URL on port 9 has nothing listening, so each error can be seen.

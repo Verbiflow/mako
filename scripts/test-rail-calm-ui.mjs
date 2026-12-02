@@ -129,13 +129,14 @@ async function checkWindow() {
   assert.equal(Math.round(top.height), 28, "top rows are 28 px")
   console.log("PASS: quiet top rows, Setup hidden, no Pull requests count")
 
-  // 2. Projects: an avatar each, the GitHub owner's only where no other project here is that owner's (the fixture's
-  // mako and api are one owner's, its site another's); the header's controls under the pointer only.
+  // 2. Projects: an icon each, the repository's own picture first (the fixture's mako keeps a logo), the GitHub owner's
+  // only where no other project here is that owner's (mako and api are one owner's, site another's), else a generated
+  // one; the header's controls under the pointer only.
   await until(`document.querySelector('[data-project-avatar="github"] img') !== null`, "the GitHub owner's avatar")
   const avatars = await evaluate(`[...document.querySelectorAll('.thread-jump-scope [data-folder-toggle]')].map((toggle) => { const avatar = toggle.querySelector('[data-project-avatar]'); return { name: toggle.querySelector('.rail-fade')?.textContent.trim(), kind: avatar?.dataset.projectAvatar, text: avatar?.textContent, size: avatar?.getBoundingClientRect().width } }).filter((each) => each.kind)`)
   const avatarOf = (name) => avatars.find((avatar) => avatar.name === name)
   assert.equal(avatarOf("site")?.kind, "github", `a project alone under its owner wears the owner's picture: ${JSON.stringify(avatars)}`)
-  assert.deepEqual([avatarOf("mako"), avatarOf("api")].map((avatar) => [avatar?.kind, avatar?.text]), [["monogram", "M"], ["monogram", "A"]], `two projects of one owner are told apart by their own letters: ${JSON.stringify(avatars)}`)
+  assert.deepEqual([avatarOf("mako"), avatarOf("api")].map((avatar) => avatar?.kind), ["repository", "generated"], `two projects of one owner are told apart: mako by the logo its repository keeps, api by the icon its name picks: ${JSON.stringify(avatars)}`)
   assert.ok(avatars.every((avatar) => avatar.size === 16), "avatars are 16 px")
   // A square is a project's alone, and its Threads sit a step in from it: the list's two shapes and two columns are its two kinds of row.
   const columns = await evaluate(`(() => { const left = (node) => Math.round(node.getBoundingClientRect().left); const projects = [...document.querySelectorAll('.thread-jump-scope [data-folder-toggle] [data-project-avatar]')].map(left); const threads = [...document.querySelectorAll('.thread-jump-scope [data-thread-row][data-thread-indent]')].map((row) => left(row.firstElementChild)); return { projects: [...new Set(projects)], threads: [...new Set(threads)], squares: document.querySelectorAll('.thread-jump-scope [data-thread-row] .rail-avatar, .thread-jump-scope [data-fin-row] .rail-avatar').length } })()`)

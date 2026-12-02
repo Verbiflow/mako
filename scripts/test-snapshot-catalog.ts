@@ -1,0 +1,120 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { SnapshotCatalog } from "@mako/host/workspaces/snapshot-catalog"
+import type { SnapshotRecord } from "@mako/host/workspaces/snapshot-retention"
+import { LiveJournal, SnapshotSettlementReader, readSnapshotSettlement } from "@mako/host/conversations/live-journal"
+import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { auditSnapshot } from "./performance-audit-fixtures"
+
+/*
+ * The rewind budget reads the checkpoint catalog and the conversations' settlement many times a pass. Both are kept
+ * between reads now: the catalog in memory, updated by this connection's writes, and the settlement per journal,
+ * read again only where a journal's files changed. Neither may ever answer with what's no longer so.
+ */
+const root = await realpath(await mkdtemp(join(tmpdir(), "mako-snapshot-catalog-")))
+const path = join(root, "snapshots.sqlite")
+const db = new DatabaseSync(path)
+db.exec(`PRAGMA journal_mode=WAL;
+  CREATE TABLE snapshots (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE groups (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE restores (id TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+const other = new DatabaseSync(path)
+const record = (scope: string, createdAt: number, extra: Partial<SnapshotRecord> = {}): SnapshotRecord => ({
+  id: randomUUID(), scope, gitDir: join(scope, ".git"), createdAt, files: 1, head: `refs/heads/main:${"a".repeat(40)}`,
+  tree: "b".repeat(40), indexDigest: "absent", storage: { kind: "private", bytes: 100 }, ...extra,
+})
+const ids = (records: readonly SnapshotRecord[]) => records.map((row) => row.id)
+const journals: LiveJournal[] = []
+try {
+  const catalog = new SnapshotCatalog(db)
+  const a = record("/work/a", 1), b = record("/work/a", 3), c = record("/work/b", 2)
+  for (const row of [a, b, c]) catalog.insert(row)
+  assert.deepEqual(ids(catalog.scope("/work/a")), [b.id, a.id], "a workspace's records, newest first")
+  const read = catalog.records()
+  assert.equal(catalog.records(), read, "an unchanged catalog is not read again")
+
+  // Its own writes change the copy in place, and a list a caller holds stays as it read it.
+  const held = catalog.scope("/work/a")
+  catalog.update({ ...a, createdAt: 5 })
+  catalog.delete(c.id)
+  assert.deepEqual(ids(held), [b.id, a.id])
+  assert.deepEqual(ids(catalog.scope("/work/a")), [a.id, b.id])
+  assert.deepEqual(ids(catalog.scope("/work/b")), [])
+  assert.equal(catalog.record(c.id), undefined)
+  assert.equal(catalog.record(a.id)?.createdAt, 5)
+
+  // Another connection's write, and a write on this one that went around the catalog, are both read again.
+  const d = record("/work/b", 4)
+  other.prepare("INSERT INTO snapshots VALUES (?, ?)").run(d.id, JSON.stringify(d))
+  assert.equal(catalog.record(d.id)?.scope, "/work/b", "another connection's insert")
+  other.prepare("UPDATE snapshots SET value=json_set(value, '$.retiring', json('true')) WHERE id=?").run(b.id)
+  assert.equal(catalog.record(b.id)?.retiring, true, "another connection's update")
+  db.prepare("DELETE FROM snapshots WHERE id=?").run(d.id)
+  assert.equal(catalog.record(d.id), undefined, "a write on this connection made around the catalog")
+  // A write of this host's between another's and the next read still sees the other's.
+  const e = record("/work/c", 6), f = record("/work/c", 7)
+  other.prepare("INSERT INTO snapshots VALUES (?, ?)").run(e.id, JSON.stringify(e))
+  catalog.insert(f)
+  assert.deepEqual(ids(catalog.scope("/work/c")), [f.id, e.id])
+
+  // Holds: a record's own fields, until its preview lease runs out; a workspace in use; groups pull in their parts.
+  const now = Date.now()
+  const leased = record("/work/d", 8, { retainUntil: now + 1_000 })
+  catalog.insert(leased)
+  assert.ok(catalog.held(() => false, [], now).has(leased.id))
+  assert.ok(!catalog.held(() => false, [], now + 2_000).has(leased.id), "a lease that ran out no longer holds")
+  assert.ok(catalog.held(() => false, [], now).has(b.id), "a retiring record is held")
+  const group = { id: randomUUID(), scope: "/work", createdAt: 9, files: 2, parts: [{ path: "a", id: a.id }, { path: "c", id: e.id }] }
+  catalog.saveGroup(group)
+  const inA = catalog.held((scope) => scope === "/work/a", [])
+  assert.ok(inA.has(a.id) && inA.has(e.id), "a held part holds its group's other parts")
+  assert.ok(catalog.held(() => false, [group.id]).has(e.id), "a held group holds its parts")
+  assert.deepEqual([...catalog.expand([group.id])].sort(), [group.id, a.id, e.id].sort())
+  catalog.deleteGroup(group.id)
+  assert.ok(!catalog.held((scope) => scope === "/work/a", []).has(e.id))
+  console.log("PASS: the checkpoint catalog is read once, follows its own writes, and reads again after anyone else's")
+
+  // Settlement: the reader answers as a whole read does, after each change, reading again only what changed.
+  const conversations = join(root, "conversations")
+  const settled = async () => {
+    const reader = new SnapshotSettlementReader(conversations)
+    return { reader, first: await reader.read() }
+  }
+  const sorted = (value: Awaited<ReturnType<typeof readSnapshotSettlement>>) => ({ ...value, settledIds: [...value.settledIds].sort(), blockedScopes: [...value.blockedScopes].sort() })
+  const residents: { journal: LiveJournal; snapshot: LiveSnapshot }[] = []
+  for (let index = 0; index < 3; index++) {
+    const id = randomUUID(), base = auditSnapshot(0, "fixture", 0, 0), before = randomUUID(), after = randomUUID()
+    const snapshot: LiveSnapshot = { ...base, session: { ...base.session, id, cwd: join(root, `repo-${index}`), status: "closed", connection: "disconnected" },
+      requests: [{ id: randomUUID(), createdAt: Date.now(), status: "completed", text: "settled turn", attachments: [], snapshots: {
+        before: { kind: "ready", snapshot: { id: before, scope: join(root, `repo-${index}`), createdAt: 1, files: 1 } },
+        after: { kind: "ready", snapshot: { id: after, scope: join(root, `repo-${index}`), createdAt: 2, files: 1 } },
+      } }] }
+    const journal = new LiveJournal(conversations, id)
+    journal.commit(snapshot)
+    journals.push(journal)
+    residents.push({ journal, snapshot })
+  }
+  const { reader, first } = await settled()
+  assert.deepEqual(sorted(first), sorted(await readSnapshotSettlement(conversations)))
+  assert.equal(first.settledIds.length, 6)
+  const busy = residents[1]!
+  const pending = { ...busy.snapshot, revision: busy.snapshot.revision + 1,
+    requests: [...busy.snapshot.requests, { id: randomUUID(), createdAt: Date.now(), status: "queued" as const, text: "pending turn", attachments: [] }] }
+  busy.journal.commit(pending, busy.snapshot)
+  const second = await reader.read()
+  assert.deepEqual(sorted(second), sorted(await readSnapshotSettlement(conversations)), "a journal that changed is read again")
+  assert.equal(second.settledIds.length, 4)
+  assert.ok(second.blockedScopes.includes(join(root, "repo-1")))
+  await rm(join(conversations, `${residents[2]!.snapshot.session.id}.sqlite`))
+  assert.equal((await reader.read()).settledIds.length, 2, "a journal that's gone settles nothing")
+  console.log("PASS: settlement read again only from changed journals answers as a whole read does")
+} finally {
+  for (const journal of journals) journal.close()
+  other.close()
+  db.close()
+  await rm(root, { recursive: true, force: true })
+}

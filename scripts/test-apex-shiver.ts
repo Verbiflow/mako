@@ -43,7 +43,7 @@ try {
   const first = world.prompts.find((prompt) => prompt.conversation === apex.conversation)!.text
   assert.match(first, /You're Mobile, an Apex the person keeps\. What you handle, in the person's words:\nThe iOS and Android apps\nNot: the API \(Backend\)\./, "its role, with its whole description, said once")
   assert.match(first, /You're new: your plan and rules are empty\. Your description says what you handle/, "it's told to write the lasting parts of its description into its rules and plan")
-  assert.match(first, /Your plan, Mobile's PLAN.md/, "its plan rides its turn")
+  assert.doesNotMatch(first, /Your plan, Mobile's PLAN.md/, "it has no plan to read yet: making it wrote none, it writes its own")
   assert.match(first, /Nothing needs the person now/)
   assert.match(first, /You run the mobile work/, "the person's first task is the turn")
   const caller = world.caller(apex.conversation)

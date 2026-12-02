@@ -57,6 +57,10 @@ const cases: [string, string][] = [
   // Text-only refusals: an older Claude CLI's line, and an org's plan.
   ["5-hour limit reached · resets 3:45 PM", "rate-limited"],
   ["Weekly limit reached · resets Nov 8 at 1pm", "rate-limited"],
+  // Claude Code 2.1's own wording of a refused request, its status bracketed (a real CLI against a 429, 2026-11-30).
+  ["API Error: Request rejected (429) · You've hit your weekly limit · resets Dec 1 at 1pm (America/Los_Angeles)", "rate-limited"],
+  ["API Error: Request rejected (429) · Too many requests", "rate-limited"],
+  ["API Error: Request rejected (503) · Service unavailable", "provider-unavailable"],
   ["You've hit your org's monthly usage limit", "rate-limited"],
   ["You’ve hit your organization’s usage limit. Try again later.", "rate-limited"],
   ["Context limit reached", "context-exhausted"],
@@ -91,7 +95,7 @@ const cases: [string, string][] = [
   ["Claude exited with code 1 during SDK initialization: No conversation found with session ID: 1f2e", "resume-failed"],
   ["Claude produced no output for 20 s during SDK initialization (process still running)", "launch-stalled"],
   ["Grok did not finish session/new within 120 s (its last stderr output was 31 s ago)", "launch-stalled"],
-  ["This agent is signed in as a@example.com, not b@example.com, the account this session started with. Nothing was sent. Sign b@example.com in again in Settings › Agents, or choose the account it is signed in as.", "wrong-account"],
+  ["This agent is signed in as a@example.com, not b@example.com, the account this session started with. Nothing was sent. Sign b@example.com in again in Settings › Agents & accounts, or choose the account it is signed in as.", "wrong-account"],
   ["Something entirely new went wrong", "unknown"],
   ["", "unknown"],
 ]

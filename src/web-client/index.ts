@@ -8,6 +8,8 @@ import { startProbe } from "./probe"
 import { SignedOutError } from "./gateway"
 import { holdInstallPrompt } from "./install"
 import { applyTheme, followSystemTheme } from "./theme"
+import { webPreferencesStore } from "./account-preferences"
+import { applyProjectIcons } from "@/state/repo-avatars"
 
 export { SignedOutError, type WebAccount, type WebConnection } from "./gateway"
 export type { WebClientOptions } from "./client"
@@ -19,6 +21,8 @@ export type { WebClientOptions } from "./client"
 export async function startWebApp(element: HTMLElement, options: WebClientOptions): Promise<void> {
   applyTheme()
   followSystemTheme()
+  // The icons the person chose for projects follow the account, as on the desk (`rail.projectIcons`).
+  webPreferencesStore.subscribe(() => applyProjectIcons(webPreferencesStore.get().values["rail.projectIcons"]))
   holdInstallPrompt()
   let client: WebClient | undefined
   startProbe({ origin: options.origin, build: options.build, token: () => client?.gateway.held() })

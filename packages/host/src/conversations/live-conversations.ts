@@ -1,4 +1,5 @@
 import { compactionRecovering } from "../contracts/conversation-control.js"
+import { withinFolder } from "../base/real-folders.js"
 import { answersAnotherThread } from "./thread-replies.js"
 import { z } from "zod"
 import type { PromptVersions, PromptVersionsByRequest } from "../contracts/live-conversations.js"
@@ -78,6 +79,7 @@ import type { TurnUndoScope } from "../contracts/turn-review.js"
 import { LiveClosing } from "./live-closing.js"
 import { LiveDispatch, nextQueued } from "./live-dispatch.js"
 import { latchedByStop } from "../contracts/delivery-retry.js"
+import { waitedWords } from "../contracts/fin-fallback.js"
 import { arriving, goesNext, goingFirst, holdDue, holdOf, keepsLine, released, sooner, transferDue } from "../contracts/request-hold.js"
 import { driverEvents, LiveEvents } from "./live-events.js"
 import { LiveForks } from "./live-forks.js"
@@ -156,6 +158,19 @@ const startingWork = (id: string): LifecycleWork => ({ id, token: id, title: "St
 /** A continuation of a turn a usage limit cut: it can wait days, so it holds no place, and takes one again to go on. */
 function limitCut(request: LiveRequest): boolean {
   return request.continues !== undefined && request.retry?.cause === "rate-limited"
+}
+
+/**
+ * The reset a held message waited for, when it was a usage limit's with a known reset: a retry its limit named the
+ * reset of, or a message the person put off until one (`wake`, after a turn the limit failed). `since` is when the wait
+ * began. A limit that names no reset is tried on the steps, and says nothing as each try goes.
+ */
+function limitReset(request: LiveRequest, requests: readonly LiveRequest[]): { until: number; since: number } | undefined {
+  const hold = holdOf(request)
+  if (hold?.kind === "retry") return hold.retry.cause === "rate-limited" && hold.retry.until !== undefined ? { until: hold.retry.until, since: hold.retry.since } : undefined
+  if (hold?.kind !== "until" || hold.wake.after === DIGEST_WAITS) return undefined
+  const after = hold.wake.after
+  return requests.find((each) => each.id === after)?.failure === "rate-limited" ? { until: hold.wake.at, since: request.createdAt ?? hold.wake.at } : undefined
 }
 
 /** A conversation read cold for a search, or why it isn't (`LiveConversations.coldSearch`). */
@@ -248,7 +263,8 @@ export class LiveConversations {
       flush: (resident) => this.flush(resident),
       storageFailed: (resident, boundary) => this.storageFailed(resident, boundary),
       loaded: (resident) => {
-        void this.sources.readBase(resident)
+        // Read once nothing the person waits on reads a history: what reads it in for its own work rarely shows it.
+        this.sources.readBaseLater(resident)
         this.counts.loaded(resident)
         this.dependencies.historyLoaded?.(resident.snapshot.session.id)
         // A journal keeps no children: their engine says how they are now, and a window that holds the last revision
@@ -391,7 +407,7 @@ export class LiveConversations {
       },
       busy: (folder) => [...this.records.values()].some(({ snapshot, checkpointing }) =>
         (checkpointing || snapshot.session.status === "running" || snapshot.requests.some((request) => request.status === "dispatching")) &&
-        (snapshot.session.cwd === folder || snapshot.session.cwd.startsWith(`${folder}/`) || folder.startsWith(`${snapshot.session.cwd}/`))),
+        (withinFolder(snapshot.session.cwd, folder) || withinFolder(folder, snapshot.session.cwd))),
       plans: join(dependencies.root, "undos"),
       undone: (id, pick, undone) => {
         const resident = this.records.require(id)
@@ -411,7 +427,7 @@ export class LiveConversations {
       },
       steer: (id, input) => this.act(id, input, "native"),
     })
-    this.actions = new LiveActions(access, (id, running, input) => this.steerByRestart(id, running, input), () => this.compactions)
+    this.actions = new LiveActions(access, (id, running, input) => this.steerByRestart(id, running, input), () => this.compactions, (id, queued, stop) => this.steerHarnessTurn(id, queued, stop))
     this.transfers = new LiveTransfers(access)
     this.compactions = new LiveCompactions(access, {
       compact: (id, action, recovery) => this.actions.submit(id, { kind: "compact", id: action }, "native", recovery),
@@ -1000,8 +1016,9 @@ export class LiveConversations {
       : { ...snapshot, epoch: this.epoch, ...placed }
   }
 
-  capture(id: string, path: string): Promise<LiveSnapshot> {
-    return this.sources.capture(id, path)
+  /** `within`: the folder it goes on in here, when its records name one outside it (`LiveSources.capture`). */
+  capture(id: string, path: string, within?: string): Promise<LiveSnapshot> {
+    return this.sources.capture(id, path, within)
   }
 
   async start(provider: string, cwd: string, options: LiveStartOptions, by?: Actor, purpose?: StartPurpose): Promise<LiveSessionState> {
@@ -1052,6 +1069,11 @@ export class LiveConversations {
 
   signInReadiness(id: string): Promise<SignInReadiness | null> {
     return this.accounts.signInReadiness(id)
+  }
+
+  /** On a machine: the account gave `harness` its sign-in again; work held on its sign-out goes on (`LiveAccounts.signInsRenewed`). */
+  signInsRenewed(harness: string): Promise<void> {
+    return this.accounts.signInsRenewed(harness)
   }
 
   resumeSignIn(id: string, anyway?: boolean, actor?: Actor): Promise<SignInResume> {
@@ -1384,6 +1406,12 @@ export class LiveConversations {
       resident.snapshot = previous
       this.storageFailed(resident, { error })
       return false
+    }
+    // A usage limit waited out leaves one line saying so, once, however many messages its reset sends.
+    const waited = ready.map((request) => limitReset(request, previous.requests)).find((reset) => reset !== undefined)
+    if (waited) {
+      const words = waitedWords(waited.until, waited.since)
+      this.recordNote(id, words.label, words.detail)
     }
     for (const request of ready) {
       const hold = holdOf(request)
@@ -2150,6 +2178,27 @@ export class LiveConversations {
       }
     }
     this.stopFor(id, running, own, "steer")
+  }
+
+  /**
+   * "Send now" on a queued message while a turn its harness started by itself runs (`HARNESS_TURN`): the message goes
+   * first in line, held or not. `stop`: the turn is stopped for it and it goes at once, as a steer that restarts stops a
+   * Mako turn; otherwise it goes the moment the turn ends, by itself. Before, the window found no Mako turn to steer
+   * and said the message stayed queued, in red, for the person to press again (2026-11-30, Claude Code woken by a
+   * background command's end).
+   */
+  private steerHarnessTurn(id: string, queued: string, stop: boolean): void {
+    const resident = this.records.require(id)
+    const requests = resident.snapshot.requests.map((request) => request.id === queued ? { ...request, status: "queued" as const, pause: undefined } : request)
+    const own = requests.find((request) => request.id === queued)
+    const rest = requests.filter((request) => request.id !== queued)
+    const ahead = rest.findIndex((request) => request.status === "queued" || request.status === "held")
+    resident.snapshot = { ...resident.snapshot, requests: own && ahead !== -1 ? [...rest.slice(0, ahead), own, ...rest.slice(ahead)] : requests }
+    this.flush(resident)
+    if (!stop) return
+    void this.cancelDriver(resident, "steer").then(
+      () => this.sendAfterStop(id),
+      (error) => hostWarn("live", "the harness's own turn couldn't be stopped for a queued message; it goes when the turn ends", { conversation: id, error: errorMessage({ error }) }))
   }
 
   /**

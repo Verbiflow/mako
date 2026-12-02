@@ -5,6 +5,7 @@ import { createHook, createStore } from "@/state/store"
 import { threadFolderKey } from "@/lib/thread-folders"
 import { DEFAULT_APPSHOT_SHORTCUT, type AppshotShortcut } from "@mako/host/contracts/appshot-shortcut"
 import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/automations-usage-updates"
+import { NO_APEX_PLACES, readApexPlaces, type ApexPlaces } from "@mako/host/contracts/apex-places"
 
 /**
  * Durable UI preferences. Written through a microtask-batched save so that
@@ -19,6 +20,17 @@ export type RailMode = "threads" | "agents" | "files"
 /** How the session rail is scoped and grouped, mirroring ORCA's sidebar model. */
 export type RailScope = "workspace" | "all"
 export type RailSortBy = "recent" | "created" | "name"
+
+/**
+ * How the rail organises Threads: Apexes on top and every other Thread below (the default); the same with each Apex's
+ * Fins all shown; by project; every Thread newest first; or the archive.
+ */
+export const RAIL_GROUPINGS = ["apexes", "apex-fins", "project", "recent", "archived"] as const
+export type RailGrouping = (typeof RAIL_GROUPINGS)[number]
+
+/** How much an Apex's row says: its name, its project and its Fins on two lines (the default), or its name alone. */
+export const RAIL_DENSITIES = ["detailed", "compact"] as const
+export type RailDensity = (typeof RAIL_DENSITIES)[number]
 
 interface PreferenceStringMap {
   [key: string]: string
@@ -48,7 +60,10 @@ export interface Prefs {
   /** `provider/id` keys, most recent first. */
   favoriteModels: string[]
   recentModels: string[]
-  /** The ordered pick list ⌃⌘1–5 selects — provider and model id, ≤5. */
+  /**
+   * The five models a build before Your models (Settings › Models, `model-order.ts`) kept in this window. Read only to
+   * merge them into that list once (`mergeLoadout`), then cleared.
+   */
   modelLoadout: { harness: string; model: string }[]
   showThinking: boolean
   denseTools: boolean
@@ -57,7 +72,8 @@ export interface Prefs {
   railMode: RailMode
   railScope: RailScope
   railSortBy: RailSortBy
-  railGrouping: "project" | "recent" | "archived"
+  railGrouping: RailGrouping
+  railDensity: RailDensity
   providerModes: PreferenceStringMap
   /**
    * Enter during a running turn steers it when the provider can; Cmd/Ctrl+Enter
@@ -80,6 +96,8 @@ export interface Prefs {
   wrapDiff: boolean
   /** How Files lists changes: the folded tree, or one row per folder with its files under it. */
   filesView: "tree" | "folders"
+  /** Changes keeps test files (`lib/test-files.ts`) out of its list, counted on one quiet line that shows them. */
+  foldTestFiles: boolean
   /** New Threads start in their own Git worktree instead of the project folder. */
   newThreadsInWorktree: boolean
   /** Where Open project clones repositories and makes new projects; unset, where most recent projects are. */
@@ -98,6 +116,8 @@ export interface Prefs {
   hiddenProjects: string[]
   /** Apexes whose every Fin in play shows under them, by Thread; the rest show only the Fins that need the person. */
   openApexes: string[]
+  /** The rail's Apexes as the person arranged them: folders, their order and the sort (`rail.apexes`, which follows the account). */
+  railApexes: ApexPlaces
   /** Which of the rail's top rows show (Customize sidebar); New thread always does. */
   railNav: RailNav
   /** Finish setting up: open or folded above the footer, or put away (then it's in the palette and the account menu). */
@@ -173,7 +193,8 @@ const defaults: Prefs = {
   railMode: "threads",
   railScope: "all",
   railSortBy: "recent",
-  railGrouping: "project",
+  railGrouping: "apexes",
+  railDensity: "detailed",
   landWith: {},
   removeLandedOnArchive: false,
   providerModes: {},
@@ -187,6 +208,7 @@ const defaults: Prefs = {
   diffStyle: "unified",
   wrapDiff: false,
   filesView: "tree",
+  foldTestFiles: false,
   commitAnalysis: "fast",
   usageMetric: "cost",
   usageWindow: "month",
@@ -197,6 +219,7 @@ const defaults: Prefs = {
   pinnedProjects: [],
   hiddenProjects: [],
   openApexes: [],
+  railApexes: NO_APEX_PLACES,
   railNav: { search: true, inbox: true, pulls: true, automations: true, setup: false },
   setupChecklist: { open: true, putAway: false },
   automationsSeenAt: Date.now(),
@@ -442,6 +465,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     diffStyle: readChoice(value.diffStyle, ["unified", "split"], defaults.diffStyle),
     wrapDiff: readBoolean(value.wrapDiff, defaults.wrapDiff),
     filesView: readChoice(value.filesView, ["tree", "folders"], defaults.filesView),
+    foldTestFiles: readBoolean(value.foldTestFiles, defaults.foldTestFiles),
     commitAnalysis: readChoice(value.commitAnalysis, ["fast", "deep"], defaults.commitAnalysis),
     usageMetric: readChoice(value.usageMetric, ["cost", "tokens"], defaults.usageMetric),
     usageWindow: readChoice(value.usageWindow, USAGE_WINDOWS, defaults.usageWindow),
@@ -456,6 +480,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     ),
     hiddenProjects: readStringList(value.hiddenProjects, defaults.hiddenProjects),
     openApexes: ThreadIdListSchema.parse(value.openApexes),
+    railApexes: readApexPlaces(value.railApexes),
     railNav: RailNavSchema.parse(value.railNav),
     setupChecklist: SetupChecklistSchema.parse(value.setupChecklist),
     // A desk from before this counts only what fails from now on, not every run that ever failed.
@@ -465,7 +490,8 @@ function parsePrefs(value: JsonValue): Prefs | null {
       defaults.agentHarnessFilter
     ),
     composerHarness: readComposerHarness(value.composerHarness),
-    railGrouping: readChoice(value.railGrouping, ["project", "recent", "archived"], defaults.railGrouping),
+    railGrouping: readChoice(value.railGrouping, RAIL_GROUPINGS, defaults.railGrouping),
+    railDensity: readChoice(value.railDensity, RAIL_DENSITIES, defaults.railDensity),
     landWith: readStringRecord(value.landWith),
     removeLandedOnArchive: readBoolean(value.removeLandedOnArchive, defaults.removeLandedOnArchive),
     providerModes: readStringRecord(value.providerModes),
@@ -503,6 +529,9 @@ function parsePrefs(value: JsonValue): Prefs | null {
   // The rail redesigned around showing every folder; a "workspace" scope
   // persisted under the old design would silently narrow it. One flip.
   if (value.railScopeMigrated !== true) prefs.railScope = "all"
+  // Apexes on top and Threads below became the rail's default (2026-11-30); "By project", the old default, was kept by
+  // every window that ever saved its prefs, so it's moved once and stays a choice in the rail's view menu.
+  if (value.railOrganiseMigrated !== true && prefs.railGrouping === "project") prefs.railGrouping = "apexes"
   // A model picked for one new conversation used to become its harness's
   // default everywhere, so nobody ever reached Mako's newer defaults. Those
   // picks are dropped once; a default is now only what Settings › Models saves.
@@ -554,6 +583,7 @@ prefsStore.subscribe(() => {
       const stored = {
         ...prefsStore.get(),
         railScopeMigrated: true,
+        railOrganiseMigrated: true,
         openCodeProviderDefaultMigrated: true,
         harnessDefaultsReset: true,
       }

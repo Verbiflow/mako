@@ -23,9 +23,9 @@ export type AccountContinuation =
   | { kind: "resumes"; via: string }
   | { kind: "new-session"; reason: string }
 
-/** One of the harness's accounts as the order reads it, in the person's order (Settings › Agents). */
+/** One of the harness's accounts as the order reads it, in the person's order (Settings › Agents & accounts). */
 export interface FallbackAccount {
-  /** Its name in Settings › Agents; `default` is the CLI's own login. */
+  /** Its name in Settings › Agents & accounts; `default` is the CLI's own login. */
   name: string
   /** As the person reads it in a row: its name, or the CLI's own login's email. */
   label: string
@@ -66,7 +66,7 @@ export interface FallbackInput {
   from: { harness: string; account?: string; model?: string }
   /** At a Fin's start, or mid-run after its turn failed on the limit. */
   when: "start" | "mid-run"
-  /** Settings › Fins: "When an account runs out, continue on the next one". */
+  /** Settings › Models: "When a model runs out, continue with the next". */
   on: boolean
   /** `from.harness`'s accounts, in the person's order. */
   accounts: readonly FallbackAccount[]
@@ -180,6 +180,24 @@ export function movedWords(move: FinMove, label: (harness: string) => string, no
   return { to: `Moved to ${where}`, why: `${spent} is at its limit${until}` }
 }
 
+/** How a waited-out limit's line begins, so a transcript knows it for the line saying what came of the limit. */
+export const WAITED_UNTIL = "Waited until "
+
+/** A waited-out limit's line: its label and why. */
+export interface WaitedWords {
+  label: string
+  detail: string
+}
+
+/**
+ * A limit waited out, in words: "Waited until 3:10 PM PST" and why, "the usage limit reset". The one line a Thread's
+ * transcript keeps once a held message goes at its reset, as a move keeps "Moved to …": nothing is asked, before or
+ * after. Its day too when the wait began on another (`since`).
+ */
+export function waitedWords(until: number, since: number): WaitedWords {
+  return { label: `${WAITED_UNTIL}${resetWords(until, since)}`, detail: "the usage limit reset" }
+}
+
 /** "Moved to Claude (work): personal is at its limit until 3:10 PM PST", as a Fin's row, strip and its Apex's digest say it. */
 export function movedLine(move: FinMove, label: (harness: string) => string, now: number): string {
   const words = movedWords(move, label, now)
@@ -205,7 +223,7 @@ export interface LimitFacts {
   /** Where each Fin went, as the person reads it ("Claude Code"), and what stopped with nowhere to go. */
   moved: readonly string[]
   stopped: number
-  /** Fins held for the reset because the person chose to be asked (`RunOut`). */
+  /** Fins held for the reset: the person chose wait or ask (`RunOut`), or a move Mako made for them didn't land. */
   paused?: number
   /** Fins' reports waiting for an Apex that can't run yet. */
   waiting: number
@@ -213,9 +231,20 @@ export interface LimitFacts {
 
 const LIMIT_ASK = "limit:"
 
-/** The episode's key: one notice per account and reset, however many Fins it stopped. */
+/**
+ * The episode's key: one notice per account and reset, however many Fins it stopped. The reset to its minute: a
+ * harness's words name it to the second and its account's reading to the millisecond, and on 2026-11-30 the Apex's
+ * move read 13:00:00.978 where its Fins' read 13:00:00, which said the one episode as a second notice.
+ */
 export function limitNoticeId(facts: Pick<LimitFacts, "harness" | "account" | "until">, now: number): string {
-  return `${LIMIT_ASK}${facts.harness}:${facts.account ?? ""}:${facts.until ?? new Date(now).toDateString()}`
+  return `${LIMIT_ASK}${facts.harness}:${facts.account ?? ""}:${facts.until === undefined ? new Date(now).toDateString() : Math.round(facts.until / RESET_MINUTE) * RESET_MINUTE}`
+}
+
+const RESET_MINUTE = 60_000
+
+/** Whether two readings name the one reset (`limitNoticeId`): within a minute of each other, or both none. */
+export function sameReset(a: number | undefined, b: number | undefined): boolean {
+  return a === b || (a !== undefined && b !== undefined && Math.abs(a - b) < RESET_MINUTE)
 }
 
 /** Whether an ask's id is a limit's notice, which asks nothing: "Got it" says it was seen. */
@@ -240,7 +269,7 @@ export function limitNoticeWords(facts: LimitFacts, label: (harness: string) => 
       ...(facts.apex ? [`This Thread ${by.has(facts.apex) ? `and ${count(by.get(facts.apex)!, "Fin", "Fins")} ` : ""}moved to ${facts.apex}.`] : []),
       ...[...by].filter(([to]) => to !== facts.apex).map(([to, n]) => `${count(n, "Fin", "Fins")} moved to ${to}.`),
       ...(facts.stopped ? [`${count(facts.stopped, "Fin has", "Fins have")} nowhere to go.`] : []),
-      ...(facts.paused ? [`${count(facts.paused, "Fin waits", "Fins wait")} for you or the reset.`] : []),
+      ...(facts.paused ? [`${count(facts.paused, "Fin waits", "Fins wait")} for the reset.`] : []),
       ...(facts.waiting ? [`${count(facts.waiting, "report is waiting for its Apex", "reports are waiting for their Apex")}.`] : []),
     ].join(" "),
   }

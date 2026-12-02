@@ -18,6 +18,7 @@ import { ShiverElapsed } from "@/components/viewer/shiver-card"
 import { FinAnswerButtons } from "@/components/viewer/fin-answer-buttons"
 import { useFinAnswer } from "@/components/viewer/use-fin-answer"
 import { FinRowActions } from "@/components/viewer/fin-row-actions"
+import { FinContextMenu } from "@/components/apexes/fin-menu"
 import { waitsOutside } from "@/lib/shiver-rows"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
@@ -284,35 +285,37 @@ const FinRow = memo(function FinRow({
   return (
     <div ref={exit} className={cn("contain-turn group/fin relative", nested && "ml-5")}>
       <FinRowActions agent={agent} conversation={conversation} always={quiet} className="absolute top-1 right-1 z-[1] bg-shell" />
-      <button
-        type="button"
-        data-child-row={agent.child?.thread}
-        data-child-state={state.kind}
-        data-overview-ask={needs ? (ask.ask?.kind ?? "question") : undefined}
-        aria-current={lit || undefined}
-        title={tip}
-        onClick={() => onOpen?.(agent)}
-        className={cn("pressable flex w-full items-start gap-2 px-2 py-1.5 text-left transition-colors duration-100 hover:bg-fill-hover", lit && "bg-fill-selected")}
-      >
-        <span className="flex h-5 w-[1.125rem] shrink-0 items-center justify-center">
-          <FinMark agent={agent} state={state} read cut={lit ? "var(--raised)" : "var(--shell)"} />
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex h-5 min-w-0 items-center gap-2">
-            <span className={cn("min-w-0 flex-1 truncate text-ui", needs ? "font-medium text-foreground" : group === "done" ? "text-foreground/70" : "text-foreground")}>{agent.title}</span>
-            {where ? <span data-fin-place={where} className="shrink-0 text-label text-faint">{where}</span> : null}
-            {ticking ? null : <ShiverElapsed agent={agent} className="text-label text-faint" />}
+      <FinContextMenu agent={agent} apex={{ conversation }} apexTitle={apexTitle} nested={nested}>
+        <button
+          type="button"
+          data-child-row={agent.child?.thread}
+          data-child-state={state.kind}
+          data-overview-ask={needs ? (ask.ask?.kind ?? "question") : undefined}
+          aria-current={lit || undefined}
+          title={tip}
+          onClick={() => onOpen?.(agent)}
+          className={cn("pressable flex w-full items-start gap-2 px-2 py-1.5 text-left transition-colors duration-100 hover:bg-fill-hover", lit && "bg-fill-selected")}
+        >
+          <span className="flex h-5 w-[1.125rem] shrink-0 items-center justify-center">
+            <FinMark agent={agent} state={state} read cut={lit ? "var(--raised)" : "var(--shell)"} />
           </span>
-          <span className={cn("truncate text-label", needs ? "text-foreground/90" : "text-muted-foreground")}>{line}</span>
-          <FinMovedLine agent={agent} />
-          <FinSharingLine agent={agent} />
-          {agent.runsOn?.note ? (
-            <span data-fin-fell-back className="truncate text-label text-caution" title={agent.runsOn.note}>
-              {agent.runsOn.note}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="flex h-5 min-w-0 items-center gap-2">
+              <span className={cn("min-w-0 flex-1 truncate text-ui", needs ? "font-medium text-foreground" : group === "done" ? "text-foreground/70" : "text-foreground")}>{agent.title}</span>
+              {where ? <span data-fin-place={where} className="shrink-0 text-label text-faint">{where}</span> : null}
+              {ticking ? null : <ShiverElapsed agent={agent} className="text-label text-faint" />}
             </span>
-          ) : null}
-        </span>
-      </button>
+            <span className={cn("truncate text-label", needs ? "text-foreground/90" : "text-muted-foreground")}>{line}</span>
+            <FinMovedLine agent={agent} />
+            <FinSharingLine agent={agent} />
+            {agent.runsOn?.note ? (
+              <span data-fin-fell-back className="truncate text-label text-caution" title={agent.runsOn.note}>
+                {agent.runsOn.note}
+              </span>
+            ) : null}
+          </span>
+        </button>
+      </FinContextMenu>
       {needs && ask.ask && conversation ? <FinAnswers agent={agent} conversation={conversation} apexTitle={apexTitle} /> : null}
       {agent.role === APEX_ROLE && agent.child ? <SubApexFold thread={agent.child.thread} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} /> : null}
     </div>

@@ -4,7 +4,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
  * The Thread's folder on a cloud machine, as its agent last said: made at `path`, or why it couldn't be: `problem` for
  * the host's own messages (the step, the path and the agent's words), `reason` the agent's words alone.
  */
-export type MachineWorkspaceOutcome = { path: string } | { problem: string; reason: string }
+export type MachineWorkspaceOutcome = { path: string; asked?: string } | { problem: string; reason: string }
 
 /** How long a move or a start waits for the agent to make the folder again: a clone that's tried again, with room. */
 export const WORKSPACE_RETRY_MS = 90_000
@@ -16,22 +16,39 @@ export const WORKSPACE_RETRY_MS = 90_000
  * what failed is asked again when one needs it (`settled`, `unmade`): the agent clones afresh, and the move or start
  * goes on with the folder or the newest reason it wasn't made.
  */
+/** A folder the agent said it made that holds no clone. */
+function notAClone(path: string): MachineWorkspaceOutcome {
+  hostWarn("machine", "the Thread's folder the agent made isn't a clone; it's asked for again", { path })
+  return { problem: `${path} isn't a clone of the Thread's repository`, reason: "The cloud machine's copy of the repository isn't there yet." }
+}
+
 export class MachineWorkspace {
   #outcome: MachineWorkspaceOutcome | undefined
   readonly #waiters: Array<(outcome: MachineWorkspaceOutcome) => void> = []
   #again: Promise<MachineWorkspaceOutcome> | undefined
   readonly #retry: () => boolean
   readonly #retryMs: number
+  readonly #isClone: (path: string) => boolean
 
-  /** `retry` asks the agent to make the folder again, answering false when it can't be asked. */
-  constructor(retry: () => boolean, retryMs = WORKSPACE_RETRY_MS) {
+  /**
+   * `retry` asks the agent to make the folder again, answering false when it can't be asked. `isClone`: whether a folder
+   * the agent said it made holds the clone (`.git`) as it's asked for: one that doesn't (a staging move found "not a git
+   * repository" on a machine kept ready, 2026-11-30) is asked for again, never answered as made.
+   */
+  constructor(retry: () => boolean, retryMs = WORKSPACE_RETRY_MS, isClone: (path: string) => boolean = () => true) {
     this.#retry = retry
     this.#retryMs = retryMs
+    this.#isClone = isClone
   }
 
-  /** The agent made the folder. */
-  opened(path: string): void {
-    this.#settle({ path })
+  /** The agent made the folder; `asked`, on a slot, the folder moves name for it. */
+  opened(path: string, asked?: string): void {
+    this.#settle(asked === undefined ? { path } : { path, asked })
+  }
+
+  /** The folder as the agent last said it made it, with the folder moves name for it; undefined while it isn't made. */
+  get made(): { path: string; asked?: string } | undefined {
+    return this.#outcome && "path" in this.#outcome ? this.#outcome : undefined
   }
 
   /** The agent said why it couldn't make the folder: `reason` in its own words, `problem` with where it failed. */
@@ -49,7 +66,8 @@ export class MachineWorkspace {
    * asking at once share it), and the answer is the agent's new word, or the old one if none came in time.
    */
   async settled(): Promise<MachineWorkspaceOutcome> {
-    const outcome = this.#outcome ?? (await this.#next())
+    const said = this.#outcome ?? (await this.#next())
+    const outcome = "path" in said && !this.#isClone(said.path) ? notAClone(said.path) : said
     if (!("problem" in outcome)) return outcome
     this.#again ??= this.#tryAgain(outcome).finally(() => {
       this.#again = undefined
@@ -82,6 +100,10 @@ export class MachineWorkspace {
     if (!next) {
       hostWarn("machine", "the agent didn't say whether it made the Thread's folder again", { waitedMs: this.#retryMs })
       return failed
+    }
+    if ("path" in next && !this.#isClone(next.path)) {
+      hostWarn("machine", "the agent said it made the Thread's folder again, and it still isn't a clone", { path: next.path })
+      return notAClone(next.path)
     }
     if ("path" in next) hostLog("machine", "the Thread's folder was made on asking again", { ms: Math.round(performance.now() - began) })
     return next

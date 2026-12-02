@@ -1,3 +1,5 @@
+import type { DeviceAccessView } from "./device-access.js"
+import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
@@ -99,11 +101,14 @@ import type { CloudSignInHarness, CloudSignInsState } from "./cloud-sign-ins.js"
 import type { GitHubCliInstall, GitHubSignInEnd, GitHubSignInStart } from "./github-sign-in.js"
 import type { SignInHolders } from "./sign-in-holders.js"
 import type { CarriedFilesView } from "./cloud-carried-files.js"
+import type { ProjectVariableRemove, ProjectVariablesView, ProjectVariableWrite } from "./project-variables.js"
+import type { EnvironmentSetupView } from "./environment-setup.js"
 import type { GitHubTokenListing } from "./github-person.js"
+import type { CloudAccessAnswer, CloudAccessTest, CloudConnection, CloudConnectionInput } from "./cloud-access.js"
 import type { CommitAuthor, GitHubAuthorship } from "./github-authorship.js"
 import type { GitHubAccessAnswer } from "./cloud-threads.js"
 import type { ThreadHarnessCheck } from "./cloud-harnesses.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
+import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
 import type { ContinueReading } from "./cloud-continues.js"
 import type { TelemetryChoice, TelemetryState } from "./telemetry.js"
 import type { HarnessUpdateInfo } from "./harness-updates.js"
@@ -125,7 +130,7 @@ import type { ProviderResidencySnapshot } from "./provider-residency.js"
 import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
-import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, RuleLayer } from "./apexes.js"
+import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, Remembered, RuleLayer } from "./apexes.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
@@ -320,8 +325,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     dismissApexProposal: (thread: string) => invokeTrustedHost<ApexProfileResult>("mako:apex-describe-dismiss", thread),
     /** Back to a Thread: it keeps everything; Threads moved into it go back to being their own. */
     demoteApex: (thread: string) => invokeTrustedHost<{ released: string[] } | ApexRefused>("mako:apex-demote", thread),
-    /** Move into Apex: existing Threads become its Fins; `confirm` once the person agreed to lower their access. */
+    /** Move into Apex: existing Threads become its Fins; `confirm` once the person agreed to what the first answer named. */
     gatherIntoApex: (apex: string, threads: string[], confirm?: boolean) => invokeTrustedHost<ApexGatherResult>("mako:apex-gather", apex, threads, confirm),
+    /** Remove from Apex: one of an Apex's Fins is a Thread of its own again; its Apex is told. */
+    releaseFromApex: (thread: string) => invokeTrustedHost<ApexReleaseResult>("mako:apex-release", thread),
     apexSeen: (thread: string) => invokeTrustedHost<void>("mako:apex-seen", thread),
     apexPlan: (thread: string) => invokeTrustedHost<ApexPlanReading>("mako:apex-plan-read", thread),
     /** An Apex's messages with the other Apexes in the last week, newest first. */
@@ -358,6 +365,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     saveRuleLayer: (layer: RuleLayer, text: string, at: { thread?: string; folder?: string }) => invokeTrustedHost<{ chars: number } | ApexRefused>("mako:apex-rule-save", layer, text, at),
     ruleLayers: (folder?: string) => invokeTrustedHost<{ you: string; youFolder: string; folder: string; memories: Memory[] }>("mako:rule-layers", folder),
     forgetMemory: (id: string) => invokeTrustedHost<boolean>("mako:memory-forget", id),
+    /** Everything agents are told to remember on this device: Settings › Memory. */
+    remembered: () => invokeTrustedHost<Remembered>("mako:remembered"),
+    /** A lesson the person edited, or put back after Forget, kept by its id. */
+    putMemory: (memory: Memory) => invokeTrustedHost<boolean>("mako:memory-put", memory),
     /** Settings › Fins by harness, and the model the person last used on each (`contracts/fin-tuning.ts`). */
     finDefaults: () => invokeTrustedHost<FinChoicesReading>("mako:fin-defaults"),
     /** Fins on `harness` run on `settings`, or with null, on what the person uses there. */
@@ -370,7 +381,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     setFinLimit: (limit: number | null) => invokeTrustedHost<FinChoicesReading>("mako:fin-limit-set", limit),
     /** The person's Fins at once across every place, 1 to `FIN_CEILING_MAX`. */
     setFinCeiling: (ceiling: number) => invokeTrustedHost<FinChoicesReading>("mako:fin-ceiling-set", ceiling),
-    /** When a plan runs out mid-work, for every Thread, Apex and Fin: the onboarding question's answer or Settings › Fins'. */
+    /** When a plan runs out mid-work, for every Thread, Apex and Fin: Settings › Models' row (the desk's or the web's). */
     chooseRunOut: (choice: RunOut) => invokeTrustedHost<FinChoicesReading>("mako:fin-on-run-out", choice),
     planBuilds: () => invokeTrustedHost<PlanBuilds>("mako:plan-builds"),
     recordPlanBuild: (planId: string, build: PlanBuild) => invokeTrustedHost<void>("mako:plan-build-record", planId, build),
@@ -614,7 +625,7 @@ export function createMakoBridge(transport: BridgeTransport) {
      * Moves the Thread of `conversationId` to the cloud under `move`, a fresh id; asked again with the same id it
      * answers how that move went. Its steps arrive as `thread-move-step` events.
      */
-    threadMove: (conversationId: string, move: string, handOff?: ThreadHandOff) => invokeTrustedHost<ThreadMoveOutcome>("mako:thread-move", conversationId, move, handOff),
+    threadMove: (conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget) => invokeTrustedHost<ThreadMoveOutcome>("mako:thread-move", conversationId, move, handOff, to),
     /** What the agent of a conversation asked the person (`AgentAsk`) is answered on the host running it. */
     answerAgentAsk: (conversationId: string, id: string, allow: boolean) => invokeTrustedHost<AgentAskAnswer>("mako:agent-ask-answer", conversationId, id, allow),
     /** What the Thread of a conversation's harnesses here and in the cloud mean for moving it either way, before it moves. */
@@ -694,6 +705,12 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudSignInCancel: () => invokeTrustedHost<CloudAccount>("mako:cloud-sign-in-cancel"),
     cloudDevices: () => invokeTrustedHost<{ devices: CloudDevice[]; current: string }>("mako:cloud-devices"),
     cloudDeviceRemove: (id: string) => invokeTrustedHost<CloudAccount>("mako:cloud-device-remove", id),
+    deviceThreadsSet: (device: string, on: boolean) => invokeTrustedHost<{ on: boolean; byDefault: boolean } | null>("mako:device-threads-set", device, on),
+    /** Whether Threads elsewhere may use this device, and what they did here (Settings › Devices). */
+    deviceAccess: () => invokeTrustedHost<DeviceAccessView>("mako:device-access"),
+    deviceAccessSet: (elsewhere: boolean) => invokeTrustedHost<DeviceAccessView>("mako:device-access-set", elsewhere),
+    deviceTrust: () => invokeTrustedHost<DeviceTrustView>("mako:device-trust"),
+    deviceTrustAct: (act: DeviceTrustAct) => invokeTrustedHost<DeviceTrustActed>("mako:device-trust-act", act),
     /** `mako:machine-setups`, `-setup-start` and `-setup-stop`, one member so the desk's start set carries one line. */
     // SAFETY: `MachineSetupCall` pairs each call with its channel's argument and answer, and the host's schema checks both.
     machineSetup: ((call = "setups", arg?: MachineSetupInput | string) => invokeTrustedHost(`mako:machine-${call}`, ...(arg === undefined ? [] : [arg]))) as MachineSetupCall,
@@ -714,6 +731,12 @@ export function createMakoBridge(transport: BridgeTransport) {
     githubToken: () => invokeTrustedHost<GitHubTokenListing | null>("mako:github-token"),
     githubTokenSave: (token: string, repository?: string) => invokeTrustedHost<GitHubTokenListing>("mako:github-token-save", token, repository),
     githubTokenRemove: () => invokeTrustedHost<void>("mako:github-token-remove"),
+    /* Cloud access: each project's cloud logins as the account keeps them, setting one cloud's, removing it and testing it. */
+    cloudAccess: () => invokeTrustedHost<CloudAccessAnswer>("mako:cloud-access"),
+    cloudAccessConnect: (target: CloudConnectionInput) => invokeTrustedHost<CloudConnection>("mako:cloud-access-connect", target),
+    cloudAccessSave: (id: string, target: CloudConnectionInput) => invokeTrustedHost<CloudConnection>("mako:cloud-access-save", id, target),
+    cloudAccessRemove: (id: string) => invokeTrustedHost<void>("mako:cloud-access-remove", id),
+    cloudAccessTest: (id: string, repository?: string) => invokeTrustedHost<CloudAccessTest>("mako:cloud-access-test", id, ...(repository === undefined ? [] : [repository])),
     /* Who cloud commits and pull requests are authored as, and choosing it. */
     githubAuthorship: () => invokeTrustedHost<GitHubAuthorship | null>("mako:github-authorship"),
     githubAuthorshipSave: (as: CommitAuthor) => invokeTrustedHost<GitHubAuthorship>("mako:github-authorship-save", as),
@@ -723,6 +746,16 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudCarriedFiles: (folder: string) => invokeTrustedHost<CarriedFilesView>("mako:cloud-carried-files", folder),
     cloudCarriedFilesDecide: (folder: string, allowed: boolean) => invokeTrustedHost<CarriedFilesView>("mako:cloud-carried-files-decide", folder, allowed),
     cloudCarriedFilesKeep: (folder: string, path: string, keep: boolean) => invokeTrustedHost<CarriedFilesView>("mako:cloud-carried-files-keep", folder, path, keep),
+    projectVariables: (folder: string) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables", folder),
+    projectVariablesWrite: (folder: string, write: ProjectVariableWrite) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-write", folder, write),
+    projectVariablesRemove: (folder: string, remove: ProjectVariableRemove) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-remove", folder, remove),
+    projectVariablesHere: (folder: string, on: boolean) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-here", folder, on),
+    /** Settings › Projects › Environment: the project's setup, refresh and cloud snapshot builds. */
+    environmentSetup: (folder: string) => invokeTrustedHost<EnvironmentSetupView>("mako:environment-setup", folder),
+    environmentSetupLog: (folder: string, build: string) => invokeTrustedHost<string>("mako:environment-setup-log", folder, build),
+    environmentSetupRollback: (folder: string) => invokeTrustedHost<EnvironmentSetupView>("mako:environment-setup-rollback", folder),
+    environmentSetupRebuild: (folder: string) => invokeTrustedHost<EnvironmentSetupView>("mako:environment-setup-rebuild", folder),
+    environmentSetupTest: (folder: string, ref: string) => invokeTrustedHost<EnvironmentSetupView>("mako:environment-setup-test", folder, ref),
     /* A project's Setup: what each place has for it and where each thing stands, and the person's taps on it. */
     setup: (folder: string) => invokeTrustedHost<SetupView>("mako:setup", folder),
     setupAct: (folder: string, act: SetupAct) => invokeTrustedHost<SetupActOutcome>("mako:setup-act", folder, act),
@@ -1031,6 +1064,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<GitDiff>("mako:git-since-diff", base, path),
     gitStageAll: () => invokeTrustedHost<void>("mako:git-stage-all"),
     gitUnstageAll: () => invokeTrustedHost<void>("mako:git-unstage-all"),
+    /** Makes the workspace's folder a Git repository (`git init`), for a project that isn't one yet. */
+    gitInit: () => invokeTrustedHost<void>("mako:git-init"),
     gitCommit: (message: string, options?: { amend?: boolean }) =>
       invokeTrustedHost<void>("mako:git-commit", message, options),
     gitPush: (input: GitPushInput) =>
@@ -1131,6 +1166,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** A GitHub owner's public avatar as a data URL (`owner` or `owner/name`; only the owner is used), kept by the host. */
     repoAvatar: (owner: string) =>
       invokeTrustedHost<string | undefined>("mako:repo-avatar", owner),
+    /** A logo or icon file the project keeps in its folder, as a data URL (`git/project-image.ts`); undefined for none. */
+    projectImage: (folder: string) => invokeTrustedHost<string | undefined>("mako:project-image", folder),
     userAvatar: () => invokeTrustedHost<string | undefined>("mako:user-avatar"),
 
     usage: () => invokeTrustedHost<UsageSummary>("mako:usage"),
@@ -1283,6 +1320,9 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<NotificationPermission>(
         "mako:request-notification-permission"
       ),
+    /** System Settings at this app's notifications; false where there's none to open (a browser). */
+    openNotificationSettings: () =>
+      invokeTrustedHost<boolean>("mako:open-notification-settings"),
 
     /** Subscribe to host events. Returns a disposer. */
     onEvent: transport.onEvent,

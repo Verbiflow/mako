@@ -45,7 +45,7 @@ Each is a field of the live driver: implemented with what implements it, or abse
 | Approvals | `approvalEvidence` | Whether the harness asks before acting, and whether it reports the decision it applied. | Approval cards before the agent acts. | implemented | implemented | harness has none | implemented | implemented | implemented | implemented |
 | Questions | `questions` | How the agent asks the person a question: a blocking request or a session question. | Question cards above the composer. | implemented | implemented | harness has none | implemented | implemented | implemented | implemented |
 | Modes | `modeSwitching` | Switching the session's mode natively, with the modes it offers. | The access menu changes mode mid-conversation. | implemented | implemented | no-op | implemented | implemented | implemented | implemented |
-| Subagents | `nativeAgents` | Observing the subagents the harness starts. | The Agents panel. | implemented | implemented | implemented | implemented | implemented | implemented | Mako gap |
+| Subagents | `nativeAgents` | Observing the subagents the harness starts. | The Agents panel. | implemented | implemented | implemented | implemented | implemented | implemented | implemented |
 | Background work on Stop | `backgroundStop` | How Stop ends background work, or the evidence that none outlives its turn. | Stop ends background commands too. | implemented | implemented | by default | implemented | implemented | implemented | Mako gap |
 | Context breakdown | `contextBreakdown` | An itemized account of what fills the context window. | What fills the context, in the meter's popover. | implemented | harness has none | implemented | harness has none | harness has none | harness has none | harness has none |
 
@@ -70,7 +70,7 @@ Each is a field of the definition's `usage`: `implemented` with where the harnes
 
 ## 4. Shared features
 
-Features more than one harness has, under Mako's one name (`HARNESS_FEATURES` in `packages/host/src/contracts/harness-features.ts`), whatever the harness calls them. Declare each in the definition's `features`: `native(name, where)` for the harness's own form, and where Mako stands. `shownAs(via)` shows the harness's own; `TOOL_ROWS` shows its tool rows, named from its vocabulary; `makosOwn(note?)` runs Mako's own, which a harness can't lack where Mako has one; `byDefault(reason)` leaves it to the harness; `makoLacks(reason)` is a gap, `harnessLacks(reason)` none. Settings › Agents lists them under Mako's names, each with what the harness calls it. A name in this table can't be listed as a harness's own. Enforced by `installHarness` and `test-harness-definitions.ts`; `npm run audit:capabilities` prints them.
+Features more than one harness has, under Mako's one name (`HARNESS_FEATURES` in `packages/host/src/contracts/harness-features.ts`), whatever the harness calls them. Declare each in the definition's `features`: `native(name, where)` for the harness's own form, and where Mako stands. `shownAs(via)` shows the harness's own; `TOOL_ROWS` shows its tool rows, named from its vocabulary; `makosOwn(note?)` runs Mako's own, which a harness can't lack where Mako has one; `byDefault(reason)` leaves it to the harness; `makoLacks(reason)` is a gap, `harnessLacks(reason)` none. Settings › Agents & accounts lists them under Mako's names, each with what the harness calls it. A name in this table can't be listed as a harness's own. Enforced by `installHarness` and `test-harness-definitions.ts`; `npm run audit:capabilities` prints them.
 
 Bold is the harness's own, shown in Mako; "Mako's" runs Mako's own; "none here" means nothing Mako can drive, with the nearest thing the harness has in parentheses.
 
@@ -84,7 +84,7 @@ Bold is the harness's own, shown in Mako; "Mako's" runs Mako's own; "none here" 
 | Background sessions | A conversation goes on with no terminal open. | Mako runs every conversation in its host, with no terminal open. | Mako's (its own: claude --bg) | Mako's | Mako's | Mako's | Mako's | Mako's | Mako's |
 | File rewind | Files put back as they were before a turn. | Rewind restores Mako's workspace checkpoint from before the turn. | Mako's (its own: /rewind) | Mako's (its own: thread/revert) | Mako's | Mako's (its own: /undo, /redo) | Mako's (its own: /rewind) | Mako's (its own: /revert) | Mako's |
 | Worktrees | Work in a Git worktree of its own. | A Thread moves into a worktree of its own, and its conversations run there. | Mako's (its own: --worktree) | Mako's (its own: /worktree) | Mako's | Mako's (its own: worktrees) | Mako's (its own: -w) | Mako's | Mako's |
-| Computer use | The agent drives a browser or the computer. | Mako's browser and computer control, through its `mako-computer` MCP server. | Mako's (its own: computer use) | Mako's (its own: computer use) | Mako's | Mako's | Mako's | Mako's | Mako's |
+| Computer use | The agent drives a browser or the Mac. | Mako's browser and computer control, through its `mako-computer` MCP server. | Mako's (its own: computer use) | Mako's (its own: computer use) | Mako's | Mako's | Mako's | Mako's | Mako's |
 | Notifications | You hear when a turn ends or needs you. | Mako's desktop notifications. | Mako's (its own: PushNotification) | Mako's (its own: notify) | Mako's | Mako's | Mako's | Mako's | Mako's |
 | Folder trust | The harness asks before it trusts a project folder. | – | trust dialog: Mako gap | trust_level: Mako gap | none | **external_directory** | **folder trust** | workspace trust: Mako gap | its own, by default |
 | Edit before approving | A command or tool input changed in its approval, then run. | – | updatedInput: Mako gap | none | none | none | none | editable commands: Mako gap | Mako gap |
@@ -96,7 +96,7 @@ Bold is the harness's own, shown in Mako; "Mako's" runs Mako's own; "none here" 
 
 ## 5. Only this harness
 
-List what no other harness has in the definition's `unique`: its name, what carries it natively, and where it stands in Mako: `shownInTools(names)`, its tool rows, each name in its vocabulary; `byDefault(reason)`, it works in Mako's sessions with nothing to show; `noOp(reason)`, there is nothing in it to show; `makoLacks(reason)`, a gap. A shared feature, capability or usage field isn't listed here, even where only one harness has it; Settings › Agents marks those as that harness's alone. An artifact preview names its files (`artifactPreview`: interactive previews in the file viewer.). Enforced by `installHarness` and `test-harness-definitions.ts`.
+List what no other harness has in the definition's `unique`: its name, what carries it natively, and where it stands in Mako: `shownInTools(names)`, its tool rows, each name in its vocabulary; `byDefault(reason)`, it works in Mako's sessions with nothing to show; `noOp(reason)`, there is nothing in it to show; `makoLacks(reason)`, a gap. A shared feature, capability or usage field isn't listed here, even where only one harness has it; Settings › Agents & accounts marks those as that harness's alone. An artifact preview names its files (`artifactPreview`: interactive previews in the file viewer.). Enforced by `installHarness` and `test-harness-definitions.ts`.
 
 | Harness | Feature | Native | In Mako |
 | --- | --- | --- | --- |
@@ -131,9 +131,9 @@ List what no other harness has in the definition's `unique`: its name, what carr
 
 - OpenCode, models: no default model: OpenCode's models are the person's own providers, so it starts on the model they configured.
 - Claude Code, versions: tested 2.1.327, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
-- Codex, versions: tested 0.170.0, oldest 0.142.0
+- Codex, versions: tested 0.173.0, oldest 0.142.0
 - Cursor, versions: tested 1.4.1, no oldest proven, bundled @cursor/sdk
-- OpenCode, versions: tested 2.4.3, oldest 2.0.0
-- Grok, versions: tested 1.0.89, oldest 0.2.97
+- OpenCode, versions: tested 2.3.2, oldest 2.0.0
+- Grok, versions: tested 1.0.98, oldest 0.2.97
 - Devin, versions: tested 3000.14.30821, no oldest proven
 - Antigravity, versions: tested 1.5.15, oldest 1.5.15

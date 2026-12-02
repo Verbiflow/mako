@@ -16,12 +16,13 @@ const STORES = {
   "app-data": "Old data folder",
   worktrees: "Worktree",
   snapshots: "Rewind",
+  cold: "To your account",
 } satisfies Record<ReclaimStore, string>
 
 const CLASSES = {
   now: {
     title: "Safe to remove now",
-    body: "Archived or finished Threads' scratch, data and worktrees, and old rewind checkpoints. Nothing uses them, and they hold no uncommitted or unpushed work. Mako removes these by itself when the disk runs low.",
+    body: "Archived or finished Threads' scratch, data and worktrees, and old rewind checkpoints. Nothing uses them, and they hold no uncommitted or unpushed work. On the cloud plan, quiet Threads' worktrees too, which go to your account as they stand. Mako removes these by itself when the disk runs low.",
   },
   approve: {
     title: "Needs your OK",
@@ -116,9 +117,9 @@ function ClassCard({ kind, items, busy, open, onOpen, onRemove }: {
             <span className="flex-1 text-label text-faint">
               {confirming ? "Each folder is looked at again first; anything in use or holding work by then stays." : "Branches and conversations stay; a worktree comes back with its Thread's next message."}
             </span>
-            {confirming ? <Action tone="outline" size="xs" onClick={() => setConfirming(false)}>Cancel</Action> : null}
+            {confirming ? <Action tone="tonal" size="xs" onClick={() => setConfirming(false)}>Cancel</Action> : null}
             <Action
-              tone="outline"
+              tone="tonal"
               size="xs"
               disabled={busy}
               className={confirming ? "text-negative" : undefined}

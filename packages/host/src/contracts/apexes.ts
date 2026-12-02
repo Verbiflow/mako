@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { LISTED_PLAN_CHARS, type ListedApex } from "@mako/protocol/thread-listing"
-import { APEX_WORD, FIN_WORD } from "./agents.js"
+import { APEX_WORD, FIN_WORD, SHIVER_WORD } from "./agents.js"
 import { askWords, childGroup, childLine, childStateOf, openAsk } from "./children.js"
 import type { NativeAgent } from "./native-agents.js"
 
@@ -146,7 +146,7 @@ export const APEX_BOOKKEEPING = new Set(["list", "get", "plan", "plan_write", "p
  * What a tree says inside itself through Mako's tools, which nobody approves either: a Fin's report to its Apex, and
  * reading how the Fins stand. Starting, moving, stopping and answering Fins ask as before.
  */
-const WITHIN_THE_TREE = new Set(["agents_report", "agents_list", "agents_read", "agents_wait"])
+const WITHIN_THE_TREE = new Set(["agents_report", "agents_list", "agents_read", "agents_wait", "agents_status"])
 
 /** The part of a Mako tool call's input that says whether it asks: an `apex` action, an `agents_send` addressee. */
 export const AskedCallSchema = z.lazy(() => z.object({ action: z.string().optional(), to: z.string().optional(), clientKey: z.string().optional() }).loose())
@@ -241,6 +241,8 @@ export interface RuleReading {
   folderName?: string
   memories: readonly Memory[]
   apex?: { name: string; rules?: string; finRules?: string }
+  /** For a Fin that leads Fins of its own, read as an Apex: the one it's a Fin of, whose Fin rules it follows too. */
+  above?: { name: string; finRules?: string }
   as: "apex" | "fin" | "thread"
 }
 
@@ -275,22 +277,24 @@ function memoryLines(memories: readonly Memory[], scope: MemoryScope): string[] 
 export function ruleParts(reading: RuleReading, budget = RULES_BUDGET_CHARS): RulePart[] {
   const folder = reading.folderName ?? "this folder"
   const apex = reading.apex?.name ?? APEX_WORD
-  const wanted: { layer: RuleLayer; text: string; memories: number }[] = []
-  const add = (layer: RuleLayer, rules: string | undefined, scope?: MemoryScope) => {
+  const wanted: { layer: RuleLayer; text: string; memories: number; owner: string }[] = []
+  const add = (layer: RuleLayer, rules: string | undefined, scope?: MemoryScope, owner = apex) => {
     const lessons = scope ? memoryLines(reading.memories, scope) : []
     const text = [rules?.trim(), lessons.length ? `Remembered:\n${lessons.join("\n")}` : undefined].filter(Boolean).join("\n\n")
-    wanted.push({ layer, text, memories: lessons.length })
+    wanted.push({ layer, text, memories: lessons.length, owner })
   }
   add("you", reading.you, "you")
   add("you-folder", reading.youFolder, "you-folder")
   add("folder", reading.folder, "folder")
+  // A Fin that leads Fins: the Fin rules of the one above it, then its own, the more specific.
+  if (reading.as === "apex" && reading.above) add("apex-fins", reading.above.finRules, undefined, reading.above.name)
   if (reading.as === "apex" && reading.apex) add("apex", reading.apex.rules)
   if (reading.as === "fin" && reading.apex) add("apex-fins", reading.apex.finRules)
   let left = budget
   const parts = new Map<RuleLayer, RulePart>()
   // The most specific first: what's left after it goes to the next more general one.
-  for (const { layer, text, memories } of [...wanted].reverse()) {
-    const part: RulePart = { layer, label: LABEL(layer, folder, apex), audience: AUDIENCE(layer, folder, apex), text, memories, chars: text.length, sent: text.length }
+  for (const { layer, text, memories, owner } of [...wanted].reverse()) {
+    const part: RulePart = { layer, label: LABEL(layer, folder, owner), audience: AUDIENCE(layer, folder, owner), text, memories, chars: text.length, sent: text.length }
     if (text.length > left) {
       if (left >= CUT_FLOOR) Object.assign(part, { text: `${text.slice(0, left - 1).trimEnd()}…`, sent: left, fit: "cut" as const })
       else Object.assign(part, { text: "", sent: 0, fit: "left-out" as const })
@@ -299,6 +303,138 @@ export function ruleParts(reading: RuleReading, budget = RULES_BUDGET_CHARS): Ru
     parts.set(layer, part)
   }
   return wanted.map(({ layer }) => parts.get(layer)!)
+}
+
+/** The section of RULES.md where corrections land, one dated line each. */
+export const LEARNED_HEADING = "## Learned"
+
+/**
+ * RULES.md with its Learned section last, holding only its lessons: a real model folding its first correction into the
+ * file's first rule with rules_edit put the heading between that rule and the next two, which then read as lessons.
+ * Every line under the heading that isn't a list item, one's indented continuation or blank goes back above it, in order,
+ * and a second Learned heading joins the first. A file without the heading is as it was.
+ */
+export function learnedLast(rules: string): string {
+  const lines = rules.split("\n")
+  if (!lines.some((line) => line.trim() === LEARNED_HEADING)) return rules
+  const above: string[] = []
+  const learned: string[] = []
+  let under = false
+  for (const line of lines) {
+    if (line.trim() === LEARNED_HEADING) {
+      under = true
+      continue
+    }
+    if (/^#{1,6}\s/.test(line)) under = false
+    if (!under) above.push(line)
+    else if (!line.trim() || /^\s*[-*]\s/.test(line) || (/^\s+\S/.test(line) && learned.length)) learned.push(line)
+    else above.push(line)
+  }
+  const head = above.join("\n").replace(/\n{3,}/g, "\n\n").trim()
+  return `${head ? `${head}\n\n` : ""}${LEARNED_HEADING}\n${learned.join("\n").replace(/\n{3,}/g, "\n\n")}`.trimEnd()
+}
+
+/** One lesson under RULES.md's Learned heading: its words without the list mark, and the day it starts with, if any. */
+export interface LearnedItem {
+  /** Its place among the Learned items, from 0: what `withLearned` names it by. */
+  index: number
+  text: string
+  /** `YYYY-MM-DD`, when the line starts with one. */
+  date?: string
+}
+
+/** RULES.md split at its Learned heading: the rules above it, and each list item under it with its continuation lines. */
+function learnedSplit(rules: string): { above: string; items: string[] } | undefined {
+  const lines = learnedLast(rules).split("\n")
+  const at = lines.findIndex((line) => line.trim() === LEARNED_HEADING)
+  if (at === -1) return undefined
+  const items: string[] = []
+  for (const line of lines.slice(at + 1)) {
+    if (/^\s*[-*]\s/.test(line)) items.push(line.replace(/^\s*[-*]\s+/, ""))
+    else if (line.trim() && items.length) items[items.length - 1] += `\n${line.trim()}`
+  }
+  return { above: lines.slice(0, at).join("\n").trim(), items }
+}
+
+const LEARNED_DATE = /^\**(\d{4}-\d{2}-\d{2})\**\s*(?:[:—–-]\s*)?/
+
+/** The lessons an Apex wrote under "## Learned" in its RULES.md, in order: Settings › Memory lists each on its own. */
+export function learnedItems(rules: string): LearnedItem[] {
+  return (learnedSplit(rules)?.items ?? []).map((item, index) => {
+    const date = LEARNED_DATE.exec(item)?.[1]
+    return { index, text: date ? item.replace(LEARNED_DATE, "").trim() : item.trim(), ...(date && { date }) }
+  })
+}
+
+/** The rules above RULES.md's Learned heading: what Settings › Memory shows as the Apex's own rules. */
+export function rulesAboveLearned(rules: string): string {
+  return learnedSplit(rules)?.above ?? rules.trim()
+}
+
+/**
+ * RULES.md with its rules above the Learned heading replaced by `above`, its lessons as they were: Settings › Memory
+ * edits the two apart.
+ */
+export function withRulesAbove(rules: string, above: string): string {
+  const split = learnedSplit(rules)
+  if (!split) return above.trim()
+  return [above.trim(), split.items.length ? `${LEARNED_HEADING}\n${learnedList(split.items)}` : ""].filter(Boolean).join("\n\n")
+}
+
+function learnedList(items: readonly string[]): string {
+  return items.map((item) => `- ${item.replace(/\n/g, "\n  ")}`).join("\n")
+}
+
+/**
+ * RULES.md with one Learned item replaced by `text` (its date kept), or taken out when `text` is undefined or empty;
+ * the heading goes with its last item. The rules above it are as they were.
+ */
+export function withLearned(rules: string, index: number, text?: string): string {
+  const split = learnedSplit(rules)
+  if (!split || index < 0 || index >= split.items.length) return rules
+  const items = split.items.flatMap((item, at) => {
+    if (at !== index) return [item]
+    if (!text?.trim()) return []
+    const date = LEARNED_DATE.exec(item)?.[1]
+    return [date ? `${date}: ${text.trim()}` : text.trim()]
+  })
+  return [split.above, items.length ? `${LEARNED_HEADING}\n${learnedList(items)}` : ""].filter(Boolean).join("\n\n")
+}
+
+/** One of the person's own layers as `rule-layers.json` keeps it, for Settings › Memory: its words, and when they changed. */
+export interface KeptLayer {
+  layer: MemoryScope
+  /** The project folder, for `you-folder` and `folder`. */
+  folder?: string
+  text: string
+  /** When it was last saved, by a build that keeps it. */
+  at?: number
+}
+
+/** The two rule files of a Thread that keeps notes (a deliberate Apex, or a Thread that led a Fin), with when each changed. */
+export interface KeptNotes {
+  thread: string
+  name: string
+  /** Made an Apex on purpose; a Thread that keeps notes from its first Fin otherwise. */
+  deliberate: boolean
+  folder?: string
+  rules?: string
+  rulesAt?: number
+  finRules?: string
+  finRulesAt?: number
+}
+
+/**
+ * Everything Mako keeps for agents to remember on this device, as Settings › Memory lists it: the person's layers in
+ * every folder, every lesson in every scope, and each notes keeper's rule files. Read off the files the agents' notes
+ * are made of (`rule-layers.json`, `apexes/<thread>/`), never a copy.
+ */
+export interface Remembered {
+  layers: KeptLayer[]
+  memories: Memory[]
+  notes: KeptNotes[]
+  /** The title of each Thread a lesson names as its saver (`Memory.by`), where it's still known. */
+  titles: Record<string, string>
 }
 
 /** Each layer's standing line by its name (`RULE_LAYER_LINES`), where it has something to say. */
@@ -434,7 +570,10 @@ export function planText(plan: Plan): string {
   return `${out.join("\n").trimEnd()}\n`
 }
 
-/** A new Apex's plan: its name, its description's first line when it has one, and the six sections waiting for it to fill. */
+/**
+ * The plan builds before 2026-12 wrote for a new Apex before it wrote its own: its name, its description's first line, and
+ * six empty sections. A new Apex writes its own now; this tells the untouched ones apart, to tidy them away.
+ */
 export function seedPlan(name: string, line?: string): string {
   return planText({ title: name, ...(line && { intro: line }), sections: [] })
 }
@@ -640,7 +779,7 @@ export const APEX_NOTE_PREFIX = "[mako · not the person] "
 export function apexNoteLine(text: string): string {
   const body = text.startsWith(APEX_NOTE_PREFIX) ? text.slice(APEX_NOTE_PREFIX.length) : text
   const first = body.split(/(?<=\.)\s/, 1)[0] ?? body
-  return first.replace(/fin:[\w.-]+ \(“([^”]+)”\)/g, "$1").replace(/joined your Shiver\.?$/, `joined the ${"Shiver"}`).replace(/\.$/, "")
+  return first.replace(/fin:[\w.-]+ \(“([^”]+)”\)/g, "$1").replace(/(joined|left) your Shiver\.?$/, `$1 the ${SHIVER_WORD}`).replace(/\.$/, "")
 }
 
 // ── Gathering Threads ──
@@ -664,8 +803,16 @@ export interface GatherRefused {
   title?: string
   refused: GatherRefusal
   why: string
-  /** A refusal the person can confirm past: moving it in lowers its access to the Apex's. */
+  /**
+   * A refusal the person can confirm past: a Thread of another project (`other-folder`), which moved in is read by an
+   * Apex and Fins that couldn't read it before, or one whose access is lowered to the Apex's (`access-wider`).
+   */
   confirmable?: true
+}
+
+/** Whether moving a Thread in changes who reads it: only then is it the person's to confirm (`other-folder`). */
+export function gatherNeedsConfirm(stayed: Pick<GatherRefused, "refused" | "confirmable">): boolean {
+  return stayed.confirmable === true && stayed.refused === "other-folder"
 }
 
 export interface GatherFacts {
@@ -693,7 +840,7 @@ export function gatherWords(refused: GatherRefusal, facts: GatherFacts): string 
     case "archived":
       return `“${title}” is archived. Restore it first, then move it in.`
     case "other-folder":
-      return `“${title}” works in ${facts.folder ?? "another folder"}, and ${apex}'s ${FIN_WORD}s stay in ${facts.apexFolder ?? "its own"}.`
+      return `“${title}” is in ${facts.folder ?? "another project"}, and ${apex} works in ${facts.apexFolder ?? "another"}. Moved in, ${apex} and its ${FIN_WORD}s can read it; it keeps working in ${facts.folder ?? "its own folder"}.`
     case "in-another-apex":
       return `“${title}” already works for ${facts.other ?? `another ${APEX_WORD}`}. A Thread works for one ${APEX_WORD}: hand it over from there.`
     case "other-device":
@@ -780,6 +927,33 @@ export interface ApexGathered {
 }
 export type ApexGatherResult = ApexGathered | ApexRefused
 
+/**
+ * Why a Fin can't be taken out of its Apex: it's no Fin (`not-fin`), it runs inside its Apex's own process (`in-process`,
+ * a harness's own subagent), or it or its Apex is on another device, whose record it is (`elsewhere`).
+ */
+export type ReleaseRefusal = "not-fin" | "in-process" | "elsewhere" | "unavailable" | "failed"
+
+/** Remove from Apex: the Fin is a Thread of its own again, in the list; its Apex was told. */
+export type ApexReleaseResult =
+  | { released: { thread: string; title: string; apex: string; name: string } }
+  | { refused: ReleaseRefusal; why: string }
+
+/**
+ * Threads moved into an Apex, said to it once as Mako's note: who joined (as `apexNoteLine` reads it back), where one
+ * of another project works, and what to do with them.
+ */
+export function joinedNote(moved: readonly { name: string; title: string; folder?: string }[]): string {
+  const one = moved.length === 1
+  const named = (each: { name: string; title: string }) => `fin:${each.name} (“${each.title}”)`
+  const elsewhere = moved.filter((each) => each.folder).map((each) => ` ${named(each)} works in ${each.folder}, another project: its files are there, not in yours.`).join("")
+  return `${one ? `${named(moved[0]!)} joined your ${SHIVER_WORD}` : `${moved.length} Threads joined your ${SHIVER_WORD}: ${moved.map(named).join(", ")}`}. The person moved ${one ? "it" : "them"} in with ${one ? "its" : "their"} history, and ${one ? "its turns report" : "their turns report"} to you from now on.${elsewhere} Read ${one ? "it" : "each"} with agents_read and fold ${one ? "it" : "them"} into your plan under Now; reply to the person only if something needs them.`
+}
+
+/** A Fin taken out of its Apex, said to that Apex once as Mako's note: it no longer reports there. */
+export function releasedNote(fin: { name: string; title: string }): string {
+  return `fin:${fin.name} (“${fin.title}”) left your ${SHIVER_WORD}. The person took it out, and it's a Thread of their own again: it no longer reports to you and you can't message it as a ${FIN_WORD}; take it out of your plan.`
+}
+
 /** What one reader of an Apex takes of every layer, as its context preview shows it. */
 export interface ApexRulesReading {
   as: "apex" | "fin"
@@ -820,7 +994,7 @@ export interface ApexActInput {
   threads?: string[]
   /** hand: the Apex that takes it, by name, handle or Thread ID. get: which Apex; absent, this one. */
   to?: string
-  /** gather, hand: the person agreed to the access change the last answer named. */
+  /** gather, hand: the person agreed to what the last answer named: another project, or less access. */
   confirm?: boolean
   /** plan_write: the whole plan; rules_write: the whole layer. */
   text?: string

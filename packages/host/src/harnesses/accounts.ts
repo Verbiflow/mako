@@ -60,7 +60,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { AccountHolds, type AccountHold, type AccountHolder } from "./account-holds.js"
 import { AccountUsageReadings } from "./account-usage-readings.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
-import { bindingWindow, LIMIT_NEAR_PERCENT, limitOffer, spentUntil, windowsAt, type AccountLimitOffer, type HarnessLimit } from "../contracts/account-usage.js"
+import { bindingWindow, LIMIT_NEAR_PERCENT, limitOffer, spentUntil, windowsAt, type AccountLimitOffer, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
 import type { FallbackAccount } from "../contracts/fin-fallback.js"
 import { CredentialRevisions } from "./credential-revisions.js"
 import { AccountSignIns, SignInRecoveryWriteError, type VerifiedSignIn } from "./account-sign-ins.js"
@@ -91,7 +91,7 @@ export class ExecutionAccountChanged extends HostFailureError {
 /** The native process reported a different identity than the account it was launched with. */
 export class ExecutionIdentityMismatch extends HostFailureError {
   constructor(principal: string, expected: string) {
-    super("wrong-account", `This agent is signed in as ${principal}, not ${expected}, the account this session started with. Nothing was sent. Sign ${expected} in again in Settings › Agents, or choose the account it is signed in as.`)
+    super("wrong-account", `This agent is signed in as ${principal}, not ${expected}, the account this session started with. Nothing was sent. Sign ${expected} in again in Settings › Agents & accounts, or choose the account it is signed in as.`)
     this.name = "ExecutionIdentityMismatch"
   }
 }
@@ -667,6 +667,23 @@ export class HarnessAccounts {
       readings.push({ ...account, active: account === active, usage: account === active ? usage : await this.usage.read(harness, account.name) })
     const offer = accounts.length > 1 ? limitOffer(harness, readings, now, true) : null
     return { account: active.email ?? active.name, until: spent.until, ...(offer?.to && { instead: offer.to.email ?? offer.to.name }) }
+  }
+
+  /**
+   * The harness's account in use (or `account`, the one a conversation is pinned to) as memory holds it: its name, how
+   * it's billed and its last good reading of limits. Reads the selection's file and nothing else: no account is read
+   * for it, so an account whose usage was never read here has no `usage`. An API key is billed by the token; an
+   * account whose provider reports plan windows, by its plan.
+   */
+  async heldStanding(harness: string, account?: string): Promise<HarnessStanding> {
+    const capability = this.capabilities.get(harness)
+    if (!capability) return { route: "unknown" }
+    const name = account ?? (await capabilitySelection(this.root, capability).catch(() => null)) ?? "default"
+    if (isApiKeyAccount(name)) return { account: this.usage.heldOf(harness, name)?.identity || "an API key", route: "api" }
+    const held = this.usage.heldOf(harness, name)
+    const label = held?.identity || (name === "default" ? undefined : name)
+    const route = held && (held.usage.windows.length || held.usage.plan) ? "subscription" : "unknown"
+    return { ...(label && { account: label }), route, ...(held && { usage: held.usage }) }
   }
 
   /**

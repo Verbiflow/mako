@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { normalizeToolOutput } from "@mako/sessions/tool-output"
-import { commandExitCode, commandFolder, identifyTool, makoToolWords, toolArguments, toolFacts, type ToolFacts, toolKindWork, type HarnessName, type MakoToolWords, type ToolArguments as CallArguments, type ToolIdentity, type ToolKind, type ToolSource } from "@mako/sessions/tool-identity"
+import { commandExitCode, commandFolder, identifyTool, makoRefusal, makoToolWords, toolArguments, toolFacts, type ToolFacts, toolKindWork, type HarnessName, type MakoToolWords, type ToolArguments as CallArguments, type ToolIdentity, type ToolKind, type ToolSource } from "@mako/sessions/tool-identity"
 import type { Block, ChatMessage } from "@/lib/types"
 import type { ToolCall } from "@/extend/slots"
 import type { Entry } from "@mako/sessions/entries"
@@ -290,6 +290,20 @@ export function pairTools(blocks: Block[]): ToolCall[] {
 export function makoCallWords(call: ToolCall, harness?: HarnessName): MakoToolWords | undefined {
   if (call.tool.server !== "mako" || call.tool.kind !== "mcp" || !call.tool.tool) return undefined
   return makoToolWords(call.tool.tool, toolArguments(toolInputText(call.arguments)), call.isError || call.pending ? undefined : call.result, harness)
+}
+
+/**
+ * Why a call of Mako's own server refused, when it did: the tool answering that it didn't act and why, in words a row
+ * says calmly ("versions stayed on Claude Code: …"), never a failure's red or its raw JSON.
+ */
+export function makoCallRefusal(call: Pick<ToolCall, "tool" | "isError" | "result">): string | undefined {
+  if (!call.isError || call.tool.server !== "mako" || call.tool.kind !== "mcp") return undefined
+  return makoRefusal(call.result)
+}
+
+/** A refusal's first sentence, for its row's one line; the rest is the row's when it opens. */
+export function refusalLine(why: string): string {
+  return (/^.*?[.!?](?=\s|$)/s.exec(why)?.[0] ?? why.split("\n", 1)[0]!).trim()
 }
 
 const facts = new WeakMap<ToolIdentity, ToolFacts>()

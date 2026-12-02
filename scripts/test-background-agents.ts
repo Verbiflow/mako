@@ -11,7 +11,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { threadToken } from "@mako/sessions/thread-references"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { HostJobs } from "@mako/host/base/host-jobs"
-import type { MarkedProcess } from "@mako/host/base/marked-processes"
+import { lineageMarked, type MarkedProcess } from "@mako/host/base/marked-processes"
 import { accessModeId } from "@mako/host/contracts/access"
 import { THREAD_LIST_CAP } from "@mako/host/contracts/thread-list"
 import { childEntry, childMode, childState, modeWithin, type ThreadParent } from "@mako/host/contracts/agents"
@@ -2282,7 +2282,7 @@ async function limitedHarnesses(): Promise<void> {
     assert.ok(!("refused" in moved), JSON.stringify(moved))
     assert.equal(w.live.session(moved.conversation!)?.harness, "codex", "past Claude and Cursor, both at their limit, to the person's next harness with room (Grok has no catalog here)")
     assert.deepEqual(moved.limited, { harness: "claude", until, instead: "ada-team@example.com" })
-    assert.match(moved.note ?? "", /^Claude is at its limit on ada@example\.com until \S.*, so it runs on Codex, the person's next harness\. ada-team@example\.com, another Claude account, has room: the person can switch to it in Settings › Agents\.$/)
+    assert.match(moved.note ?? "", /^Claude is at its limit on ada@example\.com until \S.*, so it runs on Codex, the person's next harness\. ada-team@example\.com, another Claude account, has room: the person can switch to it in Settings › Agents & accounts\.$/)
     await w.settle()
     assert.match(w.agents.roster(apex.conversation)[0]?.runsOn?.note ?? "", /at its limit on ada@example\.com/, "its row says why it isn't on Claude")
     const named = await w.agents.start(apex.caller, { brief, harness: "claude", name: "named", clientKey: "n", cwd: w.root })
@@ -2353,6 +2353,50 @@ async function ownSessionIsNoChild(): Promise<void> {
   }
 }
 
+/**
+ * A run an Apex's shell started is found by its lineage where no environment reads: on macOS 26 `ps -E` shows no
+ * process's `MAKO_SESSION_ID`, its user's own included. Real processes: the Apex's "harness" leads its group, its shell
+ * starts an agent CLI that holds its new session's file, and discovery takes that CLI in as the Apex's run, by the
+ * harness the host recorded for its conversation (`lineageMarked`), with its pid.
+ */
+async function discoversByLineage(): Promise<void> {
+  const folder = join(root, "lineage")
+  const fake = fakeCatalog()
+  const owned: { pid: number; session: string }[] = []
+  const w: AgentsWorld = new AgentsWorld({
+    root: folder,
+    script: () => "ok",
+    catalog: fake.catalog,
+    processes: { ...PROCESS_READS, marked: (_variable, signal) => lineageMarked(owned, signal) },
+  })
+  const file = join(folder, "native-session.jsonl")
+  writeFileSync(file, "")
+  let harness: ReturnType<typeof spawn> | undefined
+  try {
+    const apex = await w.apex("opencode")
+    const session = w.store.journalPlacement(apex.conversation)!.session
+    // Its harness, as the host starts one: its own group. Its shell runs the CLI, which holds its session's file open.
+    harness = spawn("/bin/sh", ["-c", `sh -c 'exec 3<"$0"; exec sleep 60' "${file}" & wait`], { detached: true, stdio: "ignore" })
+    owned.push({ pid: harness.pid!, session })
+    let cli: number | undefined
+    for (const until = Date.now() + 10_000; cli === undefined; await new Promise((resolve) => setTimeout(resolve, 100))) {
+      if (Date.now() > until) throw new Error("the CLI never held its session's file")
+      const holders = await PROCESS_READS.holding(file, (await lineageMarked(owned, AbortSignal.timeout(5_000))).map((each) => each.pid), AbortSignal.timeout(5_000))
+      cli = [...holders].find((pid) => pid !== harness!.pid)
+    }
+    const nativeId = randomUUID()
+    fake.write({ harness: "opencode", nativeId, path: file, cwd: folder, startedAt: new Date().toISOString() }, [])
+    await w.agents.runs.discovered()
+    const edge = w.store.edges().byRun("opencode", nativeId)
+    assert.equal(edge?.origin, "discovered", "the run its shell started is its child, found by lineage")
+    assert.equal(edge?.parent, w.store.journalPlacement(apex.conversation)!.thread)
+    assert.equal(edge?.run?.process?.pid, cli, "its process is the CLI that holds the session")
+  } finally {
+    if (harness?.pid) try { process.kill(-harness.pid, "SIGKILL") } catch { /* gone */ }
+    await w.close()
+  }
+}
+
 try {
   await runCases([
     statesAndEntries,
@@ -2395,6 +2439,7 @@ try {
     anySessionAsks,
     aSessionNeedsYou,
     followsShellRuns,
+    ...(process.platform === "darwin" || process.platform === "linux" ? [discoversByLineage] : []),
     relinkedRuns,
     messagesReachLinkedRuns,
     finModels,

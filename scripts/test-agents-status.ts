@@ -1,0 +1,305 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Tiktoken } from "js-tiktoken/lite"
+import o200kBase from "js-tiktoken/ranks/o200k_base"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import type { HarnessStanding } from "@mako/host/contracts/account-usage"
+import { STATUS_LISTED, STATUS_SPEND_BASIS, type AgentsStartInput, type AgentsStatusInput } from "@mako/host/contracts/agent-tools"
+import type { AgentRefused, ChildState } from "@mako/host/contracts/agents"
+import type { LiveRequest } from "@mako/host/contracts/live-conversations"
+import type { LiveSessionState, TokenCounts } from "@mako/host/contracts/providers-acp"
+import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { conversationBuckets, harnessRow, spendOf, statusAnswer, type StatusFinFacts } from "@mako/host/conversations/agent-status"
+import { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "@mako/host/conversations/agent-tools"
+import { HostMethods } from "@mako/host/transport/methods"
+import { z } from "zod"
+import { AgentsWorld, type WorldAccount } from "./lib/agents-world.ts"
+
+/**
+ * `agents_status` (`npm run test:agents-status`): an Apex's work in one read, from what the host holds.
+ *
+ * The answer's parts on their own: counts that agree with every surface but for a Fin waiting out a usage limit, which
+ * is queued; why each queued Fin waits; a compact list of what isn't idle or done, every Fin with `detail`; spend by
+ * model and billing route from turns' measured spend, a harness's own totals, or Mako's price, and a conversation
+ * memory doesn't hold counted unread rather than read in; each harness's room from its account's last reading.
+ *
+ * Then an Apex on the scripted model with Fins in every state (one needing the person, two at work, one queued for a
+ * slot, one starting after another, one waiting out its harness's limit, one failed, one done) calls it through the
+ * `mako` server, as its harness would, and reads the right counts and spend; the answer's size is held.
+ */
+const encoder = new Tiktoken(o200kBase)
+/** A tool's answer as the MCP client reads it: its text. */
+const ToolText = z.array(z.looseObject({ type: z.literal("text"), text: z.string() })).min(1)
+/** What the door said, as far as it's compared with the engine's own answer. */
+const DoorStatus = z.looseObject({ fins: z.record(z.string(), z.number()), list: z.array(z.looseObject({ name: z.string() })) })
+const tokensOf = (text: string) => encoder.encode(text).length
+const NOW = Date.UTC(2026, 11, 2, 18)
+const MINUTE = 60_000
+
+function kept<T extends object>(value: T | AgentRefused): T {
+  assert.ok(!("refused" in value), JSON.stringify(value))
+  return value
+}
+
+// ── The answer's parts ──
+{
+  const fin = (name: string, state: ChildState, extra: Partial<StatusFinFacts> = {}): StatusFinFacts => ({ name, state, harness: "Claude", runsOn: "Opus 5.5", startedAt: NOW - 30 * MINUTE, ...extra })
+  const facts: StatusFinFacts[] = [
+    fin("decide", { kind: "ended", outcome: "done", decision: { question: "Merge #12?", on: "person" } }, { report: { status: "done", line: "Opened #12.", at: NOW - 5 * MINUTE }, prs: [{ repository: "acme/app", number: 12, url: "https://github.com/acme/app/pull/12", state: "open" }] }),
+    fin("build", { kind: "working", step: "Running npm test" }, { quietSince: NOW - 20 * MINUTE }),
+    fin("asks-apex", { kind: "blocked", question: "Which branch?", on: "lead" }),
+    fin("slot", { kind: "queued", reason: "place-full", ahead: 1 }),
+    fin("after", { kind: "queued", reason: "place-full", ahead: 0, after: ["build"] }),
+    fin("device", { kind: "queued", reason: "device-offline", ahead: 0 }, { where: "device:studio" }),
+    fin("held", { kind: "queued", reason: "place-full", ahead: 0, held: "build" }),
+    fin("limited", { kind: "working", step: "Waiting for Claude's usage limit to reset" }, { limit: "Claude's usage limit resets 1:00 PM PST" }),
+    fin("broke", { kind: "ended", outcome: "failed", reason: "npm test failed: 3 suites" }),
+    fin("rests", { kind: "idle" }),
+    ...Array.from({ length: 5 }, (_, index) => fin(`done-${index}`, { kind: "ended", outcome: "done" }, { spent: { usd: 0.5, tokens: 1000 } })),
+  ]
+  const spend = { models: [], threads: 3, unread: 0 }
+  const compact = statusAnswer({ fins: facts, room: { tree: { running: 2, of: 32 } }, spend, harnesses: [] }, false, NOW)
+  assert.deepEqual(compact.fins, { total: 15, needs: 1, working: 2, queued: 5, idle: 1, failed: 1, done: 5 }, "every Fin counted once, a limit's wait as queued")
+  assert.deepEqual(compact.waits, { slot: 1, after: 1, device: 1, held: 1, limit: 1 }, "each queued Fin by why it waits")
+  assert.deepEqual(compact.list.map((row) => row.name), ["decide", "build", "asks-apex", "slot", "after", "device", "held", "limited", "broke"], "what needs someone first, then work, waits and failures; idle and done ones are counted")
+  assert.equal(compact.more, 6)
+  const row = (name: string) => compact.list.find((each) => each.name === name)!
+  assert.deepEqual(row("decide"), { name: "decide", state: "needs", why: "the person decides: Merge #12?", on: "Claude · Opus 5.5", age: "30m", report: "done 5m ago: Opened #12.", prs: ["#12"] })
+  assert.equal(row("build").quiet, "20m", "working with nothing to show")
+  assert.equal(row("asks-apex").state, "working", "a question its Apex answers is still work, for the person")
+  assert.match(row("asks-apex").why!, /^asks you: Which branch\?/)
+  assert.equal(row("limited").wait, "limit")
+  assert.equal(row("limited").why, "Claude's usage limit resets 1:00 PM PST")
+  assert.equal(row("device").where, "device:studio")
+  assert.match(row("after").why!, /Starts after build/)
+  assert.equal(row("broke").why, "npm test failed: 3 suites")
+  assert.equal(compact.spend.basis, STATUS_SPEND_BASIS)
+  assert.equal("usd" in row("decide"), false, "a compact row carries no spend")
+
+  const detail = statusAnswer({ fins: facts, room: { tree: { running: 2, of: 32 } }, spend, harnesses: [] }, true, NOW)
+  assert.equal(detail.list.length, 15, "detail names every Fin")
+  assert.equal(detail.more, undefined)
+  assert.deepEqual(detail.list.find((each) => each.name === "decide")!.prs, ["#12 https://github.com/acme/app/pull/12"], "with its PR's link")
+  assert.equal(detail.list.find((each) => each.name === "done-0")!.usd, 0.5)
+
+  const many = Array.from({ length: 20 }, (_, index) => fin(`w-${index}`, { kind: "working" }))
+  const capped = statusAnswer({ fins: many, room: { tree: { running: 20, of: 32 } }, spend, harnesses: [] }, false, NOW)
+  assert.equal(capped.list.length, STATUS_LISTED)
+  assert.equal(capped.more, 20 - STATUS_LISTED)
+  console.log("parts: counts, waits, the compact list and detail")
+}
+
+// ── Spend: measured turns, a running turn, a harness's own totals, Mako's price, and what memory doesn't hold ──
+{
+  const tokens = (input: number, output: number): TokenCounts => ({ input, output, cacheRead: 0, cacheWrite: 0 })
+  const session = (harness: string, extra: Partial<LiveSessionState> = {}): LiveSessionState => ({ id: "c", harness, cwd: "/", status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [], settings: { model: `${harness}-model` }, ...extra })
+  const request = (spend: NonNullable<LiveRequest["spend"]>): Pick<LiveRequest, "status" | "spend"> => ({ status: "completed", spend })
+  const held: Parameters<typeof conversationBuckets>[0] = {
+    session: session("claude", { usage: { tokens: tokens(4_000, 600) } }),
+    requests: [
+      request({ provider: "claude", model: "opus", at: 1, tokens: tokens(1_000, 100), cost: 1.25 }),
+      request({ provider: "claude", model: "opus", at: 2, tokens: tokens(1_000, 100), estimate: { amount: 0.5, currency: "USD", table: "2026-11-29" } }),
+      request({ provider: "codex", model: "gpt", at: 3, tokens: tokens(2_000, 200) }),
+      // Running now: what the meter read since it was sent.
+      { status: "dispatching", usageFrom: { tokens: tokens(4_000, 400) } },
+    ],
+  }
+  const price = (model: string | undefined, counted: TokenCounts) => (model === "gpt" ? (counted.input + counted.output) / 10_000 : undefined)
+  const route = (harness: string) => (harness === "claude" ? "subscription" as const : "api" as const)
+  const buckets = conversationBuckets(held, undefined, route, price, NOW)!
+  const models = spendOf([buckets])
+  assert.deepEqual(models, [
+    { model: "opus", harness: "claude", route: "subscription", usd: 1.75, tokens: 2_200 },
+    { model: "gpt", harness: "codex", route: "api", usd: 0.22, tokens: 2_200 },
+    { model: "claude-model", harness: "claude", route: "subscription", tokens: 200, usd: 0, unpriced: 1 },
+  ], "each turn's cost or estimate, the codex turn priced by Mako, the running turn's 200 tokens unpriced")
+  const native = conversationBuckets(undefined, session("claude", { usage: { native: { tokens: tokens(10_000, 1_000), cost: 3 } } }), route, price, NOW)!
+  assert.deepEqual(spendOf([native]), [{ model: "claude-model", harness: "claude", route: "subscription", usd: 3, tokens: 11_000 }], "out of memory: its harness's own totals")
+  assert.equal(conversationBuckets(undefined, session("codex", { usage: { tokens: tokens(5, 5) } }), route, price, NOW), undefined, "out of memory and no totals: unread, never read in")
+  assert.deepEqual(spendOf([buckets, native]).find((each) => each.model === "claude-model"), { model: "claude-model", harness: "claude", route: "subscription", usd: 3, tokens: 11_200, unpriced: 1 }, "two conversations' spend on one model, summed")
+  console.log("spend: by model and route, from memory only")
+}
+
+// ── A harness's room ──
+{
+  const standing: HarnessStanding = { account: "me@example.com", route: "subscription", usage: { status: "ok", readAt: NOW - 4 * MINUTE, windows: [{ usedPercent: 62, windowMinutes: 300, resetsAt: NOW + 2 * 60 * MINUTE }, { usedPercent: 40, windowMinutes: 7 * 1440, resetsAt: NOW + 3 * 1440 * MINUTE }] } }
+  const row = harnessRow("Claude", standing, 2, NOW)
+  assert.equal(row.left, 38, "of the window that runs out first")
+  assert.equal(row.window, "5h")
+  assert.equal(row.read, "4m ago")
+  assert.ok(row.resets, "when it resets")
+  assert.equal(row.out, undefined)
+  const spent = harnessRow("Codex", { route: "subscription", usage: { status: "ok", windows: [{ usedPercent: 100, windowMinutes: 7 * 1440, resetsAt: NOW + MINUTE, scope: "Opus" }] } }, 0, NOW)
+  assert.deepEqual([spent.left, spent.window, spent.out], [0, "7d Opus", true])
+  assert.deepEqual(harnessRow("Cursor", { route: "unknown" }, 1, NOW), { harness: "Cursor", route: "unknown", working: 1 }, "nothing read here yet: no room said")
+  console.log("room: the binding window, its reset and how old the reading is")
+}
+
+// ── An Apex on the scripted model calls it through its `mako` server ──
+const root = mkdtempSync(join(tmpdir(), "mako-agents-status-"))
+const LIMIT = "You've hit your usage limit"
+const RESET = Date.now() + 3 * 60 * MINUTE
+const claudeAccounts: WorldAccount[] = [{ name: "personal" }]
+const codexAccounts: WorldAccount[] = [{ name: "default" }]
+const held = { claude: claudeAccounts, codex: codexAccounts }
+let spendLimit!: () => void
+const limitReached = new Promise<void>((resolve) => (spendLimit = resolve))
+const CATALOGS = { claude: [{ id: "claude-opus", label: "Opus", options: [] }], codex: [{ id: "codex-gpt", label: "GPT", options: [] }] }
+const world = new AgentsWorld({
+  root,
+  finLimit: () => 2,
+  later: () => () => {},
+  catalogs: CATALOGS,
+  defaults: { claude: { model: "claude-opus" }, codex: { model: "codex-gpt" } },
+  accounts: held,
+  selected: { claude: "personal" },
+  runOut: () => "wait",
+  // Every turn's meter: a Claude turn reports its own cost, a Codex one tokens alone, which Mako prices.
+  spend: (turn) => turn.harness === "claude"
+    ? { tokens: { input: 10_000, output: 1_000, cacheRead: 0, cacheWrite: 0 }, cost: 0.4, ...(!turn.text.includes("You're fin:") && { used: 50_000, size: 200_000 }) }
+    : { tokens: { input: 20_000, output: 2_000, cacheRead: 0, cacheWrite: 0 } },
+  price: (model, tokens) => (model === "codex-gpt" ? (tokens.input + tokens.output) / 100_000 : undefined),
+  standing: async (harness) => harness === "claude"
+    ? { account: "me@example.com", route: "subscription", usage: { status: "ok", readAt: Date.now() - MINUTE, windows: [{ usedPercent: 62, windowMinutes: 300, resetsAt: Date.now() + 2 * 60 * MINUTE }] } }
+    : { account: "an API key", route: "api" },
+  script: async (turn) => {
+    const fin = /You're fin:(\S+?),/.exec(turn.text)?.[1]
+    if (!fin) return "ok"
+    const report = (input: Parameters<AgentsWorld["agents"]["report"]>[1]) => turn.world.agents.report(turn.caller, input)
+    switch (fin) {
+      case "done":
+        await report({ status: "done", summary: "Shipped the parser fix.", artifacts: [{ kind: "pull-request", ref: "https://github.com/acme/app/pull/41" }], clientKey: "done" })
+        return "Done."
+      case "decide":
+        await report({ status: "done", summary: "Both layouts work.", question: "Which layout ships?", options: [{ label: "Grid" }, { label: "List" }], decides: "person", clientKey: "decide" })
+        return "Done."
+      case "broke":
+        await report({ status: "failed", summary: "The migration can't run: the table is locked.", clientKey: "broke" })
+        return "Failed."
+      case "limited":
+        if (turn.world.prompts.filter((prompt) => prompt.conversation === turn.conversation).length > 1) return "Done."
+        await limitReached
+        turn.world.endWith(turn.conversation, { limit: { resetsAt: RESET }, fail: LIMIT })
+        return "Partial."
+      default:
+        // busy-1, busy-2: at work until the test ends.
+        await turn.world.hold(turn.conversation)
+        return "Cut."
+    }
+  },
+})
+const until = async (what: string, check: () => boolean, timeoutMs = 15_000) => {
+  const deadline = Date.now() + timeoutMs
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+}
+try {
+  const apex = await world.apex("claude", "full", { model: "claude-opus" })
+  world.say(apex.conversation, "Plan the release.")
+  await until("the Apex's first turn", () => world.live.snapshot(apex.conversation)?.requests.some((request) => request.spend) === true)
+  const started = new Map<string, { child?: string; conversation?: string }>()
+  const start = async (name: string, harness: string, extra: Pick<AgentsStartInput, "queue" | "after"> = {}) => {
+    const answer = kept(await world.agents.start(apex.caller, { brief: { objective: `Do ${name}` }, harness, name, clientKey: name, cwd: root, ...extra }))
+    started.set(name, answer)
+    return answer
+  }
+  for (const name of ["done", "decide", "broke"]) await start(name, "codex")
+  const reported = () => world.store.latestReports()
+  await until("three results", () => ["done", "decide", "broke"].every((name) => [...reported().keys()].some((child) => child === started.get(name)?.child)))
+  await world.settle(200)
+  await start("limited", "claude")
+  held.claude[0]!.spentUntil = RESET
+  spendLimit()
+  await until("the limit's hold", () => world.store.limitNotices().length > 0, 15_000)
+  await start("busy-1", "codex")
+  await start("busy-2", "codex")
+  const atWork = (name: string) => world.live.session(started.get(name)!.conversation!)?.status === "running"
+  await until("the two at work", () => atWork("busy-1") && atWork("busy-2"))
+  // Two at once on this device (the limited one holds none): the third waits for a slot, and one starts after busy-1.
+  await start("waits", "codex", { queue: true })
+  await start("next", "codex", { after: ["busy-1"] })
+
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  declareAgentMethods(methods, () => world.agents)
+  const server = new McpServer({ name: "mako", version: "1.0.0" })
+  registerAgentTools(server, { invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))), caller: () => apex.caller, filled: () => ({ cwd: root }) }, "apex")
+  const [serverSide, clientSide] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverSide)
+  const client = new Client({ name: "apex", version: "1.0.0" })
+  await client.connect(clientSide)
+  const call = async (args: AgentsStatusInput) => {
+    const answer = await client.callTool({ name: "agents_status", arguments: { ...args } })
+    const text = ToolText.parse(answer.content)[0]!.text
+    assert.ok(!answer.isError, text)
+    return { text, door: DoorStatus.parse(JSON.parse(text)) }
+  }
+  assert.ok((await client.listTools()).tools.some((tool) => tool.name === "agents_status"), "the Apex's server lists it")
+
+  const compact = await call({})
+  // The door's text is the engine's answer: read again here, nothing having moved, it counts and names the same.
+  const status = kept(await world.agents.status(apex.caller, {}))
+  assert.deepEqual(compact.door.fins, { ...status.fins }, "the door says what the engine answers")
+  assert.deepEqual(compact.door.list.map((each) => each.name), status.list.map((each) => each.name))
+  console.log(compact.text)
+  assert.deepEqual(status.fins, { total: 8, needs: 1, working: 2, queued: 3, idle: 0, failed: 1, done: 1 }, "every Fin where it stands")
+  assert.deepEqual(status.waits, { limit: 1, slot: 1, after: 1 }, "why the queued ones wait")
+  const row = (name: string) => status.list.find((each) => each.name === name)
+  assert.equal(row("decide")?.state, "needs")
+  assert.match(row("decide")!.why!, /Which layout ships\?/)
+  assert.equal(row("limited")?.state, "queued")
+  assert.match(row("limited")!.why!, /Claude's usage limit resets/)
+  assert.equal(row("waits")?.wait, "slot")
+  assert.equal(row("next")?.wait, "after")
+  assert.equal(row("broke")?.state, "failed")
+  assert.equal(row("done"), undefined, "a done Fin is counted, not named")
+  assert.equal(status.more, 1)
+  assert.equal(row("busy-1")?.on, "codex · GPT")
+  assert.deepEqual(status.room, { tree: { running: 2, of: 32 }, here: { working: 2, of: 2 } })
+  // Spend: the Apex's and the limited Fin's Claude turns at $0.40 each, as Claude reported; each Codex turn's 22,000 tokens at Mako's price.
+  const claude = status.spend.models.find((each) => each.harness === "claude")!
+  const codex = status.spend.models.find((each) => each.harness === "codex")!
+  const turnsOn = (harness: string) => world.live.listed().reduce((sum, summary) => sum + (world.live.held(summary.session.id)?.requests.filter((request) => request.spend?.provider === harness).length ?? 0), 0)
+  const claudeTurns = turnsOn("claude")
+  const codexTurns = turnsOn("codex")
+  assert.ok(claudeTurns >= 2 && codexTurns >= 3, `turns measured: ${claudeTurns} on Claude, ${codexTurns} on Codex`)
+  assert.deepEqual({ ...claude }, { model: "claude-opus", harness: "claude", route: "subscription", usd: Math.round(claudeTurns * 4000) / 10_000, tokens: claudeTurns * 11_000 }, "Claude's own cost, on the subscription")
+  assert.deepEqual({ ...codex }, { model: "codex-gpt", harness: "codex", route: "api", usd: Math.round(codexTurns * 2200) / 10_000, tokens: codexTurns * 22_000 }, "Codex's tokens at Mako's price, on the API key")
+  assert.equal(status.spend.usd, Math.round((claude.usd + codex.usd) * 10_000) / 10_000)
+  assert.equal(status.spend.unread, undefined, "every Thread of the Shiver is in memory here")
+  const claudeRoom = status.harnesses.find((each) => each.harness === "claude")!
+  assert.deepEqual([claudeRoom.left, claudeRoom.window, claudeRoom.route, claudeRoom.account], [38, "5h", "subscription", "me@example.com"])
+  assert.equal(status.harnesses.find((each) => each.harness === "codex")?.working, 2, "two Fins at work on Codex")
+  assert.equal(claudeRoom.working, 0, "the one waiting out Claude's limit isn't at work")
+  assert.deepEqual(status.context, { used: 50_000, size: 200_000, left: 75 }, "the Apex's own context")
+  assert.ok(status.next, "Fins at work: their reports wake it")
+
+  const detail = await call({ detail: true })
+  assert.equal(detail.door.list.length, 8)
+  const done = kept(await world.agents.status(apex.caller, { detail: true })).list.find((each) => each.name === "done")!
+  assert.ok(done.prs?.[0]?.endsWith("https://github.com/acme/app/pull/41"))
+  assert.ok((done.usd ?? 0) > 0, "with what each spent")
+
+  const compactTokens = tokensOf(compact.text)
+  const detailTokens = tokensOf(detail.text)
+  console.log(`size: compact ${compact.text.length} characters, ${compactTokens} tokens; detail ${detail.text.length} characters, ${detailTokens} tokens (8 Fins)`)
+  assert.ok(compactTokens < 900, `a compact status of 8 Fins is ${compactTokens} tokens`)
+
+  // A Fin's own status: no Fins of its own, its own spend and room.
+  const finCaller = world.caller(started.get("broke")!.conversation!)
+  const own = kept(await world.agents.status(finCaller, {}))
+  assert.equal(own.fins.total, 0)
+  assert.equal(own.list.length, 0)
+  console.log("an Apex on the scripted model reads its Fins, spend and room through its mako server")
+  await client.close()
+} finally {
+  for (const conversation of world.live.listed().map((summary) => summary.session.id)) world.release(conversation)
+  await world.close()
+  rmSync(root, { recursive: true, force: true })
+}

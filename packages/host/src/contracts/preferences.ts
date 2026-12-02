@@ -2,6 +2,8 @@ import { z } from "zod"
 import { FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema } from "./fin-tuning.js"
 import type { JsonValue } from "./json.js"
 import { SettingsPreferenceSchema } from "@mako/sessions/settings"
+import { ModelOrderSchema } from "./model-order.js"
+import { ApexPlacesSchema } from "./apex-places.js"
 
 /** An MCP server as it follows the account: its definition with the names of what it reads, never a value. */
 const AccountMcpServerSchema = z.object({
@@ -43,18 +45,31 @@ export const PREFERENCE_SCHEMAS = {
    * older build on another Mac does the same; read with it (`runOutOf`), so that build's own switch still counts.
    */
   "fins.moveOnLimit": z.boolean(),
-  /** The person's harness order, most preferred first. */
+  /** The person's harness order, most preferred first: each harness at its first row in Settings › Models (`model-order.ts`). */
   harnessOrder: z.array(z.string().min(1).max(64)).max(32),
+  /** Settings › Models' list with the rows the person pinned, in their order; none while nothing is pinned (`model-order.ts`). */
+  "models.order": ModelOrderSchema,
   /**
    * The rail's projects in the order the person dragged them to, by folder, first first. Projects not in it follow,
    * in the order they were last worked in (`rail-ranks`); a folder no longer listed is passed over.
    */
   "rail.projectOrder": z.array(z.string().min(1).max(4096)).max(400),
+  /**
+   * The icon the person chose for a project in Settings › Projects, by its name as every device knows it
+   * (`projectIdentity`): one of Mako's generated icons by id. A project not in it wears its own picture or the icon its
+   * name picks (`project-icons.ts`); an id this build doesn't know reads as no choice.
+   */
+  "rail.projectIcons": z.record(z.string().min(1).max(128), z.string().min(1).max(32)).refine((map) => Object.keys(map).length <= 200),
+  /**
+   * The rail's Apexes as the person arranged them (`apex-places.ts`): their folders, each folder's Apexes and the top
+   * level's placed by hand, by Thread, and the sort (Manual, Updated, Created). None: no folders, as last worked.
+   */
+  "rail.apexes": ApexPlacesSchema,
   /** Settings › Keyboard: each command's chord the person set, by command ID; a command not named keeps Mako's. */
   keybindings: z.record(z.string().min(1).max(120), z.string().max(120)).refine((map) => Object.keys(map).length <= 300),
-  /** Settings › Models: the defaults a new conversation on each harness starts with, by harness. */
   /** The MCP servers that carry no secret, from every harness's user scope (`tools/mcp-account.ts`). */
   "mcp.servers": z.array(AccountMcpServerSchema).max(64),
+  /** Settings › Models: the defaults a new conversation on each harness starts with, by harness. */
   "models.defaults": z.record(z.string().min(1).max(64), SettingsPreferenceSchema).refine((map) => Object.keys(map).length <= 32),
 } as const
 

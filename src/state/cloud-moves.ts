@@ -1,5 +1,5 @@
 import { toast } from "sonner"
-import type { MoveAccess, MoveCarried, ReturnLanded, ReturnProjectMissing, ThreadMoveOutcome, ThreadMoveStep, ThreadReturnOptions, ThreadReturnOutcome, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
+import type { MoveAccess, MoveCarried, MoveTarget, ReturnLanded, ReturnProjectMissing, ThreadMoveOutcome, ThreadMoveStep, ThreadReturnOptions, ThreadReturnOutcome, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import type { OutdatedRestore } from "@mako/host/contracts/restore-plan"
 import type { ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
 import { providers } from "@/state/providers"
@@ -30,14 +30,14 @@ interface CloudMovesState {
    * `handOff`: a move that pauses the Thread's running turn and continues it in the cloud (asked so, or seen pausing).
    * `ownBranch`: a Thread in the main checkout that went onto its own branch first, so its steps begin with that one.
    */
-  moving: Record<string, { move: string; step: ThreadMoveStep; handOff?: boolean; ownBranch?: boolean; checking?: boolean }>
+  moving: Record<string, { move: string; step: ThreadMoveStep; handOff?: boolean; ownBranch?: boolean; checking?: boolean; to?: MoveTo }>
   /** Conversations whose Thread waits to hear from the account since this Mac went away (`away-held`): it runs nowhere here. */
   awayHeld: Record<string, true>
   /** A Thread the cloud took while this Mac was away, whose own files stayed in the project folder (`checkout-stayed`). */
   checkoutStayed: Record<string, { paths: string[]; unpushed: number }>
   /** Confirmed refusals stay with the conversation until dismissed or another move starts. */
   /** `access`: kept because a cloud machine couldn't clone one of its repositories; it moves by itself once it can. */
-  failedMoves: Record<string, { move: string; reason: string; handOff: boolean; continued: boolean; access?: MoveAccess }>
+  failedMoves: Record<string, { move: string; reason: string; handOff: boolean; continued: boolean; access?: MoveAccess; to?: MoveTo }>
   /** A Thread coming back from the cloud, by the conversation it was asked from (`thread-return-step`). */
   returning: Record<string, { move: string; step: ThreadReturnStep }>
   /**
@@ -81,23 +81,27 @@ export const CLOUD_WHERE = "a cloud machine"
  * Asks the host to move the Thread of `conversationId` to the cloud; its steps arrive as events. `handOff`: its agents
  * are working, so their turns are paused and go along, continuing in the cloud.
  */
-export async function moveToCloud(conversationId: string, handOff = false): Promise<ThreadMoveOutcome | undefined> {
+/** A move's target when it isn't the cloud's machines: one of the person's own, by its device, and its name to show. */
+export type MoveTo = MoveTarget & { name?: string }
+
+/** `to`: one of the person's own machines that runs cloud Threads, by its device, instead of the cloud's. */
+export async function moveToCloud(conversationId: string, handOff = false, to?: MoveTo): Promise<ThreadMoveOutcome | undefined> {
   if (!hasBridge() || moveInFlight(cloudMovesStore.get(), conversationId)) return undefined
   const move = crypto.randomUUID()
   cloudMovesStore.set((state) => ({
     ...state,
     moves: { ...state.moves, [move]: { direction: "outbound", origin: conversationId, target: conversationId } },
-    moving: { ...state.moving, [conversationId]: { move, step: { kind: "packing" }, ...handOff && { handOff: true } } },
+    moving: { ...state.moving, [conversationId]: { move, step: { kind: "packing" }, ...handOff && { handOff: true }, ...to && { to } } },
     failedMoves: without(state.failedMoves, conversationId),
   }))
-  return askMove(conversationId, move, handOff)
+  return askMove(conversationId, move, handOff, to)
 }
 
 /** A deliberate retry is a new move, retaining whether the failed attempt carried a running turn. */
 export async function retryFailedMove(conversationId: string, move: string): Promise<ThreadMoveOutcome | undefined> {
   const failed = cloudMovesStore.get().failedMoves[conversationId]
   if (failed?.move !== move) return undefined
-  return moveToCloud(conversationId, failed.handOff)
+  return moveToCloud(conversationId, failed.handOff, failed.to)
 }
 
 /** The App's page that gives it a move's repository; the move goes on by itself once the cloud can clone it. */
@@ -115,7 +119,7 @@ export async function checkMoveAgain(conversationId: string): Promise<ThreadMove
   if (!hasBridge() || held?.step.kind !== "unsettled" || held.checking || owner?.target !== conversationId) return undefined
   cloudMovesStore.set((state) => ({ ...state, moving: { ...state.moving, [conversationId]: { ...held, checking: true } } }))
   try {
-    return await askMove(owner.origin, held.move, held.handOff === true)
+    return await askMove(owner.origin, held.move, held.handOff === true, held.to)
   } finally {
     cloudMovesStore.set((state) => {
       const target = state.moves[held.move]?.target
@@ -126,9 +130,9 @@ export async function checkMoveAgain(conversationId: string): Promise<ThreadMove
 }
 
 /** Only the owner's answer establishes a refusal. A transport error leaves the location unconfirmed. */
-async function askMove(conversationId: string, move: string, handOff: boolean): Promise<ThreadMoveOutcome> {
+async function askMove(conversationId: string, move: string, handOff: boolean, to?: MoveTo): Promise<ThreadMoveOutcome> {
   try {
-    const outcome = await getMako().threadMove(conversationId, move, handOff ? { why: "asked" } : undefined)
+    const outcome = await getMako().threadMove(conversationId, move, handOff ? { why: "asked" } : undefined, to && { device: to.device })
     // Early refusals need not have emitted a step. A late reply must not replace a newer attempt.
     let owner = currentMove(move)
     if (owner?.origin === conversationId) {
@@ -263,6 +267,7 @@ export function threadMoveStepped(conversationId: string, move: string, step: Th
         handOff: state.moving[conversationId]?.handOff === true || step.continued === true,
         continued: step.continued === true,
         ...step.access && { access: step.access },
+        ...state.moving[conversationId]?.to && { to: state.moving[conversationId]?.to },
       } },
       moving: without(state.moving, conversationId),
     }))
@@ -289,6 +294,8 @@ function completeMove(conversationId: string, move: string, step: Extract<Thread
   const next = { ...state, moves: { ...state.moves, [move]: { ...owner, settled: "moved" as const, completed, refreshed: reads } } }
   const locations = completed.conversations.filter((id) => !owner.located?.includes(id) && latestOperation(next, id) === move)
   const refreshes = reads.filter((id) => !owner.refreshed?.includes(id) && latestOperation(next, id) === move)
+  // On one of the person's own machines, it's named as that machine from the move on, as its list says it after.
+  const machine = state.moving[conversationId]?.to?.name
   cloudMovesStore.set(retireSuperseded({
     ...next,
     moves: { ...next.moves, [move]: { ...next.moves[move], located: [...owner.located ?? [], ...locations], refreshed: [...owner.refreshed ?? [], ...refreshes] } },
@@ -303,11 +310,12 @@ function completeMove(conversationId: string, move: string, step: Extract<Thread
       id: `move:${move}`, duration: completed.whileAway.behind || completed.whileAway.finsLeft ? Infinity : undefined, description: whileAwaySentence(completed.whileAway.behind, completed.whileAway.finsLeft),
       ...completed.whileAway.finsLeft && { action: { label: "Bring it back", onClick: () => void bringBack(conversationId) } },
     })
+    else if (machine) toast.success(`Moved to ${machine}`, { id: `move:${move}`, description: [`It goes on on ${machine}, in a folder of its own there. Its worktree here follows each turn there.`, carried].filter(Boolean).join(" ") })
     else if (completed.continued) toast.success("Handed off to the cloud", { id: `move:${move}`, description: ["Its turn goes on in a cloud machine, at the same folder, where it left off.", carried].filter(Boolean).join(" ") })
     else toast.success("Moved to the cloud", { id: `move:${move}`, description: ["It goes on in a cloud machine, at the same folder. Its worktree here follows each turn there.", carried].filter(Boolean).join(" ") })
   }
   for (const id of new Set([...locations, ...refreshes])) {
-    if (locations.includes(id)) receiveLive(id, { from: "said" }, () => updateAcpConversation(id, (conversation) => (conversation.kind === "live" ? { ...conversation, elsewhere: CLOUD_WHERE } : conversation)))
+    if (locations.includes(id)) receiveLive(id, { from: "said" }, () => updateAcpConversation(id, (conversation) => (conversation.kind === "live" ? { ...conversation, elsewhere: CLOUD_WHERE, ...machine && { placedOn: machine } } : conversation)))
     if (refreshes.includes(id)) void hydrateLive(id, true)
   }
 }

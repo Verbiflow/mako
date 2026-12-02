@@ -84,6 +84,14 @@ try {
     assert.equal(withTree.carry.tree, true)
     assert.notEqual(withTree.ref.sha256, first.ref.sha256)
     assert.deepEqual((await openCarry(git, withTree.file, withTree.ref, await mkdtemp(join(root, "open-")))).tree, tree, "its Fins' records, as they went")
+    // The Thread's notes and its Apex's profile go with it, beside the manifest, which doesn't name them: a host from
+    // before reads the manifest as it did and never the notes, so neither side needs the other's version.
+    assert.equal(opened.notes, undefined, "a carry with no notes has none")
+    const notes = { files: { "PLAN.md": "## Now\n- [ ] fin:scout survey\n", "RULES.md": "Keep answers short.\n\n## Learned\n- 2026-11-30: Ready for review, never drafts.\n", "FIN-RULES.md": "- One heavy suite at a time.\n", "notes.txt": "not one of them" }, apex: { thread: "22222222-2222-4222-8222-222222222222", name: "Mobile" } }
+    const withNotes = await captureCarry(git, { folder: thread, repositories, outside: outside.read, left: outside.left, history, notes }, await mkdtemp(join(root, "scratch-")))
+    assert.deepEqual(Object.keys(withNotes.carry).sort(), Object.keys(first.carry).sort(), "the manifest says nothing of them")
+    const openedNotes = await openCarry(git, withNotes.file, withNotes.ref, await mkdtemp(join(root, "open-")))
+    assert.deepEqual(openedNotes.notes, { files: { "PLAN.md": notes.files["PLAN.md"], "RULES.md": notes.files["RULES.md"], "FIN-RULES.md": notes.files["FIN-RULES.md"] }, apex: notes.apex }, "its notes as they went, and nothing it may not hold")
     for (const name of ["state.json", "spec.md", "run.sh", "latest"]) await rm(t(name))
     const placed = await placeOutside(opened)
     assert.equal(placed.failed.length, 0, JSON.stringify(placed.failed))

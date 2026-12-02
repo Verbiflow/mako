@@ -1,0 +1,120 @@
+# Storage
+
+What Mako keeps on a Mac, what it removes, and what lives in the account instead.
+Settings › Storage shows it, and agents read and run it through the `settings` tool.
+
+## Three kinds of bytes
+
+- **Hot**: what the person is working with.
+  - Every Thread worked in within the last *N* days (7 by default; 3, 7, 14 or 30).
+  - Anything at work now.
+  - An Apex whose Fins are still open, and anything with a `.keep` file.
+  - Hot data stays local, whole and fast.
+- **Waste**: what Mako can make again.
+  - It goes on every plan.
+  - Some goes by itself; the rest goes once the person says yes in one click.
+- **Cold**: history of Threads quiet past *N* days.
+  - On the cloud plan it lives in the account.
+  - Its local copy goes only once the account provably holds it whole.
+
+## Waste, on every plan
+
+| Store | Goes by itself | Goes with the person's OK |
+| --- | --- | --- |
+| Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |
+| Installed packages | A finished Fin's checkout that uncommitted work keeps loses its `node_modules`/`.venv` after the quiet days. | |
+| Scratch | Registered scratch three quiet days after its Thread finishes, or once it's archived. | An agent-made `scratch` nothing registered, with its Thread's other data. |
+| Thread data | A Thread's folder from before scratch had a place of its own, once the Thread is archived, or is a Fin that finished under closed Apexes and stayed quiet. Looked at hourly. | A finished personal Thread's, a Thread this Mac no longer lists, and a folder's shared app data. |
+| Rewind checkpoints | The oldest settled ones past the 8 GiB budget. This includes checkpoints of removed worktrees and moved branches. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought under it in passes seconds apart. | |
+| Update builds | A private build copy no build used for two weeks. | |
+
+A retired worktree comes back by itself: the next message to its Thread makes it again at its path.
+It returns on its branch, or at its commit if the branch was deleted.
+A checkout of several repositories comes back all or nothing.
+
+Ignored files don't hold a worktree when a build or tool makes them again:
+
+- `dist`, `*.tsbuildinfo`, `__pycache__`, `target`, `.vite`, `.next` and the like;
+- any file with the same bytes as in the main checkout, such as a carried `.env`.
+
+Anything else ignored keeps the worktree.
+
+## Cold, on the cloud plan
+
+Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`usage/cold-records.ts`, below).
+
+A worktree goes to the account when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and the ignored files only it holds. Installs and build output are not captured; they're made again.
+
+The checkpoint is sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The account's own size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message makes the checkout again from its branch and lays the checkpoint back. If the account can't be read, nothing is made and the record waits.
+
+Measured on staging (2026-12-01; a test account with the cloud, a device joined to it, real uploads and downloads):
+
+| What the worktree held | Checkpoint | To the account | Back with the next message |
+| --- | --- | --- | --- |
+| A small change | 66 KB | 0.9–1.0 s | 0.5–0.7 s |
+| 20 MB of new files | 21 MB | 3.3–4.4 s | 1.4–1.6 s |
+| 80 MB of new files | 84 MB | 8.7–8.9 s | 3.9–4.2 s |
+
+Conversation journals stay on the Mac for now; opening a cold Thread reads them as before.
+
+**Whole history to the account.** On the cloud plan every captured session goes to the device's originals, not just the 7-day window's. The window goes first. The rest follows at 2 MiB/s and 20 sessions a minute, one push at a time. It waits on battery, in Low Power Mode, while other work keeps the cores busy, and for as long as the account's Retry-After asks. It resumes after a restart. Settings › Storage shows its progress while it runs.
+
+**Cursor SDK, on every plan.** Each agent keeps only its newest saved conversation (`cursor-sdk-collect.ts`). The space that frees stays in the agent's file for its next steps; once the agent has been idle a day, the file is compacted. An ended Thread's agent goes once Mako's records hold it, read back identically, and comes back with the next message (`restoreKept`).
+
+
+Mako keeps its own copy of every harness transcript (session records).
+History therefore survives when the harness prunes its own files, and that copy is synced to the account.
+
+A Thread quiet past *N* days becomes cold.
+
+Its local copies can go once the account holds them all:
+
+- its records;
+- its conversation journals;
+- its Cursor agent stores;
+- its worktree.
+
+"Holds them" means:
+
+- **Records:** every session's newest capture was pushed whole (`remote_pushed` ≥ the session's newest capture), and the account, asked just before, holds each unit at the store's version and every chunk of its content (`verifyHeld`).
+- **Worktree:** clean and pushed or landed. Otherwise a Git bundle of its unpushed commits and changes (the moves checkpoint) is in the account, verified by its SHA-256.
+
+Sync normally pushes only Threads worked in within 7 days (`SYNC_WINDOW_MS`).
+A Thread about to go cold is pushed first, whatever its age.
+
+**Resuming a cold Thread:**
+
+1. Opening it reads its history from the account, as another device does.
+2. Sending a message first pulls its records back (`RecordSync.pull` from the device's originals).
+3. The harness session is then restored (`RecordStore.restore`, as `restoreKept` does).
+4. The worktree is made again, from its branch or its checkpoint.
+5. The composer shows the steps while they run.
+
+The time target is under 10 s for a Thread with under 50 MB of records.
+
+Without the cloud plan nothing is cold: Mako never deletes the only copy of history.
+
+**Cold records (built).** `usage/cold-records.ts` asks the catalog (`evictCold`) for a cold Thread's sessions, hourly, three Threads at a time:
+
+- A session goes only while its harness's own files are here and the catalog reads it from them, so nothing the person sees changes. One kept only by its records never goes.
+- The store keeps a cold mark (`cold` table: the capture, the native files' stamp, its paths) as it forgets the units; the next repack frees the packs. Its reading copy and restored home go too.
+- The backfill passes a cold session while its stamp is unchanged. A changed file is the Thread at work: it's captured whole and the mark goes.
+- Its harness pruning the files pulls the records back from the device's originals and makes it a finished capture again, listed and restored (`restoreKept`) as before. Without the cloud it stays cold, its mark kept.
+
+## Safety
+
+- Nothing in use, uncommitted, or kept on purpose goes.
+- Nothing unpushed goes, unless a ref of Mako's keeps it (with the person's OK) or the account holds a checkpoint of it.
+- Every store looks at an item again just before removing it. Removal moves the folder aside first, then deletes it.
+- Every removal is logged, and the last ones are listed in Settings › Storage.
+- A cold eviction is reversible from the account.
+- `npx tsx scripts/storage-dry-run.ts` reads a Mac's real stores and prints what each kind holds and what would go. It writes nothing. It judges a Thread's last work by its journals, as the host does, not by when its records were last captured.
+
+## Where each store's rules live
+
+- `workspaces/worktree-retention.ts`, `thread-worktrees.ts`, `worktree-rebuildable.ts`: worktrees.
+- `workspaces/thread-scratch.ts`, `app-data-retention.ts`: scratch and Thread data.
+- `workspaces/snapshot-budget.ts`: rewind checkpoints.
+- `application/local-updates.ts` (`pruneIdleCopies`): update builds.
+- `usage/storage.ts`: Settings › Storage, the low-disk pass, and the collectors.
+- `usage/cold-records.ts`, `SessionCatalog.evictCold`: cold Threads' records.

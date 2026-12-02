@@ -1,3 +1,5 @@
+import type { DeviceTrust, TrustPostAnswer } from "@mako/protocol/device-trust"
+import type { SetupRepository, SetupStatus } from "@mako/protocol/setup-builds"
 import type { LandLeaseAnswer, LandLeaseAsk } from "@mako/protocol/land-lease"
 import { join } from "node:path"
 import type { AutomationCloudApi } from "../workspaces/index.js"
@@ -23,10 +25,13 @@ import type { MoveAnswer, MoveCheckpoint, MoveHandOverRequest, MoveHandOverState
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import type { CloudRepository, GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { CloudCarriedFile } from "../contracts/cloud-carried-files.js"
+import type { VariableListing, VariablePut, VariableScope, VariablesAnswer, VariablesTaken } from "@mako/protocol/variables"
 import type { CommitAuthor } from "../contracts/github-authorship.js"
+import type { CloudConnectionInput } from "../contracts/cloud-access.js"
 import type { CloudAccount as CloudAccountView } from "../contracts/cloud-account.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudSignInHarnessSchema } from "../contracts/cloud-sign-ins.js"
+import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import type { CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState } from "../contracts/cloud-sign-ins.js"
 import type { DiagnosticEvents } from "../contracts/telemetry.js"
@@ -56,7 +61,17 @@ export type AccountListGap = { gap: { after: number; seq: number; why: "skipped"
  */
 export type AccountListNotice = AccountListHeard | "account-changed" | "linked" | AccountListGap
 
+/** The account's skills as a device keeps them in step (`tools/skill-account.ts` names the same shape). */
+export interface SkillAccountStore {
+  list(): Promise<AccountSkillList | undefined>
+  write(skills: AccountSkill[], expected: number): Promise<boolean>
+  put(sha256: string, bytes: Uint8Array): Promise<void>
+  get(sha256: string): Promise<Uint8Array>
+}
+
 export interface CloudAccount {
+  /** The skills that follow the account (`tools/skill-account.ts`), through this device's sign-in. */
+  skills?: SkillAccountStore
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
   githubTokenForDevice?(): Promise<{ token: string; login: string } | null>
   /** Internal control transport; no caller-selected URL or clone authority. */
@@ -94,6 +109,13 @@ export interface CloudAccount {
   askBases(repositories: CloudRepository[]): Promise<void>
   /** How the cloud stands these repositories' bases, without asking for them again; null from a cloud that doesn't say. */
   baseStandings?(repositories: CloudRepository[]): Promise<Array<{ repository: CloudRepository; standing: BaseStanding }> | null>
+  /** A project's cloud snapshot setup (`CloudAccount.setupStatus` and the rest); `status` is null from a cloud that keeps no setup builds. */
+  setupBuilds?: {
+    status(repository: SetupRepository): Promise<SetupStatus | null>
+    log(repository: SetupRepository, build: string): Promise<string>
+    rebuild(repository: SetupRepository): Promise<SetupStatus>
+    test(repository: SetupRepository, ref: string): Promise<SetupStatus>
+  }
   /** This Mac's account as it stands: who, and whether it has the cloud. */
   account?(): Promise<CloudAccountView>
   /** Asks the cloud again what the account has, now: an invite (later a payment) lands at once. */
@@ -136,6 +158,11 @@ export interface CloudAccount {
   deviceOriginals(deviceId: string): Promise<RecordsLink>
   /** A checkpoint kept beside a cloud Thread's records, read whole into `file`. */
   readCheckpoint(threadId: string, sha256: string, file: string): Promise<void>
+  /** A cold Thread's worktree checkpoint, kept beside this device's originals (`CloudAccounts.sendDeviceCheckpoint`). */
+  sendDeviceCheckpoint?(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
+  /** The size the account holds for a device checkpoint's hash; null when it holds none. */
+  deviceCheckpointBytes?(sha256: string): Promise<number | null>
+  readDeviceCheckpoint?(sha256: string, file: string): Promise<void>
   /** A cloud Thread's return to this Mac, step by step (`CloudAccounts.beginReturn` and the rest). */
   beginReturn(threadId: string, move: string, to?: "archive"): Promise<ReturnState>
   releaseReturn(threadId: string, move: string, departure: ReturnDeparture): Promise<ReturnState>
@@ -189,6 +216,12 @@ export interface CloudAccount {
   landLease?(ask: LandLeaseAsk): Promise<LandLeaseAnswer | "unserved">
   /** This Mac's account, while it's signed in. */
   accountId?(): string | undefined
+  /** The account's device trust (`CloudAccounts.deviceTrust`); null from a cloud that keeps none. */
+  deviceTrust?(): Promise<DeviceTrust | null>
+  /** One object for the account's device trust, and its answer (`CloudAccounts.postDeviceTrust`). */
+  postDeviceTrust?(path: string, body: JsonValue, method?: "POST" | "DELETE"): Promise<TrustPostAnswer>
+  /** The cloud this Mac is signed in to, by its origin (`CloudAccounts.cloudOrigin`). */
+  cloudOrigin?(): string | undefined
   /** The account's record of a Fin this Mac placed elsewhere, kept or ended (`CloudAccounts.treeEdge`); `unserved` from a gateway that keeps none. */
   treeEdge?(ask: TreeEdgeAsk): Promise<TreeEdgeAnswer | "unserved">
   /** The person's access choices as the account keeps them, or null from a cloud that doesn't keep them yet. */
@@ -204,6 +237,14 @@ export interface CloudAccount {
     list(repository: string): Promise<CloudCarriedFile[]>
     put(repository: string, file: { path: string; data: Buffer; names: string[] }): Promise<CloudCarriedFile>
     remove(repository: string, path?: string): Promise<string[]>
+  }
+  /** A project's environment variables in the account (`@mako/protocol/variables`): listed by name, written, removed; values only to a Mac turned on for the project. */
+  variables?: {
+    list(repository: string | undefined, thread?: string): Promise<VariablesAnswer | undefined>
+    put(put: VariablePut): Promise<VariableListing>
+    remove(name: string, scope: VariableScope, where: { repository?: string; thread?: string }): Promise<boolean>
+    here(repository: string, on: boolean): Promise<string[]>
+    take(repository: string, thread?: string): Promise<VariablesTaken>
   }
   /** The account's broker, for Setup: what it holds for this person, this device's answer to an ask, a revoke. */
   borrow?: {
@@ -303,8 +344,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   watched,
   media,
   removed,
+  deviceTrust,
 }: {
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
+  /** Device grants here (`DeviceTrustHost`): the account's word that its trust changed, a gap, or a new link. */
+  deviceTrust?: () => { heard(revision?: number): void } | undefined
   secrets: DomainSecrets
   machine: MachineCapability
   emit: (event: HostEvent) => void
@@ -433,6 +477,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         sync?.heard?.(event.revision)
         return
       }
+      // A grant revoked or given, a key added or a pairing's step: read again now, so a revocation is held at once.
+      if (event.type === "device-trust-changed") {
+        deviceTrust?.()?.heard(event.revision)
+        return
+      }
       if (event.type === "recipes-changed") {
         for (const listener of recipeListeners) listener(event.repository)
         return
@@ -448,9 +497,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       preferences?.again()
       cloud.heardFinLimits()
       sync?.heard?.()
+      deviceTrust?.()?.heard()
       for (const listener of recipeListeners) listener()
     },
     onAccountLinked: () => {
+      deviceTrust?.()?.heard()
       // Read once as the link opens; after that, on the account's word (`fins-changed`, `sign-ins-changed`, `recipes-changed`).
       cloud.heardFinLimits()
       sync?.heard?.()
@@ -514,6 +565,12 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:github-token", () => cloud.githubToken())
   methods.handle("mako:github-token-save", (token: string, repository?: string) => cloud.saveGitHubToken(token, repository))
   methods.handle("mako:github-token-remove", () => cloud.removeGitHubToken())
+  // Cloud access: the account's cloud logins, kept by the account; this Mac reads, connects, changes, removes and tests them and keeps none.
+  methods.handle("mako:cloud-access", () => cloud.cloudAccess())
+  methods.handle("mako:cloud-access-connect", (target: CloudConnectionInput) => cloud.connectCloudAccess(target))
+  methods.handle("mako:cloud-access-save", (id: string, target: CloudConnectionInput) => cloud.saveCloudAccess(id, target))
+  methods.handle("mako:cloud-access-remove", (id: string) => cloud.removeCloudAccess(id))
+  methods.handle("mako:cloud-access-test", (id: string, repository?: string) => cloud.testCloudAccess(id, repository))
   // Who cloud commits and pull requests are authored as: the person or Mako's bot, kept by the account.
   methods.handle("mako:github-authorship", () => cloud.githubAuthorship())
   methods.handle("mako:github-access", (repository: string) => cloud.githubAccess(repository))
@@ -525,6 +582,12 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:cloud-sign-ins-share", (sharing: boolean) => sync?.share(sharing) ?? unsharable())
   methods.handle("mako:cloud-sign-ins-take", (harness: string) => sync?.take(CloudSignInHarnessSchema.parse(harness)) ?? unsharable())
   return {
+    skills: {
+      list: () => cloud.skillList(),
+      write: (skills, expected) => cloud.writeSkillList(skills, expected),
+      put: (sha256, bytes) => cloud.putSkillFile(sha256, bytes),
+      get: (sha256) => cloud.skillFile(sha256),
+    },
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     token: () => cloud.optionalConnectionToken(),
     gateway: () => cloud.gateway(),
@@ -543,6 +606,12 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     createThread: (threadId, repository, options) => cloud.createThread(threadId, repository, options),
     askBases: (repositories) => cloud.askBases(repositories),
     baseStandings: (repositories) => cloud.baseStandings(repositories),
+    setupBuilds: {
+      status: (repository) => cloud.setupStatus(repository),
+      log: (repository, build) => cloud.setupLog(repository, build),
+      rebuild: (repository) => cloud.setupRebuild(repository),
+      test: (repository, ref) => cloud.setupTest(repository, ref),
+    },
     account: () => cloud.ready(),
     checkPlan: () => cloud.checkPlan(),
     signIns: async () => sync?.current(),
@@ -558,6 +627,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     deviceRecords: (deviceId) => cloud.deviceRecords(deviceId),
     deviceOriginals: (deviceId) => cloud.deviceOriginals(deviceId),
     readCheckpoint: (threadId, sha256, file) => cloud.readCheckpoint(threadId, sha256, file),
+    sendDeviceCheckpoint: (checkpoint, file) => cloud.sendDeviceCheckpoint(checkpoint, file),
+    deviceCheckpointBytes: (sha256) => cloud.deviceCheckpointBytes(sha256),
+    readDeviceCheckpoint: (sha256, file) => cloud.readDeviceCheckpoint(sha256, file),
     beginReturn: (threadId, move, to) => cloud.beginReturn(threadId, move, to),
     releaseReturn: (threadId, move, departure) => cloud.releaseReturn(threadId, move, departure),
     cancelReturn: (threadId, move, reason) => cloud.cancelReturn(threadId, move, reason),
@@ -591,6 +663,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     holdsLandLeases: () => cloud.holdsLandLeases(),
     landLease: (ask) => cloud.landLease(ask),
     accountId: () => cloud.accountId(),
+    deviceTrust: () => cloud.deviceTrust(),
+    postDeviceTrust: (path, body, method) => cloud.postDeviceTrust(path, body, method),
+    cloudOrigin: () => cloud.cloudOrigin(),
     accessChoices: () => cloud.accessChoices(),
     chooseAccess: (choices, fill) => cloud.chooseAccess(choices, fill),
     preferences: () => cloud.preferences(),
@@ -599,6 +674,13 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       list: (repository) => cloud.carriedFiles(repository),
       put: (repository, file) => cloud.putCarriedFile(repository, file),
       remove: (repository, path) => cloud.removeCarriedFiles(repository, path),
+    },
+    variables: {
+      list: (repository, thread) => cloud.variables(repository, thread),
+      put: (put) => cloud.putVariable(put),
+      remove: (name, scope, where) => cloud.removeVariable(name, scope, where),
+      here: (repository, on) => cloud.variablesHere(repository, on),
+      take: (repository, thread) => cloud.takeVariables(repository, thread),
     },
     borrow: {
       snapshot: (since) => cloud.borrowSnapshot(since),

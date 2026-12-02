@@ -3,6 +3,7 @@ import { hostSpawnTree, closeHostChild, endHostChildWithParent } from "../base/h
 import type { ChildProcess, ChildProcessWithoutNullStreams, SpawnOptions } from "node:child_process"
 import { statSync } from "node:fs"
 import { hostWarn } from "../base/host-log.js"
+import { errorMessage } from "../base/error-message.js"
 import { onWindows } from "../base/platform.js"
 import { signalProcessTree } from "../base/process-tree.js"
 import { trackProviderPid, untrackProviderPid } from "../base/provider-children.js"
@@ -126,8 +127,28 @@ export function endProviderProcess(child: ChildProcess, first: "input" | "SIGTER
 /** `endProviderProcess` for what holds a place on the process: resolves only once it's gone, and rejects when it can't say so. */
 export async function closeProviderProcess(child: ChildProcess, first: "input" | "SIGTERM" = "SIGTERM", graceMs = END_GRACE_MS): Promise<void> {
   if (await endProviderProcess(child, first, graceMs) === "outlived") throw new ProviderProcessOutlivedError(child.pid)
-  await closeHostChild(child)
+  // The provider itself has ended, so nothing of it writes its session any more: what it left in its process group (a
+  // tool's helper, a server a command started) is reaped from here on and never holds the session. A cleanup that
+  // failed refused the close, so a Fin whose harness had run out couldn't move to another one (2026-11-30).
+  await closeHostChild(child).catch((error: Error) => {
+    hostWarn("provider", "a provider's process ended, and what it left behind is still being ended", { pid: child.pid ?? "", error: errorMessage({ error }) })
+    reapLater(child, 1)
+  })
 }
+
+/** Ends what an ended provider left in its group, again a little later; a few tries, each in the log when it fails. */
+function reapLater(child: ChildProcess, attempt: number): void {
+  const timer = setTimeout(() => {
+    void closeHostChild(child).catch((error: Error) => {
+      if (attempt < REAP_ATTEMPTS) reapLater(child, attempt + 1)
+      else hostWarn("provider", "an ended provider's leftover processes couldn't be ended", { pid: child.pid ?? "", attempts: attempt, error: errorMessage({ error }) })
+    })
+  }, REAP_RETRY_MS * attempt)
+  timer.unref()
+}
+
+const REAP_RETRY_MS = 5_000
+const REAP_ATTEMPTS = 3
 
 /** How long a provider gets to end at each request before the next, harder one. */
 const END_GRACE_MS = 2_000

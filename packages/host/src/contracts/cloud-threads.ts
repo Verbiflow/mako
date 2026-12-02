@@ -113,6 +113,12 @@ export type MoveSent = { bytes: number; of: number }
 export type ThreadHandOff = { why: "asked" | "quit" | "sleep" | "shutdown"; releaseBy?: number }
 
 /**
+ * Where a move the person asked for goes when it isn't the cloud's machines: one of their own machines that runs cloud
+ * Threads (Settings › Devices' "Run cloud Threads here"), by its device ID.
+ */
+export type MoveTarget = { device: string }
+
+/**
  * How long a shutdown is held for its handoff: the desktop app delays the shutdown while the host answers
  * (`machineLeaving`), and the host's own stop waits for what's still under way as long again at most.
  */

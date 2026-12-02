@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
@@ -11,6 +11,7 @@ import {
   apexDigest,
   apexDescription,
   apexNoteLine,
+  gatherNeedsConfirm,
   asksNobody,
   descriptionParts,
   descriptionRefusal,
@@ -200,7 +201,8 @@ try {
     },
     agents: () => ({
       roster: () => fins,
-      isApex: () => false,
+      // A Thread that leads Fins without a profile is an Apex by them (`Agents.isApex`).
+      isApex: (conversation: string) => [...conversationOf].some(([thread, each]) => each === conversation && store.edges().children(thread).length > 0),
       conversationFor: (thread: string) => conversationOf.get(thread),
       membersChanged: () => {},
     }),
@@ -222,12 +224,13 @@ try {
   }
   const service = new Apexes(deps)
 
-  // A new Apex: its profile, its title and its plan, before it runs; a repeat of the key is the same Apex.
+  // A new Apex: its profile and its title, before it runs; a repeat of the key is the same Apex.
   const created = await service.create({ name: "Mobile", description: "The iOS and Android apps\nCovers: apps/mobile.\nNot: the API (Backend).", cwd: folder, harness: "claude", clientKey: "k1" }, "person")
   const mobile = accepted(created)
   assert.equal(store.apex(mobile.thread)?.name, "Mobile")
   assert.equal(store.thread(ThreadIdSchema.parse(mobile.thread))?.title, "Mobile", "its Thread is named for it")
-  assert.equal(readFileSync(join(root, "user", "apexes", mobile.thread, "PLAN.md"), "utf8"), seedPlan("Mobile", "The iOS and Android apps"))
+  // No placeholder notes: a plan of empty headings said nothing, and read to the person as an empty file. It writes its own at its first task.
+  assert.equal(existsSync(join(root, "user", "apexes", mobile.thread)), false, "making one writes no notes file")
   assert.equal(submitted.length, 0, "making an Apex runs no turn")
   assert.deepEqual(worktreeStarts, [mobile.conversation], "it starts in its own worktree: its integration branch, the person's checkout left theirs")
   assert.equal(store.apex(mobile.thread)?.owner?.kind, "person", "it is the person's, a seam for teams")
@@ -295,6 +298,10 @@ try {
   const resaved = service.memoryAct(caller, { scope: "folder", topic: "tests", lesson: "Run npm test -w app first.", clientKey: "m2" })
   assert.equal(accepted(resaved).replaced, true)
   assert.equal(service.personLayers(folder).memories.length, 1)
+  // One folder however it's spelled: through a symlink (macOS's /tmp is /private/tmp), its lessons are the same ones.
+  const alias = join(root, "app-link")
+  symlinkSync(folder, alias)
+  assert.equal(service.personLayers(alias).memories.length, 1, "the folder's lessons, spelled another way")
   assert.match(service.standing(mobile.conversation, new Set())["rules:folder"]!, /Run npm test -w app first/)
 
   // Gathering: one moves in; every refusal reads in Mako's words.
@@ -302,6 +309,7 @@ try {
   const wide = thread("claude", folder, "Refresh icons", "full")
   const far = thread("claude", elsewhere, "Other folder work")
   const gone = thread("claude", folder, "Old spike")
+  const spelled = thread("codex", alias, "Same folder spelled another way")
   archived.add(gone.conversation)
   const docs = accepted(await service.create({ name: "Docs", description: "Public docs and the API reference\nNot: the apps (Mobile).", cwd: folder, harness: "claude", clientKey: "d" }, "person"))
   const briefing = service.standing(mobile.conversation, new Set())["apex-system"]!
@@ -314,11 +322,14 @@ try {
   assert.deepEqual(result.stayed.map((each) => each.refused), ["access-wider", "other-folder", "archived", "is-apex", "self", "not-found"])
   const words = Object.fromEntries(result.stayed.map((each) => [each.refused, each.why]))
   assert.equal(words["access-wider"], "“Refresh icons” runs on Full access, more than Mobile's Auto. Moving it in lowers it to Auto.")
-  assert.equal(words["other-folder"], "“Other folder work” works in other, and Mobile's Fins stay in app.")
+  assert.equal(words["other-folder"], "“Other folder work” is in other, and Mobile works in app. Moved in, Mobile and its Fins can read it; it keeps working in other.")
   assert.equal(words.archived, "“Old spike” is archived. Restore it first, then move it in.")
   assert.equal(words["is-apex"], "“Docs” is an Apex itself. An Apex doesn't work for another: message it instead.")
-  assert.ok(result.stayed.find((each) => each.refused === "access-wider")?.confirmable)
-  assert.match(submitted.at(-1)!.text, /fin:fix-login-crash \(“Fix the login crash”\) joined your Shiver/, "the Apex hears who joined, as Mako's note")
+  assert.ok(result.stayed.find((each) => each.refused === "access-wider")?.confirmable, "less access can be confirmed past")
+  assert.ok(result.stayed.find((each) => each.refused === "other-folder")?.confirmable, "another project can be confirmed past")
+  // Only a move that changes who reads it is the person's to confirm: another project, never less access alone.
+  assert.deepEqual(result.stayed.filter(gatherNeedsConfirm).map((each) => each.refused), ["other-folder"])
+  assert.match(submitted.at(-1)!.text, /fin:fix-login-crash \(“Fix the login crash”\) joined your Shiver\. The person moved it in with its history, and its turns report to you from now on\./, "the Apex hears who joined, as Mako's note")
   assert.equal(submitted.at(-1)!.actor?.kind, "service")
   assert.equal(apexNoteLine(submitted.at(-1)!.text), "Fix the login crash joined the Shiver", "the person reads it as a line")
   const confirmed = accepted(await service.gather(mobile.thread, [wide.thread], true, "person"))
@@ -331,6 +342,46 @@ try {
   const handed = await service.hand(mobile.thread, plain.thread, "Docs", false)
   assert.ok(!("refused" in handed))
   assert.equal(store.edges().of(plain.thread)?.parent, docs.thread)
+
+  assert.deepEqual(accepted(await service.gather(docs.thread, [spelled.thread], false, "person")).moved.map((each) => each.thread), [spelled.thread], "a Thread in the same folder spelled another way isn't another folder's")
+
+  // Another project, once confirmed: it keeps its folder, and its Apex hears where it works.
+  const across = thread("claude", elsewhere, "Shared login helper")
+  const notes = submitted.length
+  assert.equal(accepted(await service.gather(docs.thread, [across.thread], false, "person")).stayed[0]?.refused, "other-folder")
+  assert.equal(submitted.length, notes, "asked, nothing moved and nobody was told")
+  assert.deepEqual(accepted(await service.gather(docs.thread, [across.thread], true, "person")).moved.map((each) => each.thread), [across.thread])
+  assert.match(submitted.at(-1)!.text, /fin:shared-login-helper \(“Shared login helper”\) joined your Shiver\..* works in other, another project: its files are there, not in yours\./)
+
+  // A Thread that leads Fins without a profile takes Threads too, named by its Thread's title.
+  const lead = thread("codex", folder, "Checkout rewrite")
+  const stray = thread("codex", folder, "Cart totals bug")
+  const notLed = await service.gather(lead.thread, [stray.thread], false, "person")
+  assert.ok("refused" in notLed && notLed.refused === "not-apex", "a Thread leading no Fin isn't an Apex")
+  const tax = thread("codex", folder, "Checkout tax rounding")
+  store.keepEdge({ child: ThreadIdSchema.parse(tax.thread), parent: ThreadIdSchema.parse(lead.thread), parentSession: store.journalPlacement(lead.conversation)!.session, name: "tax", role: "worker", origin: "started", asked: { brief: { objective: "Round tax per line" } }, op: "start:tax", startedBy: store.person(), createdAt: now() })
+  const ledMove = accepted(await service.gather(lead.thread, [stray.thread], false, "person"))
+  assert.deepEqual(ledMove.moved.map((each) => each.thread), [stray.thread], "one that leads a Fin takes it")
+  assert.equal(submitted.at(-1)!.conversation, lead.conversation, "and hears who joined")
+
+  // Remove from Apex: back to a Thread of its own, its Apex told once; moved in again, it's news again.
+  const released = service.release(stray.thread)
+  assert.ok("released" in released && released.released.apex === lead.thread)
+  assert.equal(store.edges().of(stray.thread), undefined, "its edge is gone")
+  assert.match(submitted.at(-1)!.text, /fin:cart-totals-bug \(“Cart totals bug”\) left your Shiver\. The person took it out/)
+  assert.equal(apexNoteLine(submitted.at(-1)!.text), "Cart totals bug left the Shiver")
+  const twiceOut = service.release(stray.thread)
+  assert.ok("refused" in twiceOut && twiceOut.refused === "not-fin", "taken out twice, the second finds no Fin")
+  const told = submitted.length
+  accepted(await service.gather(lead.thread, [stray.thread], false, "person"))
+  assert.equal(submitted.length, told + 1, "moved in again, the Apex hears it again")
+  // A Fin the Apex started leaves too; a harness's own subagent never does.
+  assert.ok("released" in service.release(tax.thread), "a started Fin leaves")
+  const inner = thread("codex", folder, "Explore subagent")
+  store.keepEdge({ child: ThreadIdSchema.parse(inner.thread), parent: ThreadIdSchema.parse(lead.thread), parentSession: store.journalPlacement(lead.conversation)!.session, name: "explore", role: "worker", origin: "discovered", asked: { brief: { objective: "Explore" } }, op: "found:explore", startedBy: store.person(), createdAt: now() })
+  const stays = service.release(inner.thread)
+  assert.ok("refused" in stays && stays.refused === "in-process")
+  assert.ok(store.edges().of(inner.thread), "it stays its Apex's")
 
   // Listed for every other device, on the row of its own conversation alone: its name, purpose and plan as they
   // stand, said again whole as any of them changes, and when (`at`), so the account keeps the newer of two.
@@ -409,7 +460,7 @@ try {
   const reopened = new ThreadStore(join(root, "threads.sqlite"), { now })
   assert.deepEqual(reopened.apexes().map((apex) => apex.name).sort(), ["Docs", "Other folder work", "Phones", "Release"])
   reopened.close()
-  console.log("apexes: plan, digest, layers, create, listing, promote, demote, gather, hand, rules and lessons hold")
+  console.log("apexes: plan, digest, layers, create, listing, promote, demote, gather, hand, release, rules and lessons hold")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

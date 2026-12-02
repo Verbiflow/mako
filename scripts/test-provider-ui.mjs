@@ -117,7 +117,7 @@ async function review() {
   )
   await until("document.body.textContent.includes('2.0.1')")
   assert.equal(
-    await evaluate("document.querySelectorAll('[role=list]').length"),
+    await evaluate("document.querySelectorAll('[role=list][aria-label=\"Agent connections\"]').length"),
     1
   )
   assert.equal(
@@ -158,7 +158,7 @@ async function review() {
   await until("document.querySelector('#provider-opencode-accounts')?.textContent.includes('opencode auth login')")
   assert.equal(await evaluate("document.querySelector('#provider-opencode-accounts').textContent.includes('/Users/developer/.opencode/bin/opencode')"), false, "a path is a detail")
   assert.equal(
-    await evaluate("document.querySelectorAll('[role=list]').length"),
+    await evaluate("document.querySelectorAll('[role=list][aria-label=\"Agent connections\"]').length"),
     1
   )
   await evaluate(
@@ -221,12 +221,12 @@ async function review() {
   await click("Install")
   await until(`document.querySelector('[aria-label="Devin installation"][aria-busy="true"]') !== null`)
   await screenshot("agents-installing.png")
-  await until(`${devinRow}.textContent.includes("Install failed: The download didn't get through. Check the connection.")`)
+  await until(`${devinRow}.textContent.includes("The install didn't finish: The download didn't get through. Check the connection.")`)
   assert.equal(await evaluate(`[...${devinRow}.querySelectorAll('button')].some(b => b.textContent.trim() === 'Retry')`), true)
   await screenshot("agents-install-failed.png")
   await click("Retry")
   await until(`${devinRow}.textContent.includes('3000.14.30821') && ${devinRow}.textContent.includes('Installed')`)
-  assert.equal(await evaluate(`${devinRow}.textContent.includes('Install failed')`), false)
+  assert.equal(await evaluate(`${devinRow}.textContent.includes("The install didn't finish")`), false)
   // Installed, the row opens on its sign-in.
   await until(`document.querySelector('#provider-devin-accounts')?.textContent.includes('No Devin account yet.')`)
   assert.equal(await evaluate(`[...document.querySelectorAll('#provider-devin-accounts button')].some(b => b.textContent.trim() === 'Sign in')`), true, "sign-in is offered right after the install")

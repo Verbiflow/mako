@@ -154,6 +154,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string } = 
   const steps: ThreadReturnStep[] = []
   const released: string[] = []
   const captured: Array<[string, string]> = []
+  const capturedWithin: string[] = []
   /** The cloud Thread's conversations, as this Mac follows them: the one that moved, and any begun there. */
   // The conversation that moved runs in the mode the person switched it to there.
   const there: Array<{ conversationId: string; harness: string; nativeId: string | undefined; mode?: string }> = [{ conversationId: conversation, harness: "codex", nativeId: "n-1", mode: "access:full" }]
@@ -249,7 +250,10 @@ function setup(name: string, options: { worktree?: boolean; branch?: string } = 
       },
       threadConversations: () => there,
     },
-    capture: async (conversationId, path) => void captured.push([conversationId, path]),
+    capture: async (conversationId, path, within) => {
+      captured.push([conversationId, path])
+      capturedWithin.push(within)
+    },
     step: (_conversationId, _move, step) => steps.push(step),
     rememberMode: (harness, nativeId, modeId) => void remembered.push([harness, nativeId, modeId]),
     worktrees: owner,
@@ -302,7 +306,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string } = 
     step: (step) => archiveSteps.push(step),
   })
   return {
-    returns: make(), fresh: make, archives, archiveSteps, account, there, remembered, cloud, conversation, checkout, project, remote, folder, steps, released, captured, state, files, device, cloudThread, threads, thread: placed.thread, session: placed.session, tab, fork, handoff,
+    returns: make(), fresh: make, archives, archiveSteps, account, there, remembered, cloud, conversation, checkout, project, remote, folder, steps, released, captured, capturedWithin, state, files, device, cloudThread, threads, thread: placed.thread, session: placed.session, tab, fork, handoff,
     owner, machine, callThread, forward, sentNow,
     setRestored: (next: ReceivedRecords["restored"]) => (restored = next),
     failReceive: (error: Error) => (receiveFails = error),
@@ -745,6 +749,7 @@ try {
     const depart = s.cloud.calls.find((call) => call.channel === "mako:move-depart")
     assert.deepEqual(DepartAskSchema.parse(depart?.args[0]).conversations, [s.conversation, tab.conversationId, forked.conversationId], "the machine packs every conversation the Thread has there")
     assert.deepEqual(s.captured, [[tab.conversationId, "/claude/n-2.jsonl"], [forked.conversationId, "/codex/n-3.jsonl"]], "each begun there gets its journal here from its records")
+    assert.deepEqual(s.capturedWithin, [s.checkout, s.checkout], "in the Thread's folder here, whatever folder its machine named")
     assert.ok(s.cloud.calls.some((call) => call.channel === "mako:live-snapshot" && call.args[0] === forked.conversationId), "a fork this Mac never heard name its session is asked of the machine, not left behind")
     assert.ok(!s.captured.some(([id]) => id === unsent.conversationId), "one the machine never started brings nothing")
     for (const session of [s.session, tab.session, forked.session, empty.session, unsent.session]) assert.equal(s.threads.execution(session)?.state, "here", "no Session left owned by a machine that ends")

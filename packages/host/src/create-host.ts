@@ -1,3 +1,4 @@
+import { readOnlyHostCalls } from "./contracts/host-call-policy.js"
 import { HostStopping } from "./base/host-stopping.js"
 import { onWindows } from "./base/platform.js"
 import { ExecutableTrust } from "./base/executable-trust.js"
@@ -7,7 +8,7 @@ import { lstat, mkdir, unlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import type { HostConfig } from "./host-config.js"
-import { HostMethods, publishHostPipe, retractHostPipe, runtimeIdentity, runtimeInfo, runtimeLocation, startWebHost } from "./transport/index.js"
+import { HostMethods, peerMatters, peerRefusal, publishHostPipe, retractHostPipe, runtimeIdentity, runtimeInfo, runtimeLocation, SocketPeers, startWebHost } from "./transport/index.js"
 import { ensurePrivateDirectory } from "./base/private-directory.js"
 import { makoLocalFolder } from "./base/kept-pipe.js"
 import { HostJobs, type JobDemand } from "./base/host-jobs.js"
@@ -159,6 +160,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
     nothingShownHere: () => core.current() !== undefined && control.started() === undefined,
     knownUnloaded: (channel, args) => (control.started() === undefined ? core.current()?.knownWithoutControl(channel, args) : undefined),
     work: loop,
+    held: (channel, args) => machine?.held(channel, args, readOnlyHostCalls),
   })
   const terminals: Domain<TerminalClients> = domains.declare("terminals", {
     load: "on-demand",
@@ -272,10 +274,11 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
         build: runtimeBuild(environment),
         dataRoot: environment.dataRoot,
         installSignIns: async (signIns, secrets) => (await core.load("the machine's sign-ins")).installCloudSignIns(signIns, { home: homedir(), secrets }),
-        openWorkspace: async (path) => (await core.load("the machine's workspace")).openMachineWorkspace(path),
+        openWorkspace: async (path, folder) => (await core.load("the machine's workspace")).openMachineWorkspace(path, folder),
         carriedFiles: (files) => void core.load("the machine's carried files").then((loaded) => loaded.machineCarriedFiles(files)),
         workspaceFailed: (problem, reason) => void core.load("the machine's workspace").then((loaded) => loaded.machineWorkspaceFailed(problem, reason)),
-        prepareFolder: async (path) => (await core.load("prepare a base's folder")).prepareFolder(path),
+        prepareFolder: async (path, setup) => (await core.load("prepare a base's folder")).prepareFolder(path, setup),
+        refresh: async (path, why) => (await core.load("refresh the workspace")).refreshMachine(path, why),
         prefetchStart: async (harness) => (await core.load("run a start ahead")).prefetchStart(harness),
         prefetchSignedIn: async (harness) => (await core.load("run a start's sign-in stage ahead")).prefetchSignedIn(harness),
         work: () => core.current()?.work() ?? [],
@@ -303,9 +306,21 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
         artifacts: () => core.current()?.machineArtifacts?.state(),
       })
     }
+    const peers = new SocketPeers()
     web = await listen(config, methods, fixtureDesk ? undefined : secrets.handover, { domains, jobs, subscribed, loop }, {
       outlet: machine && ((channel, event) => machine?.event(channel, event)),
       madeDirectory: () => { runtimeDirectoryMade = true },
+      peerGate: async (socket, channel, args) => {
+        if (!peerMatters(channel)) return
+        const peer = await peers.of(socket)
+        // Before the core has loaded no harness runs here, so no caller is a Thread's agent of this host.
+        const loaded = core.current()
+        if (!peer || !loaded) return
+        const refusal = peerRefusal(channel, args, loaded.peerAgents(peer.lineage), (session) => loaded.conversationOfSession(session))
+        if (!refusal) return
+        hostWarn("socket", "refused a call from a Thread's agent", { channel, pid: peer.pid })
+        throw new Error(refusal)
+      },
       file: async (request, client) => {
         const done = loop.begin("a file preview")
         try {
@@ -430,6 +445,7 @@ interface ListenHandlers {
   disconnected(client: string): void
   desktop: Parameters<typeof startWebHost>[7]
   outlet?: Parameters<typeof startWebHost>[10]
+  peerGate?: Parameters<typeof startWebHost>[13]
   /** The socket's folder wasn't there and this start made it. */
   madeDirectory(): void
 }
@@ -490,7 +506,8 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     subscribed,
     handlers.outlet,
     (args, client) => methods.invokeVideo(args, client),
-    pipe?.proof
+    pipe?.proof,
+    handlers.peerGate
   )
   // Clients find this start's pipe, and its secret, only now that it listens; a launcher waiting reads it next.
   if (pipe) publishHostPipe(config.runtimeDirectory, pipe)

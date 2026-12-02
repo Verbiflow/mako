@@ -60,6 +60,8 @@ export type PaletteIcon =
   | { kind: "fin"; harness?: string; state: "idle" | "needs" | "working" | "failed" | "unread" }
   | { kind: "glyph"; name: GlyphName }
   | { kind: "file"; path: string }
+  /** A project's own icon (`project-icons.ts`). */
+  | { kind: "project"; name: string; path: string }
 
 export type GlyphName = "action" | "project" | "pull" | "pull-merged" | "pull-closed" | "automation" | "setting" | "model" | "agent" | "inbox" | "new"
 

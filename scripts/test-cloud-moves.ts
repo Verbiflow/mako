@@ -53,7 +53,7 @@ let clock = 1_000
 
 /** The gateway as a move sees it: checkpoints by hash, records sent, and one answer per move, the first. */
 class Gateway {
-  readonly made: Array<{ threadId: string; folder: string | undefined; harness: string | undefined }> = []
+  readonly made: Array<{ threadId: string; folder: string | undefined; harness: string | undefined; placeOn?: string }> = []
   readonly checkpoints = new Map<string, number>()
   /** Each checkpoint the move asked the cloud about, by its hash: whether it keeps it, and its bytes if not. */
   readonly asked: string[] = []
@@ -125,7 +125,7 @@ function setup(name: string, options: { worktree?: boolean; harnesses?: CloudMov
     },
     deviceId: async () => randomUUID(),
     createThread: async (threadId, _repository, making) => {
-      gateway.made.push({ threadId, folder: making?.folder, harness: making?.harness })
+      gateway.made.push({ threadId, folder: making?.folder, harness: making?.harness, ...making?.placeOn && { placeOn: making.placeOn } })
       return { ready: false }
     },
     askBases: async () => undefined,
@@ -344,6 +344,17 @@ try {
     assert.equal(s.gateway.calls.filter((call) => call.channel === "mako:live-start").length, 1)
   }
 
+  // To one of the person's own machines: its cloud Thread is made on that device, never one kept ready in the cloud.
+  {
+    const s = setup("to-a-machine", { ready: { cloudThread: "t-ready000000000d" } })
+    const device = randomUUID()
+    const outcome = await s.moves.move(s.conversation, move(), undefined, { to: { device } })
+    assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
+    assert.notEqual(outcome.kind === "moved" && outcome.cloudThread, "t-ready000000000d", "not the cloud's Thread kept ready")
+    assert.deepEqual(s.gateway.made.map((made) => made.placeOn), [device], "made on the device, by its ID")
+    assert.deepEqual(s.gateway.made.map((made) => made.folder), [s.checkout], "named with this Mac's folder, which the device's slot reads as its own clone")
+  }
+
   // A move that throws after the release (following it here failed) sends no last step, and still says it stopped
   // running here, so no list keeps the Thread moving with Move to the cloud hidden.
   {
@@ -413,10 +424,12 @@ try {
   // again; one it heard a change in, or lost events for, is.
   {
     let reads = 0
+    let carries = 0
     const counted = new Git()
     const run = counted.run.bind(counted)
     counted.run = (options) => {
       if (options.args.includes("add") && options.args.includes("--all")) reads++
+      if (options.args.includes("update-index") && options.args.includes("--index-info")) carries++
       return run(options)
     }
     const history = (heard: { paths: string[]; lost: string[] }) => ({ mark: async () => ({ id: "1", at: "1" }), since: async () => ({ ...heard, ignored: [] }) })
@@ -424,10 +437,19 @@ try {
       const s = setup(name, { make: (base) => ({ ...base, git: counted, fileHistory: () => history({ paths: [...heard.paths], lost: [...heard.lost] }) }) })
       assert.equal((await s.moves.move(s.conversation, move())).kind, "moved", name)
       assert.ok(reads >= 1, `${name}: read ahead`)
-      if (after === 0) assert.equal(reads, 1, `${name}: not read again after the release`)
-      else assert.equal(reads, 2, `${name}: read again after the release`)
+      // Heard or lost: read again before the release (the change goes ahead) and after it.
+      if (after === 0) assert.equal(reads, 1, `${name}: not read again before or after the release`)
+      if (after === 0) assert.equal(carries, 1, `${name}: its carry made once, ahead, and not again`)
+      else assert.equal(reads, 3, `${name}: read again before and after the release`)
       reads = 0
+      carries = 0
     }
+    // A history that doesn't answer (fseventsd minutes behind) is waited on half a second, then Git reads it.
+    const stuck = setup("quiet-stuck", { make: (base) => ({ ...base, git: counted, fileHistory: () => ({ mark: async () => ({ id: "1", at: "1" }), since: () => new Promise<never>(() => undefined) }) }) })
+    const began = Date.now()
+    assert.equal((await stuck.moves.move(stuck.conversation, move())).kind, "moved", "quiet-stuck")
+    assert.equal(reads, 3, "quiet-stuck: read again before and after the release")
+    assert.ok(Date.now() - began < 30_000, "and the move didn't wait on the history")
   }
 
   // A Thread in a tree of agents moves only when that wouldn't cut the tree (`treeCut`). A Fin stays where its Apex is,

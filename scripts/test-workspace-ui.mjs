@@ -321,6 +321,9 @@ async function checkWindow() {
   // The desk is up when its rail's top rows are (#337 replaced the "Thread view" group with them).
   await until(`document.querySelector('nav[data-rail-top]') !== null`)
   assert.notEqual(await evaluate(`import('/src/state/session.ts').then(({store}) => store.get().meta?.cwd)`), "/Users/you/api")
+  // A folder's actions are its header's, in the rail organised by project.
+  await evaluate(`import('/src/state/prefs.ts').then(({setPref}) => setPref('railGrouping', 'project'))`)
+  await until(`document.querySelector('[data-folder-toggle]') !== null`)
   // A folder's actions join its row under the pointer, as they do for a person.
   const newThreadIn = async (folder) => {
     const action = `button[aria-label="New thread in ${folder}"]`

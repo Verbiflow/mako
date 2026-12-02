@@ -10,8 +10,9 @@ import { classifyProviderFailure, type ProviderFailureKind } from "../contracts/
 export { declareTelemetryMethods } from "./telemetry-methods.js"
 export { declareStorageMethods } from "./storage-methods.js"
 export { declareFootprintMethods, readProcessTable, type ProcessRow } from "./mako-footprint.js"
-export { MakoStorage, type HarnessStorage, type StorageReclaimer } from "./storage.js"
-export { LeftoverFiles, RecordRepacks } from "./storage-collectors.js"
+export { MakoStorage, type CollectContext, type EndedSession, type HarnessStorage, type StorageReclaimer } from "./storage.js"
+export { ColdRecords, type ColdRecordsDeps, type ColdSession } from "./cold-records.js"
+export { LeftoverFiles, RecordRepacks, UpdateBuildCopies } from "./storage-collectors.js"
 export { declareCloudAccountMethods, type CloudAccount } from "./cloud-account-methods.js"
 export { LEND_BEAT_MS, Lending } from "./lending.js"
 export { describeThisDevice } from "./device-description.js"
@@ -22,6 +23,8 @@ export { MachineWorkspace, WORKSPACE_RETRY_MS, type MachineWorkspaceOutcome } fr
 export const loadDeviceCommands = () => import("./device-cli.js")
 export { MachineSetups, hostBuildCheckout, machineSetupCache } from "./machine-setup.js"
 export { declareMachineSetupMethods } from "./machine-setup-methods.js"
+export { DeviceSlots } from "./device-slots.js"
+export { declareDeviceSlotMethods, declareMachineThreadsChoice } from "./device-slot-methods.js"
 /** `mako-host machine`, loaded only for it. */
 export const loadMachineSetupCommand = () => import("./machine-setup-cli.js")
 /** A cloud machine's runtime, loaded only by a host its machine's agent started. */

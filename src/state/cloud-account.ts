@@ -26,6 +26,7 @@ type Action =
   | "sign-out"
   | "devices"
   | `remove:${string}`
+  | `threads:${string}`
   | "browsers"
   | `end-browser:${string}`
   | "end-browsers"
@@ -132,6 +133,17 @@ export const cloudAccount = {
     run(`take-back:${harness}:${deviceId}`, async () => {
       await getMako().cloudSignInTakeBack(harness, deviceId)
       await cloudAccount.loadHolders()
+    }),
+
+  /**
+   * "Run cloud Threads here" on another of the person's machines: said to its host, which says it again on its link;
+   * the list is read again once the account has heard it.
+   */
+  setDeviceThreads: (id: string, on: boolean) =>
+    run(`threads:${id}`, async () => {
+      await getMako().deviceThreadsSet(id, on)
+      cloudAccountStore.set((state) => (state.devices ? { devices: { ...state.devices, list: state.devices.list.map((device) => (device.id === id && device.link ? { ...device, link: { ...device.link, threads: on ? "on" : "off" } } : device)) } } : state))
+      await cloudAccount.loadDevices()
     }),
 
   removeDevice: (id: string) =>

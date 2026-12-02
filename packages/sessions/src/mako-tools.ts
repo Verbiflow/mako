@@ -49,6 +49,8 @@ const Json = z.json()
 type JsonValue = z.infer<typeof Json>
 const Fields = z.record(z.string(), Json)
 type Fields = z.infer<typeof Fields>
+/** What an `agents_status` answer's counts say of how many Fins there are. */
+const StatusCountSchema = z.looseObject({ total: z.number().int().nonnegative() })
 
 interface Read {
   args: Fields
@@ -223,6 +225,13 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
       if (scope === "apexes") return { verb: READ, what: "other Apexes" }
       const children = answer?.["children"]
       return { verb: READ, what: "Fins", ...Array.isArray(children) && { done: count(children.length, "Fin", "Fins") } }
+    },
+  }],
+  ["agents_status", {
+    group: "agents",
+    say: ({ answer }) => {
+      const total = StatusCountSchema.safeParse(answer?.["fins"]).data?.total
+      return { verb: READ, what: "how the Fins stand", ...total !== undefined && { done: `how ${count(total, "Fin", "Fins")} ${total === 1 ? "stands" : "stand"}` } }
     },
   }],
   ["agents_read", {
@@ -427,6 +436,16 @@ export function isWordedMakoTool(tool: string): boolean {
 /** What a tool of the server is about, which its row's glyph says. */
 export function makoToolGroup(tool: string): MakoToolGroup {
   return TOOLS.get(RENAMED.get(tool) ?? tool)?.group ?? "other"
+}
+
+/**
+ * Why a call of the server refused, in its own words (`refused: …` then its JSON's `why`): an answer that it didn't
+ * act, not a failure. Undefined for any other answer.
+ */
+export function makoRefusal(answer: string | undefined): string | undefined {
+  if (!answer?.trimStart().startsWith("refused: ")) return undefined
+  const why = text(answerOf(answer)?.["why"])
+  return why || undefined
 }
 
 /** A tool's answer as fields: its JSON, or a refusal's (`refused: …` then the JSON). */

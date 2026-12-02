@@ -13,8 +13,13 @@ import type { AutomationToolApi } from "@mako/host/conversations/automation-tool
 import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, registerThreadTools, SettingsTool, ThreadActTool, ThreadMoveAnswerSchema } from "@mako/host/conversations"
 import { automationInput, harnessInput, settingsInput, threadActInput } from "../packages/client/src/thread"
 
+/** A Settings call's argument as the stub host keeps it. */
+const JsonArg = z.json()
+const TextArg = z.string()
+
 /** What `mako:commit-attribution-set` is given, as the stand-in host reads it back. */
 const CommitAttributionSet = z.object({ on: z.boolean() })
+const RetentionSet = z.object({ mode: z.string(), days: z.number(), kept: z.array(z.string()) })
 
 /** `thread`: Rename, Archive and Restore through the host calls the app's menu makes, asking below full access. */
 const agent = (session: string) => ({ kind: "agent" as const, session })
@@ -265,6 +270,7 @@ assert.deepEqual({ ...threadActInput(["thread", "rename", "Ship", "it", "--key",
 assert.deepEqual({ ...threadActInput(["thread", "archive", "--conversation", "c", "--key", "k"]) }, { action: "archive", clientKey: "k", conversation: "c" })
 assert.throws(() => threadActInput(["thread", "pin"]), /needs a command/)
 assert.deepEqual({ ...settingsInput(["settings", "set", "harness-order", "codex,claude", "--key", "k"]) }, { action: "set", setting: "harness-order", value: ["codex", "claude"], clientKey: "k" })
+assert.deepEqual({ ...settingsInput(["settings", "set", "models", "codex,claude:opus,claude", "--key", "k"]) }, { action: "set", setting: "models", value: ["codex", "claude:opus", "claude"], clientKey: "k" })
 assert.deepEqual({ ...settingsInput(["settings", "set", "hand-off-on-sleep", "false", "--key", "k"]) }, { action: "set", setting: "hand-off-on-sleep", value: false, clientKey: "k" })
 assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { action: "read", clientKey: "k" })
 
@@ -282,13 +288,19 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
     },
   })
   let tier: "full" | "auto" = "auto"
-  let savedOrder = ["claude"]
+  let savedOrder: string[] = []
+  let savedModels: JsonValue = null
+  let runOut = "continue"
   const answers = new Map<string, JsonValue>()
+  const handlers = new Map<string, (args: unknown[]) => JsonValue>()
   const tool = new SettingsTool({
     conversationOf: (session) => (session === "s-mine" ? "mine" : undefined),
     tier: () => tier,
+    harnesses: () => ["claude", "codex", "cursor"],
     invoke: async (channel, args) => {
       calls.push({ channel, args })
+      const handled = handlers.get(channel)
+      if (handled) return handled(args)
       const said = answers.get(channel)
       if (said !== undefined) return said
       if (channel === "mako:handoff-settings-set") return { onSleep: args[0] === true }
@@ -297,15 +309,18 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
       if (channel === "mako:keep-awake") return { settings: { on: true, lidClosed: false }, hold: { kind: "rest" } }
       if (channel === "mako:commit-attribution-set") return CommitAttributionSet.parse(args[0])
       if (channel === "mako:commit-attribution") return { on: true }
-      if (channel === "mako:preferences") return { theme: "dark" }
+      if (channel === "mako:preferences") return { theme: "dark", ...(savedModels !== null && { "models.order": savedModels }) }
+      if (channel === "mako:preference-set" && args[0] === "models.order") savedModels = JsonArg.parse(args[1])
       if (channel === "mako:harness-order") savedOrder = z.array(z.string()).parse(args[0])
+      if (channel === "mako:fin-on-run-out") runOut = TextArg.parse(args[0])
+      if (channel === "mako:fin-defaults" || channel === "mako:fin-on-run-out") return { onRunOut: runOut }
       return channel === "mako:harness-order-saved" ? savedOrder : { saved: true }
     },
     gate,
   })
   gate.runs = { setting: async (_id, want) => void (await tool.run(want.setting)) }
   const read = await tool.call(agent("s-mine"), { action: "read", clientKey: "k" })
-  assert.deepEqual(read, { outcome: "read", settings: { handOff: { saved: true }, conversations: { saved: true }, harnessOrder: ["claude"], keepAwake: { on: true, lidClosed: false }, commitAttribution: { on: true }, theme: "dark" } })
+  assert.deepEqual(read, { outcome: "read", settings: { handOff: { saved: true }, conversations: { saved: true }, models: ["claude", "codex", "cursor"], runOut: "continue", keepAwake: { on: true, lidClosed: false }, commitAttribution: { on: true }, theme: "dark", storage: null } })
   answers.clear()
   calls.length = 0
   const asked = await tool.call(agent("s-mine"), { action: "set", setting: "hand-off-on-sleep", value: true, clientKey: "k" })
@@ -324,7 +339,8 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
   tier = "full"
   const cases: Array<[string, boolean | string | string[], string, unknown[]]> = [
     ["continue-after-restart", false, "mako:conversation-settings-set", [{ continueAfterRestart: false }]],
-    ["harness-order", ["codex", "claude"], "mako:harness-order", [["codex", "claude"]]],
+    ["harness-order", ["codex", "claude"], "mako:harness-order", [["codex", "claude", "cursor"]]],
+    ["run-out", "wait", "mako:fin-on-run-out", ["wait"]],
     ["commit-model", "auto", "mako:utility-choice", ["commit", "auto"]],
     ["commit-attribution", false, "mako:commit-attribution-set", [{ on: false }]],
     ["theme", "light", "mako:preference-set", ["theme", "light"]],
@@ -333,6 +349,49 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
     assert.deepEqual(await tool.call(agent("s-mine"), { action: "set", setting, value, clientKey: "k" }), { outcome: "set", setting, value })
     assert.ok(calls.some((call) => call.channel === channel && JSON.stringify(call.args) === JSON.stringify(args)), channel)
   }
+  // Settings › Storage: the days Threads stay whole here, and Free up, which takes only what may go by itself.
+  const nothingKept: string[] = []
+  let retention = { mode: "preview", days: 7, kept: nothingKept }
+  handlers.set("mako:worktree-retention", () => ({ settings: retention }))
+  handlers.set("mako:worktree-retention-set", (args) => { retention = RetentionSet.parse(args[0]); return { settings: retention } })
+  assert.deepEqual(await tool.call(agent("s-mine"), { action: "set", setting: "hot-days", value: "14", clientKey: "kd" }), { outcome: "set", setting: "hot-days", value: "14" })
+  assert.equal(retention.days, 14)
+  assert.equal(await tool.call(agent("s-mine"), { action: "set", setting: "hot-days", value: "5", clientKey: "kd5" }).then((answer) => "refused" in answer && answer.refused), "bad-value")
+  const items = [{ id: "worktrees:/a", class: "now", bytes: 3 * 1024 ** 3 }, { id: "scratch:/b", class: "approve", bytes: 1024 ** 3 }, { id: "snapshots:/c", class: "keep", bytes: 1 }]
+  type FakeStorage = { at: null; disk: { freeBytes: number; totalBytes: number }; parts: { bytes: number }[]; plan: null | { at: string; items: typeof items }; planning: boolean; reclaiming: boolean; reclaims: JsonValue[] }
+  let storage: FakeStorage = { at: null, disk: { freeBytes: 10 * 1024 ** 3, totalBytes: 100 * 1024 ** 3 }, parts: [{ bytes: 50 * 1024 ** 3 }], plan: null, planning: false, reclaiming: false, reclaims: [] }
+  const reclaimed: unknown[] = []
+  handlers.set("mako:storage", () => storage)
+  handlers.set("mako:storage-plan", () => { storage = { ...storage, plan: { at: "2026-11-30T00:00:00.000Z", items } }; return storage })
+  handlers.set("mako:storage-reclaim", (args) => {
+    reclaimed.push(args)
+    storage = { ...storage, reclaims: [{ freedBytes: 3 * 1024 ** 3, removed: [items[0]!], kept: [] }] }
+    return storage
+  })
+  const freed = await tool.call(agent("s-mine"), { action: "set", setting: "free-space", value: "now", clientKey: "kf" })
+  assert.deepEqual(freed, { outcome: "set", setting: "free-space", value: "now", note: "Freed 3.0 GB: 1 folders removed." })
+  assert.deepEqual(reclaimed, [["now", ["worktrees:/a"]]], "only what may go by itself, never what needs the person's OK")
+  const reading = await tool.call(agent("s-mine"), { action: "read", clientKey: "ks" })
+  assert.ok("settings" in reading)
+  assert.deepEqual(reading.settings.storage, { freeBytes: 10 * 1024 ** 3, totalBytes: 100 * 1024 ** 3, makoBytes: 50 * 1024 ** 3, canGoNowBytes: 3 * 1024 ** 3, withPersonsOkBytes: 1024 ** 3, lookedAt: "2026-11-30T00:00:00.000Z", hotDays: 14 })
+  tier = "auto"
+  const askedFree = await tool.call(agent("s-mine"), { action: "set", setting: "free-space", value: "now", clientKey: "kf2" })
+  assert.equal("outcome" in askedFree && askedFree.outcome, "asked", "below full access the person is asked first")
+  assert.equal(agentAskLine(kept.get("mine")!.at(-1)!.want), "Wants to free up space on this Mac: what Mako can make again, which nothing uses")
+  tier = "full"
+  handlers.clear()
+  // Your models: the list top to bottom, a pinned model as harness:model, the harness order beside it; a harness left
+  // out keeps its rows after, and `harness-order` keeps a named harness's pins.
+  calls.length = 0
+  assert.deepEqual(await tool.call(agent("s-mine"), { action: "set", setting: "models", value: ["cursor", "claude:opus", "claude"], clientKey: "km" }), { outcome: "set", setting: "models", value: ["cursor", "claude:opus", "claude"] })
+  assert.deepEqual(savedOrder, ["cursor", "claude", "codex"])
+  assert.deepEqual(savedModels, [{ harness: "cursor" }, { harness: "claude", model: "opus" }, { harness: "claude" }, { harness: "codex" }])
+  const models = await tool.call(agent("s-mine"), { action: "read", clientKey: "kr" })
+  assert.ok("settings" in models && JSON.stringify(models.settings.models) === JSON.stringify(["cursor", "claude:opus", "claude", "codex"]) && models.settings.runOut === "wait")
+  await tool.call(agent("s-mine"), { action: "set", setting: "harness-order", value: ["claude", "cursor"], clientKey: "kh" })
+  assert.deepEqual(savedModels, [{ harness: "claude" }, { harness: "claude", model: "opus" }, { harness: "cursor" }, { harness: "codex" }], "the harness order keeps the pin")
+  assert.ok("refused" in (await tool.call(agent("s-mine"), { action: "set", setting: "models", value: ["nobody"], clientKey: "kn" })))
+  assert.ok("refused" in (await tool.call(agent("s-mine"), { action: "set", setting: "run-out", value: "later", clientKey: "ko" })))
   // Keeping this Mac awake while agents work, and with its lid closed, as Settings sets them.
   assert.deepEqual(await tool.call(agent("s-mine"), { action: "set", setting: "keep-awake", value: false, clientKey: "ka" }), { outcome: "set", setting: "keep-awake", value: false })
   assert.deepEqual(calls.at(-1), { channel: "mako:keep-awake-set", args: [{ on: false }] })

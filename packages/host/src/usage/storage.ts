@@ -42,7 +42,7 @@ const KEPT_OUTCOMES = 8
 const KNOWN = new Map([
   ["cursor-sdk", {
     label: "Cursor agents",
-    detail: "Each Cursor agent's conversation as Cursor's SDK keeps it. The SDK saves the whole conversation again after every step and deletes none of those copies; Mako removes the ones nothing reads once an agent has been idle for half an hour.",
+    detail: "Each Cursor agent's conversation as Cursor's SDK keeps it. The SDK saves the whole conversation again after every step and deletes none of those copies; once an agent has been idle for half an hour, Mako keeps only the newest. An agent whose Thread ended (archived, a Fin that finished, or quiet for as long as worktrees are kept) goes once Mako's session records hold it, and comes back from them with the Thread's next message.",
   }],
   ["records", {
     label: "Session records",
@@ -57,16 +57,36 @@ const KNOWN = new Map([
   ["attribution", { label: "Line attribution", detail: "Who wrote each changed line, for moves and Undo." }],
   ["conversations", { label: "Conversation journals", detail: "Each conversation's journal; a closed one is compacted." }],
   ["workspace-snapshots", { label: "Rewind snapshots", detail: "Files as they were before each turn, for Rewind. The newest 8 GB are kept; older settled turns' go first." }],
-  ["updates", { label: "Update checkout", detail: "The source and build Mako updates itself from." }],
+  ["updates", { label: "Update builds", detail: "The copies of the source Mako builds its updates from, and the last build. A copy no build has used for two weeks goes; the next build from it makes it again." }],
   ["logs", { label: "Logs", detail: "The host's and sync's logs." }],
 ])
+
+/** A harness session whose Thread ended, as the catalog lists it. */
+export interface EndedSession {
+  nativeId: string
+  path: string
+}
+
+/**
+ * What a collector is told of Mako's Threads and records, so it can take an ended Thread's session out of its
+ * harness's store: the session comes back from Mako's records with the Thread's next message (`restoringResume`).
+ */
+export interface CollectContext {
+  /**
+   * The sessions of `provider` whose Thread ended (archived, a Fin closed as finished, or finished), and how long
+   * each must have been quiet before it goes: as long as the worktree retention keeps a finished Thread's checkout.
+   */
+  ended(provider: string): Promise<{ sessions: EndedSession[]; quietMs: number }>
+  /** Takes the session at `path` into Mako's records now (`SessionCatalog.hold`); true once they hold it. */
+  hold(path: string): Promise<boolean>
+}
 
 /** A harness's collector of what it leaves in a folder of Mako's user root, which `MakoStorage` schedules and shows. */
 export interface HarnessStorage {
   readonly provider: string
   /** The folder it frees, by its name under the user root (`StoragePart.id`). */
   readonly part: string
-  collect(trigger: StorageCollection["trigger"]): Promise<StorageCollection>
+  collect(trigger: StorageCollection["trigger"], context?: CollectContext): Promise<StorageCollection>
   collecting(): boolean
   last(): StorageCollection | undefined
 }
@@ -77,6 +97,11 @@ export interface HarnessStorage {
  */
 export interface StorageReclaimer {
   readonly store: ReclaimStore
+  /**
+   * Whether an item of its store is this reclaimer's, where two share one (the cold tier's worktrees and its records):
+   * an item goes to the first of its store that owns it, and one without `owns` takes any.
+   */
+  owns?(item: ReclaimItem): boolean
   items(): Promise<ReclaimItem[]>
   reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, true | string>>
 }
@@ -85,6 +110,8 @@ export interface StorageDeps {
   /** `~/.mako` and the app's data folder: every part is a folder at the top of one. */
   roots: readonly string[]
   collectors: () => readonly HarnessStorage[]
+  /** Mako's Threads and records, for a collector that takes an ended Thread's session out of its harness's store. */
+  context?: CollectContext
   /** The stores whose folders Settings › Storage previews and removes, and the low-disk pass frees. */
   reclaimers?: () => readonly StorageReclaimer[]
   /** Where the person's low-disk switch is kept. */
@@ -240,10 +267,10 @@ export class MakoStorage {
     const [root] = this.#deps.roots
     const before = root ? await this.#readDisk(root) : null
     const outcome: ReclaimOutcome = { at: new Date().toISOString(), trigger, consent, freedBytes: 0, removed: [], kept: [] }
-    const reclaimers = new Map((this.#deps.reclaimers?.() ?? []).map((reclaimer) => [reclaimer.store, reclaimer]))
-    for (const store of new Set(chosen.map((item) => item.store))) {
-      const items = chosen.filter((item) => item.store === store)
-      const reclaimer = reclaimers.get(store)
+    const reclaimers = this.#deps.reclaimers?.() ?? []
+    const ownerOf = (item: ReclaimItem) => reclaimers.find((reclaimer) => reclaimer.store === item.store && (reclaimer.owns?.(item) ?? true))
+    for (const reclaimer of new Set(chosen.map(ownerOf))) {
+      const items = chosen.filter((item) => ownerOf(item) === reclaimer)
       const results = reclaimer ? await reclaimer.reclaim(items, consent).catch((error) => new Map(items.map((item) => [item.id, errorMessage({ error })]))) : new Map<string, string>()
       for (const item of items) {
         const result = results.get(item.id) ?? "Its store is unavailable on this host."
@@ -307,7 +334,7 @@ export class MakoStorage {
   }
 
   collect(trigger: StorageCollection["trigger"]): Promise<StorageCollection[]> {
-    this.#collecting ??= Promise.all(this.#deps.collectors().map((collector) => collector.collect(trigger).catch((error): StorageCollection => {
+    this.#collecting ??= Promise.all(this.#deps.collectors().map((collector) => collector.collect(trigger, this.#deps.context).catch((error): StorageCollection => {
       hostWarn("storage", "a collector failed", { part: collector.part, trigger, error: errorMessage({ error }) })
       return { part: collector.part, at: new Date().toISOString(), trigger, freedBytes: 0, collected: 0, skipped: 0, ms: 0, error: errorMessage({ error }) }
     }))).finally(() => {
@@ -447,6 +474,7 @@ const STORE_WORDS = {
   "app-data": ["Thread's old data folder", "Threads' old data folders"],
   worktrees: ["worktree", "worktrees"],
   snapshots: ["workspace's old rewind checkpoints", "workspaces' old rewind checkpoints"],
+  cold: ["cold Thread's copy taken to the account", "cold Threads' copies taken to the account"],
 } satisfies Record<ReclaimStore, [string, string]>
 
 /** "3 Threads' scratch, 2 worktrees": what a pass removed, by store. */

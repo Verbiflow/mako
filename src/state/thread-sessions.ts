@@ -218,6 +218,15 @@ export function sessionTabTitle(tab: SessionTab): string {
   return tab.presence?.title ?? tab.ref?.title ?? (harness ? harnessLabel(harness) : "Untitled session")
 }
 
+/**
+ * The label a tab of the strip shows. A Thread's only Session is the Thread, so its tab reads the name the Thread's row
+ * reads: renamed by the person, or made an Apex with a name, the tab says it at once rather than its Session's first
+ * title. A Thread's several Sessions each keep their own.
+ */
+export function stripTabTitle(tab: SessionTab, alone: boolean, threadName: string | undefined): string {
+  return alone && tab.kind === "session" && threadName ? threadName : sessionTabTitle(tab)
+}
+
 const PRESENCE_STATE = {
   starting: "working",
   running: "working",

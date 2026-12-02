@@ -10,6 +10,7 @@ import { formatRelative } from "@/lib/format"
 import { litRuns } from "@/lib/palette-rank"
 import { rank as rankFiles } from "@/lib/fuzzy"
 import { asksForProject } from "@/lib/project-query"
+import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { githubRepository } from "@mako/host/contracts/projects"
 import type { FileFindResults } from "@mako/host/contracts/file-index"
 import { actions, useCanChooseFolder, useSession } from "@/state/session"
@@ -47,8 +48,8 @@ import {
   useNeedsItems,
   useProjectItems,
   useSettingsItems,
-  type SettingsEntry,
 } from "@/components/palette/palette-sources"
+import type { SettingsEntry } from "@/components/palette/settings-items"
 
 /**
  * While the palette is open, every key pressed is the palette's: this listener is on the window's capture phase and
@@ -530,6 +531,7 @@ const GLYPHS = {
 
 function RowIcon({ icon }: { icon: PaletteIcon }) {
   if (icon.kind === "file") return <FileIcon path={icon.path} className="size-4 shrink-0" />
+  if (icon.kind === "project") return <ProjectAvatar name={icon.name} folder={icon.path} />
   if (icon.kind === "glyph") return <span className="flex size-4 shrink-0 items-center justify-center text-faint [&_svg]:size-3.5">{GLYPHS[icon.name]}</span>
   return (
     <span className="flex size-4 shrink-0 items-center justify-center">

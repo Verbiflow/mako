@@ -5,9 +5,11 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
 
-// A limit's one notice on the production components and the mock bridge's Apex scene as an account ran out
-// (`?mock&app=apex&fins=limit`), on the desk, the phone and the laptop's browser. Screenshots of each surface, dark and
-// light, land in the printed folder (or `MAKO_LIMIT_UI_SHOTS`).
+// A limit on the production components and the mock bridge's Apex scene as an account ran out (`?mock&app=apex&fins=limit`),
+// on the desk, the phone and the laptop's browser. Under continue it is one line of the transcript and nothing asks the
+// person; under wait or ask (`&runout=wait`) one notice says the reset and offers the next place; an Apex's own move
+// that was refused reads as one calm line. Screenshots of each surface, dark and light, land in the printed folder (or
+// `MAKO_LIMIT_UI_SHOTS`).
 if (process.versions.electron) {
   void check().catch(async (error) => {
     console.error(error)
@@ -89,6 +91,8 @@ async function check() {
     console.log(`SHOTS ${files.join(" ")}`)
   }
 
+  /** Brings `node` near the top of the scroller it's in, which follows the transcript's end, and says where it is now. */
+  const BRING_UP = "const bringUp = (node) => { let box = node.parentElement; while (box && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement; if (box) { box.style.scrollBehavior = 'auto'; box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })); box.scrollTop += node.getBoundingClientRect().top - box.getBoundingClientRect().top - 40 } };"
   // A cold dev server reloads the page once its dependencies are bundled, aborting this load; the waits after it hold.
   const load = (url) => window.loadURL(url).catch((error) => {
     if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
@@ -108,7 +112,6 @@ async function check() {
     await setTheme(false)
     console.log(`SHOTS ${files.join(" ")}`)
   }
-  const LINE = "Cursor ran out until Sun 12:00 AM PST. 3 Fins moved to Claude Code. 1 Fin has nowhere to go. 7 reports are waiting for their Apex."
   const MOVED = "Moved to Claude Code"
   const OUT = "Out of accounts until Sun 12:00 AM PST: Cursor and Claude Code (work)"
 
@@ -130,7 +133,8 @@ async function check() {
   const moved = await rows("[data-shiver] [data-shiver-row] [data-fin-moved]")
   assert.equal(moved.length, 3, `three moved, all of them on the card: ${moved}`)
   assert.ok(moved.every((line) => line.startsWith(MOVED)), `a moved Fin says so: ${moved}`)
-  assert.equal(await text("[data-shiver] [data-limit-notice]"), `${LINE} Got it`, "the Thread itself says the notice, with its one answer")
+  assert.equal(await evaluate("document.querySelectorAll('[data-limit-notice], [data-fin-ask]').length"), 1, "under continue no notice on the card: the one ask left is a Fin's own")
+  assert.equal(await evaluate("document.querySelectorAll('[data-limit-notice]').length"), 0, "and none of it is the limit's")
   await shoot("shiver-card", "[data-shiver]")
   await evaluate("(() => { const el = document.querySelector('[data-shiver-scroller]'); el.scrollTop = el.scrollHeight; return true })()")
   await settle()
@@ -145,6 +149,35 @@ async function check() {
   await shoot("shiver-card-end", "[data-shiver]")
   await evaluate("(() => { const el = document.querySelector('[data-shiver-scroller]'); el.scrollTop = 0; return true })()")
   console.log("PASS: the Shiver card shows moves, and a Fin out of accounts apart from what finished")
+
+  // 1b. The Apex's own move of a Fin, refused: one calm line, not red, no JSON; opened, its reasons in words.
+  const REFUSED_ROW = "document.querySelector('[data-tool-refused]')"
+  if (!(await evaluate(`Boolean(${REFUSED_ROW})`))) await evaluate("[...document.querySelectorAll('button[aria-expanded=false]')].filter((each) => /steps?|Moved fin:dictation|Didn't move/.test(each.innerText)).forEach((each) => each.click()); true")
+  await until(`Boolean(${REFUSED_ROW})`, "the refused move's row")
+  await evaluate(`${REFUSED_ROW}.scrollIntoView({ block: 'center' }); true`)
+  assert.equal(await text("[data-tool-refused]"), "Didn't move fin:dictation to Codex · dictation stayed on Claude Code: Its harness wouldn't let go of it.", "what it didn't do and why, in one line")
+  const tone = await evaluate(`(() => { const row = ${REFUSED_ROW}.closest('[data-transcript-tool]'); return { red: [...row.querySelectorAll('*')].some((node) => /negative/.test(node.getAttribute('class') ?? '')), failed: /failed/.test(row.innerText) } })()`)
+  assert.deepEqual(tone, { red: false, failed: false }, "no failure's red, no failed")
+  await evaluate(`${REFUSED_ROW}.closest('button').click(); true`)
+  await until("Boolean(document.querySelector('[data-tool-refusal]'))", "its reasons, opened")
+  const opened = await evaluate(`${REFUSED_ROW}.closest('[data-transcript-tool]').innerText`)
+  assert.doesNotMatch(opened, /[{}]|refused: unavailable|clientKey/, `words, not JSON: ${opened}`)
+  assert.match(opened, /Nothing changed/)
+  // The two rows, the refused one open and the one that moved, as one picture. The transcript follows its end, where
+  // the Shiver card floats, so the rows are brought up and drawn in the same moment.
+  for (const light of [false, true]) {
+    await theme(light)
+    await settle()
+    const ROWS = `[${REFUSED_ROW}.closest('[data-transcript-tool]'), [...document.querySelectorAll('[data-transcript-tool]')].find((each) => each.innerText.startsWith('Moved fin:dictation'))].filter(Boolean)`
+    await evaluate(`(() => { ${BRING_UP} bringUp(${ROWS}[0]); return true })()`)
+    await settle()
+    const rect = await evaluate(`(() => { const rows = ${ROWS}; const boxes = rows.map((each) => each.getBoundingClientRect()); const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y)); return { x: Math.max(0, Math.floor(x - 12)), y: Math.max(0, Math.floor(y - 12)), width: Math.ceil(Math.max(...boxes.map((b) => b.right)) - x + 24), height: Math.ceil(Math.max(...boxes.map((b) => b.bottom)) - y + 24) } })()`)
+    const file = join(shots, `apex-moves-${light ? "light" : "dark"}.png`)
+    await writeFile(file, (await page.capturePage(rect)).toPNG())
+    console.log(`SHOTS ${file}`)
+  }
+  await theme(false)
+  console.log("PASS: an Apex's refused move reads as one calm line, its reasons in words")
 
   // 2. The Thread says it once, and the composer warned before the wall.
   await until(`[...document.querySelectorAll('[data-fin-asks], [data-composer]')].length > 0`, "the composer")
@@ -165,30 +198,31 @@ async function check() {
   await evaluate(`import('/src/state/accounts.ts').then(({ accounts }) => accounts.declineOffer('claude'))`)
   await evaluate(`(() => { const node = [...document.querySelectorAll('*')].find((each) => each.children.length <= 2 && each.innerText?.startsWith('Cursor ran out until') && each.innerText.includes('moved to Claude Code')); node?.setAttribute('data-limit-test', 'line'); node?.scrollIntoView({ block: 'center' }); return Boolean(node) })()`)
   await until("Boolean(document.querySelector('[data-limit-test=line]'))", "the transcript's line")
-  await shoot("thread-line", "[data-limit-test=line]")
+  for (const light of [false, true]) {
+    await theme(light)
+    await settle()
+    await evaluate(`(() => { ${BRING_UP} bringUp(document.querySelector('[data-limit-test=line]')); return true })()`)
+    await settle()
+    const rect = await evaluate(`(() => { const node = document.querySelector('[data-limit-test=line]'); const r = node.getBoundingClientRect(); return { x: Math.max(0, Math.floor(r.x - 12)), y: Math.max(0, Math.floor(r.y - 12)), width: Math.ceil(r.width + 24), height: Math.ceil(r.height + 24) } })()`)
+    const file = join(shots, `thread-line-${light ? "light" : "dark"}.png`)
+    await writeFile(file, (await page.capturePage(rect)).toPNG())
+    console.log(`SHOTS ${file}`)
+  }
+  await theme(false)
   const said = await text("[data-limit-test=line]")
   console.log("THREAD LINE", said)
   assert.ok(said.startsWith("Cursor ran out until Sun 12:00 AM PST"), "the transcript says what ran out, until when")
   assert.equal(said.split("ran out").length, 2, "once")
   console.log("PASS: the Thread says it once, and warns before the wall")
 
-  // 3. The Inbox: one notice for the tree, whole, and Got it ends it there.
+  // 3. The Inbox: under continue the limit asks nothing, so nothing of it waits there.
   await evaluate("document.querySelector('[data-rail-top-row=\"inbox\"]').click(); true")
   await until("Boolean(document.querySelector('[data-inbox]'))", "the Inbox")
   await settle()
-  // Only the selected ask shows its answers.
-  await evaluate("[...document.querySelectorAll('[data-inbox-item]')].find((each) => each.innerText.includes('ran out'))?.click(); true")
-  await settle()
   const items = await rows("[data-inbox-item]")
-  assert.equal(items.filter((item) => item.includes("ran out")).length, 1, `one notice, not one per Fin: ${items}`)
-  assert.ok(items.some((item) => item.includes(LINE) && item.includes("Got it")), "whole, with its one answer")
-  assert.ok(items.some((item) => /^Usage .*· Cursor /.test(item)), `named for the harness that ran out, not where a Fin went: ${items}`)
+  assert.equal(items.filter((item) => item.includes("ran out") || item.includes("Got it")).length, 0, `nothing of the limit in the Inbox: ${items}`)
   await shoot("inbox", "[data-inbox]")
-  await evaluate("[...document.querySelectorAll('[data-inbox-item]')].find((each) => each.innerText.includes('ran out')).querySelector('[data-inbox-answer=\"0\"]').click(); true")
-  await until("window.apexScene.responds().length === 1", "Got it reaching the host")
-  assert.match(await evaluate("window.apexScene.responds()[0].ask"), /^limit:/)
-  await until("![...document.querySelectorAll('[data-inbox-item]')].some((each) => each.innerText.includes('ran out'))", "the notice to leave the Inbox")
-  console.log("PASS: one notice in the Inbox, and Got it ends it")
+  console.log("PASS: under continue the Inbox holds nothing of the limit")
 
   // 4. The phone: its row, its Inbox, its Thread and its Agents sheet, the moved line whole.
   const phoneTheme = (light) => evaluate(`document.documentElement.classList.toggle('light', ${light}); document.documentElement.classList.toggle('dark', ${!light}); document.documentElement.style.colorScheme = '${light ? "light" : "dark"}'; true`)
@@ -197,10 +231,10 @@ async function check() {
   await until("document.querySelectorAll('[data-fin-row]').length > 0", "the phone's rows")
   await settle()
   const phone = await rows("[data-fin-row]")
-  assert.equal(phone.filter((row) => row.includes("ran out")).length, 1, `one row on the phone: ${phone}`)
+  assert.equal(phone.filter((row) => row.includes("ran out")).length, 0, `the phone's rows ask nothing of it: ${phone}`)
   await screen("phone-list", phoneTheme)
   await evaluate("[...document.querySelectorAll('button, a')].find((each) => each.innerText.trim().startsWith('Inbox')).click(); true")
-  await until("[...document.querySelectorAll('[data-inbox-item], [data-fin-row]')].some((each) => each.innerText.includes('ran out'))", "the phone's Inbox")
+  await until("Boolean(document.querySelector('[data-inbox-item], [data-fin-row], [data-inbox]')) || document.body.innerText.includes('Inbox')", "the phone's Inbox")
   await settle()
   await screen("phone-inbox", phoneTheme)
   await load(`${base}scripts/phone-apex.html?app=apex&fins=limit`)
@@ -211,8 +245,7 @@ async function check() {
   // The notice stands in the Shiver card, which mounts after the bar does: the card is what a read of it waits for.
   await until("Boolean(document.querySelector('[data-shiver]'))", "the phone's Shiver card")
   await settle()
-  assert.equal(await evaluate("document.querySelectorAll('[data-limit-notice]').length"), 1, "a phone's Thread says the notice once")
-  assert.ok(await evaluate("Boolean(document.querySelector('[data-limit-notice] [data-limit-seen]'))"), "and Got it is there")
+  assert.equal(await evaluate("document.querySelectorAll('[data-limit-notice]').length"), 0, "a phone's Thread holds no notice under continue")
   // A long line ends in its ellipsis, short of the time: a `nowrap` line takes its whole width unless the row gives it one.
   const shiver = await evaluate("[...document.querySelectorAll('button[data-shiver-row]')].map((row) => ({ text: row.innerText, over: [...row.querySelectorAll('.truncate')].some((each) => each.getBoundingClientRect().right > row.children[1].getBoundingClientRect().right + 1) }))")
   assert.ok(shiver.length > 0, "the phone's Shiver rows")
@@ -240,34 +273,27 @@ async function check() {
   assert.equal(web.length, 3, "the laptop's browser shows the moves")
   console.log("PASS: the laptop's browser shows the moves")
 
-  // 6. An Apex whose only Needs you is the notice: where the rail points, the notice stands and Got it ends it.
+  // 6. An Apex whose Fins asked nothing else: under continue nothing needs the person, here or over the composer.
   await viewport(1440, 900)
   await load(`${base}?mock&app=apex&fins=limit`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the Apex's row again")
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await until("Boolean(document.querySelector('[data-composer]'))", "the Apex's composer again")
   await evaluate("window.apexScene.setRunning(false); true")
-  await until("Boolean(document.querySelector('[data-shiver] [data-limit-notice]'))", "the notice on the card")
+  await until("Boolean(document.querySelector('[data-shiver] [data-fin-ask]'))", "the other ask on the card")
   await evaluate("document.querySelector('[data-shiver] [data-fin-ask] [data-fin-answer]').click(); true")
   await until("!document.querySelector('[data-shiver] [data-fin-ask]')", "the other ask answered")
   await settle()
-  assert.equal(await evaluate("document.querySelectorAll('[data-shiver-needs]').length"), 0, "no Fin needs the person now")
-  assert.equal(await text("[data-limit-notice]"), `${LINE} Got it`, "the notice alone still stands in the Thread")
+  assert.equal(await evaluate("document.querySelectorAll('[data-shiver-needs], [data-limit-notice]').length"), 0, "nothing needs the person, and no notice stands")
   await shoot("thread-notice", "[data-shiver]")
-  // Banner and mark: it asks nothing, so it says so, and the banner's line isn't a name and a cut.
-  const banner = await evaluate(`Promise.all([import('/src/state/acp-live.ts'), import('/src/state/acp.ts')]).then(([{ noteFinAsks }, { acpStore, activeAcp }]) => { noteFinAsks({ ...activeAcp(acpStore.get()), key: 'banner-probe' }); const item = window.mockState.notifications().items.find((each) => each.id.includes(':limit:')); return item && { kind: item.kind, body: item.body } })`)
-  assert.equal(banner?.kind, "needs-you", "a notice is no question")
-  assert.ok(banner?.body.startsWith("Cursor ran out until"), `its words lead the banner: ${banner?.body}`)
-  // Scrolled away, the line over the composer brings it back.
+  const banner = await evaluate(`Promise.all([import('/src/state/acp-live.ts'), import('/src/state/acp.ts')]).then(([{ noteFinAsks }, { acpStore, activeAcp }]) => { noteFinAsks({ ...activeAcp(acpStore.get()), key: 'banner-probe' }); return window.mockState.notifications().items.some((each) => each.id.includes(':limit:')) })`)
+  assert.equal(banner, false, "no banner for it")
   const thread = await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => activeAcp(acpStore.get()).threadId)")
   await evaluate(`import('/src/state/shiver-card-view.ts').then(({ mountShiverCard }) => mountShiverCard(${JSON.stringify(thread)}, false))`)
-  await until("Boolean(document.querySelector('[data-shiver-away]'))", "the line over the composer")
-  assert.equal(await text("[data-shiver-away]"), "Usage needs you", "the card away, the notice's line says so")
+  await settle()
+  assert.equal(await evaluate("document.querySelectorAll('[data-shiver-away]').length"), 0, "the card away, no line over the composer either")
   await evaluate(`import('/src/state/shiver-card-view.ts').then(({ mountShiverCard }) => mountShiverCard(${JSON.stringify(thread)}, true))`)
-  await evaluate("document.querySelector('[data-limit-seen]').click(); true")
-  await until("!document.querySelector('[data-limit-notice]')", "Got it ending it in the Thread")
-  assert.ok((await evaluate("window.apexScene.responds()")).some((respond) => respond.ask.startsWith("limit:")), "and telling the host")
-  console.log("PASS: the Thread holds the notice, whatever else needs the person")
+  console.log("PASS: under continue nothing of the limit needs the person, on the card, the banner or over the composer")
 
   // 7. Automatic sending at reset stays in place; one optional action moves this Thread sooner.
   const visibleLimitAction = `(() => { const button = [...document.querySelectorAll('[data-limit-continue] button')].find(node => node.innerText === 'Use Codex now'); if (!button) return false; const r = button.getBoundingClientRect(); return r.width > 0 && r.height > 0 && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`
@@ -322,8 +348,9 @@ async function check() {
   }
   console.log("PASS: a Thread a limit holds gets one card, on the desk, the laptop's browser and a phone")
 
-  // 8. A pending Shiver limit is status, not a Got it task. Its one action binds exact held work.
-  for (const [name, width, height, mobile, path] of [["shiver-reset-desk", 1440, 900, false, "?mock&app=apex&fins=limit"], ["shiver-reset-phone", 390, 844, true, "scripts/phone-apex.html?app=apex&fins=limit"]]) {
+  // 8. Under wait or ask, a Shiver limit is one quiet notice of the reset, not a Got it task. Its one action binds exact
+  // held work, and that press is the whole answer.
+  for (const [name, width, height, mobile, path] of [["shiver-reset-desk", 1440, 900, false, "?mock&app=apex&fins=limit&runout=wait"], ["shiver-reset-phone", 390, 844, true, "scripts/phone-apex.html?app=apex&fins=limit&runout=wait"]]) {
     await viewport(width, height, mobile)
     await load(`${base}${path}`)
     if (mobile) {
@@ -331,6 +358,10 @@ async function check() {
       await evaluate("[...document.querySelectorAll('[data-thread][data-apex-row]')].find((each) => each.innerText.includes('Mobile polish') && each.dataset.finCounts?.startsWith('12 Fins')).click(); true")
     }
     await until("Boolean(document.querySelector('[data-shiver] [data-limit-notice]'))", `${name}: its notice`)
+    await until("Boolean(document.querySelector('[data-limit-use]'))", `${name}: with the next place`)
+    assert.match(await text("[data-limit-notice]"), /^2 Fins wait for Cursor\. ?They go on by themselves at \w{3},? .+Continue on Codex$/, `${name}: the reset, that they go on by themselves, and the next place`)
+    await evaluate("document.querySelector('[data-limit-notice]').scrollIntoView({ block: 'center' }); true")
+    await shoot(`${name}-waiting`, "[data-shiver]")
     const at = await evaluate(`(() => {
       window.apexScene.shiverLimitRoom(false)
       const at = Date.now() + 3 * 60 * 60_000
@@ -338,7 +369,7 @@ async function check() {
       return at
     })()`)
     await until(`document.querySelector('[data-limit-auto]')?.dataset.limitAuto === '${at}'`, `${name}: exact reset`)
-    assert.match(await text("[data-limit-notice]"), /1 Fin is waiting.*Resets at.*goes on by itself/)
+    assert.match(await text("[data-limit-notice]"), /1 Fin waits for .*It goes on by itself at/)
     assert.doesNotMatch(await text("[data-limit-notice]"), /Got it|Wait until|Continue on|Resume/)
     assert.equal(await evaluate("document.querySelectorAll('[data-limit-notice] button').length"), 0, `${name}: no button with nowhere to go`)
     await evaluate("document.querySelector('[data-limit-auto]').scrollIntoView({ block: 'center' }); true")
@@ -358,7 +389,7 @@ async function check() {
 
     await evaluate("window.apexScene.setChildren(window.apexScene.children().map(agent => agent.child?.limitNotice ? { ...agent, child: { ...agent.child, limitNotice: { ...agent.child.limitNotice, waiting: { ...agent.child.limitNotice.waiting, resets: false } } } } : agent)); true")
     await until("document.querySelector('[data-limit-auto]')?.innerText.includes('Next try')", `${name}: unknown reset is an automatic retry`)
-    assert.doesNotMatch(await text("[data-limit-notice]"), /Resets at|Got it/)
+    assert.doesNotMatch(await text("[data-limit-notice]"), /on by itself at|Got it/)
     await evaluate("import('/src/state/accounts.ts').then(({ accountsStore }) => { window.apexScene.shiverLimitRoom(true); const state = accountsStore.get(); accountsStore.set({ usage: { ...state.usage, 'codex:shiver-fixture': { status: 'ok', windows: [] } } }); return true })")
     await until("Boolean(document.querySelector('[data-limit-use]'))", `${name}: real alternative`)
     assert.match(await text("[data-limit-notice]"), /Continue on Codex/)

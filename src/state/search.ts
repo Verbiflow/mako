@@ -1,6 +1,8 @@
 import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
+import { viewer } from "@/state/viewer"
 import type { SearchOptions, SearchResults } from "@/lib/types"
+import { causeText } from "@/lib/mend"
 
 /**
  * Global search.
@@ -20,6 +22,10 @@ export interface SearchState {
   options: SearchOptions
   results?: SearchResults
   running: boolean
+  /** The last search didn't come back; its cause is in the log and Search again is the fix. */
+  failed: boolean
+  /** Counts every ask to open it, so asking again while it's open puts the caret back in its field. */
+  asked: number
 }
 
 const defaults: SearchOptions = { regex: false, caseSensitive: false, wholeWord: false, threads: true }
@@ -29,6 +35,8 @@ export const searchStore = createStore<SearchState>({
   query: "",
   options: defaults,
   running: false,
+  failed: false,
+  asked: 0,
 })
 
 export const useSearch = createHook(searchStore)
@@ -45,26 +53,14 @@ let timer: ReturnType<typeof setTimeout> | undefined
  */
 const DEBOUNCE_MS = 180
 
-function parseSearchFailure(query: string, cause: unknown): SearchResults {
-  return {
-    query,
-    files: [],
-    threads: [],
-    total: 0,
-    truncated: false,
-    elapsed: 0,
-    error: cause instanceof Error ? cause.message : String(cause),
-  }
-}
-
 function run(query: string, options: SearchOptions) {
   const mine = ++generation
   const term = query.trim()
   if (term.length < 2) {
-    searchStore.set({ results: undefined, running: false })
+    searchStore.set({ results: undefined, running: false, failed: false })
     return
   }
-  searchStore.set({ running: true })
+  searchStore.set({ running: true, failed: false })
   void getMako()
     .search(term, options)
     .then((results) => {
@@ -73,7 +69,8 @@ function run(query: string, options: SearchOptions) {
     })
     .catch((cause: unknown) => {
       if (mine !== generation) return
-      searchStore.set({ running: false, results: parseSearchFailure(term, cause) })
+      console.warn(`Search didn't finish ${JSON.stringify({ error: causeText(cause) })}`)
+      searchStore.set({ running: false, results: undefined, failed: true })
     })
 }
 
@@ -86,7 +83,9 @@ function schedule() {
 export const search = {
   open(seed?: string) {
     if (!hasBridge()) return
-    searchStore.set({ open: true })
+    // Search stands over the agent's tab: a file tab in front of it would hide it, and its keys with it.
+    viewer.showAgent()
+    searchStore.set({ open: true, asked: searchStore.get().asked + 1 })
     if (seed !== undefined) search.setQuery(seed)
   },
 
@@ -99,6 +98,13 @@ export const search = {
   setQuery(query: string) {
     searchStore.set({ query })
     schedule()
+  },
+
+  /** The same search once more, after one that didn't come back. */
+  again() {
+    clearTimeout(timer)
+    const { query, options } = searchStore.get()
+    run(query, options)
   },
 
   toggle(key: keyof SearchOptions) {

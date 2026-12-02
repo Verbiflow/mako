@@ -21,6 +21,7 @@ export const MAKO_CALLS: readonly { tool: string; args: ToolArguments; output: s
   { tool: "agents_send", args: { to: "apex:Release notes", text: "Which branch does the release go from?", clientKey: "k4" }, output: answer({ name: "Release notes", delivery: "queued", hears: "After its turn." }) },
   { tool: "agents_answer", args: { to: "fin:own-words", answer: "Squash it", clientKey: "k5" }, output: answer({ name: "own-words", answered: "question" }) },
   { tool: "agents_answer", args: { to: "fin:rail-search", person: true, clientKey: "k6" }, output: answer({ name: "rail-search", answered: "person" }) },
+  { tool: "agents_status", args: {}, output: answer({ fins: { total: 3, needs: 0, working: 2, queued: 0, idle: 0, failed: 0, done: 1 }, list: [{ name: "own-words", state: "working" }] }) },
   { tool: "agents_wait", args: { children: ["own-words", "rail-search"] }, output: answer({ reports: [], cursor: 3, timedOut: true }) },
   { tool: "agents_move", args: { child: "own-words", harness: "claude", clientKey: "k5" }, output: answer({ moved: [{ name: "own-words", state: "moved" }] }) },
   { tool: "agents_stop", args: { child: "rail-search", reason: "Covered by own-words" }, output: answer({ stopped: ["rail-search"] }) },
@@ -55,7 +56,7 @@ export const MAKO_CALLS: readonly { tool: string; args: ToolArguments; output: s
   { tool: "wait", args: { description: "Waiting for CI on #412", on: [{ pull: "#412", until: "checks" }], clientKey: "k9" }, output: "{\"outcome\":\"armed\"}" },
   { tool: "automation", args: { action: "run", id: "nightly-audit", clientKey: "k12" }, output: "done" },
   { tool: "harness", args: { action: "update", harness: "codex", clientKey: "k11" }, output: "started" },
-  { tool: "settings", args: { action: "set", setting: "harness-order", value: ["claude", "codex"], clientKey: "k10" }, output: "set" },
+  { tool: "settings", args: { action: "set", setting: "models", value: ["claude", "codex"], clientKey: "k10" }, output: "set" },
   { tool: "thread", args: { action: "rename", title: "Ship the importer", clientKey: "k9" }, output: "renamed" },
 ]
 

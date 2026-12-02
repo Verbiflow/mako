@@ -588,11 +588,17 @@ export interface CursorSdkAgentMatch {
   directoryName: string
 }
 
-export function removeCursorSdkAgent(stores: NativeStores, indexPath: string, match: CursorSdkAgentMatch): string | null {
+/**
+ * `still`, when given, is asked inside the removal's write transaction, which holds the index's write lock: false
+ * leaves the agent as it is. A collector removing an ended Thread's agent asks whether the agent is still as Mako's
+ * records hold it, so no run that started meanwhile loses a row.
+ */
+export function removeCursorSdkAgent(stores: NativeStores, indexPath: string, match: CursorSdkAgentMatch, still?: (database: DatabaseSync, agentId: string) => boolean): string | null {
   stores.refuseWrite("Cursor's agent index")
   let database: DatabaseSync
   try {
-    database = new DatabaseSync(indexPath)
+    // A run writing its events holds the lock for milliseconds; a removal waits that out rather than failing.
+    database = new DatabaseSync(indexPath, { timeout: 5_000 })
   } catch {
     return null
   }
@@ -610,8 +616,12 @@ export function removeCursorSdkAgent(stores: NativeStores, indexPath: string, ma
     }
     agentId ??= match.agentId
     if (!agentId) return null
-    database.exec("BEGIN")
+    database.exec(still ? "BEGIN IMMEDIATE" : "BEGIN")
     try {
+      if (still && !still(database, agentId)) {
+        database.exec("ROLLBACK")
+        return null
+      }
       database.prepare("DELETE FROM run_events WHERE run_id IN (SELECT run_id FROM runs WHERE agent_id = ?)").run(agentId)
       database.prepare("DELETE FROM runs WHERE agent_id = ?").run(agentId)
       const removed = database.prepare("DELETE FROM agents WHERE agent_id = ?").run(agentId)

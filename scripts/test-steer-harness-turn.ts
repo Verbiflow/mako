@@ -1,0 +1,136 @@
+/**
+ * "Send now" on a queued message while a turn its harness started by itself runs a long command: the real Claude Code
+ * in a sealed home against the scripted model (no account; nothing leaves this machine). Its first turn backgrounds a
+ * short command and ends; when the command ends Claude Code wakes by itself and runs a 20 s command, a turn with no
+ * Mako message of its own. A message queued then and sent now must reach the model long before the command ends.
+ * Before, the window found no Mako turn to steer, said in red that the message stayed queued, and sent nothing
+ * (2026-11-30). As the window decides: the running message's ID, or `HARNESS_TURN` when the harness runs its own turn.
+ *
+ *   npx tsx --tsconfig tsconfig.scripts.json scripts/test-steer-harness-turn.ts
+ */
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { z } from "zod"
+import { HARNESS_TURN } from "@mako/host/contracts/live-actions"
+import { invokeRuntime } from "@mako/host/transport/connection"
+import { benchHostReady, startBenchHost } from "./lib/bench-host.ts"
+import { assertScratchEnvironment, seedScratchHome } from "./scratch-harness-home.ts"
+import { pointAt } from "./scripted-harness-env.ts"
+import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
+
+const Snapshot = z.object({
+  session: z.object({ status: z.string() }).loose(),
+  requests: z.array(z.object({ id: z.string(), status: z.string(), text: z.string(), attachments: z.array(z.unknown()).optional() }).loose()),
+  blocks: z.array(z.object({ type: z.string(), status: z.string().optional(), id: z.string().optional() }).loose()).optional(),
+}).loose()
+const Result = z.object({ state: z.object({ kind: z.string(), reason: z.string().optional() }).loose() }).loose()
+
+const LONG_S = 20
+let longStarted: number | undefined
+let heardSteer: number | undefined
+let makoStarted: number | undefined
+let heardMako: number | undefined
+/** Requests heard since the background command started: the first is its own result, any after it the wake. */
+let afterBackground = 0
+const model = await scriptedModel({
+  reply: (heard): ScriptedReply => {
+    // The second part: a Mako turn of its own, steered during its long command.
+    if (heard.includes("QUEUED-MAKO")) {
+      heardMako ??= Date.now()
+      return { text: "Steered again." }
+    }
+    if (heard.includes("call_mako_long")) return { text: "The second long command finished." }
+    if (heard.includes("MAKO-TURN")) {
+      makoStarted ??= Date.now()
+      return { text: "Running another long command.", call: { id: "call_mako_long", name: "Bash", arguments: { command: `sleep ${LONG_S}; echo long-done` } } }
+    }
+    if (heard.includes("QUEUED-STEER")) {
+      heardSteer ??= Date.now()
+      return { text: "Steered." }
+    }
+    if (heard.includes("call_long")) return { text: "The long command finished." }
+    // Woken by the background command's end, the turn after its first answered: the harness's own turn runs a long one.
+    if (heard.includes("call_bg") && ++afterBackground > 1) {
+      longStarted ??= Date.now()
+      return { text: "Running the long command.", call: { id: "call_long", name: "Bash", arguments: { command: `sleep ${LONG_S}; echo long-done` } } }
+    }
+    if (heard.includes("call_bg")) return { text: "Started it in the background." }
+    return { text: "Starting.", call: { id: "call_bg", name: "Bash", arguments: { command: "sleep 10; echo bg-finished", run_in_background: true } } }
+  },
+})
+const folder = mkdtempSync(join(tmpdir(), "steer-harness-turn-"))
+try {
+  const home = seedScratchHome(folder, {})
+  mkdirSync(join(folder, "tmp"), { recursive: true })
+  home.env.TMPDIR = join(folder, "tmp")
+  await pointAt("claude", { root: folder, home: home.home, project: folder, env: home.env, scrub: (text) => text }, model.url, home.env, "test-steer-harness-turn")
+  assertScratchEnvironment(home.env, "test-steer-harness-turn")
+  const project = join(folder, "project")
+  mkdirSync(project)
+  const host = startBenchHost({ dataRoot: join(folder, "data"), env: home.env })
+  try {
+    await benchHostReady(host)
+    const client = randomUUID()
+    const call = (channel: string, ...args: unknown[]) => invokeRuntime(host.socket, client, channel, args, 1, { timeoutMs: 120_000 })
+    const id = randomUUID()
+    const first = randomUUID()
+    await call("mako:live-start", "claude", project, { conversationId: id, modeId: "bypassPermissions", title: "steer into the harness's own turn", initialRequest: { id: first, text: "START run it in the background", attachments: [] } })
+    for (const deadline = Date.now() + 120_000; longStarted === undefined; await new Promise((resolve) => setTimeout(resolve, 1000))) {
+      assert.ok(Date.now() < deadline, "Claude Code woke by itself when its background command ended")
+    }
+    let snapshot = Snapshot.parse(await call("mako:live-snapshot", id))
+    for (const deadline = Date.now() + 15_000; !snapshot.blocks?.some((block) => block.type === "tool" && (block.status === "pending" || block.status === "running")); await new Promise((resolve) => setTimeout(resolve, 200))) {
+      assert.ok(Date.now() < deadline, "the long command shows as running")
+      snapshot = Snapshot.parse(await call("mako:live-snapshot", id))
+    }
+    assert.equal(snapshot.session.status, "running", "the harness's own turn runs")
+    assert.ok(!snapshot.requests.some((request) => request.status === "dispatching"), "with no Mako message of its own")
+    const queuedId = randomUUID()
+    await call("mako:live-prompt", id, queuedId, "QUEUED-STEER hello", [])
+    snapshot = Snapshot.parse(await call("mako:live-snapshot", id))
+    const queued = snapshot.requests.find((request) => request.id === queuedId)
+    assert.equal(queued?.status, "queued", "a message sent during it queues")
+    const running = snapshot.requests.find((request) => request.status === "dispatching")
+    const sent = Date.now()
+    const result = Result.parse(await call("mako:live-action", id, { kind: "steer-queued", id: randomUUID(), requestId: running?.id ?? HARNESS_TURN, queuedRequestId: queuedId, text: queued!.text, attachments: queued!.attachments ?? [] }))
+    assert.equal(result.state.kind, "accepted", `send now is taken: ${result.state.reason ?? ""}`)
+    for (const deadline = Date.now() + 60_000; heardSteer === undefined; await new Promise((resolve) => setTimeout(resolve, 200)))
+      assert.ok(Date.now() < deadline, "the model hears the message")
+    const after = (heardSteer - sent) / 1000
+    assert.ok(after < LONG_S - 5, `the model heard it ${after.toFixed(1)} s after send now, not when the ${LONG_S} s command ended`)
+    console.log(`PASS: send now during the harness's own turn reached the model ${after.toFixed(1)} s later, its ${LONG_S} s command stopped for it`)
+
+    // The same during a Mako turn's long command, as it always went.
+    for (const deadline = Date.now() + 60_000; Snapshot.parse(await call("mako:live-snapshot", id)).session.status === "running"; await new Promise((resolve) => setTimeout(resolve, 250)))
+      assert.ok(Date.now() < deadline, "the steered turn ends")
+    await call("mako:live-prompt", id, randomUUID(), "MAKO-TURN run it", [])
+    for (const deadline = Date.now() + 60_000; makoStarted === undefined; await new Promise((resolve) => setTimeout(resolve, 250)))
+      assert.ok(Date.now() < deadline, "the Mako turn starts its long command")
+    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    const again = randomUUID()
+    await call("mako:live-prompt", id, again, "QUEUED-MAKO hello", [])
+    snapshot = Snapshot.parse(await call("mako:live-snapshot", id))
+    const turn = snapshot.requests.find((request) => request.status === "dispatching")
+    const waiting = snapshot.requests.find((request) => request.id === again)
+    assert.ok(turn && waiting?.status === "queued", "a Mako turn runs, and the message queues behind it")
+    const steeredAt = Date.now()
+    const taken = Result.parse(await call("mako:live-action", id, { kind: "steer-queued", id: randomUUID(), requestId: turn.id, queuedRequestId: again, text: waiting.text, attachments: waiting.attachments ?? [] }))
+    assert.equal(taken.state.kind, "accepted", `send now during a Mako turn is taken: ${taken.state.reason ?? ""}`)
+    for (const deadline = Date.now() + 60_000; heardMako === undefined; await new Promise((resolve) => setTimeout(resolve, 200)))
+      assert.ok(Date.now() < deadline, "the model hears the second message")
+    const second = (heardMako - steeredAt) / 1000
+    assert.ok(second < LONG_S - 5, `heard ${second.toFixed(1)} s after send now during a Mako turn's long command`)
+    console.log(`PASS: send now during a Mako turn's ${LONG_S} s command reached the model ${second.toFixed(1)} s later`)
+  } finally {
+    host.child.kill("SIGTERM")
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    if (host.child.exitCode === null) host.child.kill("SIGKILL")
+  }
+} finally {
+  await model.close()
+  rmSync(folder, { recursive: true, force: true })
+}
+process.exit(0)

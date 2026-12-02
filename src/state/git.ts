@@ -65,6 +65,11 @@ export const git = {
     return getMako().gitUnstageAll()
   },
 
+  /** Make the workspace's folder a repository, for a project that isn't one yet. */
+  init(): Promise<void> {
+    return getMako().gitInit()
+  },
+
   log(limit?: number): Promise<GitCommitEntry[]> {
     return getMako().gitLog(limit)
   },

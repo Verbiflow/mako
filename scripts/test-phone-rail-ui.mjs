@@ -141,8 +141,8 @@ async function checkRail() {
       const where = `phone, ${theme}`
 
       // Groups: the project with one waiting on the person first, each under its tile, the chats last.
-      const groups = await evaluate(`[...document.querySelectorAll('[data-project-group]')].map((group) => ({ key: group.dataset.projectGroup, name: group.querySelector('[data-project-name]').textContent, tile: group.querySelector('[data-project-row] [data-project-avatar]')?.textContent ?? null, tileBox: (() => { const box = group.querySelector('[data-project-avatar]')?.getBoundingClientRect(); return box ? [box.width, box.height] : null })(), hue: [...(group.querySelector('[data-project-avatar]')?.classList ?? [])].find((name) => name.startsWith('rail-hue-')) ?? null }))`)
-      assert.deepEqual(groups.map((group) => [group.key, group.name, group.tile]), [[MAKO, "mako", "M"], ["/Users/you/api", "api", "A"], ["/Users/you/site", "site", "S"], ["chats", "Chats", null]], `${where}: the projects in order, each with its tile: ${JSON.stringify(groups)}`)
+      const groups = await evaluate(`[...document.querySelectorAll('[data-project-group]')].map((group) => ({ key: group.dataset.projectGroup, name: group.querySelector('[data-project-name]').textContent, tile: group.querySelector('[data-project-row] [data-project-avatar]')?.dataset.projectAvatar ?? null, tileBox: (() => { const box = group.querySelector('[data-project-avatar]')?.getBoundingClientRect(); return box ? [box.width, box.height] : null })(), hue: group.querySelector('[data-project-avatar]')?.style.getPropertyValue('--avatar-hue') || null }))`)
+      assert.deepEqual(groups.map((group) => [group.key, group.name, group.tile]), [[MAKO, "mako", "generated"], ["/Users/you/api", "api", "generated"], ["/Users/you/site", "site", "generated"], ["chats", "Chats", null]], `${where}: the projects in order, each with its tile: ${JSON.stringify(groups)}`)
       for (const group of groups.slice(0, 3)) {
         assert.deepEqual(group.tileBox, [20, 20], `${where}: ${group.name}'s tile is 20px square`)
         assert.ok(group.hue, `${where}: ${group.name}'s tile wears a hue`)
@@ -293,6 +293,15 @@ async function checkRail() {
       await capture(`20-ipad-${theme}.png`)
       await press(`${row("apex")} [data-row-fold]`)
       console.log(`iPad, ${theme}: rows 44px, the open Apex lit, 4 groups, the setup card at the foot, no title`)
+
+      // In a list of every project an Apex names the project it was started in, by its tile and name; under its
+      // project's own row it doesn't say it again.
+      await load(`theme=${theme}`, PHONE)
+      assert.equal(await evaluate(`document.querySelector('${row("apex")} [data-apex-project]')`), null, `phone, ${theme}: under its project the Apex doesn't name it again`)
+      await window.loadURL(`${new URL("scripts/phone-rail.html", process.env.MAKO_RAIL_URL).href}?app=apex&theme=${theme}&view=recent`)
+      await until(`document.querySelector('${row("apex")} [data-apex-project]')?.textContent === 'mako'`, `phone, ${theme}: in Recent the Apex names its project`)
+      assert.equal(await evaluate(`Boolean(document.querySelector('${row("apex")} [data-apex-project] [data-project-avatar]'))`), true, `phone, ${theme}: with the project's own tile`)
+      console.log(`Phone, ${theme}: the Apex names its project in Recent and not under its project`)
     }
   } finally {
     clearTimeout(watchdog)

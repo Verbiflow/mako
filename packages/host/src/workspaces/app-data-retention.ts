@@ -5,6 +5,7 @@ import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ReclaimClass, ReclaimItem } from "../contracts/storage.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { hostLog } from "../base/host-log.js"
 
 /** How many entries a look for recent writes reads in one folder before it judges by those it read. */
 const RECENT_WALK_LIMIT = 20_000
@@ -33,6 +34,12 @@ interface Deps {
   /** A complete open-file snapshot; rejection is unknown, not an empty list. */
   openFiles(): Promise<string[]>
   idleDays(): Promise<number>
+  /**
+   * Whether the Thread's `scratch` is the registered root Thread scratch retires. One an agent made itself, by that
+   * name, when registering failed is the Thread's data like any other: nothing else would ever remove it, and on
+   * 2026-11-30 one held 21 GB of build output. Without it, every `scratch` is taken as registered, as before.
+   */
+  registered?(thread: ThreadId): boolean
   now?(): number
 }
 
@@ -49,14 +56,46 @@ class Kept extends Error {}
 export class AppDataRetention {
   readonly store = "app-data"
   readonly #deps: Deps
+  #pass: Promise<AppDataPass> | undefined
 
   constructor(deps: Deps) { this.#deps = deps }
 
   #now(): number { return (this.#deps.now ?? Date.now)() }
 
+  /**
+   * Removes what is expendable now (`now`) by itself, each item looked at again first; what needs the person's OK
+   * waits for them. The store had no pass of its own, so its `now` went only when the disk ran low or the person chose
+   * it: on 2026-12-01 one Mac kept 4.6 GB of archived Threads' folders after the update that classed them.
+   */
+  run(): Promise<AppDataPass> {
+    this.#pass ??= this.#run().finally(() => { this.#pass = undefined })
+    return this.#pass
+  }
+
+  async #run(): Promise<AppDataPass> {
+    const started = performance.now()
+    const items = (await this.items()).filter((item) => item.class === "now")
+    const pass: AppDataPass = { removed: 0, freedBytes: 0, kept: 0 }
+    if (!items.length) return pass
+    const sizes = new Map<string, number>()
+    for (const item of items) sizes.set(item.id, await allocatedBytes(item.parts ?? [item.path]))
+    const outcome = await this.reclaim(items, "now")
+    const kept: string[] = []
+    for (const item of items) {
+      const result = outcome.get(item.id)
+      if (result === true) { pass.removed++; pass.freedBytes += sizes.get(item.id) ?? 0 }
+      else { pass.kept++; kept.push(result ?? "unknown") }
+    }
+    if (pass.removed || pass.kept) hostLog("thread-data", "Threads' old data folders removed", {
+      removed: pass.removed, freed: pass.freedBytes, kept: pass.kept, ...(kept.length && { why: [...new Set(kept)].join("; ") }), ms: Math.round(performance.now() - started),
+    })
+    return pass
+  }
+
   async items(): Promise<ReclaimItem[]> {
     const names = await readdir(this.#deps.root).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error })
-    const open = await this.#deps.openFiles().catch(() => undefined)
+    // Open files are listed only when there is a folder to judge: the hourly pass of an idle host starts no process.
+    const open = names.some((name) => AppKeySchema.safeParse(name).success) ? await this.#deps.openFiles().catch(() => undefined) : []
     const items: ReclaimItem[] = []
     for (const name of names.sort()) {
       const app = AppKeySchema.safeParse(name)
@@ -100,15 +139,16 @@ export class AppDataRetention {
   }
 
   /** The folder's own entries, never its registered scratch or a retirement under way. */
-  async #parts(folder: string): Promise<string[]> {
+  async #parts(folder: string, thread?: ThreadId): Promise<string[]> {
     const info = await lstat(folder)
     if (!info.isDirectory() || info.isSymbolicLink()) return []
-    return (await readdir(folder)).filter((name) => !REGISTERED.has(name) && !RETIRING.test(name) && name !== ".keep" && name !== ".DS_Store").sort().map((name) => join(folder, name))
+    const registered = (name: string) => REGISTERED.has(name) && (thread === undefined || this.#deps.registered?.(thread) !== false)
+    return (await readdir(folder)).filter((name) => !registered(name) && !RETIRING.test(name) && name !== ".keep" && name !== ".DS_Store").sort().map((name) => join(folder, name))
   }
 
   async #threadItem(app: AppKey, thread: ThreadId, open: string[] | undefined): Promise<ReclaimItem | undefined> {
     const path = join(this.#deps.root, thread)
-    const parts = await this.#parts(path)
+    const parts = await this.#parts(path, thread)
     if (!parts.length) return undefined
     const known = this.#deps.known(thread)
     const item: ReclaimItem = {
@@ -172,6 +212,27 @@ export class AppDataRetention {
     // Links inside are removed as links, never followed.
     await rm(aside, { recursive: true, force: false })
   }
+}
+
+/** What a pass removed by itself, and what a fresh look kept. */
+export interface AppDataPass {
+  removed: number
+  freedBytes: number
+  kept: number
+}
+
+/** Allocated bytes of the trees at `paths`, as `du` counts them; links are not followed. */
+async function allocatedBytes(paths: readonly string[]): Promise<number> {
+  let total = 0
+  const queue = [...paths]
+  while (queue.length) {
+    const path = queue.pop()!
+    const info = await lstat(path).catch(() => undefined)
+    if (!info) continue
+    total += info.blocks * 512
+    if (info.isDirectory()) for (const name of await readdir(path).catch((): string[] => [])) queue.push(join(path, name))
+  }
+  return total
 }
 
 /** The newest modification time in a tree, reading at most `RECENT_WALK_LIMIT` entries; links are not followed. */

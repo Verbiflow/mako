@@ -1,13 +1,19 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
+import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
+import { CursorProvider, homePlace, SAVED_HISTORY_READERS, SessionCatalog, type ThreadRef } from "@mako/sessions"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { createContinuationPlanner } from "@mako/host/conversations/continuation"
+import { restoringResume } from "@mako/host/conversations/kept-resume"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { storageLowBytes, type StorageCollection } from "@mako/host/contracts/storage"
 import { CursorCheckpointCollector } from "@mako/host/harnesses/cursor/sdk/checkpoint-collector"
+import { followHostLog } from "@mako/host/base/host-log"
 import { MakoStorage, type HarnessStorage } from "@mako/host/usage/storage"
 import { LeftoverFiles, RecordRepacks } from "@mako/host/usage/storage-collectors"
 
@@ -15,7 +21,8 @@ import { LeftoverFiles, RecordRepacks } from "@mako/host/usage/storage-collector
  * Settings › Storage (`usage/storage.ts`): each folder at the top of Mako's roots, the small ones counted together; a
  * disk under the line warned about once, collected at once, and warned about again only after it had room. The Cursor
  * collector (`checkpoint-collector.ts`) sweeps in a worker, never a store a session holds, and skips a store it
- * already collected that hasn't moved.
+ * already collected that hasn't moved. An ended Thread's Cursor agent leaves the SDK's store once Mako's records hold
+ * it, never a running one or one the records lag, and its next message restores it through the kept-session resume.
  */
 const scratch = await mkdtemp(join(tmpdir(), "mako-storage-"))
 after(() => rm(scratch, { recursive: true, force: true }))
@@ -123,8 +130,8 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex")
 const field = (number: number, data: Buffer) => Buffer.concat([Buffer.from([(number << 3) | 2, data.length]), data])
 const checkpoint = (blobId: string) => JSON.stringify({ blobId, storeKind: "local-agent-store" })
 
-/** An idle agent from a month ago whose one run left `steps` roots behind. */
-async function agent(stateRoot: string, id: string, steps: number): Promise<{ path: string; directory: string }> {
+/** An idle agent from a month ago whose one run left `steps` roots behind; `updatedAt` moves its index rows' last write. */
+async function agent(stateRoot: string, id: string, steps: number, { status = "IDLE", runStatus = "FINISHED", updatedAt = "2026-10-01T00:00:00.000Z" } = {}): Promise<{ path: string; directory: string }> {
   const directory = `agent-${sha(id)}`
   await mkdir(join(stateRoot, "agents", directory), { recursive: true })
   const path = join(stateRoot, "agents", directory, "store.db")
@@ -139,6 +146,7 @@ async function agent(stateRoot: string, id: string, steps: number): Promise<{ pa
   const root = (count: number, step: number) => put(Buffer.concat([...messages.slice(0, count).map((key) => field(1, Buffer.from(key, "hex"))), field(9, Buffer.from(`step ${step}`))]))
   for (let step = 0; step < steps; step++) root(1 + (step % 38), step)
   const latest = root(40, steps)
+  store.prepare("INSERT INTO meta VALUES ('0', ?)").run(JSON.stringify({ agentId: id, name: "Agent" }))
   store.close()
   // Last written a month ago, as the index says.
   const month = new Date("2026-10-01T00:00:00.000Z")
@@ -146,10 +154,13 @@ async function agent(stateRoot: string, id: string, steps: number): Promise<{ pa
   const index = new DatabaseSync(join(stateRoot, "index.db"))
   index.exec(
     "CREATE TABLE IF NOT EXISTS agents (agent_id TEXT PRIMARY KEY, workspace_ref TEXT NOT NULL, status TEXT NOT NULL, latest_checkpoint_ref_json TEXT, name TEXT, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);" +
-      "CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, turn_number INTEGER NOT NULL, status TEXT NOT NULL, model TEXT, model_params_json TEXT, start_checkpoint_ref_json TEXT, latest_checkpoint_ref_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);"
+      "CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, turn_number INTEGER NOT NULL, status TEXT NOT NULL, model TEXT, model_params_json TEXT, start_checkpoint_ref_json TEXT, latest_checkpoint_ref_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);" +
+      "CREATE TABLE IF NOT EXISTS run_events (run_id TEXT NOT NULL, seq INTEGER NOT NULL, offset TEXT NOT NULL, event_type TEXT NOT NULL, payload_json TEXT, payload_ref TEXT, idempotency_key TEXT, created_at TEXT NOT NULL, PRIMARY KEY (run_id, seq), UNIQUE(run_id, offset));"
   )
-  index.prepare("INSERT INTO agents VALUES (?, '/tmp', 'IDLE', ?, 'Agent', '{}', '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')").run(id, checkpoint(latest))
-  index.prepare("INSERT INTO runs VALUES (?, ?, 1, 'FINISHED', 'auto', NULL, NULL, ?, '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')").run(`${id}-run`, id, checkpoint(latest))
+  index.prepare("INSERT INTO agents VALUES (?, '/tmp', ?, ?, 'Agent', '{}', '2026-10-01T00:00:00.000Z', ?)").run(id, status, checkpoint(latest), updatedAt)
+  index.prepare("INSERT INTO runs VALUES (?, ?, 1, ?, 'auto', NULL, NULL, ?, '2026-10-01T00:00:00.000Z', ?)").run(`${id}-run`, id, runStatus, checkpoint(latest), updatedAt)
+  const event = index.prepare("INSERT INTO run_events VALUES (?, ?, ?, 'run_status', '{}', NULL, NULL, '2026-10-01T00:00:00.000Z')")
+  for (let seq = 0; seq < 20; seq++) event.run(`${id}-run`, seq, `o${seq}`)
   index.close()
   return { path, directory }
 }
@@ -188,4 +199,102 @@ test("the Cursor collector leaves a held store alone and skips one that hasn't m
 
   const again = await collector.collect("scheduled")
   assert.deepEqual([again.collected, again.skipped], [0, 1], "a store that hasn't moved since is skipped")
+})
+
+test("an ended Thread's Cursor agent leaves the SDK's store once Mako's records hold it, and comes back with its next message", async () => {
+  const home = join(scratch, "home")
+  const place = homePlace(home)
+  const stateRoot = join(place.userRoot, "cursor-sdk")
+  const stores = new NativeStores(false)
+  const ended = "55555555-5555-4555-8555-555555555555"
+  const running = "66666666-6666-4666-8666-666666666666"
+  const lagging = "77777777-7777-4777-8777-777777777777"
+  const moving = "88888888-8888-4888-8888-888888888888"
+  const hourAgo = new Date(Date.now() - 60 * 60_000).toISOString()
+  const endedAgent = await agent(stateRoot, ended, 200)
+  const agents = [
+    { nativeId: ended, path: endedAgent.path },
+    { nativeId: running, path: (await agent(stateRoot, running, 4, { status: "RUNNING", runStatus: "RUNNING", updatedAt: hourAgo })).path },
+    { nativeId: lagging, path: (await agent(stateRoot, lagging, 4)).path },
+    { nativeId: moving, path: (await agent(stateRoot, moving, 4)).path },
+  ]
+  const pathOf = (id: string) => agents.find((each) => each.nativeId === id)?.path ?? ""
+  const indexRows = (id: string) => {
+    const index = new DatabaseSync(join(stateRoot, "index.db"), { readOnly: true })
+    try {
+      return [
+        index.prepare("SELECT * FROM agents WHERE agent_id = ?").all(id),
+        index.prepare("SELECT * FROM runs WHERE agent_id = ?").all(id),
+        index.prepare("SELECT * FROM run_events WHERE run_id LIKE ? ORDER BY seq").all(`${id}%`),
+      ]
+    } finally {
+      index.close()
+    }
+  }
+  const catalog = new SessionCatalog(SAVED_HISTORY_READERS.map((reader) => reader(stores, place)), {
+    recordsPath: join(scratch, "home-records"), recordsHome: home, cachePath: join(scratch, "home-cache.json"),
+    readBack: { readers: SAVED_HISTORY_READERS, stores },
+  })
+  try {
+    await catalog.scan()
+    const read = async () => JSON.stringify((await new CursorProvider(stores, home, place.userRoot, join(scratch, `outputs-${Math.random()}.sqlite`)).read(endedAgent.path))?.entries)
+    const before = await read()
+    assert.match(before, /message 0/, "the agent reads its conversation")
+    const rowsBefore = indexRows(ended)
+
+    // Every one of them ended: the records lag one (they couldn't take it), and another moves while they take it.
+    const collector = new CursorCheckpointCollector({ stateRoot, stampsPath: join(scratch, "home-checkpoints.json") })
+    const said: string[] = []
+    const unfollow = followHostLog((line) => said.push(`${line.message} ${JSON.stringify(line.fields ?? {})}`))
+    const pass = await collector.collect("scheduled", {
+      ended: async (provider) => ({ quietMs: 7 * 24 * 60 * 60_000, sessions: provider === "cursor" ? agents : [] }),
+      hold: async (path) => {
+        if (path === pathOf(lagging)) return false
+        const held = await catalog.hold(path)
+        if (path === pathOf(moving)) {
+          const store = new DatabaseSync(path)
+          store.prepare("INSERT INTO blobs VALUES (?, ?)").run(sha("step"), Buffer.from("step"))
+          store.close()
+        }
+        return held
+      },
+    })
+    unfollow()
+    assert.ok(said.some((line) => line.startsWith("an ended Thread's agent was kept") && line.includes(lagging) && line.includes("Mako's records don't hold it")), "one the records lag is kept, and the log says why")
+    assert.ok(said.some((line) => line.startsWith("an ended Thread's agent was kept") && line.includes(moving) && line.includes("it moved while Mako's records took it")), "so is one that moved as they took it")
+    const rows = indexRows(ended)
+    assert.equal(existsSync(dirname(endedAgent.path)), false, "the ended agent's folder went")
+    assert.deepEqual(rows.map((table) => table.length), [0, 0, 0], "and its index rows, its runs' events with them")
+    for (const id of [running, lagging, moving]) assert.ok(existsSync(pathOf(id)), `${id}: a running agent, one the records lag and one that moved as they took it stay`)
+    assert.deepEqual(indexRows(running).map((table) => table.length), [1, 1, 20])
+    assert.ok(pass.freedBytes > 0 && pass.collected >= 1, `the pass says what it freed: ${pass.freedBytes}`)
+
+    // The catalog lists it from Mako's records, and a reply restores it into the SDK's store before the harness resumes it.
+    await catalog.scan({ emitChanges: true })
+    const kept = catalog.list().find((ref) => ref.path === endedAgent.path)
+    assert.ok(kept?.archived && !kept.copyOnly, "listed from its records once it left the SDK's store")
+    const resume = restoringResume({
+      assess: async (binding) => existsSync(binding.path ?? "") ? { kind: "resumable", record: "unknown" } : { kind: "unavailable", reason: "The Cursor session store is missing or unreadable." },
+      ref: (path) => catalog.list().find((ref) => ref.path === path),
+      heldElsewhere: () => null,
+      installed: () => ({ version: null, offer: { kind: "manual" } }),
+      restore: (path, installed) => catalog.restoreKept(path, installed),
+      writers: () => null,
+      label: () => "Cursor",
+    })
+    const plan = await createContinuationPlanner({
+      ref: async (path) => catalog.list().find((ref) => ref.path === path),
+      live: () => ({ available: true, canResume: true }),
+      assessResume: (ref: ThreadRef) => resume({ id: ref.nativeId, provider: ref.harness, nativeId: ref.nativeId, path: ref.path, coveredBlocks: 0, includesBase: false }),
+      nativeInstalled: () => true,
+      running: () => false,
+      external: () => null,
+    }).resolve(endedAgent.path)
+    assert.deepEqual(plan, { transport: "live", provider: "cursor", nativeId: ended }, "the next message resumes the same agent")
+    assert.ok(existsSync(endedAgent.path), "its store is back")
+    assert.deepEqual(indexRows(ended), rowsBefore, "its index rows are back as they were, its runs' events with them")
+    assert.equal(await read(), before, "and it reads as it did")
+  } finally {
+    await catalog.stop()
+  }
 })

@@ -1,8 +1,10 @@
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel } from "../contracts/turn-waits.js"
+import { MoveCheckpointSchema } from "@mako/protocol/moves"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, realpathSync, renameSync } from "node:fs"
-import { basename, dirname, join } from "node:path"
+import { existsSync, mkdirSync, renameSync } from "node:fs"
+import { realPath } from "../base/real-folders.js"
+import { dirname, join } from "node:path"
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from "node:sqlite"
 import { z } from "zod"
 import type { ThreadRef } from "@mako/sessions"
@@ -366,21 +368,18 @@ export interface MoveBegan {
  * symlink (a Claude account home whose `projects` links to
  * `~/.claude/projects`): the catalog lists the resolved path while a journal
  * kept the one its session was opened by. A `#` suffix (one session inside a
- * Devin or OpenCode database) is kept as it is. A deleted file resolves
- * through its directory, or stays as given.
+ * Devin or OpenCode database) is kept as it is. A file not made yet, or
+ * deleted, resolves through the deepest folder above it that exists
+ * (`realPath`): a Fin's first journal can name a harness's session file whose
+ * dated folder doesn't exist yet, and the catalog lists it once it does, so
+ * both must name it alike or the catalog files the Fin's session as a Thread
+ * of its own.
  */
 export function realNativePath(path: string): string {
   const at = path.indexOf("#")
   const file = at < 0 ? path : path.slice(0, at)
   const suffix = at < 0 ? "" : path.slice(at)
-  for (const candidate of [() => realpathSync.native(file), () => join(realpathSync.native(dirname(file)), basename(file))]) {
-    try {
-      return candidate() + suffix
-    } catch {
-      continue
-    }
-  }
-  return path
+  return realPath(file) + suffix
 }
 
 const MetaRowSchema = z.object({ value: z.string() })
@@ -565,9 +564,14 @@ const RETIRED_WORKTREE_TABLE = `
 CREATE TABLE IF NOT EXISTS retired_worktrees (
   path TEXT PRIMARY KEY, thread_id TEXT NOT NULL, device_id TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL);
 `
+const RetiredRepositorySchema = z.object({
+  path: z.string().min(1), repoRoot: z.string().min(1), recorded: z.string(), branch: z.string().min(1).optional(),
+  head: z.string().min(1), base: z.string(), pinned: z.string().min(1).optional(), checkpoint: MoveCheckpointSchema.optional(),
+})
 const RetiredWorktreeSchema = z.object({
   path: z.string().min(1), thread: ThreadIdSchema, repoRoot: z.string().min(1), project: z.string().min(1), recorded: z.string(),
   branch: z.string().min(1).optional(), head: z.string().min(1), base: z.string(), at: z.number(),
+  pinned: z.string().min(1).optional(), checkpoint: MoveCheckpointSchema.optional(), repositories: z.array(RetiredRepositorySchema).min(1).optional(),
 })
 const WorktreeRowSchema = z.object({
   path: z.string(), thread_id: z.string(), repo_root: z.string(), project: z.string(),
@@ -1437,6 +1441,16 @@ export class ThreadStore {
       const notice = this.keptLimitNotice(root, id)
       if (!notice) return false
       this.sql("UPDATE limit_notices SET record = ? WHERE root_thread = ? AND id = ?").run(JSON.stringify({ ...notice, seen: true }), root, id)
+      return true
+    })
+  }
+
+  /** A said notice put away comes back: something waits on it again. False when it isn't said, or stands already. */
+  standLimitNotice(root: string, id: string): boolean {
+    return this.write(() => {
+      const notice = this.keptLimitNotice(root, id)
+      if (!notice || notice.gathering || !notice.seen) return false
+      this.sql("UPDATE limit_notices SET record = ? WHERE root_thread = ? AND id = ?").run(JSON.stringify({ ...notice, seen: undefined }), root, id)
       return true
     })
   }
@@ -2756,15 +2770,16 @@ export class ThreadStore {
 
   /**
    * A Thread the person moved into an Apex goes back to being a Thread of its own (`origin: attached`, or a terminal's
-   * session they filed there, `linked` by the person), or a Fin is handed to another Apex (`handed`, which a started
-   * one may be too): its edge goes, its reports stay. Nothing else removes an edge.
+   * session they filed there, `linked` by the person), or a Fin of other origins `also` names lets go: one handed to
+   * another Apex (`started`), or one the person takes out of its Apex (`started`, `linked`). Its edge goes, its reports
+   * stay. A `discovered` run is its Apex's own process and never goes. Nothing else removes an edge.
    */
-  releaseEdge(child: string, handed = false): ThreadParent | undefined {
+  releaseEdge(child: string, also: readonly Exclude<ThreadParent["origin"], "discovered">[] = []): ThreadParent | undefined {
     return this.write(() => {
       const kept = this.sql("SELECT record FROM thread_parents WHERE child_thread = ?").get(child)
       const edge = kept ? ThreadParentSchema.safeParse(JSON.parse(RecordRowSchema.parse(kept).record)).data : undefined
       const filed = edge?.origin === "linked" && edge.startedBy.kind === "person"
-      if (!edge || (edge.origin !== "attached" && !filed && !(handed && edge.origin === "started"))) return undefined
+      if (!edge || (edge.origin !== "attached" && !filed && !also.some((origin) => origin === edge.origin))) return undefined
       this.sql("DELETE FROM thread_parents WHERE child_thread = ?").run(child)
       return edge
     })
@@ -2931,6 +2946,16 @@ export class ThreadStore {
       this.remember(placementKey(ref), current)
     }
     return placed
+  }
+
+  /** The Thread a catalog row's session is in, read without placing it: undefined for a row never placed. */
+  placedThread(ref: SourceRef): ThreadId | undefined {
+    this.syncVersion()
+    try {
+      return this.recordedPlacements([{ ref, path: this.realPath(ref.path) }]).get(ref.path)?.thread
+    } catch {
+      return undefined
+    }
   }
 
   /** Rows another host placed, without placing the rest. */

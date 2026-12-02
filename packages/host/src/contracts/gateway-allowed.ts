@@ -94,6 +94,7 @@ const ALLOWED: readonly string[] = [
   "mako:git-unstage",
   "mako:git-stage-all",
   "mako:git-unstage-all",
+  "mako:git-init",
   "mako:git-discard",
   "mako:git-restore-discarded",
   "mako:git-commit",
@@ -127,6 +128,7 @@ const ALLOWED: readonly string[] = [
   // a machine is never the person at these doors), and the person's own device calls them as the person.
   "mako:agents-report",
   "mako:agents-wait",
+  "mako:agents-status",
   "mako:agents-link",
   "mako:agents-settle",
   "mako:threads-move",
@@ -151,12 +153,25 @@ const ALLOWED: readonly string[] = [
   "mako:simulators-record",
   "mako:simulators-release",
   "mako:simulators-watch",
-  // A Thread on another of the person's desktops controlling this one (`control.device(name)`, `RemoteControl`): the
-  // handler takes only a desktop's call, and acts only for a Thread the person gave full access.
+  // A Thread on another of the person's desktops, or one in the cloud through the account, controlling this one
+  // (`control.device(name)`, `RemoteControl`): the handler takes only a desktop's call or the account's own for a cloud
+  // Thread, refuses all while the person's switch here is off, and acts only for a Thread the person gave full access.
   "mako:control-remote",
 ]
 
-export const GATEWAY_ALLOWED: ReadonlySet<string> = new Set(ALLOWED)
+/** The gateway's calls of a device's slots (`declareDeviceSlotMethods`), which take its own `gateway:slots` caller alone. */
+const SLOT_CALLS = [
+  "mako:machine-slot-has", "mako:machine-slot-take", "mako:machine-slot-open", "mako:machine-slot-list", "mako:machine-slot-status",
+  "mako:machine-slot-pause", "mako:machine-slot-resume", "mako:machine-slot-close", "mako:machine-slot-fetch",
+]
+
+export const GATEWAY_ALLOWED: ReadonlySet<string> = new Set([
+  ...ALLOWED,
+  ...SLOT_CALLS,
+  // "Run cloud Threads here" in Settings › Devices on another of the person's devices: the handler takes no runtime's call.
+  "mako:machine-slots-setting",
+  "mako:machine-slots-set",
+])
 
 /**
  * What a runtime caller (`gateway:runtime:…`) may call. The gateway refuses any connection that names an actor but
@@ -203,6 +218,12 @@ export const GATEWAY_RUNTIME = "gateway:"
 export const GATEWAY_RUNTIME_ALLOWED: ReadonlySet<string> = new Set([
   "mako:live-state", "mako:move-depart", "mako:move-stay", "mako:move-stage", "mako:move-arrive", "mako:move-ready", "mako:move-follow",
   "mako:agents-notice", "mako:apex-mail", "mako:apex-fin-call",
+  // A cloud Thread's control operation on this device, relayed by the account for that Thread
+  // (`@mako/protocol/device-control`): the handler takes it only as the account's own call (`accountCall`), under this
+  // device's switch, and acts only for a Thread at full access.
+  "mako:control-remote",
+  // A device's slots, where it takes cloud Threads (`DeviceSlots`): each handler takes the gateway's own `slots` caller alone.
+  ...SLOT_CALLS,
 ])
 
 /** Whether a runtime caller (`runtimeId`) may make `channel`: a borrower its simulator, the gateway also its moves and its notices. */

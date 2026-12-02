@@ -111,6 +111,8 @@ try {
   execFileSync(process.execPath, [join(project, "scripts/build-notification-status.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
   // The sleep watch, which holds the Mac's sleep while agents at work are handed to the cloud, ships beside it.
   execFileSync(process.execPath, [join(project, "scripts/build-sleep-watch.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  // The device key helper, which holds this Mac's device signing key in the Secure Enclave, ships beside them too.
+  execFileSync(process.execPath, [join(project, "scripts/build-device-key.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
   // The video helper, which records and streams video with ScreenCaptureKit and VideoToolbox, ships beside them.
   execFileSync(process.execPath, [join(project, "scripts/build-video-helper.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
   const before = await manifest(project)
@@ -221,7 +223,7 @@ try {
             : entry
         }),
       ],
-      extraFiles: [...(buildConfig.extraFiles ?? []), { from: join(stage, "build/mako-notification-status"), to: "MacOS/mako-notification-status" }, { from: join(stage, "build/mako-sleep-watch"), to: "MacOS/mako-sleep-watch" }, { from: join(stage, "build/mako-video"), to: "MacOS/mako-video" }],
+      extraFiles: [...(buildConfig.extraFiles ?? []), { from: join(stage, "build/mako-notification-status"), to: "MacOS/mako-notification-status" }, { from: join(stage, "build/mako-sleep-watch"), to: "MacOS/mako-sleep-watch" }, { from: join(stage, "build/mako-video"), to: "MacOS/mako-video" }, { from: join(stage, "build/mako-device-key"), to: "MacOS/mako-device-key" }],
       mac: {
         ...buildConfig.mac,
         binaries: [
@@ -229,6 +231,7 @@ try {
           "Contents/MacOS/mako-notification-status",
           "Contents/MacOS/mako-sleep-watch",
           "Contents/MacOS/mako-video",
+          "Contents/MacOS/mako-device-key",
         ],
         icon: join(stage, "build/Mako.icns"),
         entitlements: join(stage, "build/entitlements.mac.plist"),

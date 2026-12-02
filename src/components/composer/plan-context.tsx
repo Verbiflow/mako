@@ -23,7 +23,7 @@ export function PlanContextChips({
       {plans.map((plan, index) => (
         <div
           key={`${plan.id}:${index}`}
-          className="flex max-w-full min-w-0 items-center border border-hairline text-label text-faint"
+          className="flex max-w-full min-w-0 items-center bg-fill-hover text-label text-faint"
         >
           <Popover>
             <PopoverTrigger asChild>
@@ -42,7 +42,7 @@ export function PlanContextChips({
               align="start"
               className="max-h-[60vh] w-[min(100vw_-_32px,520px)] overflow-y-auto p-0"
             >
-              <div className="sticky top-0 z-10 flex items-center justify-end border-b border-hairline bg-popover px-2 py-1">
+              <div className="sticky top-0 z-10 flex items-center justify-end bg-popover px-2 py-1">
                 <Action size="xs" onClick={() => openPlanTab({}, plan)}>
                   <Maximize2Icon />
                   Open in a tab

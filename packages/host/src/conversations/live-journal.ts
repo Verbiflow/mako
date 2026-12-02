@@ -622,12 +622,12 @@ export type MakoLogEntry = Omit<z.infer<typeof LogRowSchema>, "value"> & MakoLog
 
 /**
  * Kept in their own tables, or by this host only; `revision` is in `progress`, which every flush moves; `wakeAt` is
- * read from `requests`, and `promptedAt` from `prompted`, which each commit of the requests keeps. `elsewhere`, `elsewhereKind`, `order`,
+ * read from `requests`, and `promptedAt` from `prompted`, which each commit of the requests keeps. `elsewhere`, `elsewhereKind`, `placedOn`, `order`,
  * `waitingOn`, `waitingFor`, `attention`, `threadTitle`, `quietSince`, `cloudContinue`, `movedAt`, `rail` and `copy` are a cloud
  * router's word on a conversation it relays or reads from the account's copy, never a journal's. `parent` is its
  * Thread's edge, read from the Thread store whenever it's listed, and `children` its children's count, read from them.
  */
-type UnstoredMetadata = "hasCompactionRecovery" | "hasSignInHold" | "parent" | "children" | "fins" | "blocks" | "requests" | "harnessTurns" | "spentThrough" | "base" | "revision" | "activityAt" | "nativeActivity" | "side" | "turnWait" | "historyFailure" | "elsewhere" | "elsewhereKind" | "waitingOn" | "waitingFor" | "attention" | "threadTitle" | "quietSince" | "cloudContinue" | "movedAt" | "rail" | "copy" | "wakeAt" | "promptedAt" | "order"
+type UnstoredMetadata = "hasCompactionRecovery" | "hasSignInHold" | "parent" | "children" | "fins" | "blocks" | "requests" | "harnessTurns" | "spentThrough" | "base" | "revision" | "activityAt" | "nativeActivity" | "side" | "turnWait" | "historyFailure" | "elsewhere" | "elsewhereKind" | "placedOn" | "waitingOn" | "waitingFor" | "attention" | "threadTitle" | "quietSince" | "cloudContinue" | "movedAt" | "rail" | "copy" | "wakeAt" | "promptedAt" | "order"
 
 /**
  * Whether `next` holds metadata `previous` did not. Fields are compared by
@@ -2376,47 +2376,107 @@ const SnapshotRequestRowSchema = z.object({ status: z.string(), snapshots: z.str
 
 /** Only request status/checkpoint metadata, never transcript content or request text. */
 export function storedSnapshotSettlement(root: string, elsewhere: (id: string) => boolean = () => false): SnapshotSettlement {
-  return atOnce(snapshotSettlementSteps(root, elsewhere))
+  return atOnce(snapshotSettlementSteps(root, elsewhere, new Map()))
 }
 export function readSnapshotSettlement(root: string, elsewhere: (id: string) => boolean = () => false): Promise<SnapshotSettlement> {
-  return inSlices(snapshotSettlementSteps(root, elsewhere))
+  return inSlices(snapshotSettlementSteps(root, elsewhere, new Map()))
 }
-function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean): Steps<SnapshotSettlement> {
+
+/** What one journal says of its checkpoints, as its files stood (`stamp`). */
+interface JournalSettlement {
+  stamp: string
+  /** The conversation's folder, resolved, before it's looked for on disk; absent when not even it could be read. */
+  cwd?: string
+  /** Its own work is unfinished: a request not settled, a question, a recovery, a transfer, or a status not at rest. */
+  busy: boolean
+  ids: string[]
+  failed: boolean
+}
+
+/**
+ * The rewind budget's settlement evidence, read again only from journals whose files changed since the last read.
+ * Every read had opened every journal and parsed every request's checkpoints (367 journals, about a second of the
+ * host's thread on one Mac), and the budget read it once a pass and again before each checkpoint it evicted.
+ */
+export class SnapshotSettlementReader {
+  readonly #root: string
+  readonly #elsewhere: (id: string) => boolean
+  readonly #known = new Map<string, JournalSettlement>()
+  constructor(root: string, elsewhere: (id: string) => boolean = () => false) {
+    this.#root = root
+    this.#elsewhere = elsewhere
+  }
+  read(): Promise<SnapshotSettlement> {
+    return inSlices(snapshotSettlementSteps(this.#root, this.#elsewhere, this.#known))
+  }
+}
+
+/** A journal's files as they stand: any write changes its write-ahead log, a checkpoint its database. */
+function journalStamp(path: string): string {
+  const part = (file: string) => {
+    const info = statSync(file, { bigint: true, throwIfNoEntry: false })
+    return info ? `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : "-"
+  }
+  return `${part(path)}/${part(`${path}-wal`)}`
+}
+
+function* journalSettlement(path: string, stamp: string): Steps<JournalSettlement> {
+  let cwd: string | undefined
+  try {
+    const db = new DatabaseSync(path, { readOnly: true })
+    let busy: boolean
+    const ids: string[] = []
+    try {
+      const metadata = metadataRow(db)
+      if (!metadata) throw new Error("Conversation metadata is unavailable.")
+      const summary = journalSummary(metadata)
+      cwd = resolve(summary.session.cwd)
+      busy = summary.hasSessionQuestions || summary.hasCompactionRecovery || summary.transferWakeAt !== undefined || !["ready", "failed", "closed"].includes(summary.session.status)
+      for (const row of db.prepare("SELECT json_extract(value, '$.status') AS status, json_extract(value, '$.snapshots') AS snapshots FROM requests").all()) {
+        yield
+        const projected = SnapshotRequestRowSchema.parse(row)
+        const settled = ["completed", "failed", "interrupted", "canceled"].includes(projected.status)
+        if (!settled) busy = true
+        if (!projected.snapshots || !settled) continue
+        const snapshots = RunSnapshotsSchema.parse(JSON.parse(projected.snapshots))
+        if (snapshots.before.kind === "ready") ids.push(snapshots.before.snapshot.id)
+        if (snapshots.after?.kind === "ready") ids.push(snapshots.after.snapshot.id)
+      }
+    } finally { db.close() }
+    return { stamp, ...(cwd !== undefined && { cwd }), busy, ids, failed: false }
+  } catch {
+    // No partial IDs from a failed journal become settlement evidence.
+    hostWarn("checkpoints", "A conversation's rewind evidence is unavailable; retaining its unproven checkpoints.")
+    return { stamp, ...(cwd !== undefined && { cwd }), busy: true, ids: [], failed: true }
+  }
+}
+
+function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>): Steps<SnapshotSettlement> {
   const result: SnapshotSettlement = { valid: true, settledIds: [], blockedScopes: [] }
   try {
-    if (!existsSync(root)) return result
-    for (const name of readdirSync(root)) {
-      if (!name.endsWith(".sqlite")) continue
-      const id = name.slice(0, -7)
-      let scope: string | undefined
+    if (!existsSync(root)) { known.clear(); return result }
+    const names = readdirSync(root).filter((name) => name.endsWith(".sqlite"))
+    for (const name of known.keys()) if (!names.includes(name)) known.delete(name)
+    for (const name of names) {
+      const id = name.slice(0, -7), path = join(root, name)
+      let journal: JournalSettlement | undefined
       try {
-        const db = new DatabaseSync(join(root, name), { readOnly: true })
-        let busy: boolean
-        const ids: string[] = []
-        try {
-          const metadata = metadataRow(db)
-          if (!metadata) throw new Error("Conversation metadata is unavailable.")
-          const summary = journalSummary(metadata)
-          scope = resolve(summary.session.cwd)
-          // A deleted cwd still holds its original scope; it is not a global evidence failure.
-          if (existsSync(scope)) scope = realpathSync(scope)
-          busy = elsewhere(id) || summary.hasSessionQuestions || summary.hasCompactionRecovery || summary.transferWakeAt !== undefined || !["ready", "failed", "closed"].includes(summary.session.status)
-          for (const row of db.prepare("SELECT json_extract(value, '$.status') AS status, json_extract(value, '$.snapshots') AS snapshots FROM requests").all()) {
-            yield
-            const projected = SnapshotRequestRowSchema.parse(row)
-            const settled = ["completed", "failed", "interrupted", "canceled"].includes(projected.status)
-            if (!settled) busy = true
-            if (!projected.snapshots || !settled) continue
-            const snapshots = RunSnapshotsSchema.parse(JSON.parse(projected.snapshots))
-            if (snapshots.before.kind === "ready") ids.push(snapshots.before.snapshot.id)
-            if (snapshots.after?.kind === "ready") ids.push(snapshots.after.snapshot.id)
-          }
-        } finally { db.close() }
-        if (busy) result.blockedScopes.push(scope)
-        else result.settledIds.push(...ids)
+        const stamp = journalStamp(path)
+        journal = known.get(name)
+        if (journal?.stamp !== stamp) {
+          known.delete(name)
+          journal = yield* journalSettlement(path, stamp)
+          known.set(name, journal)
+        }
+        // A deleted cwd still holds its original scope; it is not a global evidence failure.
+        const scope = journal.cwd !== undefined && existsSync(journal.cwd) ? realpathSync(journal.cwd) : journal.cwd
+        if (journal.failed) { if (scope) result.blockedScopes.push(scope) }
+        else if (journal.busy || elsewhere(id)) result.blockedScopes.push(scope!)
+        else result.settledIds.push(...journal.ids)
       } catch {
+        known.delete(name)
+        const scope = journal?.cwd
         if (scope) result.blockedScopes.push(scope)
-        // No partial IDs from a failed journal become settlement evidence.
         hostWarn("checkpoints", "A conversation's rewind evidence is unavailable; retaining its unproven checkpoints.")
       }
       yield

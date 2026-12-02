@@ -143,7 +143,7 @@ export function PromptQueue({ onEdit }: { onEdit?: (request: PendingPrompt, body
     <section
       ref={exit}
       aria-label="Queued messages"
-      className="flex max-h-[min(240px,20dvh)] shrink-0 flex-col overflow-hidden rounded-none border-b border-hairline bg-raised/40"
+      className="flex max-h-[min(240px,20dvh)] shrink-0 flex-col overflow-hidden rounded-none bg-raised/40"
     >
       <div className="flex h-8 shrink-0 items-center gap-2 px-3 text-label text-faint">
         {waitsFor ? <ClockIcon className="size-3.5" /> : <CornerDownRightIcon className="size-3.5" />}
@@ -194,7 +194,7 @@ export function PromptQueue({ onEdit }: { onEdit?: (request: PendingPrompt, body
         </ExitScene>
       </div>
       {expanded && delivery.length > 20 ? (
-        <div className="flex items-center justify-between border-t border-hairline px-3 py-1 text-label text-faint">
+        <div className="flex items-center justify-between px-3 py-1 text-label text-faint">
           <button
             type="button"
             disabled={page === 0}
@@ -220,7 +220,7 @@ export function PromptQueue({ onEdit }: { onEdit?: (request: PendingPrompt, body
       {delivery.length > 2 ? (
         <button
           type="button"
-          className="pressable flex h-7 w-full items-center justify-center gap-1 border-t border-hairline text-label text-faint hover:bg-fill-hover hover:text-foreground"
+          className="pressable flex h-7 w-full items-center justify-center gap-1 text-label text-faint hover:bg-fill-hover hover:text-foreground"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
@@ -297,6 +297,7 @@ function QueueRow({
   }, [editing])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const [waiting, setWaiting] = useState(false)
   const harness = useAcp((state) => activeLiveAcp(state)?.harness)
   const canSteer = useAcp(
     (state) =>
@@ -307,9 +308,10 @@ function QueueRow({
   async function sendNow() {
     setBusy(true)
     setError(undefined)
+    setWaiting(false)
     try {
-      if (!(await acp.steerQueued(request.id)))
-        setError("The running turn did not take the message. It stays queued.")
+      // Not taken now, it goes first by itself once this step ends: a note, never a dead end to press again.
+      if (!(await acp.steerQueued(request.id))) setWaiting(true)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -354,7 +356,7 @@ function QueueRow({
     // Laid out as it is from its first frame, not as a turn of the transcript (`.contain-turn`): that stands at 120 px
     // until it's found on screen, so a queue of two messages came up 31 px too tall for a frame and the conversation
     // above, with its "Jump to latest", moved up and back under the pointer.
-    <div className="group/queued border-t border-hairline px-3 py-2">
+    <div className="group/queued px-3 py-2">
       {editing ? (
         <div className="space-y-2">
           <textarea
@@ -481,6 +483,8 @@ function QueueRow({
         <p role="alert" className="mt-2 text-label text-destructive">
           {error}
         </p>
+      ) : waiting ? (
+        <p className="mt-1 text-label text-faint">Sends when this step finishes</p>
       ) : null}
     </div>
   )

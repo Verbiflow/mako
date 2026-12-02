@@ -18,7 +18,7 @@ import { recordWritersAt } from "@mako/sessions/record-store"
 import type { InstalledReading, SessionWriters } from "@mako/sessions/record-writers"
 import type { LinkForm, ReceivedRecords, ReceivingSession, RecordsLink, SentRecords, StagedRecords } from "@mako/sessions/record-sync"
 import type { CopyPage } from "@mako/sessions/reading-copies"
-import type { CatalogSyncStatus, SyncScope } from "@mako/sessions/scoped-uploads"
+import { HELD_QUERY_MOST, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncScope } from "@mako/sessions/scoped-uploads"
 import { isReplyEntry } from "@mako/sessions/entries"
 import { nativeSessionPath, type NativeSourceIdentity } from "./native-source.js"
 import { existsSync } from "node:fs"
@@ -359,6 +359,17 @@ export interface ThreadCatalog {
   /** How that stands, as the catalog's stores know the account holds them (`SessionCatalog.syncStatus`). */
   syncStatus(): Promise<CatalogSyncStatus>
   /**
+   * Whether the account holds each Session whole, verified by hash, at this device's originals: `held`, `behind` or
+   * `unknown` (`HeldVerdict`, `SessionCatalog.verifyHeld`). What cold storage asks for a Thread's Sessions before their
+   * records leave the Mac; anything but `held` keeps them. Asked `HELD_QUERY_MOST` at a time.
+   */
+  verifyHeld(sessions: readonly HeldQuery[]): Promise<HeldVerdict[]>
+  /**
+   * Cold records (`SessionCatalog.evictCold`): which Sessions' records may go from this Mac, the account holding them
+   * whole and their harness's files still here, and with `evict`, they go, each verified again by hash first.
+   */
+  evictCold(sessions: readonly HeldQuery[], evict: boolean): Promise<ColdOutcome[]>
+  /**
    * The catalogued rows the sync window may take: each moved at or after `since`, and each other Session of a Thread
    * one of those is in, placed in their Threads and Sessions; never cut to the rail's length.
    */
@@ -622,7 +633,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   let syncScope: SyncScope | null = null
 
   async function awaitCatalogReady(): Promise<{
-    source: Pick<SessionCatalog, "page" | "open" | "entry" | "original" | "children" | "hold" | "restoreKept" | "syncRecords" | "syncCopies" | "syncOriginals" | "scopeSync" | "syncStatus" | "copyPage" | "sendRecords" | "receiveRecords" | "stageRecords">
+    source: Pick<SessionCatalog, "page" | "open" | "entry" | "original" | "children" | "hold" | "restoreKept" | "syncRecords" | "syncCopies" | "syncOriginals" | "scopeSync" | "syncStatus" | "verifyHeld" | "evictCold" | "copyPage" | "sendRecords" | "receiveRecords" | "stageRecords">
     signal: AbortSignal
   }> {
     const signal = catalogLifetime?.signal
@@ -1556,6 +1567,27 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     return source.syncStatus()
   }
 
+  async function verifyHeld(sessions: readonly HeldQuery[]): Promise<HeldVerdict[]> {
+    const verdicts: HeldVerdict[] = []
+    // The daemon takes `HELD_QUERY_MOST` a request; a larger ask goes in turn.
+    for (let at = 0; at < sessions.length; at += HELD_QUERY_MOST) {
+      const { source, signal } = await awaitCatalogReady()
+      signal.throwIfAborted()
+      verdicts.push(...(await source.verifyHeld(sessions.slice(at, at + HELD_QUERY_MOST))))
+    }
+    return verdicts
+  }
+
+  async function evictCold(sessions: readonly HeldQuery[], evict: boolean): Promise<ColdOutcome[]> {
+    const outcomes: ColdOutcome[] = []
+    for (let at = 0; at < sessions.length; at += HELD_QUERY_MOST) {
+      const { source, signal } = await awaitCatalogReady()
+      signal.throwIfAborted()
+      outcomes.push(...(await source.evictCold(sessions.slice(at, at + HELD_QUERY_MOST), evict)))
+    }
+    return outcomes
+  }
+
   function recentThreads(since: string): ThreadRef[] {
     const refs = catalogRefs({})
     const listed = annotateAll(refs.filter((ref) => (ref.updatedAt ?? "") >= since))
@@ -1888,6 +1920,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     },
     scopeSync,
     syncStatus,
+    verifyHeld,
+    evictCold,
     recent: recentThreads,
     copyPage,
     sendRecords,

@@ -1,6 +1,6 @@
 import type { ToolKind } from "@mako/sessions/tool-identity"
 import { liveVerb } from "@/state/agent-activity"
-import { callTarget, factsNote, makoCallWords, toolLabel } from "@/lib/tools"
+import { callTarget, factsNote, makoCallRefusal, makoCallWords, toolLabel } from "@/lib/tools"
 import { harnessLabel } from "@/lib/harness-label"
 import type { ToolCall } from "@/extend/slots"
 
@@ -54,7 +54,8 @@ export function stepWords(call: ToolCall, running: boolean): string {
   const verb = running ? liveVerb(kind) : DONE_VERBS[kind]
   const label = NAMED_BY_LABEL.has(kind) ? toolLabel(call.tool) : ""
   const target = callTarget(call)
-  const said = mako ? (running ? mako.running : call.isError ? mako.label : mako.done) : [verb, label, target, factsNote(call)].filter(Boolean).join(" ")
+  // A refusal says it didn't, as the desk's row does: the tool's answer, not a failure.
+  const said = mako ? (running ? mako.running : makoCallRefusal(call) ? `Didn't ${mako.label.charAt(0).toLowerCase()}${mako.label.slice(1)}` : call.isError ? mako.label : mako.done) : [verb, label, target, factsNote(call)].filter(Boolean).join(" ")
   return said.charAt(0).toLowerCase() + said.slice(1)
 }
 
@@ -78,7 +79,7 @@ export function stepsLine(calls: readonly ToolCall[], live: boolean): StepsLine 
   const running = Boolean(live && newest?.pending)
   const count = `${calls.length} ${calls.length === 1 ? "step" : "steps"}`
   if (!newest) return { count, newest: live ? "starting" : "", running: false, failed: false }
-  const failed = Boolean(newest.isError) && !newest.pending
+  const failed = Boolean(newest.isError) && !newest.pending && !makoCallRefusal(newest)
   const ended = newest.isCanceled ? " · stopped" : newest.isCutOff ? " · cut off" : ""
   const words = `${stepWords(newest, running)}${ended}`
   if (calls.length === 1) return { count: "", newest: words.charAt(0).toUpperCase() + words.slice(1), running, failed }

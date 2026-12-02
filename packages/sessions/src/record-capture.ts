@@ -171,7 +171,7 @@ export class RecordCapture {
     state.again = false
     state.failures = 0
     await this.run(state)
-    return state.failures === 0 && this.store.units(ref.harness, ref.nativeId).length > 0
+    return state.failures === 0 && this.store.holdsSession(ref.harness, ref.nativeId)
   }
 
   /**
@@ -180,7 +180,7 @@ export class RecordCapture {
    * grows by what's new.
    */
   private async tooFullFor(ref: ThreadRef): Promise<{ reason: string; bytes: number } | null> {
-    if (this.store.units(ref.harness, ref.nativeId).length) return null
+    if (this.store.holdsSession(ref.harness, ref.nativeId)) return null
     const records = await this.recordsOf(ref)
     if (!records) return null
     const size = (path: string) => stat(path).then((info) => info.size, () => 0)
@@ -231,6 +231,9 @@ export class RecordCapture {
     }
     const stamp = await this.stamp(ref, twins)
     if (stamp === null) return { kind: "gone" }
+    // Cold: its records went to the account (`RecordStore.evictCold`) and its harness's files haven't moved since, so
+    // the account holds it as they stand. Files that moved are the Thread at work again: captured whole, as new.
+    if (this.store.coldMark(ref.harness, ref.nativeId)?.fingerprint === stamp) return { kind: "held" }
     if (stamp === this.store.heldStamp(ref.harness, ref.nativeId)) {
       // Held before captures kept the rail's row: the row is kept now, without a capture.
       const listing = this.options.listingOf?.(ref) ?? null
@@ -253,6 +256,12 @@ export class RecordCapture {
       if (taken.kind === "captured" || outcome.kind === "held") outcome = taken
     }
     return outcome
+  }
+
+  /** Whether a capture of the session at `path` is scheduled or running now. */
+  busy(path: string): boolean {
+    const state = this.sessions.get(path)
+    return Boolean(state && (state.running || state.timer))
   }
 
   /** Resolves once no live capture is running: the backfill's turn to take a session. */

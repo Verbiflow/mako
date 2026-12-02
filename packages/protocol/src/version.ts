@@ -57,10 +57,12 @@ export const PROTOCOL_VERSION = 1
  * (`APEX_TREE_MOVE_LINK_VERSION`). 37 lets an Apex in the cloud act as one on a device does: its machine reads the
  * account's Apexes, and the account relays its calls to the Fins it placed on a device to that device's host, which takes
  * them from the account for that Apex alone (`apex-cloud.ts`); and every host lands on a base one at a time across the
- * account (`land-lease.ts`, `APEX_CLOUD_CONTROL_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link
+ * account (`land-lease.ts`, `APEX_CLOUD_CONTROL_LINK_VERSION`). 38 lets a cloud Thread use the person's devices: its
+ * machine reads the account's devices, and the account relays its control operations to a device's host, which takes
+ * them from the account for that cloud Thread alone (`device-control.ts`, `DEVICE_CONTROL_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link
  * version.
  */
-export const LINK_VERSION = 37
+export const LINK_VERSION = 38
 
 /** The first link version a runtime may send `activity` on; a gateway that agreed less never sees one. */
 export const ACTIVITY_VERSION = 2
@@ -274,6 +276,13 @@ export const APEX_TREE_MOVE_LINK_VERSION = 36
  * for (404): it then does what it did before.
  */
 export const APEX_CLOUD_CONTROL_LINK_VERSION = 37
+
+/**
+ * The first link version whose device takes a cloud Thread's control operation from the account
+ * (`device-control.ts`): the account relays one only to a device whose link agreed this, and says `unsupported` of any
+ * other. A machine reads the devices and posts over HTTP, which an older gateway has no path for (404).
+ */
+export const DEVICE_CONTROL_LINK_VERSION = 38
 
 /**
  * The link versions this build can speak. A gateway keeps older versions working for runtimes that wake

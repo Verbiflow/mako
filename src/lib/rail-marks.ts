@@ -4,20 +4,6 @@ import type { AppMark } from "@/state/thread-app"
 import type { WorkStatus } from "@mako/host/contracts/thread-marks"
 import type { ThreadStatus } from "@/state/threads"
 
-/** How many hues the rail's avatars take (`.rail-hue-0` to `-7` in `index.css`). */
-export const AVATAR_HUES = 8
-
-export function avatarHue(seed: string): number {
-  let hash = 0
-  for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
-  return hash % AVATAR_HUES
-}
-
-/** The first letter or digit of a name, upper-cased: "api" is A, "@scope/x" is S, "" is "?". */
-export function monogram(name: string): string {
-  return (name.replace(/[^\p{L}\p{N}]/gu, "")[0] ?? "?").toUpperCase()
-}
-
 /** An app's state in words, for its mark's tip and a row's. */
 export function appMarkLabel(state: AppMark["state"], port: number | undefined): string {
   if (state === "running") return port === undefined ? "App running" : `App running on port ${port}`

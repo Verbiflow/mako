@@ -1,4 +1,5 @@
 import { statSync } from "node:fs"
+import { withinFolder } from "../base/real-folders.js"
 import { join } from "node:path"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
@@ -76,6 +77,12 @@ export class LiveSources {
   // it must not hold shutdown open while waiting on an external native store.
   private readonly refreshes = new Map<string, Promise<LiveSnapshot>>()
   private readonly baseReads = new WeakMap<Resident, Promise<void>>()
+  /** Conversations whose history is read once nothing the person waits on reads one (`readBaseLater`), oldest first. */
+  private readonly laterBases: Resident[] = []
+  private readingLater: Promise<void> | undefined
+  /** History reads the person waits on, under way (`readBase`), and what waits for there to be none. */
+  private urgentBaseReads = 0
+  private readonly urgentSettled: (() => void)[] = []
   /** A history page read from its session whose merge was overtaken: the next `readBase` merges it without reading again. */
   private readonly pagesRead = new WeakMap<Resident, { source: BaseSource; page: ThreadPage }>()
   private readonly baseHolds = new WeakMap<Resident, Promise<void>>()
@@ -115,7 +122,11 @@ export class LiveSources {
     return this.refreshes.has(id)
   }
 
-  capture(id: string, path: string): Promise<LiveSnapshot> {
+  /**
+   * `within`: the folder the conversation goes on in here. Records that name a folder outside it (written on a slot of
+   * one of the person's own machines, in the slot's clone) are taken as the conversation's in `within`.
+   */
+  capture(id: string, path: string, within?: string): Promise<LiveSnapshot> {
     this.access.admission.assert()
     z.string().uuid().parse(id)
     const owned = this.access.summaries().find(
@@ -125,13 +136,13 @@ export class LiveSources {
     if (owned) return Promise.resolve(this.access.require(owned.session.id).snapshot)
     const pending = this.captures.get(path)
     if (pending) return pending
-    const work = this.captureNative(id, path)
+    const work = this.captureNative(id, path, within)
     this.captures.set(path, work)
     void work.finally(() => this.captures.delete(path)).catch(() => {})
     return work
   }
 
-  private async captureNative(id: string, path: string): Promise<LiveSnapshot> {
+  private async captureNative(id: string, path: string, within?: string): Promise<LiveSnapshot> {
     const { dependencies } = this.access
     const existing = this.access.load(id)
     if (existing) {
@@ -157,7 +168,7 @@ export class LiveSources {
         harness: base.ref.harness,
         nativeId: base.ref.nativeId,
         settings: base.ref.settings,
-        cwd: base.ref.cwd ?? "",
+        cwd: within !== undefined && !insideFolder(base.ref.cwd, within) ? within : (base.ref.cwd ?? ""),
         title: base.ref.title,
         status: "ready",
         connection: "disconnected",
@@ -216,10 +227,54 @@ export class LiveSources {
    * history the live blocks continue when it is read.
    */
   readBase(resident: Resident): Promise<void> {
+    return this.readBaseAs(resident, true)
+  }
+
+  /**
+   * `readBase` for a conversation read in for work of its own (resuming Fins, a restart's cut turns, a sweep) rather
+   * than for something the person waits on: queued, and read one at a time while no history the person waits on is
+   * being read (a window's, a message's: `readBase`). One let go before its turn, or whose history was read meanwhile,
+   * is passed over. A host starting on 2026-12-02 read 45 Fins' journals in to resume them, each reading its whole
+   * history from the sync daemon at once beside the windows' own (35 let go again before their reads ended), and the
+   * windows waited 5 to 32 s for histories that read in under a second at rest.
+   */
+  readBaseLater(resident: Resident): void {
+    if (!baseUnread(resident.snapshot) || this.baseReads.has(resident)) return
+    this.laterBases.push(resident)
+    this.pumpLater()
+  }
+
+  private pumpLater(): void {
+    // Started after this turn of the loop: a window that read the conversation in reads its history first.
+    this.readingLater ??= new Promise((resolve) => setImmediate(resolve)).then(() => this.readLater()).finally(() => {
+      this.readingLater = undefined
+      if (this.laterBases.length) this.pumpLater()
+    })
+  }
+
+  private async readLater(): Promise<void> {
+    for (let resident = this.laterBases.shift(); resident; resident = this.laterBases.shift()) {
+      while (this.urgentBaseReads > 0) await new Promise<void>((resolve) => this.urgentSettled.push(resolve))
+      if (this.access.admission.closed) {
+        this.laterBases.length = 0
+        return
+      }
+      if (this.access.resident(resident.snapshot.session.id) !== resident) continue
+      await this.readBaseAs(resident, false).catch(() => undefined)
+    }
+  }
+
+  /** `urgent`: something the person waits on asked (`readBase`); background reads wait for every one (`readBaseLater`). */
+  private readBaseAs(resident: Resident, urgent: boolean): Promise<void> {
     if (!baseUnread(resident.snapshot)) return Promise.resolve()
     const running = this.baseReads.get(resident)
     if (running) return running
-    const work = this.readBaseNow(resident).finally(() => this.baseReads.delete(resident))
+    if (urgent) this.urgentBaseReads += 1
+    const work = this.readBaseNow(resident).finally(() => {
+      this.baseReads.delete(resident)
+      if (!urgent || --this.urgentBaseReads > 0) return
+      for (const settled of this.urgentSettled.splice(0)) settled()
+    })
     this.baseReads.set(resident, work)
     return work
   }
@@ -1142,4 +1197,9 @@ function turnItem(entry: Entry): string {
     default:
       return entry.type
   }
+}
+
+/** Whether `cwd` is `folder` or below it, however either is spelled (`withinFolder`). */
+function insideFolder(cwd: string | undefined, folder: string): boolean {
+  return withinFolder(cwd, folder)
 }

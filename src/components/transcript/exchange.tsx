@@ -363,19 +363,22 @@ function TurnExchange({
           continuedPrompt ? (
             <TurnWentOn continued={continuedPrompt} message={exchange.prompt} provider={provider} />
           ) : folded ? (
-            // A message several went as: each part drawn as who wrote it, Mako's notes as their lines, an Apex's as its card.
-            <>
+            // A message several went as: each part drawn as who wrote it, apart, never one block of mixed authors: the
+            // person's words as their own message, Mako's notes as their lines, an agent's or the Fins' as their cards.
+            <div data-folded-parts={folded.length} className="flex flex-col gap-3">
               {folded.map((part, index) =>
-                part.kind === "pull" ? (
-                  <PullWakeNote key={index} line={part.line} timestamp={exchange.prompt!.timestamp} origin={exchange.prompt!.origin} />
+                part.kind === "person" ? (
+                  <Prompt key={index} message={personPart(exchange.prompt!, part.text)} />
+                ) : part.kind === "pull" ? (
+                  <PullWakeNote key={index} line={part.line} timestamp={part.at ?? exchange.prompt!.timestamp} origin={exchange.prompt!.origin} />
                 ) : part.kind === "wait" ? (
-                  <TurnWaitNote key={index} line={part.line} detail={part.detail} timestamp={exchange.prompt!.timestamp} origin={exchange.prompt!.origin} />
+                  <TurnWaitNote key={index} line={part.line} detail={part.detail} timestamp={part.at ?? exchange.prompt!.timestamp} origin={exchange.prompt!.origin} />
                 ) : part.kind === "agent" ? (
-                  <AgentWordsCard key={index} words={part.words} raw={part.raw} timestamp={exchange.prompt!.timestamp} />
+                  <AgentWordsCard key={index} words={part.words} raw={part.raw} timestamp={part.at ?? exchange.prompt!.timestamp} />
                 ) : (
                   <p key={index} className="whitespace-pre-wrap text-sm text-foreground">{part.text}</p>
                 ))}
-            </>
+            </div>
           ) : mako?.kind === "review" ? (
             <ReviewRequest target={mako.target} timestamp={exchange.prompt.timestamp} />
           ) : promptLine || wakes ? null : fromApex ? (
@@ -725,6 +728,14 @@ function SteerSection({ message }: { message: ChatMessage }) {
       {words ? <AgentWordsCard words={words} raw={raw} timestamp={message.timestamp} /> : <Prompt message={message} />}
     </div>
   )
+}
+
+/**
+ * The person's own message out of a turn several went as (`foldQueued`): the carrier's prompt with only their words,
+ * so its bubble, Copy and Edit hold what they wrote and not the Fins' news or an agent's message that went with it.
+ */
+function personPart(prompt: ChatMessage, text: string): ChatMessage {
+  return { ...prompt, blocks: [{ type: "text", text }, ...prompt.blocks.filter((block) => block.type !== "text")] }
 }
 
 function Prompt({ message }: { message: ChatMessage }) {

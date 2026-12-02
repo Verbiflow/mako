@@ -37,7 +37,13 @@ export class GatewayHttpError extends Error {
     readonly status: number,
     title: string,
     readonly call?: GatewayCallTried,
-    readonly detail?: string
+    readonly detail?: string,
+    /**
+     * How long the gateway asked to be left alone, in ms, when its last answer was busy (429, 503…) with a Retry-After,
+     * which may be longer than a call waits itself (`RETRY_AFTER_MOST_MS`): work that can wait, as the whole-history
+     * upload, waits it out.
+     */
+    readonly retryAfterMs?: number
   ) {
     super(title)
   }
@@ -114,7 +120,8 @@ export function gatewayCalls(options: GatewayHttpOptions): GatewayCall {
         if (!response) throw failure
         const problem = ProblemCorrelation.safeParse(await response.json().catch(() => undefined)).data
         const call: GatewayCallTried = { method: init.method ?? "GET", path: path.split("?")[0] ?? path, tries: attempt + 1, correlationId: problem?.correlationId ?? response.headers.get(CORRELATION_HEADER) ?? correlationId }
-        throw new GatewayHttpError(response.status, problem?.title ?? `The gateway answered ${response.status}`, call, problem?.detail?.slice(0, DETAIL_KEPT))
+        const retryAfter = REPEATED.has(response.status) ? retryAfterMs(response.headers.get("retry-after"), Date.now(), RETRY_AFTER_KEPT_MS) : 0
+        throw new GatewayHttpError(response.status, problem?.title ?? `The gateway answered ${response.status}`, call, problem?.detail?.slice(0, DETAIL_KEPT), retryAfter > 0 ? retryAfter : undefined)
       }
       const failed = TryFailure.safeParse(failure).data
       trace.failures.push(`${response ? response.status : (failed?.cause?.code ?? failed?.name ?? "no answer")} after ${Math.round(performance.now() - began)} ms`)
@@ -127,14 +134,16 @@ export function gatewayCalls(options: GatewayHttpOptions): GatewayCall {
 
 /** The longest a call waits on a gateway's Retry-After before its next try: a longer one is the caller's to wait out. */
 export const RETRY_AFTER_MOST_MS = 30_000
+/** The longest Retry-After a refusal carries to its caller (`GatewayHttpError.retryAfterMs`): an hour, whatever it said. */
+const RETRY_AFTER_KEPT_MS = 60 * 60_000
 
 /**
  * How long a gateway's Retry-After asks a client to wait, in ms (seconds or an HTTP date; 0 for none or one that can't
  * be read), at most `RETRY_AFTER_MOST_MS`. A busy gateway says when to come back rather than being asked again at once.
  */
-export function retryAfterMs(header: string | null, now = Date.now()): number {
+export function retryAfterMs(header: string | null, now = Date.now(), most = RETRY_AFTER_MOST_MS): number {
   if (!header) return 0
   const seconds = Number(header)
   const ms = Number.isFinite(seconds) ? seconds * 1_000 : Date.parse(header) - now
-  return Number.isFinite(ms) ? Math.min(RETRY_AFTER_MOST_MS, Math.max(0, ms)) : 0
+  return Number.isFinite(ms) ? Math.min(most, Math.max(0, ms)) : 0
 }

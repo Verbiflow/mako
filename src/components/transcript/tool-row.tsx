@@ -9,9 +9,11 @@ import {
   bodyIsResult,
   formatToolArguments,
   hasToolArguments,
+  makoCallRefusal,
   makoCallWords,
   namedByLabel,
   normalizeToolOutput,
+  refusalLine,
   relativeTo,
   toolLabel,
   toolTarget,
@@ -217,6 +219,15 @@ export function ToolWords({ call }: { call: ToolCall }) {
         {call.startedAt !== undefined ? <RunningFor since={call.startedAt} /> : null}
       </>
     )
+  // A refusal is the tool's answer that it didn't act, and why: one calm line, never a failure's red.
+  const refused = mako && makoCallRefusal(call)
+  if (mako && refused)
+    return (
+      <span data-tool-refused className="min-w-0 truncate text-muted-foreground">
+        {`Didn't ${mako.label.charAt(0).toLowerCase()}${mako.label.slice(1)}`}
+        <span className="text-faint">{` · ${refusalLine(refused)}`}</span>
+      </span>
+    )
   if (mako) return <span className={cn("min-w-0 truncate", call.isError ? "text-negative" : "text-muted-foreground")}>{call.isError ? mako.label : mako.done}</span>
   const command = call.tool.kind === "shell"
   const summary = view?.summary ? view.summary(call) : command ? toolTarget(call.tool) : relativeTo(cwd, toolTarget(call.tool))
@@ -283,7 +294,7 @@ export function LeadSlot({ glyph, open = false, opens = true }: { glyph: ReactNo
  * sweep over the words.
  */
 export function CallGlyph({ call, icon }: { call: ToolCall; icon?: ComponentType<{ className?: string }> }) {
-  const tone = call.isError ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
+  const tone = call.isError && !makoCallRefusal(call) ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
   if (call.tool.kind === "agent" && !icon) return <AgentMark callId={call.id} className={cn("size-3.5", tone)} />
   const mako = call.tool.server === "mako" && call.tool.tool ? makoToolGroup(call.tool.tool) : undefined
   return <ToolGlyph kind={call.tool.kind} override={icon} mako={mako} className={cn("size-3.5", tone)} />
@@ -312,6 +323,7 @@ function Status({ call }: { call: ToolCall }) {
   const harness = useContext(HarnessContext)
   if (call.pending) return null
   const exit = failedExitCode(call, harness)
+  if (makoCallRefusal(call)) return null
   if (call.isError) return <span className="shrink-0 text-label text-negative">{exit === undefined ? "failed" : `failed · exit ${exit}`}</span>
   if (call.isCutOff) return <span className="shrink-0 text-label text-faint">{call.isCanceled ? "stopped" : "cut off"}</span>
   if (call.isCanceled) return <span className="shrink-0 text-label text-faint">canceled</span>
@@ -333,6 +345,9 @@ export function Ending({ call }: { call: ToolCall }) {
 
 function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
   const steps = useRunningSteps(call)
+  // A refusal opens onto its reasons in words: what was asked is its row's, and its JSON says nothing more.
+  const refused = makoCallRefusal(call)
+  if (refused) return <p data-tool-refusal className="max-w-prose text-ui text-muted-foreground">{refused}</p>
   // A search, a listing or a page says what was asked in its row: its body is what came back.
   const args = hasToolArguments(call.arguments) && !bodyIsResult(call.tool.kind)
   const input = args ? formatToolArguments(call.arguments) : ""
@@ -429,7 +444,7 @@ function CopyableBlock({
           void copy()
         }}
         className={cn(
-          "pressable absolute top-1 right-1 bg-raised p-1 ring-1 ring-hairline backdrop-blur-sm",
+          "pressable absolute top-1 right-1 bg-raised p-1 backdrop-blur-sm",
           "text-faint transition-opacity duration-100 hover:text-foreground",
           copied
             ? "opacity-100"

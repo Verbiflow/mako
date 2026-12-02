@@ -3,7 +3,6 @@ import { EllipsisIcon, PlusIcon } from "lucide-react"
 import { Action, IconAction, Toggle } from "@/components/ui/kit"
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
-import { accountIdentity } from "@/lib/account-identity"
 import { accounts, useAccounts } from "@/state/accounts"
 import { modelConnections, useModelConnections } from "@/state/model-connections"
 import {
@@ -31,18 +30,18 @@ function endpoint(url: string): string {
 }
 
 /**
- * Connections: every way the person pays for models, in one list. A
- * subscription's row is its harness's sign-ins; a gateway's, a local
- * server's or an endpoint's says what it serves and can be tested, turned
- * off or removed.
+ * Gateways and local models, under the harnesses in Agents & accounts: what a gateway's, a local server's or an
+ * endpoint's row serves, and testing, turning off or removing it. A plan the person signs in to is its harness's own
+ * row above, never listed again here.
  */
 export function ModelConnections() {
   useHarnessIdentity()
   const snapshot = useModelConnections((state) => state.snapshot)
   const error = useModelConnections((state) => state.error)
   const signIn = useAccounts((state) => state.signIn)
-  const signInLabel = useAccounts((state) => state.providers.find((provider) => provider.provider === state.signIn?.harness)?.label)
-  const subscriptions = useSubscriptionRows()
+  const signingIn = useAccounts((state) => state.providers.find((provider) => provider.provider === state.signIn?.harness))
+  // A harness that adds accounts itself shows its sign-in on its own row above; one that doesn't, here.
+  const ownRow = signingIn?.mode === "selectable" && signingIn.nativeLogin === true
   const [adding, setAdding] = useState(false)
   useEffect(() => {
     void modelConnections.load()
@@ -54,13 +53,13 @@ export function ModelConnections() {
     <section id="connections" className="flex flex-col gap-3">
       <div className="flex items-start justify-between gap-6">
         <div>
-          <h3 className="text-ui font-medium">Connections</h3>
+          <h3 className="text-ui font-medium">Gateways and local models</h3>
           <p className="mt-0.5 text-label leading-relaxed text-muted-foreground">
-            Every way you pay for models. Subscriptions run in their own harness; a gateway, a local model or an
-            endpoint is kept once and runs in every harness that takes it.
+            A gateway, a local model or an endpoint is kept once and runs in every agent that takes it. Plans you
+            sign in to are each agent's own, above.
           </p>
         </div>
-        <Action size="xs" tone="outline" onClick={() => setAdding(true)} className="shrink-0">
+        <Action size="xs" tone="tonal" onClick={() => setAdding(true)} className="shrink-0">
           <PlusIcon />
           Add a connection
         </Action>
@@ -69,68 +68,19 @@ export function ModelConnections() {
       {snapshot && !snapshot.secureStorage ? (
         <p role="alert" className="text-label text-caution">Your keychain is locked, so Mako can't keep a key. Unlock it to add a gateway.</p>
       ) : null}
-      {signIn ? <SignInCard signIn={signIn} label={signInLabel ?? harnessLabel(signIn.harness)} /> : null}
+      {signIn && !ownRow ? <SignInCard signIn={signIn} label={signingIn?.label ?? harnessLabel(signIn.harness)} /> : null}
       <div role="list" aria-label="Connections" className={ROWS}>
-        {subscriptions.map((row) => (
-          <SubscriptionRow key={row.provider.id} {...row} />
-        ))}
         {kept.map((connection) => (
           <ConnectionRow key={connection.id} connection={connection} issue={snapshot?.issues.find((entry) => entry.id === connection.id)?.message} />
         ))}
-        {snapshot && !kept.length && !subscriptions.length ? (
+        {snapshot && !kept.length ? (
           <div role="listitem" className="px-4 py-4 text-label leading-relaxed text-faint">
-            {localWords("No connections yet. Sign in to a plan, paste a gateway key, or point Mako at a model running on this Mac.")}
+            {localWords("None yet. Paste a gateway key, or point Mako at a model running on this Mac.")}
           </div>
         ) : null}
       </div>
       {adding ? <AddConnection onClose={() => setAdding(false)} /> : null}
     </section>
-  )
-}
-
-interface SubscriptionRowData {
-  provider: ModelConnectionProvider
-  who: string[]
-  addable: boolean
-}
-
-/** Each subscription the person is signed in to, from the accounts every harness lists. */
-function useSubscriptionRows(): SubscriptionRowData[] {
-  const providers = useAccounts((state) => state.providers)
-  const listed = useAccounts((state) => state.accounts)
-  return MODEL_CONNECTION_PROVIDERS.filter((provider) => provider.kind === "subscription").flatMap((provider) => {
-    const signedIn = listed.filter((account) =>
-      account.harness === provider.harness && !account.missing && !account.signedOut &&
-      (provider.openCodeProvider ? account.providerId === provider.openCodeProvider && account.authType === "oauth" : true))
-    if (!signedIn.length) return []
-    const info = providers.find((entry) => entry.provider === provider.harness)
-    return [{
-      provider,
-      who: signedIn.map((account) => account.email ?? accountIdentity(account)),
-      addable: info?.mode === "selectable" && info.nativeLogin === true && !provider.openCodeProvider,
-    }]
-  })
-}
-
-function SubscriptionRow({ provider, who, addable }: SubscriptionRowData) {
-  const busy = useAccounts((state) => Boolean(state.signIn))
-  const harness = harnessLabel(provider.harness ?? "")
-  const people = who.length > 2 ? `${who.slice(0, 2).join(", ")} and ${who.length - 2} more` : who.join(", ")
-  return (
-    <div role="listitem" className="flex items-center gap-3 py-2.5 pr-2.5 pl-4">
-      <MarkTile><ConnectionMark provider={provider} /></MarkTile>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-ui font-medium">{provider.name}</span>
-        <span className="block truncate text-label text-faint" title={who.join(", ")}>
-          {`Serves ${harness} · ${people}`}
-        </span>
-      </span>
-      {addable && provider.harness ? (
-        <Action size="xs" disabled={busy} onClick={() => void accounts.signIn(provider.harness!)} className="font-normal text-faint">
-          Add another
-        </Action>
-      ) : null}
-    </div>
   )
 }
 

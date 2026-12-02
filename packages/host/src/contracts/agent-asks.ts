@@ -1,10 +1,20 @@
 import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
+import { RunOutSchema } from "./fin-tuning.js"
+import { MODEL_ORDER_MAX } from "./model-order.js"
 
 /** The settings an agent may change for the person, each with its value. `commit-model`: the model that drafts commit messages (Settings › Utility models). */
 export const SettingSchema = z.lazy(() => z.discriminatedUnion("name", [
   z.object({ name: z.literal("hand-off-on-sleep"), value: z.boolean() }),
   z.object({ name: z.literal("continue-after-restart"), value: z.boolean() }),
+  /**
+   * Settings › Models' Your models, top to bottom (`model-order.ts`): `claude` for a harness's default, `claude:opus`
+   * for a pinned model. A harness left out keeps its rows after these.
+   */
+  z.object({ name: z.literal("models"), value: z.array(z.string().min(1).max(330)).min(1).max(MODEL_ORDER_MAX) }),
+  /** Under it, when a model runs out: continue with the next, wait for the reset, or ask (`RunOut`). */
+  z.object({ name: z.literal("run-out"), value: RunOutSchema }),
+  /** The harnesses alone, first to last: what `models` was before it, still taken from an agent that says it. */
   z.object({ name: z.literal("harness-order"), value: z.array(z.string().min(1).max(40)).min(1).max(16) }),
   z.object({ name: z.literal("commit-model"), value: z.string().min(1).max(400) }),
   /** Settings › Git: agents' commits and pull requests name the harness, model and Thread that made them. */
@@ -14,7 +24,14 @@ export const SettingSchema = z.lazy(() => z.discriminatedUnion("name", [
   z.object({ name: z.literal("keep-awake-lid-closed"), value: z.boolean() }),
   /** The look on every surface (`theme`, a preference that follows the account). */
   z.object({ name: z.literal("theme"), value: z.enum(["system", "light", "dark"]) }),
+  /** Settings › Storage's Free up: removes what Mako may remove by itself now (`ReclaimClass` `now`), nothing needing the person's OK. */
+  z.object({ name: z.literal("free-space"), value: z.literal("now") }),
+  /** Settings › Storage's days: Threads worked in within them stay whole here; a finished one quiet longer gives back its worktree. */
+  z.object({ name: z.literal("hot-days"), value: z.enum(HOT_DAYS) }),
 ]))
+
+/** The choices of hot days Settings › Storage offers, as the tool takes them. */
+export const HOT_DAYS = ["3", "7", "14", "30"] as const
 export type Setting = z.infer<typeof SettingSchema>
 
 /** A setting from a tool's arguments; undefined when the name or its value isn't one. */
@@ -104,14 +121,20 @@ export function personOnlyAsk(want: AgentAskWant): boolean {
   return want.kind === "automation-proposal"
 }
 
+const RUN_OUT_ASKS = { continue: "continue with the next", wait: "wait for the reset", ask: "ask you" } as const
+
 function settingLine(setting: Setting): string {
   switch (setting.name) {
     case "hand-off-on-sleep":
       return localWords(`Wants to turn ${setting.value ? "on" : "off"} handing agents off when this Mac sleeps`)
     case "continue-after-restart":
       return `Wants to turn ${setting.value ? "on" : "off"} continuing turns a restart cut short`
+    case "models":
+      return `Wants to put ${setting.value[0]} first in your models`
+    case "run-out":
+      return `Wants Mako to ${RUN_OUT_ASKS[setting.value]} when a model runs out`
     case "harness-order":
-      return `Wants to put ${setting.value[0]} first in your harness order`
+      return `Wants to put ${setting.value[0]} first in your models`
     case "commit-model":
       return `Wants to draft commit messages with ${setting.value}`
     case "commit-attribution":
@@ -122,6 +145,10 @@ function settingLine(setting: Setting): string {
       return localWords(`Wants to turn ${setting.value ? "on" : "off"} keeping this Mac awake with its lid closed`)
     case "theme":
       return `Wants to switch Mako to the ${setting.value === "system" ? "system's" : setting.value} look`
+    case "free-space":
+      return localWords("Wants to free up space on this Mac: what Mako can make again, which nothing uses")
+    case "hot-days":
+      return localWords(`Wants to keep the last ${setting.value} days of Threads whole on this Mac`)
   }
 }
 

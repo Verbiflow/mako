@@ -26,7 +26,7 @@ import {
   type JoinedDevice,
 } from "@mako/host/contracts/account-devices"
 import { finsWord } from "@mako/host/contracts/agents"
-import { Action, Chip, Eyebrow, IconAction, ListCard, ListCardRow, Segmented } from "@/components/ui/kit"
+import { Action, Chip, Eyebrow, IconAction, ListCard, ListCardRow, Segmented, Toggle } from "@/components/ui/kit"
 import { Shimmer } from "@/components/ui/shimmer"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
@@ -79,6 +79,10 @@ export interface DevicesProps {
   holds?: ReadonlyMap<string, ReadonlyArray<{ harness: string; name: string; kind: "sign-in" | "key" }>>
   /** Takes a sign-in back from a device (a lost one, or one that isn't the person's any more). */
   onTakeBack?(harness: string, deviceId: string): void
+  /** "Run cloud Threads here" on a machine of the person's that runs them in its slots (`link.threads`); absent, not offered. */
+  onThreads?(deviceId: string, on: boolean): void
+  /** The machine whose choice is being said to it now. */
+  threadsBusy?: string
   /** Add a machine over SSH from here, where this window's host can reach one (a Mac's); left out in a browser. */
   ssh?: SshSetupProps
 }
@@ -138,6 +142,8 @@ export function Devices(props: DevicesProps) {
       device={device}
       holds={props.holds?.get(device.id)}
       onTakeBack={props.onTakeBack ? (harness) => props.onTakeBack!(harness, device.id) : undefined}
+      onThreads={props.onThreads && device.link?.threads ? (on) => props.onThreads!(device.id, on) : undefined}
+      threadsBusy={props.threadsBusy === device.id}
       current={device.id === current}
       currentLabel={props.currentLabel}
       reach={device.id === current ? props.currentReach : undefined}
@@ -164,7 +170,7 @@ export function Devices(props: DevicesProps) {
       <p className="px-1 text-label text-faint">Your devices couldn't be read: {unread}</p>
     ) : (
       <p data-devices-note className="px-1 text-label leading-relaxed text-pretty text-faint">
-        {removable ? "Removing a device signs it out within seconds, wherever it is." : "Add a machine of your own, and Threads can run there while you watch and steer them from here."}
+        {removable ? "Remove signs a device out of your account within seconds, wherever it is. To take its key off your trusted devices while it stays signed in, revoke it under Trusted devices." : "Add a machine of your own, and Threads can run there while you watch and steer them from here."}
       </p>
     )
   const empty = devices !== undefined && devices.length === 0
@@ -276,6 +282,8 @@ function removalWords(device: DeviceRecord, runs: DeviceRuns | undefined): strin
   const parts = [`${device.name} is signed out within seconds and can't be reached until it joins again.`]
   if (runs?.threads) parts.push(`Its ${runs.threads === 1 ? "Thread leaves" : `${runs.threads} Threads leave`} your other devices and ${runs.threads === 1 ? "stays" : "stay"} on ${device.name}.`)
   if (runs?.fins) parts.push(`Its ${finsWord(runs.fins)} can't report until then.`)
+  // A machine this Mac set up over SSH has Mako taken off it as well (`MachineSetups.uninstall`).
+  if (deviceFamily(device.kind) === "machine") parts.push(localWords("If this Mac set it up, Mako comes off it too, and Mako's sign-ins, keys and settings there are deleted. Its Threads' history stays."))
   return parts.join(" ")
 }
 
@@ -297,6 +305,8 @@ function DeviceRow({
   onRemove,
   holds,
   onTakeBack,
+  onThreads,
+  threadsBusy,
 }: {
   form: DevicesProps["form"]
   device: DeviceRecord
@@ -313,6 +323,8 @@ function DeviceRow({
   onRemove: () => void
   holds?: ReadonlyArray<{ harness: string; name: string; kind: "sign-in" | "key" }>
   onTakeBack?: (harness: string) => void
+  onThreads?: (on: boolean) => void
+  threadsBusy?: boolean
 }) {
   const family = deviceFamily(device.kind)
   const Icon = FAMILY_ICONS[family]
@@ -379,6 +391,12 @@ function DeviceRow({
                 )
               )}
             </p>
+          ) : null}
+          {onThreads ? (
+            <div data-device-threads={device.link?.threads} className="mt-1 flex items-center gap-2 text-label text-faint">
+              <Toggle label={`Run cloud Threads on ${device.name}`} on={device.link?.threads === "on"} disabled={threadsBusy} onChange={() => onThreads(device.link?.threads !== "on")} />
+              <span>Run cloud Threads here</span>
+            </div>
           ) : null}
           {joined ? (
             <p data-device-joined className={cn("text-label text-faint", touch ? "text-pretty" : "truncate")} title={joined}>
@@ -516,7 +534,7 @@ function AddMachine({
         <Step form={form} number={2} title="Confirm the code it prints">
           {way === "container" ? <Command form={form} text={CONTAINER_LOGS_COMMAND} label="The line that shows the code" onCopied={onCopied} /> : null}
           <p className="text-label leading-relaxed text-pretty text-faint">
-            It prints a page and a code such as BCDF-GHJK, good for {JOIN_CODE_MINUTES} minutes. Open the page on any device that's signed in, this one included, and approve it once the code matches.
+            It prints a page and a code such as BCDF-GHJK, good for {JOIN_CODE_MINUTES} minutes. Open the page on any device that's signed in, this one included, and approve it only once the code matches the machine in front of you: the name and place it gives are its own word, not verified. Never approve a code someone sent you.
             {cloud ? <> {link("Open the code page", codePage(cloud))}</> : null}
           </p>
         </Step>

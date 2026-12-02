@@ -172,6 +172,8 @@ export const STEPS = [
   [41, "MAKO_TEST_HARNESSES=opencode,devin npm run test:delivery-retry"],
   [109, "npm run test:orch-front-door"],
   [72, "npm run test:person-rules"],
+  // Settings › Memory: everything agents remember, read off the files their notes are made of, and each edit and Forget written back.
+  [3, "npm run test:remembered"],
   [73, "CASES=siblingsMessageDirectly,notificationDoesNotReportCompletion,notificationsAcrossApexes,oldQueuedKeepsNewerInstructions,aRowCountsItsTurn npm run test:orch-deliver"],
   [90, "CASES=idleTakesATurn,queueByDefault,steerAcrossHarnesses,refusedSteerQueues,cursorHoldsASteer,interruptGoesFirst,forwardTakesTheChoice npm run test:orch-deliver"],
   [6, "npm run test:steer-landing"],
@@ -371,6 +373,8 @@ export const STEPS = [
   [1, "tsx scripts/test-prompt-clipboard.ts"],
   [1, "tsx scripts/test-provider-access.ts"],
   [2, "tsx scripts/test-provider-failure.ts"],
+  // What Settings › Cloud access hands the person to paste into each cloud: trust policy, commands and template.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-cloud-access-setup.ts"],
   [1, "tsx scripts/test-pull-request-mentions.ts"],
   [1, "tsx scripts/test-pull-request-search.ts"],
   [1, "node scripts/test-question-history-worker.mjs"],

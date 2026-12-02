@@ -16,8 +16,9 @@ export const THREAD_HELP = localWords(`  mako thread move cloud|back [--conversa
                     Rename, Archive and Restore on the Thread's menu, as the thread tool does.
                     --conversation takes a conversation's ID, or its Thread's ID or handle (mako-7f3k, or 7f3k).
   mako settings read | set <setting> <value>
-                    What the settings tool reads and changes: hand-off-on-sleep, continue-after-restart, harness-order
-                    (harnesses first to last, comma-separated), commit-model, keep-awake and keep-awake-lid-closed.
+                    What the settings tool reads and changes: hand-off-on-sleep, continue-after-restart, models
+                    (top to bottom, comma-separated: claude for its default, claude:opus for an added model), run-out
+                    (continue, wait or ask), commit-model, keep-awake and keep-awake-lid-closed.
   mako harness read | install <harness> | update <harness>
                     Install and Update in Settings › Harnesses, as the harness tool does.
   mako automation list | get <id> | runs <id> | run_now <id> | disable <id> | enable <id> | delete <id>
@@ -64,7 +65,7 @@ export function settingsInput(argv: string[]): SettingsInput {
   const key = values.key ?? randomUUID()
   if (action === "read") return { action, clientKey: key }
   if (action !== "set" || !setting || value === undefined) throw new Error("settings needs read, or set <setting> <value>")
-  const parsed = value === "true" ? true : value === "false" ? false : setting === "harness-order" ? value.split(",") : value
+  const parsed = value === "true" ? true : value === "false" ? false : setting === "models" || setting === "harness-order" ? value.split(",") : value
   return { action, setting, value: parsed, clientKey: key }
 }
 

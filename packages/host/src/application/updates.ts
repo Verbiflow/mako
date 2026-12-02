@@ -108,6 +108,11 @@ export class Updates {
     this.local.measureAgain()
   }
 
+  /** The private build copies no build used for `idleMs` (`LocalUpdates.pruneIdleCopies`); none without local updates. */
+  pruneIdleCopies(idleMs: number): Promise<{ removed: string[]; freedBytes: number; kept: number }> {
+    return this.local ? this.local.pruneIdleCopies(idleMs) : Promise.resolve({ removed: [], freedBytes: 0, kept: 0 })
+  }
+
   /** While an install or restart is pending, a quiet Mac doesn't take the update back to measure it. */
   holdMeasuring(held: boolean): void {
     this.local?.hold(held)

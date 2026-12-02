@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
+import { sameFolder, withinFolder } from "../base/real-folders.js"
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
@@ -10,7 +11,7 @@ import { RecordHoldingsSchema, describeSync, withFreshLink, type RecordsLink, ty
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { CloudRepositorySchema, goesOff, type CloudRepository, type MoveCarried, type MoveSent, type MoveWhileAway, type ThreadHandOff, type ThreadMoveOutcome, type ThreadMoveStep } from "../contracts/cloud-threads.js"
+import { CloudRepositorySchema, goesOff, type CloudRepository, type MoveCarried, type MoveSent, type MoveTarget, type MoveWhileAway, type ThreadHandOff, type ThreadMoveOutcome, type ThreadMoveStep } from "../contracts/cloud-threads.js"
 import { hostCallInput, toHostOperation } from "../contracts/host-operations.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
@@ -18,7 +19,7 @@ import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { executionRefusal, HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal, type RuntimeId, type SessionExecution } from "../contracts/thread-execution.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
-import { captureCarry, captureMoveCheckpoint, readOutside, type OutsideCandidate, type PlannedCheckout } from "../workspaces/index.js"
+import { captureCarry, captureMoveCheckpoint, readOutside, type CarriedNotes, type OutsideCandidate, type PlannedCheckout } from "../workspaces/index.js"
 import type { ReadyPlan, TakenReady } from "./cloud-readiness.js"
 import type { ThreadHarnessCheck } from "../contracts/cloud-harnesses.js"
 import type { MoveHaste } from "../contracts/workspace-moves.js"
@@ -89,6 +90,30 @@ function named<Value>(what: string, work: Promise<Value>): Promise<Value> {
 
 /** What a machine answers when it's ready for a move: `carry`, that it takes one (`MoveCarry`). */
 const ReadyAnswerSchema = z.object({ folder: z.string(), carry: z.boolean().optional(), promptActor: z.boolean().optional() }).loose()
+
+/**
+ * How long a move waits on the file system's history before Git reads the checkout instead, as a turn's checkpoint
+ * does. fseventsd can run minutes behind (126 s once, 2026-11-30, when a staging move's hand-over waited 121 s on it);
+ * Git's read of a checkout is about half a second.
+ */
+const HISTORY_WAIT_MS = 500
+
+/** `work`'s answer if it comes within `ms`, else undefined; a failure is undefined too. */
+function within<Value>(ms: number, work: Promise<Value>): Promise<Value | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    work.catch(() => undefined),
+    new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms) }),
+  ]).finally(() => clearTimeout(timer))
+}
+
+/** A carry's inputs by hash: its manifest's parts, its file history and tree, and each outside file's bytes. */
+function carryKey(input: { folder: string; repositories: readonly MoveCarryRepository[]; outside: ReadonlyArray<{ entry: unknown; bytes: Buffer | string }>; left: readonly unknown[]; history?: unknown; tree?: unknown; notes?: unknown }): string {
+  const hash = createHash("sha256")
+  hash.update(JSON.stringify({ folder: input.folder, repositories: input.repositories, outside: input.outside.map((each) => each.entry), left: input.left, history: input.history ?? null, tree: input.tree ?? null, notes: input.notes ?? null }))
+  for (const each of input.outside) hash.update("\0").update(each.bytes)
+  return hash.digest("hex")
+}
 
 /** What a sleeping Mac's handoff must leave for the release and the hand-over after the pause. */
 const RELEASE_TAKES_MS = 4_000
@@ -193,6 +218,10 @@ export const MovePlanSchema = z.lazy(() => z.object({
   held: z.string().optional(),
   /** What else the move carries (`MoveCarry`, without its bytes), as last sent: the way back reads from it what left here. */
   carry: z.object({ ref: MoveCarryRefSchema, manifest: MoveCarrySchema }).optional(),
+  /** What `carry` was made from, by hash (`carryKey`): the same again makes none. */
+  carryKey: z.string().optional(),
+  /** A move to one of the person's own machines: its device, whose slots run the Thread (`placeOn`). */
+  placeOn: z.uuid().optional(),
   /** Whether the machine takes a carry, as its `mako:move-ready` answered: one before carries is sent the checkout alone. */
   takesCarry: z.boolean().optional(),
   /** Whether the machine's `mako:live-prompt` takes Mako's actor, as its `mako:move-ready` answered: Mako's own note goes only to one that does. */
@@ -308,6 +337,8 @@ export type CloudMovesOptions = {
   outside?(thread: ThreadId): OutsideCandidate[]
   /** The Thread's file history (`Attribution.threadHistory`), carried so the side it lands on resolves its files alike. */
   history?(thread: ThreadId): ThreadFileHistory | undefined
+  /** The Thread's notes files and the profile of the Apex it is (`Apexes.carriedNotes`), which its carry takes. */
+  notes?(thread: ThreadId): CarriedNotes | undefined
   /**
    * Whether a conversation of the Thread is archived here: no tab shows it, so it starts nowhere and stays as it is, such
    * as the one a fork onto the Thread's own branch left behind in the main checkout.
@@ -462,11 +493,11 @@ export class CloudMoves {
    * running turns are paused and go along, continuing in the cloud (`ThreadHandOff`); without it, a Thread at work
    * stays here.
    */
-  move(conversationId: string, move: string, handOff?: ThreadHandOff, options: { answer?: Milestone } = {}): Promise<ThreadMoveOutcome> {
+  move(conversationId: string, move: string, handOff?: ThreadHandOff, options: { answer?: Milestone; to?: MoveTarget } = {}): Promise<ThreadMoveOutcome> {
     let work = this.#running.get(move)
     if (!work) {
       this.#milestones.set(move, { released: deferred(), handed: deferred() })
-      work = this.#move(conversationId, MoveIdSchema.parse(move), handOff).finally(() => this.#ended(move))
+      work = this.#move(conversationId, MoveIdSchema.parse(move), handOff, options.to).finally(() => this.#ended(move))
       this.#running.set(move, work)
     }
     // Answered short of the whole move: what's left goes on in this host, which outlives a window, and the cloud,
@@ -724,7 +755,7 @@ export class CloudMoves {
     this.#options.ended?.(move)
   }
 
-  async #move(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined): Promise<ThreadMoveOutcome> {
+  async #move(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, to?: MoveTarget): Promise<ThreadMoveOutcome> {
     const known = await this.#read(move).catch(() => undefined)
     if (known) this.#leaving.set(move, known.thread)
     if (known) return known.phase === "started" ? { kind: "moved", cloudThread: known.cloudThread, ...known.from && { conversation: known.asked } } : known.phase === "kept-here" ? { kind: "kept-here", reason: known.reason ?? "It stayed here." } : this.#resume(known)
@@ -759,12 +790,18 @@ export class CloudMoves {
       }
       stage = conversationId === from ? "plan" : "plan-on-branch"
       plan = await this.#plan(conversationId, move, handOff)
+      if (to) {
+        // One of the person's own machines, by its device: its slots take a Thread of one repository, as it asked.
+        if (plan.others.length) throw new Error("A project of several repositories moves to the cloud, not to another of your machines yet.")
+        plan.placeOn = to.device
+      }
       if (conversationId !== from) plan.from = from
       if (plan.handingOff) plan.handingOff.paused.push(...paused)
       this.#leaving.set(move, plan.thread)
       // Kept ready while it worked: its records and checkout are there already, and only the last seconds go.
       stage = "standby"
-      const ready = await this.#options.ready?.take(plan.thread, plan.folder, plan.repository).catch(() => undefined)
+      // One of the person's own machines keeps no cloud Thread ready: it's made there with the move.
+      const ready = plan.placeOn ? undefined : await this.#options.ready?.take(plan.thread, plan.folder, plan.repository).catch(() => undefined)
       if (ready) {
         plan.cloudThread = ready.cloudThread
         if (ready.checkpoint) plan.held = ready.checkpoint
@@ -833,10 +870,10 @@ export class CloudMoves {
       const { nativeId, nativePath, harness, cwd } = session ?? {}
       if (!conversation || !session || !nativeId || !nativePath || !harness) throw new Error("Every tab in the Thread needs to have started before it moves: send a first message or close the empty tab.")
       const root = project ?? folder
-      if (own && cwd !== root && !cwd?.startsWith(`${root}/`)) throw new Error(`A tab in this Thread works in ${cwd ?? "another folder"}, outside its worktree, so the Thread can't move.`)
+      if (own && !withinFolder(cwd, root)) throw new Error(`A tab in this Thread works in ${cwd ?? "another folder"}, outside its worktree, so the Thread can't move.`)
       const remembered = this.#options.remembered(harness, nativeId)
       const planned: PlanSession = { session: moving.session, conversationId: conversation, harness, nativeId, path: nativePath }
-      if (own && cwd && cwd !== folder) planned.cwd = cwd
+      if (own && cwd && !sameFolder(cwd, folder)) planned.cwd = cwd
       const modeId = remembered?.modeId ?? session.currentMode ?? undefined
       if (modeId) planned.modeId = modeId
       if (remembered?.settings) planned.tuning = remembered.settings
@@ -963,7 +1000,7 @@ export class CloudMoves {
     // Before the machine is made, so it starts with them; a failure is said, and the Thread moves without the newest.
     await this.#options.carried?.(plan.folder, "a move").catch((error: Error) => hostWarn("moves", "the project's carried files weren't brought up to date in the cloud", { move: plan.move, error: error.message }))
     plan.timings.carried = Date.now() - plan.began
-    await account.createThread(plan.cloudThread, plan.repository, { folder: plan.folder, harness: plan.sessions[0]?.harness ?? "" })
+    await account.createThread(plan.cloudThread, plan.repository, { folder: plan.folder, harness: plan.sessions[0]?.harness ?? "", ...plan.placeOn && { placeOn: plan.placeOn } })
     plan.timings.made = Date.now() - plan.began
     // A project of several repositories: the machine clones the others beside the first as it gets ready, so one it
     // can't clone keeps the Thread here. A machine from before carries takes none of these, and says so by refusing.
@@ -990,6 +1027,10 @@ export class CloudMoves {
         hostWarn("moves", "a move couldn't be staged ahead; its hand-over does it whole", { move: plan.move, error: errorMessage({ error }) })
       }
     }
+    // Right before the release: a checkout the history heard nothing of since it went ahead takes a fresh mark, so the
+    // check after the release reads only the release's own moment; one it heard a change in (or can't tell) goes
+    // ahead again, its change sent while the Thread still runs here.
+    await this.#refreshAhead(plan).catch((error: Error) => hostWarn("moves", "a move's checkout wasn't brought up to date before the release", { move: plan.move, error: error.message }))
     plan.timings.ahead = Date.now() - plan.began
     await this.#write(plan)
   }
@@ -1232,20 +1273,45 @@ export class CloudMoves {
       const { read, left } = await readOutside(this.#options.outside?.(plan.thread) ?? [], plan.project ?? plan.folder)
       const history = this.#options.history?.(plan.thread)
       const tree = this.#options.carriesTree?.() ? this.#options.carriedTree?.(plan.thread) : undefined
-      const carry = await captureCarry(this.#options.git, { folder: plan.project ?? plan.folder, repositories, outside: read, left, ...history && { history }, ...tree && { tree } }, scratch)
-      if (carry.ref.sha256 !== plan.carry?.ref.sha256) await send(carry.ref, carry.file)
-      progress?.done()
-      plan.carry = { ref: carry.ref, manifest: carry.carry }
+      const notes = this.#options.notes?.(plan.thread)
+      // What the carry would hold, by hash: the same as the one that went ahead stands, with no bundle made again.
+      const key = carryKey({ folder: plan.project ?? plan.folder, repositories, outside: read, left, history, tree, notes })
+      if (plan.carry && plan.carryKey === key) {
+        progress?.done()
+      } else {
+        const carry = await captureCarry(this.#options.git, { folder: plan.project ?? plan.folder, repositories, outside: read, left, ...history && { history }, ...tree && { tree }, ...notes && { notes } }, scratch)
+        if (carry.ref.sha256 !== plan.carry?.ref.sha256) await send(carry.ref, carry.file)
+        progress?.done()
+        plan.carry = { ref: carry.ref, manifest: carry.carry }
+        plan.carryKey = key
+      }
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
+  }
+
+  async #refreshAhead(plan: Plan): Promise<void> {
+    if (!this.#options.fileHistory?.() || !plan.checkpoint) return
+    const paths = [plan.folder, ...plan.others.map((other) => other.path)]
+    const quiet = await Promise.all(paths.map(async (path, at) => {
+      const checkpoint = at === 0 ? plan.checkpoint : plan.others[at - 1]?.checkpoint
+      return checkpoint ? this.#untouched(path, plan.quiet?.[path], checkpoint) : false
+    }))
+    if (quiet.every(Boolean)) {
+      for (const path of paths) {
+        const mark = await this.#quietMark(path)
+        if (mark) plan.quiet = { ...plan.quiet, [path]: mark }
+      }
+      return
+    }
+    await this.#sendCheckout(plan)
   }
 
   /** Where `path`'s file history stands now, with its HEAD, branch and index as they are: what `#untouched` weighs. */
   async #quietMark(path: string): Promise<z.infer<typeof QuietSchema> | undefined> {
     const history = this.#options.fileHistory?.()
     if (!history) return undefined
-    const [mark, state] = await Promise.all([history.mark().catch(() => undefined), this.#checkoutState(path)])
+    const [mark, state] = await Promise.all([within(HISTORY_WAIT_MS, history.mark()), this.#checkoutState(path)])
     return mark && state ? { mark, state } : undefined
   }
 
@@ -1267,7 +1333,7 @@ export class CloudMoves {
     const history = this.#options.fileHistory?.()
     if (!history || !quiet) return false
     const [read, state] = await Promise.all([
-      history.since(quiet.mark, [path], { exclude: [join(path, ".git")] }).catch(() => undefined),
+      within(HISTORY_WAIT_MS, history.since(quiet.mark, [path], { exclude: [join(path, ".git")] })),
       this.#checkoutState(path),
     ])
     return Boolean(read && !read.lost.length && !read.paths.length && state === quiet.state && state.startsWith(`${checkpoint.head} `))

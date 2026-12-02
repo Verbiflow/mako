@@ -8,10 +8,12 @@ import {
   BOARD_HISTORY_MS,
   BOARD_MAX_FOLDERS,
   boardKey,
+  boardMergeable,
   repositoryKey,
   type Board,
   type BoardIssue,
   type BoardKind,
+  type BoardMergeable,
   type BoardProblem,
   type BoardProject,
   type BoardPull,
@@ -35,7 +37,11 @@ import { GitHubCliMissing, GitHubRateLimitError, GitHubRepositoryLookupError } f
  * - the open pull requests (or issues), one list, at most once a minute;
  * - the recently closed, one list, at most every ten minutes;
  * - per open pull request, its head's check runs only while they may still change (read once more after they
- *   settle, never again for that head), and its reviews only when the pull request's `updated_at` moved.
+ *   settle, never again for that head), and its reviews only when the pull request's `updated_at` moved;
+ * - per open pull request nothing else holds back (not a draft, no failing check, no changes requested), the pull
+ *   request itself for whether it merges (`mergeable_state`): when its head or `updated_at` moved, again on the next
+ *   list while GitHub is still working it out, and every ten minutes, as its base moves on without it. Opening one
+ *   (`detail`) answers this too.
  * Nothing here runs on its own: a window asks while it shows the list, and what's fresh is answered from memory.
  * One instance belongs to a host; a test makes its own with stub reads and a clock.
  */
@@ -43,6 +49,10 @@ import { GitHubCliMissing, GitHubRateLimitError, GitHubRepositoryLookupError } f
 export const OPEN_FRESH_MS = 60_000
 export const CLOSED_FRESH_MS = 10 * 60_000
 const VIEWER_FRESH_MS = 5 * 60_000
+/** A pull request's merge state is asked again this often while nothing else moves: its base can move on without it. */
+const MERGE_FRESH_MS = 10 * 60_000
+/** Lists in a row a merge state GitHub hasn't worked out yet is asked again before waiting `MERGE_FRESH_MS`. */
+const MERGE_TRIES = 3
 const FOLDER_FRESH_MS = 60_000
 /** A head with no check runs this long after its pull request last moved isn't going to get any. */
 const NO_CHECKS_SETTLE_MS = 30 * 60_000
@@ -71,6 +81,7 @@ export interface LocalRepository {
 }
 
 interface Listing<Row> { at: number; rows: Row[] }
+interface Merge { sha: string; updatedAt: number; at: number; value: BoardMergeable | undefined; tries: number }
 
 interface Held {
   name: string
@@ -122,6 +133,7 @@ const RestPullDetail = z.looseObject({
   deletions: z.number().optional(),
   changed_files: z.number().optional(),
   mergeable_state: z.string().optional(),
+  updated_at: z.string().optional(),
   head: z.looseObject({ sha: z.string() }),
 })
 const RestFiles = z.array(z.looseObject({
@@ -226,6 +238,8 @@ export class ProjectBoard {
   readonly #checks = new Map<string, { rollup: ChecksRollup; settled: boolean }>()
   /** Review verdicts by pull request and the `updated_at` they were read at. */
   readonly #reviews = new Map<string, { updatedAt: number; review: BoardPull["review"] }>()
+  /** Merge states by pull request: the head and `updated_at` they were read at, when, and how often in a row unknown. */
+  readonly #merges = new Map<string, Merge>()
   #viewer: { at: number; cwd: string; value: Promise<string | null> } | undefined
 
   constructor(deps: ProjectBoardDeps) {
@@ -272,6 +286,8 @@ export class ProjectBoard {
     if (!held) throw new Error("Open the list this pull request is in first.")
     const base = `repos/${held.name}/pulls/${request.number}`
     const pull = RestPullDetail.parse(JSON.parse(await this.#deps.api(held.root, base)))
+    const updatedAt = time(pull.updated_at)
+    if (updatedAt !== undefined) this.#keepMerge(boardKey(held.name, request.number), { sha: pull.head.sha, updatedAt, at: this.#now(), value: boardMergeable(pull.mergeable_state), tries: 1 })
     const [files, runs, reviews] = await Promise.all([
       this.#deps.api(held.root, `${base}/files?per_page=100`).then((body) => RestFiles.parse(JSON.parse(body))),
       this.#deps.api(held.root, `repos/${held.name}/commits/${pull.head.sha}/check-runs?per_page=100`).then((body) => CheckRuns.parse(JSON.parse(body)).check_runs),
@@ -424,8 +440,37 @@ export class ProjectBoard {
         sha ? this.#checksOf(held, sha, row, now) : Promise.resolve(row.checks),
         row.draft ? Promise.resolve(undefined) : this.#reviewOf(held, row),
       ])
-      return { ...row, ...(checks && { checks }), ...(review && { review }) }
+      const read = { ...row, ...(checks && { checks }), ...(review && { review }) }
+      const mergeable = sha ? await this.#mergeableOf(held, sha, read, now) : undefined
+      return mergeable ? { ...read, mergeable } : read
     }))
+  }
+
+  /**
+   * Whether an open pull request merges as it stands. Asked only of one nothing else holds back, so a failing or
+   * reviewed-down one costs nothing more; a held answer stands while its head and `updated_at` do, for ten minutes.
+   */
+  async #mergeableOf(held: Held, sha: string, row: BoardPull, now: number): Promise<BoardMergeable | undefined> {
+    const kept = this.#merges.get(row.key)
+    const current = kept?.sha === sha && kept.updatedAt === row.updatedAt ? kept : undefined
+    if (row.draft || (row.checks?.failed ?? 0) > 0 || row.review === "changes") return current?.value
+    if (current && now - current.at < MERGE_FRESH_MS && (current.value !== undefined || current.tries >= MERGE_TRIES)) return current.value
+    try {
+      const pull = RestPullDetail.parse(JSON.parse(await this.#deps.api(held.root, `repos/${held.name}/pulls/${row.number}`)))
+      const value = boardMergeable(pull.mergeable_state)
+      // Unknown again within the window counts a try; a settled answer, or a new head, starts over.
+      const unsettled = current && current.value === undefined && value === undefined && now - current.at < MERGE_FRESH_MS ? current : undefined
+      this.#keepMerge(row.key, { sha, updatedAt: row.updatedAt, at: unsettled?.at ?? now, value, tries: (unsettled?.tries ?? 0) + 1 })
+      return value
+    } catch (cause) {
+      if (cause instanceof GitHubRateLimitError) throw cause
+      return current?.value
+    }
+  }
+
+  #keepMerge(key: string, merge: Merge): void {
+    if (this.#merges.size >= MAX_HELD) this.#merges.clear()
+    this.#merges.set(key, merge)
   }
 
   async #checksOf(held: Held, sha: string, row: BoardPull, now: number): Promise<ChecksRollup | undefined> {

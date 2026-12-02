@@ -12,7 +12,7 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { once } from "node:events"
-import { existsSync } from "node:fs"
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs"
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { createServer, type IncomingMessage } from "node:http"
 import { connect, createServer as createTcpServer, Socket } from "node:net"
@@ -109,7 +109,9 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
   const moves: Array<{ move: string; step: string; body: unknown }> = []
   /** The browsers signed in to the account, as the cloud lists them. */
   const browsers: Array<Omit<CloudBrowserSession, "method"> & { method: string | null }> = []
-  const options = { tokenSeconds: 300, clockSkewSeconds: 0, refuseTokens: false, failRefreshes: 0, rotate: false, failRemovals: 0 }
+  const options = { tokenSeconds: 300, clockSkewSeconds: 0, refuseTokens: false, failRefreshes: 0, rotate: false, failRemovals: 0, failCheckpoints: 0 }
+  /** Checkpoints kept by hash, as the Thread's records keep them. */
+  const checkpoints = new Map<string, number>()
   /** The account's stream: its events, numbered, and the connections following it. */
   const accountEvents: Array<{ seq: number; at: string; text: string }> = []
   const following = new Set<ServerSocket>()
@@ -267,6 +269,20 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
       notes.push(body)
       return send(200, JSON.stringify({ note: body.note, threads: body.threads.map((each: { thread: string }) => ({ thread: each.thread, accepted: true })) }))
     }
+    const checkpoint = /^\/v1\/threads\/[\w-]+\/records\/checkpoints\/([0-9a-f]{64})$/.exec(url.pathname)
+    if (checkpoint && (request.method === "HEAD" || request.method === "PUT")) {
+      // A store's passing failure, as its internal error answered once.
+      if (options.failCheckpoints > 0) {
+        options.failCheckpoints -= 1
+        for await (const _chunk of request) void _chunk
+        return send(500, JSON.stringify({ title: "Something went wrong on our side" }))
+      }
+      if (request.method === "HEAD") return response.writeHead(checkpoints.has(checkpoint[1]!) ? 200 : 404).end()
+      let bytes = 0
+      for await (const chunk of request) bytes += Buffer.byteLength(chunk)
+      checkpoints.set(checkpoint[1]!, bytes)
+      return send(201, "{}")
+    }
     if (request.method === "POST" && url.pathname === "/v1/threads") {
       const body = await json(request)
       threads.push(body)
@@ -416,6 +432,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
     borrowReaders,
     correlations,
     threads,
+    checkpoints,
     bases,
     options,
     refreshedWith,
@@ -1502,6 +1519,21 @@ test("a cloud Thread made ahead is asked for as one, reported apart from a start
   // Never on a Thread that doesn't stand by.
   await mac.accounts.createThread("t-99887766aabbccdd", repository, { standsByFor: thread })
   assert.equal(cloud.threads.at(-1)?.standsByFor, undefined)
+})
+
+test("a move's checkpoint is sent again after a store's passing failure, and kept once by its hash", async () => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud)
+  const file = join(mkdtempSync(join(tmpdir(), "checkpoint-")), "checkpoint.bundle")
+  writeFileSync(file, "a checkpoint's bytes")
+  const sha256 = "a".repeat(64)
+  cloud.options.failCheckpoints = 2
+  assert.deepEqual(await mac.accounts.sendCheckpoint("t-0123456789abcdef", { sha256, bytes: 20 }, file), { sent: true }, "a 500 on asking, then on sending, and it went")
+  assert.equal(cloud.checkpoints.get(sha256), 20)
+  assert.deepEqual(await mac.accounts.sendCheckpoint("t-0123456789abcdef", { sha256, bytes: 20 }, file), { sent: false }, "kept: not sent again")
+  cloud.options.failCheckpoints = 10
+  await assert.rejects(mac.accounts.sendCheckpoint("t-0123456789abcdef", { sha256: "b".repeat(64), bytes: 20 }, file), /refused that|went wrong/, "one that keeps failing is given up, saying why")
+  cloud.options.failCheckpoints = 0
 })
 
 test("project bases are asked for with the repositories only, reported as their own route", async () => {

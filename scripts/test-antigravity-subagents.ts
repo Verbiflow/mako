@@ -1,0 +1,164 @@
+// Antigravity's subagents, its live checklist and its documents, read from what agy 1.5.22 kept and sent in a scratch
+// home against a scripted Gemini endpoint (scripts/fixtures/native-decoding/antigravity/subagents): the parent
+// conversation invoked a `research` subagent that read a file and answered.
+import assert from "node:assert/strict"
+import { cp, mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { setTimeout as delay } from "node:timers/promises"
+import { AntigravityProvider } from "@mako/sessions"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import type { AcpToolUpdate } from "@mako/sessions/acp-tool-details"
+import type { SessionUpdate } from "@agentclientprotocol/sdk"
+import type { JsonObject } from "@mako/host/contracts/json"
+import { ANTIGRAVITY_ACP_HOOKS, agyArtifact, agyMcpName } from "@mako/sessions/harnesses"
+import { AntigravityAgents } from "@mako/host/harnesses/antigravity/agents"
+import type { NativeAgentObservation } from "@mako/host/contracts/native-agents"
+
+/** A frame as agy sends it: ACP's fields with agy's own `name`, which ACP's types don't declare. */
+function sent(fields: JsonObject): SessionUpdate & AcpToolUpdate {
+  // SAFETY: each frame below is one agy 1.5.22 sent (calls-plan-and-documents.json), with the fields the hooks read.
+  return fields as SessionUpdate & AcpToolUpdate
+}
+
+/** A call's first frame, as `toolName` reads it. */
+function opened(fields: JsonObject): Extract<SessionUpdate, { sessionUpdate: "tool_call" }> {
+  // SAFETY: a `tool_call` frame agy 1.5.22 sent, as above.
+  return fields as Extract<SessionUpdate, { sessionUpdate: "tool_call" }>
+}
+
+const PARENT = "6b97e514-d43d-4ca7-9ad8-b03c4d898f18"
+const CHILD = "cc31372c-7c10-44d1-b2cb-5f52efa2c59b"
+/** The parent's `invoke_subagent` call, as ACP named it live. */
+const CALL = "2cd4dc04-7bf6-4470-a03d-1c46394899ec"
+const home = await mkdtemp(join(tmpdir(), "mako-agy-subagents-"))
+await cp(join(import.meta.dirname, "fixtures/native-decoding/antigravity/subagents/home"), home, { recursive: true })
+const data = join(home, ".gemini", "antigravity-acp")
+const summaries = join(data, "conversation_summaries.db")
+const status = (value: string, killed = 0) => {
+  const db = new DatabaseSync(summaries)
+  try { db.prepare("UPDATE conversation_summaries SET status = ?, killed = ? WHERE conversation_id = ?").run(value, killed, CHILD) }
+  finally { db.close() }
+}
+
+try {
+  // The saved view: the subagent is its parent's child, under the call that started it, never a row of its own.
+  const stores = new NativeStores(false)
+  const provider = new AntigravityProvider(stores, join(home, ".gemini"))
+  const files = await provider.discover()
+  const rows = (await Promise.all(files.map((file) => provider.peek(file)))).filter((row) => row !== null)
+  assert.deepEqual(rows.map((row) => row.nativeId), [PARENT], "a subagent's conversation is not a Thread of its own")
+  const children = await provider.children(join(data, "conversations", PARENT + ".db"))
+  assert.equal(children?.length, 1)
+  assert.equal(children[0]!.nativeId, CHILD)
+  assert.equal(children[0]!.toolId, CALL, "the child hangs off the parent's invoke_subagent call")
+  assert.equal(children[0]!.title, "Codebase Researcher")
+  assert.equal(children[0]!.role, "research")
+  assert.equal(children[0]!.state.kind, "complete")
+  const child = await provider.read(children[0]!.path!)
+  assert.equal(child?.ref.childOf?.nativeId, PARENT)
+  assert.ok(child?.entries.some((entry) => entry.type === "text" && entry.text.includes("CHILD-RESULT")), "the child's own transcript reads")
+  const records = await provider.records(join(data, "conversations", PARENT + ".db"))
+  assert.ok(records?.databases.some((database) => database.path.endsWith(CHILD + ".db")), "a session's records hold its subagent's")
+
+  // The saved parent draws its checklist as the plan, never as an `update_steps` call.
+  const parent = await provider.read(join(data, "conversations", PARENT + ".db"))
+  const plans = parent?.entries.filter((entry) => entry.type === "plan") ?? []
+  assert.equal(plans.length, 3)
+  assert.deepEqual(plans[0]!.type === "plan" && plans[0]!.entries, [
+    { content: "Write the module", status: "in_progress" }, { content: "Run the checks", status: "pending" }, { content: "Write a walkthrough", status: "pending" },
+  ])
+  assert.ok(!parent?.entries.some((entry) => entry.type === "tool" && entry.name === "update_steps"))
+  // The documents it made for the person read as documents after their writes; a plain file stays a write.
+  const documents = parent?.entries.filter((entry) => entry.type === "attachment") ?? []
+  assert.deepEqual(documents.map((entry) => entry.type === "attachment" && entry.attachment.name), ["implementation_plan.md", "walkthrough.md"])
+  // A command's row holds what it printed, not the times and exit agy hands the model before it.
+  const command = parent?.entries.find((entry) => entry.type === "tool" && entry.name === "run_command")
+  assert.equal(command?.type === "tool" && command.output, "hello, world!\nhello.py\n")
+
+  // Live: the subagent is read from agy's record of it and its summary, working, then answered.
+  status("CASCADE_RUN_STATUS_RUNNING")
+  const seen: NativeAgentObservation[] = []
+  const observer = new AntigravityAgents({ nativeId: PARENT, env: { HOME: home }, publish: (agent) => seen.push(agent) })
+  const until = async (check: () => boolean, what: string) => {
+    for (const end = Date.now() + 5000; !check(); await delay(20)) assert.ok(Date.now() < end, what)
+  }
+  try {
+    observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: CALL, title: "Run invoke_subagent", status: "in_progress",
+      rawInput: { Prompt: "CHILD-TASK: read hello.py and say what it prints.", Role: "Codebase Researcher", TypeName: "research" }, name: "invoke_subagent" }) })
+    await until(() => seen.at(-1)?.state.kind === "working", "the running subagent is observed")
+    const working = seen.at(-1)!
+    assert.equal(working.toolId, CALL)
+    assert.equal(working.parentNativeId, PARENT)
+    assert.equal(working.title, "Codebase Researcher")
+    assert.equal(working.role, "research")
+    assert.equal(working.detail, "CHILD-TASK: read hello.py and say what it prints.")
+    assert.equal(working.transcript?.path, join(data, "conversations", CHILD + ".db"), "its own transcript opens from its row")
+    status("CASCADE_RUN_STATUS_IDLE")
+    observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: "list", title: "Run manage_subagents", status: "in_progress", rawInput: { Action: "list" }, name: "manage_subagents" }) })
+    await until(() => seen.at(-1)?.state.kind === "completed", "an idle subagent has answered")
+    const done = seen.at(-1)!
+    assert.equal(done.state.kind === "completed" && done.state.summary, "CHILD-RESULT: it prints hello, world!")
+    status("CASCADE_RUN_STATUS_IDLE", 1)
+    observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: "kill", title: "Run manage_subagents", status: "in_progress", rawInput: { Action: "kill_all" }, name: "manage_subagents" }) })
+    await until(() => seen.at(-1)?.state.kind === "canceled", "a killed subagent was stopped")
+  } finally { observer.dispose() }
+
+  // A swarm's worker is a subagent under the `swarm` call that added it, and a web search's saved row holds its answer.
+  for (const [fixture, check] of [["swarm-and-search", async (store: AntigravityProvider, conversations: string) => {
+    const parentPath = join(conversations, "dfda998e-6b02-48c4-8131-fd3d5b5eb4c3.db")
+    const kids = await store.children(parentPath)
+    assert.deepEqual(kids?.map(({ nativeId, toolId, title }) => ({ nativeId, toolId, title })), [
+      { nativeId: "d625fdeb-5133-429c-a42d-fdb1275f7ed9", toolId: "4810513f-8a53-4285-8477-06f94f6aabe3", title: "Swarm Worker (helper)" }])
+    const saved = await store.read(parentPath)
+    const search = saved?.entries.find((entry) => entry.type === "tool" && entry.name === "search_web")
+    assert.ok(search?.type === "tool" && search.output?.startsWith("The search for \"python f-strings\""), "a saved search reads as its answer, not its times")
+  }], ["workflow", async (store: AntigravityProvider, conversations: string) => {
+    // A workflow's agents name no parent in agy's summaries: its `run_workflow` result names each.
+    const kids = await store.children(join(conversations, "758a1d6b-5577-459e-9100-47d592ec3318.db"))
+    assert.deepEqual(kids?.map(({ nativeId, toolId, title, state }) => ({ nativeId, toolId, title, state: state.kind })), [
+      { nativeId: "c841993e-31bc-4a86-aac8-7d9b6e972bd7", toolId: "6fc6c2cf-dc4b-4556-be0e-c11f1524fe9a", title: "Helper", state: "complete" }])
+  }]] as const) {
+    const scratch = await mkdtemp(join(tmpdir(), `mako-agy-${fixture}-`))
+    try {
+      await cp(join(import.meta.dirname, `fixtures/native-decoding/antigravity/${fixture}/home`), scratch, { recursive: true })
+      await check(new AntigravityProvider(new NativeStores(false), join(scratch, ".gemini")), join(scratch, ".gemini", "antigravity-acp", "conversations"))
+    } finally { await rm(scratch, { recursive: true, force: true }) }
+  }
+
+  // Live calls read as their tools: agy names each on its updates, beside ACP's kind.
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolName(opened({ sessionUpdate: "tool_call", toolCallId: "a", title: "Run invoke_subagent", name: "invoke_subagent" })), "invoke_subagent")
+  // Live, the same: the output the person reads, and the exit apart, so a command that failed reads failed.
+  const ran = sent({ sessionUpdate: "tool_call_update", toolCallId: "c", name: "run_command", status: "completed",
+    rawOutput: { output: "Created At: 2026-12-02T02:44:59-08:00\nCompleted At: 2026-12-02T02:45:00-08:00\nCommand exited with code 2.\n\nCommand output:\nboom\r\n", exit_code: 2 } })
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolReading.output?.(ran), "boom\n")
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolReading.exitCode?.(ran), 2)
+  // An MCP tool's name is read as Mako names one: Mako's own servers whole, another's to its first underscore.
+  assert.equal(agyMcpName("mcp_mako_worktree_status"), "mcp__mako__worktree_status")
+  assert.equal(agyMcpName("mcp_mako-computer_js"), "mcp__mako-computer__js")
+  assert.equal(agyMcpName("mcp_github_create_issue"), "mcp__github__create_issue")
+  assert.equal(agyMcpName("read_file"), "read_file")
+  // Its checklist is a plan; the call's result draws nothing.
+  const plan = ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call", toolCallId: "s", title: "Run update_steps", name: "update_steps", status: "in_progress",
+    rawInput: { steps: [{ title: "One", status: "done" }, { title: "Two", status: "skipped" }, { title: "Three", status: "in_progress" }] } }))
+  assert.deepEqual(plan, { sessionUpdate: "plan", entries: [
+    { content: "One", status: "completed", priority: "medium" }, { content: "Two (skipped)", status: "completed", priority: "medium" }, { content: "Three", status: "in_progress", priority: "medium" },
+  ] })
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call_update", toolCallId: "s", name: "update_steps", status: "completed" })), null)
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call", toolCallId: "r", name: "read_file", status: "in_progress" })), undefined)
+  // A document it made for the person is drawn as one; a plan that asks to be built is the proposed plan instead.
+  const walkthrough = "/x/brain/s/walkthrough.md"
+  const made = agyArtifact(sent({ sessionUpdate: "tool_call_update", toolCallId: "w", status: "completed",
+    rawInput: { Path: walkthrough, Content: "# Walkthrough\n", ArtifactMetadata: { Summary: "s", UserFacing: true, RequestFeedback: false } },
+    content: [{ type: "diff", path: walkthrough, newText: "# Walkthrough\n" }] }))
+  assert.deepEqual(made, { kind: "attachment", attachment: { type: "attachment", name: "walkthrough.md", mimeType: "text/markdown", source: { kind: "inline", data: Buffer.from("# Walkthrough\n").toString("base64") } } })
+  assert.equal(agyArtifact(sent({ sessionUpdate: "tool_call_update", toolCallId: "p", status: "completed",
+    rawInput: { Path: "/x/implementation_plan.md", ArtifactMetadata: { Summary: "s", UserFacing: true, RequestFeedback: true } },
+    content: [{ type: "diff", path: "/x/implementation_plan.md", newText: "# Plan" }] })), undefined)
+  assert.equal(agyArtifact(sent({ sessionUpdate: "tool_call_update", toolCallId: "f", status: "completed", rawInput: { Path: "/x/a.py", Content: "x" },
+    content: [{ type: "diff", path: "/x/a.py", newText: "x" }] })), undefined, "a file that isn't an artifact stays a write")
+  console.log("antigravity subagents, plans and documents: ok")
+} finally {
+  await rm(home, { recursive: true, force: true })
+}

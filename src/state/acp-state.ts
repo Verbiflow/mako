@@ -53,6 +53,8 @@ interface AcpConversationBase {
   elsewhere?: string
   /** `LiveSummary.elsewhereKind`: the kind of device `elsewhere` names, for its mark. */
   elsewhereKind?: string
+  /** `LiveSummary.placedOn`: a cloud conversation's machine runs on this machine of the person's, by its name. */
+  placedOn?: string
   /** `LiveSummary.order`: its Session's place in its Thread as its owner keeps it, which ranks a Thread's rows this window holds no group of. */
   order?: number
   /** What a conversation listed from another device waits on there, while it waits on a person ("Approve: npm test"). */
@@ -549,6 +551,30 @@ export function listedCounts(state: AcpState): Map<string, Rollup> {
     listedByThread.set(state.conversations, held)
   }
   return held.index
+}
+
+const leadersOf = new WeakMap<Map<string, readonly NativeAgent[]>, WeakMap<Map<string, Rollup>, string>>()
+
+/**
+ * Every Thread this window knows leads Fins, by its roster or as its host listed it, one per line in a fixed order: a
+ * string, so the rail reads it by value and draws again only when a Thread becomes an Apex or stops being one.
+ */
+export function finLeaders(state: AcpState): string {
+  // Builds the roster index for these conversations if nothing has yet; no Thread is named NUL.
+  threadChildren(state, "\0")
+  const children = byThread.get(state.conversations)?.index ?? new Map<string, readonly NativeAgent[]>()
+  const listed = listedCounts(state)
+  let byListed = leadersOf.get(children)
+  let held = byListed?.get(listed)
+  if (held === undefined) {
+    const leaders = new Set<string>()
+    for (const [thread, fins] of children) if (fins.length) leaders.add(thread)
+    for (const [thread, counts] of listed) if (counts.total > 0) leaders.add(thread)
+    held = [...leaders].sort().join("\n")
+    if (!byListed) leadersOf.set(children, (byListed = new WeakMap()))
+    byListed.set(listed, held)
+  }
+  return held
 }
 
 /**

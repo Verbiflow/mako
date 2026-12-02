@@ -44,7 +44,7 @@ export function TerminalOptions({ canSplit, canSearch }: { canSplit: boolean; ca
           <DropdownMenu.Item className={item} onSelect={() => stage.toggleDockExpanded()}>
             {expanded ? "Restore size" : "Maximize"}
           </DropdownMenu.Item>
-          <DropdownMenu.Separator className="my-1 h-px bg-hairline" />
+          <DropdownMenu.Separator className="h-2" />
           <DropdownMenu.Item
             disabled={!canSplit}
             className={item}
@@ -65,7 +65,7 @@ export function TerminalOptions({ canSplit, canSearch }: { canSplit: boolean; ca
           >
             Close terminal
           </DropdownMenu.Item>
-          <DropdownMenu.Separator className="my-1 h-px bg-hairline" />
+          <DropdownMenu.Separator className="h-2" />
           <div className="flex items-center justify-between px-2 py-1.5 text-ui">
             <span>Font size</span>
             <div className="flex items-center gap-2">
@@ -106,7 +106,7 @@ export function TerminalOptions({ canSplit, canSearch }: { canSplit: boolean; ca
                 setPref("terminalFontFamily", event.target.value.slice(0, 200))
               }
               onKeyDown={(event) => event.stopPropagation()}
-              className="mt-1 h-7 w-full border border-hairline bg-surface px-2 text-label outline-none focus:border-border"
+              className="mt-1 h-7 w-full bg-raised px-2 text-label outline-none focus-visible:ring-1 focus-visible:ring-border"
             />
           </label>
           <DropdownMenu.Item
@@ -118,7 +118,7 @@ export function TerminalOptions({ canSplit, canSearch }: { canSplit: boolean; ca
           >
             Reset font
           </DropdownMenu.Item>
-          <DropdownMenu.Separator className="my-1 h-px bg-hairline" />
+          <DropdownMenu.Separator className="h-2" />
           {/* The Option key, here beside the terminal it changes: Auto is Meta on a US layout, characters elsewhere. */}
           <div className="px-2 pt-1 pb-0.5 text-label text-faint">Option key</div>
           <DropdownMenu.RadioGroup

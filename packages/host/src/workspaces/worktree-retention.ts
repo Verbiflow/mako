@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto"
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises"
 import { dirname, join, relative, sep } from "node:path"
 import { z } from "zod"
+import { localWords } from "@mako/protocol/computer-words"
 import type { ThreadId } from "../contracts/thread-identity.js"
 import type { ReclaimItem } from "../contracts/storage.js"
-import type { ThreadWorktree, WorktreeRetentionReport, WorktreeRetentionSettings, WorktreeRetirement } from "../contracts/thread-worktrees.js"
+import type { RetiredWork, ThreadWorktree, WorktreeRetentionReport, WorktreeRetentionSettings, WorktreeRetirement } from "../contracts/thread-worktrees.js"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "../contracts/thread-worktrees.js"
 
 export const WORKTREE_RETENTION_MS = 60 * 60_000
@@ -25,8 +26,6 @@ const FinishedFinsSchema = z.object({ keep: z.boolean() })
 const ProjectCheckoutSchema = z.object({ project: z.string().min(1) })
 /** A path is at most a few KB; a larger file by that name is nothing Mako wrote, and isn't read. */
 const MARKER_MAX_BYTES = 16 * 1024
-/** Why a finished Fin's checkout of several repositories stays: only one repository's worktree is made again by itself. */
-const SEVERAL_REPOSITORIES = "A checkout of several repositories isn't made again by itself, so a finished Fin's is kept."
 
 interface Deps {
   file: string
@@ -47,11 +46,12 @@ interface Deps {
   using(path: string): Promise<string[]>
   /** A complete, bounded current-user open-file snapshot; unreadable means kept. */
   openFiles(): Promise<string[]>
-  repository(worktree: ThreadWorktree, refresh: (common: string) => Promise<void>): Promise<{ head: string; blocked: string | null; remote: boolean; ignored: string[] }>
+  repository(worktree: ThreadWorktree, refresh: (common: string) => Promise<void>): Promise<{ head: string; blocked: string | null; remote: boolean; kept?: RetiredWork; ignored: string[] }>
   fetch(common: string): Promise<void>
   /**
-   * `finished`: one repository's worktree retired from under a Fin closed as finished or an archived Thread, so what it
-   * was is kept to make it again. `person`: the person chose this checkout's removal in Settings › Storage.
+   * `finished`: what the checkout was is kept to make it again (a checkout of several repositories whole), as for any
+   * retirement now. `person`: the person chose this checkout's removal, in Settings › Storage or its removal setting,
+   * so its Thread needn't be a finished Fin or archived.
    */
   remove(path: string, finished: boolean, person?: boolean): Promise<void>
   packagesRemoved(path: string): Promise<void>
@@ -138,9 +138,9 @@ export class WorktreeRetention {
   #verdict(row: WorktreeRetirement): Pick<ReclaimItem, "class" | "reason"> {
     const blocked = row.skip ?? row.checkoutSkip
     if (blocked) return { class: "keep", reason: blocked }
-    const single = row.owners.length === 1 && row.owners[0]?.path === row.path
-    if (row.finished && single) return { class: "now", reason: "Clean, pushed and quiet; its Thread finished or is archived, and a message makes it again." }
-    return { class: "approve", reason: single ? "Clean, pushed and quiet; its Thread isn't archived." : "Clean, pushed and quiet; a checkout of several repositories isn't made again by itself." }
+    if (row.localOnly) return { class: "approve", reason: localWords("Clean and quiet, with commits only on this Mac: Mako keeps them on a ref of its own, and a message makes the worktree again.") }
+    if (row.finished) return { class: "now", reason: "Clean, pushed and quiet; its Thread finished or is archived, and a message makes it again." }
+    return { class: "approve", reason: "Clean, pushed and quiet; its Thread isn't archived, and a message makes it again." }
   }
 
   /**
@@ -172,8 +172,8 @@ export class WorktreeRetention {
           const row = await this.#inspect(item.path, members, rows, settings, fetches, true, await this.#deps.openFiles(), true)
           const verdict = this.#verdict(row)
           if (verdict.class === "keep" || (verdict.class === "approve" && consent === "now")) throw new Error(verdict.reason)
-          const single = row.owners.length === 1 && row.owners[0]?.path === row.path
-          await this.#deps.remove(item.path, single, verdict.class === "approve")
+          // Kept on record whatever the class, so the next message makes it again.
+          await this.#deps.remove(item.path, true, verdict.class === "approve")
           outcome.set(item.id, true)
         } catch (error) { outcome.set(item.id, error instanceof Error ? error.message : "Retirement could not finish; the checkout was kept.") }
       }
@@ -260,8 +260,11 @@ export class WorktreeRetention {
         return row
       }
       try {
-        // Installed packages are reclaimed by themselves only where the person chose removal.
-        if (report.settings.mode !== "preview" && !planned.packageSkip) for (const packages of planned.packageIdentities) {
+        // Installed packages are reclaimed by themselves where the person chose removal, and from a finished Fin's or an
+        // archived Thread's checkout that stays (uncommitted work holds it): an install is made again, never work.
+        const quiet = (this.#deps.finished(planned.thread) ?? Infinity) <= this.#now() - report.settings.days * 86_400_000
+        const packagesGo = report.settings.mode !== "preview" || (planned.finished === true && planned.checkoutSkip !== null && quiet)
+        if (packagesGo && !planned.packageSkip) for (const packages of planned.packageIdentities) {
           const row = await current(false)
           if (row.packageSkip || !row.packageIdentities.some(p => p.path === packages.path && p.device === packages.device && p.inode === packages.inode))
             throw new Error("The package folder changed; it was kept.")
@@ -270,12 +273,13 @@ export class WorktreeRetention {
           await this.#deps.packagesRemoved(planned.path)
           await rm(aside, { recursive: true })
         }
-        if ((report.settings.mode === "checkout" || planned.finished) && !planned.checkoutSkip) {
+        // Commits only on this Mac go only with the person's OK (`reclaim`), never by a pass of Mako's own.
+        if ((report.settings.mode === "checkout" || planned.finished) && !planned.checkoutSkip && !planned.localOnly) {
           const row = await current(true)
           if (row.checkoutSkip || JSON.stringify(row.heads) !== JSON.stringify(planned.heads)) throw new Error(row.checkoutSkip ?? "The repository changed during inspection.")
-          // A finished Fin's one worktree is kept on record whatever the mode, so a message to it makes it again; a
-          // checkout of several repositories goes only where the person chose removal, as any Thread's does.
-          await this.#deps.remove(planned.path, planned.finished === true && planned.owners.length === 1 && planned.owners[0]?.path === planned.path)
+          // Kept on record whatever the mode, a checkout of several repositories whole, so a message to it makes it again.
+          if (report.settings.mode === "checkout" && !planned.finished) await this.#deps.remove(planned.path, true, true)
+          else await this.#deps.remove(planned.path, true)
         }
       } catch (error) {
         planned.skip = error instanceof Error ? error.message : "Retirement could not finish; the checkout was kept."
@@ -348,8 +352,6 @@ export class WorktreeRetention {
       }
       const privateIgnored = (member: ThreadWorktree, entries: string[]) => entries.some(entry => !result.packages.some(packages => packages === join(member.path, entry.replace(/\/$/, "")) || inside(packages, join(member.path, entry))))
       // No Git calls, fetches or quiet-period tests gate package reclamation.
-      // Where the person didn't choose removal, only what Mako can make again goes: one repository's worktree.
-      if (finished && settings.mode !== "checkout" && (members.length !== 1 || first.path !== path)) result.checkoutSkip ??= SEVERAL_REPOSITORIES
       if (judged && !result.checkoutSkip) {
         try {
           for (const member of members) {
@@ -358,13 +360,17 @@ export class WorktreeRetention {
             const facts = await this.#deps.repository(member, common => refresh ? this.#fetch(fetches, common) : Promise.resolve())
             result.heads.push(facts.head)
             if (facts.blocked) throw new Error(facts.blocked)
-            if (!facts.remote) throw new Error("Its current HEAD is not reachable from a fetched remote ref.")
+            // Pushed, landed by a squash merge, or nothing of its own: it all comes back. Commits only here are kept by a ref.
+            if (!facts.remote) {
+              if (facts.kept !== "local") throw new Error("Its current HEAD is not reachable from a fetched remote ref.")
+              result.localOnly = true
+            }
             if (privateIgnored(member, facts.ignored))
               throw new Error("Ignored private files or folders keep this checkout.")
           }
           for (const [index, member] of members.entries()) {
             const facts = await this.#deps.repository(member, common => refresh ? this.#fetch(fetches, common) : Promise.resolve())
-            if (facts.blocked || !facts.remote || privateIgnored(member, facts.ignored) || facts.head !== result.heads[index]) throw new Error("The repository changed during inspection.")
+            if (facts.blocked || (!facts.remote && facts.kept !== "local") || privateIgnored(member, facts.ignored) || facts.head !== result.heads[index]) throw new Error("The repository changed during inspection.")
           }
           if ((this.#deps.finished(first.thread) ?? Infinity) > cutoff) throw new Error(`The Thread finished within ${settings.days} days.`)
           if (recent || members.some(member => member.createdAt > cutoff)) throw new Error(`The checkout changed within ${settings.days} days.`)

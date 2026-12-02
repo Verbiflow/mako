@@ -422,7 +422,7 @@ function NoneMenu({ cwd, view, focused }: { cwd: string; view: Extract<ThreadApp
     <>
       <Head title={`${view.project} isn't set up to run yet`}>
         An agent works out how it installs, starts and gets checked. That's done once; then every Thread can run its own copy.
-        {fresh ? null : " Sign in to a harness in Settings › Agents first."}
+        {fresh ? null : " Sign in to a harness in Settings › Agents & accounts first."}
       </Head>
       {stopped ? (
         <Action data-app-action="open-stopped-setup" onSelect={() => void openConversation(stopped.conversation)}>

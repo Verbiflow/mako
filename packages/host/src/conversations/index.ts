@@ -1,12 +1,16 @@
 import { cloudFinLimits } from "./fin-capacity.js"
+import type { HeldValue } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
-import { readSnapshotSettlement } from "./live-journal.js"
+import { SnapshotSettlementReader } from "./live-journal.js"
 import { edgeStopped, FIN_WORD, type LimitNoticeChoice } from "../contracts/agents.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
 import { GATEWAY_CLIENT, hostClient, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { Foreground } from "../base/foreground.js"
+import { markedOrOwned, markedProcesses } from "../base/marked-processes.js"
+import { SESSION_VARIABLE } from "../contracts/agent-tools.js"
+import { PROCESS_READS } from "./agent-runs.js"
 import type { NativeRoutingReading } from "../contracts/native-routing.js"
 import { routeAccepted } from "../contracts/model-routes.js"
 import type { HostWork } from "../base/event-loop.js"
@@ -33,12 +37,13 @@ import { LiveHistoryReader } from "./live-history-reader.js"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-history.js"
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
 import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
+import { priceEstimate } from "../usage/index.js"
 import { harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
 import { NativeRuns } from "./native-runs.js"
-import { declareAgentMethods } from "./agent-tools.js"
+import { declareAgentMethods, type AgentCallTrust } from "./agent-tools.js"
 import { declareApexMethods, declareRoutingMethods } from "./apex-methods.js"
 import { ApexRouter, type ApexRouterDeps, type RoutableApex } from "./routing.js"
 import { ApexBelonging, type BelongingThread } from "./apex-belonging.js"
@@ -48,15 +53,15 @@ import { RoutingRecords } from "./routing-records.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import { AutomationRoutes } from "./automation-routes.js"
 import { Apexes } from "./apexes.js"
-import { placeLink } from "./place-link.js"
-import { machinePlaceLink, machineTree } from "./apex-cloud.js"
+import { placeLink, type DeviceCallSigner } from "./place-link.js"
+import { machinePlaceLink, machineTree, type RunnerSigner } from "./apex-cloud.js"
 import type { PlaceLink } from "./agent-places.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
 import { captureFinSource, verifyFinSource } from "./fin-source.js"
 import type { AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
-import { Agents, type CloudFins } from "./agents.js"
+import { Agents, type AgentsDeps, type CloudFins } from "./agents.js"
 import { continueOn as continuing, type ContinueOn } from "./continue-on.js"
 import { MacCapacity } from "./mac-capacity.js"
 import type { HostJobs } from "../base/host-jobs.js"
@@ -78,9 +83,10 @@ import { ReviewTargetSchema, type ReviewTarget } from "../contracts/live-reviews
 import type { ForkInput, TransferInput } from "../contracts/conversation-control.js"
 import { REWIND_CUT_SHORT, type HostEvent } from "../contracts/host-events-boot.js"
 import type { LivePermissionResponse, PromptAttachment } from "../contracts/providers-acp.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
+import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyInput, type MoveStageInput } from "./move-arrival.js"
+import type { SlotFolders } from "./slot-folders.js"
 import { departMove, followMove, MoveDepartureInputSchema, MoveFollowInputSchema, MoveStayInputSchema, stayMove, type MoveDepartureDeps, type MoveDepartureInput, type MoveFollowInput, type MoveStayInput } from "./move-departure.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import type { FileReadPurpose } from "../contracts/git-workspace-search.js"
@@ -97,6 +103,7 @@ import { defaultHarness, harnessOrder } from "../contracts/harness-defaults.js"
 export { CloudConversations, folderRepository } from "./cloud-conversations.js"
 export { cloudFinLimits } from "./fin-capacity.js"
 export { placeLink } from "./place-link.js"
+export { SlotFolders, sameClone, type SlotFolder } from "./slot-folders.js"
 export { MachinePeers, machineLand } from "./apex-cloud.js"
 export { FinCapacity } from "./fin-capacity-host.js"
 export { FinCostModel } from "./fin-cost.js"
@@ -141,6 +148,9 @@ export { SettingsTool, declareSettingsMethods } from "./settings-tool.js"
 export { HarnessTool, declareHarnessToolMethods } from "./harness-tool.js"
 export { AutomationTool, declareAutomationToolMethods } from "./automation-tool.js"
 export { ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, threadToolText, type ThreadToolDoor } from "./thread-move-tool.js"
+
+/** The rewind budget's first pass after the host starts, with Settings › Storage's first collection. */
+const REWIND_BUDGET_FIRST_MS = 10 * 60_000
 
 /** Live turns and their journals, headless native runs, and who owns each conversation. */
 export interface Conversations {
@@ -190,6 +200,13 @@ export interface Conversations {
 }
 
 export interface ConversationsDeps {
+  /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
+  heldValues?(): readonly HeldValue[]
+  /**
+   * The harness processes this host started, each with the conversation that owns it (`ProviderChildren.processes`):
+   * what a run an agent's shell started is found under where no process's environment can be read (`lineageMarked`).
+   */
+  harnessProcesses?(): ReadonlyArray<{ pid: number; owner: string }>
   /** `thread_history`'s tools, built after conversations open: `agents_read`'s `search` reads through them. */
   history?: () => ThreadHistoryTools | undefined
   environment: HostEnvironment
@@ -277,6 +294,12 @@ export interface ConversationsDeps {
    * Apex's device with.
    */
   machineNotices?(): NoticeLink | null
+  /** What signs this device's calls on its Fins elsewhere, under the grant that device gave (`placeLink`). */
+  deviceSigner?: DeviceCallSigner
+  /** A relayed call of a cloud Apex on its Fin here, held to this device's grant (`AgentsDeps.relayedTrust`). */
+  relayedTrust?: AgentsDeps["relayedTrust"]
+  /** On a cloud machine: what its Apex's calls to its Fins on devices are signed with (`MachineRunner`). */
+  machineRunner?: RunnerSigner
   /**
    * The account's cloud Fin calls, given only to a proof's isolated host (`HostConfig.cloudFinProof`): with them cloud
    * Fins open here (`AgentsDeps.cloudFins`); absent, `place: cloud` is refused as it ships.
@@ -367,10 +390,13 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   }
   const workspaceSnapshots = new WorkspaceSnapshots(deps.git, join(dataRoot, "workspace-snapshots"))
   workspaceSnapshots.followHistory(workspaces.checkpointHistory)
-  workspaceSnapshots.followSettlement(() => readSnapshotSettlement(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false))
+  const settlement = new SnapshotSettlementReader(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false)
+  workspaceSnapshots.followSettlement(() => settlement.read())
+  // Hourly, and first a while after the host starts: a store over its budget is brought under it whether or not a turn
+  // settles. The first pass came an hour in, so a store an update made evictable waited for work to start it.
   deps.jobs.every("settled rewind snapshot budget", 60 * 60_000, async () => {
     if ((await workspaceSnapshots.budget.settings()).mode === "evict") await workspaceSnapshots.budget.run()
-  })
+  }, { firstAfterMs: REWIND_BUDGET_FIRST_MS })
   const listed = await listJournals(join(dataRoot, "conversations"))
   // Idle providers stay warm by this machine's memory, where the host reads it; two of them where it doesn't.
   const capacity = deps.finCapacity
@@ -383,6 +409,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...keepAccountsFresh({ jobs: deps.jobs, accounts: host.accounts, live: () => live }),
     agents: () => agents,
     heldModels: (harness) => harnesses.profiles.held(harness)?.models,
+    ...(deps.heldValues && { heldValues: deps.heldValues }),
     ...(deps.stopping && { stopping: deps.stopping }),
     ...(deps.builds && { builds: deps.builds }),
     unattended: deps.unattended,
@@ -506,7 +533,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   // The person's other devices, reached through the account; a Fin placed here works in this device's checkout of its project.
   // A cloud machine has no device: the account relays its Apex's calls to the Fins it placed on devices (`machinePlaceLink`).
-  const away: (PlaceLink & { close?(): void }) | undefined = deps.machineNotices ? machinePlaceLink(deps.machineNotices) : deps.account && placeLink(deps.account)
+  const away: (PlaceLink & { close?(): void }) | undefined = deps.machineNotices ? machinePlaceLink(deps.machineNotices, fetch, deps.machineRunner) : deps.account && placeLink(deps.account, deps.deviceSigner)
   const checkouts = new PlacedCheckouts({
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
@@ -519,8 +546,20 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     return harnessOrder(z.array(z.string()).catch([]).parse(decodeRuntimeValue(saved)), host.profiles.list().map((loader) => loader.provider))
   }
   if (threads.store) {
+    const harnessProcesses = deps.harnessProcesses
     agents = new Agents({
       ...(deps.history && { history: deps.history }),
+      // A run an agent's shell started is found by its marker where the environment reads, and by its lineage from the
+      // conversation's harness where it doesn't (macOS 26's `ps -E` shows none): its Session is the conversation's.
+      ...(harnessProcesses && {
+        processes: {
+          ...PROCESS_READS,
+          marked: (variable: string, signal: AbortSignal) => variable !== SESSION_VARIABLE ? markedProcesses(variable, signal) : markedOrOwned(variable, harnessProcesses().flatMap(({ pid, owner }) => {
+            const session = threads.store?.journalPlacement(owner)?.session
+            return session ? [{ pid, session }] : []
+          }), signal),
+        },
+      }),
       store: () => threads.store ?? undefined,
       catalog,
       jobs: deps.jobs,
@@ -549,6 +588,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       },
       catalogOf: (harness) => harnesses.profiles.held(harness)?.models,
       limited: async (harness) => (await harnesses.accounts.limited(harness)) ?? undefined,
+      standing: (harness, account) => harnesses.accounts.heldStanding(harness, account),
+      price: (model, tokens, at) => priceEstimate(model, tokens, at)?.amount,
       finPolicy: () => deps.finDefaults?.reading().policy,
       accounts: (harness, on, all) => harnesses.accounts.standing(harness, on, all),
       connections: async (harness) => {
@@ -590,6 +631,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.machineNotices ? { mail: machineMail(deps.machineNotices) } : deps.account ? { mail: deviceMail(deps.account) } : {}),
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.readAccountApexes && { readAccountApexes: deps.readAccountApexes }),
+      ...(deps.relayedTrust && { relayedTrust: deps.relayedTrust }),
       remoteOf: (cwd) => deps.git.output(cwd, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
       checkoutOf: (remote) => checkouts.find(remote),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),
@@ -805,6 +847,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 }
 
 export interface ConversationMethodsDeps {
+  /** Another device's call on its Fins here, held to the grant this device gave its Apex (`declareAgentMethods`). */
+  agentCallTrust?: AgentCallTrust
   /** Whether a resolved path is a copy Mako kept of a file this conversation's records name (`ConversationMedia.kept`). */
   keptMedia?: (conversation: string, real: string) => Promise<boolean>
   conversations: Conversations
@@ -833,6 +877,8 @@ export interface ConversationMethodsDeps {
   arrival?: MoveArrivalDeps
   /** On a cloud machine: what a Thread going back to its device needs (`mako:move-depart`). */
   departure?: MoveDepartureDeps
+  /** On a slot of a person's own machine: the folders moves name, read as the slot's own (`SlotFolders`). */
+  slotFolders?: SlotFolders
 }
 
 const FINS_UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Fins need the Thread store, which didn't open on this host." }
@@ -857,7 +903,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     conversations.snapshotBudget.changed()
     return conversations.snapshotBudget.preview()
   })
-  declareAgentMethods(methods, () => conversations.agents)
+  declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust)
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
   declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))
@@ -874,7 +920,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (result.transport === "unavailable") throw new RuntimeDisconnectedError(false)
     return result.transport === "attached" ? result.snapshot : null
   })
-  methods.handle("mako:live-start", async (harness: string, cwd: string, options: LiveStartOptions) => {
+  methods.handle("mako:live-start", async (harness: string, asked: string, options: LiveStartOptions) => {
+    // On a slot, a conversation begun in the cloud (a new tab of the Thread) names the device's folder: it's the slot's.
+    const cwd = deps.slotFolders?.here(asked) ?? asked
     const began = performance.now()
     const trace = (stage: string) => {
       if (process.env.MAKO_STARTUP_TRACE === "1")
@@ -1123,7 +1171,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   const offerNowhere: (folders: string[]) => CloudProjectsOffer = () => "none"
   methods.handle("mako:cloud-offer-projects", offerNowhere)
   /** Where no person's Mac moves Threads to the cloud (a cloud machine, the fixture desk); on a Mac, `CloudMoves` answers first. */
-  const moveNowhere: (conversationId: string, move: string, handOff?: ThreadHandOff) => ThreadMoveOutcome = () => ({ kind: "kept-here", reason: "This Mako doesn't move Threads to the cloud." })
+  const moveNowhere: (conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget) => ThreadMoveOutcome = () => ({ kind: "kept-here", reason: "This Mako doesn't move Threads to the cloud." })
   methods.handle("mako:thread-move", moveNowhere)
   /** Where no person's Mac moves Threads to the cloud, nothing is weighed; on a Mac, `HarnessCheck` answers first. */
   const weighNothing: (conversationId: string) => ThreadHarnessCheck = () => ({ kind: "unknown", reason: "This Mako doesn't move Threads to the cloud." })
@@ -1157,34 +1205,46 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   const returnNowhere: (conversationId: string, move: string, options?: ThreadReturnOptions) => ThreadReturnOutcome = () => ({ kind: "stayed", reason: "This Mako doesn't bring Threads back from the cloud." })
   methods.handle("mako:thread-return", returnNowhere)
   /** Before a device releases a Thread: on a cloud machine, once its folder is cloned. */
-  methods.handle("mako:move-ready", (input: MoveReadyInput) => {
+  methods.handle("mako:move-ready", async (input: MoveReadyInput) => {
     const arrival = deps.arrival
     if (!arrival) throw new Error("Only a cloud machine's host takes a Thread's move.")
-    return readyForMove(arrival, MoveReadyInputSchema.parse(input))
+    const parsed = MoveReadyInputSchema.parse(input)
+    const slot = deps.slotFolders
+    if (!slot) return readyForMove(arrival, parsed)
+    const ready = await readyForMove(arrival, await slot.ready(parsed))
+    // A slot whose folder isn't the device's takes no carry, so the device sends the checkout alone.
+    if (slot.takesCarry()) return ready
+    const alone: Awaited<ReturnType<typeof readyForMove>> = { ...ready }
+    delete alone.carry
+    return alone
   })
   /** Before a device releases a Thread: on a cloud machine, what was sent ahead staged here, so the hand-over is short. */
-  methods.handle("mako:move-stage", (input: MoveStageInput) => {
+  methods.handle("mako:move-stage", async (input: MoveStageInput) => {
     const arrival = deps.arrival
     if (!arrival) throw new Error("Only a cloud machine's host takes a Thread's move.")
-    return stageMove(arrival, MoveStageInputSchema.parse(input))
+    const parsed = MoveStageInputSchema.parse(input)
+    return stageMove(arrival, deps.slotFolders ? await deps.slotFolders.stage(parsed) : parsed)
   })
   /** A Thread arriving from a device: on a cloud machine, its checkout applied and its sessions' records written here. */
-  methods.handle("mako:move-arrive", (input: MoveArrivalWire) => {
+  methods.handle("mako:move-arrive", async (input: MoveArrivalWire) => {
     const arrival = deps.arrival
     if (!arrival) throw new Error("Only a cloud machine's host takes a Thread's move.")
-    return arriveMove(arrival, MoveArrivalInputSchema.parse(input))
+    const parsed = MoveArrivalInputSchema.parse(input)
+    return arriveMove(arrival, deps.slotFolders ? await deps.slotFolders.arrive(parsed) : parsed)
   })
   /** A Thread going back to its device: on a cloud machine, paused, its checkout and its sessions' records sent up. */
-  methods.handle("mako:move-depart", (input: MoveDepartureInput) => {
+  methods.handle("mako:move-depart", async (input: MoveDepartureInput) => {
     const departure = deps.departure
     if (!departure) throw new Error("Only a cloud machine's host sends a Thread back.")
-    return departMove(departure, MoveDepartureInputSchema.parse(input))
+    const parsed = MoveDepartureInputSchema.parse(input)
+    return departMove(departure, deps.slotFolders ? await deps.slotFolders.depart(parsed) : parsed)
   })
   /** A Thread's checkout on its cloud machine as it stands, for its device's worktree to follow: read, never released. */
-  methods.handle("mako:move-follow", (input: MoveFollowInput) => {
+  methods.handle("mako:move-follow", async (input: MoveFollowInput) => {
     const departure = deps.departure
     if (!departure) throw new Error("Only a cloud machine's host sends a Thread's checkout to follow.")
-    return followMove(departure, MoveFollowInputSchema.parse(input))
+    const parsed = MoveFollowInputSchema.parse(input)
+    return followMove(departure, deps.slotFolders ? await deps.slotFolders.follow(parsed) : parsed)
   })
   /** A Thread staying on its cloud machine after its departure: the device cancelled the return or gave it back. */
   methods.handle("mako:move-stay", (input: MoveStayInput) => {

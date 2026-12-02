@@ -82,9 +82,11 @@ const READS_VERSION = 2
 /** The first format Mako released: a store from before it is moved aside. */
 const RELEASED_SCHEMA = 2
 /** Every table of the store, each guarded against an older build's writes once the format is raised (`guardStoreWrites`). */
-const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "meta"] as const
+const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "meta"] as const
 /** Additive changes this build made to the format, each a name in `meta.additions`; a build that doesn't know one ignores what it added. */
-const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts"]
+const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold"]
+/** A capture's time, as `lastCaptureAt` reads it. */
+const CaptureAtSchema = z.object({ at: z.number() }).optional()
 /** Each session's newest capture by `<harness>\n<native id>` (`RecordStore.captureHeads`), and the newest capture of all. */
 export type CaptureHeads = { heads: Map<string, number>; through: number }
 /** One batch of `RecordStore.exportFor`: at most `limit` versions, from the unit after `cursor`. */
@@ -106,6 +108,35 @@ const UnitShiftsSchema = z.object({ key: z.string(), shift: z.number() }).array(
 /** One side of a version where two copies part: what a conflict names. */
 const VersionSideSchema = z.object({ seq: z.number(), kind: z.string(), size: z.number(), chunks: z.instanceof(Uint8Array) }).optional()
 const ExportRowSchema = ExportUnitSchema.extend({ ...EXPORT_VERSION_COLUMNS, shift: z.number(), held: z.number() })
+/** A unit's current version as `RecordStore.heldContentSteps` reads it, its head in the remote's numbers. */
+const HeldContentRowSchema = z.object({ id: z.number(), key: z.string(), head: z.number(), kind: z.enum(["append", "replace", "delete"]), chunks: z.instanceof(Uint8Array) })
+/** What forgetting a session dropped (`RecordStore.forget`). */
+type DroppedSession = { units: number; versions: number }
+/** A cold mark's row (`RecordStore.evictCold`). */
+const ColdRowSchema = z.object({ harness: z.string(), nativeId: z.string(), capture: z.number(), fingerprint: z.string(), paths: z.string(), children: z.string(), bytes: z.number(), at: z.number() })
+const PathListSchema = z.array(z.string())
+const CaptureHeadSchema = z.object({ capture: z.number(), bytes: z.number() })
+const VersionCountSchema = z.object({ versions: z.number() })
+/**
+ * A session whose records went from the store once the account held them whole (`RecordStore.evictCold`): the
+ * capture they stood at, the stamp of its harness's files then, where it was read and its children were, and the bytes
+ * its captures stored.
+ */
+export type ColdMark = { harness: string; nativeId: string; capture: number; fingerprint: string; paths: string[]; children: string[]; bytes: number; at: number }
+const coldMarkOf = (row: z.infer<typeof ColdRowSchema>): ColdMark => ({ ...row, paths: PathListSchema.parse(JSON.parse(row.paths)), children: PathListSchema.parse(JSON.parse(row.children)) })
+/** A capture's stored bytes and its session (`RecordStore.capturedBytes`). */
+const CapturedBytesRowSchema = z.object({ id: z.number(), harness: z.string(), nativeId: z.string(), bytes: z.number() })
+/** The last unit of one read of `RecordStore.heldContentSteps`, when there are more. */
+const HeldThroughSchema = z.object({ unit: z.number() }).optional()
+/** Units `RecordStore.heldContentSteps` reads at once. */
+const HELD_UNITS_A_READ = 2_000
+/**
+ * A session's units as `remote` should hold them (`RecordStore.heldContentSteps`): each unit's head in the remote's
+ * numbers, and its content's chunk hashes, laid end to end as hex. A unit with no version isn't one.
+ */
+/** The bytes captures stored, by session, and the last capture read (`RecordStore.capturedBytes`); null when none was. */
+export type CapturedBytes = { bytes: Map<string, number>; through: number | null }
+export type HeldContent = { units: Array<{ key: string; head: number; content: string }> }
 
 /** Rows an export reads at once (`RecordStore.exportSteps`): a few ms of the loop, however large its batch. */
 const EXPORT_ROWS_A_READ = 500
@@ -1172,6 +1203,50 @@ export class RecordStore {
       .all(harness ?? null))
   }
 
+  /**
+   * Whether the store holds any of the session's records: a version of one of its units, as `units` lists them, found
+   * by the first. Asked as each page of a session read back is (`RecordReads.holds`) and before each capture, where
+   * `units` read every unit to count them: a Cursor agent's store is 450 thousand, 0.4 to 2 s and hundreds of MB of
+   * the sync daemon's heap each time, which retired it for its memory as a host started (2026-12-02).
+   */
+  holdsSession(harness: string, nativeId: string): boolean {
+    return this.prepared(`
+      SELECT 1 FROM sessions s JOIN session_units su ON su.session = s.id JOIN units u ON u.id = su.unit
+      JOIN versions v ON v.unit = u.id AND v.seq = u.head
+      WHERE s.harness = ? AND s.native_id = ? LIMIT 1`).get(harness, nativeId) !== undefined
+  }
+
+  /**
+   * When the store last captured the session, as `captures` says it with a limit of one, read by the session's own
+   * rows: by the captures' index (`indexCaptures`) where there is one. Asked at every page of a session read back
+   * (`RecordReads`), where `captures` walked the table back from its newest row through every other session's:
+   * most of 1.4 million rows for a session captured weeks ago, 0.25 to 1.9 s a page, on the sync daemon's loop.
+   */
+  lastCaptureAt(harness: string, nativeId: string): number | null {
+    const session = this.sessionId(harness, nativeId, false)
+    if (session === null) return null
+    return CaptureAtSchema.parse(this.prepared("SELECT at FROM captures WHERE session = ? ORDER BY id DESC LIMIT 1").get(session))?.at ?? null
+  }
+
+  /**
+   * Indexes the captures by session (`lastCaptureAt`; a session's newest capture for the uploads, `captureHeads`, and
+   * `captured`), once. Built in a backfill pass's own process: on 1.4 million captures it takes seconds, and the sync
+   * daemon's loop serves the windows. A build that doesn't know the index writes captures through it as any.
+   */
+  indexCaptures(): Promise<void> {
+    this.writable()
+    return this.serially(async () => {
+      await beginWriting(this.db, STORE_WRITE_WAIT_MS)
+      try {
+        this.db.exec("CREATE INDEX IF NOT EXISTS captures_by_session ON captures (session, id)")
+        this.db.exec("COMMIT")
+      } catch (error) {
+        this.rollback()
+        throw error
+      }
+    })
+  }
+
   /** Captures that took versions or were slow, newest first. */
   captures(options: { harness?: string; nativeId?: string; limit?: number } = {}): CaptureSummary[] {
     return CaptureSummarySchema.array().parse(this.prepared(`
@@ -1311,24 +1386,116 @@ export class RecordStore {
     return this.serially(async () => {
       const session = this.sessionId(harness, nativeId, false)
       if (session === null) return { units: 0, versions: 0 }
-      // Each of the session's units that no other session names, found by the unit index, not by listing every other session's units.
-      const own = "SELECT su.unit FROM session_units su WHERE su.session = ?1 AND NOT EXISTS (SELECT 1 FROM session_units o WHERE o.unit = su.unit AND o.session != ?1)"
       await beginWriting(this.db, STORE_WRITE_WAIT_MS)
       try {
-        // What the dropped versions named is a candidate for the repack to drop, once it finds no other version names it.
-        const orphan = this.prepared("INSERT OR IGNORE INTO orphans (hash) VALUES (?)")
-        for (const row of this.prepared(`SELECT chunks FROM versions WHERE unit IN (${own})`).iterate(session)) {
-          const list = ContentVersionSchema.pick({ chunks: true }).parse(row).chunks
-          for (let at = 0; at < list.length; at += HASH_BYTES) orphan.run(list.subarray(at, at + HASH_BYTES))
-        }
-        const versions = Number(this.prepared(`DELETE FROM versions WHERE unit IN (${own})`).run(session).changes)
-        const units = Number(this.prepared(`DELETE FROM units WHERE id IN (${own})`).run(session).changes)
-        for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
-        this.prepared("DELETE FROM sessions WHERE id = ?").run(session)
-        // A capture that found one of these chunks held before they became candidates, and hasn't named it yet, starts over.
-        this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(DROPPED)
+        const dropped = this.dropSession(session)
         this.db.exec("COMMIT")
-        return { units, versions }
+        return dropped
+      } catch (error) {
+        this.rollback()
+        throw error
+      }
+    })
+  }
+
+  /**
+   * In the write transaction under way: the session's units no other session shares, with every version, and every
+   * row that names it, its chunks left to the repack (`forget`).
+   */
+  private dropSession(session: number): DroppedSession {
+    // Each of the session's units that no other session names, found by the unit index, not by listing every other session's units.
+    const own = "SELECT su.unit FROM session_units su WHERE su.session = ?1 AND NOT EXISTS (SELECT 1 FROM session_units o WHERE o.unit = su.unit AND o.session != ?1)"
+    // What the dropped versions named is a candidate for the repack to drop, once it finds no other version names it.
+    const orphan = this.prepared("INSERT OR IGNORE INTO orphans (hash) VALUES (?)")
+    for (const row of this.prepared(`SELECT chunks FROM versions WHERE unit IN (${own})`).iterate(session)) {
+      const list = ContentVersionSchema.pick({ chunks: true }).parse(row).chunks
+      for (let at = 0; at < list.length; at += HASH_BYTES) orphan.run(list.subarray(at, at + HASH_BYTES))
+    }
+    const versions = Number(this.prepared(`DELETE FROM versions WHERE unit IN (${own})`).run(session).changes)
+    const units = Number(this.prepared(`DELETE FROM units WHERE id IN (${own})`).run(session).changes)
+    // What remotes are known to hold of it goes too: a session made later may be given its number again.
+    for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_session_units", "remote_sessions"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
+    this.prepared("DELETE FROM sessions WHERE id = ?").run(session)
+    // A capture that found one of these chunks held before they became candidates, and hasn't named it yet, starts over.
+    this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(DROPPED)
+    return { units, versions }
+  }
+
+  /**
+   * The session's records go from this store, the account holding them whole (`SessionCatalog.evictCold`): its cold
+   * mark kept in the same transaction, with the capture they stood at, the stamp of its harness's files then
+   * (`fingerprint`, the held stamp), the paths it was read at, its children's, and the bytes its captures stored, so a
+   * pull brings it back as it was (`restoredCold`). Only while nothing moved since the caller looked: false, with
+   * nothing changed, once a capture landed or the stamp differs. The chunks go at the next repack.
+   */
+  async evictCold(input: { harness: string; nativeId: string; capture: number; fingerprint: string; at: number }): Promise<boolean> {
+    this.writable()
+    const { harness, nativeId } = input
+    await this.capturing.get(`${harness}\n${nativeId}`)?.catch(() => undefined)
+    return this.serially(async () => {
+      const session = this.sessionId(harness, nativeId, false)
+      if (session === null) return false
+      await beginWriting(this.db, STORE_WRITE_WAIT_MS)
+      try {
+        const head = CaptureHeadSchema.parse(this.prepared("SELECT coalesce(max(id), 0) AS capture, coalesce(sum(stored_bytes), 0) AS bytes FROM captures WHERE session = ?").get(session))
+        if (head.capture !== input.capture || this.mark(session, HELD_STAMP) !== input.fingerprint) {
+          this.rollback()
+          return false
+        }
+        const paths = PathRowSchema.array().parse(this.prepared("SELECT path FROM session_paths WHERE session = ? ORDER BY path").all(session)).map((row) => row.path)
+        const children = PathRowSchema.array().parse(this.prepared("SELECT path FROM child_paths WHERE session = ? ORDER BY path").all(session)).map((row) => row.path)
+        this.prepared(`INSERT INTO cold (harness, native_id, capture, fingerprint, paths, children, bytes, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (harness, native_id) DO UPDATE SET capture = excluded.capture, fingerprint = excluded.fingerprint, paths = excluded.paths, children = excluded.children, bytes = excluded.bytes, at = excluded.at`)
+          .run(harness, nativeId, input.capture, input.fingerprint, JSON.stringify(paths), JSON.stringify(children), head.bytes, input.at)
+        this.dropSession(session)
+        this.db.exec("COMMIT")
+        return true
+      } catch (error) {
+        this.rollback()
+        throw error
+      }
+    })
+  }
+
+  /** The session's cold mark (`evictCold`), or null: one whose records are here (an older build captured it since) isn't cold. */
+  coldMark(harness: string, nativeId: string): ColdMark | null {
+    const row = ColdRowSchema.optional().parse(this.prepared("SELECT harness, native_id AS nativeId, capture, fingerprint, paths, children, bytes, at FROM cold WHERE harness = ? AND native_id = ?").get(harness, nativeId))
+    if (!row || this.captured(harness, nativeId)) return null
+    return coldMarkOf(row)
+  }
+
+  /** Every cold mark, but those of sessions whose records are here again. */
+  coldMarks(): ColdMark[] {
+    const rows = ColdRowSchema.array().parse(this.prepared("SELECT c.harness, c.native_id AS nativeId, c.capture, c.fingerprint, c.paths, c.children, c.bytes, c.at FROM cold c WHERE NOT EXISTS (SELECT 1 FROM sessions s JOIN captures k ON k.session = s.id WHERE s.harness = c.harness AND s.native_id = c.native_id)").all())
+    return rows.map(coldMarkOf)
+  }
+
+  /** The session's newest capture that took something (`captureHeads`), and the bytes all its captures stored; zeros for one the store doesn't hold. */
+  captureHead(harness: string, nativeId: string): { capture: number; bytes: number } {
+    return CaptureHeadSchema.parse(this.prepared("SELECT coalesce(max(c.id), 0) AS capture, coalesce(sum(c.stored_bytes), 0) AS bytes FROM captures c JOIN sessions s ON s.id = c.session WHERE s.harness = ? AND s.native_id = ?").get(harness, nativeId))
+  }
+
+  /**
+   * A cold session's records were pulled back from the account (`RecordSync.pull`): it's a finished capture again,
+   * found at the paths and children it was read at, and listed as its records keep it, its mark gone in the same
+   * transaction. False, the mark kept, when the store holds none of it.
+   */
+  restoredCold(harness: string, nativeId: string, at: number): Promise<boolean> {
+    this.writable()
+    return this.serially(async () => {
+      const session = this.sessionId(harness, nativeId, false)
+      const mark = ColdRowSchema.optional().parse(this.prepared("SELECT harness, native_id AS nativeId, capture, fingerprint, paths, children, bytes, at FROM cold WHERE harness = ? AND native_id = ?").get(harness, nativeId))
+      if (session === null || !mark) return false
+      const { paths, children, bytes } = coldMarkOf(mark)
+      await beginWriting(this.db, STORE_WRITE_WAIT_MS)
+      try {
+        const versions = VersionCountSchema.parse(this.prepared("SELECT count(*) AS versions FROM session_units su JOIN versions v ON v.unit = su.unit WHERE su.session = ?").get(session)).versions
+        this.prepared("INSERT INTO captures (session, at, versions, new_bytes, stored_bytes, ms, waited_ms, reads, longest_read_ms, rows_read, rows_matched) VALUES (?, ?, ?, 0, ?, 0, 0, 0, 0, 0, 0)").run(session, at, versions, bytes)
+        for (const path of paths) this.prepared("INSERT INTO session_paths (path, session) VALUES (?, ?) ON CONFLICT (path) DO UPDATE SET session = excluded.session").run(path, session)
+        for (const path of children) this.prepared("INSERT INTO child_paths (path, session) VALUES (?, ?) ON CONFLICT (path) DO NOTHING").run(path, session)
+        this.prepared("DELETE FROM cold WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+        this.db.exec("COMMIT")
+        return true
       } catch (error) {
         this.rollback()
         throw error
@@ -1643,6 +1810,15 @@ export class RecordStore {
     // device's uploads read to know which Sessions are in the account, without reading their units.
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS remote_pushed (remote TEXT NOT NULL, session INTEGER NOT NULL, capture INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (remote, session)) WITHOUT ROWID;
+    `)
+    // Addition: the sessions whose records went from this store once the account held them whole (`evictCold`), each
+    // with what brings them back. An older build never reads it: it captures such a session again from its harness's
+    // files, which a capture here takes as the session being local again (the mark goes with it).
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS cold (
+        harness TEXT NOT NULL, native_id TEXT NOT NULL, capture INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+        paths TEXT NOT NULL, children TEXT NOT NULL, bytes INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (harness, native_id)
+      ) WITHOUT ROWID;
     `)
     if (!TableColumnsSchema.parse(this.db.prepare("PRAGMA table_info(chunks)").all()).some((column) => column.name === "intent"))
       this.db.exec("ALTER TABLE chunks ADD COLUMN intent INTEGER")
@@ -2118,6 +2294,60 @@ export class RecordStore {
   }
 
   /**
+   * What the session's units hold now, for checking that `remote` holds it whole (`ScopedUploads.verify`): each unit's
+   * head as the remote numbers it (its shift added, `rebased`) and its content's chunks, the hashes of its current
+   * versions (`currentVersions`) laid end to end, which a rebase's one `replace` names alike. Read `HELD_UNITS_A_READ`
+   * units at a time, as an export reads them: a Cursor chat holds 42,000. Null when the store holds none of it.
+   */
+  *heldContentSteps(remote: string, harness: string, nativeId: string): Steps<HeldContent | null> {
+    const found = SessionRowSchema.optional().parse(this.committedRead("SELECT id, layout FROM sessions WHERE harness = ? AND native_id = ?").get(harness, nativeId))
+    if (!found?.layout) return null
+    const units: HeldContent["units"] = []
+    const kept = (unit: { key: string; head: number; versions: Array<{ kind: string; chunks: Uint8Array }> } | undefined) => {
+      if (!unit) return
+      // From the newest `replace` on, as the read starts: what's current, but nothing after a delete that ends it.
+      const content = unit.versions.at(-1)?.kind === "delete" ? "" : unit.versions.filter((version) => version.kind !== "delete").map((version) => Buffer.from(version.chunks).toString("hex")).join("")
+      units.push({ key: unit.key, head: unit.head, content })
+    }
+    for (let after = 0; ;) {
+      const through = HeldThroughSchema
+        .parse(this.committedRead("SELECT unit FROM session_units WHERE session = ? AND unit > ? ORDER BY unit LIMIT 1 OFFSET ?").get(found.id, after, HELD_UNITS_A_READ - 1))?.unit
+      const rows = HeldContentRowSchema.array().parse(this.committedRead(`SELECT u.id, u.key, u.head + coalesce(r.shift, 0) AS head, v.kind, v.chunks
+          FROM session_units su JOIN units u ON u.id = su.unit
+          LEFT JOIN remote_session_units r ON r.remote = ? AND r.session = su.session AND r.unit = u.id
+          JOIN versions v ON v.unit = u.id AND v.seq <= u.head
+            AND v.seq >= coalesce((SELECT max(w.seq) FROM versions w WHERE w.unit = u.id AND w.seq <= u.head AND w.kind = 'replace'), 0)
+          WHERE su.session = ? AND su.unit > ? AND su.unit <= ? ORDER BY su.unit, v.seq`)
+        .all(remote, found.id, after, through ?? Number.MAX_SAFE_INTEGER))
+      let unit: { id: number; key: string; head: number; versions: Array<{ kind: string; chunks: Uint8Array }> } | undefined
+      for (const row of rows) {
+        if (unit?.id !== row.id) {
+          kept(unit)
+          unit = { id: row.id, key: row.key, head: row.head, versions: [] }
+        }
+        unit.versions.push({ kind: row.kind, chunks: row.chunks })
+      }
+      kept(unit)
+      if (through === undefined) break
+      after = through
+      yield
+    }
+    return { units }
+  }
+
+  /**
+   * The bytes each session's captures stored (`captures.stored_bytes`), by `<harness>\n<native id>`, over the captures
+   * past `after`, at most `most` of them: what its records take in packs, and about what pushing them whole sends. With
+   * the last capture read, which the next call passes as `after`; null when none was past it.
+   */
+  capturedBytes(after: number, most: number): CapturedBytes {
+    const rows = CapturedBytesRowSchema.array().parse(this.committedRead("SELECT c.id, s.harness, s.native_id AS nativeId, c.stored_bytes AS bytes FROM captures c JOIN sessions s ON s.id = c.session WHERE c.id > ? ORDER BY c.id LIMIT ?").all(after, most))
+    const bytes = new Map<string, number>()
+    for (const row of rows) bytes.set(`${row.harness}\n${row.nativeId}`, (bytes.get(`${row.harness}\n${row.nativeId}`) ?? 0) + row.bytes)
+    return { bytes, through: rows.at(-1)?.id ?? null }
+  }
+
+  /**
    * How many versions of the session `remote` is known to hold (`remoteHolds`): each unit's held head and those before
    * it. What the remote says it holds is set against this to find what it lost; one session's units read, so a
    * comparison goes a session at a time between other work.
@@ -2220,13 +2450,20 @@ export class RecordStore {
     })
   }
 
-  /** A unit's version as a remote numbers it (`seq`), and what it holds, for saying where two lines of it part; null when this store doesn't hold it. */
+  /**
+   * A unit's version as a remote numbers it (`seq`), and what it holds, for saying where two lines of it part and for
+   * what a push's part leaves out (`RecordSync.#heldBefore`); null when this store doesn't hold it. The unit is found by
+   * its key, then checked to be the session's: found from the session's side, each call read every unit of it, 8.9 ms
+   * in a Cursor chat of 645,856 units, once for each unit of a push's part, and such pushes held the sync daemon's
+   * loop up to 101 s.
+   */
   versionFor(remote: string, harness: string, nativeId: string, key: string, seq: number): { seq: number; kind: string; size: number; chunks: string } | null {
     const row = VersionSideSchema.parse(this.committedRead(`
-      SELECT v.seq, v.kind, v.size, v.chunks FROM sessions s JOIN session_units su ON su.session = s.id JOIN units u ON u.id = su.unit
+      SELECT v.seq, v.kind, v.size, v.chunks FROM sessions s JOIN units u ON u.harness = s.harness AND u.key = ?
+      JOIN session_units su ON su.session = s.id AND su.unit = u.id
       LEFT JOIN remote_session_units r ON r.remote = ? AND r.session = s.id AND r.unit = u.id
       JOIN versions v ON v.unit = u.id AND v.seq = ? - coalesce(r.shift, 0)
-      WHERE s.harness = ? AND s.native_id = ? AND u.key = ?`).get(remote, seq, harness, nativeId, key))
+      WHERE s.harness = ? AND s.native_id = ?`).get(key, remote, seq, harness, nativeId))
     return row ? { seq: row.seq, kind: row.kind, size: row.size, chunks: Buffer.from(row.chunks).toString("hex") } : null
   }
 
@@ -2429,6 +2666,8 @@ export class RecordStore {
       const row = listing?.() ?? null
       if (row !== null) this.setMark(session, LISTING, row)
       if (records.children) this.setMark(session, CHILDREN_LINKED, "1")
+      // Captured whole from its harness's files: the session is this store's again, no longer cold.
+      this.prepared("DELETE FROM cold WHERE harness = ? AND native_id = ?").run(harness, nativeId)
       // Every chunk it stored is named now, with the stamp: the intent goes in the same transaction.
       if (intent.id !== null) this.prepared("DELETE FROM intents WHERE id = ?").run(intent.id)
       if (this.step) await this.step("stamped")

@@ -52,14 +52,6 @@ export function ControlPreviewPanel() {
               : "Open a live conversation to watch the browser and apps it controls."
           }
         />
-        {error ? (
-          <p
-            role="status"
-            className="shrink-0 px-4 pb-4 text-center text-label text-faint"
-          >
-            {error}
-          </p>
-        ) : null}
       </section>
     )
 
@@ -171,7 +163,9 @@ export function ControlPreviewPanel() {
             </span>
           ) : null}
           {frame ? (
-            <span className="tabular shrink-0 text-faint">
+            <span className="tabular shrink-0 text-faint" data-control-preview-stale={error ? "" : undefined}>
+              {/* After a look that failed, the view on screen is the one before: its time says how old. */}
+              {error ? "As of " : ""}
               {new Date(frame.capturedAt).toLocaleTimeString([], {
                 hour: "numeric",
                 minute: "2-digit",
@@ -180,11 +174,7 @@ export function ControlPreviewPanel() {
             </span>
           ) : null}
         </div>
-        {error ? (
-          <p role="status" className="mt-2 px-0.5 text-label text-faint">
-            {error}
-          </p>
-        ) : null}
+
       </div>
     </section>
   )

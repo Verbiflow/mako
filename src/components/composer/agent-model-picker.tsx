@@ -1,5 +1,5 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import {
   AlertCircleIcon,
   ArrowRightIcon,
@@ -36,15 +36,22 @@ import {
   chooseComposerModel,
   chooseComposerOption,
   replaceUnusableModel,
+  stepComposerReasoning,
+  type ComposerTarget,
 } from "@/state/composer-settings"
 import {
-  addToLoadout,
-  availableLoadoutModel,
-  loadoutAvailability,
-  LOADOUT_LIMIT,
-  removeFromLoadout,
-  type LoadoutEntry,
-} from "@/state/model-loadout"
+  listedModel,
+  pinModel,
+  readyModel,
+  rowAvailability,
+  unpinModel,
+  useModelOrder,
+  useModelRows,
+  type ModelRow as ListedRow,
+} from "@/state/model-order"
+import { SHORTCUT_SLOTS } from "@mako/host/contracts/model-order"
+import { useHarnessOrder } from "@/state/harness-order"
+import { openAccountRow } from "@/state/account-row"
 import { accounts, usageKey, useAccounts } from "@/state/accounts"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { accountIdentity } from "@/lib/account-identity"
@@ -54,6 +61,7 @@ import { profileUnread, providerProfileKey, providers, useProviders } from "@/st
 import { shallowEqual } from "@/state/store"
 import { setComposerHarness } from "@/state/threads"
 import { formatTokens } from "@/lib/format"
+import { accountQuota, modelPrice, modelQuota, quotaLow, quotaWords, type ModelQuota } from "@/lib/model-readings"
 import { rankModels } from "./model-rank"
 import { cn } from "@/lib/utils"
 import { missingHarness } from "@/lib/harness-install"
@@ -74,8 +82,9 @@ import { Skeleton } from "@/components/ui/skeleton"
  *
  * The chip reads what the next turn runs on: the harness's mark, the model
  * and its reasoning, and a bolt while the fast lane is on. Opening it puts
- * the loadout first (the five models a chord away), then every harness with
- * its models a hover away, then the selected model's own options. Choosing a
+ * your models first (Settings › Models, the first five a chord away), then
+ * every harness with its models a hover away, then the selected model's own
+ * options. Choosing a
  * model in another harness moves the conversation there on send, exactly as
  * choosing the harness alone did when these were three controls.
  */
@@ -116,8 +125,8 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
         </button>
       </MenuTrigger>
-      <MenuContent side="top" align="start" className="w-[20rem]">
-        <LoadoutRows view={view} />
+      <MenuContent side="top" align="start" className="w-[22rem]">
+        <YourModelRows view={view} />
         <MenuSeparator />
         <HarnessRows view={view} />
         <ModelOptionRows choice={composerChoice(view)} />
@@ -131,7 +140,7 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
           className="text-muted-foreground"
         >
           <Settings2Icon className="size-3.5 shrink-0" />
-          <span className="flex-1">Edit loadout and defaults</span>
+          <span className="flex-1">Edit your models</span>
         </MenuItem>
       </MenuContent>
     </Menu>
@@ -192,56 +201,84 @@ function knownValueLabel(choice: Pick<ModelChoice, "resolved">, option: ModelOpt
   return current?.kind === "known" ? settingValueLabel(option, current.value) : undefined
 }
 
+/** Where a choice in `harness` lands: the composer's own target, or a new conversation's when the harness changes. */
+function harnessTarget(view: ComposerSettingsView, harness: string): ComposerTarget {
+  return harness === view.target.harness ? view.target : { kind: "new", harness, cwd: view.target.cwd }
+}
+
 /** Pick `model` in `harness`, retargeting the composer when the harness changes. */
 function chooseHarnessModel(view: ComposerSettingsView, harness: string, model: string) {
   if (harness !== view.target.harness) setComposerHarness(harness)
-  chooseComposerModel(
-    harness === view.target.harness
-      ? view.target
-      : { kind: "new", harness, cwd: view.target.cwd },
-    model
-  )
+  chooseComposerModel(harnessTarget(view, harness), model)
 }
 
-/* ------------------------------------------------------------ loadout */
+/**
+ * ←/→ on a model's row: its reasoning a level down or up, the model first made the composer's when it isn't (moving
+ * the composer to its harness as choosing it would). False when the model has no level that way, so the menu keeps the
+ * key (in a harness's list, ArrowLeft then closes it).
+ */
+function stepHarnessModel(view: ComposerSettingsView, harness: string, model: string, step: -1 | 1, profile: HarnessProfile | undefined): boolean {
+  const stepped = stepComposerReasoning(harnessTarget(view, harness), model, step, profile)
+  if (stepped && harness !== view.target.harness) setComposerHarness(harness)
+  return stepped
+}
 
-function LoadoutRows({ view }: { view: ComposerSettingsView }) {
-  const loadout = usePrefs((prefs) => prefs.modelLoadout)
+/** A row's ←/→, as `stepHarnessModel` takes them: the key held from the menu only when it changed something. */
+function reasoningKeys(step: (by: -1 | 1) => boolean) {
+  return (event: ReactKeyboardEvent) => {
+    if ((event.key !== "ArrowLeft" && event.key !== "ArrowRight") || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+    if (!step(event.key === "ArrowRight" ? 1 : -1)) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
+
+/* --------------------------------------------------------- your models */
+
+function YourModelRows({ view }: { view: ComposerSettingsView }) {
+  const rows = useModelRows()
+  const list = useModelOrder()
   const current = view.model?.id
   const harness = view.target.harness
-  const pinned = loadout.some((entry) => entry.harness === harness && entry.model === current)
+  const listed = current ? listedModel(list, harness, current) : undefined
   return (
     <>
-      <MenuLabel>Loadout</MenuLabel>
-      {loadout.map((entry, index) => (
-        <LoadoutRow
-          key={`${entry.harness}:${entry.model}`}
-          entry={entry}
-          index={index}
+      <MenuLabel>
+        <span className="flex items-center gap-2">
+          <span className="flex-1">Your models</span>
+          <span data-effort-keys className="flex items-center gap-1 font-normal">
+            <Keys keys={["←", "→"]} />
+            effort
+          </span>
+        </span>
+      </MenuLabel>
+      {rows.map((row) => (
+        <YourModelRow
+          key={`${row.entry.harness}:${row.entry.model ?? ""}`}
+          row={row}
           cwd={view.target.cwd}
-          active={entry.harness === harness && entry.model === current}
-          effort={
-            entry.harness === harness && entry.model === current
-              ? currentEffort(view)
-              : undefined
-          }
+          current={row.entry.harness === harness ? current : undefined}
+          effort={row.entry.harness === harness ? currentEffort(view) : undefined}
+          onStep={(model, step, profile) => stepHarnessModel(view, row.entry.harness, model, step, profile)}
           onChoose={() => {
-            const model = availableLoadoutModel(entry, view.target.cwd)
-            if (model) chooseHarnessModel(view, entry.harness, model)
+            const ready = readyModel(row.entry, view.target.cwd)
+            if (!ready) return
+            if (ready.model) chooseHarnessModel(view, row.entry.harness, ready.model)
+            else if (row.entry.harness !== harness) setComposerHarness(row.entry.harness)
           }}
         />
       ))}
-      {current && !pinned && loadout.length < LOADOUT_LIMIT ? (
+      {current && !listed ? (
         <MenuItem
           onSelect={(event) => {
             event.preventDefault()
-            addToLoadout(harness, current)
+            pinModel(harness, current)
           }}
           className="text-muted-foreground"
         >
           <PinIcon className="size-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Pin {view.modelLabel}</span>
-          <Keys keys={["⌃", "⌘", String(loadout.length + 1)]} />
+          <span className="min-w-0 flex-1 truncate">Add {view.modelLabel}</span>
+          {rows.length < SHORTCUT_SLOTS ? <Keys keys={["⌃", "⌘", String(rows.length + 1)]} /> : null}
         </MenuItem>
       ) : null}
     </>
@@ -253,46 +290,61 @@ function currentEffort(view: Pick<ModelChoice, "resolved" | "options">) {
   return reasoning ? knownValueLabel(view, reasoning) : undefined
 }
 
-function LoadoutRow({
-  entry,
-  index,
+function YourModelRow({
+  row,
   cwd,
-  active,
+  current,
   effort,
+  onStep,
   onChoose,
 }: {
-  entry: LoadoutEntry
-  index: number
+  row: ListedRow
   cwd: string
-  active: boolean
+  /** The composer's model, when it's on this row's harness. */
+  current: string | undefined
   effort?: string
+  /** ←/→: the row's model's reasoning a level down or up; false when nothing changed. */
+  onStep(model: string, step: -1 | 1, profile: HarnessProfile | undefined): boolean
   onChoose(): void
 }) {
   useHarnessIdentity()
+  const { entry, slot } = row
   const profile = useProviders((state) => state.contexts[providerProfileKey(entry.harness, cwd)] ?? state.profiles[entry.harness])
-  const availability = loadoutAvailability(entry, profile)
+  const availability = rowAvailability(entry, profile)
   const label = availability.label
+  const active = current !== undefined && availability.kind === "ready" && availability.model === current
+  const model = availability.kind === "ready" ? availability.model : undefined
   return (
-    <MenuItem onSelect={onChoose} title={availability.kind === "ready" ? undefined : availability.reason} className="group/loadout">
+    <MenuItem
+      onSelect={onChoose}
+      onKeyDown={reasoningKeys((step) => model !== undefined && onStep(model, step, profile))}
+      data-your-model={model}
+      data-active={active || undefined}
+      title={availability.kind === "ready" ? undefined : availability.reason}
+      className="group/listed"
+    >
       <HarnessIcon harness={entry.harness} className="size-3.5" />
       <span className={cn("min-w-0 truncate", active ? "font-medium text-foreground" : "text-foreground/90")}>
-        {label ?? entry.model}
+        {label}
       </span>
-      <span className="min-w-0 flex-1 truncate text-label text-faint">
-        {availability.kind === "ready" ? (effort ?? harnessLabel(entry.harness)) : availability.kind === "loading" ? "Checking…" : "Unavailable"}
+      <span data-row-effort={(active && effort) || undefined} className="min-w-0 flex-1 truncate text-label text-faint">
+        {availability.kind === "ready" ? ((active && effort) || harnessLabel(entry.harness)) : availability.kind === "loading" ? "Checking…" : "Unavailable"}
       </span>
-      <button
-        type="button"
-        aria-label={`Remove ${label ?? entry.model} from the loadout`}
-        onClick={(event) => {
-          event.stopPropagation()
-          removeFromLoadout(index)
-        }}
-        className="p-0.5 text-faint opacity-0 transition-opacity duration-150 group-data-[highlighted]/loadout:opacity-100 hover:text-foreground"
-      >
-        <PinOffIcon className="size-3" />
-      </button>
-      {active ? <CheckIcon className="size-3.5 shrink-0" /> : <Keys keys={["⌃", "⌘", String(index + 1)]} />}
+      {model !== undefined ? <ModelReadings harness={entry.harness} model={{ id: model, label }} /> : null}
+      {entry.model !== undefined ? (
+        <button
+          type="button"
+          aria-label={`Remove ${label} from your models`}
+          onClick={(event) => {
+            event.stopPropagation()
+            unpinModel(entry)
+          }}
+          className="p-0.5 text-faint opacity-0 transition-opacity duration-150 group-data-[highlighted]/listed:opacity-100 hover:text-foreground"
+        >
+          <PinOffIcon className="size-3" />
+        </button>
+      ) : null}
+      {active ? <CheckIcon className="size-3.5 shrink-0" /> : slot ? <Keys keys={["⌃", "⌘", String(slot)]} /> : <span className="w-3.5 shrink-0" />}
     </MenuItem>
   )
 }
@@ -300,7 +352,10 @@ function LoadoutRow({
 /* ----------------------------------------------------------- harnesses */
 
 function HarnessRows({ view }: { view: ComposerSettingsView }) {
-  const harnesses = useProviders((state) => Object.keys(state.profiles), shallowEqual)
+  const listed = useProviders((state) => Object.keys(state.profiles), shallowEqual)
+  // In the person's order, as Your models lists them.
+  const order = useHarnessOrder()
+  const harnesses = [...order.filter((harness) => listed.includes(harness)), ...listed.filter((harness) => !order.includes(harness))]
   return (
     <>
       <MenuLabel>Harnesses</MenuLabel>
@@ -355,11 +410,7 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
   }
   if (profile && !profile.pending && !profile.available) {
     return (
-      <MenuItem
-        onSelect={() =>
-          window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))
-        }
-      >
+      <MenuItem onSelect={() => openAccountRow(harness)}>
         <HarnessIcon harness={harness} className="size-3.5" tinted={false} />
         <span className="flex-1 truncate text-foreground/70">{harnessLabel(harness)}</span>
         <span className="text-label text-faint">Set up</span>
@@ -405,7 +456,9 @@ function HarnessModels({
         profile={view.profile}
         failure={view.error}
         selected={active ? view.model?.id : undefined}
+        effort={active ? currentEffort(view) : undefined}
         onChoose={(model) => chooseHarnessModel(composer, harness, model)}
+        onStep={(model, step) => stepHarnessModel(composer, harness, model, step, view.profile)}
       />
       <ModelOptionRows choice={composerChoice(view)} />
     </>
@@ -414,7 +467,7 @@ function HarnessModels({
 
 /**
  * A harness's models, searchable once there are many, each with its
- * description, context window and a pin for the loadout.
+ * description, context window and a pin for your models.
  *
  * Its list is the part of the menu that gives way: the panel is bounded by the
  * window (`MenuContent`), and the list shrinks inside it and scrolls, so its
@@ -428,21 +481,27 @@ export function ModelList({
   profile,
   failure: loadFailure,
   selected,
+  effort,
   named = true,
   onChoose,
+  onStep,
 }: {
   harness: string
   profile: HarnessProfile | undefined
   failure?: string
   selected: string | undefined
+  /** The selected model's reasoning, said on its row. */
+  effort?: string
   /** Heads a short list with the harness's name; off where the menu already says whose models these are. */
   named?: boolean
   onChoose(model: string): void
+  /** ←/→ on a row: its model's reasoning a level down or up; false when nothing changed. Without it the keys are the menu's. */
+  onStep?(model: string, step: -1 | 1): boolean
 }) {
   useHarnessIdentity()
   const [query, setQuery] = useState("")
   const favorites = usePrefs((prefs) => prefs.favoriteModels)
-  const loadout = usePrefs((prefs) => prefs.modelLoadout)
+  const yours = useModelOrder()
   const models = useMemo(
     () => rankModels(profile?.models ?? [], query, favorites, harness),
     [favorites, harness, profile?.models, query]
@@ -505,7 +564,7 @@ export function ModelList({
   return (
     <>
       {searchable ? (
-        <div className="shrink-0 px-1 pt-1 pb-1.5">
+        <div className="flex shrink-0 items-center gap-2 px-1 pt-1 pb-1.5">
           <input
             ref={search}
             value={query}
@@ -524,26 +583,33 @@ export function ModelList({
               } else if (event.key.length === 1 || event.key === "Backspace") event.stopPropagation()
             }}
             placeholder={`Search ${harnessLabel(harness)} models`}
-            className="h-7 w-full bg-raised px-2 text-ui placeholder:text-faint focus:outline-none"
+            className="h-7 min-w-0 flex-1 bg-raised px-2 text-ui placeholder:text-faint focus:outline-none"
           />
+          <HarnessQuota harness={harness} />
         </div>
       ) : named ? (
-        <MenuLabel>{harnessLabel(harness)}</MenuLabel>
+        <MenuLabel>
+          <span className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate">{harnessLabel(harness)}</span>
+            <HarnessQuota harness={harness} />
+          </span>
+        </MenuLabel>
       ) : null}
       {failure ? <p className="px-2 pb-1.5 text-label text-caution">{failure}</p> : null}
       <div ref={list} data-model-list="" style={floor ? { minHeight: floor } : undefined} className="max-h-[22rem] min-h-16 overflow-y-auto overscroll-contain">
         {models.map((model) => {
-          const index = loadout.findIndex(
-            (entry) => entry.harness === harness && entry.model === model.id
-          )
+          const listed = listedModel(yours, harness, model.id)
           return (
             <ModelRow
               key={model.id}
               model={model}
+              harness={harness}
               selected={selected === model.id}
-              loadoutIndex={index}
+              effort={selected === model.id ? effort : undefined}
+              listed={listed}
               onChoose={() => onChoose(model.id)}
-              onLoadout={() => (index >= 0 ? removeFromLoadout(index) : addToLoadout(harness, model.id))}
+              onStep={onStep && ((step) => onStep(model.id, step))}
+              onPin={() => (listed === "pinned" ? unpinModel({ harness, model: model.id }) : pinModel(harness, model.id))}
             />
           )
         })}
@@ -577,35 +643,47 @@ export function ModelList({
 
 function ModelRow({
   model,
+  harness,
   selected,
-  loadoutIndex,
+  effort,
+  listed,
   onChoose,
-  onLoadout,
+  onStep,
+  onPin,
 }: {
   model: HarnessModel
+  harness: string
   selected: boolean
-  loadoutIndex: number
+  effort?: string
+  listed: "pinned" | "default" | undefined
   onChoose(): void
-  onLoadout(): void
+  onStep?(step: -1 | 1): boolean
+  onPin(): void
 }) {
-  const pinned = loadoutIndex >= 0
+  const pinned = listed !== undefined
   const note = model.unavailable ?? model.description
   return (
     <MenuItem
       role="menuitemradio"
       aria-checked={selected}
       onSelect={onChoose}
+      onKeyDown={onStep && !model.unavailable ? reasoningKeys(onStep) : undefined}
+      data-model-row={model.id}
       disabled={Boolean(model.unavailable)}
       data-model-unavailable={model.unavailable ? "" : undefined}
       title={model.unavailable}
       className="group/model py-1.5"
     >
       <span className="min-w-0 flex-1">
-        <span className={cn("block truncate", selected ? "font-medium text-foreground" : "text-foreground/90")}>
-          {model.label}
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className={cn("truncate", selected ? "font-medium text-foreground" : "text-foreground/90")}>
+            {model.label}
+          </span>
+          {effort ? <span data-row-effort={effort} className="shrink-0 text-label text-faint">{effort}</span> : null}
         </span>
         {note ? <span className="block truncate text-label text-faint">{note}</span> : null}
       </span>
+      {model.unavailable ? null : <ModelReadings harness={harness} model={model} scopedOnly />}
       {model.contextWindow ? (
         <span className="shrink-0 text-label text-faint tabular">
           {formatTokens(model.contextWindow)}
@@ -613,14 +691,15 @@ function ModelRow({
       ) : null}
       <button
         type="button"
-        aria-label={pinned ? `Remove ${model.label} from the loadout` : `Add ${model.label} to the loadout`}
-        title={pinned ? `In the loadout, ⌃⌘${loadoutIndex + 1}` : "Add to the loadout"}
+        disabled={listed === "default"}
+        aria-label={listed === "default" ? `${model.label} is ${harnessLabel(harness)}'s default` : pinned ? `Remove ${model.label} from your models` : `Add ${model.label} to your models`}
+        title={listed === "default" ? `${harnessLabel(harness)}'s default, in your models` : pinned ? "In your models" : "Add to your models"}
         onClick={(event) => {
           event.stopPropagation()
-          onLoadout()
+          onPin()
         }}
         className={cn(
-          "p-0.5 text-faint transition-opacity duration-150 hover:text-foreground",
+          "p-0.5 text-faint transition-opacity duration-150 hover:text-foreground disabled:hover:text-faint",
           pinned ? "text-foreground/70" : "opacity-0 group-data-[highlighted]/model:opacity-100"
         )}
       >
@@ -629,6 +708,64 @@ function ModelRow({
       <CheckIcon className={cn("size-3.5 shrink-0", selected ? "opacity-100" : "opacity-0")} />
     </MenuItem>
   )
+}
+
+/* ------------------------------------------------------------ readings */
+
+/**
+ * Beside a model's name: how much of its plan's limit is left for it on the harness's account in use (Settings › Usage
+ * reads the same windows), and how dear it is on one scale across harnesses. Faint, and in the warning hue only once
+ * the limit is nearly spent. Nothing for a reading Mako doesn't have.
+ */
+function ModelReadings({ harness, model, scopedOnly = false }: {
+  harness: string
+  model: { id: string; label: string }
+  /** In one harness's list, whose heading says the account's room once: only a limit of this model's own. */
+  scopedOnly?: boolean
+}) {
+  const usage = useActiveUsage(harness)
+  // Read as the menu opens; it opens afresh each time.
+  const [now] = useState(() => Date.now())
+  const reading = modelQuota(usage, model, now)
+  const quota = scopedOnly && reading?.window.scope === undefined ? undefined : reading
+  const price = modelPrice(model.id)
+  if (!quota && !price) return null
+  return (
+    <span className="flex shrink-0 items-center gap-2 text-label">
+      {quota ? <QuotaText quota={quota} now={now} /> : null}
+      {price ? (
+        <span data-model-price={price.tier} title={price.title} aria-label={`Price ${price.tier} of 4`} className="tabular text-faint">
+          {"$".repeat(price.tier)}
+          <span aria-hidden className="text-faint/35">{"$".repeat(4 - price.tier)}</span>
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
+/** What the harness's account in use last read of its limits. */
+function useActiveUsage(harness: string) {
+  return useAccounts((state) => {
+    const account = state.accounts.find((entry) => entry.harness === harness && entry.active && !entry.missing)
+    return account ? state.usage[usageKey(account.harness, account.name)] : undefined
+  })
+}
+
+function QuotaText({ quota, now }: { quota: ModelQuota; now: number }) {
+  const words = quotaWords(quota, now)
+  return (
+    <span data-model-quota={quota.kind} title={words.title} className={cn("tabular", quotaLow(quota) ? "text-caution" : "text-faint")}>
+      {words.text}
+    </span>
+  )
+}
+
+/** A harness's list says the room its account has once, at its head, rather than on every row. */
+function HarnessQuota({ harness }: { harness: string }) {
+  const usage = useActiveUsage(harness)
+  const [now] = useState(() => Date.now())
+  const quota = accountQuota(usage, now)
+  return quota ? <span data-harness-quota className="shrink-0 text-label font-normal"><QuotaText quota={quota} now={now} /></span> : null
 }
 
 /* ------------------------------------------------------------- options */
@@ -843,7 +980,7 @@ function AccountRow({ harness }: { harness: string }) {
                   value={account.name}
                   disabled={Boolean(busy) || account.signedOut || account.removing}
                   title={account.removing ? "This account is being removed"
-                    : account.signedOut ? "Signed out. Sign it in again in Settings › Agents." : undefined}
+                    : account.signedOut ? "Signed out. Sign it in again in Settings › Agents & accounts." : undefined}
                   className="py-1.5"
                 >
                   <span className="min-w-0 flex-1 truncate">{accountIdentity(account)}</span>

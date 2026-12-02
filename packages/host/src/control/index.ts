@@ -19,7 +19,7 @@ import {
 } from "@mako/control-runtime/desktop"
 import type { MethodTable } from "../base/methods.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
+import { accountCall, GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import type { JsonObject } from "../contracts/json.js"
 import { Appshots } from "./appshots.js"
 import { DesktopChannel } from "./desktop-channel.js"
@@ -37,6 +37,9 @@ import { BrowserIcons } from "./browser-icon.js"
 import { ControlSessions } from "./sessions.js"
 import { startControlService, type DeviceRoutes } from "./service.js"
 import { RemoteCallerSchema, RemoteControlHost, REMOTE_CONTROL_MS, type RemoteCaller } from "./remote-control.js"
+import { DeviceAccess } from "./device-access.js"
+import type { DeviceTrustParts } from "./device-trust-open.js"
+import { TransferStore } from "./device-transfer.js"
 import { findExecutable, resolveExecutable } from "../base/executable.js"
 import { trackProviderPid, untrackProviderPid } from "../base/provider-children.js"
 import { CuaEmbedded, cuaDriverExecutable, driverExecutable } from "./cua-embedded.js"
@@ -110,8 +113,12 @@ export interface Control {
   desktopGrants: DesktopGrantContext
   /** Agents' browser access, once the conversations exist to authorize them. */
   startService(authorize: (conversationId: string, bindingId: string) => void, devices?: DeviceRoutes): Promise<ControlService>
-  /** Another of the person's devices' Threads, controlling this one (`mako:control-remote`). */
+  /** Another of the person's devices' Threads, or a cloud Thread's, controlling this one (`mako:control-remote`). */
   remoteHost: RemoteControlHost
+  /** Whether Threads elsewhere may use this device, and what they did here (Settings › Devices). */
+  deviceAccess: DeviceAccess
+  /** The pieces this host keeps for folders moved to and from other devices. */
+  transfers: TransferStore
   /** Stops what control runs; settles once the simulators closed, their borrowed leases released (`Simulators.close`). */
   stop(): Promise<void>
 }
@@ -137,6 +144,8 @@ export interface ControlConfig {
   sessions?: ControlSessions
   /** The simulator tools the host already offers its agents' servers, likewise. */
   simulatorTools?: SimulatorTools
+  /** This device's switch, audit and grants for Threads elsewhere, made as the host started (`openDeviceTrust`). */
+  deviceTrust?: DeviceTrustParts
 }
 
 /** `updated`: the desktop's updater moved, or the desktop that had one left. */
@@ -375,14 +384,18 @@ export function openControl(
   const stopKeepingAlive = borrowedSimulators ? jobs.every("keep a borrowed simulator's claim", KEEP_ALIVE_MS, () => borrowedSimulators.keepAlive()) : undefined
   const stopSimulatorSweep = jobs.every("simulator-claims", 60_000, () => simulators.sweep(), { needs: [simulatorHeld] })
   let service: ControlService | undefined
+  const deviceAccess = config.deviceTrust?.access ?? new DeviceAccess(environment.userRoot)
+  const transfers = new TransferStore(join(environment.userRoot, "transfers"))
   const remoteHost = new RemoteControlHost({
     start: async (binding) => void await sessions.start(binding),
     running: (binding) => sessions.running(binding),
     call: (binding, command, signal) => sessions.call(binding, command, signal),
     stop: (binding) => sessions.stop(binding),
-  }, () => "This device")
+  }, () => "This device", { store: transfers, access: deviceAccess, ...(config.deviceTrust && { trust: config.deviceTrust.trust }) })
   return {
     remoteHost,
+    deviceAccess,
+    transfers,
     desktop,
     appshots,
     driver,
@@ -448,12 +461,22 @@ export function openControl(
 export function declareControlMethods(methods: MethodTable, control: Control, appRoot: string, executable: string): void {
   const { appshots, browser, previews, desktop } = control
   methods.handle("mako:computer-permissions", () => control.computerPermissions())
-  // Another of the person's devices: only a desktop's call through the account, never a phone's, a browser's or a
-  // machine's, and acting only for a Thread the person gave full access (`remoteRefusal`).
+  // Another of the person's devices: a desktop's call through the account, or the account's own for one of its cloud
+  // Threads (`accountCall`, `@mako/protocol/device-control`), never a phone's, a browser's or a machine's directly;
+  // refused while the person's switch here is off, and acting only for a Thread at full access (`remoteRefusal`).
   methods.handle("mako:control-remote", (caller: RemoteCaller, command: JsonObject) => {
     const client = hostClient()
-    if (!client.startsWith(`${GATEWAY_CLIENT}desktop:`)) throw new Error("Only a Thread on another of your devices controls this one this way.")
-    return control.remoteHost.run(client.slice(GATEWAY_CLIENT.length), RemoteCallerSchema.parse(caller), command, AbortSignal.timeout(REMOTE_CONTROL_MS))
+    const cloud = accountCall(client)
+    if (!cloud && !client.startsWith(`${GATEWAY_CLIENT}desktop:`)) throw new Error("Only a Thread on another of your devices, or one in the cloud through your account, controls this one this way.")
+    const via = cloud ? `cloud:${cloud}` : client.slice(GATEWAY_CLIENT.length)
+    return control.remoteHost.run(via, RemoteCallerSchema.parse(caller), command, AbortSignal.timeout(REMOTE_CONTROL_MS))
+  })
+  methods.handle("mako:device-access", () => control.deviceAccess.view())
+  methods.handle("mako:device-access-set", async (elsewhere: boolean) => {
+    // The person's own switch: never a call from another device or the cloud.
+    if (hostClient().startsWith(GATEWAY_CLIENT)) throw new Error("Only this device's own windows turn its access on or off.")
+    await control.deviceAccess.set(elsewhere)
+    return control.deviceAccess.view()
   })
   declareSimulatorMethods(methods, control.simulatorSetup, control.simulators)
   methods.handle("mako:control-preview-source", async (conversationId: string) => {

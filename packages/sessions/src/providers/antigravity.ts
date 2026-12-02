@@ -1,15 +1,17 @@
 import { BinaryReader, WireType } from "@bufbuild/protobuf"
 import { existsSync, readdirSync } from "node:fs"
-import { readdir, stat } from "node:fs/promises"
+import { readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import type { Entry, ThreadRef } from "../format.js"
-import { agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
+import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, AgySteps, agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
 import { tokenSum, type HarnessTokens } from "../harnesses/tokens.js"
 import type { NativeStores } from "../read-only-sqlite.js"
+import { retriesEvent, TURN_FAILED, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
 import type { NativeFile, SessionProvider } from "./types.js"
+import { CHILD_LIMIT, type ChildTranscript } from "../children.js"
 
 const idFile = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.db$/i
 export const AGY_KEY_DATA = "mako-antigravity-key"
@@ -32,6 +34,63 @@ export function agyDataDirectory(env: NodeJS.ProcessEnv): string {
 export function agyConversationPath(env: NodeJS.ProcessEnv, id: string): string | undefined {
   if (!idFile.test(id + ".db")) return undefined
   return join(env.GEMINI_HOME || join(env.HOME || homedir(), ".gemini"), agyDataDirectory(env), "conversations", id + ".db")
+}
+
+/**
+ * A Gemini API error as agy words it, in a failed attempt's step, its executor's failure and its log:
+ * `Error 429, Message: You exceeded your current quota., Status: RESOURCE_EXHAUSTED, Details: [map[…]]` (a Gemini API
+ * key), or `RESOURCE_EXHAUSTED (code 429): Individual quota reached. … Resets in 4m42s.` (a Google sign-in). `limit`:
+ * the account's quota or rate limit refused it, by its status (429, `RESOURCE_EXHAUSTED`) or its reason
+ * (`QUOTA_EXHAUSTED`); `resetsAt` when the error names the moment (`quotaResetTimeStamp`).
+ */
+export interface AgyApiError {
+  code: number
+  status: string
+  message: string
+  limit: boolean
+  resetsAt?: number
+  /** The Gemini API quota that refused it, by the length its `quotaId` names (`…PerMinute`, `…PerDay`). */
+  window?: string
+}
+
+const API_ERROR = /\bError (\d{3}), Message: (.*?), Status: ([A-Z_]+|\d{3}[^,]*)(?:, Details: |$)/s
+const STATUS_ERROR = /\b([A-Z][A-Z_]{3,}) \(code (\d{3})\): ([^\n]*)/
+const QUOTA_WINDOWS: readonly (readonly [RegExp, string])[] = [[/PerMinute\b/, "Per-minute limit"], [/PerHour\b/, "Hourly limit"], [/PerDay\b/, "Daily limit"]]
+const QUOTA_ID = /\bquotaId:([A-Za-z]+)/
+const RESET_STAMP = /\bquotaResetTimeStamp:(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))/
+
+export function agyApiError(text: string): AgyApiError | undefined {
+  const api = API_ERROR.exec(text)
+  const named = api ? undefined : STATUS_ERROR.exec(text)
+  const [code, status, message] = api ? [api[1]!, api[3]!, api[2]!] : named ? [named[2]!, named[1]!, named[3]!] : []
+  if (!code || !status || message === undefined) return undefined
+  const resetsAt = Date.parse(RESET_STAMP.exec(text)?.[1] ?? "")
+  const limit = code === "429" || status === "RESOURCE_EXHAUSTED" || /\breason:QUOTA_EXHAUSTED\b/.test(text)
+  const quota = QUOTA_ID.exec(text)?.[1]
+  const window = quota ? QUOTA_WINDOWS.find(([pattern]) => pattern.test(quota))?.[1] : undefined
+  return { code: Number(code), status, message: message.trim(), limit, ...Number.isFinite(resetsAt) && { resetsAt }, ...limit && window && { window } }
+}
+
+/** "You exceeded your current quota. (429 RESOURCE_EXHAUSTED)": Gemini's words, then its code and status. */
+export function agyErrorWords(error: AgyApiError): string {
+  return `${error.message || "The model request failed."} (${error.code} ${error.status})`
+}
+
+/**
+ * The marker for the error that ended agy's turn: the turn failed, as a usage limit when Gemini said so. agy says it
+ * live as an agent message (`\n⚠ agent executor error: generating and executing: <error>\n`) and keeps it as the
+ * turn's last error step; both read the same.
+ */
+export function agyFailureEvent(text: string): TranscriptEvent {
+  const failure = text.replace(/^\s*(?:⚠\s*)?agent executor error:\s*/, "").replace(/^generating and executing:\s*/, "").trim()
+  const api = agyApiError(failure)
+  const marker = turnFailedEvent(api ? agyErrorWords(api) : failure.split("\n")[0])
+  return api?.limit ? usageLimitEvent(marker, { ...api.window && { window: api.window }, ...api.resetsAt !== undefined && { resetsAt: api.resetsAt } }) : marker
+}
+
+/** What agy sends live as an agent message when its executor gave up on the turn: its failure, not the model's words. */
+export function agyExecutorFailure(text: string): TranscriptEvent | undefined {
+  return /^\s*⚠ agent executor error: /.test(text) ? agyFailureEvent(text) : undefined
 }
 
 /** A protobuf message's fields by number, its varints apart from its length-delimited values; fixed-width ones skipped. */
@@ -126,6 +185,12 @@ const wordsAt = (fields: ProtoFields, field: number) => {
   return bytes ? strictText(bytes) : ""
 }
 
+/** What an error step (17) says: its details' message (24, 3, 2), whole. */
+export function agyStepError(payload: Uint8Array | null): string | undefined {
+  if (!payload) return undefined
+  try { return wordsAt(messageAt(messageAt(messageFields(payload), 24), 3), 2) || undefined } catch { return undefined }
+}
+
 /**
  * One row of the `steps` table as entries. A step holds its kind (1), status
  * (4) and metadata (5): when it was made (1) and done (8), and for a tool's
@@ -159,7 +224,11 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
     }
     if (kind === AGY_STEP.errorMessage) {
       const text = wordsAt(messageAt(messageAt(step, 24), 3), 2)
-      return text ? [{ type: "event", id, label: "Turn failed", detail: text.split("\n")[0] }] : unread("unreadable")
+      if (!text) return unread("unreadable")
+      // A model request agy tries again: one step for each failed attempt, which `agyRetrySteps` folds into one marker.
+      const attempt = /^API error \(attempt (\d+)\): /.exec(text)
+      if (attempt) return [{ type: "event", id, ...retriesEvent({ count: Number(attempt[1]), outcome: "recovered" }, agyWords(text.slice(attempt[0].length))) }]
+      return [{ type: "event", id, ...agyFailureEvent(text) }]
     }
     const call = messageAt(metadata, 4)
     const name = wordsAt(call, 2)
@@ -168,16 +237,61 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
     const endedAt = instantAt(messageAt(metadata, 8))
     const status = STEP_STATUS.get(numberAt(step, 4))
     const input = wordsAt(call, 3)
-    const output = kind === AGY_STEP.generic ? wordsAt(messageAt(messageAt(step, 140), 2), 1) : ""
-    return [{
-      type: "tool", id: wordsAt(call, 1) || id, name,
+    // The live checklist draws as the plan it sends, as it did live (`ANTIGRAVITY_ACP_HOOKS`).
+    if (name === "update_steps") {
+      const steps = parsedJson(AgySteps, input)?.steps
+      if (steps) return [{ type: "plan", id, entries: agyPlanEntries(steps).map(({ content, status }) => ({ content, status })) }]
+    }
+    const result = kind === AGY_STEP.generic ? wordsAt(messageAt(messageAt(step, 140), 2), 1) : ""
+    // Every tool's result opens with when it ran, which the row says itself.
+    const output = agyCommandOutput(result)
+    const tool: Entry = {
+      type: "tool", id: wordsAt(call, 1) || id, name: agyMcpName(name),
       ...status && { status }, ...input && { input }, ...output && { output },
       ...at && { at }, ...endedAt && status !== "pending" && { endedAt },
-    }]
+    }
+    // A document it wrote for the person is drawn after its write, as it was live (`agyArtifact`).
+    const written = name === "write_file" && status === "completed" ? parsedJson(WrittenFile, input) : undefined
+    const made = written && agyArtifact({ sessionUpdate: "tool_call_update", toolCallId: tool.id ?? id, status: "completed", rawInput: written,
+      content: [{ type: "diff", path: written.Path, newText: written.Content }] })
+    return made?.kind === "attachment" ? [tool, { type: "attachment", id: `${id}-document`, attachment: made.attachment }] : [tool]
   } catch {
     // A newer build that changed a payload keeps the step where it stood.
     return unread("unreadable")
   }
+}
+
+const WrittenFile = z.object({ Path: z.string(), Content: z.string() }).loose()
+
+/** A call's arguments as `schema` reads them; undefined when they aren't JSON of that shape. */
+function parsedJson<Arguments extends z.ZodType>(schema: Arguments, text: string): z.infer<Arguments> | undefined {
+  try { return schema.safeParse(JSON.parse(text)).data }
+  catch { return undefined }
+}
+
+/** An attempt's error in a retry's words: Gemini's own, then its code and status. */
+function agyWords(text: string): string {
+  const api = agyApiError(text)
+  return api ? agyErrorWords(api) : text.split("\n")[0]!
+}
+
+/**
+ * agy keeps a step for every failed attempt of a model request it tries again: one marker says them all, "Recovered
+ * after 3 retries", or "Retried 8 times" before the failure it gave up on.
+ */
+export function agyRetrySteps(entries: Entry[]): Entry[] {
+  const out: Entry[] = []
+  for (const entry of entries) {
+    const last = out.at(-1)
+    if (entry.type === "event" && entry.retries && last?.type === "event" && last.retries) {
+      out[out.length - 1] = { ...entry, ...retriesEvent({ count: entry.retries.count, outcome: "recovered" }, entry.detail ?? last.detail) }
+      continue
+    }
+    if (entry.type === "event" && entry.label === TURN_FAILED && last?.type === "event" && last.retries)
+      out[out.length - 1] = { ...last, ...retriesEvent({ count: last.retries.count, outcome: "gave-up" }, last.detail) }
+    out.push(entry)
+  }
+  return out
 }
 
 /** The conversation's workspace folders, as the summary keeps them: a JSON list of `file:` URIs. */
@@ -191,6 +305,58 @@ const Workspaces = z.string().transform((text, context) => {
 const tableNames = z.array(z.object({ name: z.string() }))
 const summary = z.object({ title: z.string(), preview: z.string(), workspace_uris: z.string(), last_modified_time: z.string(), step_count: z.number() })
 const step = z.object({ idx: z.number(), step_type: z.number(), step_payload: z.instanceof(Uint8Array).nullable() })
+const childRow = z.object({ parent_conversation_id: z.string(), agent_name: z.string() })
+const childSummary = z.object({ conversation_id: z.string(), parent_conversation_id: z.string(), agent_name: z.string(), status: z.string(), killed: z.union([z.number(), z.boolean()]).transform(Boolean), last_modified_time: z.string() })
+const columns = z.array(z.object({ name: z.string() }))
+/** Whether the summaries say which conversation started each subagent's (agy 1.5.19 does; 1.5.15 kept no subagents there). */
+function linksChildren(db: ReturnType<NativeStores["open"]>): boolean {
+  return columns.parse(db.prepare("PRAGMA table_info(conversation_summaries)").all()).some(({ name }) => name === "parent_conversation_id")
+}
+/** The record agy keeps of a subagent in its parent's folder: what it was started as, and the parent's step that did. */
+export const AgySubagentRecord = z.lazy(() => z.object({
+  conversationId: z.string(),
+  subagentDescriptor: z.object({ typeName: z.string().optional(), role: z.string().optional() }).optional(),
+  state: z.string().optional(),
+  spawnStepIndex: z.number().int().nonnegative().optional(),
+}))
+export function agySubagentsFolder(dataDirectory: string, parent: string): string {
+  return join(dataDirectory, "brain", parent, ".system_generated", "subagents")
+}
+async function agySubagentRecord(dataDirectory: string, parent: string, child: string): Promise<z.infer<typeof AgySubagentRecord> | undefined> {
+  try { return AgySubagentRecord.safeParse(JSON.parse(await readFile(join(agySubagentsFolder(dataDirectory, parent), child + ".json"), "utf8"))).data }
+  catch { return undefined }
+}
+/** A workflow agent's line in its `run_workflow` result: `[agent:self] Helper: done (<conversation>)`. */
+const WORKFLOW_AGENT = /^- \[agent:[^\]]*\] ([^:\n]*): [^\n]*\(([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\)/gm
+
+/** The agents a conversation's workflows ran, each by the `run_workflow` call that ran it. */
+export function agyWorkflowAgents(stores: Pick<NativeStores, "open">, path: string): { toolId: string; nativeId: string; role?: string }[] {
+  const found: { toolId: string; nativeId: string; role?: string }[] = []
+  try {
+    const db = stores.open(path)
+    try {
+      for (const raw of db.prepare("SELECT idx, step_type, step_payload FROM steps WHERE step_type = ? ORDER BY idx").iterate(AGY_STEP.generic)) {
+        const row = step.parse(raw)
+        for (const entry of agyStepEntries(row.idx, row.step_type, row.step_payload)) {
+          if (entry.type !== "tool" || entry.name !== "run_workflow" || !entry.output || !entry.id) continue
+          for (const [, role, nativeId] of entry.output.matchAll(WORKFLOW_AGENT)) found.push({ toolId: entry.id, nativeId: nativeId!, ...role?.trim() && { role: role.trim() } })
+        }
+      }
+    } finally { db.close() }
+  } catch { /* A conversation that can't be read names no workflow agents. */ }
+  return found
+}
+
+/** The id of the call step `idx` of a conversation ran, as its transcript draws it (`agyStepEntries`). */
+export function agyStepCallId(stores: Pick<NativeStores, "open">, path: string, idx: number): string | undefined {
+  try {
+    const db = stores.open(path)
+    try {
+      const payload = step.safeParse(db.prepare("SELECT idx, step_type, step_payload FROM steps WHERE idx = ?").get(idx)).data?.step_payload
+      return payload ? wordsAt(messageAt(messageAt(messageFields(payload), 5), 4), 1) || undefined : undefined
+    } finally { db.close() }
+  } catch { return undefined }
+}
 const metadataRow = z.object({ data: z.instanceof(Uint8Array) })
 export class AntigravityProvider implements SessionProvider {
   readonly harness = "antigravity"
@@ -232,6 +398,12 @@ export class AntigravityProvider implements SessionProvider {
     return files
   }
   async peek(file: NativeFile): Promise<ThreadRef | null> {
+    const ref = await this.ref(file)
+    // A subagent's conversation is its parent's child (`children`), never a row of its own.
+    return ref && !ref.childOf ? ref : null
+  }
+  /** A conversation as its summary row lists it, a subagent's with the conversation that started it. */
+  private async ref(file: NativeFile): Promise<ThreadRef | null> {
     const root = this.root(file.path)
     if (!root) return null
     const nativeId = basename(file.path, ".db")
@@ -240,13 +412,60 @@ export class AntigravityProvider implements SessionProvider {
       const row = summary.safeParse(db.prepare("SELECT title, preview, workspace_uris, last_modified_time, step_count FROM conversation_summaries WHERE conversation_id = ?").get(nativeId)).data
       if (!row || !row.step_count) return null
       const uri = Workspaces.safeParse(row.workspace_uris).data?.[0]
-      return { harness: this.harness, nativeId, path: file.path, title: row.title || row.preview.slice(0, 120),
-        cwd: uri?.startsWith("file:") ? fileURLToPath(uri) : undefined, updatedAt: row.last_modified_time, bytes: file.bytes }
+      const parent = linksChildren(db) ? childRow.safeParse(db.prepare("SELECT parent_conversation_id, agent_name FROM conversation_summaries WHERE conversation_id = ?").get(nativeId)).data : undefined
+      const childOf = parent?.parent_conversation_id ? { nativeId: parent.parent_conversation_id, path: join(dirname(file.path), parent.parent_conversation_id + ".db") } : undefined
+      return { harness: this.harness, nativeId, path: file.path, title: row.title || row.preview.slice(0, 120) || (childOf && parent?.agent_name) || "",
+        cwd: uri?.startsWith("file:") ? fileURLToPath(uri) : undefined, updatedAt: row.last_modified_time, bytes: file.bytes, ...(childOf && { childOf }) }
+    } finally { db.close() }
+  }
+  /**
+   * The subagents a conversation started, nested ones included, as agy's summaries link them (`parent_conversation_id`,
+   * agy 1.5.19). Each is the call that started it in the parent: the subagent's record in the parent's folder names
+   * the step (`spawnStepIndex`), whose call is the one the parent's transcript drew.
+   */
+  async children(path: string): Promise<ChildTranscript[] | null> {
+    const root = this.root(path)
+    if (!root) return null
+    const db = this.stores.open(join(root.path, "conversation_summaries.db"))
+    const listed: ChildTranscript[] = []
+    try {
+      if (!linksChildren(db)) return []
+      const query = db.prepare("SELECT conversation_id, parent_conversation_id, agent_name, status, killed, last_modified_time FROM conversation_summaries WHERE parent_conversation_id = ?")
+      const pending: { parent: string; spawnedBy?: string }[] = [{ parent: basename(path, ".db") }]
+      for (let next = pending.shift(); next && listed.length < CHILD_LIMIT; next = pending.shift()) {
+        for (const raw of query.iterate(next.parent)) {
+          const child = childSummary.safeParse(raw).data
+          if (!child || !idFile.test(child.conversation_id + ".db")) continue
+          const record = await agySubagentRecord(root.path, next.parent, child.conversation_id)
+          const childPath = join(root.path, "conversations", child.conversation_id + ".db")
+          const toolId = record?.spawnStepIndex === undefined ? undefined : agyStepCallId(this.stores, join(root.path, "conversations", next.parent + ".db"), record.spawnStepIndex)
+          const running = child.status !== "CASCADE_RUN_STATUS_IDLE" && !child.killed
+          listed.push({
+            nativeId: child.conversation_id, path: childPath,
+            ...toolId && { toolId }, ...next.spawnedBy && { spawnedBy: next.spawnedBy },
+            ...(record?.subagentDescriptor?.role ?? child.agent_name) && { title: record?.subagentDescriptor?.role ?? child.agent_name },
+            ...child.agent_name && { role: record?.subagentDescriptor?.typeName ?? child.agent_name },
+            state: running ? { kind: "partial", reason: "agy says the subagent is still running" } : { kind: "complete" },
+            updatedAt: child.last_modified_time,
+          })
+          pending.push({ parent: child.conversation_id, spawnedBy: child.conversation_id })
+        }
+        // A workflow's agents name no parent in the summaries (agy 1.5.22): its `run_workflow` result names each.
+        const known = new Set(listed.map((each) => each.nativeId))
+        for (const { toolId, nativeId, role } of agyWorkflowAgents(this.stores, join(root.path, "conversations", next.parent + ".db"))) {
+          if (known.has(nativeId) || listed.length >= CHILD_LIMIT) continue
+          known.add(nativeId)
+          const childPath = join(root.path, "conversations", nativeId + ".db")
+          listed.push({ nativeId, toolId, ...next.spawnedBy && { spawnedBy: next.spawnedBy }, ...role && { title: role },
+            ...existsSync(childPath) ? { path: childPath, state: { kind: "complete" } } : { state: { kind: "missing", reason: "agy no longer keeps the workflow agent's conversation" } } })
+        }
+      }
+      return listed
     } finally { db.close() }
   }
   async read(path: string) {
     const file = await this.stat(path)
-    const ref = file && await this.peek(file)
+    const ref = file && await this.ref(file)
     if (!ref) return null
     const db = this.stores.open(path)
     try {
@@ -255,7 +474,7 @@ export class AntigravityProvider implements SessionProvider {
         const row = step.parse(raw)
         entries.push(...agyStepEntries(row.idx, row.step_type, row.step_payload))
       }
-      return { ref, entries }
+      return { ref, entries: agyRetrySteps(entries) }
     } finally { db.close() }
   }
   /**
@@ -282,13 +501,18 @@ export class AntigravityProvider implements SessionProvider {
   async records(path: string) {
     const root = this.root(path)
     if (!root) return null
-    const db = this.stores.open(path)
-    try {
-      const tables = tableNames.parse(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all())
-      return { roots: [root], files: [], databases: [
-        { path, tables: tables.map(({ name }) => ({ table: name })) },
-        { path: join(root.path, "conversation_summaries.db"), tables: [{ table: "conversation_summaries", where: "conversation_id = ?", params: [basename(path, ".db")] }] },
-      ] }
-    } finally { db.close() }
+    // A session's records hold its subagents' too: each is a conversation of the same store (`children`).
+    const children = (await this.children(path) ?? []).flatMap((child) => child.path ? [child] : [])
+    const databases = []
+    for (const conversation of [{ nativeId: basename(path, ".db"), path }, ...children]) {
+      if (!conversation.path || !existsSync(conversation.path)) continue
+      const db = this.stores.open(conversation.path)
+      try {
+        const tables = tableNames.parse(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all())
+        databases.push({ path: conversation.path, tables: tables.map(({ name }) => ({ table: name })) })
+      } finally { db.close() }
+      databases.push({ path: join(root.path, "conversation_summaries.db"), tables: [{ table: "conversation_summaries", where: "conversation_id = ?", params: [conversation.nativeId] }] })
+    }
+    return { roots: [root], files: [], databases }
   }
 }

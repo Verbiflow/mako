@@ -26,7 +26,7 @@ import { cpuBetween, describeCpu, describeThreads, sampleCpu, type CpuSample } f
 import { HostProfiler } from "./host-profile.js"
 import type { CloudSignIn, CloudSignInInstall } from "../contracts/cloud-sign-ins.js"
 import type { GitHubPerson } from "../contracts/github-person.js"
-import { AgentMessageSchema, MACHINE_AGENT_PROTOCOL, type AgentMessage, type ArtifactCapState, type CarriedFile, type HostMessage, type MachineRuntimeState } from "../contracts/machine-agent.js"
+import { AgentMessageSchema, MACHINE_AGENT_PROTOCOL, type AgentMessage, type ArtifactCapState, type CarriedFile, type HostMessage, type MachineRuntimeState, type MachineRefresh, type PreparedSetup } from "../contracts/machine-agent.js"
 import type { RuntimeEvent, RuntimeEventChannel } from "../contracts/runtime-value.js"
 import { gatewayCompactLine, gatewayEventLine, type HostInvoke, PortRelay, serveHostThroughGateway, SshRelay } from "../transport/index.js"
 import { appPorts } from "./app-ports.js"
@@ -52,7 +52,8 @@ export type MachineRuntimeOptions = {
   /** Writes the sign-ins the agent gave where each harness reads them, secret files kept in `secrets`. */
   installSignIns(signIns: readonly CloudSignIn[], secrets: string): Promise<CloudSignInInstall[]>
   /** Makes the folder the agent prepared the one every caller's tabs open in. */
-  openWorkspace(path: string): Promise<void>
+  /** `folder`: on a slot, the folder moves name for it (`SlotFolders`). */
+  openWorkspace(path: string, folder?: string): Promise<void>
   /** The project's carried files the agent placed in the checkout, each with the variables it defines; never a value. */
   carriedFiles?(files: readonly CarriedFile[]): void
   /**
@@ -60,8 +61,13 @@ export type MachineRuntimeOptions = {
    * and the path; `reason`, the agent's words alone).
    */
   workspaceFailed?(problem: string, reason: string): void
-  /** What a start does first in a folder, done ahead: a project base's, before its snapshot. */
-  prepareFolder(path: string): Promise<void>
+  /**
+   * What a start does first in a folder, done ahead: a project base's, before its snapshot, with the recipe's setup
+   * (`setup`: the account's version to run, else the committed one); answers what the setup did.
+   */
+  prepareFolder(path: string, setup?: { version?: number; recipe?: unknown }): Promise<PreparedSetup | void>
+  /** Runs the recipe's refresh in the workspace (`why`: it opened, or the machine woke); undefined for a recipe with none. */
+  refresh?(path: string, why: string): Promise<MachineRefresh | undefined>
   /** What `harness`'s start runs first, run ahead as the machine boots; undefined for a harness without it. */
   prefetchStart(harness: string): Promise<{ answered: boolean; stopped: boolean; ms: number; readMiB: number; readMs: number } | undefined>
   /** What `harness`'s start asks its service first, asked once its sign-in is installed; undefined for a harness without it. */
@@ -159,6 +165,24 @@ function onTimeline(line: HostLogLine): boolean {
  * Waking is fast on purpose: a connection from before a pause is dead, so a clock that jumped, or the agent saying
  * so, reconnects at once rather than at the next missed ping.
  */
+/** How long a held call waits for what the Thread borrows to be placed before it goes on all the same, said in the log. */
+export const BORROW_HOLD_MS = 90_000
+
+/**
+ * A call of the gateway's that goes on while what the Thread borrows is still being placed: one that only reads, a
+ * move's own steps (its machine getting ready, staging, arriving, following, departing), and a session opened to
+ * resume, with no message to send. Any other may start a turn, a recipe step or an app, which read what's borrowed.
+ */
+export function goesOnWhilePlacing(channel: string, args: readonly unknown[], reads: ReadonlySet<string>): boolean {
+  if (reads.has(channel) || channel.startsWith("mako:move-")) return true
+  if (channel !== "mako:live-start") return false
+  const options = LiveStartPeekSchema.safeParse(args[2])
+  return options.success && options.data.initialRequest === undefined
+}
+
+/** Of a start's options, whether it sends a first message. */
+const LiveStartPeekSchema = z.object({ initialRequest: z.unknown().optional() }).loose()
+
 export class MachineRuntime {
   readonly #options: MachineRuntimeOptions
   readonly #now: () => number
@@ -172,6 +196,8 @@ export class MachineRuntime {
   #tick: NodeJS.Timeout | undefined
   #lastTick: number
   #stopped = false
+  /** While its agent places what the Thread borrows (`borrow-placing` until `borrow-placed`): what a held call waits for. */
+  #placing: { done: Promise<void>; end(): void; since: number } | undefined
   #unfollow: (() => void) | undefined
   /** A move's arrival waiting for the agent to place the carried files again, by its request's id. */
   readonly #carriedAsked = new Map<string, (answer: { files: CarriedFile[]; problem?: string } | undefined) => void>()
@@ -236,6 +262,28 @@ export class MachineRuntime {
     this.#send({ type: "hello", protocol: MACHINE_AGENT_PROTOCOL, pid: process.pid, version: this.#options.version, build: this.#options.build })
     this.#tick = setInterval(() => this.#watchClock(), TICK_MS)
     this.#tick.unref()
+  }
+
+  /**
+   * What a call of the gateway's waits for before it runs: undefined at once, unless the agent is still placing what
+   * the Thread borrows and the call may start a turn (`goesOnWhilePlacing`); then until it's placed, or `BORROW_HOLD_MS`.
+   */
+  held(channel: string, args: readonly unknown[], reads: ReadonlySet<string>): Promise<void> | undefined {
+    const placing = this.#placing
+    if (!placing || goesOnWhilePlacing(channel, args, reads)) return undefined
+    const began = this.#now()
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        hostWarn("machine", "what the Thread borrows wasn't placed in time; the call goes on", { channel, waitedMs: BORROW_HOLD_MS })
+        resolve()
+      }, BORROW_HOLD_MS)
+      timer.unref()
+    })
+    return Promise.race([placing.done, late]).finally(() => {
+      clearTimeout(timer)
+      hostLog("machine", "a call waited for what the Thread borrows", { channel, ms: this.#now() - began })
+    })
   }
 
   stop(): void {
@@ -318,14 +366,29 @@ export class MachineRuntime {
       case "sign-ins":
         return this.#install(message)
       case "workspace":
-        return this.#openWorkspace(message.path)
+        return this.#openWorkspace(message.path, message.folder)
+      case "borrow-placing": {
+        if (this.#placing) return
+        let end = () => {}
+        const done = new Promise<void>((resolve) => (end = resolve))
+        this.#placing = { done, end, since: this.#now() }
+        hostLog("machine", "linked while what the Thread borrows is placed; a call that may start a turn waits for it")
+        return
+      }
+      case "borrow-placed": {
+        const placing = this.#placing
+        this.#placing = undefined
+        placing?.end()
+        if (placing) hostLog("machine", "what the Thread borrows is placed", { ms: this.#now() - placing.since })
+        return
+      }
       case "workspace-failed": {
         const problem = `the agent's ${message.step} failed${message.path ? ` for ${message.path}` : ""}: ${message.reason}`
         hostWarn("machine", "the Thread's folder wasn't made", { step: message.step, reason: message.reason })
         return this.#options.workspaceFailed?.(problem, message.reason)
       }
       case "prepare":
-        return void this.#prepare(message.path)
+        return void this.#prepare(message.path, message.setup)
       case "prefetch":
         return void this.#prefetch(message.harness)
       case "carried-files":
@@ -409,18 +472,37 @@ export class MachineRuntime {
     this.#send({ type: "log", at: new Date(this.#now()).toISOString(), level: line.level, scope: line.scope, message: line.message, fields })
   }
 
-  async #prepare(path: string): Promise<void> {
+  async #prepare(path: string, given?: { version?: number; recipe?: unknown }): Promise<void> {
     const began = performance.now()
-    const ok = await this.#options.prepareFolder(path).then(() => true, (error: Error) => {
+    let setup: PreparedSetup | undefined
+    const ok = await this.#options.prepareFolder(path, given).then((done) => {
+      setup = done ?? undefined
+      return true
+    }, (error: Error) => {
       hostWarn("machine", "the folder wasn't prepared; its start does it", { path, error: error.message })
       return false
     })
     const ms = Math.round(performance.now() - began)
-    if (ok) hostLog("machine", "folder prepared", { path, ms })
-    this.#send({ type: "prepared", path, ms, ok })
+    if (ok) hostLog("machine", "folder prepared", { path, ms, setup: setup ? `${setup.source}${setup.version ? ` ${setup.version}` : ""} ${setup.ok ? "passed" : "failed"} in ${setup.ms} ms` : undefined })
+    const prepared: Extract<HostMessage, { type: "prepared" }> = { type: "prepared", path, ms, ok }
+    if (setup) prepared.setup = setup
+    this.#send(prepared)
   }
 
-  #openWorkspace(path: string): void {
+  /** The recipe's refresh in the workspace, said in the machine's state; a failure is said there and in the log, never retried here. */
+  #refresh(path: string, why: string): void {
+    const refresh = this.#options.refresh
+    if (!refresh) return
+    void refresh(path, why).then((done) => {
+      if (!done) return
+      this.#state.refresh = done
+      if (done.ok) hostLog("machine", "the recipe's refresh ran", { path, why, ms: done.ms })
+      else hostWarn("machine", "the recipe's refresh failed", { path, why, ms: done.ms, failed: done.failed })
+      this.#publish()
+    }, (error: Error) => hostWarn("machine", "the recipe's refresh didn't run", { path, why, error: error.message }))
+  }
+
+  #openWorkspace(path: string, folder?: string): void {
     if (this.#workspace === path) return
     this.#workspace = path
     const settled = (status: "opened" | "failed", reason?: string) => {
@@ -429,11 +511,14 @@ export class MachineRuntime {
       const workspace: NonNullable<MachineRuntimeState["workspace"]> = { path, status, at: this.#iso() }
       if (reason) workspace.reason = reason
       this.#state.workspace = workspace
-      if (status === "opened") hostLog("machine", "workspace opened", { path })
+      if (status === "opened") {
+        hostLog("machine", "workspace opened", { path })
+        this.#refresh(path, "the workspace opened")
+      }
       else hostWarn("machine", "the workspace didn't open", { path, reason })
       this.#publish()
     }
-    const opened = this.#options.openWorkspace(path).then(() => settled("opened"), (error: Error) => settled("failed", error.message))
+    const opened = this.#options.openWorkspace(path, folder).then(() => settled("opened"), (error: Error) => settled("failed", error.message))
     let timer: NodeJS.Timeout | undefined
     const waited = new Promise<void>((resolve) => {
       timer = setTimeout(() => {
@@ -707,6 +792,8 @@ export class MachineRuntime {
     this.#state.resumes += 1
     this.#state.lastResume = { at: this.#iso(), gapMs }
     hostLog("machine", "the clock jumped; the machine was paused or copied", { gapMs })
+    // Woken from a pause, its checkout is brought current again; a copy that's silenced instead never runs a turn there.
+    if (this.#workspace && this.#state.workspace?.status === "opened") this.#refresh(this.#workspace, "the machine woke")
     // The agent checks which: a copy is silenced, a machine that woke is told to connect.
     this.#send({ type: "resumed", gapMs })
     this.#changed()

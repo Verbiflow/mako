@@ -17,7 +17,7 @@ import { RecordHoldingsSchema, describeSync, withFreshLink, type ReceivedRecords
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { HandoffSchema, type Handoff } from "../contracts/thread-execution.js"
-import { applyMoveCheckpoint, captureMoveCheckpoint, openCarry, placeOutside, verifyMoveCheckpoint } from "../workspaces/index.js"
+import { applyMoveCheckpoint, captureMoveCheckpoint, openCarry, placeOutside, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
 import { sendCheckpoint } from "./machine-saves.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -103,6 +103,11 @@ export type MoveArrivalDeps = {
   records(): RecordsLink | undefined
   /** The folder this machine's agent made the clone at. */
   workspace(): string | undefined
+  /**
+   * On a slot of a person's own machine: a folder a lost machine's save names, as this slot has it. Each slot clones in
+   * a folder of its own, so a save from the slot before names that one (`sameClone`). Absent: the save's folder as it is.
+   */
+  savedFolder?(folder: string): string
   /** Why the agent couldn't make it, when it said. */
   workspaceProblem(): string | undefined
   /** Once the agent made the folder (`path`) or said why it couldn't. */
@@ -136,6 +141,8 @@ export type MoveArrivalDeps = {
   carryHistory?(history: ThreadFileHistory): Promise<boolean>
   /** This machine takes the records of the Fins a moving Apex leads that report through the account (`Agents.adoptTree`): how many it kept. */
   carryTree?(tree: MoveTree): number
+  /** This machine takes the Thread's notes files, and the profile of the Apex it is, that came with it (`Apexes.adoptNotes`). */
+  carryNotes?(thread: string, notes: CarriedNotes): void
   /** Clones a repository at `path` as the agent clones the Thread's: its blobs fetched as read, whole or not at all. */
   clone?(repository: { path: string; url: string; branch?: string }): Promise<void>
   /**
@@ -167,7 +174,7 @@ export type MoveReadyInput = z.infer<typeof MoveReadyInputSchema>
 export async function readyForMove(
   deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm"> & Partial<Pick<MoveArrivalDeps, "records" | "stage" | "ahead" | "clone">>,
   input: MoveReadyInput
-): Promise<{ folder: string; carry: true; promptActor: true }> {
+): Promise<{ folder: string; carry?: true; promptActor: true }> {
   const settled = await deps.workspaceSettled()
   if ("problem" in settled) throw new Error(`The cloud machine couldn't make this Thread's folder: ${settled.problem}`)
   if (settled.path !== input.folder) throw new Error(`This machine's folder is ${settled.path}, not the move's ${input.folder}.`)
@@ -394,7 +401,7 @@ export async function openArrivedSessions(
 }
 
 /** What an arrival's checkout takes of its deps: Git, its scratch, and for a carry, the journal and cloning. */
-export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "clone">
+export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "clone">
 
 /** An arrival with nothing to lay over the clone: the clone as it stands, captured and sent beside the Thread's records. */
 async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: RecordsLink): Promise<MoveCheckpoint> {
@@ -417,7 +424,7 @@ async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: R
  */
 export async function applyArrivalCheckout(
   deps: ArrivalCheckoutDeps,
-  input: Pick<MoveArrivalInput, "move" | "folder" | "checkpoint" | "carry" | "others"> & { restoring?: true },
+  input: Pick<MoveArrivalInput, "move" | "folder" | "checkpoint" | "carry" | "others" | "handoff"> & { restoring?: true },
   link: RecordsLink,
   timed: <Value>(part: string, work: () => Promise<Value>) => Promise<Value> = (_part, work) => work()
 ): Promise<{ checkout: MoveArrival["checkout"]; carried?: MoveArrival["carried"]; start?: MoveCheckpoint }> {
@@ -497,7 +504,7 @@ export const ARRIVED_CARRY = "mako-carry.json"
  * save, which nothing got ready, clones one it lacks here first. An outside file this machine can't place is said,
  * never failing the move.
  */
-async function arriveCarry(deps: ArrivalCheckoutDeps, link: RecordsLink, input: Pick<MoveArrivalInput, "move"> & { checkpoint: MoveCheckpoint; restoring?: true }, ref: MoveCarryRef, gitDir: string): Promise<NonNullable<MoveArrival["carried"]>> {
+async function arriveCarry(deps: ArrivalCheckoutDeps, link: RecordsLink, input: Pick<MoveArrivalInput, "move"> & Partial<Pick<MoveArrivalInput, "handoff">> & { checkpoint: MoveCheckpoint; restoring?: true }, ref: MoveCarryRef, gitDir: string): Promise<NonNullable<MoveArrival["carried"]>> {
   await mkdir(deps.scratch, { recursive: true })
   const scratch = await mkdtemp(join(deps.scratch, "carry-"))
   try {
@@ -518,6 +525,9 @@ async function arriveCarry(deps: ArrivalCheckoutDeps, link: RecordsLink, input: 
       const kept = deps.carryTree?.(opened.tree) ?? 0
       hostLog("moves", "an Apex's tree came with it", { move: input.move, fins: opened.tree.fins.length, kept })
     }
+    // Its plan and rules, under the device's Thread ID, which this machine's store names it by too.
+    const thread = input.handoff?.thread.id
+    if (opened.notes && thread) deps.carryNotes?.(thread, opened.notes)
     await writeFile(join(gitDir, ARRIVED_CARRY), JSON.stringify(carry))
     return { repositories: carry.repositories.length, outside: placed.placed.length, failed: placed.failed.map((each) => each.path), history }
   } finally {

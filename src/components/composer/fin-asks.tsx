@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react"
 import { CheckIcon, XIcon } from "lucide-react"
+import { FIN_WORD } from "@mako/host/contracts/agents"
 import { approvalWords, childGroup, childLine, childStateOf, childWord, DONE_NEEDS_YOU } from "@mako/host/contracts/children"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import { FinMark } from "@/components/stage/child-tabs"
@@ -15,6 +16,7 @@ import {
 } from "@/state/shiver-card-view"
 import { answerFin, type FinAnswer, type PersonAsk } from "@/state/fin-asks"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
+import { AskCard, AskChoice } from "@/components/composer/ask-stepper"
 import { automationView, automationsStore } from "@/state/automations"
 import { openAutomations, showAutomation } from "@/state/automations-view"
 
@@ -46,8 +48,9 @@ export function FinsNeedYou({
   )
   const notice = useThreadAsks(thread).some((ask) => isLimitAsk(ask.ask.id))
   if (visible !== false || (!needs.length && !notice)) return null
+  // A limit's notice alone needs nothing of the person: its Fins go on at the reset by themselves.
   const word = !needs.length
-    ? "Usage needs you"
+    ? "Fins wait for the reset"
     : needs.length === 1
       ? "1 Fin needs you"
       : `${needs.length} Fins need you`
@@ -89,17 +92,11 @@ export function FinAsks() {
   const key = useAcp((state) => activeAcp(state)?.key)
   const thread = useAcp((state) => activeAcp(state)?.threadId)
   const card = useShiverCardVisible(thread)
-  const asks = useThreadAsks(thread)
+  // A limit's notice asks nothing: its card says the reset and offers the next place (`LimitNoticeRow`).
+  const asks = useThreadAsks(thread).filter((ask) => !ask.limit)
   const shown = useShownFinAsks()
   // A Fin opened in its Apex says what it waits on above its own composer: the "Needs you" that opened it answers here.
-  if (shown.apex && shown.asks.length)
-    return (
-      <div data-fin-asks={shown.asks.length} data-own-asks className="mx-3 flex shrink-0 flex-col gap-2.5 bg-surface/60 py-2.5">
-        {shown.asks.map((ask) => (
-          <FinAskRow key={`${ask.fin}:${ask.ask.id}`} apex={shown.apex!} ask={ask} />
-        ))}
-      </div>
-    )
+  if (shown.apex && shown.asks.length) return <FinAskSteps apex={shown.apex} asks={shown.asks} own />
   // One that needs the person with nothing to answer here (it waits in its own terminal, say) still says on what.
   if (shown.waits)
     return (
@@ -110,12 +107,44 @@ export function FinAsks() {
     )
   if (card !== null) return <FinsNeedYou thread={thread} />
   if (!key || !asks.length) return null
+  return <FinAskSteps apex={key} asks={asks} />
+}
+
+/**
+ * The Fins' asks over the composer, one at a time (`AskCard`): "2 of 3" steps through them, 1–9 answer the one on
+ * screen, and an answered ask leaves for the next in its place. Later folds them to a line; they still wait in the
+ * Shiver card and the Inbox.
+ */
+function FinAskSteps({ apex, asks, own = false }: { apex: string; asks: readonly PersonAsk[]; own?: boolean }) {
+  const [at, setAt] = useState(0)
+  const index = Math.min(at, asks.length - 1)
+  const ask = asks[index]!
+  const approval = ask.ask.kind === "approval"
+  const summary = asks.length === 1 ? `${ask.title} needs you` : `${asks.length} ${FIN_WORD}s need you`
   return (
-    <div data-fin-asks={asks.length} className="mx-3 flex shrink-0 flex-col gap-2.5 bg-surface/60 py-2.5">
-      {asks.map((ask) => (
-        <FinAskRow key={`${ask.fin}:${ask.ask.id}`} apex={key} ask={ask} />
-      ))}
-    </div>
+    <AskCard
+      askKey={`fin-asks:${apex}:${asks.map((each) => `${each.fin}:${each.ask.id}`).join(",")}`}
+      at={index}
+      steps={asks.length}
+      onStep={setAt}
+      summary={summary}
+      data-fin-asks={asks.length}
+      data-own-asks={own || undefined}
+      className="mx-3"
+      head={
+        <>
+          <LiveMark kind="fin" state="needs" size={18} cut="var(--surface)">
+            <HarnessIcon harness={ask.harness} />
+          </LiveMark>
+          <span className="min-w-0 truncate text-label font-medium text-foreground">{ask.title}</span>
+          <span className="shrink-0 text-label text-attention">
+            {ask.done ? DONE_NEEDS_YOU : childWord({ kind: "blocked", question: ask.question, on: approval ? "approval" : "person" })}
+          </span>
+        </>
+      }
+    >
+      <FinAskRow key={`${ask.fin}:${ask.ask.id}`} apex={apex} ask={ask} />
+    </AskCard>
   )
 }
 
@@ -161,102 +190,57 @@ function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
       aria-busy={sending || undefined}
       className="flex flex-col gap-1.5"
     >
-      <p className="flex min-w-0 items-center gap-1.5 text-label">
-        <LiveMark kind="fin" state="needs" size={18} cut="var(--surface)">
-          <HarnessIcon harness={ask.harness} />
-        </LiveMark>
-        <span className="min-w-0 truncate font-medium text-foreground">
-          {ask.title}
-        </span>
-        <span className="shrink-0 text-attention">
-          {ask.done
-            ? DONE_NEEDS_YOU
-            : childWord({
-                kind: "blocked",
-                question: ask.question,
-                on: approval ? "approval" : "person",
-              })}
-        </span>
-      </p>
       <p className="max-w-prose text-ui text-foreground/90">{ask.question}</p>
       {ask.ask.action ? (
         <p className="max-w-prose text-label text-muted-foreground">
           {ask.ask.action}
         </p>
       ) : null}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
         {ask.ask.review ? (
           // An automation proposal: approved where its change is shown, never from here. Its way there, or Decline.
           <>
-            <button
-              type="button"
+            <AskChoice
+              n={1}
+              tone="primary"
               data-fin-answer="review"
               onClick={() => reviewProposal(ask.ask.review!.project, ask.ask.review!.automation)}
-              className="pressable flex items-center gap-1.5 border border-hairline bg-foreground px-2 py-1 text-label text-background hover:opacity-90"
             >
               Review the change
-            </button>
-            <button
-              type="button"
-              data-fin-answer="refuse"
-              disabled={sending}
-              onClick={() => send({ allow: false })}
-              className="pressable flex items-center gap-1.5 border border-hairline px-2 py-1 text-label text-foreground hover:bg-fill-hover disabled:opacity-50"
-            >
+            </AskChoice>
+            <AskChoice n={2} data-fin-answer="refuse" disabled={sending} onClick={() => send({ allow: false })}>
               <XIcon className="size-3" />
               Decline
-            </button>
+            </AskChoice>
           </>
         ) : approval ? (
           <>
-            <button
-              type="button"
-              data-fin-answer="allow"
-              disabled={sending}
-              onClick={() => send({ allow: true })}
-              className="pressable flex items-center gap-1.5 border border-hairline bg-foreground px-2 py-1 text-label text-background hover:opacity-90 disabled:opacity-50"
-            >
+            <AskChoice n={1} tone="primary" data-fin-answer="allow" disabled={sending} onClick={() => send({ allow: true })}>
               <CheckIcon className="size-3" />
               {approvalWords(ask.ask).allow}
-            </button>
-            <button
-              type="button"
-              data-fin-answer="refuse"
-              disabled={sending}
-              onClick={() => send({ allow: false })}
-              className={cn(
-                "pressable flex items-center gap-1.5 border border-hairline px-2 py-1 text-label disabled:opacity-50",
-                ask.ask.named ? "text-foreground hover:bg-fill-hover" : "text-negative/80 hover:bg-negative/10 hover:text-negative"
-              )}
-            >
+            </AskChoice>
+            <AskChoice n={2} tone={ask.ask.named ? "quiet" : "refuse"} data-fin-answer="refuse" disabled={sending} onClick={() => send({ allow: false })}>
               <XIcon className="size-3" />
               {approvalWords(ask.ask).refuse}
-            </button>
+            </AskChoice>
           </>
         ) : (
           options.map((option, index) => {
             const recommended = index === ask.ask.recommended
             return (
-              <button
+              <AskChoice
                 key={`${index}:${option.label}`}
-                type="button"
+                n={index + 1}
+                tone={recommended ? "primary" : "quiet"}
                 data-fin-answer={index}
                 data-recommended={recommended || undefined}
                 title={option.detail}
                 disabled={sending}
                 onClick={() => send({ option: index })}
-                className={cn(
-                  "pressable flex items-center gap-1.5 border px-2 py-1 text-label transition-colors disabled:opacity-50",
-                  recommended
-                    ? "border-hairline bg-foreground text-background hover:opacity-90"
-                    : "border-hairline text-foreground hover:bg-fill-hover"
-                )}
               >
                 {option.label}
-                {recommended ? (
-                  <span className="opacity-70">Recommended</span>
-                ) : null}
-              </button>
+                {recommended ? <span className="opacity-70">Recommended</span> : null}
+              </AskChoice>
             )
           })
         )}

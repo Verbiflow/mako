@@ -1,0 +1,130 @@
+import type { Socket } from "node:net"
+import { z } from "zod"
+import { hostCommand } from "../base/host-command.js"
+import { lineageOf, processTable, type ProcessRow as Row } from "../base/process-lineage.js"
+import { hostWarn } from "../base/host-log.js"
+import { onMac } from "../base/platform.js"
+import type { AccessTier } from "../contracts/access.js"
+import { AGENT_TOOLS, SESSION_VARIABLE } from "../contracts/agent-tools.js"
+import { hostCallReplay } from "../contracts/host-call-policy.js"
+import { THREAD_TOOLS } from "../contracts/thread-tools.js"
+
+/**
+ * Who is on the other end of a connection to the host's socket, as far as the person's own processes can be told
+ * apart: the socket is the person's (mode 0600), so every caller runs as them, and only where a process came from
+ * says whether it is a Thread's agent. Every harness process the host starts is recorded with the conversation it
+ * runs (`ProviderChildren`), and everything an agent runs (its shell, a script, a backgrounded child) descends from it
+ * or stays in its process group. A caller under any of those runs as that conversation's agent, at its access, and
+ * every one on the way counts, so the least access among them decides.
+ *
+ * What this can't see: a process an agent detached from both (a new session, its parent gone), or one it had another
+ * app start for it. Below full access an agent's commands wait for the person (ask, edits) or don't run at all (plan,
+ * chat, deny), so that takes the harness's own reviewer letting it through (auto). `docs/oir.md` says where this sits.
+ */
+
+export { lineageOf }
+
+/** The calls an agent below full access makes over the socket: its own tools' doors, which act for its Session and ask the person where they must. */
+export const AGENT_DOORS: ReadonlySet<string> = new Set([...AGENT_TOOLS.map((tool) => tool.channel), ...THREAD_TOOLS.map((tool) => tool.channel)])
+
+/** Reads that are the person's alone: their accounts, sign-ins, tokens and the clouds their projects reach. */
+const PERSON_READS = /account|sign-in|token|login|secret|credential|telemetry|cloud-access/
+
+/** Whether a call needs to know who makes it: anything but a read that says nothing of the person's accounts. */
+export function peerMatters(channel: string): boolean {
+  return AGENT_DOORS.has(channel) || hostCallReplay(channel) !== "read" || PERSON_READS.test(channel)
+}
+
+/** The calling process, and every process it descends from or shares a group with, nearest first. */
+export interface SocketPeer {
+  pid: number
+  lineage: readonly number[]
+}
+
+const TABLE_FRESH_MS = 2_000
+/** A connection on a Unix socket: its libuv handle's `fd` is the accepted descriptor. */
+const HandleSchema = z.object({ _handle: z.object({ fd: z.number().int().nonnegative() }).loose() }).loose()
+/** A door's caller naming a Session. */
+const AgentCallerSchema = z.object({ kind: z.literal("agent"), session: z.string() }).loose()
+
+/** The pids that hold the other end of the host's accepted socket `fd`, from `lsof`'s socket addresses. */
+async function peerPids(fd: number): Promise<number[]> {
+  const uid = process.getuid?.()
+  const { stdout } = await hostCommand("/usr/sbin/lsof", ["-nP", "-U", "-a", ...(uid === undefined ? [] : ["-u", String(uid)]), "-F", "pfdn"], { maxBuffer: 64 * 1024 * 1024, timeout: 5_000 })
+    .catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? "" }))
+  const rows: Array<{ pid: number; fd?: number; device?: string; peer?: string }> = []
+  let pid = 0
+  let row: (typeof rows)[number] | undefined
+  for (const line of stdout.split("\n")) {
+    const value = line.slice(1)
+    if (line.startsWith("p")) pid = Number(value)
+    else if (line.startsWith("f")) rows.push(row = { pid, fd: Number(value) })
+    else if (line.startsWith("d") && row) row.device = value
+    else if (line.startsWith("n") && row && value.startsWith("->")) row.peer = value.slice(2)
+  }
+  // An accepted socket names the path it was accepted on, and its client's socket names it as its peer.
+  const own = rows.find((each) => each.pid === process.pid && each.fd === fd)
+  if (!own?.device) return []
+  return [...new Set(rows.filter((each) => each.pid !== process.pid && (each.peer === own.device || (own.peer !== undefined && each.device === own.peer))).map((each) => each.pid))]
+}
+
+/** Tells who each connection's caller is, once per connection; undefined where it can't be read (not macOS, `lsof` refused). */
+export class SocketPeers {
+  readonly #connections = new WeakMap<Socket, Promise<SocketPeer | undefined>>()
+  #table?: { at: number; read: Promise<Map<number, Row>> }
+  #warned = false
+
+  of(socket: Socket): Promise<SocketPeer | undefined> {
+    let known = this.#connections.get(socket)
+    if (!known) {
+      known = this.#read(socket)
+      this.#connections.set(socket, known)
+    }
+    return known
+  }
+
+  async #read(socket: Socket): Promise<SocketPeer | undefined> {
+    const fd = HandleSchema.safeParse(socket).data?._handle.fd
+    if (!onMac() || fd === undefined) return undefined
+    try {
+      const [pids, cached] = await Promise.all([peerPids(fd), this.#processes()])
+      if (!pids.length) throw new Error("lsof named no process at the other end")
+      // A caller newer than the table read a moment ago reads it again.
+      const table = pids.every((pid) => cached.has(pid)) ? cached : await this.#processes(true)
+      return { pid: pids[0] ?? 0, lineage: [...new Set(pids.flatMap((pid) => lineageOf(pid, table)))] }
+    } catch (error) {
+      if (!this.#warned) hostWarn("socket", "couldn't tell who called over the socket", { error: error instanceof Error ? error.message : String(error) })
+      this.#warned = true
+      return undefined
+    }
+  }
+
+  #processes(fresh = false) {
+    if (fresh || !this.#table || Date.now() - this.#table.at > TABLE_FRESH_MS) this.#table = { at: Date.now(), read: processTable() }
+    return this.#table.read
+  }
+}
+
+/** A conversation of this host's whose harness process the caller descends from, and the access it runs on. */
+export interface PeerAgent {
+  conversation: string
+  access: AccessTier
+}
+
+/**
+ * Why a call from a caller under `agents` is refused, or undefined to let it run. A caller under none is the person.
+ * Under any below full access it may call its tools' doors as one of those conversations' Sessions (`sessionOf` names
+ * a Session's conversation), and reads that say nothing of the person's accounts; at full access everything, as the
+ * person can.
+ */
+export function peerRefusal(channel: string, args: readonly unknown[], agents: readonly PeerAgent[], conversationOf: (session: string) => string | undefined): string | undefined {
+  const limited = agents.find((each) => each.access !== "full")
+  if (!limited) return undefined
+  if (AGENT_DOORS.has(channel)) {
+    const session = AgentCallerSchema.safeParse(args[0]).data?.session
+    const own = session !== undefined && agents.some((each) => each.conversation === conversationOf(session))
+    return own ? undefined : `This shell is a Thread's agent on ${limited.access} access, so it calls ${channel.slice("mako:".length)} as its own Session (${SESSION_VARIABLE}), never as the person or another Thread.`
+  }
+  if (hostCallReplay(channel) === "read" && !PERSON_READS.test(channel)) return undefined
+  return `${channel} is the person's to call. This shell is a Thread's agent on ${limited.access} access: below full access an agent changes Mako only through its tools (the mako server, or mako agents, mako thread, mako settings and mako automation in its shell), which ask the person where they must. Full access lets it call this.`
+}

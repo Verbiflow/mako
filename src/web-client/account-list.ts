@@ -25,6 +25,8 @@ export interface WebDevice {
   createdAt?: string
   enrolledBy?: "browser" | "device-code"
   enrolledFrom?: { city: string | null; region: string | null; country: string | null } | null
+  /** Its runtime link as the account holds it; `threads`: on a machine that runs cloud Threads, whether that's on. */
+  link?: { up: boolean; at: string; quiet: boolean; threads?: "on" | "off" }
 }
 
 const WebDeviceSchema = z.object({
@@ -37,6 +39,7 @@ const WebDeviceSchema = z.object({
   createdAt: z.string().optional(),
   enrolledBy: z.enum(["browser", "device-code"]).optional(),
   enrolledFrom: z.object({ city: z.string().nullable(), region: z.string().nullable(), country: z.string().nullable() }).nullable().optional(),
+  link: z.object({ up: z.boolean(), at: z.string(), quiet: z.boolean(), threads: z.enum(["on", "off"]).optional().catch(undefined) }).optional().catch(undefined),
 }) satisfies z.ZodType<WebDevice>
 /** The account's devices, as `GET /v1/devices` answers. */
 const DevicesSchema = z.object({ devices: z.array(WebDeviceSchema) })

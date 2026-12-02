@@ -21,6 +21,7 @@ import { updates, updatesStore } from "@/state/updates"
 import { application, applicationStore } from "@/state/application"
 import { openInterfacePreview, reloadInterface } from "@/state/development"
 import { stage } from "@/state/stage"
+import { canStepTurns, stepReviewTurn } from "@/state/review-scope"
 import { hiddenAppProject, openProjectSetup } from "@/state/project-setup"
 import { showSetupFor } from "@/state/thread-app"
 import { surfaces } from "@/extend/surfaces"
@@ -40,7 +41,7 @@ import { chatPanes, engageWorkbenchPane, splitOnScreenSession } from "@/state/se
 import { search } from "@/state/search"
 import { cycleComposerRole } from "@/state/composer-settings"
 import { togglePlanMode } from "@/state/plan-mode"
-import { applyLoadoutEntry } from "@/state/model-loadout"
+import { applyModelSlot } from "@/state/model-order"
 import { AGENT_TAB_ID, viewer, viewerStore } from "@/state/viewer"
 import { markAllSeen } from "@/state/notifications"
 import { inboxShortcut } from "@/components/inbox/open-inbox"
@@ -105,6 +106,12 @@ function cycleEffort() {
   if (levels.length <= 1) return
   const index = levels.indexOf(meta.thinkingLevel)
   void actions.setThinking(levels[(index + 1) % levels.length])
+}
+
+/** Changes offers turns to step through, and the keys aren't a field's: Option-[ writes a quotation mark there. The palette's own field doesn't count, so it lists them. */
+function stepsTurns(): boolean {
+  const active = document.activeElement
+  return canStepTurns() && (!isTypingTarget(active) || Boolean(active?.closest("[data-command-palette]")))
 }
 
 const DESK_COMMANDS: DeskCommand[] = [
@@ -317,6 +324,26 @@ const DESK_COMMANDS: DeskCommand[] = [
     },
   },
   {
+    id: "changes.earlier-turn",
+    title: "Review the earlier turn",
+    section: "Workspace",
+    keys: "alt+[",
+    hint: "Changes steps to the turn before the one it shows, or from another scope to the last turn; [ in the stream",
+    keywords: "changes review turn previous back step diff",
+    when: stepsTurns,
+    run: () => void stepReviewTurn(-1),
+  },
+  {
+    id: "changes.later-turn",
+    title: "Review the later turn",
+    section: "Workspace",
+    keys: "alt+]",
+    hint: "Changes steps to the turn after the one it shows; ] in the stream",
+    keywords: "changes review turn next forward step diff",
+    when: stepsTurns,
+    run: () => void stepReviewTurn(1),
+  },
+  {
     id: "workspace.clone",
     title: "Clone from GitHub…",
     section: "Workspace",
@@ -456,11 +483,12 @@ const DESK_COMMANDS: DeskCommand[] = [
     },
   },
   ...[1, 2, 3, 4, 5].map((slot) => ({
+    // The ID keeps its old name, so a chord the person rebound stays theirs.
     id: `composer.loadout-${slot}`,
-    title: `Pick loadout model ${slot}`,
+    title: `Use your model ${slot}`,
     section: "Model" as const,
     keys: `mod+ctrl+${slot}`,
-    run: () => applyLoadoutEntry(slot - 1),
+    run: () => applyModelSlot(slot),
   })),
   {
     id: "model.refresh",
@@ -776,7 +804,7 @@ export function useDeskCommands() {
 
       // ⌘⇧1 shows the chat; ⌘⇧2…⌘⇧9 open the reading surfaces in strip order.
       // ⌘1–9 open the rail's first nine Threads (`AgentThreads`), and ⌃⌘1–5
-      // the model loadout. Terminal is a dock with its own ⌘J command. Bound
+      // your first five models (Settings › Models). Terminal is a dock with its own ⌘J command. Bound
       // here rather than as nine palette commands nobody would search for.
       // Both `key` and `code` are consulted: `code` is layout-independent,
       // `key` is what synthetic events actually carry. Attached sessions cycle

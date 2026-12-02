@@ -17,6 +17,12 @@ import {
   writtenText,
 } from "@/lib/tools"
 import { cn } from "@/lib/utils"
+import { callEntryId } from "@/lib/entry-messages"
+import { rosterStanding } from "@/lib/agent-groups"
+import type { NativeAgent } from "@/lib/types"
+import { useAcpConversation } from "@/state/acp-state"
+import { openTranscript, opensTranscript } from "@/state/native-transcripts"
+import { useTranscriptSource } from "@/components/transcript/source-context"
 import { fileDir, fileName } from "@/lib/format"
 import {
   AppWindowIcon,
@@ -234,24 +240,38 @@ const STANDING_DOTS = {
   canceled: "bg-foreground/25",
 } as const satisfies Record<SubagentStanding, string>
 
+/** The roster's entry for the agent this call started (`toolId`), as the live conversation lists it. */
+function useCallAgent(callId: string): NativeAgent | undefined {
+  const { liveId } = useTranscriptSource()
+  const native = callEntryId(callId)
+  return useAcpConversation(liveId, (conversation) => conversation?.nativeAgents?.agents.find((agent) => agent.toolId === native))
+}
+
 export function SubagentBody({ call }: ToolViewProps) {
+  const agent = useCallAgent(call.id)
   const task =
     argAt(call.arguments, "task") ??
     argAt(call.arguments, "prompt") ??
-    argAt(call.arguments, "message")
+    argAt(call.arguments, "message") ??
+    agent?.detail
   const role =
     argAt(call.arguments, "subagent_type") ??
     argAt(call.arguments, "role") ??
-    argAt(call.arguments, "agent")
+    argAt(call.arguments, "agent") ??
+    agent?.role
   const agentId =
     argAt(call.arguments, "agent_id") ??
     argAt(call.arguments, "agentId") ??
     argAt(call.arguments, "task_id") ??
-    subagentResultId(call.result)
-  const result = subagentResultText(call.result)
-  const standing = subagentStanding(call)
+    subagentResultId(call.result) ??
+    agent?.nativeId
+  // A harness whose call returns as the agent starts (Antigravity's) says how it stands and what it answered only in
+  // the roster; a call that holds the agent's result says it itself.
+  const result = subagentResultText(call.result) ?? (agent?.state.kind === "completed" ? agent.state.summary : undefined)
+  const standing = (agent && rosterStanding(agent)) ?? subagentStanding(call)
   const stillRunning = standing === "working"
   const status = STANDING_WORDS[standing]
+  const step = agent?.state.kind === "working" ? agent.state.activity : undefined
 
   return (
     <div className="flex flex-col gap-2">
@@ -272,6 +292,16 @@ export function SubagentBody({ call }: ToolViewProps) {
             {agentId}
           </span>
         ) : null}
+        {agent && opensTranscript(agent) ? (
+          <button
+            type="button"
+            data-open-transcript
+            onClick={() => openTranscript(agent)}
+            className="pressable ml-auto shrink-0 px-1.5 py-0.5 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground"
+          >
+            Open transcript
+          </button>
+        ) : null}
       </div>
       {task ? (
         <div>
@@ -280,14 +310,14 @@ export function SubagentBody({ call }: ToolViewProps) {
         </div>
       ) : null}
       {result ? (
-        <div className="border-t border-hairline pt-2">
+        <div className="pt-2">
           <p className="pb-1 text-label text-faint">
             {call.isError ? "Error" : call.isCutOff ? "Before it ended" : "Transcript and result"}
           </p>
           <Prose text={result} />
         </div>
       ) : stillRunning ? (
-        <p className="text-ui text-faint">Working in the background…</p>
+        <p data-agent-step className="text-ui text-faint">{step ? <Shimmer text={step} /> : "Working in the background…"}</p>
       ) : null}
     </div>
   )

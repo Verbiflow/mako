@@ -1,6 +1,6 @@
 import { LinkFormSchema, ReceivedRecordsSchema, ReceivingSessionSchema, RecordsLinkSchema, type LinkForm, SentRecordsSchema, StagedRecordsSchema, type ReceivedRecords, type ReceivingSession, type RecordsLink, type SentRecords, type StagedRecords } from "./record-sync.js"
 import { CopyPageSchema, type CopyPage } from "./reading-copies.js"
-import { CatalogSyncStatusSchema, SYNC_SCOPE_MOST, SyncScopeSchema, SyncScopeSessionSchema, SyncTierSchema, emptyTier, type CatalogSyncStatus, type SyncScope, type SyncTier, type TierCount } from "./scoped-uploads.js"
+import { CatalogSyncStatusSchema, ColdOutcomeSchema, HELD_QUERY_MOST, HeldQuerySchema, HeldVerdictSchema, SYNC_SCOPE_MOST, SyncScopeSchema, SyncScopeSessionSchema, SyncTierSchema, emptyTier, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncScope, type SyncTier, type TierCount } from "./scoped-uploads.js"
 import { StringDecoder } from "node:string_decoder"
 import { z } from "zod"
 import {
@@ -135,6 +135,10 @@ export type DaemonRequestFrame =
   | { id: number; op: "sync-scope"; scope: SyncScope }
   /** How its sync stands (`SessionCatalog.syncStatus`). */
   | { id: number; op: "sync-status" }
+  /** Whether the account holds each Session whole, verified by hash (`SessionCatalog.verifyHeld`). */
+  | { id: number; op: "verify-held"; sessions: HeldQuery[] }
+  /** Cold records: which Sessions' records may go from this Mac, and with `evict`, they go (`SessionCatalog.evictCold`). */
+  | { id: number; op: "cold-records"; sessions: HeldQuery[]; evict: boolean }
   /** Sends sessions' records to a remote store now (`SessionCatalog.sendRecords`). */
   | { id: number; op: "send-records"; link: RecordsLink; paths: string[] }
   /** Takes sessions' records from a remote store into their harnesses' stores here (`SessionCatalog.receiveRecords`). */
@@ -162,6 +166,8 @@ export type DaemonResponseFrame =
         | StagedRecords[]
         | CopyPage
         | CatalogSyncStatus
+        | HeldVerdict[]
+        | ColdOutcome[]
         | boolean
         | null
     }
@@ -259,6 +265,16 @@ interface SyncStatusPending extends PendingBase {
   resolve: (status: CatalogSyncStatus) => void
 }
 
+interface VerifyHeldPending extends PendingBase {
+  kind: "verify-held"
+  resolve: (verdicts: HeldVerdict[]) => void
+}
+
+interface ColdRecordsPending extends PendingBase {
+  kind: "cold-records"
+  resolve: (outcomes: ColdOutcome[]) => void
+}
+
 interface AckPending extends PendingBase {
   kind: "ack"
   resolve: () => void
@@ -279,6 +295,8 @@ export type PendingRequest =
   | StageRecordsPending
   | CopyPagePending
   | SyncStatusPending
+  | VerifyHeldPending
+  | ColdRecordsPending
   | AckPending
 
 export type ParsedDaemonResponse =
@@ -296,6 +314,8 @@ export type ParsedDaemonResponse =
   | { kind: "stage-records"; pending: StageRecordsPending; result: StagedRecords[] }
   | { kind: "copy-page"; pending: CopyPagePending; result: CopyPage | null }
   | { kind: "sync-status"; pending: SyncStatusPending; result: CatalogSyncStatus }
+  | { kind: "verify-held"; pending: VerifyHeldPending; result: HeldVerdict[] }
+  | { kind: "cold-records"; pending: ColdRecordsPending; result: ColdOutcome[] }
   | { kind: "ack"; pending: AckPending }
   | { kind: "error"; pending: PendingRequest; error: Error }
 
@@ -361,6 +381,10 @@ const ReceiveRecordsSchema = z.object({
   installed: z.record(z.string(), InstalledReadingSchema.nullable()),
 })
 const StageRecordsSchema = z.object({ link: RecordsLinkSchema, sessions: z.array(ReceivingSessionSchema) })
+const VerifyHeldRequest = z.object({ sessions: z.array(HeldQuerySchema).max(HELD_QUERY_MOST) })
+const HeldVerdictList = z.array(HeldVerdictSchema)
+const ColdRecordsRequest = z.object({ sessions: z.array(HeldQuerySchema).max(HELD_QUERY_MOST), evict: z.boolean() })
+const ColdOutcomeList = z.array(ColdOutcomeSchema)
 const CopyPageRequest = z.object({ link: RecordsLinkSchema, harness: z.string().min(1), nativeId: z.string().min(1), before: z.number().int().nonnegative().optional(), limit: z.number().int().positive().max(1_000) })
 
 export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
@@ -443,6 +467,14 @@ export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
     }
     case "sync-status":
       return { id, op }
+    case "verify-held": {
+      const parsed = VerifyHeldRequest.safeParse(record)
+      return parsed.success ? { id, op, sessions: parsed.data.sessions } : null
+    }
+    case "cold-records": {
+      const parsed = ColdRecordsRequest.safeParse(record)
+      return parsed.success ? { id, op, sessions: parsed.data.sessions, evict: parsed.data.evict } : null
+    }
     case "send-records": {
       const parsed = SendRecordsSchema.safeParse(record)
       return parsed.success ? { id, op, ...parsed.data } : null
@@ -541,6 +573,14 @@ export function parseDaemonResponse(
     case "sync-status": {
       const result = CatalogSyncStatusSchema.safeParse(record.result)
       return result.success ? { kind: "sync-status", pending, result: result.data } : null
+    }
+    case "verify-held": {
+      const result = HeldVerdictList.safeParse(record.result)
+      return result.success ? { kind: "verify-held", pending, result: result.data } : null
+    }
+    case "cold-records": {
+      const result = ColdOutcomeList.safeParse(record.result)
+      return result.success ? { kind: "cold-records", pending, result: result.data } : null
     }
     case "ack":
       return record.result === null ? { kind: "ack", pending } : null

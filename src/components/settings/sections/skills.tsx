@@ -11,5 +11,9 @@ export const section: SettingsSection = {
   icon: ScrollTextIcon,
   keywords: ["agent skills", "SKILL.md", "agents", "sync", "global", "project", "native", "hook", "hooks", "command", "commands", "slash", "instructions", "configuration"],
   perHarness: true,
+  rows: [
+    { title: "Skills", keywords: ["skill", "skills", "copy", "sync"] },
+    { title: "Hooks and commands", anchor: "hooks-and-commands", keywords: ["hooks", "slash commands", "commands", "agents.md"] },
+  ],
   Component: AgentFilesSection,
 }

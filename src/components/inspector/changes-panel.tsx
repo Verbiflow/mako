@@ -3,7 +3,8 @@ import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { MultiFileDiff, Virtualizer } from "@pierre/diffs/react"
 import type { SelectedLineRange } from "@pierre/diffs"
-import { Action, Blank, IconAction } from "@/components/ui/kit"
+import { Action, Blank, IconAction, MendLine } from "@/components/ui/kit"
+import { causeText, mend, type Mend } from "@/lib/mend"
 import { useWorkspaceTransition } from "@/state/workspace-transition"
 import { CommitBox } from "@/components/inspector/commit-box"
 import { Annotation, GutterAdd, ReviewBar } from "@/components/inspector/review"
@@ -22,11 +23,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { GitLoading } from "@/components/inspector/git-loading"
 import { GitDiffPreviewView } from "@/components/inspector/git-diff-preview"
 import { ChangeList } from "@/components/inspector/change-list"
+import { FoldedTests } from "@/components/inspector/folded-tests"
 import { ReviewStream } from "@/components/inspector/review-stream"
 import { requestedTurn, useReviewScope } from "@/state/review-scope"
 import { DIFF_THEME } from "@/lib/diff-theme"
 import { HighlightPool } from "@/lib/highlight-pool"
 import { buildFileTree, type TreeRow } from "@/lib/file-tree"
+import { foldTestFiles } from "@/lib/test-files"
 import { cn } from "@/lib/utils"
 import { discardFiles } from "@/state/git-discard"
 import { prefsStore, setPref, togglePref, usePrefs } from "@/state/prefs"
@@ -90,13 +93,16 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
   const grow = usePrefs((prefs) => prefs.changesView) === "review" ? "flex-1" : "shrink"
   const [collapsed, setCollapsed] = useState(false)
   const [pending, setPending] = useState<string>()
-  const [error, setError] = useState<string>()
+  const [failure, setFailure] = useState<Mend>()
   const select = async (root: string) => {
     setCollapsed(false)
     setPending(root)
-    setError(undefined)
+    setFailure(undefined)
     try { await actions.selectGitRepository(root) }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not read this repository.") }
+    catch (cause) {
+      const label = snapshot.repositories?.find((repository) => repository.root === root)?.label ?? "This repository"
+      setFailure(mend(`${label} couldn't be read`, cause, "Read again", () => void select(root)))
+    }
     finally { setPending(undefined) }
   }
   if (!snapshot.repositories?.length) return (
@@ -115,7 +121,7 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
             <section key={repository.root} className={cn("flex min-h-0 flex-col", expanded ? grow : "shrink-0")}>
               <button type="button" aria-label={repository.label} aria-expanded={expanded}
                 disabled={Boolean(pending)} title={repository.root}
-                className="pressable group flex h-8 w-full shrink-0 items-center gap-2 border-b border-hairline px-2.5 text-left transition-colors duration-100 hover:bg-fill-hover disabled:cursor-wait"
+                className="pressable group flex h-8 w-full shrink-0 items-center gap-2 px-2.5 text-left transition-colors duration-100 hover:bg-fill-hover disabled:cursor-wait"
                 onClick={() => {
                   if (repository.root === snapshot.root) setCollapsed((value) => !value)
                   else void select(repository.root)
@@ -141,7 +147,7 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
           )
         })}
         {snapshot.discoveryLimited ? <p className="px-2.5 py-2 text-label text-faint">Some folders could not be scanned. Open a more specific folder to find additional repositories.</p> : null}
-        {error ? <p role="alert" className="px-2.5 py-2 text-label text-removed">{error}</p> : null}
+        {failure ? <MendLine mend={failure} className="px-2.5 py-2" /> : null}
       </div>
       <fieldset disabled={Boolean(pending)} className="min-w-0 shrink-0 border-0 p-0">
         <CommitBox key={snapshot.root} staged={snapshot.files.filter((file) => file.staged).length} total={snapshot.files.length} />
@@ -183,9 +189,12 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
   const [diff, setDiff] = useState<GitDiff>()
 
   const filesView = usePrefs((prefs) => prefs.filesView)
-  const rows = useMemo(() => buildFileTree(files, collapsed, filesView), [collapsed, files, filesView])
+  // Test files folded out of the list when the person keeps them so: the header still counts and stages every file.
+  const foldTests = usePrefs((prefs) => prefs.foldTestFiles)
+  const listed = useMemo(() => foldTestFiles(files, foldTests), [files, foldTests])
+  const rows = useMemo(() => buildFileTree([...listed.shown], collapsed, filesView), [collapsed, listed, filesView])
   // A short list reads straight down, a row a file; past a screenful the folders gather it.
-  const flat = files.length <= FLAT_LIMIT
+  const flat = listed.shown.length <= FLAT_LIMIT
   const staged = useMemo(() => files.filter((file) => file.staged).length, [files])
 
   // With the diff pane closed the list is the whole panel, so nothing is
@@ -395,15 +404,15 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
         {/* A clean tree is exactly when history is the interesting part: the branch opens it. */}
         {git?.root ? <ChangesHeader files={files} staged={0} staging={false} onPickFile={pickCommitFile} onPickCommit={pickCommit} /> : null}
         <div className="min-h-0 flex-1">
-          <Blank
-            icon={<CheckCircle2Icon />}
-            title={git?.root ? "Working tree is clean" : "Not a git repository"}
-            body={
-              git?.root
-                ? `Nothing has changed on ${git.branch ?? "this branch"}. Edits appear here as the agent makes them.`
-                : "Run git init in this folder to see the agent's edits as diffs."
-            }
-          />
+          {git?.root ? (
+            <Blank
+              icon={<CheckCircle2Icon />}
+              title="Working tree is clean"
+              body={`Nothing has changed on ${git.branch ?? "this branch"}. Edits appear here as the agent makes them.`}
+            />
+          ) : (
+            <StartRepository />
+          )}
         </div>
         {/* Still here on a clean tree — a branch you have finished committing
             is exactly when you want to open the pull request. */}
@@ -432,14 +441,14 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
       <WorktreeReview />
       <ChangesHeader files={files} staged={staged} staging={staging} onStageAll={() => void stagePaths(files.map((file) => file.path), staged !== files.length)} onExpand={openWorkingTree} onPickFile={pickCommitFile} onPickCommit={pickCommit} />
 
-      <ChangeList rows={flat ? flatRows(files) : rows} compact={showDiff} fitContent={inline && !showDiff} renderRow={(row) => row.kind === "dir" ? (
+      <ChangeList rows={flat ? flatRows(listed.shown) : rows} compact={showDiff} fitContent={inline && !showDiff} renderRow={(row) => row.kind === "dir" ? (
         <DirRow row={row} busy={row.paths.some((path) => stageOverrides.has(path))} onToggle={toggleDir} onStage={stagePaths} onDiscard={discardPaths} />
       ) : (
         <FileRow row={row} flat={flat} busy={stageOverrides.has(row.file.path)} active={selected === row.file.path} onSelect={selectFile} onToggleStage={toggleStage} onDiscard={discardPaths} />
-      )} />
+      )} after={listed.folded ? <FoldedTests folded={listed.folded} className="h-7 pl-1" /> : undefined} />
 
       {showDiff ? (
-        <div className="relative flex min-h-0 flex-1 flex-col border-t border-hairline">
+        <div className="relative mt-1 flex min-h-0 flex-1 flex-col">
           {/* Closing from the pane itself, not only from the header: the thing
               you want gone is the thing your pointer is already over. */}
           <div className="flex h-7 shrink-0 items-center gap-1 px-2.5">
@@ -462,7 +471,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
             >
               <WrapTextIcon />
             </IconAction>
-            <span aria-hidden className="mx-1 h-4 w-px bg-hairline" />
+            <span aria-hidden className="w-2" />
             <IconAction
               label="Close the diff"
               size="xs"
@@ -739,7 +748,7 @@ function FileRow({
         <span className={cn(
           "truncate text-ui",
           folder ? "max-w-[70%] shrink-0" : "min-w-0",
-          file.status === "deleted" ? "text-faint line-through decoration-faint/60" : conflicted ? "text-removed" : active ? "text-foreground" : "text-foreground/85"
+          file.status === "deleted" ? "text-faint line-through decoration-faint/60" : conflicted ? "text-negative" : active ? "text-foreground" : "text-foreground/85"
         )}>
           {name}
         </span>
@@ -819,11 +828,13 @@ function ChangesHeader({ files, staged, staging, counts = true, onStageAll, onEx
 
 /**
  * How the panel lays out the working tree, beside it rather than in Settings: Files (a list with staging, a diff as a
- * tab) or Review (every diff in one scroll), and whether the list is a folded tree or each folder once.
+ * tab) or Review (every diff in one scroll), whether the list is a folded tree or each folder once, and whether test
+ * files are listed or folded out of it (`lib/test-files.ts`).
  */
 function ChangesViewMenu() {
   const layout = usePrefs((prefs) => prefs.changesView)
   const filesView = usePrefs((prefs) => prefs.filesView)
+  const foldTests = usePrefs((prefs) => prefs.foldTestFiles)
   return (
     <Menu>
       <MenuTrigger asChild>
@@ -842,6 +853,12 @@ function ChangesViewMenu() {
         <MenuRadioGroup value={filesView} onValueChange={(next) => { if (next === "tree" || next === "folders") setPref("filesView", next) }}>
           <MenuRadioItem value="tree" data-changes-files="tree">A folded tree</MenuRadioItem>
           <MenuRadioItem value="folders" data-changes-files="folders">Each folder once</MenuRadioItem>
+        </MenuRadioGroup>
+        <MenuSeparator />
+        <MenuLabel>Test files</MenuLabel>
+        <MenuRadioGroup value={foldTests ? "folded" : "listed"} onValueChange={(next) => setPref("foldTestFiles", next === "folded")}>
+          <MenuRadioItem value="listed" data-changes-tests="listed">Listed with the rest</MenuRadioItem>
+          <MenuRadioItem value="folded" data-changes-tests="folded">Folded out of the list</MenuRadioItem>
         </MenuRadioGroup>
       </MenuContent>
     </Menu>
@@ -896,7 +913,7 @@ function BranchChip({ onPickFile, onPickCommit }: {
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={4} data-branch-popover className="w-80 max-w-[calc(100vw-1rem)] p-0">
         {branch ? (
-          <div data-git-actions data-repository={root} className="flex h-10 items-center gap-2 border-b border-hairline pr-1.5 pl-3">
+          <div data-git-actions data-repository={root} className="flex h-10 items-center gap-2 pr-1.5 pl-3">
             <span className="tabular min-w-0 flex-1 truncate text-label text-faint">
               {ahead > 0 ? `${ahead} not pushed` : behind > 0 ? `${behind} incoming` : "Up to date"}
             </span>
@@ -908,5 +925,42 @@ function BranchChip({ onPickFile, onPickCommit }: {
         </div>
       </PopoverContent>
     </Popover>
+  )
+}
+
+/**
+ * A folder that isn't a Git repository yet: the one step that makes its edits diffs here. Git's own `init`, in the
+ * folder the project is; the panel reads the new repository's status once it's there.
+ */
+function StartRepository() {
+  const [starting, setStarting] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const start = async () => {
+    setStarting(true)
+    setFailed(false)
+    try {
+      await gitActions.init()
+      await actions.refreshGit()
+    } catch (cause) {
+      console.warn(`Git couldn't start a repository here ${JSON.stringify({ error: causeText(cause) })}`)
+      setFailed(true)
+    } finally {
+      setStarting(false)
+    }
+  }
+  return (
+    <Blank
+      icon={<GitBranchIcon />}
+      title="This folder isn't a Git repository"
+      body="Start one to see the agent's edits here as diffs, and to commit them."
+      action={
+        <div className="mt-1 flex flex-col items-center gap-2" data-start-repository>
+          <Action size="sm" disabled={starting} onClick={() => void start()}>
+            {starting ? "Starting…" : failed ? "Try again" : "Start a Git repository"}
+          </Action>
+          {failed ? <p role="status" className="text-label text-muted-foreground">Git couldn&apos;t start one here.</p> : null}
+        </div>
+      }
+    />
   )
 }

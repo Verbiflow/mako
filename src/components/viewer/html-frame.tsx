@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { z } from "zod"
-import { PAGE_HEIGHT_MESSAGE, PAGE_MIN_HEIGHT } from "@mako/host/contracts/page-frame"
+import { followPage, PAGE_HEIGHT_MESSAGE, PAGE_MIN_HEIGHT, type PageFollowing } from "@mako/host/contracts/page-frame"
 import { useVisible } from "@/components/transcript/use-visible"
 
 /** The tallest a page grows inline; past it the page scrolls inside its frame, and the lightbox shows it whole. */
@@ -13,13 +13,16 @@ const HeightMessage = z.object({
   height: z.number().finite().nonnegative(),
   drawn: z.boolean().optional(),
   settled: z.boolean().optional(),
+  fills: z.boolean().optional(),
 })
 
-/** What a page says of itself (`PAGE_HEIGHT_MESSAGE`): one served before it said more is drawn and settled. */
+/** What a page says of itself (`PAGE_HEIGHT_MESSAGE`): one served before it said more is drawn and settled, and fits its content. */
 export interface PageReport {
   height: number
   drawn: boolean
   settled: boolean
+  /** Its layout follows its viewport: `height` is the one it has, and it keeps it. */
+  fills: boolean
 }
 
 /**
@@ -29,6 +32,9 @@ export interface PageReport {
  * the viewport. Inline it fits the height its page reports, up to `max`;
  * expanded it fills the lightbox, and `fill` fills whatever box holds it.
  * Its first URL stays, so a re-signed URL for the same page doesn't reload it.
+ * The iframe is the whole box, so the page's viewport is exactly the height
+ * the box took, and a height the box took twice back and forth in a second
+ * holds (`followPage`): a page is never chased by its own frame.
  */
 export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTML_FRAME_INLINE_MAX, initial = HTML_FRAME_INITIAL, onReport }: {
   url: string
@@ -46,6 +52,8 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
   const frame = useRef<HTMLIFrameElement>(null)
   const [source] = useState(url)
   const [height, setHeight] = useState<number>()
+  const following = useRef<PageFollowing>({ taken: [] })
+  const held = useRef<number>(undefined)
   const heard = useRef(onReport)
   useEffect(() => {
     heard.current = onReport
@@ -56,9 +64,13 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
       if (event.source !== frame.current?.contentWindow) return
       const message = HeightMessage.safeParse(event.data)
       if (!message.success) return
-      const reported = Math.ceil(message.data.height)
+      const fills = message.data.fills ?? false
+      // A page that fills its viewport keeps the height its frame holds now: the viewport it measured may be one the
+      // frame has already left for a report still on its way.
+      const reported = fills ? (held.current ?? Math.ceil(message.data.height)) : followPage(following.current, Math.ceil(message.data.height), performance.now())
+      held.current = reported
       setHeight(reported)
-      heard.current?.({ height: reported, drawn: message.data.drawn ?? true, settled: message.data.settled ?? true })
+      heard.current?.({ height: reported, drawn: message.data.drawn ?? true, settled: message.data.settled ?? true, fills })
     }
     window.addEventListener("message", listener)
     return () => window.removeEventListener("message", listener)

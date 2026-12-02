@@ -310,6 +310,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     threadPath: snapshot.threadPath,
     elsewhere: existing?.elsewhere,
     elsewhereKind: existing?.elsewhereKind,
+    placedOn: existing?.placedOn,
     // Read from its copy, its device is still off; a snapshot from the device itself says it's back.
     quietSince: snapshot.copy ? existing?.quietSince : undefined,
     cloudContinue: snapshot.copy ? existing?.cloudContinue : undefined,
@@ -974,6 +975,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
       nativePaths: summary.nativePaths,
       elsewhere: summary.elsewhere ?? previous.elsewhere,
       elsewhereKind: summary.elsewhereKind ?? previous.elsewhereKind,
+      placedOn: summary.placedOn ?? previous.placedOn,
       order: summary.order ?? previous.order,
       waitingOn: summary.waitingOn,
       waitingFor: summary.waitingFor,
@@ -1024,6 +1026,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
     threadPath: summary.threadPath,
     elsewhere: summary.elsewhere,
     elsewhereKind: summary.elsewhereKind,
+    placedOn: summary.placedOn,
     order: summary.order,
     waitingOn: summary.waitingOn,
     waitingFor: summary.waitingFor,

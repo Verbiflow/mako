@@ -9,16 +9,20 @@ import { RevealPace } from "@/lib/reveal-pace"
  * row's height is what it would be without the reveal. A browser without the API shows the text as it lands.
  *
  * The highlights are named `mako-reveal-*` (index.css), apart from any other use of the registry: one for what's
- * still hidden, and `FADE_STEPS` for what was revealed in each of the last few slices of `FADE_STEP_MS`.
+ * still hidden, and `FADE_STEPS` for what was revealed in each of the last few slices of `FADE_STEP_MS`. Their rules
+ * hold only under a root marked `data-stream-reveal` (`REVEALING`) while it reveals: unscoped, every restyle of the page
+ * computed them for every element it touched.
  */
 const FADE_STEPS = 4
 const FADE_STEP_MS = 45
 const HIDDEN = "mako-reveal-hidden"
 const fadeName = (step: number) => `mako-reveal-${step}`
+const REVEALING = "data-stream-reveal"
 
-/** One streaming answer's ranges: what's hidden, then each fade step from the newest. */
+/** One streaming answer's ranges, what's hidden then each fade step from the newest, under its root. */
 interface Reveal {
   ranges: Range[]
+  root: HTMLElement
 }
 
 const reveals = new Set<Reveal>()
@@ -39,11 +43,13 @@ function attach(reveal: Reveal): void {
   const highlights = registry()
   if (!highlights) return
   reveals.add(reveal)
+  reveal.root.setAttribute(REVEALING, "")
   for (const [index, range] of reveal.ranges.entries()) highlights[index]!.add(range)
 }
 
 function detach(reveal: Reveal): void {
   if (!reveals.delete(reveal) || !registered) return
+  reveal.root.removeAttribute(REVEALING)
   for (const [index, range] of reveal.ranges.entries()) registered[index]!.delete(range)
 }
 
@@ -106,9 +112,14 @@ export function useStreamReveal(root: RefObject<HTMLElement | null>, streaming: 
     let held = state.current
     if (!held) {
       if (!streaming || !registry() || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return
-      const reveal = { ranges: Array.from({ length: FADE_STEPS + 1 }, () => new Range()) }
+      const reveal = { ranges: Array.from({ length: FADE_STEPS + 1 }, () => new Range()), root: node }
       held = state.current = { pace: new RevealPace(), reveal, frame: 0, length: 0, shown: [], streaming, drawnAt: 0, edges: [] }
       attach(reveal)
+    } else if (held.reveal.root !== node) {
+      // The same answer drawn into another element: its rules follow it.
+      held.reveal.root.removeAttribute(REVEALING)
+      held.reveal.root = node
+      node.setAttribute(REVEALING, "")
     }
     const length = node.textContent?.length ?? 0
     const now = performance.now()

@@ -16,7 +16,7 @@ export function MovedReviewDetail({ conversationId, review, description }: { con
       <div className="flex flex-col gap-2">
         <p>{description}</p>
         {rows.length ? (
-          <ul className="max-h-36 divide-y divide-hairline overflow-y-auto [box-shadow:inset_0_0_0_0.5px_var(--hairline)]">
+          <ul className="max-h-36 overflow-y-auto bg-fill-hover">
             {rows.map(({ path, back }) => (
               <FileRow
                 key={path}

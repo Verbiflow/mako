@@ -1,4 +1,5 @@
 import { basename } from "node:path"
+import { sameFolder } from "../base/real-folders.js"
 import type { JsonSchema } from "@mako/git"
 import { z } from "zod"
 import { hostLog } from "../base/host-log.js"
@@ -87,7 +88,7 @@ export class ApexRouter {
     if (task.split(/\s+/).filter(Boolean).length < (options.minWords ?? ROUTE_MIN_WORDS)) return unrouted("too few words to place")
     const offered = options.led ? [...this.#deps.apexes(), ...(this.#deps.ledApexes?.() ?? [])] : this.#deps.apexes()
     // An Apex says what it handles in its description, or in the work its Fins took; one that says neither is no fit.
-    const candidates = offered.filter((apex) => apex.conversation && (apex.description || this.#deps.recent(apex.thread).length) && (!ask.folder || !apex.folder || apex.folder === ask.folder))
+    const candidates = offered.filter((apex) => apex.conversation && (apex.description || this.#deps.recent(apex.thread).length) && (!ask.folder || !apex.folder || sameFolder(apex.folder, ask.folder)))
     if (!candidates.length) return { level: "none", why: "no Apex in this folder says what it handles" }
     const source = ask.source ?? "composer"
     const sourceKey = ask.sourceKey ?? `composer:${ask.folder ?? ""}`

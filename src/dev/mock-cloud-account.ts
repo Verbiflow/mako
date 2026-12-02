@@ -1,4 +1,6 @@
 import type { MachineSetup, MachineSetupCall, MachineSetupInput } from "@mako/host/contracts/machine-setups"
+import type { DeviceAccessView } from "@mako/host/contracts/device-access"
+import type { DeviceTrustAct, DeviceTrustView } from "@mako/host/contracts/device-trust"
 import type { SyncFailureView, SyncStatus, SyncTier } from "@mako/host/contracts/sync-status"
 import { JOIN_WAIT_MS } from "@mako/host/contracts/account-devices"
 import { advanceFixtureClock } from "./fixture-clock"
@@ -64,8 +66,40 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     createdAt: minutesAgo(60 * 24 * 6),
     ...device,
   })
+  // What Threads elsewhere did on this Mac, as Settings › Devices lists it: a cloud Thread's command, pull and forward.
+  let access: DeviceAccessView = {
+    setting: { elsewhere: true },
+    recent: [
+      { at: minutesAgo(1), from: "cloud", via: "c-1", thread: "t-1", label: "Checkout flow", tier: "full", action: "net-open", what: "127.0.0.1:5173", outcome: "done", ms: 41 },
+      { at: minutesAgo(3), from: "cloud", via: "c-1", thread: "t-1", label: "Checkout flow", tier: "full", action: "xfer-manifest", what: "read ~/work/shop/fixtures", outcome: "done", ms: 220, bytes: 1_073_741_824 },
+      { at: minutesAgo(4), from: "cloud", via: "c-1", thread: "t-1", label: "Checkout flow", tier: "full", action: "exec", what: "npm run seed -- --token=***", outcome: "done", ms: 1_830 },
+      { at: minutesAgo(40), from: "cloud", via: "c-2", thread: "t-2", label: "Docs", tier: "auto", action: "exec", what: "ls ~/Downloads", outcome: "refused", why: "access auto", ms: 2 },
+    ],
+  }
+  // Device grants on this Mac (`DeviceGrantsPanel`): enforcing, a cloud Thread asking, a machine pairing, grants per device.
+  const DAY = 86_400_000
+  let trust: DeviceTrustView = {
+    available: true,
+    mode: "enforce",
+    key: { id: "k-this-mac", posture: "secure-enclave", listed: true },
+    devices: [
+      { id: thisMac.id, name: thisMac.name, listed: true, posture: "secure-enclave", you: true, grants: [
+        { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c01", device: thisMac.id, scope: "thread", label: "Checkout flow", caps: ["run", "files", "ports", "computer"], at: Date.now() - DAY, expires: Date.now() + 6 * DAY, revoked: false, mine: true },
+        { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c02", device: thisMac.id, scope: "apex", label: "Release captain", caps: ["run", "files", "ports", "computer"], at: Date.now() - 2 * DAY, expires: Date.now() + 28 * DAY, revoked: false, mine: true },
+      ] },
+      { id: MOCK_MACHINES.online, name: "build-box", listed: true, posture: "file", you: false, grants: [
+        { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c03", device: MOCK_MACHINES.online, scope: "thread", label: "Nightly benchmarks", caps: ["run", "files"], at: Date.now() - 3 * DAY, expires: Date.now() + 4 * DAY, revoked: false, mine: false },
+      ] },
+    ],
+    refused: [{ key: "thread:t-old", label: "Scrape the dashboard", why: "revoked", until: Date.now() + 3 * DAY }],
+    asks: [{ id: "ask-1", label: "Docs refresh", from: "cloud", place: "the cloud", needs: "run commands", apex: "Release captain", verified: false, at: Date.now() }],
+    pairings: [{ id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c09", role: "trusted", name: "gpu-rig", answered: true, ready: true, tries: 0, expires: Date.now() + 240_000 }],
+  }
+  const threadsSaid = params.get("threads")
+  const threadsLink: Partial<CloudDevice> = threadsSaid === "on" || threadsSaid === "off" ? { link: { up: true, at: minutesAgo(2), quiet: false, threads: threadsSaid } } : {}
   let others: CloudDevice[] = params.get("devices") === "one" ? [] : [
-    machine({ id: MOCK_MACHINES.online, name: "build-box", platform: "Linux x64 · Ubuntu 24.04", lastSeenAt: minutesAgo(2) }),
+    // `?threads=on|off`: set up by Mako, it runs cloud Threads (or its person turned that off), on a link that's up.
+    machine({ id: MOCK_MACHINES.online, name: "build-box", platform: "Linux x64 · Ubuntu 24.04", lastSeenAt: minutesAgo(2), ...threadsLink }),
     machine({ id: MOCK_MACHINES.quiet, name: "gpu-rig", platform: "Linux x64 · Debian 13", createdAt: minutesAgo(60 * 24 * 21), lastSeenAt: minutesAgo(60 * 3) }),
     machine({ id: MOCK_MACHINES.behind, name: "nas", platform: "Linux arm64 · Alpine 3.22", appVersion: "0.1.37", enrolledFrom: { city: "San Francisco", region: "California", country: "US" }, createdAt: minutesAgo(60 * 24 * 70), lastSeenAt: minutesAgo(4) }),
     { ...thisMac, id: "d2", name: "Studio", platform: "macOS 15.5", appVersion: "0.3.9", lastSeenAt: minutesAgo(60 * 5) },
@@ -219,6 +253,26 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     }),
     cloudSignInTakeBack: async () => {
       await new Promise((resolve) => setTimeout(resolve, 400))
+    },
+    deviceThreadsSet: async (id: string, on: boolean) => {
+      const machine = others.find((device) => device.id === id)
+      if (!machine?.link?.threads) return null
+      machine.link = { ...machine.link, threads: on ? "on" : "off" }
+      return { on, byDefault: true }
+    },
+    deviceAccess: async () => access,
+    deviceTrust: async () => trust,
+    deviceTrustAct: async (act: DeviceTrustAct) => {
+      if (act.kind === "mode") trust = { ...trust, mode: act.mode }
+      if (act.kind === "answer") trust = { ...trust, asks: trust.asks.filter((ask) => ask.id !== act.ask) }
+      if (act.kind === "allow-again") trust = { ...trust, refused: trust.refused.filter((each) => each.key !== act.key) }
+      if (act.kind === "pair-confirm" || act.kind === "pair-cancel") trust = { ...trust, pairings: trust.pairings.filter((pairing) => pairing.id !== act.pairing) }
+      if (act.kind === "revoke") trust = { ...trust, devices: trust.devices.map((device) => ({ ...device, grants: device.grants.map((grant) => (grant.id === act.grant ? { ...grant, revoked: true } : grant)) })) }
+      return { view: trust }
+    },
+    deviceAccessSet: async (elsewhere: boolean) => {
+      access = { ...access, setting: { elsewhere } }
+      return access
     },
     cloudDeviceRemove: async (id: string) => {
       await new Promise((resolve) => setTimeout(resolve, 400))

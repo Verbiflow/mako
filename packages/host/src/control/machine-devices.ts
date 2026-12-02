@@ -1,0 +1,98 @@
+import { DeviceControlAnswerSchema, DeviceControlCallSchema, MachineDevicesAnswerSchema, deviceControlFits, machineDeviceControlPath, machineDevicesPath } from "@mako/protocol/device-control"
+import { errorMessage } from "../base/error-message.js"
+import { hostStopping, untilStopped } from "../base/host-stopping.js"
+import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import type { JsonValue } from "../contracts/json.js"
+import { MachineRunner } from "./machine-runner.js"
+import { remoteCallDigest, type AccountDevice, type RemoteControlDeps } from "./remote-control.js"
+
+/*
+ * A cloud Thread's machine reaching the person's devices (`@mako/protocol/device-control`, link version 38): it has no
+ * device's sign-in, so on its own credential it reads the account's devices that run Threads and has the account relay
+ * each control operation to one. An account with no path for either (404) is one from before: the machine says so.
+ */
+
+/** The machine's link to the account: where it is, the machine's name, and the credential it calls with. */
+export type MachineAccountLink = { gatewayUrl: string; machine: string; credential: string }
+
+/** How long a call waits for the account: an operation's own deadline on the device, and the way there and back. */
+const CALL_MS = 75_000
+
+const OLDER_CLOUD = "Mako's cloud doesn't let a cloud Thread use your devices yet."
+
+async function callAccount(link: MachineAccountLink, path: string, init: { method: "GET" } | { method: "POST"; body: string }, signal: AbortSignal): Promise<{ status: number; text: string }> {
+  const lifetime = hostStopping()?.signal
+  const within = AbortSignal.any([signal, AbortSignal.timeout(CALL_MS), ...(lifetime ? [lifetime] : [])])
+  const url = new URL(path, link.gatewayUrl)
+  const authorization = `Bearer ${link.credential}`
+  const request: RequestInit = init.method === "POST"
+    ? { method: "POST", headers: { authorization, "content-type": "application/json" }, body: init.body, signal: within }
+    : { method: "GET", headers: { authorization }, signal: within }
+  const response = await untilStopped(fetch(url, request), within)
+  return { status: response.status, text: await untilStopped(response.text(), within) }
+}
+
+/**
+ * `RemoteControl`'s reach from a cloud machine: the account's devices, none of them this one (`current` names none),
+ * and each operation relayed by the account, its refusals said as the device link's own would be, so the calling
+ * Thread reads the same words wherever it runs.
+ */
+export function machineDeviceReach(link: () => MachineAccountLink | null, runner = new MachineRunner(link)): Pick<RemoteControlDeps, "devices" | "call" | "authorize"> {
+  const linked = () => {
+    const now = link()
+    if (!now) throw new Error("This machine isn't linked to Mako's cloud yet: try again in a moment.")
+    return now
+  }
+  return {
+    // Each call signed by this machine's runner, under the grant the device gave its Thread (`MachineRunner`).
+    authorize: async (_conversationId, device, caller, command) => runner.authorize(device.id, { action: String(command.action), digest: await remoteCallDigest(caller, command) }),
+    devices: async () => {
+      const called = await callAccount(linked(), machineDevicesPath(linked().machine), { method: "GET" }, new AbortController().signal)
+      if (called.status === 404) throw new Error(OLDER_CLOUD)
+      if (called.status !== 200) throw new Error(`Mako's cloud answered ${called.status} for your devices.`)
+      const answer = MachineDevicesAnswerSchema.parse(JSON.parse(called.text))
+      const devices: AccountDevice[] = answer.devices.map((device) => ({
+        id: device.id,
+        name: device.name,
+        kind: device.kind,
+        ...(device.platform && { platform: device.platform }),
+        ...(device.createdAt && { createdAt: device.createdAt }),
+        ...(device.lastSeenAt && { lastSeenAt: device.lastSeenAt }),
+        ...(device.link && { link: device.link }),
+      }))
+      return { devices, current: "" }
+    },
+    call: async (device, _channel, args, signal): Promise<JsonValue> => {
+      const [caller, command] = args
+      const call = DeviceControlCallSchema.safeParse({ device: device.id, caller, command }).data
+      if (!call) throw new Error("That isn't an operation a device takes.")
+      const body = JSON.stringify(call)
+      if (!deviceControlFits(body)) throw new Error("That operation is too large to send in one call: send a file or folder with pull or push.")
+      let called: { status: number; text: string }
+      try {
+        called = await callAccount(linked(), machineDeviceControlPath(linked().machine), { method: "POST", body }, signal)
+      } catch (error) {
+        if (signal.aborted) throw error
+        throw new RuntimeDisconnectedError(true, undefined, `Mako's cloud didn't answer (${errorMessage({ error })}).`)
+      }
+      if (called.status === 404) throw new Error(OLDER_CLOUD)
+      let read: unknown
+      try {
+        read = JSON.parse(called.text)
+      } catch {
+        read = undefined
+      }
+      const answer = called.status === 200 ? DeviceControlAnswerSchema.safeParse(read).data : undefined
+      if (!answer) throw new RuntimeDisconnectedError(true, undefined, `Mako's cloud answered ${called.status}.`)
+      if (answer.ok) return answer.value ?? null
+      switch (answer.reason) {
+        case "offline": throw new OwnerUnavailableError(false)
+        case "lost": throw new RuntimeDisconnectedError(true)
+        case "unsupported": throw new Error(`${device.name}'s Mako is from before cloud Threads could use it: update Mako there.`)
+        case "forbidden": throw new Error(`Your account didn't pass this on to ${device.name}${answer.why ? `: ${answer.why}` : "."}`)
+        case "failed": throw new Error(answer.why ?? `${device.name} answered with a failure.`)
+        default: throw new Error(answer.why ?? `Mako's cloud refused it (${answer.reason}).`)
+      }
+    },
+  }
+}

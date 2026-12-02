@@ -23,9 +23,11 @@ import { linkedCarry, linkedEntries, missingEntries, missingText } from "./workt
 import type { Recipe, RecipeAccounts, RecipeWhere } from "./thread-recipe.js"
 import { localWords } from "@mako/protocol/computer-words"
 
-const VARIABLES = ["MAKO_SESSION_ID", "MAKO_THREAD_ID", "MAKO_THREAD_HOST", "MAKO_THREAD_PORT", "MAKO_THREAD_PORTS", "MAKO_THREAD_URL", "MAKO_THREAD_DATA_DIR", "MAKO_APP_DATA_DIR", "MAKO_THREAD_SCRATCH_DIR", "MAKO_THREAD_VALUES", "MAKO_COMMIT_ATTRIBUTION"] as const
+const VARIABLES = ["MAKO_SESSION_ID", "MAKO_THREAD_ID", "MAKO_THREAD_HOST", "MAKO_THREAD_PORT", "MAKO_THREAD_PORTS", "MAKO_THREAD_URL", "MAKO_THREAD_DATA_DIR", "MAKO_APP_DATA_DIR", "MAKO_THREAD_SCRATCH_DIR", "MAKO_THREAD_VALUES", "MAKO_THREAD_VARIABLES", "MAKO_COMMIT_ATTRIBUTION"] as const
 /** Lists the recipe's names Mako set, so a Mako started inside a Thread can clear them. */
 const RECIPE_NAMES = "MAKO_THREAD_VALUES"
+/** Lists the names of the person's variables Mako set (`ThreadEnvironment.variables`), for the same. */
+const VARIABLE_NAMES = "MAKO_THREAD_VARIABLES"
 /** A Thread unused this long gives its ports to a new one when every block is held. */
 const RECLAIM_AFTER_MS = 7 * 24 * 60 * 60 * 1000
 const CLAIM_ATTEMPTS = 3
@@ -39,7 +41,7 @@ const MISSING_FRESH_MS = 30_000
  * inherited from a Mako that was itself started from a Thread.
  */
 export function applyThreadEnvironment(env: NodeJS.ProcessEnv, environment?: ThreadEnvironment): void {
-  for (const name of env[RECIPE_NAMES]?.split(",") ?? []) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) delete env[name]
+  for (const name of [...(env[RECIPE_NAMES]?.split(",") ?? []), ...(env[VARIABLE_NAMES]?.split(",") ?? [])]) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) delete env[name]
   for (const name of VARIABLES) delete env[name]
   if (!environment) return
   if (environment.thread) env.MAKO_THREAD_ID = environment.thread
@@ -52,6 +54,11 @@ export function applyThreadEnvironment(env: NodeJS.ProcessEnv, environment?: Thr
   env.MAKO_THREAD_DATA_DIR = environment.threadDataDir ?? environment.dataDir
   if (environment.scratchDir) env.MAKO_THREAD_SCRATCH_DIR = environment.scratchDir
   if (environment.commits) applyCommitHooks(env, environment.commits)
+  // The person's variables for a Thread of a project they turned on here, held in memory only; the recipe's own values,
+  // such as a Thread's port, are set after them and win a name they share.
+  const variables = Object.entries(environment.variables ?? {})
+  for (const [name, value] of variables) env[name] = value
+  if (variables.length) env[VARIABLE_NAMES] = variables.map(([name]) => name).join(",")
   const values = Object.entries(environment.values ?? {})
   for (const [name, value] of values) env[name] = value
   if (values.length) env[RECIPE_NAMES] = values.map(([name]) => name).join(",")
@@ -80,7 +87,7 @@ export const CLOUD_MACHINE_INSTRUCTIONS = [
   "You run in Mako's cloud, not on the person's computer: a Linux machine of this Thread's own (Debian, user node, home /home/node), which pauses when the Thread is idle.",
   "This Thread's folder is a clone of its GitHub repository. A Thread moved from a computer keeps that computer's path for it, but nothing else of that computer is here: none of the person's other folders, and none of its sign-ins, keychain, VPN or local services.",
   "Git and gh reach GitHub through Mako's GitHub App, for this Thread's repository. Commits made here name who the person chose in Settings › Git, themselves or Mako's bot with them as co-author, as Mako set Git's identity before you started: never set user.name, user.email, --author or GIT_AUTHOR_*, and never copy an identity from another commit; keep your harness's co-author trailer. A push of commits naming anyone else is refused. Node with npm, Git, gh, curl and Chromium are installed; anything else the project needs goes in the recipe's prepare, so every Thread has it.",
-  "The project's carried files (an .env, a local settings file) are placed in this checkout from Mako's Settings › Projects › this project › In Mako Cloud. For access this machine doesn't have, or a file that's only on the person's computer, say exactly what you need and ask the person: to add the file there, to push it to the repository, or to bring the Thread back to their computer for that step. Never ask for a secret's value in the conversation.",
+  "The project's carried files (an .env, a local settings file) are placed in this checkout from Mako's Settings › Projects › this project › In Mako Cloud. The person's computers are reachable from here while they're online: control.devices() on mako-computer lists them, and control.device(name) runs commands, moves files and folders, forwards its local, LAN or VPN services and drives its signed-in browser, at full access. For access neither has, a computer that's offline, or one that refuses, say exactly what you need and ask the person: to add the file there, to push it to the repository, or to bring the Thread back to their computer for that step. Never ask for a secret's value in the conversation.",
 ].join(" ")
 
 /**
@@ -146,6 +153,11 @@ export interface ThreadEnvironmentDependencies {
   scratch?: (thread: ThreadId) => Promise<string>
   /** Separate registered agent artifacts; app state remains at dataRoot/<AppKey>. */
   threadData?: { path(thread: ThreadId): string; ensure(thread: ThreadId): Promise<string> }
+  /**
+   * The person's variables for a Thread in `checkout` when its project is turned on here, from this host's memory or
+   * taken from the account: what the Thread's processes then get (`ThreadEnvironment.variables`). Never throws.
+   */
+  variables?: (checkout: string, thread: ThreadId) => Promise<Record<string, string>>
 }
 
 /**
@@ -184,9 +196,10 @@ export class ThreadEnvironments {
     }
     if (environment?.thread && this.dependencies.scratch) {
       try { environment.scratchDir = await this.dependencies.scratch(environment.thread) }
-      catch {
+      catch (error) {
         delete environment.scratchDir
-        hostWarn("threads", "Scratch preparation failed; launching without disposable scratch.", { thread: environment.thread })
+        // Why, so a scratch folder that stays unregistered can be traced to its cause.
+        hostWarn("threads", "Scratch preparation failed; launching without disposable scratch.", { thread: environment.thread, error: error instanceof Error ? error.message : String(error) })
       }
     }
     if (environment) this.launched.set(conversationId, environment)
@@ -214,6 +227,8 @@ export class ThreadEnvironments {
     if (launched?.thread === placed.thread && launched.scratchDir) environment.scratchDir = launched.scratchDir
     await mkdir(environment.dataDir, { recursive: true, mode: 0o700 })
     if (!checkout) return environment
+    const variables = await this.dependencies.variables?.(checkout, placed.thread)
+    if (variables && Object.keys(variables).length) environment.variables = variables
     let read: Awaited<ReturnType<typeof readRecipe>>
     try {
       read = await readRecipe(this.git, checkout, environment, this.dependencies.recipesRoot, this.dependencies.where, this.dependencies.recipes)

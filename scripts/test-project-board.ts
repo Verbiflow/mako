@@ -6,9 +6,11 @@ import { join } from "node:path"
 import { GitHubReads, GitHubRateLimitError } from "@mako/host/git/github-reads"
 import { ProjectBoard, localRepositories, checkRollup, reviewVerdict, boardProblem, type LocalRepository } from "@mako/host/git/project-board"
 import {
+  boardMergeable,
   boardReading,
   issueSections,
   multiRepositoryKeys,
+  needsYou,
   problemWords,
   pullSection,
   pullSections,
@@ -30,19 +32,40 @@ const base: BoardPull = {
 }
 const pull = (patch: Partial<BoardPull>): BoardPull => ({ ...base, ...patch, key: `${(patch.repository ?? base.repository).toLowerCase()}#${patch.number ?? base.number}` })
 
-assert.equal(pullSection(pull({ reviewRequested: true })), "needs-you", "a review asked of the person needs them")
-assert.equal(pullSection(pull({ mine: true, checks: { passed: 1, failed: 1, running: 0, total: 2 } })), "needs-you", "their own failing pull request needs them")
-assert.equal(pullSection(pull({ mine: true, review: "changes" })), "needs-you", "changes requested on theirs needs them")
-assert.equal(pullSection(pull({ checks: { passed: 1, failed: 1, running: 0, total: 2 } })), "others", "someone else's failing pull request waits on them")
+// By next step: what's in the way first, then what it waits on, then ready.
+const failing = { passed: 1, failed: 1, running: 0, total: 2 }
+assert.equal(pullSection(pull({ reviewRequested: true })), "attention", "a review asked of the person needs attention")
+assert.equal(pullSection(pull({ mine: true, checks: failing })), "attention", "a failing check needs attention")
+assert.equal(pullSection(pull({ checks: failing })), "attention", "someone else's failing pull request needs attention too")
+assert.equal(pullSection(pull({ mine: true, review: "changes" })), "attention", "changes requested")
+assert.equal(pullSection(pull({ mergeable: "conflicts" })), "attention", "conflicts with its base")
+assert.equal(pullSection(pull({ mergeable: "conflicts", checks: { passed: 0, failed: 0, running: 2, total: 2 } })), "attention", "a conflict needs a hand whatever the checks do")
+assert.equal(pullSection(pull({ mergeable: "behind" })), "attention", "branch rules want it brought up to date")
 assert.equal(pullSection(pull({})), "ready", "green and unreviewed is ready")
-assert.equal(pullSection(pull({ review: "approved" })), "ready")
+assert.equal(pullSection(pull({ review: "approved", mergeable: "clean" })), "ready")
 assert.equal(pullSection(pull({ checks: { passed: 0, failed: 0, running: 0, total: 0 } })), "ready", "no checks reported is ready")
+assert.equal(pullSection(pull({ mergeable: "blocked" })), "review", "green but held by branch rules waits on review")
 assert.equal(pullSection(pull({ checks: { passed: 1, failed: 0, running: 2, total: 3 } })), "checks")
+assert.equal(pullSection(pull({ checks: { passed: 1, failed: 0, running: 2, total: 3 }, mergeable: "blocked" })), "checks", "running checks come before a review")
 assert.equal(pullSection(pull({ checks: undefined })), "checks", "checks not read yet wait")
 assert.equal(pullSection(pull({ draft: true, mine: true, review: undefined })), "draft")
-assert.equal(pullSection(pull({ draft: true, reviewRequested: true })), "draft", "a draft asks nobody")
+assert.equal(pullSection(pull({ draft: true, reviewRequested: true, checks: failing })), "draft", "a draft asks nobody, failing or not")
 assert.equal(pullSection(pull({ state: "merged", closedAt: NOW })), "merged")
 assert.equal(pullSection(pull({ state: "closed", closedAt: NOW })), "closed")
+
+assert.equal(needsYou(pull({ reviewRequested: true })), true, "a review asked of them")
+assert.equal(needsYou(pull({ mine: true, mergeable: "conflicts" })), true, "theirs, conflicting")
+assert.equal(needsYou(pull({ mine: true, checks: failing })), true, "theirs, failing")
+assert.equal(needsYou(pull({ checks: failing })), false, "someone else's failing one needs attention, not them")
+assert.equal(needsYou(pull({ mine: true })), false, "theirs, ready")
+assert.equal(needsYou(pull({ mine: true, draft: true, checks: failing })), false, "a draft waits on nobody")
+
+assert.equal(boardMergeable("dirty"), "conflicts")
+assert.equal(boardMergeable("behind"), "behind")
+assert.equal(boardMergeable("blocked"), "blocked")
+assert.equal(boardMergeable("unstable"), "clean", "failing checks are the checks' to say")
+assert.equal(boardMergeable("unknown"), undefined, "still being worked out says nothing")
+assert.equal(boardMergeable(undefined), undefined)
 
 const listed = [
   pull({ number: 1, state: "merged", closedAt: NOW - 2 * DAY }),
@@ -53,14 +76,17 @@ const listed = [
   pull({ number: 6, updatedAt: NOW - MINUTE }),
   pull({ number: 7, reviewRequested: true }),
   pull({ number: 8, state: "closed", closedAt: NOW - DAY }),
+  pull({ number: 9, mergeable: "conflicts" }),
 ]
 const sections = pullSections(listed, NOW)
-assert.deepEqual(sections.map((section) => section.key), ["needs-you", "ready", "checks", "draft", "merged", "closed"], "fixed order, empty sections left out")
+assert.deepEqual(sections.map((section) => section.key), ["ready", "attention", "checks", "draft", "merged", "closed"], "next step's order, empty sections left out")
+assert.deepEqual(sections.map((section) => section.label), ["Ready to merge", "Needs attention", "Waiting on checks", "Draft", "Merged", "Closed"])
 assert.deepEqual(sections.find((section) => section.key === "ready")!.rows.map((row) => row.number), [6, 5], "most recently updated first")
+assert.deepEqual(sections.find((section) => section.key === "attention")!.rows.map((row) => row.number), [9, 7])
 assert.deepEqual(sections.find((section) => section.key === "merged")!.rows.map((row) => row.number), [1], "merged more than a week ago drops")
 assert.deepEqual(sections.filter((section) => section.folded).map((section) => section.key), ["merged", "closed"], "history folds")
-assert.deepEqual(boardReading(listed), { text: "1 needs you", attention: true })
-assert.deepEqual(boardReading(listed.filter((row) => !row.reviewRequested)), { text: "4 open", attention: false })
+assert.deepEqual(boardReading(listed), { text: "1 needs you", attention: true }, "a conflict on someone else's isn't theirs to count")
+assert.deepEqual(boardReading(listed.filter((row) => !row.reviewRequested)), { text: "5 open", attention: false })
 assert.equal(boardReading([]), undefined)
 
 const issues = issueSections([
@@ -144,6 +170,7 @@ const repositories = new Map<string, LocalRepository[]>([[
       if (path.startsWith("repos/acme/mako/pulls?state=closed")) return JSON.stringify([restPull(10, { state: "closed", merged_at: "2026-11-27T09:00:00Z", closed_at: "2026-11-27T09:00:00Z" })])
       if (path.includes("/check-runs")) return JSON.stringify({ total_count: 1, check_runs: [{ status: "completed", conclusion: path.includes("12121212") ? "failure" : "success" }] })
       if (path.includes("/reviews")) return "[]"
+      if (path === "repos/acme/mako/pulls/13") return JSON.stringify({ mergeable_state: "dirty", updated_at: "2026-11-27T11:00:00Z", head: { sha: "1".repeat(40) } })
       throw new Error(`unexpected ${path}`)
     },
   })
@@ -155,8 +182,12 @@ const repositories = new Map<string, LocalRepository[]>([[
   assert.deepEqual(read.pulls.map((row) => row.key).sort(), ["acme/mako#10", "acme/mako#12", "acme/mako#13"], "rows are keyed owner/name#n")
   const mine = read.pulls.find((row) => row.number === 12)!
   assert.equal(mine.mine, true, "the author is matched to the login without case")
-  assert.equal(pullSection(mine), "needs-you", "theirs is failing")
-  assert.equal(pullSection(read.pulls.find((row) => row.number === 13)!), "needs-you", "a review is asked of them")
+  assert.equal(pullSection(mine), "attention", "theirs is failing")
+  assert.equal(needsYou(mine), true)
+  assert.equal(mine.mergeable, undefined, "a failing one isn't asked whether it merges")
+  const asked = read.pulls.find((row) => row.number === 13)!
+  assert.equal(pullSection(asked), "attention", "a review is asked of them")
+  assert.equal(asked.mergeable, "conflicts", "a green one is asked whether it merges")
   assert.equal(read.pulls.find((row) => row.number === 10)!.state, "merged")
   const codes = multiRepositoryKeys(read.projects)
   assert.equal(rowCode(mine, codes), "mako#12", "two repositories in the project, so the repository is named")
@@ -185,6 +216,9 @@ const repositories = new Map<string, LocalRepository[]>([[
       return JSON.stringify({ total_count: 1, check_runs: [{ status: running ? "in_progress" : "completed", conclusion: running ? null : "success" }] })
     }
     if (path.includes("/reviews")) return "[]"
+    const number = /\/pulls\/(\d+)$/.exec(path)?.[1]
+    // Pull request 5's merge state takes GitHub a few minutes to work out.
+    if (number) return JSON.stringify({ mergeable_state: number === "5" && now < NOW + 3 * MINUTE ? "unknown" : "clean", updated_at: "2026-11-27T11:00:00Z", head: { sha: number.repeat(40).slice(0, 40) } })
     throw new Error(`unexpected ${path}`)
   }
   const reader = new GitHubReads({
@@ -223,9 +257,14 @@ const repositories = new Map<string, LocalRepository[]>([[
   const lists = sent.filter((each) => each.path.includes("pulls?state=")).length
   const checks = sent.filter((each) => each.path.includes("/check-runs")).length
   const reviews = sent.filter((each) => each.path.includes("/reviews")).length
-  console.log(`polling budget, 30 min, 2 repositories, 5 open: ${sent.length} requests (${fresh} full answers, ${sent.length - fresh} unchanged 304s): ${lists} lists, ${checks} check reads, ${reviews} review reads`)
-  assert.ok(sent.length <= 60, `at most two requests a minute for two repositories (${sent.length})`)
-  assert.ok(fresh <= 16, `few full answers: unchanged lists come back 304 (${fresh})`)
+  const merges = sent.filter((each) => /\/pulls\/\d+$/.test(each.path)).length
+  console.log(`polling budget, 30 min, 2 repositories, 5 open: ${sent.length} requests (${fresh} full answers, ${sent.length - fresh} unchanged 304s): ${lists} lists, ${checks} check reads, ${reviews} review reads, ${merges} merge reads`)
+  assert.ok(sent.length - merges <= 60, `at most two requests a minute for two repositories, merge states aside (${sent.length - merges})`)
+  assert.equal(merges, 4 * 3 + 5, "a green pull request's merge state is read once and every ten minutes after; an unknown one again on the next lists until GitHub knows")
+  assert.deepEqual(read.pulls.filter((row) => row.state === "open").map((row) => [row.number, row.mergeable ?? null]).sort(), [[1, "clean"], [2, "clean"], [3, null], [4, "clean"], [5, "clean"]], "a draft isn't asked")
+  const freshMerges = sent.filter((each) => each.status === 200 && /\/pulls\/\d+$/.test(each.path)).length
+  assert.ok(fresh - freshMerges <= 16, `few full answers: unchanged lists come back 304 (${fresh - freshMerges})`)
+  assert.equal(freshMerges, 4 + 1, "a merge state asked again unchanged comes back 304: one full answer each, and one when GitHub worked it out")
   assert.equal(reviews, 4, "reviews are read once per pull request that isn't a draft, while it doesn't move")
   assert.ok(checks <= 4 + 6, `a head's checks are read again only while they run (${checks})`)
   assert.ok(sent.filter((each) => each.path.includes("pulls?state=closed")).length <= 2 * 4, "recently closed is read every ten minutes")

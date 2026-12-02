@@ -367,6 +367,11 @@ export const ListedSessionSchema = ReportedSessionSchema.extend({
   fins: z.array(ListedFinSchema).min(1).max(LISTED_FINS).optional().catch(undefined),
   /** Read leniently too: an Apex a newer build says in a way this one can't read is passed over, never the row. */
   apex: ListedApexSchema.optional().catch(undefined),
+  /**
+   * A cloud Thread's Session whose machine runs on one of the person's own machines (its slots) rather than the cloud's:
+   * that device's ID, as the account placed it. Absent for the cloud's, and from a cloud before it.
+   */
+  placedOn: z.uuid().optional().catch(undefined),
 }).strip()
 export type ListedSession = z.infer<typeof ListedSessionSchema>
 

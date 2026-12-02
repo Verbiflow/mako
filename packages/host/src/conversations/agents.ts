@@ -14,7 +14,7 @@ import type { AgentToolRole, WaitSubscription } from "../contracts/agent-tools.j
 import type { Waiting } from "../contracts/notifications.js"
 import { finMovedText, finResumedText, worktreeRemadeText, worktreeRemadeWords } from "../contracts/resume-account.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
-import { isLimitAsk, limitNoticeId, limitNoticeLine, limitNoticeWords, movedLine, movedWords, outOfAccountsLine, placeKey, stepKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackStep, type FinMove } from "../contracts/fin-fallback.js"
+import { isLimitAsk, limitNoticeId, limitNoticeLine, limitNoticeWords, movedLine, movedWords, outOfAccountsLine, placeKey, sameReset, stepKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackStep, type FinMove } from "../contracts/fin-fallback.js"
 import { errorMessage } from "../base/error-message.js"
 import { insideOf, under, within } from "../base/path-style.js"
 import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } from "../contracts/fin-overlap.js"
@@ -123,6 +123,8 @@ import {
   type AgentsListInput,
   type AgentsListed,
   type AgentsListResult,
+  type AgentsStatusInput,
+  type AgentsStatusResult,
   type AgentsReadInput,
   type AgentsReadResult,
   type AgentsReportInput,
@@ -159,7 +161,8 @@ import { agentWords, answerText, COLLIDE_FILES, collisionLine, sharingWords, FOC
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import type { FinAtWork } from "./fin-cost-sampler.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
-import { resetWords, type HarnessLimit } from "../contracts/account-usage.js"
+import { resetWords, type BillingRoute, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
+import { conversationBuckets, harnessRow, spendOf, statusAnswer, type Price, type SpendBucket, type StatusFinFacts } from "./agent-status.js"
 import { signInPause, signInResuming } from "../contracts/sign-in-hold.js"
 import { FIN_LIMIT, finPolicyNote, placeFull, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
 import { AFTER_LIMIT, ASK_OPTIONS, type FinAsk, type NativeAgent } from "../contracts/native-agents.js"
@@ -203,7 +206,7 @@ import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/
 import { CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
 import { TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
-import { ApexFinCallSchema } from "@mako/protocol/apex-cloud"
+import { ApexFinCallSchema, type ApexFinCall } from "@mako/protocol/apex-cloud"
 import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAddressee, apexMailRefusalText, apexMailChainAfter, apexMailIdOf, type ApexMail, type ApexMailAnswer, type ApexMailChain, type ApexMailKind, type ApexMailRefusal } from "@mako/protocol/apex-mail"
 import { agoWords, ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, sentBackMail, type AccountApex, type MailAccount } from "./apex-mail.js"
 import { mailWords } from "../contracts/apex-mail-words.js"
@@ -457,6 +460,13 @@ export interface AgentsDeps {
   catalogOf?(harness: string): readonly SessionModel[] | undefined
   /** `harness`'s account in use when it's at its limit (`HarnessAccounts.limited`); undefined while it has room. */
   limited?(harness: string): Promise<HarnessLimit | undefined>
+  /**
+   * `harness`'s account in use, or `account` (one a conversation is pinned to), as memory holds it (`HarnessAccounts.heldStanding`):
+   * how it's billed and its last reading of limits. Never a read of its usage; `agents_status` says it has none without it.
+   */
+  standing?(harness: string, account?: string): Promise<HarnessStanding>
+  /** What tokens of `model` cost at API prices where the harness said no cost (`priceEstimate`); undefined for a model with no price. */
+  price?: Price
   /** The harnesses in the person's order (Settings › Models), most preferred first: where a Fin goes when its Apex's harness is at its limit. */
   harnessOrder?(): Promise<readonly string[]>
   /** The person's rules for which work goes to which harness and model (Settings › Fins). */
@@ -470,7 +480,7 @@ export interface AgentsDeps {
   connections?(harness: string): Promise<readonly FallbackConnection[]>
   /** Whether `harness`'s session goes on under another account (`ProviderLiveDriver.accountContinuation`). */
   accountContinuation?(harness: string): AccountContinuation | undefined
-  /** When a plan runs out mid-work (`RunOut`, Settings › Fins); absent, continue. */
+  /** When a plan runs out mid-work (`RunOut`, Settings › Models); absent, continue. */
   runOut?(): RunOut
   budget?: Partial<TreeBudget>
   /** How many of the person's Fins run at once on this device, every tree's: its capacity or their own number (`FinCapacity`); `FIN_LIMIT` without it. */
@@ -504,6 +514,11 @@ export interface AgentsDeps {
   mail?: MailAccount
   /** The person's Apexes the account lists on other devices and in the cloud (`AccountApex`); none without it. */
   accountApexes?(): readonly AccountApex[]
+  /**
+   * The grant this device gave a cloud Apex for a relayed call on its Fin here (`DeviceTrustHost.check`), under the
+   * person's protection mode; written down in Settings › Devices either way. Absent, nothing is checked.
+   */
+  relayedTrust?(call: ApexFinCall, label: string): Promise<{ run: true } | { run: false; refusal: string; why: string }>
   /** That list read again where it's read over the network (a cloud machine's), before a send or a list needs it. */
   readAccountApexes?(): Promise<void>
   /** The Git remote `cwd`'s repository is a checkout of (its `origin`), which a Fin placed elsewhere works in a checkout of; undefined for a folder with none. */
@@ -602,8 +617,6 @@ function waitsOnLimit(request: LiveRequest): boolean {
 
 /** A notice gathers what one limit does across its tree for this long, so it says it all at once. */
 const NOTICE_GATHER_MS = 3_000
-/** A notice's only answer. */
-const SEEN_OPTIONS = [{ label: "Got it" }]
 
 /** A notice gathering what a limit does to its tree: kept in the store, this is only its time to go. */
 interface LimitEpisode {
@@ -1037,7 +1050,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly backs = new Map<string, NodeJS.Timeout | "due">()
   /** Each stacked Fin's base tip it was last told of (`baseMoved`): told once a tip. */
   private readonly baseTold = new Map<string, string>()
-  /** Fins whose wait the person was asked about this episode (`askLimit`): asked once, however often their snapshot moves. */
+  /** Fins held for their reset this episode (`holdLimit`): on its notice once, however often their snapshot moves. */
   private readonly limitAsked = new Set<string>()
   /** The waits for a limit a move of this host is taking now (`limitMove`). */
   private readonly moving = new Set<string>()
@@ -2396,7 +2409,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (cloudAway) {
       // Sent from its first call to the account: from here a reservation may exist, so a stop must ask the account.
       this.keepAway(op, (away) => ({ ...away, sent: away.sent ?? this.now() }))
-      const made = await this.makeCloud(op, cloudAway, harness)
+      const made = await this.makeCloud(op, cloudAway, harness, apex.thread)
       if (!("folder" in made)) return made
       folder = made.folder
       if (start.cancelled) return this.refuse(op, "conflict", `Its ${APEX_WORD} stopped it before it started.`)
@@ -2452,7 +2465,8 @@ export class Agents implements AgentOperations, ConversationChildren {
    * step, never a second reservation, Thread or machine: reserved, then made into its cloud Thread on its own machine,
    * whose folder its committed source is prepared in. A lost answer keeps the start's row, asked again under its op.
    */
-  private async makeCloud(op: string, away: CloudAway, harness: string): Promise<AgentsStartResult | { folder: string }> {
+  /** `apex`: the Apex's Thread, which the account keeps for the Fin's machine, so a grant for the Apex serves its Fin there. */
+  private async makeCloud(op: string, away: CloudAway, harness: string, apex: string): Promise<AgentsStartResult | { folder: string }> {
     const cloud = this.deps.cloudFins
     if (!cloud) return this.refuse(op, "place-unavailable", `${upper(FIN_WORD)}s don't start in the cloud from this device now. Leave place out to start it here.`)
     const lost = (step: string, why: string) => {
@@ -2468,7 +2482,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!reserved.ok) return this.refuse(op, cloudRefusal(reserved.reason), cloudWords(reserved.reason))
     let made: CloudFinPlaced
     try {
-      made = await cloud.start({ ...away.start, repository: away.repository, harness })
+      made = await cloud.start({ ...away.start, repository: away.repository, harness, ...(reserved.limits.apexes && { apex }) })
     } catch (error) {
       return lost("start", errorMessage({ error }))
     }
@@ -3031,6 +3045,132 @@ export class Agents implements AgentOperations, ConversationChildren {
         else if (strip.under) strips.push({ ...strip, place: where })
       }
     }))
+  }
+
+  /**
+   * `agents_status`: the Apex's work in one read (`AgentsStatus`), from what this host holds: each Fin's state and row as
+   * the list reads them, the Shiver's spend from the conversations in memory (and a harness's own totals for one that
+   * isn't), and each harness's account as its last reading left it (`AgentsDeps.standing`). No journal is read in, no
+   * transcript read and no provider asked: a conversation memory doesn't hold is counted in `spend.unread`.
+   */
+  async status(caller: AgentCaller, input: AgentsStatusInput): Promise<AgentsStatusResult> {
+    const apex = this.apexOf(caller)
+    if ("refused" in apex) return apex
+    const store = this.store()!
+    const now = this.now()
+    const live = this.deps.live
+    const fins: StatusFinFacts[] = []
+    for (const edge of store.edges().children(apex.thread)) {
+      const state = this.stateOf(edge)
+      const reading = this.childReading(edge)
+      const latest = this.latestOf(edge.child)
+      const pulls = this.openPRsOf(edge)
+      const harness = reading.harness ?? this.harnessOf(edge)
+      const limit = state.kind === "working" ? this.limitWaitOf(reading.conversation, harness, now) : undefined
+      const runsOn = reading.runsOn ? finTuningLine(reading.runsOn) : reading.model ?? edge.asked.model
+      fins.push({
+        name: edge.name,
+        state,
+        harness,
+        ...(runsOn && { runsOn }),
+        ...(edge.placed && edge.asked.place && { where: edge.asked.place }),
+        startedAt: edge.createdAt,
+        ...(state.kind === "working" && reading.quiet && { quietSince: reading.quiet.since }),
+        ...(latest && { report: { status: latest.status, ...(latest.unfinished && { unfinished: true as const }), line: latest.unfinished ? latest.summary.split("\n", 1)[0]! : reportPhase(latest) ?? latest.summary.split("\n", 1)[0]!, at: latest.at } }),
+        ...(pulls.length && { prs: pulls }),
+        ...(limit && { limit }),
+      })
+    }
+    for (const { placeholder, queued } of this.heldFor(apex.thread))
+      fins.push({ name: placeholder.name, state: { kind: "queued", ...queued }, harness: placeholder.asked.harness ?? this.harnessOf(placeholder), ...(placeholder.asked.model && { runsOn: placeholder.asked.model }), startedAt: placeholder.createdAt })
+
+    // What the Shiver spent: the Apex's Thread and every Thread under it, each by the conversations it ran here.
+    const threads: { thread: string; placed: boolean; name?: string }[] = [{ thread: apex.thread, placed: false }]
+    const visit = (parent: string, depth: number) => {
+      if (depth > 64) return
+      for (const edge of store.edges().children(parent)) {
+        threads.push({ thread: edge.child, placed: Boolean(edge.placed), ...(parent === apex.thread && { name: edge.name }) })
+        visit(edge.child, depth + 1)
+      }
+    }
+    visit(apex.thread, 0)
+    const conversations = threads.map((each) => ({ ...each, conversations: each.placed ? [] : this.conversationsOfThread(each.thread) }))
+    // Each harness's account as memory holds it, read once for each account a conversation here is pinned to.
+    const standings = new Map<string, Promise<HarnessStanding>>()
+    const standing = (harness: string, account?: string) => {
+      const key = `${harness}\u0000${account ?? ""}`
+      let found = standings.get(key)
+      if (!found) {
+        found = this.deps.standing?.(harness, account).catch((): HarnessStanding => ({ route: "unknown" })) ?? Promise.resolve({ route: "unknown" as const })
+        standings.set(key, found)
+      }
+      return found
+    }
+    const routes = new Map<string, BillingRoute>()
+    for (const { conversations: owned } of conversations)
+      for (const conversation of owned) {
+        const harness = live.session(conversation)?.harness
+        if (!harness) continue
+        const pinned = live.pinnedAccount(conversation, harness)
+        routes.set(`${conversation}\u0000${harness}`, (await standing(harness, pinned)).route)
+      }
+    const routeIn = (conversation: string) => (harness: string) => routes.get(`${conversation}\u0000${harness}`) ?? "unknown"
+    const spent: SpendBucket[][] = []
+    let unread = 0
+    let counted = 0
+    for (const each of conversations) {
+      if (each.placed) {
+        unread += 1
+        continue
+      }
+      const buckets = each.conversations.map((conversation) => {
+        const held = live.held(conversation)
+        return conversationBuckets(held, live.session(conversation), routeIn(conversation), this.deps.price, now, held && settingsIn(held)?.model)
+      })
+      if (!buckets.length || buckets.some((bucket) => bucket === undefined)) unread += 1
+      else counted += 1
+      const held = buckets.flatMap((bucket) => (bucket ? [bucket] : []))
+      spent.push(...held)
+      if (each.name !== undefined) {
+        const fin = fins.find((candidate) => candidate.name === each.name)
+        const total = held.flat()
+        if (fin && total.length) fin.spent = { usd: total.reduce((sum, bucket) => sum + bucket.usd, 0), tokens: total.reduce((sum, bucket) => sum + bucket.tokens, 0) }
+      }
+    }
+
+    // Each harness the Apex and its Fins run on, with how much its account has left.
+    const apexHarness = apex.conversation ? live.session(apex.conversation)?.harness : undefined
+    const used = new Map<string, number>()
+    if (apexHarness) used.set(apexHarness, 0)
+    for (const fin of fins) {
+      if (fin.where || fin.harness === "unknown") continue
+      // At work: running here, not waiting out its limit's reset.
+      const working = (fin.state.kind === "working" || fin.state.kind === "starting") && !fin.limit ? 1 : 0
+      used.set(fin.harness, (used.get(fin.harness) ?? 0) + working)
+    }
+    const harnesses = await Promise.all([...used].map(async ([harness, working]) => harnessRow(harness, await standing(harness), working, now)))
+
+    const tree = this.treeCounts(this.rootOf(apex.thread))
+    const limit = this.placeLimit(HERE)
+    const atWork = fins.some((fin) => fin.state.kind === "working" || fin.state.kind === "starting" || fin.state.kind === "queued")
+    // What its Apex must answer: reading on is then what it should do, not ending its turn.
+    const asks = fins.some((fin) => (fin.state.kind === "blocked" && fin.state.on !== "person") || (fin.state.kind === "ended" && fin.state.decision?.on === "lead"))
+    return statusAnswer({
+      fins,
+      room: { tree: { running: tree.running, of: this.budget.running }, ...(limit.place === "device" && { here: { working: this.working(HERE), of: limit.atOnce } }) },
+      spend: { models: spendOf(spent), threads: counted, unread },
+      harnesses,
+      ...(apex.conversation && !apex.away && { context: live.session(apex.conversation)?.usage }),
+      ...(atWork && !asks && { next: AFTER_LIST }),
+    }, input.detail === true, now)
+  }
+
+  /** What a working Fin waits on when its turn only waits out its harness's usage limit: nothing of it runs till the reset. */
+  private limitWaitOf(conversation: string | undefined, harness: string, now: number): string | undefined {
+    if (!conversation || this.deps.live.atWork(conversation)) return undefined
+    const reset = this.deps.live.held(conversation)?.requests.find((request) => waitsOnLimit(request))
+    const until = reset?.retry?.until ?? reset?.retry?.at
+    return reset ? `${this.deps.harnessLabel(harness)}'s usage limit${until ? ` resets ${resetWords(until, now)}` : ""}` : undefined
   }
 
   async read(caller: AgentCaller, input: AgentsReadInput): Promise<AgentsReadResult> {
@@ -3604,6 +3744,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!args.success) return { refused: "conflict", why: `That ${channel} isn't one this host reads: ${z.prettifyError(args.error)}` } satisfies AgentRefused
     const [caller, asked] = args.data
     if (caller.kind !== "apex") return { refused: "access", why: `A relayed call is an ${APEX_WORD}'s.` } satisfies AgentRefused
+    // The grant this device gave that Apex: held under the person's protection mode before anything here moves.
+    const named = this.deps.accountApexes?.().find((apex) => apex.thread === read.data.caller.thread)?.name
+    const trusted = await this.deps.relayedTrust?.(read.data, named ? `${APEX_PREFIX}${named}` : `an ${APEX_WORD} in the cloud`)
+    if (trusted && !trusted.run) return { refused: "access", why: `This device refused it (${trusted.refusal}): ${trusted.why}` } satisfies AgentRefused
     this.relayedCallers.add(caller)
     switch (channel) {
       case "mako:agents-list":
@@ -3810,9 +3954,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     const conversation = this.conversationOf(root)
     const held = conversation ? this.noticeWaits(conversation, notice.id) : []
     const first = held.map(({ wait }) => wait.retry!).sort((a, b) => (a.until ?? a.at) - (b.until ?? b.at))[0]
+    // Shown only while work waits on it: what moved or stopped is the transcript's line, which asks nothing of anyone.
+    if (!first) return undefined
     return { id: notice.id, line: notice.line, harness: notice.harness,
-      ...(first && { waiting: { count: held.length, at: first.until ?? first.at, resets: first.until !== undefined,
-        version: namedUuid(held.map(({ edge, wait }) => `${edge.parent}:${edge.child}:${edge.op}:${edge.asked.access}:${wait.id}`).sort().join("|")) } }) }
+      waiting: { count: held.length, at: first.until ?? first.at, resets: first.until !== undefined,
+        version: namedUuid(held.map(({ edge, wait }) => `${edge.parent}:${edge.child}:${edge.op}:${edge.asked.access}:${wait.id}`).sort().join("|")) } }
   }
 
   /** Only current, local, Mako-owned usage waits in this exact tree episode. Closed/Stop/external work never joins. */
@@ -3826,7 +3972,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const heldIn = this.conversationOf(edge.child)
       if (!heldIn || !edge.asked.access || edge.closedAt !== undefined || (edge.run && !edge.run.ended) || this.inTurn(heldIn)) return []
       if (this.deps.live.session(heldIn)?.harness !== notice.harness) return []
-      const wait = this.deps.live.held(heldIn)?.requests.find(request => waitsOnLimit(request) && request.retry?.until === notice.until)
+      const wait = this.deps.live.held(heldIn)?.requests.find(request => waitsOnLimit(request) && sameReset(request.retry?.until, notice.until))
       return wait ? [{ edge, conversation: heldIn, wait, mark: this.deps.live.stopMark(heldIn) }] : []
     })
   }
@@ -3891,13 +4037,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const placed = store?.journalPlacement(conversation)
     if (!store || !placed || !store.edges().children(placed.thread).length) return undefined
     if (this.frontOf(placed.thread, placed.session) !== conversation) return undefined
-    // A Fin's own question comes before a limit's notice, and a notice whose Fins wait for the reset by themselves asks
-    // nothing of the person at all: the same order and the same skip as the renderer's `personAsks`/`finAskLine`.
-    const notice = placed.thread === this.rootOf(placed.thread) ? this.standingNotice(placed.thread) : undefined
-    const seen = notice && !this.noticeWaits(conversation, notice.id).length ? notice : undefined
-    const asked = this.treeAsk(store, placed.thread)
-    if (asked) return seen ? { ...asked, more: asked.more + 1 } : asked
-    return seen && { fin: ThreadIdSchema.parse(seen.fin), name: "Usage", line: seen.line, ask: { kind: "report", id: seen.id, options: SEEN_OPTIONS }, more: 0 }
+    // A limit's notice asks nothing of the person: what moved is a line of the transcript, and what waits for the reset
+    // goes on by itself, with the next place a press away. The same skip as the renderer's `personAsks`/`finAskLine`.
+    return this.treeAsk(store, placed.thread)
   }
 
   /** The first of the person's asks under `thread`, a Fin's own, and how many more: `walkAsks`, kept while its tree stands. */
@@ -5244,7 +5386,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const label = this.deps.harnessLabel(asked)
     const until = limit.until ?? undefined
     const spent = this.spentWords(asked, limit)
-    const switchTo = limit.instead ? `${limit.instead}, another ${label} account, has room: the person can switch to it in Settings › Agents.` : ""
+    const switchTo = limit.instead ? `${limit.instead}, another ${label} account, has room: the person can switch to it in Settings › Agents & accounts.` : ""
     const next = await this.nextHarness(asked, tier, input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined))
     if (input.harness !== undefined || input.model !== undefined || !next) {
       const elsewhere = next ? `Leave harness and model out to start it on ${this.deps.harnessLabel(next)}, the person's next harness, or name another.` : "No other harness here has room either."
@@ -5922,12 +6064,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     const requests = this.deps.live.held(conversation)?.requests ?? []
     const wait = requests.find((request) => waitsOnLimit(request) && (ended ? request.continues?.requestId === ended.id : request.continues === undefined))
     // Whether Fins move on is the person's setting, read from its file: asked only of a Fin that waits on a limit, not
-    // at every batch of every Fin. Under ask, the person hears it once for the episode; under wait, nothing is said.
+    // at every batch of every Fin. Under wait or ask it waits, and its tree's one notice says so with the reset.
     if (!wait || this.moving.has(wait.id)) return false
     const origin = wait.continues ? requests.find((request) => request.id === wait.continues!.requestId) : wait
     if (!origin || origin.actor?.kind === "person") return false
     if (!moves.on()) {
-      if (moves.runOut() === "ask") this.askLimit(edge, conversation, wait)
+      this.holdLimit(edge, conversation, wait)
       return false
     }
     const harness = this.deps.live.session(conversation)?.harness
@@ -6095,12 +6237,15 @@ export class Agents implements AgentOperations, ConversationChildren {
       // the wait back leaves no trace of it.
       const decided = () => claimed !== undefined && !stoppedSince() && (!chosen || chosen.valid()) && this.stillDecided(conversation, thread, claimed, wait?.id)
       let worded = false
-      const retire = (why: string): undefined => {
+      const retire = (why: string, landed = true): undefined => {
         // Only what the move wrote is its to take back: words edited since stand.
         if (wait && said !== undefined && worded) this.deps.live.rewordWaiting(conversation, wait.id, said, wait.text, wait.displayText)
         moved = store.finishFinMove(thread, this.generation, "retired")
         hostLog("agents", "a move was retired", { thread, harness, why })
         report()
+        // A switch that didn't land leaves the Fin waiting for its reset: its tree's notice says so, with the next place
+        // a press away, rather than nothing until the reset. A Stop or a person's own turn decided otherwise: it's theirs.
+        if (!landed && edge && wait && !chosen && !this.stopped) this.holdLimit(edge, conversation, wait)
       }
       if (decided() && wait && said !== undefined) worded = this.deps.live.rewordWaiting(conversation, wait.id, wait.text, said)
       if (!decided() || (said !== undefined && !worded)) return retire("what it was decided on no longer holds")
@@ -6112,7 +6257,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const switching = snapshot.control?.transfers.some((transfer) => transfer.input.id === id && unsettled(transfer))
       const settled = switching ? await this.deps.live.switchSettled(id) : undefined
       if (this.stopped) return
-      if (settled && settled.state.kind !== "accepted") return retire(settled.state.kind === "failed" ? settled.state.error : settled.state.kind)
+      if (settled && settled.state.kind !== "accepted") return retire(settled.state.kind === "failed" ? settled.state.error : settled.state.kind, false)
       const rerouted = edge && (store.rerouteEdge(edge.child, { from: harness, ...(until !== undefined && { until }), ...(from && { account: from.label }), to: step, at: now, line }) ?? edge)
       moved = store.finishFinMove(thread, this.generation, { visited: [placeKey(place), stepKey(step)] })
       if (until !== undefined) this.keepBack(thread, { harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }), words: step.why === "harness" || !from ? label(harness) : `${label(harness)} (${from.label})`, to: stepKey(step), until })
@@ -6144,10 +6289,12 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * Under ask (`RunOut`), a Fin held by its plan's limit is the person's to decide: its tree's one notice for the
-   * episode says so, with the next place to continue on and Wait (`LimitNoticeRow`). Asked once per Fin and wait.
+   * A Fin that waits for its plan's reset: under wait or ask (`RunOut`), or when the move Mako made for it under
+   * continue didn't land. Its tree's one notice for the episode says when the reset is, that it goes on by itself then,
+   * and the next place a press takes it to now (`LimitNoticeRow`): that press is the person's whole answer. Once per
+   * Fin and wait.
    */
-  private askLimit(edge: ThreadParent, conversation: string, wait: LiveRequest): void {
+  private holdLimit(edge: ThreadParent, conversation: string, wait: LiveRequest): void {
     const key = `${edge.child}:${wait.id}`
     const harness = this.deps.live.session(conversation)?.harness
     if (!harness || this.limitAsked.has(key)) return
@@ -6175,7 +6322,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     const now = this.now()
     const id = this.limits.get(root)?.id ?? limitNoticeId(limit, now)
     const first = { id, fin, harness, line: "", at: now, ...(until !== undefined && { until }), gathering: { ...(account && { account }), moved: [], stopped: 0 } }
-    if (!store.gatherLimitNotice(root, first, to, apex, held)) return false
+    if (!store.gatherLimitNotice(root, first, to, apex, held)) {
+      // Said already, and put away when nothing waited on it: a Fin that waits now brings it back, with the reset.
+      if (held && store.standLimitNotice(root, id)) this.noticeChanged(store.edges().of(store.limitNotice(root)?.fin ?? fin))
+      return false
+    }
     this.gatherNotice(root, id)
     return true
   }
@@ -6209,9 +6360,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     const words = limitNoticeWords({ harness, ...(account && { account }), ...(until !== undefined && { until }), ...(apex && { apex }), moved, stopped, ...(paused && { paused }), waiting }, (name) => this.deps.harnessLabel(name), now)
     const line = limitNoticeLine(words)
     if (!store.sayLimitNotice(root, id, line)) return
-    hostLog("agents", "a limit's notice", { root, harness, moved: moved.length, stopped })
+    // `moved` counts Fins: an Apex's own move is `apex`, so one that moved alone logs moved=0.
+    hostLog("agents", "a limit's notice", { root, harness, moved: moved.length, ...(apex && { apex }), stopped, paused: paused ?? 0 })
     // One a host came back to past its reset is no news: it's kept as said, so the episode isn't said again.
     if (conversation && (until === undefined || until > now)) this.deps.live.recordNote(conversation, words.ran, words.did)
+    // What moved or stopped is that line alone: nothing waits for the person to see it. A Fin that waits keeps it up.
+    if (!paused && !stopped && !(conversation && this.noticeWaits(conversation, id).length)) store.seeLimitNotice(root, id)
     // Its end first: a reset that falls between them leaves no timer to say so.
     this.endNotice(root)
     this.noticeChanged(store.edges().of(fin))
@@ -6273,7 +6427,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const store = this.store()
     const placed = store?.journalPlacement(conversation)
-    if (!store || !placed || store.edges().of(placed.thread) || this.moves?.on()) return undefined
+    if (!store || !placed || store.edges().of(placed.thread)) return undefined
+    // Under continue Mako moves it by itself; only a move of its that didn't land leaves the press to the person.
+    if (this.moves?.on()) {
+      const wait = this.deps.live.held(conversation)?.requests.find(waitsOnLimit)
+      if (!wait || !store.finTurn(placed.thread)?.handled.includes(wait.id)) return undefined
+    }
     return this.nextForWait(conversation, this.tierOfConversation(conversation) ?? "ask", [])
   }
 
@@ -8353,7 +8512,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const intents = new Map(edges.map((edge) => [edge.child, this.intentOf(edge)]))
     const limit = await this.limitOf(input.harness)
     if (limit) {
-      const instead = limit.instead ? ` ${limit.instead}, another ${this.deps.harnessLabel(input.harness)} account, has room: the person can switch to it in Settings › Agents.` : ""
+      const instead = limit.instead ? ` ${limit.instead}, another ${this.deps.harnessLabel(input.harness)} account, has room: the person can switch to it in Settings › Agents & accounts.` : ""
       return this.refuse(op, "limited", `${this.spentWords(input.harness, limit)}, so a ${FIN_WORD} moved there would stop at once.${instead} Name another harness, or move it after the reset.`)
     }
     if (!input.all) {

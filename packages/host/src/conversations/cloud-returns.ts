@@ -17,7 +17,7 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { ThreadFileHistory } from "@mako/protocol"
-import { applyMoveCheckpoint, captureMoveCheckpoint, mergeReturned, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CheckpointTrees, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { applyMoveCheckpoint, captureMoveCheckpoint, mergeReturned, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type CheckpointTrees, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -174,7 +174,11 @@ export type CloudReturnsOptions = {
   /** The mode a session ran in, remembered here as the session's (`SessionMemory.remember`), so it resumes in it. */
   rememberMode?(harness: string, nativeId: string, modeId: string): void
   /** A journal here for a conversation begun in the cloud, from its records written back at `path`. */
-  capture(conversationId: string, path: string): Promise<void>
+  /**
+   * `within`: the Thread's folder here. A conversation begun on a machine whose folder isn't this Mac's (a slot on one
+   * of the person's own machines) names that machine's folder in its records: it goes on here in the Thread's.
+   */
+  capture(conversationId: string, path: string, within: string): Promise<void>
   step(conversationId: string, move: string, step: ThreadReturnStep): void
   /** Where a Thread's files outside its worktree wait, when the person changed them here meanwhile: `<data root>/cloud/outside`. */
   outside?: string
@@ -185,6 +189,8 @@ export type CloudReturnsOptions = {
   followed?: { laid(cloudThread: string, path: string): Promise<MoveCheckpoint | undefined>; forget(cloudThread: string): Promise<void> }
   /** This Mac's journal takes the Thread's file history from the cloud (`Attribution.carryThreadHistory`); false while it isn't open. */
   carryHistory?(history: ThreadFileHistory): Promise<boolean>
+  /** This Mac takes the Thread's notes files as the cloud kept them (`Apexes.adoptNotes`): its plan and rules came back with it. */
+  carryNotes?(thread: string, notes: CarriedNotes): void
   /** The owner of the Thread's worktree writes, which the follow writes through too: every write here is one of its. */
   worktrees: CloudWorktrees
 }
@@ -476,7 +482,7 @@ export class CloudReturns {
         for (const session of plan.sessions) {
           if (!session.begun) continue
           if (!session.path) throw new Error(`the records of ${session.harness}'s session ${session.nativeId} came back with no path`)
-          await this.#options.capture(session.conversationId, session.path)
+          await this.#options.capture(session.conversationId, session.path, plan.folder)
         }
         await heard(this.#account().finishReturn(plan.cloudThread, plan.move))
         await dropKept(plan.kept)
@@ -762,6 +768,8 @@ export class CloudReturns {
         : { placed: [], removed: [], waiting: [], unsent: [], failed: [] }
       if (done.failed.length) hostWarn("returns", "files outside the worktree didn't come back to their places", { move: plan.move, failed: done.failed.map((each) => `${each.path}: ${each.why}`).join("; ").slice(0, 2_000) })
       const history = carried?.history ? (await this.#options.carryHistory?.(carried.history)) ?? false : undefined
+      // Its plan and rules as the cloud left them; a machine from before carries none, and those here stand.
+      if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files })
       const mine = landed.find((each) => each.mine)?.mine
       const apart = done.waiting.length + done.unsent.length > 0
       const outside: ReturnLanded["outside"] = {

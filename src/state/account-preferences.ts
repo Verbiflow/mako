@@ -3,17 +3,20 @@ import type { PreferenceValues } from "@mako/host/contracts/preferences"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { prefsStore, setPref, type Prefs } from "@/state/prefs"
 import { applyProjectOrder } from "@/state/project-order"
+import { applyProjectIcons } from "@/state/repo-avatars"
+import { applyModelOrder } from "@/state/model-order"
+import { NO_APEX_PLACES } from "@mako/host/contracts/apex-places"
 
 /**
  * The preferences that follow the person's account (`contracts/preferences.ts`) as this window shows them. The host
  * keeps them for the account; this window applies what it says and hands it the person's changes: the theme, the
  * keyboard's chords and each harness's model defaults, chosen here, are every window's and every Mac's, the web app's
- * and the phone's too, and so is the order the rail's projects were dragged to.
+ * and the phone's too, and so are the order the rail's projects were dragged to and the Apexes' folders.
  */
 
 /** One preference this window keeps in its own prefs and the account keeps for every device. */
 type Followed = {
-  name: "theme" | "keybindings" | "models.defaults"
+  name: "theme" | "keybindings" | "models.defaults" | "rail.apexes"
   read: () => JsonValue
   apply: (values: PreferenceValues) => void
   /** Whether this window's value is the person's to offer the account: an empty one is Mako's defaults. */
@@ -39,6 +42,13 @@ const FOLLOWED: Followed[] = [
     apply: (values) => values["models.defaults"] !== undefined && setIfChanged("providerSettings", values["models.defaults"]),
     chosen: () => Object.keys(prefsStore.get().providerSettings).length > 0,
   },
+  {
+    // The rail's Apex folders, their order and the sort: kept here too, so a window reads them before the host answers.
+    name: "rail.apexes",
+    read: () => prefsStore.get().railApexes,
+    apply: (values) => values["rail.apexes"] !== undefined && setIfChanged("railApexes", values["rail.apexes"]),
+    chosen: () => JSON.stringify(prefsStore.get().railApexes) !== JSON.stringify(NO_APEX_PLACES),
+  },
 ]
 
 /** What the host said last of each, as JSON: a change to prefs that only applies it isn't the person's, and isn't sent. */
@@ -51,6 +61,8 @@ function setIfChanged<K extends keyof Prefs>(key: K, value: Prefs[K]): void {
 
 export function applyPreferences(values: PreferenceValues): void {
   applyProjectOrder(values["rail.projectOrder"])
+  applyProjectIcons(values["rail.projectIcons"])
+  applyModelOrder(values["models.order"])
   // One the account holds none of: this window keeps its own until the person chooses one somewhere.
   for (const followed of FOLLOWED) {
     if (values[followed.name] === undefined) continue
