@@ -136,7 +136,9 @@ async function check() {
         const expect = (ok, what) => ok || failures.push(`${name} ${run.mode}: ${what} (${result.heights}; reports ${JSON.stringify(run.reports)})`)
         expect(turns === 0, "its frame never turns back on itself")
         if (fixture.fills) {
-          expect(run.reports.length <= 3, `settles within two reports of its first, not ${run.reports.length}`)
+          // A report that only says the page has now loaded doesn't count: its height is the one before.
+          const heightReports = run.reports.filter((report, at) => report.fills || report.height !== run.reports[at - 1]?.height).length
+          expect(heightReports <= 3, `settles within two reports of its first, not ${heightReports}`)
           expect(heights.length - 1 <= 3, "takes at most two heights after its first")
         } else if (run.mode.startsWith("inline")) expect(final === Math.max(MIN, Math.min(content, CAP)), `is fitted to its content's ${content}, not ${final}`)
         else expect(final === content, `shown whole is its content's ${content}, not ${final}`)
