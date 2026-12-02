@@ -228,14 +228,17 @@ export interface Core {
 
 /** How long a hibernated provider's Local Control session waits for it to wake. */
 
-/** Each step of the core's opening as it ends, with how long it took, logged once the core is open (`core opened`). */
-const coreSteps: string[] = []
-let coreStepAt = performance.now()
-const trace = (stage: string) => {
-  if (process.env.MAKO_RUNTIME_TRACE === "1") console.info("[mako-runtime]", stage)
-  const now = performance.now()
-  coreSteps.push(`${stage} ${Math.round(now - coreStepAt)}`)
-  coreStepAt = now
+/** Each step of the core's opening as it ends, with how long it took since the last (`steps`), logged once it's open. */
+function stepTimer() {
+  const steps: string[] = []
+  let at = performance.now()
+  const step = (stage: string) => {
+    if (process.env.MAKO_RUNTIME_TRACE === "1") console.info("[mako-runtime]", stage)
+    const now = performance.now()
+    steps.push(`${stage} ${Math.round(now - at)}`)
+    at = now
+  }
+  return { step, steps }
 }
 
 /**
@@ -318,8 +321,7 @@ function inPersonsHome(): boolean {
 }
 
 export async function openCore(shell: CoreShell): Promise<Core> {
-  coreSteps.length = 0
-  coreStepAt = performance.now()
+  const { step: trace, steps: coreSteps } = stepTimer()
   const { config, owner, methods, jobs, secrets } = shell
   const { environment, fixtureDesk } = config
   const { crashes } = owner

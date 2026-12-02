@@ -817,7 +817,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const resumed = (async () => {
     await live.continueRestartedInSlices()
     await resumer?.resumeInSlices()
-  })().catch((error: unknown) => hostWarn("agents", "what the last host left wasn't taken up", { error: error instanceof Error ? error.message : String(error) }))
+  })().catch((error: Error) => hostWarn("agents", "what the last host left wasn't taken up", { error: error.message }))
   return {
     snapshotBudget: workspaceSnapshots.budget,
     commitAttribution,

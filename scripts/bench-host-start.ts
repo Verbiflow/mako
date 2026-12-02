@@ -51,11 +51,13 @@ const delay = (ms: number) => new Promise((done) => setTimeout(done, ms))
 /** The person's start: the catalog of `PERSON`, small repositories (a start reads none of their files), 50 open Fins. */
 const SCALES = {
   person: { threads: 29, fins: [7, 6, 5, 4, 3], files: [400, 400], apps: 20, running: 0, processes: 0, sessions: 600, olderSessions: 4736, trees: [30, 20] },
+  /** `person` with the 356 Fins of the person's two largest Apexes, and so as many journals as their 369. */
+  "person-journals": { threads: 29, fins: [7, 6, 5, 4, 3], files: [400, 400], apps: 20, running: 0, processes: 0, sessions: 600, olderSessions: 4736, trees: [226, 130] },
   tiny: { threads: 4, fins: [2, 1], files: [40, 40], apps: 3, running: 0, processes: 0, sessions: 20, olderSessions: 40, trees: [4, 2] },
 } satisfies Record<string, WorldScale>
 /** Threads given a Session of their own the catalog lists no row of: a person's Threads hold several tabs. */
 const GROUPED = 400
-const scale: WorldScale = z.enum(["person", "tiny"]).transform((name) => SCALES[name]).parse(values.scale)
+const scale: WorldScale = z.enum(["person", "person-journals", "tiny"]).transform((name) => SCALES[name]).parse(values.scale)
 const hostScript = resolve(values.host ?? join(import.meta.dirname, "../packages/host/dist/mako-host.js"))
 if (!existsSync(hostScript)) throw new Error(`${hostScript} isn't built: npx tsgo -b packages/host`)
 const recorder = join(import.meta.dirname, "lib/host-load-recorder.mjs")
