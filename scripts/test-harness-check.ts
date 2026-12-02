@@ -79,27 +79,6 @@ const options: Pick<HarnessCheckOptions, "writers" | "installed" | "updates"> = 
   assert.equal(aheadRefusal(check.ahead, label), "The cloud runs Codex 0.164.0 and Claude Code 2.1.310, older than the Codex 0.165.0 and Claude Code 2.1.320 that wrote this Thread here, so it can't pick up there yet. It can move once the cloud runs those or newer.")
 }
 
-// Within the span the harness proved interchangeable, the cloud's older build takes what a newer one wrote here, and
-// this Mac's older build takes what the cloud's writes: nothing is ahead or behind.
-{
-  const span = { from: "0.159.0", through: "0.165.0" }
-  const check = weighHarnesses(cloud, [{ harness: "codex", path: "/codex/newer.jsonl" }], {
-    ...options,
-    installed: (harness) => (harness === "codex" ? { version: "0.165.0", offer: npm("codex"), interchangeable: span } : options.installed(harness)),
-  })
-  assert.deepEqual(check, { kind: "known", image: cloud.image, ahead: [], behind: [] }, "Codex 0.165.0 wrote it here and the cloud runs 0.164.0, both within the span")
-  const older = weighHarnesses(cloud, [{ harness: "codex", path: "/codex/new.jsonl" }], {
-    ...options,
-    installed: (harness) => (harness === "codex" ? { version: "0.159.3", offer: npm("codex"), interchangeable: span } : options.installed(harness)),
-  })
-  assert.deepEqual(older, { kind: "known", image: cloud.image, ahead: [], behind: [] }, "this Mac's 0.159.3 takes what the cloud's 0.164.0 writes")
-  const outside = weighHarnesses(cloud, [{ harness: "codex", path: "/codex/new.jsonl" }], {
-    ...options,
-    installed: (harness) => (harness === "codex" ? { version: "0.159.3", offer: npm("codex"), interchangeable: { from: "0.160.0", through: "0.165.0" } } : options.installed(harness)),
-  })
-  assert.equal(outside.kind === "known" && outside.behind[0]?.here, "0.159.3", "below the span, the way back still needs the update")
-}
-
 // What blocks nothing: the same version both sides, a version here that can't be read, a harness the cloud doesn't
 // name, a Session whose writer nothing names (the arrival weighs that, knowing its install's age), and a Thread in
 // the cloud, which has no path here.

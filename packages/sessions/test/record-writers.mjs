@@ -71,21 +71,6 @@ try {
     assert.deepEqual(writersOf(mergeWriters(writers, { record: ["0.163.0"] })).map((writer) => [writer.version, writer.source]), [["0.159.3", "record"], ["0.163.0", "record"]], "what the records state wins over what was observed")
   }
 
-  // Within the span its harness proved interchangeable, an older install takes what a newer one wrote; outside it, not.
-  {
-    const span = { from: "0.165.0", through: "0.173.0" }
-    const wrote = { record: ["0.173.0"], observed: [] }
-    assert.deepEqual(restoreGate(wrote, { version: "0.170.0", interchangeable: span }), { kind: "same-or-newer", wrote: { version: "0.173.0", source: "record" }, installed: "0.170.0", why: "interchangeable" })
-    assert.equal(restoreGate(wrote, { version: "0.165.0", interchangeable: span }).kind, "same-or-newer", "the span's oldest end")
-    assert.equal(restoreGate(wrote, { version: "0.164.0", interchangeable: span }).kind, "older", "an install below the span")
-    assert.equal(restoreGate({ record: ["0.174.0"], observed: [] }, { version: "0.170.0", interchangeable: span }).kind, "older", "a writer newer than anything measured")
-    assert.equal(restoreGate({ record: ["0.170.0", "0.180.0"], observed: [] }, { version: "0.172.0", interchangeable: span }).kind, "older", "the newest writer counts")
-    assert.equal(restoreGate(wrote, "0.170.0").kind, "older", "no span given: only the same version or a newer one")
-    const range = { record: [], observed: [], evidence: { source: "range", from: "0.166.0", upTo: "0.172.0", why: "fixture", at: 0 } }
-    assert.equal(restoreGate(range, { version: "0.168.0", interchangeable: span }).why, "interchangeable", "a range wholly within the span")
-    assert.equal(restoreGate({ ...range, evidence: { ...range.evidence, from: undefined } }, { version: "0.168.0", interchangeable: span }).kind, "unproven", "a range whose oldest end isn't known")
-  }
-
   // Observed from the host's installed readings: only when every installation agrees and the binary is unchanged.
   {
     const bin = join(root, "bin")

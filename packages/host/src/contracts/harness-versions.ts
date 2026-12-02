@@ -21,15 +21,6 @@ export interface HarnessVersions {
   oldest?: string
   /** The newest version the session flows passed on. Installs and Update go here and never lower. */
   tested: string
-  /**
-   * Versions whose sessions any other of them resumes, newer into older included: each end resumed, natively and
-   * through Mako's restore, a session the other wrote, with a tool call and the answer's own words recalled
-   * (`scripts/measure-cross-version.ts`). Records go into an older install within it (`restoreGate`), so a Thread
-   * worked on by a cloud machine's `tested` comes back to a device on any version in the span, and a machine runs its
-   * own `tested` for a device in it. Left out where a newer build's records were measured unreadable by an older one,
-   * or nothing was measured: only the same version or a newer one takes them.
-   */
-  interchangeable?: { from: string; through: string; how: string }
   /** When `tested` (and `oldest`, when declared) were last checked, and how. */
   checked: { on: string; how: string }
   /**

@@ -132,7 +132,7 @@ export const BESIDE_THE_DEFINITION: readonly Step[] = [
   },
   {
     title: "Versions",
-    what: "`versions` on the `updates` source, in `packages/host/src/harnesses/<harness>/versions.ts`: the newest version the session flows passed on (`tested`), the oldest proven by running them against that build (`oldest`, or none), the feed its vendor publishes to, the version each shared feature needs where a later release added it, and the span of versions proven to resume each other's sessions, newer into older included (`interchangeable`, measured with `scripts/measure-cross-version.ts` against the scripted model, each end of the span into the other): within it a restore takes records an older build didn't write, so a Thread moves between a device and a cloud machine on different builds. Installs and Update go to `tested`; a runtime Mako bundles names its package instead.",
+    what: "`versions` on the `updates` source, in `packages/host/src/harnesses/<harness>/versions.ts`: the newest version the session flows passed on (`tested`), the oldest proven by running them against that build (`oldest`, or none), the feed its vendor publishes to, and the version each shared feature needs where a later release added it. Installs and Update go to `tested`; a runtime Mako bundles names its package instead.",
     enforcedBy: "`test-harness-definitions.ts` (every version record agrees with `tested`), `test-runtime-updates.ts`, `harness:doctor`",
     check: (harness) => {
       const versions = providerHost.updateSources.get(harness)?.versions

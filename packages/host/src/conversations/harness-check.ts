@@ -9,8 +9,7 @@ import { localWords } from "@mako/protocol/computer-words"
 
 /**
  * A Thread's harnesses here weighed against the cloud's, before it moves either way, by the one rule every restore
- * takes (`restoreGate`): records go only into the version that wrote them, a newer one, or one its harness proved
- * interchangeable with it (`HarnessVersions.interchangeable`).
+ * takes (`restoreGate`): records go only into the version that wrote them or a newer one.
  *
  * - Going: a Session whose newest writer here is newer than the cloud's version would be refused as it arrives
  *   (`MoveArrival`), after its machine started and this Mac let go of it. It's refused here instead (`ahead`).
@@ -113,9 +112,7 @@ export function weighHarnesses(cloud: CloudHarnesses, sessions: readonly Checked
     const there = cloud.harnesses[session.harness]
     if (!there || session.path === undefined) continue
     // A writer nothing names is left to the arrival, which knows how old its install is (`InstalledReading.since`).
-    // Within the span of versions the harness proved interchangeable, the cloud's older build takes what a newer one wrote here.
-    const span = options.installed(session.harness).interchangeable
-    const gate = restoreGate(options.writers(session.path), span ? { version: there, interchangeable: span } : there)
+    const gate = restoreGate(options.writers(session.path), there)
     if (gate.kind !== "older") continue
     const known = ahead.find((each) => each.harness === session.harness)
     if (!known) ahead.push({ harness: session.harness, wrote: gate.wrote.version, cloud: there })

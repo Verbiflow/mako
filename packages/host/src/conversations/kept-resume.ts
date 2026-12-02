@@ -13,8 +13,6 @@ export interface InstalledRuntime {
   sole?: boolean
   /** Other programs of the harness, for records they wrote (`cursor-agent`). */
   lines?: Record<string, InstalledReading>
-  /** Versions whose records it reads alike (`HarnessVersions.interchangeable`). */
-  interchangeable?: { from: string; through: string }
   offer: RuntimeUpdateOffer
 }
 
@@ -26,7 +24,6 @@ export function installedReading(installed: InstalledRuntime): InstalledReading 
     ...installed.since !== undefined && { since: installed.since },
     ...installed.sole !== undefined && { sole: installed.sole },
     ...installed.lines && { lines: installed.lines },
-    ...installed.interchangeable && { interchangeable: installed.interchangeable },
   }
 }
 

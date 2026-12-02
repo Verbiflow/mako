@@ -8,11 +8,6 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
  */
 export const CLAUDE_VERSIONS: HarnessVersions = {
   tested: "2.1.334",
-  interchangeable: {
-    from: "2.1.200",
-    through: "2.1.334",
-    how: "scripts/measure-cross-version.ts on 2026-12-02: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 2.1.334 into 2.1.200, 2.1.283 and 2.1.300, and 2.1.200 and 2.1.283 into 2.1.334: the transcript's lines read alike",
-  },
   bundled: { package: "@anthropic-ai/claude-agent-sdk", version: "0.3.334" },
   feed: { npm: "@anthropic-ai/claude-agent-sdk" },
   checked: {

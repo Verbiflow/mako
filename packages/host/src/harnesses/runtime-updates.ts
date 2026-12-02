@@ -350,11 +350,11 @@ export class RuntimeUpdates {
         const day = new Date(bundled.released).toISOString().slice(0, 10).replaceAll("-", ".")
         lines[bundled.imports] = { version: day, reader: `Mako's ${bundled.package} ${bundled.version}, published ${day}` }
       }
-      return { harness, version: runtime.versions.tested, offer: { kind: "owner", owner: "Mako" }, ...Object.keys(lines).length && { lines }, ...span(runtime.versions) }
+      return { harness, version: runtime.versions.tested, offer: { kind: "owner", owner: "Mako" }, ...Object.keys(lines).length && { lines } }
     }
     const info = this.updates[runtime.key]
     const own = reading(runtime.key)
-    const known = own ? { version: own.version, ...own.since !== undefined && { since: own.since }, ...own.sole !== undefined && { sole: own.sole }, ...span(runtime.versions) } : { version: null }
+    const known = own ? { version: own.version, ...own.since !== undefined && { since: own.since }, ...own.sole !== undefined && { sole: own.sole } } : { version: null }
     if (info?.update) return { harness, ...known, offer: { kind: "update", runtimeId: runtime.key, label: info.update.label } }
     if (info?.managedBy) return { harness, ...known, offer: { kind: "owner", owner: info.managedBy.replace(/\.app$/, "") } }
     const install = runtime.install[0]
@@ -1115,12 +1115,6 @@ export class RuntimeUpdates {
  * root comes before package managers because its installer may symlink into
  * a directory a manager also uses; among managers the real path decides.
  */
-/** A declaration's interchangeable span, as an install's reading carries it to the restore gate. */
-function span(versions: HarnessVersions | undefined): Pick<RestoreRuntime, "interchangeable"> {
-  const declared = versions?.interchangeable
-  return declared ? { interchangeable: { from: declared.from, through: declared.through } } : {}
-}
-
 /** The installed version a native restore resumes under, and how it's updated (`RuntimeUpdates.restoreRuntime`). */
 export interface RestoreRuntime {
   harness: string
@@ -1132,8 +1126,6 @@ export interface RestoreRuntime {
   sole?: boolean
   /** Other programs of the harness and their installs, for records they wrote (`WriterEvidence.line`). */
   lines?: Record<string, InstalledReading>
-  /** Versions whose records this one reads alike (`HarnessVersions.interchangeable`). */
-  interchangeable?: { from: string; through: string }
   offer: RuntimeUpdateOffer
 }
 

@@ -11,11 +11,6 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
 export const GROK_VERSIONS: HarnessVersions = {
   oldest: "0.2.97",
   tested: "1.0.98",
-  interchangeable: {
-    from: "0.2.97",
-    through: "1.0.98",
-    how: "scripts/measure-cross-version.ts on 2026-12-02: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 1.0.98 into 1.0.88, 1.0.70 and 0.2.97, and 0.2.97 and 1.0.88 into 1.0.98",
-  },
   feed: { npm: "@xai-official/grok" },
   releases: { npm: "@xai-official/grok" },
   checked: {
