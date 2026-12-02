@@ -94,7 +94,8 @@ export class AppDataRetention {
 
   async items(): Promise<ReclaimItem[]> {
     const names = await readdir(this.#deps.root).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error })
-    const open = await this.#deps.openFiles().catch(() => undefined)
+    // Open files are listed only when there is a folder to judge: the hourly pass of an idle host starts no process.
+    const open = names.some((name) => AppKeySchema.safeParse(name).success) ? await this.#deps.openFiles().catch(() => undefined) : []
     const items: ReclaimItem[] = []
     for (const name of names.sort()) {
       const app = AppKeySchema.safeParse(name)
