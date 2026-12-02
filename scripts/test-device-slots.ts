@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { readdir } from "node:fs/promises"
+import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { z } from "zod"
 import { DeviceSlots, SLOTS_RUNNING_MAX, agentHash } from "@mako/host/usage/device-slots"
 import { declareDeviceSlotMethods } from "@mako/host/usage/device-slot-methods"
 import { HostMethods } from "@mako/host/transport/methods"
@@ -18,6 +20,8 @@ import { MACHINE_SETUP_SCRIPT } from "@mako/host/usage/machine-setup-script"
  * files kept), resumed, started again with the host, closed with its folder, and reached on its agent's port alone.
  * The agent here is a stand-in that serves `/state` as the machine agent does and says what it was started with.
  */
+
+const AddressSchema = z.object({ port: z.number().int().positive() })
 
 const root = mkdtempSync(join(tmpdir(), "device-slots-"))
 const home = join(root, ".mako-host")
@@ -174,6 +178,58 @@ try {
   await slots.stop()
   await second?.stop()
   rmSync(root, { recursive: true, force: true })
+}
+
+{
+  // A slot kept warm is taken once its agent answers, not while it's starting: the start writes the slot's record as
+  // its agent answers, and a take before that was written back to a spare, a Thread's slot then uncounted against
+  // the limit and unlisted. Its readiness is held here until the next open has found it.
+  const held = mkdtempSync(join(tmpdir(), "device-slots-held-"))
+  const ports = await Promise.all([0, 1, 2].map(() => new Promise<number>((resolve) => {
+    const server = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = AddressSchema.parse(server.address())
+      server.close(() => resolve(port))
+    })
+  })))
+  const sparePort = ports[1]!
+  const free = [...ports]
+  let reached!: () => void
+  const spareStarting = new Promise<void>((resolve) => (reached = resolve))
+  let release!: () => void
+  const released = new Promise<void>((resolve) => (release = resolve))
+  const slotsHeld = new DeviceSlots({
+    home: join(held, ".mako-host"),
+    hostRoot,
+    byDefault: true,
+    freePort: async () => free.shift()!,
+    fetch: async (input, init) => {
+      if (String(input).startsWith(`http://127.0.0.1:${sparePort}/state`)) {
+        reached()
+        await released
+      }
+      return fetch(input, init)
+    },
+  })
+  await slotsHeld.load()
+  try {
+    await slotsHeld.take(agent)
+    const own = await slotsHeld.open(open("h-1"))
+    await spareStarting
+    const spare = (await readdir(join(held, ".mako-host", "slots"))).find((name) => name !== own.id)!
+    assert.equal(JSON.parse(readFileSync(join(held, ".mako-host", "slots", spare, "slot.json"), "utf8")).port, sparePort, "the slot kept warm is the one held")
+    const taking = slotsHeld.open(open("h-2"))
+    release()
+    const taken = await taking
+    await slotsHeld.settled()
+    assert.equal(taken.id, spare, "the slot kept warm is taken")
+    assert.equal(taken.state, "running")
+    assert.deepEqual((await slotsHeld.list("staging")).map((slot) => slot.id).sort(), [own.id, spare].sort(), "and stays the machine's once its start is done")
+    assert.equal(JSON.parse(readFileSync(join(held, ".mako-host", "slots", spare, "slot.json"), "utf8")).want, "running")
+  } finally {
+    release()
+    await slotsHeld.stop()
+    rmSync(held, { recursive: true, force: true })
+  }
 }
 
 {
