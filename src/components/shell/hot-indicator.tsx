@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { consumeFullReload, onHotUpdate, type HotUpdate } from "@/desk/hot-reload"
 import { cn } from "@/lib/utils"
+import { IconAction } from "@/components/ui/kit"
 import { RotateCcwIcon, ZapIcon, SquareArrowOutUpRightIcon } from "lucide-react"
 import { manualReload, interfacePreview, sandboxProfile, openInterfacePreview, reloadInterface } from "@/state/development"
 
@@ -43,38 +44,25 @@ export function HotIndicator() {
         ? { label: "Shared preview", hint: "Another client of this host, with its own draft and layout." }
         : null
     return (
-      <div className="no-drag flex shrink-0 items-center gap-1 text-label">
+      <div className="no-drag flex shrink-0 items-center gap-0.5 text-label">
         {world ? (
-          <span title={world.hint} className="bg-fill-hover px-1.5 py-0.5 text-muted-foreground">
+          <span title={world.hint} className="mr-1 bg-fill-hover px-1.5 py-0.5 text-muted-foreground">
             {world.label}
           </span>
         ) : null}
-        {/* The glyph alone at rest — a standing "Reload UI" label is a button
-            explaining itself forever — and its own sentence the moment there
-            is something to load, because that is news and a bare glyph cannot
-            report it. */}
-        <button
-          type="button"
+        {/* The glyph alone, a dot on it the moment there is something to load: that is news, and the tooltip says
+            what. A standing "Reload UI" label was a button explaining itself forever. */}
+        <IconAction
+          label="Reload UI"
+          tip={update?.kind === "available" ? "Reload UI: changes are ready. Agents keep running; host changes need Restart Mako." : "Reload UI. Agents keep running; host changes need Restart Mako."}
+          dot={update?.kind === "available" ? "attention" : undefined}
           onClick={reloadInterface}
-          aria-label="Reload UI"
-          title="Load the latest interface without stopping agents. Host changes need Restart Mako."
-          className={cn(
-            "pressable flex h-6 items-center justify-center gap-1 hover:bg-fill-hover hover:text-foreground",
-            update?.kind === "available" ? "px-1.5 text-foreground" : "w-6"
-          )}
         >
-          <RotateCcwIcon className="size-3" />
-          {update?.kind === "available" ? <span>Reload UI · changes ready</span> : null}
-        </button>
-        <button
-          type="button"
-          onClick={openInterfacePreview}
-          aria-label="Open shared-host preview"
-          title="Open another client of this host with its own draft and layout."
-          className="pressable flex size-6 items-center justify-center hover:bg-fill-hover hover:text-foreground"
-        >
-          <SquareArrowOutUpRightIcon className="size-3" />
-        </button>
+          <RotateCcwIcon />
+        </IconAction>
+        <IconAction label="Open shared-host preview" tip="Open another client of this host, with its own draft and layout" onClick={openInterfacePreview}>
+          <SquareArrowOutUpRightIcon />
+        </IconAction>
       </div>
     )
   }

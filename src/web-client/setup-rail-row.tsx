@@ -1,3 +1,4 @@
+import { PackageIcon } from "lucide-react"
 import { SideTab, TabReading } from "@/components/stage/side-tab"
 import { openSetup } from "./setup-open"
 import { useThreadSetupAsks } from "./setup-thread"
@@ -8,6 +9,7 @@ export function SetupRailRow({ open, conversation }: { open: boolean; conversati
   return (
     <SideTab
       label="Setup"
+      icon={PackageIcon}
       active={open}
       data-surface-id="setup"
       reading={waiting ? <TabReading words={`${waiting} need${waiting === 1 ? "s" : ""} you`} count={String(waiting)} attention /> : null}
