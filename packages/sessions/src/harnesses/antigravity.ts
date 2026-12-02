@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { PlanEntry, SessionUpdate } from "@agentclientprotocol/sdk"
 import type { AcpDecoderHooks } from "../acp-decoder.js"
-import type { AcpToolReading } from "../acp-tool-details.js"
+import type { AcpToolReading, AcpToolUpdate } from "../acp-tool-details.js"
 import type { LiveUpdate } from "../live-content.js"
 import { exclusiveTokens, type HarnessTokens } from "./tokens.js"
 import { defineVocabulary } from "./vocabulary.js"
@@ -75,7 +75,10 @@ export function agyPlanEntries(steps: z.infer<typeof AgySteps>["steps"]): PlanEn
   })
 }
 
-function agyToolName(update: object): string | undefined {
+/** The update of a call, as ACP's decoder and its tool reading each hand one over. */
+type AgyCall = SessionUpdate | AcpToolUpdate
+
+function agyToolName(update: AgyCall): string | undefined {
   return NamedCall.safeParse(update).data?.name
 }
 

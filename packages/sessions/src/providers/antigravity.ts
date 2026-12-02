@@ -171,7 +171,7 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
     const input = wordsAt(call, 3)
     // The live checklist draws as the plan it sends, as it did live (`ANTIGRAVITY_ACP_HOOKS`).
     if (name === "update_steps") {
-      const steps = AgySteps.safeParse(jsonOf(input)).data?.steps
+      const steps = parsedJson(AgySteps, input)?.steps
       if (steps) return [{ type: "plan", id, entries: agyPlanEntries(steps).map(({ content, status }) => ({ content, status })) }]
     }
     const result = kind === AGY_STEP.generic ? wordsAt(messageAt(messageAt(step, 140), 2), 1) : ""
@@ -182,7 +182,7 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
       ...at && { at }, ...endedAt && status !== "pending" && { endedAt },
     }
     // A document it wrote for the person is drawn after its write, as it was live (`agyArtifact`).
-    const written = name === "write_file" && status === "completed" ? WrittenFile.safeParse(jsonOf(input)).data : undefined
+    const written = name === "write_file" && status === "completed" ? parsedJson(WrittenFile, input) : undefined
     const made = written && agyArtifact({ sessionUpdate: "tool_call_update", toolCallId: tool.id ?? id, status: "completed", rawInput: written,
       content: [{ type: "diff", path: written.Path, newText: written.Content }] })
     return made?.kind === "attachment" ? [tool, { type: "attachment", id: `${id}-document`, attachment: made.attachment }] : [tool]
@@ -194,8 +194,9 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
 
 const WrittenFile = z.object({ Path: z.string(), Content: z.string() }).loose()
 
-function jsonOf(text: string): unknown {
-  try { return JSON.parse(text) }
+/** A call's arguments as `schema` reads them; undefined when they aren't JSON of that shape. */
+function parsedJson<Shape extends z.ZodType>(schema: Shape, text: string): z.infer<Shape> | undefined {
+  try { return schema.safeParse(JSON.parse(text)).data }
   catch { return undefined }
 }
 
@@ -315,7 +316,7 @@ export class AntigravityProvider implements SessionProvider {
     try {
       if (!linksChildren(db)) return []
       const query = db.prepare("SELECT conversation_id, parent_conversation_id, agent_name, status, killed, last_modified_time FROM conversation_summaries WHERE parent_conversation_id = ?")
-      const pending = [{ parent: basename(path, ".db"), spawnedBy: undefined as string | undefined }]
+      const pending: { parent: string; spawnedBy?: string }[] = [{ parent: basename(path, ".db") }]
       for (let next = pending.shift(); next && listed.length < CHILD_LIMIT; next = pending.shift()) {
         for (const raw of query.iterate(next.parent)) {
           const child = childSummary.safeParse(raw).data

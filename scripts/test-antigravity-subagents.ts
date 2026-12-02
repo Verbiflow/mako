@@ -9,9 +9,17 @@ import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
 import { AntigravityProvider } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import type { AcpToolUpdate } from "@mako/sessions/acp-tool-details"
+import type { SessionUpdate } from "@agentclientprotocol/sdk"
 import { ANTIGRAVITY_ACP_HOOKS, agyArtifact, agyMcpName } from "@mako/sessions/harnesses"
 import { AntigravityAgents } from "@mako/host/harnesses/antigravity/agents"
 import type { NativeAgentObservation } from "@mako/host/contracts/native-agents"
+
+/** A frame as agy sends it: ACP's fields with agy's own `name`, which ACP's types don't declare. */
+function sent(fields: Record<string, unknown>): SessionUpdate & AcpToolUpdate {
+  // SAFETY: each frame below is one agy 1.5.22 sent (calls-plan-and-documents.json), with the fields the hooks read.
+  return fields as SessionUpdate & AcpToolUpdate
+}
 
 const PARENT = "6b97e514-d43d-4ca7-9ad8-b03c4d898f18"
 const CHILD = "cc31372c-7c10-44d1-b2cb-5f52efa2c59b"
@@ -70,8 +78,8 @@ try {
     for (const end = Date.now() + 5000; !check(); await delay(20)) assert.ok(Date.now() < end, what)
   }
   try {
-    observer.observe({ sessionId: PARENT, update: { sessionUpdate: "tool_call", toolCallId: CALL, title: "Run invoke_subagent", status: "in_progress",
-      rawInput: { Prompt: "CHILD-TASK: read hello.py and say what it prints.", Role: "Codebase Researcher", TypeName: "research" }, name: "invoke_subagent" } as never })
+    observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: CALL, title: "Run invoke_subagent", status: "in_progress",
+      rawInput: { Prompt: "CHILD-TASK: read hello.py and say what it prints.", Role: "Codebase Researcher", TypeName: "research" }, name: "invoke_subagent" }) })
     await until(() => seen.at(-1)?.state.kind === "working", "the running subagent is observed")
     const working = seen.at(-1)!
     assert.equal(working.toolId, CALL)
@@ -80,46 +88,46 @@ try {
     assert.equal(working.role, "research")
     assert.equal(working.detail, "CHILD-TASK: read hello.py and say what it prints.")
     status("CASCADE_RUN_STATUS_IDLE")
-    observer.observe({ sessionId: PARENT, update: { sessionUpdate: "tool_call", toolCallId: "list", title: "Run manage_subagents", status: "in_progress", rawInput: { Action: "list" }, name: "manage_subagents" } as never })
+    observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: "list", title: "Run manage_subagents", status: "in_progress", rawInput: { Action: "list" }, name: "manage_subagents" }) })
     await until(() => seen.at(-1)?.state.kind === "completed", "an idle subagent has answered")
     const done = seen.at(-1)!
     assert.equal(done.state.kind === "completed" && done.state.summary, "CHILD-RESULT: it prints hello, world!")
     status("CASCADE_RUN_STATUS_IDLE", 1)
-    observer.observe({ sessionId: PARENT, update: { sessionUpdate: "tool_call", toolCallId: "kill", title: "Run manage_subagents", status: "in_progress", rawInput: { Action: "kill_all" }, name: "manage_subagents" } as never })
+    observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: "kill", title: "Run manage_subagents", status: "in_progress", rawInput: { Action: "kill_all" }, name: "manage_subagents" }) })
     await until(() => seen.at(-1)?.state.kind === "canceled", "a killed subagent was stopped")
   } finally { observer.dispose() }
 
   // Live calls read as their tools: agy names each on its updates, beside ACP's kind.
-  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolName({ sessionUpdate: "tool_call", toolCallId: "a", title: "Run invoke_subagent", name: "invoke_subagent" } as never), "invoke_subagent")
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolName(sent({ sessionUpdate: "tool_call", toolCallId: "a", title: "Run invoke_subagent", name: "invoke_subagent" })), "invoke_subagent")
   // Live, the same: the output the person reads, and the exit apart, so a command that failed reads failed.
-  const ran = { sessionUpdate: "tool_call_update", toolCallId: "c", name: "run_command", status: "completed",
-    rawOutput: { output: "Created At: 2026-12-02T02:44:59-08:00\nCompleted At: 2026-12-02T02:45:00-08:00\nCommand exited with code 2.\n\nCommand output:\nboom\r\n", exit_code: 2 } }
-  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolReading.output?.(ran as never), "boom\n")
-  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolReading.exitCode?.(ran as never), 2)
+  const ran = sent({ sessionUpdate: "tool_call_update", toolCallId: "c", name: "run_command", status: "completed",
+    rawOutput: { output: "Created At: 2026-12-02T02:44:59-08:00\nCompleted At: 2026-12-02T02:45:00-08:00\nCommand exited with code 2.\n\nCommand output:\nboom\r\n", exit_code: 2 } })
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolReading.output?.(ran), "boom\n")
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolReading.exitCode?.(ran), 2)
   // An MCP tool's name is read as Mako names one: Mako's own servers whole, another's to its first underscore.
   assert.equal(agyMcpName("mcp_mako_worktree_status"), "mcp__mako__worktree_status")
   assert.equal(agyMcpName("mcp_mako-computer_js"), "mcp__mako-computer__js")
   assert.equal(agyMcpName("mcp_github_create_issue"), "mcp__github__create_issue")
   assert.equal(agyMcpName("read_file"), "read_file")
   // Its checklist is a plan; the call's result draws nothing.
-  const plan = ANTIGRAVITY_ACP_HOOKS.restated({ sessionUpdate: "tool_call", toolCallId: "s", title: "Run update_steps", name: "update_steps", status: "in_progress",
-    rawInput: { steps: [{ title: "One", status: "done" }, { title: "Two", status: "skipped" }, { title: "Three", status: "in_progress" }] } } as never)
+  const plan = ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call", toolCallId: "s", title: "Run update_steps", name: "update_steps", status: "in_progress",
+    rawInput: { steps: [{ title: "One", status: "done" }, { title: "Two", status: "skipped" }, { title: "Three", status: "in_progress" }] } }))
   assert.deepEqual(plan, { sessionUpdate: "plan", entries: [
     { content: "One", status: "completed", priority: "medium" }, { content: "Two (skipped)", status: "completed", priority: "medium" }, { content: "Three", status: "in_progress", priority: "medium" },
   ] })
-  assert.equal(ANTIGRAVITY_ACP_HOOKS.restated({ sessionUpdate: "tool_call_update", toolCallId: "s", name: "update_steps", status: "completed" } as never), null)
-  assert.equal(ANTIGRAVITY_ACP_HOOKS.restated({ sessionUpdate: "tool_call", toolCallId: "r", name: "read_file", status: "in_progress" } as never), undefined)
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call_update", toolCallId: "s", name: "update_steps", status: "completed" })), null)
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call", toolCallId: "r", name: "read_file", status: "in_progress" })), undefined)
   // A document it made for the person is drawn as one; a plan that asks to be built is the proposed plan instead.
   const walkthrough = "/x/brain/s/walkthrough.md"
-  const made = agyArtifact({ sessionUpdate: "tool_call_update", toolCallId: "w", status: "completed",
+  const made = agyArtifact(sent({ sessionUpdate: "tool_call_update", toolCallId: "w", status: "completed",
     rawInput: { Path: walkthrough, Content: "# Walkthrough\n", ArtifactMetadata: { Summary: "s", UserFacing: true, RequestFeedback: false } },
-    content: [{ type: "diff", path: walkthrough, newText: "# Walkthrough\n" }] } as never)
+    content: [{ type: "diff", path: walkthrough, newText: "# Walkthrough\n" }] }))
   assert.deepEqual(made, { kind: "attachment", attachment: { type: "attachment", name: "walkthrough.md", mimeType: "text/markdown", source: { kind: "inline", data: Buffer.from("# Walkthrough\n").toString("base64") } } })
-  assert.equal(agyArtifact({ sessionUpdate: "tool_call_update", toolCallId: "p", status: "completed",
+  assert.equal(agyArtifact(sent({ sessionUpdate: "tool_call_update", toolCallId: "p", status: "completed",
     rawInput: { Path: "/x/implementation_plan.md", ArtifactMetadata: { Summary: "s", UserFacing: true, RequestFeedback: true } },
-    content: [{ type: "diff", path: "/x/implementation_plan.md", newText: "# Plan" }] } as never), undefined)
-  assert.equal(agyArtifact({ sessionUpdate: "tool_call_update", toolCallId: "f", status: "completed", rawInput: { Path: "/x/a.py", Content: "x" },
-    content: [{ type: "diff", path: "/x/a.py", newText: "x" }] } as never), undefined, "a file that isn't an artifact stays a write")
+    content: [{ type: "diff", path: "/x/implementation_plan.md", newText: "# Plan" }] })), undefined)
+  assert.equal(agyArtifact(sent({ sessionUpdate: "tool_call_update", toolCallId: "f", status: "completed", rawInput: { Path: "/x/a.py", Content: "x" },
+    content: [{ type: "diff", path: "/x/a.py", newText: "x" }] })), undefined, "a file that isn't an artifact stays a write")
   console.log("antigravity subagents, plans and documents: ok")
 } finally {
   await rm(home, { recursive: true, force: true })
