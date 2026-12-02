@@ -433,6 +433,7 @@
     "test:needs-you-ui": "node scripts/test-needs-you-ui.mjs",
     "test:turn-wait-ui": "node scripts/test-turn-wait-ui.mjs",
     "test:agent-ask-ui": "node scripts/test-agent-ask-ui.mjs && node scripts/test-agent-ask-ui.mjs --warm-server",
+    "test:ask-steps-ui": "node scripts/test-ask-steps-ui.mjs",
     "test:limit-notice-ui": "esbuild scripts/test-shiver-limit-ui.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --loader:.png=dataurl --outfile=node_modules/.tmp/test-shiver-limit-ui.mjs --log-level=warning && node node_modules/.tmp/test-shiver-limit-ui.mjs && node scripts/test-limit-notice-ui.mjs",
     "test:fin-counts-ui": "node scripts/test-fin-counts-ui.mjs",
     "bench:live-marks": "node scripts/bench-live-marks.mjs",

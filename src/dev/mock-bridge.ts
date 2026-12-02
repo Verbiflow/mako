@@ -3327,9 +3327,13 @@ export function installMockBridge() {
         status: "ready",
         currentMode: approved ? (MOCK_PLAN_APPROVALS.get(snapshot.session.harness)?.after ?? null) : snapshot.session.currentMode,
       }
+      // What each approval was answered with, for a check to read (`window.mockPermissionAnswers`).
+      mockPermissionAnswers.push({ conversation: id, request: requestId, response })
       const updates: LiveUpdate[] = asked.implementsPlan
         ? [{ kind: "text", text: approved ? "Plan approved. Implementing it now — Finished." : "Still planning. Tell me what to change." }]
-        : []
+        : response.kind === "answers"
+          ? [{ kind: "text", text: `Thanks. Going with ${Object.values(response.answers).map((values) => values.join(" and ")).join("; ")}.` }]
+          : []
       const next = { ...snapshot, session, permissions: [], revision: snapshot.revision + 1, blocks: reduceLiveUpdates(snapshot.blocks, withHarness(snapshot.session.harness, updates)) }
       liveSnapshots.set(id, next)
       acpSessions.set(id, session)
@@ -4324,6 +4328,37 @@ const MOCK_PLAN_APPROVALS = new Map<string, MockPlanApproval>([
 
 let mockPlans = 0
 
+const mockPermissionAnswers: { conversation: string; request: string; response: LivePermissionResponse }[] = []
+Object.assign(globalThis, { mockPermissionAnswers })
+
+/** "Ask me some questions": a question form of four, one of each shape the card steps through. */
+function mockQuestions(session: LiveSessionState, request: LiveRequest): LivePermissionRequest {
+  return {
+    id: `questions-${request.id}`,
+    sessionId: session.id,
+    title: "Before I change the retry logic",
+    kind: "other",
+    options: [],
+    questions: [
+      { id: "scope", header: "Scope", question: "Which part should the change cover?", isSecret: false, allowOther: false, options: [
+        { label: "Only the retry module", description: "src/net/retry.ts and its test" },
+        { label: "Every caller", description: "The webhooks and the sync job too" },
+      ] },
+      { id: "backoff", header: "Backoff", question: "How should waits between attempts grow?", isSecret: false, allowOther: true, options: [
+        { label: "Exponential", description: "1s, 2s, 4s, with jitter" },
+        { label: "Linear", description: "1s, 2s, 3s" },
+        { label: "Fixed", description: "1s every time" },
+      ] },
+      { id: "checks", header: "Checks", question: "Which checks should run before I call it done?", isSecret: false, allowOther: false, valueType: "string-array", options: [
+        { label: "Unit tests", description: "" },
+        { label: "Lint", description: "" },
+        { label: "Typecheck", description: "" },
+      ] },
+      { id: "name", header: "Branch", question: "What should the branch be called?", isSecret: false, allowOther: false, options: [] },
+    ],
+  }
+}
+
 interface MockReply {
   updates: LiveUpdate[]
   permission?: LivePermissionRequest
@@ -4421,6 +4456,16 @@ function mockReply(
   tuning: SessionSettings | undefined
 ): MockReply {
   const user: LiveUpdate = { kind: "user", requestId: request.id, text: request.text }
+  if (/ask me some questions/i.test(request.text))
+    return { updates: [user, { kind: "text", text: "A few things before I change the retry logic." }], permission: mockQuestions(session, request) }
+  if (/ask before running/i.test(request.text))
+    return {
+      updates: [user, { kind: "text", text: "I'll run the suite to check the retry change." }],
+      permission: {
+        id: `approval-${request.id}`, sessionId: session.id, title: "npm test -- --run src/net", kind: "execute",
+        options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "always", name: "Always allow", kind: "allow_always" }, { optionId: "deny", name: "Deny", kind: "reject_once" }],
+      },
+    }
   const planning = tuning?.options?.plan === true ||
     session.modes.some((mode) => mode.id === session.currentMode && mode.access === "plan")
   if (!planning && /re-?renders? on every token/i.test(request.text)) return { updates: [user, { kind: "text", text: [
