@@ -1,11 +1,9 @@
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
 import { Action, Eyebrow, ListCard, SettingRow, Toggle } from "@/components/ui/kit"
 import { playFeedback } from "@/state/feedback"
 import {
-  openNotificationSettings,
   refreshNotificationPermission,
   requestNotificationPermission,
-  sendTestBanner,
   useNotifications,
 } from "@/state/notifications"
 import { setPref, togglePref, usePrefs } from "@/state/prefs"
@@ -44,21 +42,6 @@ export function NotificationsSection() {
   }
 
   const blocked = desktop && permission === "denied"
-  // A browser has no settings page to open for a page: its words say where instead.
-  const [inBrowser, setInBrowser] = useState(false)
-  const [testing, setTesting] = useState(false)
-  const allow = async () => {
-    if (!(await openNotificationSettings())) setInBrowser(true)
-  }
-  const test = async () => {
-    setTesting(true)
-    try {
-      await sendTestBanner()
-    } finally {
-      setTesting(false)
-    }
-  }
-  const testable = desktop && (permission === "granted" || permission === "default" || permission === "denied")
 
   return (
     <div className="flex flex-col gap-6">
@@ -67,10 +50,9 @@ export function NotificationsSection() {
         <ListCard>
           <SettingRow
             title="Desktop notifications"
-            warning={blocked ? "Blocked by the system: banners don't show" : undefined}
             description={
               blocked
-                ? undefined
+                ? "Blocked by the system. Allow Mako under System Settings > Notifications."
                 : permission === "unsigned"
                   ? "A checkout runs unsigned, and macOS refuses its banners. The installed app can notify."
                   : permission === "unsupported"
@@ -87,29 +69,6 @@ export function NotificationsSection() {
               onChange={enableDesktop}
             />
           </SettingRow>
-          {blocked ? (
-            <SettingRow
-              title="Allow banners"
-              description={
-                inBrowser
-                  ? "Allow notifications for this site in your browser's settings."
-                  : "Turn on Allow notifications for Mako, then come back."
-              }
-            >
-              {inBrowser ? null : (
-                <Action tone="quiet" data-notification-settings onClick={() => void allow()}>
-                  Open System Settings
-                </Action>
-              )}
-            </SettingRow>
-          ) : null}
-          {testable ? (
-            <SettingRow title="Test banner" description="One now, to see how it looks and that it arrives">
-              <Action data-test-banner disabled={testing} onClick={() => void test()}>
-                Send a test banner
-              </Action>
-            </SettingRow>
-          ) : null}
           <SettingRow
             title="Count on the app icon"
             description="Threads with something you have not seen"

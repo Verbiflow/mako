@@ -24,7 +24,7 @@ import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { invokeWithRecovery } from "@mako/host/contracts/host-call-recovery"
 import { HostLiveness, type HostProbe } from "@mako/host/contracts/host-liveness"
 import { HOST_OUTAGE_MESSAGE } from "@mako/host/contracts/host-connection"
-import { electronDesktopNotifier, openNotificationSettings, surfaceWindow } from "./desktop-notifications-electron.js"
+import { electronDesktopNotifier, surfaceWindow } from "./desktop-notifications-electron.js"
 import { DESK_BACKGROUND, DESK_TITLE_BAR_OVERLAY, DESK_TRAFFIC_LIGHTS, deskUrl, privilegedSchemes } from "./desk-scheme.js"
 import { DEEP_LINK_SCHEME, deepLinkInArgv, parseDeepLink, projectLinkOpener, type DeepLink } from "./desktop-deep-link.js"
 import { serveDesk } from "./desk-protocol.js"
@@ -321,7 +321,6 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
   "mako:set-badge-count": (_event, count) => { desktopNotifier.setBadgeCount(count) },
   "mako:notification-permission": () => desktopNotifier.permission(),
   "mako:request-notification-permission": () => desktopNotifier.permission(),
-  "mako:open-notification-settings": () => openNotificationSettings(),
   "mako:open-preview-window": async () => { await openWindow({ preview: true }) },
   // The person asked for this: they finished pointing at something in another app for this window.
   "mako:surface-window": (event) => {

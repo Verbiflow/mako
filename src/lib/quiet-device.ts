@@ -24,7 +24,7 @@ export interface QuietLine {
 export const QUIET_WORDS = "is asleep or offline"
 
 /** "a moment ago", as the diagnosis says it, "12m ago", "3h ago", "2d ago", then the day: never in the future, a clock ahead of this one notwithstanding. */
-export function ago(at: number, now: number): string {
+function ago(at: number, now: number): string {
   const minutes = Math.floor((now - Math.min(at, now)) / 60_000)
   if (minutes < 1) return "a moment ago"
   if (minutes < 60) return `${minutes}m ago`

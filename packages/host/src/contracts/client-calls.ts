@@ -22,7 +22,6 @@ export const CLIENT_CALLS = [
   "mako:set-badge-count",
   "mako:notification-permission",
   "mako:request-notification-permission",
-  "mako:open-notification-settings",
   "mako:open-preview-window",
   "mako:quit-client",
   "mako:surface-window",
@@ -84,8 +83,6 @@ export interface ClientCallResults {
   "mako:set-badge-count": void
   "mako:notification-permission": NotificationPermission
   "mako:request-notification-permission": NotificationPermission
-  /** Whether a settings page opened: a browser has none to open for a page. */
-  "mako:open-notification-settings": boolean
   "mako:open-preview-window": void
   "mako:quit-client": void
   "mako:surface-window": void

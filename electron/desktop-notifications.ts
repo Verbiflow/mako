@@ -193,22 +193,3 @@ export function createDesktopNotifier(
     },
   }
 }
-
-/**
- * Where the platform's own notification settings open: on macOS, System Settings › Notifications at this app's entry
- * when its bundle id is known (macOS 13 and later read `id`), else the Notifications pane; Windows' Notifications page;
- * nothing elsewhere.
- */
-export function notificationSettingsLink(platform: NodeJS.Platform, bundleId: string | null): string | null {
-  if (platform === "darwin") {
-    const pane = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
-    return bundleId && /^[A-Za-z0-9.-]+$/.test(bundleId) ? `${pane}?id=${bundleId}` : pane
-  }
-  if (platform === "win32") return "ms-settings:notifications"
-  return null
-}
-
-/** `CFBundleIdentifier` from an app bundle's Info.plist, as electron-builder writes it (XML). */
-export function bundleIdFromPlist(plist: string): string | null {
-  return /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1]?.trim() ?? null
-}

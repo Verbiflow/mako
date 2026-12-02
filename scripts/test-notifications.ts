@@ -39,9 +39,7 @@ import { harnessDescriptors } from "../src/dev/harness-descriptors.ts"
 import {
   DELIVERY_GRACE_MS,
   badgeLabel,
-  bundleIdFromPlist,
   createDesktopNotifier,
-  notificationSettingsLink,
   type NativeNotificationHandle,
 } from "../electron/desktop-notifications.ts"
 import { parseAuthorizationReadout } from "../electron/notification-authorization.ts"
@@ -879,17 +877,8 @@ assert.equal(notificationHeadline("finished", "Codex", []), "Codex finished")
   uninstall()
 }
 
-// Blocked banners are allowed in System Settings: at the running app's own entry, or the pane when its id isn't known.
-assert.equal(bundleIdFromPlist("<dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>dev.mako.app</string>\n</dict>"), "dev.mako.app")
-assert.equal(bundleIdFromPlist("<dict></dict>"), null)
-assert.equal(notificationSettingsLink("darwin", "dev.mako.app"), "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=dev.mako.app")
-assert.equal(notificationSettingsLink("darwin", null), "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
-assert.equal(notificationSettingsLink("darwin", "a&b=c"), "x-apple.systempreferences:com.apple.Notifications-Settings.extension", "an id it can't trust isn't put in the link")
-assert.equal(notificationSettingsLink("win32", null), "ms-settings:notifications")
-assert.equal(notificationSettingsLink("linux", null), null)
-
 reset()
 prefsStore.set({ badgeCount: true })
 console.log(
-  "Notifications: excerpts, policy by thread visibility, burst summaries, retire on restart, hydration replays, live and external transitions, the authorization readout, the settings link, honest delivery, one banner per thread, and Sessions of one Thread verified"
+  "Notifications: excerpts, policy by thread visibility, burst summaries, retire on restart, hydration replays, live and external transitions, the authorization readout, honest delivery, one banner per thread, and Sessions of one Thread verified"
 )

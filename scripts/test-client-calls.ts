@@ -74,7 +74,6 @@ const answers: ClientAnswers<string> = {
   "mako:set-badge-count": (page, count) => { seen.push(`${page} badge ${count}`) },
   "mako:notification-permission": () => "granted",
   "mako:request-notification-permission": () => "granted",
-  "mako:open-notification-settings": (page) => { seen.push(`${page} notification settings`); return true },
   "mako:open-preview-window": (page) => { seen.push(`${page} preview`) },
   "mako:quit-client": (page) => { seen.push(`${page} quit`) },
   "mako:reconnect-host": (page) => { seen.push(`${page} reconnect`) },

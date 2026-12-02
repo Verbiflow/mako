@@ -1,7 +1,7 @@
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
-import type { NotificationDelivery, NotificationPermission } from "@/lib/types"
+import type { NotificationPermission } from "@/lib/types"
 import { excerpt, notificationHeadline, type NotificationKind } from "@/lib/notification-text"
 import { ATTENTION_SUMMARY_FROM, asks, attentionLine, attentionSummary } from "@mako/host/contracts/notifications"
 import { workspaceName } from "@/lib/format"
@@ -614,30 +614,6 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
     .catch((): NotificationPermission => "unsupported")
   notificationsStore.set({ permission })
   return permission
-}
-
-/** The subject a test banner goes under: nothing opens from it, and the next test replaces it. */
-export const TEST_SUBJECT = "mako:test"
-
-/**
- * A banner now, whatever is in front, so the person sees what one looks like and that it arrives. One the system
- * refused says so where Settings reads it (the permission), with the way to allow it beside.
- */
-export async function sendTestBanner(): Promise<NotificationDelivery> {
-  if (!hasBridge()) return { delivered: false, reason: "unsupported" }
-  const result = await getMako()
-    .notify({ id: `${TEST_SUBJECT}:${Date.now()}`, subject: TEST_SUBJECT, title: "Mako", body: "Banners from Mako look like this.", silent: !prefsStore.get().soundEnabled })
-    .catch((): NotificationDelivery => ({ delivered: false, reason: "failed" }))
-  if (result.delivered) {
-    if (notificationsStore.get().permission === "denied") notificationsStore.set({ permission: "granted" })
-  } else if (result.reason === "denied" || result.reason === "unsigned") notificationsStore.set({ permission: result.reason })
-  return result
-}
-
-/** System Settings at Mako's notifications; false where there is none to open (a browser's page). */
-export async function openNotificationSettings(): Promise<boolean> {
-  if (!hasBridge()) return false
-  return getMako().openNotificationSettings().catch(() => false)
 }
 
 /** Label a subject's workspace the way the rail does. */

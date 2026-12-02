@@ -1,10 +1,6 @@
-import { readFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
-import { app, BrowserWindow, Notification, shell } from "electron"
+import { app, BrowserWindow, Notification } from "electron"
 import {
-  bundleIdFromPlist,
   createDesktopNotifier,
-  notificationSettingsLink,
   type DesktopNotifier,
   type DesktopNotifierPlatform,
 } from "./desktop-notifications.js"
@@ -70,16 +66,4 @@ export function surfaceWindow(window: BrowserWindow): void {
   window.show()
   if (onMac()) app.focus({ steal: true })
   window.focus()
-}
-
-/**
- * System Settings at this app's notifications, the one place a person allows banners macOS refused. The bundle id is
- * the running app's own (a review build's differs from the release's), read from the Info.plist beside its executable.
- */
-export async function openNotificationSettings(): Promise<boolean> {
-  const bundleId = onMac() ? await readFile(join(dirname(process.execPath), "..", "Info.plist"), "utf8").then(bundleIdFromPlist, () => null) : null
-  const link = notificationSettingsLink(nodePlatform(), bundleId)
-  if (!link) return false
-  await shell.openExternal(link)
-  return true
 }

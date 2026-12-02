@@ -35,11 +35,7 @@ import {
 } from "@/components/stage/stage-width"
 import { cn } from "@/lib/utils"
 import { ArrowLeftIcon, MoonIcon } from "lucide-react"
-import { ago, QUIET_WORDS } from "@/lib/quiet-device"
-import { Ticking } from "@/components/ui/ticking"
-import { confirmContinue } from "@/components/composer/continue-notice"
-import { useCloudContinues } from "@/state/cloud-continues"
-import { useSession } from "@/state/session"
+import { QUIET_WORDS } from "@/lib/quiet-device"
 import { Action, Blank } from "@/components/ui/kit"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { ChildBreadcrumb } from "@/components/stage/child-view"
@@ -347,7 +343,7 @@ function PaneNotice({ scope }: { scope: Extract<ConversationScope, { kind: "draf
           : "This session isn't in its thread any more. Close the pane or open another tab."}
       </p>
       {scope.kind === "missing" && paneId ? (
-        <Action tone="tonal" size="md" onClick={() => closeWorkbenchPane(paneId)}>
+        <Action tone="outline" size="md" onClick={() => closeWorkbenchPane(paneId)}>
           Close pane
         </Action>
       ) : null}
@@ -360,61 +356,17 @@ const CompanionBody = memo(function CompanionBody({
 }: {
   render: React.ComponentType<Record<never, never>>
 }) {
-  const focus = useWorkspaceFocus()
-  const off = focus.off
-  // The computer that has the conversation's folder is off. What the panels read of that folder before it went stays
-  // (design.md, State), under one line of how old it is; read never, they say once that it shows when it's back.
-  const kept = useSession((state) => Boolean(off && state.git?.cwd === focus.cwd && state.elsewhere === focus.elsewhere))
-  if (!off) return <Render />
-  if (kept)
+  // The computer that has the conversation's folder is off: nothing of it can be read, so every panel says so once
+  // rather than each waiting on it.
+  const off = useWorkspaceFocus().off
+  if (off)
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <QuietPanelLine device={off} />
-        {/* Read, not acted on: a commit, a stage or a diff would ask the device that's off. */}
-        <fieldset disabled className="m-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0">
-          <Render />
-        </fieldset>
+      <div data-device-off className="h-full">
+        <Blank icon={<MoonIcon />} title={`${off} ${QUIET_WORDS}`} body={`Its changes, files and agents show here once ${off} is back. The conversation reads from the copy it keeps in your account.`} />
       </div>
     )
-  return (
-    <div data-device-off className="h-full">
-      <Blank icon={<MoonIcon />} title={`${off} ${QUIET_WORDS}`} body={`Its changes, files and agents show here once ${off} is back.`} action={<ContinueFromPanel device={off} />} />
-    </div>
-  )
+  return <Render />
 })
-
-/** Over a panel kept from a device that's off: that it's off, and as of when. Continue in the cloud is over the composer. */
-function QuietPanelLine({ device }: { device: string }) {
-  const at = useAcp((state) => {
-    const active = activeAcp(state)
-    return active?.kind === "live" ? (active.quietSince ?? active.copy?.at) : undefined
-  })
-  return (
-    <div data-device-off="kept" className="flex h-8 shrink-0 items-center gap-2 px-2.5 text-label text-faint">
-      <MoonIcon className="size-3 shrink-0" />
-      <span className="min-w-0 truncate">
-        <span className="text-muted-foreground">{`${device} ${QUIET_WORDS}`}</span>
-        {at !== undefined ? <Ticking words={(now) => ` · as of ${ago(at, now)}`} /> : null}
-      </span>
-    </div>
-  )
-}
-
-/** The one thing to do for a device that's off, when its Thread may go: Continue in the cloud. Else it waits. */
-function ContinueFromPanel({ device }: { device: string }) {
-  const offer = useAcp((state) => {
-    const active = activeAcp(state)
-    const choice = active?.kind === "live" && active.copy ? active.cloudContinue : undefined
-    return choice && choice.refusal === undefined && !choice.continued ? active?.key : undefined
-  })
-  const pressed = useCloudContinues((state) => (offer ? Boolean(state.continuing[offer]) : false))
-  if (!offer || pressed) return null
-  return (
-    <Action tone="quiet" data-continue-panel onClick={() => void confirmContinue(offer, device)}>
-      Continue in the cloud
-    </Action>
-  )
-}
 
 /**
  * The chat column's middle. The composer below is the same for every

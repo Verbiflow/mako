@@ -3163,7 +3163,6 @@ const inputs = {
     ]),
   "mako:notify-dismiss": () => z.tuple([z.string()]),
   "mako:open-in-editor": () => z.tuple([z.string(), z.string().optional()]),
-  "mako:open-notification-settings": () => z.tuple([]),
   "mako:open-preview-window": () => z.tuple([]),
   "mako:open-session": () => z.tuple([z.string()]),
   "mako:open-tab": () =>

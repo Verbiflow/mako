@@ -190,12 +190,9 @@ async function checkWindow() {
     assert.equal(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Message — waits until it's back", "the composer says a message waits")
     // What waits is its words alone, as a phone's composer has it: nothing to attach, no harness, model, access or meter.
     assert.deepEqual(await evaluate(`[Boolean(document.querySelector("[aria-label='Add to message']")), document.querySelector('.composer-routing')?.childElementCount]`), [false, 0], "the composer offers only what applies to a copy")
-    // Its panels ask nothing of the Studio. Its folder was read as its row opened, so each keeps what it showed then,
-    // read-only, under one line saying it's off and as of when (a folder never read says it shows once it's back).
-    await until(`Boolean(document.querySelector('[data-device-off="kept"]'))`, "the kept panel's line")
-    assert.match(await evaluate(`document.querySelector('[data-device-off="kept"]').innerText`), /^Studio is asleep or offline · as of \dm ago/, "that it's off, and as of when")
-    assert.ok(await evaluate(`Boolean(document.querySelector('[data-changes-header]'))`), "what Changes last showed stays")
-    assert.ok(await evaluate(`document.querySelector('[data-device-off="kept"] + fieldset')?.disabled`), "read, not acted on")
+    // Its panels ask nothing of the Studio: each says it's off, once, instead of waiting on it.
+    await until(`Boolean(document.querySelector('[data-device-off]'))`, "the panel saying the Studio is off")
+    assert.match(await evaluate(`document.querySelector('[data-device-off]').innerText`), /Studio is asleep or offline[\s\S]*once Studio is back/)
     // The pointer off the rail, so no row's tip covers the pictures.
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 40 })
     await settle()
