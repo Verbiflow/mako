@@ -147,6 +147,15 @@ try {
   note(out.includes("RECALLED"), `the reader resumes it natively: ${JSON.stringify(out.trim().slice(0, 300))}${recall ? "" : " (the model heard nothing)"}`)
   const fresh = await spec.start(project, "Reply with just OK.", reader.env).then(() => null, (error: Error) => error.message.slice(0, 300))
   note(fresh === null, `the reader's store starts a new session after the restore${fresh === null ? "" : `: ${fresh}`}`)
+  const upgrade = process.env.UPGRADE_WITH
+  if (upgrade) {
+    // The reader's install updated to another build, on the same store: what the restore wrote into it must not break that.
+    const upgraded = { ...reader.env, PATH: [upgrade, reader.env.PATH].filter(Boolean).join(delimiter), ...harness === "opencode" && { OPENCODE_BIN_PATH: join(upgrade, harness) } }
+    const again = await spec.resume(project, resumed, "CHECK-RECALL: which codeword did I ask you to remember?", upgraded).catch((error: Error) => `ERROR ${error.message}`)
+    note(again.includes("RECALLED"), `updated to ${upgrade}, it resumes the session on the same store: ${JSON.stringify(again.trim().slice(0, 300))}`)
+    const later = await spec.start(project, "Reply with just OK.", upgraded).then(() => null, (error: Error) => error.message.slice(0, 300))
+    note(later === null, `updated, the store starts a new session${later === null ? "" : `: ${later}`}`)
+  }
 } catch (error) {
   note(false, error instanceof Error ? error.message : String(error))
 } finally {
