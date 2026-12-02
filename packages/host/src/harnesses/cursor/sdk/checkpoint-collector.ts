@@ -16,7 +16,7 @@ const SWEEP_TIMEOUT_MS = 15 * 60_000
 /** How long an agent must have been still before a sweep the person asked for takes it. */
 const PERSON_QUIET_MS = 5 * 60_000
 
-const StampSchema = z.object({ size: z.number(), mtimeMs: z.number(), rule: z.number().optional(), dormant: z.boolean().optional() })
+const StampSchema = z.object({ size: z.number(), mtimeMs: z.number(), rule: z.number().optional() })
 const StampsSchema = z.record(z.string(), StampSchema)
 const SweepSchema = z.object({
   directory: z.string(),

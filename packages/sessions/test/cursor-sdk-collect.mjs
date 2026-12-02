@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { CursorProvider } from "../dist/providers/cursor.js"
-import { CURSOR_QUIET_MS, DORMANT_MS, STALE_RUN_MS, collectCursorCheckpoints, compactCursorSdkIndex, readCursorAgent, retireCursorSdkAgent, vacuumVerdict } from "../dist/providers/cursor-sdk-collect.js"
+import { CURSOR_QUIET_MS, STALE_RUN_MS, collectCursorCheckpoints, compactCursorSdkIndex, readCursorAgent, retireCursorSdkAgent } from "../dist/providers/cursor-sdk-collect.js"
 import { COMPACTION_READINGS_KEY } from "../dist/providers/cursor-compactions.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 
@@ -210,31 +210,6 @@ try {
 
   const again = collectCursorCheckpoints({ stateRoot: sdkRoot, stores, now, stamps: new Map([[sweep.directory, sweep.stamp]]) })
   assert.equal(again.find((each) => each.directory === sweep.directory).reason, "unchanged", "a store as the last pass left it is skipped")
-
-  // What a sweep frees under an eighth of the file waits for the agent's next steps. Once the agent has been dormant a
-  // day it goes back to the disk from a sixteenth: one sweep more, then skipped again. It had stayed for good.
-  const dormant = await agentFixture(sdkRoot, index, "77777777-7777-4777-8777-777777777777", { updatedAt: hoursAgo(2) })
-  const dormantDirectory = dormant.directory.split("/").at(-1)
-  const lively = collectCursorCheckpoints({ stateRoot: sdkRoot, stores, now, directories: [dormantDirectory], vacuumMinBytes: Number.MAX_SAFE_INTEGER })[0]
-  assert.equal(lively.outcome, "collected")
-  assert.equal(lively.vacuumed, false, "an agent quiet for hours keeps what went in its file, for its next steps")
-  assert.equal(lively.stamp.dormant, undefined)
-  const later = now + DORMANT_MS
-  const dormantSweep = collectCursorCheckpoints({ stateRoot: sdkRoot, stores, now: later, directories: [dormantDirectory], stamps: new Map([[dormantDirectory, lively.stamp]]), vacuumMinBytes: 1 })[0]
-  assert.equal(dormantSweep.reason, undefined, "a store unchanged since an agent went dormant is swept once more")
-  assert.ok(dormantSweep.vacuumed && dormantSweep.fileAfter < lively.fileAfter, `and what went is given back: ${lively.fileAfter} → ${dormantSweep.fileAfter}`)
-  assert.equal(dormantSweep.stamp.dormant, true)
-  const dormantAgain = collectCursorCheckpoints({ stateRoot: sdkRoot, stores, now: later, directories: [dormantDirectory], stamps: new Map([[dormantDirectory, dormantSweep.stamp]]) })[0]
-  assert.equal(dormantAgain.reason, "unchanged", "then it's skipped again")
-  // The share: a file with a tenth free is compacted once its agent is dormant, not before.
-  const shares = new DatabaseSync(join(home, "shares.db"))
-  shares.exec("CREATE TABLE blobs (id INTEGER PRIMARY KEY, data BLOB)")
-  const insert = shares.prepare("INSERT INTO blobs (data) VALUES (?)")
-  for (let row = 0; row < 1000; row++) insert.run(Buffer.alloc(4000, row % 251))
-  shares.exec("DELETE FROM blobs WHERE id % 10 = 0")
-  assert.equal(vacuumVerdict(shares, 1, Number.MAX_SAFE_INTEGER), undefined, "a tenth free is under an eighth")
-  assert.equal(vacuumVerdict(shares, 1, Number.MAX_SAFE_INTEGER, 16), "vacuum", "and over a sixteenth")
-  shares.close()
 
   // Without the kept readings the search finds nothing to read: the readings are what keep the summary's numbers.
   const bare = join(home, "bare.db")
