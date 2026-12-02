@@ -467,11 +467,19 @@ function wheelResting(travel: readonly { at: number; by: number }[], now: number
   return recent.length > 0 && Math.abs(wheelRun(recent)) < LEFT_END
 }
 
-/** Whether a wheel over `target` moves a scroller inside the transcript rather than the transcript. */
-function wheelTakenInside(target: EventTarget, viewport: HTMLElement, deltaY: number): boolean {
+/**
+ * Whether a wheel over `target` moves a scroller inside the transcript rather than the transcript: one with room to go
+ * its way, or one it already moved. The compositor applies a wheel before the event reaches here, so a wheel that took
+ * the Shiver card's list up to its top found it at the top, and was read as the reader leaving the end. A scroller
+ * this wheel moved is where its last `scroll` (`announced`) didn't say, until that wheel's own `scroll` comes.
+ */
+function wheelTakenInside(target: EventTarget, viewport: HTMLElement, deltaY: number, announced: WeakMap<Element, number>): boolean {
   for (let node = target instanceof Element ? target : null; node && node !== viewport; node = node.parentElement) {
     const room = node.scrollHeight - node.clientHeight
-    if (room <= 1 || (deltaY < 0 ? node.scrollTop <= 0 : node.scrollTop >= room - 1)) continue
+    if (room <= 1) continue
+    const roomAhead = deltaY < 0 ? node.scrollTop > 0 : node.scrollTop < room - 1
+    const moved = Math.abs(node.scrollTop - (announced.get(node) ?? 0)) > 0.5
+    if (!roomAhead && !moved) continue
     const { overflowY } = getComputedStyle(node)
     if (overflowY === "auto" || overflowY === "scroll") return true
   }
@@ -745,6 +753,8 @@ export function ConversationTimeline({
   const wheelTravel = useRef<{ at: number; by: number }[]>([])
   /** The wheel is on a scroller inside the transcript: a gesture stays with the scroller it began on, as the browser's does. */
   const innerWheel = useRef(false)
+  /** Where each scroller inside the transcript was as its last `scroll` said (`wheelTakenInside`). */
+  const innerScrolls = useRef(new WeakMap<Element, number>())
   /**
    * The offset the timeline last scrolled to itself. Any other scroll — the
    * reader's, the virtualizer's, the browser's for focus or find — moves the
@@ -1489,7 +1499,7 @@ export function ConversationTimeline({
     (event: ReactWheelEvent<HTMLDivElement>) => {
       drawAll()
       // The Shiver card's list or a code block taking the wheel: it scrolls that, and the transcript is left as it was.
-      if (viewport.current && wheelTakenInside(event.target, viewport.current, event.deltaY)) innerWheel.current = true
+      if (viewport.current && wheelTakenInside(event.target, viewport.current, event.deltaY, innerScrolls.current)) innerWheel.current = true
       if (innerWheel.current) return settleInput()
       if (viewport.current) endSeek(viewport.current)
       bookmarkRestore.current = undefined
@@ -2441,6 +2451,9 @@ export function ConversationTimeline({
             }
           }}
           onWheel={onWheel}
+          onScrollCapture={(event) => {
+            if (event.target !== event.currentTarget && event.target instanceof Element) innerScrolls.current.set(event.target, event.target.scrollTop)
+          }}
           style={{ paddingInlineEnd: showNavigator ? NAVIGATOR_WIDTH : 0 }}
           // Focusable so the keys scroll it, but never ringed: its ring is the whole pane's edge, which a click in the
           // transcript and then any key drew as a hard line along the composer's top. The pane scrolling under the

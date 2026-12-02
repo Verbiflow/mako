@@ -202,6 +202,17 @@ async function check() {
         await wheel(at.x, at.y, 200)
         await wheel(at.x, at.y, -60)
       })
+      // The compositor moves the list before the wheel reaches the page, so a wheel that takes it to its top finds it
+      // there; the transcript never moved, and the end is kept.
+      await keeps("a wheel up taking the Shiver card's list to its top", async () => {
+        const at = await centre("[data-shiver-scroller]")
+        if (!at) return
+        await evaluate("(() => { document.querySelector('[data-shiver-scroller]').scrollTop = 30; return true })()")
+        await until("document.querySelector('[data-shiver-scroller]').scrollTop === 30", `${form}: the list a little down`)
+        await settled()
+        await wheel(at.x, at.y, -60)
+        assert.equal(await evaluate("document.querySelector('[data-shiver-scroller]').scrollTop"), 0, `${form}: the wheel took the list to its top`)
+      })
       await open()
       await keeps("read up, then wheeled back to the end", async () => {
         const at = await centre("[data-transcript-viewport]")
