@@ -3,7 +3,21 @@ import { TabBarFitContext, TabWordsContext, useTabBarFit, useTabFit, useTabWords
 import { Keys } from "@/components/ui/kit"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
-import { labelledTabs } from "@/state/development"
+
+/**
+ * Dev only, while the person picks a style: the tabs as their icon and name rather than the icon alone. `?tabs=labels`
+ * on the page, or `localStorage["mako:tab-labels"] = "1"` and a reload. Read without assuming Vite's `import.meta.env`,
+ * which a check bundled for Node doesn't have.
+ */
+const labelledTabs = Boolean(import.meta.env?.DEV) && (new URLSearchParams(globalThis.location?.search).get("tabs") === "labels" || readFlag("mako:tab-labels"))
+
+function readFlag(key: string): boolean {
+  try {
+    return globalThis.localStorage?.getItem(key) === "1"
+  } catch {
+    return false
+  }
+}
 
 /**
  * One tab of the right panel's bar. On the desk (and a laptop's browser) it's the surface's icon, 16px, with a small

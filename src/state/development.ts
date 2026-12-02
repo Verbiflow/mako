@@ -24,17 +24,3 @@ export async function openInterfacePreview(): Promise<void> {
   url.searchParams.set("preview", crypto.randomUUID())
   window.open(url.href, "_blank", "noopener")
 }
-
-/**
- * Dev only, while the person picks a style: the right rail's tabs as their icon and name rather than the icon alone.
- * `?tabs=labels` on the page, or `localStorage["mako:tab-labels"] = "1"` and a reload.
- */
-export const labelledTabs = import.meta.env.DEV && (new URLSearchParams(globalThis.location?.search).get("tabs") === "labels" || readFlag("mako:tab-labels"))
-
-function readFlag(key: string): boolean {
-  try {
-    return globalThis.localStorage?.getItem(key) === "1"
-  } catch {
-    return false
-  }
-}
