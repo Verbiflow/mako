@@ -2720,6 +2720,18 @@ reader, so a harness that gains its own history drops what Mako's journals
 measured of it; `scripts/test-usage-truth.ts` holds every harness's real
 records to totals worked out by hand.
 
+The model picker says, beside each model, how much of its plan's limit is left
+for it and how dear it is, from readings Mako already holds: the active
+account's usage windows (the fullest that applies, a scoped one only for the
+models it names: "62% left", "out until 3:10 PM") and one price table for the
+host's estimates and the window alike (`contracts/model-prices.ts`, which
+`usage/pricing.ts` reads), as a tier of four by its blended list rate
+(`priceTier`), its rates at API prices in the tip. ←/→ on a model's row steps
+that model's reasoning (`stepComposerReasoning`, making it the composer's model
+first); with no level that way the key is the menu's, so ArrowLeft still closes
+a harness's list. `scripts/test-model-readings.ts` and `test:model-picker-ui`
+hold both.
+
 ## The hot path
 
 Token streaming must never re-send the session. The host emits `stream` with
