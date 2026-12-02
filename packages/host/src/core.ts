@@ -228,8 +228,14 @@ export interface Core {
 
 /** How long a hibernated provider's Local Control session waits for it to wake. */
 
+/** Each step of the core's opening as it ends, with how long it took, logged once the core is open (`core opened`). */
+const coreSteps: string[] = []
+let coreStepAt = performance.now()
 const trace = (stage: string) => {
   if (process.env.MAKO_RUNTIME_TRACE === "1") console.info("[mako-runtime]", stage)
+  const now = performance.now()
+  coreSteps.push(`${stage} ${Math.round(now - coreStepAt)}`)
+  coreStepAt = now
 }
 
 /**
@@ -312,6 +318,8 @@ function inPersonsHome(): boolean {
 }
 
 export async function openCore(shell: CoreShell): Promise<Core> {
+  coreSteps.length = 0
+  coreStepAt = performance.now()
   const { config, owner, methods, jobs, secrets } = shell
   const { environment, fixtureDesk } = config
   const { crashes } = owner
@@ -454,7 +462,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const watchReadings = new WatchReadings((message, fields) => hostLog("watch", message, fields))
   // Every tree watch goes through one backend, which says what each hears to whoever follows files without watching.
   const watchedTrees = new WatchedTrees()
-  const watchBackend = watchedTrees.over(childBackend(undefined, watchReadings))
+  const watchChild = childBackend(undefined, watchReadings)
+  const watchBackend = watchedTrees.over(watchChild)
+  // A window's first answer (`mako:boot`) waits for its first tab's watch, which waited for this child to start once the
+  // core had loaded: it starts now, beside the core's load. A host no window opens lets it go in half a minute.
+  if (config.machineAgentFd === undefined) watchChild.warm()
   const conversationFiles = new ConversationFiles(git, previews, (root, changed, gone, dropped) => watchTree(git, watchBackend, root, changed, gone, dropped))
   // On while an agent works here (a turn, an approval or question waiting, background work) or this Mac serves another
   // place's: what keeps the Mac awake, readies Threads to move and hands them off on sleep looks only then.
@@ -520,6 +532,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   await children.reap().catch((error) => {
     hostWarn("children", "reap failed", { error: error instanceof Error ? error.message : String(error) })
   })
+  trace("earlier agents reaped")
   const threads = openThreads({
     environment,
     readOnly: fixtureDesk,
@@ -542,6 +555,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     atWork,
   })
   const { catalog, store } = threads
+  trace("threads opened")
   // On a cloud Thread's machine its simulators are a Mac of the person's, borrowed under a session lease through the
   // machine's own routes to the account's broker.
   const borrowedSimulators = config.machineAgentFd === undefined
@@ -702,6 +716,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     trees: watchedTrees,
     daemonRestarts: fileEvents,
   })
+  trace("harnesses and workspaces opened")
   late.fileHistory = workspaces.fileHistory
   late.checkpointHistory = workspaces.checkpointHistory
   // Who changed what in every checkout a Thread works in. It catches up on its own, after the host is up.
@@ -809,6 +824,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   providerHost.accounts.gateLaunches(async () => {
     wake.check()
     await signInsInStep?.()
+    // And what the last host left, in place first (`Conversations.resumed`): the account a Fin's binding was moved to,
+    // the turns its exit cut short, its Fins' paused messages. The core opens without waiting for it.
+    await late.conversations?.resumed
   })
   const telemetry = await declareTelemetryMethods(methods, {
     environment,
@@ -827,6 +845,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       threads: catalog.list().length,
     }),
   })
+  trace("telemetry declared")
   declareUnreadRecordMethods(methods, { views, records, live: () => unknown.kinds(), since: Date.now(), streams })
   // This host's Sessions on the account's list, and a watched conversation's live updates to another device.
   // The rows the sync window may take, read again only once the catalog says its list changed: a sweep finds nothing new
@@ -1653,6 +1672,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     admission,
   })
+  trace("conversations opened")
   late.conversations = opened
   // Mako's bot as the account's gateway names it, which agents' commits credit (`commit-attribution.ts`); a Mac signed
   // out, or a gateway that can't say, keeps the one the host knows.
@@ -3072,6 +3092,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // The last host's readings paint first; this host's own run a few seconds
   // behind startup, and hourly for the public versions.
   await harnesses.updates.load()
+  trace("harness versions read")
   // A machine reads its harnesses' versions as it warms (`warm`), before its image's snapshot: the next reading is due
   // in an hour, not seconds into a copy's first start.
   if (!fixtureDesk) harnesses.updates.start(shell.jobs, config.machineAgentFd !== undefined ? { firstAfterMs: 60 * 60_000 } : {})
@@ -3112,6 +3133,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   for (const [name, cancel] of Object.entries(outside)) shell.stopping.register(name, cancel)
   // A moment after the host answers its first clients, so a window's opening calls aren't behind a package's load.
   setTimeout(() => warmLaunch("the host is ready"), WARM_AFTER_READY_MS).unref()
+  trace("methods declared")
+  hostLog("domains", "core steps", { steps: coreSteps.join(", ") })
 
   return {
     route: async (channel, args) => {

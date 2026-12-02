@@ -446,6 +446,8 @@ export interface ThreadCatalog {
   announce(path: string): void
   /** Every event the catalog sends, for a service that follows it. */
   subscribe(subscriber: (event: HostEvent) => void): () => void
+  /** Settles once the rail's rows of the catalog read last are placed in Threads (`placeCatalog`); at once when none are being placed. */
+  railPlaced(): Promise<void>
 }
 
 export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
@@ -500,19 +502,52 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     }
   }
 
+  /** The rail's rows being placed (`placeCatalog`): a list asked meanwhile waits for them rather than place them on the loop. */
+  let railPlacing: Promise<void> = Promise.resolve()
+
   /**
-   * Every catalogued native session gets its Session and Thread when the first
-   * full catalog is in, not only the rows the rail shows.
+   * Every catalogued native session gets its Session and Thread when a full catalog is in, not only the rows the rail
+   * shows, a slice at a time with the loop turning between (`ThreadStore.placeAll`): the rail's rows first, then the
+   * rail is pushed, then the rest, and the rail again with any Thread's other Sessions beside its row. Placed on the
+   * loop as the rail was drawn, 5,513 rows held a person's host 2.7 s as it started (2026-12-02).
    */
   function placeCatalog(refs: readonly ThreadRef[]): void {
-    if (!threadStore) return
+    const store = threadStore
+    if (!store) return push()
     const started = performance.now()
-    // A batch at a time with the loop turning between: nothing waits on these, and a row served meanwhile is placed
-    // as it's served (`withThreadPlacements`).
-    void threadStore.placeAll(refs, CATALOG_ACTOR).then(
+    const rail = new Set(threadList(refs).map((ref) => ref.path))
+    const railPlaced = store.placeAll(refs.filter((ref) => rail.has(ref.path)), CATALOG_ACTOR).finally(push)
+    railPlacing = railPlaced.then(() => undefined, () => undefined)
+    void railPlaced.then(() => store.placeAll(refs.filter((ref) => !rail.has(ref.path)), CATALOG_ACTOR)).then(
       () => hostLog("threads", "catalog placed in Threads", { rows: refs.length, ms: Math.round(performance.now() - started) }),
       (error: Error) => hostWarn("threads", "catalog placement failed", { error: error.message }),
-    )
+    ).finally(push)
+  }
+
+  /** Rows that may join a listed Thread's row, placed now only when this few are unplaced: more wait for `placeAll`. */
+  const COMPANIONS_PLACED_NOW = 100
+  /** Rows the rail had placed for its companions a slice at a time: once, so a row that can't be placed asks no more. */
+  const companionsAsked = new Set<string>()
+
+  /**
+   * `refs` with the Threads of those placed already; the rest placed now when few, else a slice at a time, the rail
+   * pushed again once they are. Finding a listed Thread's other Sessions placed every row of the catalog on the loop.
+   */
+  function withPlacedThreads(refs: readonly ThreadRef[]): ThreadRef[] {
+    const store = threadStore
+    if (!store || !refs.length) return [...refs]
+    const placed = store.placedAlready(refs)
+    const unplaced = refs.filter((ref) => !placed.has(ref.path))
+    if (unplaced.length <= COMPANIONS_PLACED_NOW) return withThreadPlacements(refs)
+    const asking = unplaced.filter((ref) => !companionsAsked.has(ref.path))
+    if (asking.length) {
+      for (const ref of asking) companionsAsked.add(ref.path)
+      void store.placeAll(asking, CATALOG_ACTOR).then(push, (error: Error) => hostWarn("threads", "catalog placement failed", { error: error.message }))
+    }
+    return refs.map((ref) => {
+      const found = placed.get(ref.path)
+      return found ? { ...ref, threadId: found.thread, sessionId: found.session } : ref
+    })
   }
 
   function annotated(ref: ThreadRef): ThreadRef {
@@ -1038,7 +1073,6 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       nativeFolders = null
       for (const ref of refs) mirror.set(ref.path, ref)
       placeCatalog(refs)
-      push()
       hostLog("threads", "catalog drawn from the last run's list", { sessions: mirror.size, ms: Math.round(performance.now() - started), kind })
     }, () => undefined)
     void catalogTask(signal, async () => {
@@ -1055,7 +1089,6 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
         hydrated = true
         discoveredSource = client
         placeCatalog(refs)
-        push()
         reconcileProviderActivity()
       })
       if (signal.aborted || daemon !== client) return
@@ -1341,7 +1374,6 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
         nativeFolders = null
         for (const ref of source.list()) noteStoreWrite(ref, undefined)
         placeCatalog(source.list())
-        push()
         reconcileProviderActivity()
         source.startWatching()
       }).catch((error) => {
@@ -1439,7 +1471,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     const missing = unlistedThreadSessions(listed, threadStore.groups())
     if (!missing.size) return listed
     const paths = new Set(listed.map((ref) => ref.path))
-    const companions = withThreadPlacements(refs.filter((ref) => !paths.has(ref.path)))
+    const companions = withPlacedThreads(refs.filter((ref) => !paths.has(ref.path)))
       .filter((ref) => ref.sessionId !== undefined && missing.has(ref.sessionId))
     return [...listed, ...annotateAll(companions).filter((ref) => !internalReviewSession(ref))]
   }
@@ -1895,6 +1927,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     start,
     stop,
     ready: threadsReady,
+    railPlaced: () => railPlacing,
     activity: threadActivitySnapshot,
     activityNow: threadActivityNow,
     needActivityWhile,
