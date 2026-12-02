@@ -112,15 +112,48 @@ export function elicitationQuestion(
   return null
 }
 
+/**
+ * A form's questions. A choice followed by an optional free-form field for it (`<id>_other`, a plain string: agy
+ * 1.5.22's `ask_question` sends `q1` with its choices and `q1_other` "Optional free-form answer to: …") is one
+ * question that takes Other, whose words go back in that field (`others`). Null when a property can't be asked.
+ */
+export function elicitationForm(
+  properties: Record<string, ElicitationPropertySchema>,
+  required: ReadonlySet<string>
+): { questions: LiveInputQuestion[]; others: Map<string, string> } | null {
+  const questions: LiveInputQuestion[] = []
+  const others = new Map<string, string>()
+  for (const [id, property] of Object.entries(properties)) {
+    const base = id.endsWith("_other") ? id.slice(0, -"_other".length) : undefined
+    const chosen = base === undefined ? undefined : questions.find((question) => question.id === base)
+    if (chosen && chosen.valueType === "string" && chosen.options.length && !chosen.required && !required.has(id) &&
+      ElicitationProperty.isString(property) && !property.enum && !property.oneOf) {
+      chosen.allowOther = true
+      others.set(chosen.id, id)
+      continue
+    }
+    const question = elicitationQuestion(id, property, required.has(id))
+    if (!question) return null
+    questions.push(question)
+  }
+  return { questions, others }
+}
+
 export function elicitationContent(
   questions: LiveInputQuestion[],
-  answers: Record<string, string[]>
+  answers: Record<string, string[]>,
+  others: ReadonlyMap<string, string> = new Map()
 ): Record<string, ElicitationContentValue> | null {
   const content: Record<string, ElicitationContentValue> = {}
   for (const question of questions) {
     const values = answers[question.id] ?? []
     if (values.length === 0) {
       if (question.required) return null
+      continue
+    }
+    const other = others.get(question.id)
+    if (other && !question.options.some((option) => (option.value ?? option.label) === values[0])) {
+      content[other] = values[0] ?? ""
       continue
     }
     if (question.valueType === "number" || question.valueType === "integer") {

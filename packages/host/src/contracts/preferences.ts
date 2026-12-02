@@ -3,6 +3,7 @@ import { FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, RO
 import type { JsonValue } from "./json.js"
 import { SettingsPreferenceSchema } from "@mako/sessions/settings"
 import { ModelOrderSchema } from "./model-order.js"
+import { ApexPlacesSchema } from "./apex-places.js"
 
 /** An MCP server as it follows the account: its definition with the names of what it reads, never a value. */
 const AccountMcpServerSchema = z.object({
@@ -59,6 +60,11 @@ export const PREFERENCE_SCHEMAS = {
    * name picks (`project-icons.ts`); an id this build doesn't know reads as no choice.
    */
   "rail.projectIcons": z.record(z.string().min(1).max(128), z.string().min(1).max(32)).refine((map) => Object.keys(map).length <= 200),
+  /**
+   * The rail's Apexes as the person arranged them (`apex-places.ts`): their folders, each folder's Apexes and the top
+   * level's placed by hand, by Thread, and the sort (Manual, Updated, Created). None: no folders, as last worked.
+   */
+  "rail.apexes": ApexPlacesSchema,
   /** Settings › Keyboard: each command's chord the person set, by command ID; a command not named keeps Mako's. */
   keybindings: z.record(z.string().min(1).max(120), z.string().max(120)).refine((map) => Object.keys(map).length <= 300),
   /** The MCP servers that carry no secret, from every harness's user scope (`tools/mcp-account.ts`). */

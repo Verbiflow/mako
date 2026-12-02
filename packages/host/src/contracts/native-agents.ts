@@ -150,6 +150,11 @@ export const NativeAgentObservationSchema = z.object({
   stoppable: z.boolean().optional(),
   /** The end of a command's or monitor's output once it settled, read from the provider's own file. */
   output: note.optional(),
+  /**
+   * A subagent's own transcript, where its harness keeps it as a session of its own store (Antigravity's subagents):
+   * it opens read-only like any session's, followed while it runs.
+   */
+  transcript: z.object({ path: z.string().min(1).max(4096) }).optional(),
   /** Which native messages the entry was read from, for the diagnostics readout. */
   source: z.string().max(256).optional(),
   /**

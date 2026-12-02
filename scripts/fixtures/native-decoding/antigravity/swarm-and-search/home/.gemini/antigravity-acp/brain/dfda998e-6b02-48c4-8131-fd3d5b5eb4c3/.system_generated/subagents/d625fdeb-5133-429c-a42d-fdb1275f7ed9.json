@@ -1,0 +1,1 @@
+{"conversationId":"d625fdeb-5133-429c-a42d-fdb1275f7ed9","subagentDescriptor":{"typeName":"worker","role":"Swarm Worker (helper)"},"state":"SUBAGENT_STATE_ALIVE","spawnStepIndex":8,"workspaceUris":["file:///tmp/agy-pscratch-more/work","file:///private/tmp/agy-pscratch-more/work"]}

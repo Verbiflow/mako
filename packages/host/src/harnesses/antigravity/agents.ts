@@ -160,6 +160,7 @@ export class AntigravityAgents implements AcpAgentObserver {
       work: "agent",
       background: true,
       ...prompt && { detail: prompt },
+      transcript: { path: join(data, "conversations", child + ".db") },
       source: "agy subagent record, summary and transcript",
       state: killed ? { kind: "canceled" }
         : idle ? { kind: "completed", ...words && { summary: words.slice(0, 8192) } }

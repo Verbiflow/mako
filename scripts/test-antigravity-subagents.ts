@@ -94,6 +94,7 @@ try {
     assert.equal(working.title, "Codebase Researcher")
     assert.equal(working.role, "research")
     assert.equal(working.detail, "CHILD-TASK: read hello.py and say what it prints.")
+    assert.equal(working.transcript?.path, join(data, "conversations", CHILD + ".db"), "its own transcript opens from its row")
     status("CASCADE_RUN_STATUS_IDLE")
     observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: "list", title: "Run manage_subagents", status: "in_progress", rawInput: { Action: "list" }, name: "manage_subagents" }) })
     await until(() => seen.at(-1)?.state.kind === "completed", "an idle subagent has answered")
@@ -103,6 +104,28 @@ try {
     observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: "kill", title: "Run manage_subagents", status: "in_progress", rawInput: { Action: "kill_all" }, name: "manage_subagents" }) })
     await until(() => seen.at(-1)?.state.kind === "canceled", "a killed subagent was stopped")
   } finally { observer.dispose() }
+
+  // A swarm's worker is a subagent under the `swarm` call that added it, and a web search's saved row holds its answer.
+  for (const [fixture, check] of [["swarm-and-search", async (store: AntigravityProvider, conversations: string) => {
+    const parentPath = join(conversations, "dfda998e-6b02-48c4-8131-fd3d5b5eb4c3.db")
+    const kids = await store.children(parentPath)
+    assert.deepEqual(kids?.map(({ nativeId, toolId, title }) => ({ nativeId, toolId, title })), [
+      { nativeId: "d625fdeb-5133-429c-a42d-fdb1275f7ed9", toolId: "4810513f-8a53-4285-8477-06f94f6aabe3", title: "Swarm Worker (helper)" }])
+    const saved = await store.read(parentPath)
+    const search = saved?.entries.find((entry) => entry.type === "tool" && entry.name === "search_web")
+    assert.ok(search?.type === "tool" && search.output?.startsWith("The search for \"python f-strings\""), "a saved search reads as its answer, not its times")
+  }], ["workflow", async (store: AntigravityProvider, conversations: string) => {
+    // A workflow's agents name no parent in agy's summaries: its `run_workflow` result names each.
+    const kids = await store.children(join(conversations, "758a1d6b-5577-459e-9100-47d592ec3318.db"))
+    assert.deepEqual(kids?.map(({ nativeId, toolId, title, state }) => ({ nativeId, toolId, title, state: state.kind })), [
+      { nativeId: "c841993e-31bc-4a86-aac8-7d9b6e972bd7", toolId: "6fc6c2cf-dc4b-4556-be0e-c11f1524fe9a", title: "Helper", state: "complete" }])
+  }]] as const) {
+    const scratch = await mkdtemp(join(tmpdir(), `mako-agy-${fixture}-`))
+    try {
+      await cp(join(import.meta.dirname, `fixtures/native-decoding/antigravity/${fixture}/home`), scratch, { recursive: true })
+      await check(new AntigravityProvider(new NativeStores(false), join(scratch, ".gemini")), join(scratch, ".gemini", "antigravity-acp", "conversations"))
+    } finally { await rm(scratch, { recursive: true, force: true }) }
+  }
 
   // Live calls read as their tools: agy names each on its updates, beside ACP's kind.
   assert.equal(ANTIGRAVITY_ACP_HOOKS.toolName(opened({ sessionUpdate: "tool_call", toolCallId: "a", title: "Run invoke_subagent", name: "invoke_subagent" })), "invoke_subagent")
