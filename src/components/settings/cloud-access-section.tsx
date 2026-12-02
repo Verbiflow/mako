@@ -9,9 +9,9 @@ import { CloudAccessSettings } from "./cloud-access"
 const folderName = (path: string) => path.split("/").filter(Boolean).at(-1) ?? path
 
 /**
- * Settings › Cloud access on the desktop: this Mac's projects, each by its GitHub repository (its origin, as
- * Settings › Projects reads it), and the account's through this Mac's host. Signed out, the account can't be read: the
- * section says so and opens Account.
+ * Settings › Cloud access on the desktop: the account's, through this Mac's host, with this Mac's projects (each by its
+ * GitHub repository, its origin as Settings › Projects reads it) to narrow a connection to. Signed out, the account
+ * can't be read: the section says so and opens Account.
  */
 export function CloudAccessSection() {
   const status = useCloudAccount((state) => state.account?.state.status)

@@ -1,30 +1,32 @@
 import { useCallback, useEffect, useState } from "react"
-import { CLOUD_ACCESS_SETTINGS, type CloudAccessAnswer, type CloudAccessProject, type CloudAccessTest, type CloudKind, type CloudScope, type CloudTarget, type CloudTargetInput } from "@mako/host/contracts/cloud-access"
+import { CLOUD_ACCESS_SETTINGS, type CloudAccessAnswer, type CloudAccessTest, type CloudConnection, type CloudConnectionInput, type CloudScope } from "@mako/host/contracts/cloud-access"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { getMako } from "@/lib/bridge"
-import { createHook, createStore } from "@/state/store"
 
 /**
- * Settings › Cloud access as it reads and changes the account's, the same on the desktop and in a laptop's browser:
- * each reaches the account its own way (the Mac through its host, a browser through the gateway), and neither keeps
- * a credential. A project is its GitHub repository's URL.
+ * Settings › Cloud access as it reads and changes the account's, the same on the desktop, in a laptop's browser and on
+ * a phone or iPad: each reaches the account its own way (the Mac through its host, a browser through the gateway), and
+ * none keeps a credential. Connections are the account's, each by its ID.
  */
 export interface CloudAccessClient {
-  read(repository?: string): Promise<CloudAccessAnswer>
-  save(repository: string, target: CloudTargetInput): Promise<CloudAccessProject>
-  remove(repository: string, kind: CloudKind): Promise<void>
-  test(repository: string, kind: CloudKind): Promise<CloudAccessTest>
+  read(): Promise<CloudAccessAnswer>
+  connect(target: CloudConnectionInput): Promise<CloudConnection>
+  save(id: string, target: CloudConnectionInput): Promise<CloudConnection>
+  remove(id: string): Promise<void>
+  /** A test as a Thread of `repository` would sign in, when it names one of the person's projects. */
+  test(id: string, repository?: string): Promise<CloudAccessTest>
 }
 
 /** The desktop's: through this Mac's host, signed in to the account. */
 export const desktopCloudAccess: CloudAccessClient = {
-  read: (repository) => getMako().cloudAccess(repository),
-  save: (repository, target) => getMako().cloudAccessSave(repository, target),
-  remove: (repository, kind) => getMako().cloudAccessRemove(repository, kind),
-  test: (repository, kind) => getMako().cloudAccessTest(repository, kind),
+  read: () => getMako().cloudAccess(),
+  connect: (target) => getMako().cloudAccessConnect(target),
+  save: (id, target) => getMako().cloudAccessSave(id, target),
+  remove: (id) => getMako().cloudAccessRemove(id),
+  test: (id, repository) => getMako().cloudAccessTest(id, repository),
 }
 
-/** A project Settings offers: its name, and its GitHub repository's URL, or null where its origin isn't on GitHub. */
+/** A project Settings offers to narrow a connection to: its name, and its GitHub repository's URL, or null where its origin isn't on GitHub. */
 export interface CloudAccessCandidate {
   name: string
   repository: string | null
@@ -32,13 +34,8 @@ export interface CloudAccessCandidate {
   folder?: string
 }
 
-/** The project Settings › Cloud access shows, by its repository; none shows the list. */
-export const cloudAccessChoiceStore = createStore<{ chosen?: string }>({})
-export const useCloudAccessChoice = createHook(cloudAccessChoiceStore)
-
-/** Settings, open on one project's cloud access, or on the list. */
-export function openCloudAccess(repository?: string): void {
-  cloudAccessChoiceStore.set({ chosen: repository })
+/** Settings, open on Cloud access. */
+export function openCloudAccess(): void {
   window.dispatchEvent(new CustomEvent("mako:settings", { detail: CLOUD_ACCESS_SETTINGS }))
 }
 
@@ -50,47 +47,53 @@ export type CloudAccessPhase =
   | { kind: "ready"; answer: CloudAccessAnswer }
   | { kind: "failed"; message: string }
 
-/** What the account says, for every project or for `repository`, and reading it again. */
-export function useCloudAccessAnswer(client: CloudAccessClient, repository?: string) {
+/** What the account says, reading it again, and a connection saved or removed in place of what was read. */
+export function useCloudAccessAnswer(client: CloudAccessClient) {
   const [phase, setPhase] = useState<CloudAccessPhase>({ kind: "loading" })
   const [asked, setAsked] = useState(0)
   useEffect(() => {
     let live = true
-    void client.read(repository).then(
+    void client.read().then(
       (answer) => live && setPhase({ kind: "ready", answer }),
       (failure: Error) => live && setPhase({ kind: "failed", message: said(failure) }),
     )
     return () => {
       live = false
     }
-  }, [client, repository, asked])
+  }, [client, asked])
   const read = useCallback(() => {
     setPhase({ kind: "loading" })
     setAsked((count) => count + 1)
   }, [])
-  /** A project as a save answered it, in place of what was read. */
-  const replace = useCallback((project: CloudAccessProject) => {
-    setPhase((current) => current.kind !== "ready" ? current : {
-      kind: "ready",
-      answer: { ...current.answer, projects: [...current.answer.projects.filter((each) => each.repository !== project.repository), project] },
-    })
+  const change = useCallback((connections: (held: CloudConnection[]) => CloudConnection[]) => {
+    setPhase((current) => current.kind !== "ready" ? current : { kind: "ready", answer: { ...current.answer, connections: connections(current.answer.connections) } })
   }, [])
-  return { phase, read, replace }
+  /** A connection as a save answered it, in place of the one of its ID, or added. */
+  const replace = useCallback((connection: CloudConnection) => change((held) => [...held.filter((each) => each.id !== connection.id), connection]), [change])
+  const drop = useCallback((id: string) => change((held) => held.filter((each) => each.id !== id)), [change])
+  return { phase, read, replace, drop }
 }
 
 /** Where a test of one target stands. */
 export type TestPhase = { kind: "testing" } | { kind: "done"; result: CloudAccessTest } | { kind: "failed"; message: string }
 
-/** "Every Thread in acme/web", or "Only Release and Infra, and their Fins". */
-export function scopeWords(scope: CloudScope, project: string): string {
-  if (scope.kind === "project") return `Every Thread in ${project}`
-  const names = scope.apexes
-  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
-  return `Only ${list}, and ${names.length === 1 ? "its" : "their"} Fins`
+const listed = (names: readonly string[]) => (names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
+
+/** "Every Thread, Apex and Fin", "Only acme/web and acme/api", "Only Release and Infra, and their Fins", or both. */
+export function scopeWords(scope: CloudScope): string {
+  const { projects, apexes } = scope
+  if (!projects?.length && !apexes?.length) return "Every Thread, Apex and Fin"
+  const fins = apexes?.length ? `${listed(apexes)}, and ${apexes.length === 1 ? "its" : "their"} Fins` : undefined
+  if (!projects?.length) return `Only ${fins}`
+  if (!fins) return `Only ${listed(projects)}`
+  return `Only ${fins}, in ${listed(projects)}`
 }
 
-/** The role or identity a target signs in as, as its row says it. */
-export function targetIdentity(target: CloudTarget): string {
+/** Whether a connection is narrowed at all. */
+export const narrowed = (scope: CloudScope) => Boolean(scope.projects?.length || scope.apexes?.length)
+
+/** The role or identity a connection signs in as, as its row says it. */
+export function connectionIdentity(target: CloudConnection): string {
   switch (target.kind) {
     case "aws": return target.roleArn
     case "gcp": return target.serviceAccount ?? target.provider

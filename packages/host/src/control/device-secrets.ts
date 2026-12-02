@@ -128,7 +128,7 @@ export async function exportCredential(command: JsonObject): Promise<CredentialC
 }
 
 /**
- * On a cloud machine, the AWS role its Thread already reaches AWS as through the project's cloud access, as its agent
+ * On a cloud machine, the AWS role its Thread already reaches AWS as through the account's cloud access, as its agent
  * lists it (`MACHINE_CLOUD_ACCESS_ENV`); undefined where the project has none for this Thread, or off a cloud machine.
  * A file that can't be read says none: the copy it would have prevented is still the person's to ask for.
  */
@@ -145,10 +145,10 @@ export async function federatedAwsRole(folder = process.env[MACHINE_CLOUD_ACCESS
 
 /** Why an AWS profile isn't copied where the project's role reaches AWS. */
 export const awsRoleRefusal = (roleArn: string) =>
-  `This Thread already reaches AWS as ${roleArn} through the project's cloud access: 15-minute credentials Mako refreshes. Run aws here as is; nothing was copied.`
+  `This Thread already reaches AWS as ${roleArn} through the account's cloud access: 15-minute credentials Mako refreshes. Run aws here as is; nothing was copied.`
 
 /** What a copy of a device's AWS profile says, made only where the project has no AWS role. */
-export const AWS_COPY_NOTE = "No AWS role is set up for this project, so this is a copy of the device's profile. Connect AWS in Settings › Cloud access to use 15-minute credentials instead."
+export const AWS_COPY_NOTE = "No AWS role is set up for this Thread, so this is a copy of the device's profile. Connect AWS in Settings › Cloud access to use 15-minute credentials instead."
 
 /** What a copy says of itself to the Thread: never a value. */
 export type CopySummary = {

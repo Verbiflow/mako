@@ -1,15 +1,17 @@
 import { z } from "zod"
 
 /**
- * Cloud access: short-lived cloud logins for a project's cloud Threads, with no keys kept anywhere. The account is an
+ * Cloud access: short-lived cloud logins for the account's cloud Threads, with no keys kept anywhere. The account is an
  * OIDC issuer; the person tells their cloud (AWS, Google Cloud, Azure, HashiCorp Vault, or any service that trusts an
- * OIDC issuer) to trust tokens whose subject names the project, and the account says here which role or identity
- * each cloud gives. A cloud machine then holds a 15-minute token for its Thread, renewed before it lapses, and every
- * shell exports what that cloud's own SDKs and CLIs read, so `aws`, `gcloud`, `az` and `vault` work as they are.
+ * OIDC issuer) once to trust tokens whose subject names their account, and connects here which role or identity each
+ * cloud gives. Every cloud Thread, Apex and Fin of the account then holds a 15-minute token, renewed before it lapses,
+ * and every shell exports what that cloud's own SDKs and CLIs read, so `aws`, `gcloud`, `az` and `vault` work as they
+ * are. A connection may be narrowed to some projects or Apexes; by default it's the whole account's.
  *
- * A project is its GitHub repository (`https://github.com/<owner>/<repo>`), as the cloud names projects elsewhere.
- * One target per cloud per project. The account keeps them; a device reads and changes them with its connection
- * token and keeps none.
+ * A project is named as subjects name it: `<owner>/<repo>` of its GitHub repository, in lower case. Several
+ * connections of one cloud may be kept (a role of its own for one project, say): a Thread uses the narrowest one that
+ * admits it (projects named, then Apexes named, then the whole account), the newest on a tie. The account keeps them;
+ * a device reads and changes them with its connection token and keeps none.
  */
 
 /** The clouds, in the order Settings lists them. */
@@ -32,14 +34,24 @@ export const GCP_PROVIDER = /^\/\/iam\.googleapis\.com\/projects\/\d+\/locations
 /** An Entra tenant, application or subscription ID. */
 export const AZURE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** A project as subjects and scopes name it: `<owner>/<repo>`, lower case. */
+export const CLOUD_PROJECT = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/
+
+/** `https://github.com/Acme/Web(.git)` as a scope names it: `acme/web`. */
+export function cloudProjectOf(repository: string): string {
+  return repository.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").toLowerCase()
+}
+
 /**
- * Who may use a target: every Thread of the project, or only these Apexes (by name) and their Fins. Tokens carry the
- * Apex's name as `apex`; the account mints one for a Thread the scope admits and no other.
+ * Who may use a connection: with neither list, every cloud Thread, Apex and Fin of the account; `projects` keeps it to
+ * those projects' Threads, `apexes` to those Apexes (by name) and their Fins, and both to Threads that are both.
+ * Tokens carry the project, and the Apex's name as `apex`; the account mints one for a Thread the scope admits and no
+ * other.
  */
-export const CloudScopeSchema = z.lazy(() => z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("project") }),
-  z.object({ kind: z.literal("apexes"), apexes: z.array(z.string().min(1).max(100)).min(1).max(50) }),
-]))
+export const CloudScopeSchema = z.lazy(() => z.strictObject({
+  projects: z.array(z.string().regex(CLOUD_PROJECT, "expected <owner>/<repo>")).min(1).max(50).optional(),
+  apexes: z.array(z.string().trim().min(1).max(60)).min(1).max(20).optional(),
+}))
 export type CloudScope = z.infer<typeof CloudScopeSchema>
 
 const AwsInput = () => z.object({
@@ -79,54 +91,48 @@ const OidcInput = () => z.object({
   scope: CloudScopeSchema,
 })
 
-/** A target as the person sets it: which role or identity the cloud gives, and who may use it. */
-export const CloudTargetInputSchema = z.lazy(() => z.discriminatedUnion("kind", [AwsInput(), GcpInput(), AzureInput(), VaultInput(), OidcInput()]))
-export type CloudTargetInput = z.infer<typeof CloudTargetInputSchema>
+/** A connection as the person sets it: which role or identity the cloud gives, and who may use it. */
+export const CloudConnectionInputSchema = z.lazy(() => z.discriminatedUnion("kind", [AwsInput(), GcpInput(), AzureInput(), VaultInput(), OidcInput()]))
+export type CloudConnectionInput = z.infer<typeof CloudConnectionInputSchema>
 
-/** What the account adds to a saved target: the audience its tokens carry and the subject pattern they match. */
-const facts = { audience: z.string().min(1).max(500), subject: z.string().min(1).max(500), updatedAt: z.string() }
+/**
+ * What the account adds to a saved connection: its ID, the audience its tokens carry, and the subjects its trust
+ * matches (`account/<a>/*`, or one `account/<a>/project/<owner>/<repo>/*` a project named; Azure's exactly,
+ * `account/<a>` or `account/<a>/project/<owner>/<repo>`).
+ */
+const facts = { id: z.string().min(1).max(100), audience: z.string().min(1).max(500), subjects: z.array(z.string().min(1).max(500)).min(1).max(50), updatedAt: z.string() }
 
-export const CloudTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [
+export const CloudConnectionSchema = z.lazy(() => z.discriminatedUnion("kind", [
   AwsInput().extend(facts),
   GcpInput().extend(facts),
   AzureInput().extend(facts),
   VaultInput().extend(facts),
   OidcInput().extend(facts),
 ]))
-export type CloudTarget = z.infer<typeof CloudTargetSchema>
+export type CloudConnection = z.infer<typeof CloudConnectionSchema>
 
-/** One project and its targets. */
-export const CloudAccessProjectSchema = z.lazy(() => z.object({
-  repository: z.string().min(1).max(200),
-  /** `<owner>/<repo>` in lower case, as subjects name it. */
-  project: z.string().min(1).max(200),
-  subjects: z.object({
-    /** Every Thread of the project: `account/<a>/project/<owner>/<repo>/thread/*`, a pattern for trust policies. */
-    thread: z.string().min(1).max(500),
-    /** The project itself, exactly (`account/<a>/project/<owner>/<repo>`): what Azure's tokens carry. */
-    project: z.string().min(1).max(500),
-  }),
-  targets: z.array(CloudTargetSchema).max(CLOUD_KINDS.length),
-}))
-export type CloudAccessProject = z.infer<typeof CloudAccessProjectSchema>
+/** The most connections an account keeps. */
+export const CLOUD_CONNECTIONS_MAX = 50
 
 /**
  * The account's answer: its issuer (null where this environment issues no cloud logins yet), the account's ID as
- * subjects name it, and every project with a target, or the one project asked about.
+ * subjects name it, the subjects a whole-account trust matches (`account`, a pattern; `azure`, exact), and every
+ * connection, in the order Settings lists them.
  */
 export const CloudAccessAnswerSchema = z.lazy(() => z.object({
   issuer: z.string().min(1).max(500).nullable(),
   account: z.string().max(200),
-  projects: z.array(CloudAccessProjectSchema).max(1000),
+  subjects: z.object({ account: z.string().max(500), azure: z.string().max(500) }),
+  connections: z.array(CloudConnectionSchema).max(200),
 }))
 export type CloudAccessAnswer = z.infer<typeof CloudAccessAnswerSchema>
 
 /** A cloud this environment can't reach yet: nothing to set up. */
-export const CLOUD_ACCESS_UNAVAILABLE: CloudAccessAnswer = { issuer: null, account: "", projects: [] }
+export const CLOUD_ACCESS_UNAVAILABLE: CloudAccessAnswer = { issuer: null, account: "", subjects: { account: "", azure: "" }, connections: [] }
 
 /**
- * A test of one target: the account mints a one-off token (its Thread `settings-test`), exchanges it with the cloud
- * and throws the credentials away. `identity` is who the cloud says it is; `said`, the cloud's own refusal, safe to
+ * A test of one connection: the account mints a one-off token (Thread `settings-test` of the project named, or the
+ * connection's first), exchanges it with the cloud and throws the credentials away. `identity` is who the cloud says it is; `said`, the cloud's own refusal, safe to
  * show. Other OIDC is `untestable`: only the service knows what it accepts.
  */
 export const CloudAccessTestSchema = z.lazy(() => z.discriminatedUnion("ok", [

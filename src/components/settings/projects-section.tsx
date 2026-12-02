@@ -311,9 +311,9 @@ function Cloud({ settings }: { settings: ProjectSettingsView | null }) {
           <div className="flex items-center gap-3">
             <span className="min-w-0 flex-1">
               <span className="block text-ui font-medium text-foreground">Cloud access</span>
-              <span className="mt-0.5 block text-label leading-relaxed text-muted-foreground">AWS, Google Cloud, Azure and Vault roles its cloud Threads sign in as, with 15-minute credentials.</span>
+              <span className="mt-0.5 block text-label leading-relaxed text-muted-foreground">AWS, Google Cloud, Azure and Vault roles your account's cloud Threads sign in as, with 15-minute credentials. Set once for the account; a connection can be kept to this project.</span>
             </span>
-            <Action size="sm" tone="tonal" data-project-cloud-access onClick={() => openCloudAccess(`https://github.com/${cloud}`)}>
+            <Action size="sm" tone="tonal" data-project-cloud-access onClick={() => openCloudAccess()}>
               Open
             </Action>
           </div>
