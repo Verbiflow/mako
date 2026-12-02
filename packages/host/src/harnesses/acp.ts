@@ -294,23 +294,14 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     params: CreateElicitationRequest,
     native?: NativeApprovalIdentity
   ): Promise<CreateElicitationResponse> {
-    const [{ CreateElicitationRequest: ElicitationRequest }, { elicitationContent, elicitationQuestion }] =
+    const [{ CreateElicitationRequest: ElicitationRequest }, { elicitationContent, elicitationForm }] =
       await Promise.all([heavy.acpSdk.load("ACP elicitation"), adapters.acpElicitation.load("ACP elicitation")])
     if (!ElicitationRequest.isForm(params)) return { action: "cancel" }
-    const required = new Set(params.requestedSchema.required ?? [])
-    const questions = Object.entries(params.requestedSchema.properties ?? {})
-      .map(([id, property]) =>
-        elicitationQuestion(id, property, required.has(id))
-      )
-      .filter((question) => question !== null)
-    if (
-      questions.length !==
-      Object.keys(params.requestedSchema.properties ?? {}).length
-    )
-      return { action: "cancel" }
-    const response = await askUser(live, params.message, questions, native)
+    const form = elicitationForm(params.requestedSchema.properties ?? {}, new Set(params.requestedSchema.required ?? []))
+    if (!form) return { action: "cancel" }
+    const response = await askUser(live, params.message, form.questions, native)
     if (response.kind !== "answers") return { action: "decline" }
-    const content = elicitationContent(questions, response.answers)
+    const content = elicitationContent(form.questions, response.answers, form.others)
     return content ? { action: "accept", content } : { action: "decline" }
   }
 

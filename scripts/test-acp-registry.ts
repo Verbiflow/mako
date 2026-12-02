@@ -11,7 +11,7 @@ import type {
 } from "../src/lib/types.ts"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import type { PlanningCapability, ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
-import { elicitationQuestion, elicitationContent } from "@mako/host/harnesses/acp-elicitation"
+import { elicitationContent, elicitationForm, elicitationQuestion } from "@mako/host/harnesses/acp-elicitation"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
 import { fixtureResume, noAcpCapabilities, noCapabilities } from "./fixtures/driver-capabilities.ts"
@@ -41,6 +41,28 @@ for (const type of ["string", "array"] as const) {
   assert.deepEqual(distinguishable.options.map(option => option.label), ["Select this choice (first)", "Select this choice (second)", "Select this choice (third)"])
   assert.ok(distinguishable.options.every(option => option.description === "Native explanation"))
   assert.deepEqual(elicitationContent([distinguishable], {choice: ["second"]}), {choice: type === "string" ? "second" : ["second"]}, "display disambiguation must not change the native answer")
+}
+
+// agy 1.5.22's ask_question: a choice and its optional free-form answer (`q1_other`) are one question that takes Other.
+{
+  const form = elicitationForm({
+    q1: { type: "string", title: "Which greeting style?", oneOf: [{ const: "1", title: "(Recommended) Friendly" }, { const: "2", title: "Formal" }] },
+    q1_other: { type: "string", title: "Other", description: "Optional free-form answer to: Which greeting style?" },
+  }, new Set())
+  assert.ok(form)
+  assert.deepEqual(form.questions.map((question) => [question.id, question.header, question.allowOther, question.options.length]), [["q1", "Which greeting style?", true, 2]])
+  assert.deepEqual(elicitationContent(form.questions, { q1: ["2"] }, form.others), { q1: "2" }, "a choice goes back as the choice")
+  assert.deepEqual(elicitationContent(form.questions, { q1: ["Casual, with an emoji"] }, form.others), { q1_other: "Casual, with an emoji" }, "words of the person's own go back in the free-form field")
+  // Fields that merely end in _other stay their own questions: a required one, one with choices, one with no choice before it.
+  const apart = elicitationForm({
+    name_other: { type: "string", title: "Other name" },
+    q2: { type: "string", oneOf: [{ const: "a", title: "A" }] },
+    q2_other: { type: "string", enum: ["x", "y"] },
+    q3: { type: "string", oneOf: [{ const: "a", title: "A" }] },
+    q3_other: { type: "string", title: "Other" },
+  }, new Set(["q3_other"]))
+  assert.deepEqual(apart?.questions.map((question) => question.id), ["name_other", "q2", "q2_other", "q3", "q3_other"])
+  assert.equal(elicitationForm({ q1: { type: "array", items: { type: "string", enum: [] } } }, new Set()), null, "a property no question can ask cancels the form")
 }
 
 // An ACP provider contributes encoding through the same capability as a direct SDK driver.
