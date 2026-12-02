@@ -239,7 +239,7 @@ async function check() {
   await until("document.querySelectorAll('[data-session-tab]').length > 2", "the busy Thread's Sessions")
   await click("[data-agents-toggle]")
   await seen(".rv-layer [data-side-rail]")
-  const counted = () => evaluate("(() => { const words = document.querySelector('[data-surface-id=agents]')?.innerText ?? ''; const panel = document.querySelector('.rv-layer')?.innerText ?? ''; const running = words.match(/(\\d+) running/)?.[1]; return { running, drawn: running ? panel.includes(`${running} running`) : true } })()")
+  const counted = () => evaluate("(() => { const words = document.querySelector('[data-surface-id=agents]')?.getAttribute('aria-label') ?? ''; const panel = document.querySelector('.rv-layer')?.innerText ?? ''; const running = words.match(/(\\d+) running/)?.[1]; return { running, drawn: running ? panel.includes(`${running} running`) : true } })()")
   await until("Boolean(document.querySelector('.rv-layer [data-native-work]'))", "the first Session's roster")
   assert.equal((await counted()).drawn, true, `the first Session's row and panel agree: ${JSON.stringify(await counted())}`)
   const third = await evaluate("document.querySelectorAll('[data-session-tab]')[2].getAttribute('data-session-tab')")

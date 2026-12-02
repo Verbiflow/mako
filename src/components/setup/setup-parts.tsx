@@ -73,11 +73,11 @@ function Row({ folder, place, row, now, compact, inset = false }: { folder: stri
   // Its button takes the state's place under the pointer or focus, and stands beside it where there's no pointer.
   if (compact)
     return (
-      <div data-setup-row={row.id} data-sync={row.sync.state} className={cn("group/row flex items-start gap-2.5 py-1.5 transition-colors duration-100 hover:bg-fill-hover", inset ? "px-3" : "-mx-2 px-2")}>
+      <div data-setup-row={row.id} data-sync={row.sync.state} className={cn("group/row flex items-start gap-2.5 py-1 transition-colors duration-100 hover:bg-fill-hover", inset ? "px-3" : "-mx-2 px-2")}>
         <Icon aria-hidden className="mt-[3px] size-3.5 shrink-0 text-faint" />
         <div className="min-w-0 flex-1">
           <div className="flex h-5 min-w-0 items-center gap-2">
-            <span className="truncate text-ui text-foreground">{row.name}</span>
+            <span className="truncate text-row text-foreground">{row.name}</span>
             {row.scope ? <span className="shrink-0 text-label text-faint">{SCOPE_WORDS[row.scope]}</span> : null}
             <span className="flex-1" />
             <SyncLine said={said} className={cn("shrink-0", action && "[@media(hover:hover)]:group-focus-within/row:hidden [@media(hover:hover)]:group-hover/row:hidden")} />
@@ -87,7 +87,7 @@ function Row({ folder, place, row, now, compact, inset = false }: { folder: stri
               </Action>
             ) : null}
           </div>
-          <p title={row.detail} className="truncate text-label text-muted-foreground">{row.detail}</p>
+          <p title={row.detail} className="truncate text-label text-faint">{row.detail}</p>
         </div>
       </div>
     )
@@ -122,14 +122,15 @@ function SyncLine({ said, className }: { said: SyncSaid; className?: string }) {
   )
 }
 
-function Answer({ primary, disabled, onClick, children }: { primary?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+function Answer({ primary, compact, disabled, onClick, children }: { primary?: boolean; compact?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "pressable flex h-7 items-center px-2.5 text-label font-medium disabled:opacity-50",
+        "pressable flex items-center text-label font-medium disabled:opacity-50",
+        compact ? "h-6 px-2" : "h-7 px-2.5",
         ASK_TOUCH,
         primary ? "bg-foreground text-background hover:bg-foreground/90" : "bg-raised text-foreground/85 hover:bg-fill-selected"
       )}
@@ -147,8 +148,10 @@ function minutes(ms: number): string {
 }
 
 /**
- * An agent's ask, drawn as the Shiver card draws a Fin that needs you: the attention band, the asker's fin with its
- * harness, what it wants and why in its words, and one-tap answers, the narrowest first.
+ * An agent's ask, drawn as the Shiver card draws a Fin that needs you: the asker's fin with its harness, what it wants
+ * and why in its words, and one-tap answers, the narrowest first. A page draws it on a card with the attention band; a
+ * side panel (`compact`) draws it as the Overview's rows are, on the panel's own tone, the fin in the attention hue
+ * saying it waits.
  */
 export function AskRow({ folder, ask, now, compact }: { folder: string; ask: SetupAsk; now: number; compact: boolean }) {
   useHarnessIdentity()
@@ -159,11 +162,11 @@ export function AskRow({ folder, ask, now, compact }: { folder: string; ask: Set
     <div
       data-setup-ask={ask.id}
       aria-busy={busy || undefined}
-      className="bg-[color-mix(in_oklab,var(--attention)_8%,var(--raised))] px-3 py-2.5 shadow-[inset_2px_0_0_var(--attention)]"
+      className={compact ? "py-2" : "bg-[color-mix(in_oklab,var(--attention)_8%,var(--raised))] px-3 py-2.5 shadow-[inset_2px_0_0_var(--attention)]"}
     >
       <AskHeading
         mark={
-          <LiveMark state="needs" kind={ask.by.fin ? "fin" : "thread"} cut="var(--raised)">
+          <LiveMark state="needs" kind={ask.by.fin ? "fin" : "thread"} cut={compact ? "var(--shell)" : "var(--raised)"}>
             {ask.by.harness ? <HarnessIcon harness={ask.by.harness} /> : null}
           </LiveMark>
         }
@@ -176,11 +179,11 @@ export function AskRow({ folder, ask, now, compact }: { folder: string; ask: Set
         who={ask.by.title}
         age={minutes(now - ask.at)}
       />
-      <p className="mt-1 pl-7 text-label leading-relaxed text-muted-foreground">“{ask.why}”</p>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-7">
+      <p className={cn("mt-1 pl-7 text-label leading-relaxed", compact ? "text-faint" : "text-muted-foreground")}>“{ask.why}”</p>
+      <div className={cn("flex flex-wrap items-center gap-1.5 pl-7", compact ? "mt-1.5" : "mt-2")}>
         {away && askAnswers(ask).length > 1 ? <span data-setup-away-allow className="mr-1 text-label text-muted-foreground">{SETUP_AWAY_ALLOW}</span> : null}
         {askAnswers(ask, away).map((answer, index) => (
-          <Answer key={answer} primary={index === 0 && !away} disabled={busy} onClick={() => void answerAsk(folder, ask, answer)}>
+          <Answer key={answer} primary={index === 0 && !away} compact={compact} disabled={busy} onClick={() => void answerAsk(folder, ask, answer)}>
             {askAnswerLabel(ask, answer, compact)}
           </Answer>
         ))}
@@ -251,7 +254,7 @@ export function NeedsYou({ folder, asks, now, compact, hint }: { folder: string;
   return (
     <section data-setup-part="needs" className="flex flex-col gap-1.5">
       <PartHead title={SETUP_PART_TITLES.needs} hint={hint} attention flush={compact} />
-      <div className="flex flex-col gap-px">
+      <div className={cn("flex flex-col", compact ? "gap-0" : "gap-px")}>
         {asks.map((ask) => <AskRow key={ask.id} folder={folder} ask={ask} now={now} compact={compact} />)}
       </div>
     </section>

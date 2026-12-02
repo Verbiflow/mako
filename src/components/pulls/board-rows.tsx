@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import { toast } from "sonner"
 import {
+  ArrowUpRightIcon,
   CheckIcon,
   CircleCheckIcon,
   CircleDotIcon,
@@ -34,7 +35,8 @@ import { cn } from "@/lib/utils"
 /*
  * The rows the Pull requests panel and page share: a state glyph, the code (`#12`, or `name#12` in a project of
  * several repositories) at one measured width, the title, the checks, and the age, which gives way to the row's
- * actions under the pointer or the keyboard.
+ * actions under the pointer or the keyboard. The panel's row is the dense one (32px, the row size): its glyph carries
+ * the state, so its checks show only while they run or fail.
  */
 
 /** What the glyph says: hue only where it means something (open, failing, conflicting); merged and draft stay quiet. */
@@ -64,11 +66,14 @@ export function IssueGlyph({ issue }: { issue: BoardIssue }) {
   )
 }
 
-/** `✓ 7`, `✕ 2/7`, a turning `3/7` while they run; nothing when the head reports none or wasn't read. */
-export function ChecksCell({ pull }: { pull: BoardPull }) {
+/**
+ * `✓ 7`, `✕ 2/7`, a turning `3/7` while they run; nothing when the head reports none or wasn't read. `passed` false
+ * leaves out checks that all passed, where the row's glyph and section already say so.
+ */
+export function ChecksCell({ pull, passed = true }: { pull: BoardPull; passed?: boolean }) {
   if (pull.state !== "open") return null
   const words = checksWords(pull.checks)
-  if (!words) return null
+  if (!words || (!passed && words.tone === "positive")) return null
   const Icon = words.tone === "positive" ? CheckIcon : XIcon
   const checks = pull.checks!
   const title = checks.failed ? `${checks.failed} of ${checks.total} checks failing` : checks.running ? `${checks.running} of ${checks.total} checks running` : `All ${checks.total} checks passed`
@@ -84,6 +89,18 @@ export function ChecksCell({ pull }: { pull: BoardPull }) {
 /** What a row's age cell says: when it merged or closed, else when it last moved. */
 function age(row: { state: string; closedAt?: number; updatedAt: number }): string {
   return formatRelative(row.state === "open" ? row.updatedAt : row.closedAt ?? row.updatedAt)
+}
+
+/** The side panel's row: 32px, its cells close. */
+const DENSE_ROW = "h-8 gap-2"
+
+/** A row's one action under the pointer: out to GitHub, drawn as a way out rather than the row's own glyph again. */
+function OpenOnGitHub({ url }: { url: string }) {
+  return (
+    <IconAction size="xs" label="Open on GitHub" keys={["O"]} onClick={() => void desktop.openUrl(url)}>
+      <ArrowUpRightIcon />
+    </IconAction>
+  )
 }
 
 interface RowProps {
@@ -104,7 +121,7 @@ export function PullRow({ pull, selected, multi, width, onSelect, onOpen, wide }
       selected={selected}
       data-pull={pull.key}
       data-pull-section={pullSection(pull)}
-      className={wide ? undefined : "h-9 gap-2"}
+      className={wide ? undefined : DENSE_ROW}
       onClick={onSelect}
       onDoubleClick={onOpen}
       onKeyDown={(event) => { if (event.key === " ") { event.preventDefault(); onOpen() } }}
@@ -112,14 +129,14 @@ export function PullRow({ pull, selected, multi, width, onSelect, onOpen, wide }
       <PullGlyph pull={pull} />
       <span style={{ width }} className="tabular shrink-0 text-label text-faint">{rowCode(pull, multi)}</span>
       {wide && pull.author ? <span className="hidden w-24 shrink-0 truncate text-label text-muted-foreground @lg/list:block">{pull.author}</span> : null}
-      <span className={cn(ROW_TITLE, "flex-1", pull.state !== "open" && "text-foreground/70")}>{pull.title}</span>
+      <span className={cn(ROW_TITLE, !wide && "text-row", "flex-1", pull.state !== "open" && "text-foreground/70")}>{pull.title}</span>
       {note ? <span data-pull-note className={cn(ROW_META, "hidden shrink-0 @md/list:block", needsYou(pull) && "text-attention/90")}>{note}</span> : null}
       {wide?.project ? <span className={cn(ROW_META, "hidden max-w-32 shrink-0 @xl/list:block")}>{wide.project}</span> : null}
-      <ChecksCell pull={pull} />
+      <ChecksCell pull={pull} passed={Boolean(wide)} />
       <RowEnd
-        className="w-14"
+        className={wide ? "w-14" : "w-10"}
         age={<span className={cn(ROW_AGE, "w-auto")}>{age(pull)}</span>}
-        actions={<IconAction size="xs" label="Open on GitHub" keys={["O"]} onClick={() => void desktop.openUrl(pull.url)}><GitPullRequestIcon /></IconAction>}
+        actions={<OpenOnGitHub url={pull.url} />}
       />
     </ListRow>
   )
@@ -131,19 +148,19 @@ export function IssueRow({ issue, selected, multi, width, onSelect, onOpen, wide
       rowKey={issue.key}
       selected={selected}
       data-issue={issue.key}
-      className={wide ? undefined : "h-9 gap-2"}
+      className={wide ? undefined : DENSE_ROW}
       onClick={onSelect}
       onDoubleClick={onOpen}
     >
       <IssueGlyph issue={issue} />
       <span style={{ width }} className="tabular shrink-0 text-label text-faint">{rowCode(issue, multi)}</span>
-      <span className={cn(ROW_TITLE, "flex-1", issue.state !== "open" && "text-foreground/70")}>{issue.title}</span>
+      <span className={cn(ROW_TITLE, !wide && "text-row", "flex-1", issue.state !== "open" && "text-foreground/70")}>{issue.title}</span>
       {issue.labels.length ? <span className={cn(ROW_META, "hidden max-w-28 shrink-0 @md/list:block")}>{issue.labels.slice(0, 2).join(", ")}</span> : null}
       {wide?.project ? <span className={cn(ROW_META, "hidden max-w-32 shrink-0 @xl/list:block")}>{wide.project}</span> : null}
       <RowEnd
-        className="w-14"
+        className={wide ? "w-14" : "w-10"}
         age={<span className={cn(ROW_AGE, "w-auto")}>{age(issue)}</span>}
-        actions={<IconAction size="xs" label="Open on GitHub" keys={["O"]} onClick={() => void desktop.openUrl(issue.url)}><CircleDotIcon /></IconAction>}
+        actions={<OpenOnGitHub url={issue.url} />}
       />
     </ListRow>
   )
@@ -171,7 +188,7 @@ export function ProblemLines({ repositories, folders, kind }: { repositories: re
 }
 
 function ProblemFix({ repository, folders, kind }: { repository: BoardRepository; folders: readonly string[]; kind: BoardKind }): ReactNode {
-  const fix = (label: string, run: () => void) => <Action size="xs" tone="quiet" className="shrink-0" onClick={run}>{label}</Action>
+  const fix = (label: string, run: () => void) => <Action size="xs" tone="quiet" className="shrink-0 text-label" onClick={run}>{label}</Action>
   switch (repository.problem?.kind) {
     case "signed-out":
       return fix("Sign in", () => {
