@@ -294,6 +294,23 @@ try {
   const sent = await longestHold(() => new RecordSync(store, remote).push(manyRef.harness, manyRef.nativeId))
   assert.ok(sent.result.versions > 20_000, `the chat's versions went (${sent.result.versions})`)
   held(`a push of ${sent.result.versions} versions`, sent)
+
+  // A session of thousands of units the account holds at their first versions, each written again since, as a Cursor
+  // chat's rows are: a part of the push names each past a version the account holds, and looks up what that one named.
+  // Each lookup read every unit of the session, and a part of 10,000 held the sync daemon's loop for 101 s.
+  const rowsRoot = join(home, "rows")
+  mkdirSync(rowsRoot)
+  const rowFiles = Array.from({ length: 4_000 }, (_, index) => join(rowsRoot, `row-${index}.copy`))
+  const rowsRef = { harness: "claude", nativeId: "rows-written-again" }
+  const rowsCapture = () => store.capture({ ...rowsRef, home: rowsRoot, records: { roots: [{ name: "copy", path: rowsRoot }], files: rowFiles, databases: [] } })
+  for (const [index, file] of rowFiles.entries()) writeFileSync(file, `row ${index}\n`)
+  await rowsCapture()
+  await new RecordSync(store, remote).push(rowsRef.harness, rowsRef.nativeId)
+  for (const [index, file] of rowFiles.entries()) writeFileSync(file, `row ${index}, written again\n`)
+  await rowsCapture()
+  const again = await longestHold(() => new RecordSync(store, remote).push(rowsRef.harness, rowsRef.nativeId))
+  assert.equal(again.result.versions, rowFiles.length, "each unit's newer version went")
+  held(`a push of ${rowFiles.length} units past their first versions`, again)
   await store.close()
   db.close()
 
