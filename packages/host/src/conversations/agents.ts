@@ -203,7 +203,7 @@ import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/
 import { CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
 import { TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
-import { ApexFinCallSchema } from "@mako/protocol/apex-cloud"
+import { ApexFinCallSchema, type ApexFinCall } from "@mako/protocol/apex-cloud"
 import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAddressee, apexMailRefusalText, apexMailChainAfter, apexMailIdOf, type ApexMail, type ApexMailAnswer, type ApexMailChain, type ApexMailKind, type ApexMailRefusal } from "@mako/protocol/apex-mail"
 import { agoWords, ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, sentBackMail, type AccountApex, type MailAccount } from "./apex-mail.js"
 import { mailWords } from "../contracts/apex-mail-words.js"
@@ -504,6 +504,11 @@ export interface AgentsDeps {
   mail?: MailAccount
   /** The person's Apexes the account lists on other devices and in the cloud (`AccountApex`); none without it. */
   accountApexes?(): readonly AccountApex[]
+  /**
+   * The grant this device gave a cloud Apex for a relayed call on its Fin here (`DeviceTrustHost.check`), under the
+   * person's protection mode; written down in Settings › Devices either way. Absent, nothing is checked.
+   */
+  relayedTrust?(call: ApexFinCall, label: string): Promise<{ run: true } | { run: false; refusal: string; why: string }>
   /** That list read again where it's read over the network (a cloud machine's), before a send or a list needs it. */
   readAccountApexes?(): Promise<void>
   /** The Git remote `cwd`'s repository is a checkout of (its `origin`), which a Fin placed elsewhere works in a checkout of; undefined for a folder with none. */
@@ -3602,6 +3607,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!args.success) return { refused: "conflict", why: `That ${channel} isn't one this host reads: ${z.prettifyError(args.error)}` } satisfies AgentRefused
     const [caller, asked] = args.data
     if (caller.kind !== "apex") return { refused: "access", why: `A relayed call is an ${APEX_WORD}'s.` } satisfies AgentRefused
+    // The grant this device gave that Apex: held under the person's protection mode before anything here moves.
+    const named = this.deps.accountApexes?.().find((apex) => apex.thread === read.data.caller.thread)?.name
+    const trusted = await this.deps.relayedTrust?.(read.data, named ? `${APEX_PREFIX}${named}` : `an ${APEX_WORD} in the cloud`)
+    if (trusted && !trusted.run) return { refused: "access", why: `This device refused it (${trusted.refusal}): ${trusted.why}` } satisfies AgentRefused
     this.relayedCallers.add(caller)
     switch (channel) {
       case "mako:agents-list":

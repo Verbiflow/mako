@@ -1,3 +1,4 @@
+import type { DeviceCallAuth } from "@mako/protocol/device-trust"
 import type { JsonValue } from "./json.js"
 import { ReportActionTargetSchema } from "./report-actions.js"
 import { z } from "zod"
@@ -1354,7 +1355,8 @@ export interface ApexFinRelayed {
   device: string
   child: string
   channel: "mako:agents-list" | "mako:agents-read" | "mako:agents-send" | "mako:agents-answer" | "mako:agents-stop"
-  caller: ApexCaller
+  /** `auth`: the grant, runner certificate and signed request this device checks it by (`@mako/protocol/device-trust`). */
+  caller: ApexCaller & { auth?: DeviceCallAuth }
   input: Record<string, JsonValue>
 }
 

@@ -25,6 +25,7 @@ import type { HostMethods, RoutedCall, startWebHost } from "./transport/index.js
 import type { HostJobs, JobDemand } from "./base/host-jobs.js"
 import type { Foreground } from "./base/foreground.js"
 import { heavy } from "./base/heavy-packages.js"
+import { processKeychain } from "./base/keychain.js"
 import type { HostWork } from "./base/event-loop.js"
 import { Admission } from "./base/admission.js"
 import { readPower } from "./base/power.js"
@@ -43,7 +44,7 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
 import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, projectKey, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, readProjectRecipe, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
-import { hostClient, withHostClient } from "./base/host-client.js"
+import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
@@ -70,6 +71,12 @@ import type { LifecycleWork } from "./contracts/app-lifecycle.js"
 import { conversationNamed, openThreads, declareThreadMethods, declareUnreadRecordMethods, ThreadTitler } from "./threads/index.js"
 import type { Control, ControlService } from "./control/index.js"
 import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
+import { MachineRunner } from "./control/machine-runner.js"
+import { remoteCallDigest, type AccountDevice, type RemoteCaller } from "./control/remote-control.js"
+import type { JsonObject } from "./contracts/json.js"
+import { openDeviceTrust, relayedTrust } from "./control/device-trust-open.js"
+import { declareDeviceTrustMethods } from "./control/device-trust-methods.js"
+import type { ApexFinCall } from "@mako/protocol/apex-cloud"
 import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, RemoteControl, SimulatorTools, controlLine, controlLoad, controlVideoMedia, machineDeviceReach, Vault, type RemoteControlDeps } from "./control/load.js"
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
@@ -343,6 +350,26 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   let machineLink: MachineGatewayLink | null = null
   /** On a cloud machine: the account's Apexes, read on its credential, since it has no list of its own. */
   const machinePeers = config.machineAgentFd === undefined ? undefined : new MachinePeers(() => machineLink)
+  /**
+   * Device grants (`@mako/protocol/device-trust`): this device's key, the person's key list, and every call from
+   * elsewhere checked under the person's protection mode before it runs. A cloud machine is no device of the person's
+   * and a fixture desk has no account: neither has them.
+   */
+  const deviceTrust = config.machineAgentFd === undefined && !fixtureDesk ? openDeviceTrust({
+    userRoot: environment.userRoot,
+    appRoot: environment.appRoot,
+    packaged: environment.packaged,
+    // A host isolated in a scratch home (a test's, a proof's) keeps its key in a file of its own, never the login keychain.
+    keychain: process.env.MAKO_SECRET_KEY_FILE || process.env.MAKO_DEVICE_KEY_FILE ? undefined : processKeychain(() => heavy.keyring.load("keychain")),
+    account: () => late.cloud,
+    prompt: (prompt) => {
+      const desktop = control.current()?.desktop
+      return desktop?.answers("device-grant-request") ? desktop.ask("device-grant-request", prompt).catch(() => undefined) : Promise.resolve(undefined)
+    },
+    changed: () => emit({ type: "device-trust-changed" }),
+  }) : undefined
+  /** On a cloud machine: the key its calls to the person's devices are signed with, and its Thread's grants (`MachineRunner`). */
+  const machineRunner = config.machineAgentFd === undefined ? undefined : new MachineRunner(() => machineLink)
   /** On a cloud machine: the Thread's folder its agent makes, asked for again by a move or a start that finds it unmade. */
   const machineWorkspace = new MachineWorkspace(() => shell.retryMachineWorkspace?.() ?? false, undefined, (path) => existsSync(join(path, ".git")))
   /** On a cloud machine: the account's sign-ins as last installed here; undefined until the agent gave a set. */
@@ -454,6 +481,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // Its health matters while file changes are being followed for someone: a window, the CLI, or agents at work.
   if (onMac()) shell.jobs.every("read fseventsd's health", 60_000, () => fileEvents.tick(), { firstAfterMs: 5_000, needs: [shell.subscribed, atWork] })
   declareFileEventsMethods(methods, fileEvents)
+  declareDeviceTrustMethods(methods, () => deviceTrust?.trust)
   const workspaceClients = new WorkspaceClients(emit, { git, previews, watch: watchBackend, attachments: join(environment.userRoot, "attachments") })
   /** Start the first tab once, however many callers race for it. */
   const ready = (): Promise<HostPool> => workspaceClients.ready(hostClient())
@@ -1190,6 +1218,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const buildSlots = new BuildSlots(() => finCapacity.builds())
   finCapacity.subscribe(() => buildSlots.changed())
   late.cloud = declareCloudAccountMethods(methods, {
+    deviceTrust: () => deviceTrust?.trust,
     // A machine this Mac set up over SSH leaves with its device: Mako comes off it too (`MachineSetups.uninstall`).
     removed: (deviceId) => void late.machineSetups?.uninstall(deviceId).catch(() => undefined),
     watched: shell.subscribed,
@@ -1436,6 +1465,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     pausedAutomations: (apex) => late.automations?.pausedFor(apex) ?? [],
     // A cloud machine has no device's sign-in: a Fin on it posts its notices to the account on the machine's credential.
     ...(config.machineAgentFd !== undefined && { machineNotices: () => machineLink }),
+    ...(machineRunner && { machineRunner }),
+    // A cloud Apex's relayed call on its Fin here: held to the grant this device gave that Apex, and written down.
+    ...(deviceTrust && { relayedTrust: (call: ApexFinCall, label: string) => relayedTrust(deviceTrust, call, label, accountCall() ?? call.caller.thread) }),
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.
     ...(!fixtureDesk && config.cloudFinProof && { cloudFinProof: () => late.cloud }),
     finDefaults,
@@ -2464,7 +2496,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await load()
     }
     const { openControl, declareControlMethods } = await import("./control/index.js")
-    const opened = openControl({ ...config, sessions: controlSessions, simulatorTools }, machine, shell.jobs, emit, () => late.updates?.desktopChanged(), simulatorAgent, {
+    const opened = openControl({ ...config, sessions: controlSessions, simulatorTools, ...(deviceTrust && { deviceTrust }) }, machine, shell.jobs, emit, () => late.updates?.desktopChanged(), simulatorAgent, {
       leaseOf: (via, thread) => late.lending?.leaseOf(via, thread, "ios-simulator")?.id,
       used: (lease, verb) => late.lending?.used(lease, verb),
       artifact: async (lease, file, name) => {
@@ -2484,14 +2516,27 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return devices.call(late.cloud)
       },
       call: async (device, channel, args) => (await deviceLink.call({ kind: "device", device: device.id, name: device.name }, channel, args)) ?? null,
-    } : config.machineAgentFd !== undefined && !fixtureDesk ? machineDeviceReach(() => machineLink) : undefined
+    } : config.machineAgentFd !== undefined && !fixtureDesk ? machineDeviceReach(() => machineLink, machineRunner) : undefined
     // A cloud machine keeps copies of a device's sign-ins in memory alone, none past this host (`Vault`).
     const vault = config.machineAgentFd !== undefined && onLinux() ? new Vault("/dev/shm/mako-vault") : undefined
     if (vault) {
       void vault.wipe()
       shell.stopping.signal.addEventListener("abort", () => void vault.wipe(), { once: true })
     }
+    // The calling Thread's Apex here: itself when it is one, else the Apex it runs under; a grant may stand for it.
+    const apexOf = (conversationId: string) => {
+      const thread = threads.store?.journalPlacement(conversationId)?.thread
+      if (!thread) return undefined
+      return threads.store?.apex(thread) ? thread : threads.store?.edges().of(thread)?.parent
+    }
     const remoteControl = reach && new RemoteControl({
+      // A desktop signs each call with its own runner, under the grant the device gave the Thread (`DeviceTrustHost`).
+      ...(deviceTrust && {
+        authorize: async (conversationId: string, device: AccountDevice, caller: RemoteCaller, command: JsonObject) => {
+          const apex = apexOf(conversationId)
+          return deviceTrust.trust.callerAuth(device.id, { thread: caller.thread, ...(apex && { apex }), action: String(command.action), digest: await remoteCallDigest(caller, command) })
+        },
+      }),
       ...reach,
       store: opened.transfers,
       ...(vault && { vault }),

@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { problemType, type Actor, type Operation, type Reply, type Target } from "./envelope.js"
+import { DeviceCallAuthSchema } from "./device-trust.js"
 import { Payload } from "./payload.js"
 import { PROTOCOL_VERSION } from "./version.js"
 
@@ -65,11 +66,16 @@ export const DEVICE_TRANSFER_BATCH_BYTES = 8 * 1024 * 1024
 /** The access tiers a caller may say it runs at, as a host names them; only `full` acts on a device. */
 export const DEVICE_CALLER_TIERS = ["plan", "chat", "ask", "edits", "auto", "full", "deny"] as const
 
-/** Who calls, as the machine's host stamps it from its own Thread: never wider than the person gave that Thread. */
+/**
+ * Who calls, as the machine's host stamps it from its own Thread: never wider than the person gave that Thread. `auth`
+ * is the grant, runner certificate and signed request the device checks (`device-trust.ts`); a device from before
+ * grants drops it unread, as it drops anything a caller adds.
+ */
 export const DeviceCallerSchema = z.lazy(() => z.object({
   thread: z.string().min(1).max(200),
   label: z.string().max(200),
   tier: z.enum(DEVICE_CALLER_TIERS),
+  auth: DeviceCallAuthSchema.optional(),
 }).strict())
 export type DeviceCaller = z.infer<typeof DeviceCallerSchema>
 

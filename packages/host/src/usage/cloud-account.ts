@@ -1,3 +1,4 @@
+import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
 import { AUTOMATIONS_PATH, CloudClaimSchema, CloudHookSchema, CloudRunsSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
 import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
@@ -998,6 +999,27 @@ export class CloudAccounts {
 
   async devices(): Promise<{ devices: CloudDevice[]; current: string }> {
     return DevicesSchema.parse(await (await this.#call("devices.list", "GET", "/v1/devices")).json())
+  }
+
+  /**
+   * The account's device trust (`@mako/protocol/device-trust`): the person's key list, the grants their devices gave,
+   * revocations and pairings. `null` from a cloud that keeps none.
+   */
+  async deviceTrust(): Promise<DeviceTrust | null> {
+    const response = await this.#call("devices.trust", "GET", DEVICE_TRUST_PATH, undefined, false, [404])
+    return response.status === 404 ? null : DeviceTrustSchema.parse(await response.json())
+  }
+
+  /** One object for the account's device trust (an entry, a grant, a revocation, a pairing's step), and its answer. */
+  async postDeviceTrust(path: string, body: JsonValue, method: "POST" | "DELETE" = "POST"): Promise<TrustPostAnswer> {
+    const response = await this.#call("devices.trust-post", method, path, method === "POST" ? body : undefined, false, [400, 404, 409])
+    if (response.status === 404) return { ok: false, why: "Mako's cloud doesn't keep device grants yet." }
+    return TrustPostAnswerSchema.parse(await response.json())
+  }
+
+  /** The cloud this Mac is signed in to, by its origin: what every device-trust object names as its `env`. */
+  cloudOrigin(): string | undefined {
+    return this.#stored ? this.#cloud?.origin : undefined
   }
 
   /**

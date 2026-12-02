@@ -46,6 +46,18 @@ const PermissionsSchema = z.object({
 
 const NoParams = z.object({}).strict()
 
+/** What the native prompt for a device grant says: who asks, from where, what for, and the Apex it may stand for. */
+export const DeviceGrantPromptSchema = z.object({
+  device: z.string().max(200),
+  label: z.string().max(200),
+  from: z.enum(["cloud", "device"]),
+  place: z.string().max(200),
+  needs: z.string().max(200),
+  apex: z.string().max(200).optional(),
+  verified: z.boolean(),
+}).strict()
+export type DeviceGrantPrompt = z.infer<typeof DeviceGrantPromptSchema>
+
 export const DESKTOP_METHODS = [
   "computer-permissions",
   "computer-permissions-request",
@@ -63,6 +75,7 @@ export const DESKTOP_METHODS = [
   "live-video-rate",
   "live-video-resize",
   "live-video-close",
+  "device-grant-request",
 ] as const
 export type DesktopMethod = (typeof DESKTOP_METHODS)[number]
 
@@ -118,6 +131,12 @@ export const DESKTOP_CALLS = {
   "live-video-rate": { params: z.object({ session: LiveVideoSessionSchema, bitrate: z.number().int().min(50_000).max(50_000_000) }).strict(), result: z.null() },
   "live-video-resize": { params: z.object({ session: LiveVideoSessionSchema, box: ControlVideoBoxSchema.nullable() }).strict(), result: z.null() },
   "live-video-close": { params: z.object({ session: LiveVideoSessionSchema }).strict(), result: z.null() },
+  /**
+   * The person's one answer to a Thread elsewhere's first use of this device (`DeviceTrustHost`), as a native dialog
+   * in front of every window: for this Thread, for its Apex and its Fins for 30 days (`apex` when it has one), or no.
+   * `dismissed` when the dialog went without an answer.
+   */
+  "device-grant-request": { params: DeviceGrantPromptSchema, result: z.enum(["thread", "apex", "deny", "dismissed"]) },
 } as const satisfies Record<DesktopMethod, { params: z.ZodType; result: z.ZodType }>
 
 export type DesktopParams<Method extends DesktopMethod> = z.infer<(typeof DESKTOP_CALLS)[Method]["params"]>

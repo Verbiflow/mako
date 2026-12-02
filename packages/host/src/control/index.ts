@@ -38,6 +38,7 @@ import { ControlSessions } from "./sessions.js"
 import { startControlService, type DeviceRoutes } from "./service.js"
 import { RemoteCallerSchema, RemoteControlHost, REMOTE_CONTROL_MS, type RemoteCaller } from "./remote-control.js"
 import { DeviceAccess } from "./device-access.js"
+import type { DeviceTrustParts } from "./device-trust-open.js"
 import { TransferStore } from "./device-transfer.js"
 import { findExecutable, resolveExecutable } from "../base/executable.js"
 import { trackProviderPid, untrackProviderPid } from "../base/provider-children.js"
@@ -143,6 +144,8 @@ export interface ControlConfig {
   sessions?: ControlSessions
   /** The simulator tools the host already offers its agents' servers, likewise. */
   simulatorTools?: SimulatorTools
+  /** This device's switch, audit and grants for Threads elsewhere, made as the host started (`openDeviceTrust`). */
+  deviceTrust?: DeviceTrustParts
 }
 
 /** `updated`: the desktop's updater moved, or the desktop that had one left. */
@@ -381,14 +384,14 @@ export function openControl(
   const stopKeepingAlive = borrowedSimulators ? jobs.every("keep a borrowed simulator's claim", KEEP_ALIVE_MS, () => borrowedSimulators.keepAlive()) : undefined
   const stopSimulatorSweep = jobs.every("simulator-claims", 60_000, () => simulators.sweep(), { needs: [simulatorHeld] })
   let service: ControlService | undefined
-  const deviceAccess = new DeviceAccess(environment.userRoot)
+  const deviceAccess = config.deviceTrust?.access ?? new DeviceAccess(environment.userRoot)
   const transfers = new TransferStore(join(environment.userRoot, "transfers"))
   const remoteHost = new RemoteControlHost({
     start: async (binding) => void await sessions.start(binding),
     running: (binding) => sessions.running(binding),
     call: (binding, command, signal) => sessions.call(binding, command, signal),
     stop: (binding) => sessions.stop(binding),
-  }, () => "This device", { store: transfers, access: deviceAccess })
+  }, () => "This device", { store: transfers, access: deviceAccess, ...(config.deviceTrust && { trust: config.deviceTrust.trust }) })
   return {
     remoteHost,
     deviceAccess,

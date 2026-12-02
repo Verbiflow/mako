@@ -162,7 +162,7 @@ async function checkWindow() {
   )
   // The section's own title says Devices, so the list doesn't say it again: Add a machine stands alone above it.
   assert.match(await evaluate(`document.querySelector('${DEVICES}').innerText`), /^Add a machine\n/)
-  assert.equal(await evaluate(`document.querySelector('${DEVICES} [data-devices-note]').textContent`), "Removing a device signs it out within seconds, wherever it is.")
+  assert.equal(await evaluate(`document.querySelector('${DEVICES} [data-devices-note]').textContent`), "Remove signs a device out of your account within seconds, wherever it is. To take its key off your trusted devices while it stays signed in, revoke it under Trusted devices.")
   await both("devices", [DEVICES])
 
   // Use from elsewhere: this Mac's switch for Threads on other devices and in the cloud, and what they did here, newest
@@ -226,7 +226,7 @@ async function checkWindow() {
   await until(`Boolean(document.querySelector('[data-machine-command]'))`, "the host's lines")
   const commands = () => evaluate(`[...document.querySelectorAll('[data-machine-command] pre')].map((each) => each.textContent)`)
   assert.deepEqual(await commands(), ["mako-host join --cloud http://127.0.0.1:8787", "mako-host"])
-  assert.match(await evaluate(`document.querySelector('[data-add-machine-sheet]').innerText`), /watch and steer its Threads, and start new ones there[\s\S]*It prints a page and a code[\s\S]*approve it once the code matches[\s\S]*Waiting for a machine to join\s+Close$/)
+  assert.match(await evaluate(`document.querySelector('[data-add-machine-sheet]').innerText`), /watch and steer its Threads, and start new ones there[\s\S]*It prints a page and a code[\s\S]*approve it only once the code matches the machine in front of you[\s\S]*Never approve a code someone sent you[\s\S]*Waiting for a machine to join\s+Close$/)
   assert.equal(await evaluate(`document.querySelector('[data-machine-waiting]').dataset.machineWaiting`), "waiting")
   await both("add-machine", ["[data-machine-sheet]"])
   await evaluate(`([...document.querySelectorAll('[data-add-machine-sheet] button')].find((each) => each.innerText.trim() === 'Docker').click(), true)`)

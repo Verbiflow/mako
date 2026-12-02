@@ -1,3 +1,4 @@
+import type { MachineRunner } from "../control/machine-runner.js"
 import { cloudFinLimits } from "./fin-capacity.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
@@ -59,7 +60,7 @@ import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
 import { captureFinSource, verifyFinSource } from "./fin-source.js"
 import type { AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
-import { Agents, type CloudFins } from "./agents.js"
+import { Agents, type AgentsDeps, type CloudFins } from "./agents.js"
 import { continueOn as continuing, type ContinueOn } from "./continue-on.js"
 import { MacCapacity } from "./mac-capacity.js"
 import type { HostJobs } from "../base/host-jobs.js"
@@ -290,6 +291,10 @@ export interface ConversationsDeps {
    * Apex's device with.
    */
   machineNotices?(): NoticeLink | null
+  /** A relayed call of a cloud Apex on its Fin here, held to this device's grant (`AgentsDeps.relayedTrust`). */
+  relayedTrust?: AgentsDeps["relayedTrust"]
+  /** On a cloud machine: what its Apex's calls to its Fins on devices are signed with (`MachineRunner`). */
+  machineRunner?: Pick<MachineRunner, "authorize">
   /**
    * The account's cloud Fin calls, given only to a proof's isolated host (`HostConfig.cloudFinProof`): with them cloud
    * Fins open here (`AgentsDeps.cloudFins`); absent, `place: cloud` is refused as it ships.
@@ -522,7 +527,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   // The person's other devices, reached through the account; a Fin placed here works in this device's checkout of its project.
   // A cloud machine has no device: the account relays its Apex's calls to the Fins it placed on devices (`machinePlaceLink`).
-  const away: (PlaceLink & { close?(): void }) | undefined = deps.machineNotices ? machinePlaceLink(deps.machineNotices) : deps.account && placeLink(deps.account)
+  const away: (PlaceLink & { close?(): void }) | undefined = deps.machineNotices ? machinePlaceLink(deps.machineNotices, fetch, deps.machineRunner) : deps.account && placeLink(deps.account)
   const checkouts = new PlacedCheckouts({
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
@@ -618,6 +623,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.machineNotices ? { mail: machineMail(deps.machineNotices) } : deps.account ? { mail: deviceMail(deps.account) } : {}),
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.readAccountApexes && { readAccountApexes: deps.readAccountApexes }),
+      ...(deps.relayedTrust && { relayedTrust: deps.relayedTrust }),
       remoteOf: (cwd) => deps.git.output(cwd, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
       checkoutOf: (remote) => checkouts.find(remote),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),

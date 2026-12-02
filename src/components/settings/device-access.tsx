@@ -3,6 +3,7 @@ import type { DeviceAuditEntry } from "@mako/host/contracts/device-access"
 import { Eyebrow, ListCard, ListCardRow, Toggle } from "@/components/ui/kit"
 import { deviceAccess, useDeviceAccess } from "@/state/device-access"
 import type { CloudDevice } from "@/lib/types"
+import { cn } from "@/lib/utils"
 
 /** How long ago, in the fewest words. */
 function ago(at: string, now: number): string {
@@ -17,6 +18,15 @@ function ago(at: string, now: number): string {
 function fromWords(entry: DeviceAuditEntry, devices: readonly CloudDevice[]): string {
   if (entry.from === "cloud") return "Cloud"
   return devices.find((device) => device.id === entry.via.replace(/^desktop:/, ""))?.name ?? "Another device"
+}
+
+const TRUST_WORDS: Record<NonNullable<DeviceAuditEntry["trust"]>, (entry: DeviceAuditEntry) => string | undefined> = {
+  granted: (entry) => entry.scope,
+  issued: (entry) => entry.scope && `${entry.scope}, just allowed`,
+  free: () => undefined,
+  unchecked: () => undefined,
+  "would-refuse": (entry) => `would be refused: ${entry.refusal ?? "no grant"}`,
+  refused: (entry) => `refused: ${entry.refusal ?? "no grant"}`,
 }
 
 const OUTCOME_WORDS = { done: undefined, refused: "refused", failed: "failed" } satisfies Record<DeviceAuditEntry["outcome"], string | undefined>
@@ -40,7 +50,7 @@ export function DeviceAccessPanel({ devices, label }: { devices: readonly CloudD
         <ListCardRow className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="text-ui">Threads on your other devices and in the cloud can use {label}</p>
-            <p className="text-label text-faint">Only Threads at full access: commands, files, its network and its browser. Each use is listed below.</p>
+            <p className="text-label text-faint">Only Threads at full access, under a grant this Mac gives: commands, files, its network and its browser. Each use is listed below, with its grant.</p>
           </div>
           <Toggle label={`Threads elsewhere can use ${label}`} on={on} disabled={busy} onChange={() => void deviceAccess.set(!on)} />
         </ListCardRow>
@@ -52,7 +62,13 @@ export function DeviceAccessPanel({ devices, label }: { devices: readonly CloudD
               <span className="text-faint"> · {entry.label} · </span>
               {entry.what ?? entry.action}
             </span>
-            {OUTCOME_WORDS[entry.outcome] ? <span className="shrink-0 text-label text-faint">{OUTCOME_WORDS[entry.outcome]}</span> : null}
+            {/* The grant each call ran under, or why it would have been refused (observe) or was. */}
+            {entry.trust ? (
+              <span data-audit-trust={entry.trust} className={cn("shrink-0 text-label", entry.trust === "would-refuse" ? "text-caution" : "text-faint")} title={entry.grant ? `Grant ${entry.grant}` : entry.why}>
+                {TRUST_WORDS[entry.trust](entry)}
+              </span>
+            ) : null}
+            {OUTCOME_WORDS[entry.outcome] && entry.trust !== "refused" ? <span className="shrink-0 text-label text-faint">{OUTCOME_WORDS[entry.outcome]}</span> : null}
           </ListCardRow>
         ))}
       </ListCard>

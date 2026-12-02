@@ -31,6 +31,12 @@ export function maskSecrets(text: string): string {
     .slice(0, 300)
 }
 
+/**
+ * The protection a device has until its person chooses one: `observe`, so every call from elsewhere is checked and
+ * written down while device reach keeps working as it did; a later build makes it `enforce`.
+ */
+export const DEFAULT_PROTECTION = "observe" as const
+
 export class DeviceAccess {
   readonly #settingPath: string
   readonly #auditPath: string
@@ -56,8 +62,19 @@ export class DeviceAccess {
     return this.#setting
   }
 
+  async protection(): Promise<"off" | "observe" | "enforce"> {
+    return (await this.setting()).protection ?? DEFAULT_PROTECTION
+  }
+
+  async setProtection(protection: "off" | "observe" | "enforce"): Promise<DeviceAccessSetting> {
+    return this.#write({ ...(await this.setting()), protection })
+  }
+
   async set(elsewhere: boolean): Promise<DeviceAccessSetting> {
-    const next = { ...(await this.setting()), elsewhere }
+    return this.#write({ ...(await this.setting()), elsewhere })
+  }
+
+  async #write(next: DeviceAccessSetting): Promise<DeviceAccessSetting> {
     await mkdir(dirname(this.#settingPath), { recursive: true })
     const part = `${this.#settingPath}.part`
     await writeFile(part, `${JSON.stringify(next, null, 2)}\n`)

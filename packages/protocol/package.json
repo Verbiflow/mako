@@ -46,6 +46,7 @@
     "./apex-mail": "./dist/apex-mail.js",
     "./apex-cloud": "./dist/apex-cloud.js",
     "./device-control": "./dist/device-control.js",
+    "./device-trust": "./dist/device-trust.js",
     "./land-lease": "./dist/land-lease.js",
     "./automations-cloud": "./dist/automations-cloud.js",
     "./automations-cron": "./dist/automations-cron.js"

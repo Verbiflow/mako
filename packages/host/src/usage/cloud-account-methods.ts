@@ -1,3 +1,4 @@
+import type { DeviceTrust, TrustPostAnswer } from "@mako/protocol/device-trust"
 import type { LandLeaseAnswer, LandLeaseAsk } from "@mako/protocol/land-lease"
 import { join } from "node:path"
 import type { AutomationCloudApi } from "../workspaces/index.js"
@@ -205,6 +206,12 @@ export interface CloudAccount {
   landLease?(ask: LandLeaseAsk): Promise<LandLeaseAnswer | "unserved">
   /** This Mac's account, while it's signed in. */
   accountId?(): string | undefined
+  /** The account's device trust (`CloudAccounts.deviceTrust`); null from a cloud that keeps none. */
+  deviceTrust?(): Promise<DeviceTrust | null>
+  /** One object for the account's device trust, and its answer (`CloudAccounts.postDeviceTrust`). */
+  postDeviceTrust?(path: string, body: JsonValue, method?: "POST" | "DELETE"): Promise<TrustPostAnswer>
+  /** The cloud this Mac is signed in to, by its origin (`CloudAccounts.cloudOrigin`). */
+  cloudOrigin?(): string | undefined
   /** The account's record of a Fin this Mac placed elsewhere, kept or ended (`CloudAccounts.treeEdge`); `unserved` from a gateway that keeps none. */
   treeEdge?(ask: TreeEdgeAsk): Promise<TreeEdgeAnswer | "unserved">
   /** The person's access choices as the account keeps them, or null from a cloud that doesn't keep them yet. */
@@ -319,8 +326,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   watched,
   media,
   removed,
+  deviceTrust,
 }: {
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
+  /** Device grants here (`DeviceTrustHost`): the account's word that its trust changed, a gap, or a new link. */
+  deviceTrust?: () => { heard(revision?: number): void } | undefined
   secrets: DomainSecrets
   machine: MachineCapability
   emit: (event: HostEvent) => void
@@ -449,6 +459,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         sync?.heard?.(event.revision)
         return
       }
+      // A grant revoked or given, a key added or a pairing's step: read again now, so a revocation is held at once.
+      if (event.type === "device-trust-changed") {
+        deviceTrust?.()?.heard(event.revision)
+        return
+      }
       if (event.type === "recipes-changed") {
         for (const listener of recipeListeners) listener(event.repository)
         return
@@ -464,9 +479,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       preferences?.again()
       cloud.heardFinLimits()
       sync?.heard?.()
+      deviceTrust?.()?.heard()
       for (const listener of recipeListeners) listener()
     },
     onAccountLinked: () => {
+      deviceTrust?.()?.heard()
       // Read once as the link opens; after that, on the account's word (`fins-changed`, `sign-ins-changed`, `recipes-changed`).
       cloud.heardFinLimits()
       sync?.heard?.()
@@ -616,6 +633,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     holdsLandLeases: () => cloud.holdsLandLeases(),
     landLease: (ask) => cloud.landLease(ask),
     accountId: () => cloud.accountId(),
+    deviceTrust: () => cloud.deviceTrust(),
+    postDeviceTrust: (path, body, method) => cloud.postDeviceTrust(path, body, method),
+    cloudOrigin: () => cloud.cloudOrigin(),
     accessChoices: () => cloud.accessChoices(),
     chooseAccess: (choices, fill) => cloud.chooseAccess(choices, fill),
     preferences: () => cloud.preferences(),

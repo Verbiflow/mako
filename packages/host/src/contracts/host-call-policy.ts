@@ -20,6 +20,8 @@ const reads = [
   "mako:view-hints",
   /** Whether Threads elsewhere may use this device, and the newest of what they did here, as they stand. */
   "mako:device-access",
+  /** This device's grants, its key and its pairings as they stand (`DeviceTrustHost.view`). */
+  "mako:device-trust",
   /**
    * A client's tabs, conversations and models as they are, opening its first tab if it has none: asked twice, the same
    * answer. A cloud start asks it first, so marked so, its Thread sends it on without waiting for the disk.

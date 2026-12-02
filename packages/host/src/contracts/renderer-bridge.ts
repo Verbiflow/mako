@@ -1,4 +1,5 @@
 import type { DeviceAccessView } from "./device-access.js"
+import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
@@ -699,6 +700,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Whether Threads elsewhere may use this device, and what they did here (Settings › Devices). */
     deviceAccess: () => invokeTrustedHost<DeviceAccessView>("mako:device-access"),
     deviceAccessSet: (elsewhere: boolean) => invokeTrustedHost<DeviceAccessView>("mako:device-access-set", elsewhere),
+    deviceTrust: () => invokeTrustedHost<DeviceTrustView>("mako:device-trust"),
+    deviceTrustAct: (act: DeviceTrustAct) => invokeTrustedHost<DeviceTrustActed>("mako:device-trust-act", act),
     /** `mako:machine-setups`, `-setup-start` and `-setup-stop`, one member so the desk's start set carries one line. */
     // SAFETY: `MachineSetupCall` pairs each call with its channel's argument and answer, and the host's schema checks both.
     machineSetup: ((call = "setups", arg?: MachineSetupInput | string) => invokeTrustedHost(`mako:machine-${call}`, ...(arg === undefined ? [] : [arg]))) as MachineSetupCall,
