@@ -962,6 +962,9 @@ assert.deepEqual(
       "opus",
       "--effort",
       "high",
+      // Mako credits itself on agents' commits and pull requests: Claude Code adds no credit of its own.
+      "--settings",
+      JSON.stringify({ attribution: { commit: "", pr: "", sessionUrl: false }, includeCoAuthoredBy: false }),
     ],
     prompt: { text: "continue" },
   }
