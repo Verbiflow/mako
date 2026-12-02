@@ -27,6 +27,7 @@ import { namesBuild } from "./runtime-version.js"
 import { SqliteBusy } from "./providers/sqlite-busy.js"
 import { atOnce, type Steps } from "./slices.js"
 import { mapLimit } from "@mako/protocol/map-limit"
+import { HeldPrints, type HeldRedaction } from "./held-redaction.js"
 
 export { decodeRow, encodeRow, taggedRow } from "./record-rows.js"
 
@@ -987,6 +988,11 @@ export interface RecordStoreOptions {
    * word on what it kept (`RewrittenFile`). A restore finds no file such a store holds captured whole by its digest.
    */
   fileDigests?: boolean
+  /**
+   * The values held on this computer, hidden in what the store takes of a session (`held-redaction.ts`): read from the
+   * store's own `held` folder unless given; null hides nothing.
+   */
+  held?: HeldPrints | null
 }
 
 /** The units a newest-only store's export numbered past a gap, by `<remote>\n<session>\n<unit key>`: the remote's number for the first version it sent, and the shift from this store's numbers. */
@@ -1025,6 +1031,12 @@ export class RecordStore {
   private readonly fileDigests: boolean
   /** What `exportSteps` numbered past a gap, for `remoteHolds` to note once the remote took it. */
   private readonly renumbered = new Map<string, Renumbered>()
+  /** `RecordStoreOptions.held`. */
+  private readonly held: HeldPrints | null
+  /** What each capture in progress hides, read as it began. */
+  private readonly redactions = new WeakMap<CaptureReport, HeldRedaction>()
+  /** What the restore running hides of the destination's files and rows as it compares them with what the store holds. */
+  private restoring: HeldRedaction | null = null
 
   /** How the restore running opens its destination's databases (`RestoreInput.stores`). */
   private writer: NativeStores
@@ -1056,6 +1068,7 @@ export class RecordStore {
     this.step = options.step
     this.newestOnly = options.newestOnly ?? false
     this.fileDigests = options.fileDigests ?? true
+    this.held = options.held === undefined ? new HeldPrints(folder) : options.held
     this.writer = stores
     this.folder = folder
     this.owner = new IntentOwner(folder)
@@ -1097,12 +1110,15 @@ export class RecordStore {
   /** Writes a session into a home; waits for a capture of it in progress, so it never restores half of one. */
   async restore(input: RestoreInput): Promise<RestoreReport> {
     await this.capturing.get(`${input.harness}\n${input.nativeId}`)?.catch(() => undefined)
+    const restoring = (await this.held?.current()) ?? null
     return this.serially(async () => {
       this.writer = input.stores ?? this.stores
+      this.restoring = restoring
       try {
         return await this.restoreNow(input)
       } finally {
         this.writer = this.stores
+        this.restoring = null
       }
     })
   }
@@ -2689,6 +2705,9 @@ export class RecordStore {
     // asked for before the harness deleted it, and run after, takes nothing.
     const own = read !== undefined && records.files.includes(read)
     if (own && !(await statRecord(read))) return report
+    // What's held is read once a capture: every unit it takes hides the same values.
+    const redaction = (await this.held?.current()) ?? null
+    if (redaction) this.redactions.set(report, redaction)
     await this.begin()
     this.generations.set(report, this.dropGeneration())
     this.takings.set(report, { observed: observed ?? null, writers: report.writers })
@@ -2726,7 +2745,8 @@ export class RecordStore {
         this.prepared("INSERT INTO captures (session, at, versions, new_bytes, stored_bytes, ms, waited_ms, reads, longest_read_ms, rows_read, rows_matched) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
           .run(session, started, report.taken, report.newBytes, report.storedBytes, report.ms, report.waitedMs, report.reads, report.longestReadMs, report.rowsRead, report.rowsMatched)
       if (stamp !== undefined) this.setMark(session, HELD_STAMP, stamp)
-      const row = listing?.() ?? null
+      const listed = listing?.() ?? null
+      const row = listed !== null && redaction ? redaction.maskText(listed) : listed
       if (row !== null) this.setMark(session, LISTING, row)
       if (records.children) this.setMark(session, CHILDREN_LINKED, "1")
       // Captured whole from its harness's files: the session is this store's again, no longer cold.
@@ -2771,32 +2791,40 @@ export class RecordStore {
       return unit.id
     }
     const head = this.head(unit)
-    const tail = head && head.kind !== "delete" && info.bytes >= head.size && appendsOnly(seenPath) ? head.tail : null
+    const redaction = this.redactions.get(report) ?? null
+    // With values held, a transcript is taken to its last whole line: a value its harness is still writing out is taken
+    // once it's whole, and hidden, never its first part as it was when the capture read. A line ending is never inside a
+    // value's form in a JSON Lines file, which escapes it.
+    let size = redaction && appendsOnly(seenPath) ? await wholeLinesEnd(path, info.bytes) : info.bytes
+    if (head && head.kind !== "delete" && head.size <= info.bytes) size = Math.max(size, head.size)
+    const take = (from: number, to: number) => (redaction ? redaction.stream(recordChunks(path, from, to)) : recordChunks(path, from, to))
+    const tail = head && head.kind !== "delete" && size >= head.size && appendsOnly(seenPath) ? head.tail : null
     // A launch's stream states the version that ran it; the harness's own files state theirs where its rule says.
     const stream = seenPath.startsWith(`${STREAMS_ROOT}:`)
     const scan = stream ? STREAM_RUNTIME_SCAN() : records.writer?.file?.(unit.key) ?? null
-    if (head && tail && (await tailHash(path, head.size)).equals(tail)) {
-      if (info.bytes > head.size) {
-        const { chunks } = await this.storeStream(recordChunks(path, head.size, info.bytes), report, true, false, scan)
-        this.addVersion(unit, "append", head.size, info.bytes, null, await tailHash(path, info.bytes), chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
-        countVersion(report, { unit: unit.key, kind: "append", bytes: info.bytes - head.size })
+    if (head && tail && (await tailHash(path, head.size, redaction)).equals(tail)) {
+      if (size > head.size) {
+        const { chunks } = await this.storeStream(take(head.size, size), report, true, false, scan)
+        this.addVersion(unit, "append", head.size, size, null, await tailHash(path, size, redaction), chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
+        countVersion(report, { unit: unit.key, kind: "append", bytes: size - head.size })
         if (this.step) await this.step("versioned")
       } else report.unchanged += 1
     } else {
       // The writer's word on what it kept is taken only for the version the store holds of the file as the writer found it.
-      const kept = rewritten && !this.fileDigests && !scan && head?.kind === "replace" && head.size === rewritten.was.bytes && unit.seen_path === seenPath && sameSeen(rewritten.was, unit.seen_identity, unit.seen_mtime, unit.seen_bytes) && sameSeen(rewritten.is, info.identity, info.mtimeMs, info.bytes)
+      const kept = rewritten && !redaction && !this.fileDigests && !scan && head?.kind === "replace" && head.size === rewritten.was.bytes && unit.seen_path === seenPath && sameSeen(rewritten.was, unit.seen_identity, unit.seen_mtime, unit.seen_bytes) && sameSeen(rewritten.is, info.identity, info.mtimeMs, info.bytes)
         ? await this.storeRewritten(path, info.bytes, head, rewritten, report)
         : null
-      const { chunks, digest, tail } = kept ?? (await this.storeStream(recordChunks(path, 0, info.bytes), report, true, this.fileDigests, scan))
-      if (head && head.kind !== "delete" && head.size === info.bytes && (digest ? head.digest?.equals(digest) : this.sameChunks(head, chunks))) report.unchanged += 1
+      const { chunks, digest, tail } = kept ?? (await this.storeStream(take(0, size), report, true, this.fileDigests, scan))
+      if (head && head.kind !== "delete" && head.size === size && (digest ? head.digest?.equals(digest) : this.sameChunks(head, chunks))) report.unchanged += 1
       else {
-        this.addVersion(unit, "replace", 0, info.bytes, digest, tail, chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
-        countVersion(report, { unit: unit.key, kind: "replace", bytes: info.bytes })
+        this.addVersion(unit, "replace", 0, size, digest, tail, chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
+        countVersion(report, { unit: unit.key, kind: "replace", bytes: size })
         if (this.step) await this.step("versioned")
       }
     }
+    // A line held back leaves the file unseen as it is, so the next capture takes it whole.
     this.prepared("UPDATE units SET seen_path = ?, seen_identity = ?, seen_mtime = ?, seen_bytes = ?, places = ? WHERE id = ?")
-      .run(seenPath, info.identity, info.mtimeMs, info.bytes, placed ? JSON.stringify(placed.places) : null, unit.id)
+      .run(seenPath, info.identity, info.mtimeMs, size, placed ? JSON.stringify(placed.places) : null, unit.id)
     return unit.id
   }
 
@@ -2838,7 +2866,9 @@ export class RecordStore {
       report.unchanged += 1
       return
     }
-    const found = info ? await linesOf(lines.path, lines) : Buffer.alloc(0)
+    const read = info ? await linesOf(lines.path, lines) : Buffer.alloc(0)
+    const redaction = this.redactions.get(report)
+    const found = redaction ? redaction.mask(read) : read
     if (found.length) await this.captureValue(harness, session, key, "lines", found, sha256(found), report)
     else {
       const unit = this.unitByKey(harness, key)
@@ -2938,9 +2968,10 @@ export class RecordStore {
     let whole = true
     const page: ReadRow[] = []
     let pageBytes = 0
+    const redaction = this.redactions.get(report)
     const read = (row: RecordRow) => {
       report.rowsRead += 1
-      const bytes = encodeRow(row)
+      const bytes = encodeRow(redaction ? redaction.maskRow(row) : row)
       page.push({ key: rowUnitKey(name, table.table, keys, row), bytes, digest: sha256(bytes), writer: writerOf?.(table.table, row) ?? null })
       pageBytes += bytes.length
     }
@@ -3053,7 +3084,8 @@ export class RecordStore {
         took = true
         report.rowsRead += 1
         const row: RecordRow = { ...own }
-        const bytes = encodeRow(row)
+        const redaction = this.redactions.get(report)
+        const bytes = encodeRow(redaction ? redaction.maskRow(row) : row)
         await this.captureRow(harness, session, { key, bytes, digest: sha256(bytes), writer: writerOf?.(table.table, row) ?? null }, have, report)
       } else if (source.statement(lookupSql(table.table, lookup.columns)).get(...lookup.values)) {
         this.prepared("DELETE FROM session_units WHERE session = ? AND unit = ?").run(session, have.id)
@@ -4001,8 +4033,16 @@ export class RecordStore {
   private async capturedWhole(unit: number, path: string, length: number): Promise<boolean> {
     if (!this.prepared("SELECT 1 FROM versions WHERE unit = ? AND kind = 'replace' AND size = ? LIMIT 1").get(unit, length)) return false
     const digest = createHash("sha256")
-    for await (const { bytes } of recordChunks(path, 0, length)) digest.update(bytes)
+    for await (const { bytes } of this.destinationBytes(path, length)) digest.update(bytes)
     return Boolean(this.prepared("SELECT 1 FROM versions WHERE unit = ? AND kind = 'replace' AND size = ? AND digest = ? LIMIT 1").get(unit, length, digest.digest()))
+  }
+
+  /**
+   * The destination's file to `length`, as the store would hold it: with what's held hidden, as a capture hides it, so a
+   * file that kept a value its agent printed is the version the store holds of it (masks are the values' lengths).
+   */
+  private destinationBytes(path: string, length: number): AsyncIterable<{ bytes: Buffer }> {
+    return this.restoring ? this.restoring.stream(recordChunks(path, 0, length)) : recordChunks(path, 0, length)
   }
 
   /** Whether the destination's first `length` bytes are the store's. */
@@ -4010,7 +4050,7 @@ export class RecordStore {
     if (length === 0) return true
     const ours = this.unitContent(unit, this.lastContentSeq(unit))
     let pending: Buffer = Buffer.alloc(0)
-    for await (const { bytes } of recordChunks(path, 0, length)) {
+    for await (const { bytes } of this.destinationBytes(path, length)) {
       let offset = 0
       while (offset < bytes.length) {
         if (!pending.length) {
@@ -4075,7 +4115,8 @@ export class RecordStore {
       return null
     }
     const ours = await this.versionBytes(unit.id, unit.head)
-    const theirs = existsSync(target) ? await linesOf(target, { field, value }) : Buffer.alloc(0)
+    const read = existsSync(target) ? await linesOf(target, { field, value }) : Buffer.alloc(0)
+    const theirs = this.restoring ? this.restoring.mask(read) : read
     if (theirs.equals(ours)) {
       record("skip", 0)
       return null
@@ -4146,7 +4187,7 @@ export class RecordStore {
           let lookup = lookups.get(sql)
           if (!lookup) lookups.set(sql, lookup = lookupStatement(db, found.table, found.columns))
           const row = lookup.get(...movedKey(places, found, moves))
-          present = row && { ...row }
+          present = row && (this.restoring ? this.restoring.maskRow({ ...row }) : { ...row })
         }
         // The newest version as the destination would hold it, read only when a value in it may move.
         const newest = moves && unit.kind !== "delete" ? decodeRow(await this.versionBytes(unit.id, unit.head)) : null
@@ -4632,12 +4673,34 @@ function windowHash(window: Buffer, size: number): Buffer {
   return createHash("sha256").update(`${size}\n`).update(window).digest()
 }
 
-/** The hash of the bytes just before `size`, which a rewrite of the transcript changes. */
-async function tailHash(path: string, size: number): Promise<Buffer> {
+/**
+ * The hash of the bytes just before `size`, which a rewrite of the transcript changes: with what's held hidden, as the
+ * store holds them, read from far enough before the window that a value crossing into it is found whole.
+ */
+async function tailHash(path: string, size: number, redaction: HeldRedaction | null = null): Promise<Buffer> {
   let window: Buffer = Buffer.alloc(0)
-  for await (const { bytes } of recordChunks(path, Math.max(0, size - TAIL_BYTES), size)) window = keepTail(window, bytes)
+  const from = Math.max(0, size - TAIL_BYTES - (redaction ? redaction.longest - 1 : 0))
+  const read = recordChunks(path, from, size)
+  for await (const { bytes } of redaction ? redaction.stream(read) : read) window = keepTail(window, bytes)
   return windowHash(window, size)
 }
+
+/** How far a capture takes a transcript: past its last line ending within `LINE_LOOK` of its end, else to its end. */
+async function wholeLinesEnd(path: string, size: number): Promise<number> {
+  if (size === 0) return 0
+  const from = Math.max(0, size - LINE_LOOK)
+  let end = -1
+  let at = from
+  for await (const { bytes } of recordChunks(path, from, size)) {
+    const found = bytes.lastIndexOf(0x0a)
+    if (found !== -1) end = at + found + 1
+    at += bytes.length
+  }
+  return end === -1 ? size : end
+}
+
+/** How far back a capture looks for a transcript's last line ending; a line longer than this is taken as it stands. */
+const LINE_LOOK = 4 * 1024 * 1024
 
 /** Adds each of `versions` to `list` once, in the order they first come. */
 function note(list: string[], versions: readonly string[]): void {

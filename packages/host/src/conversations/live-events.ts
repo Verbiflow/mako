@@ -100,7 +100,11 @@ export class LiveEvents {
    * (`storageFailed`); an event Mako can't read or take in is said in the host log and left out, and the turn goes on:
    * stopping it would cost the person the agent's work for a fault of Mako's, and the next event is saved as usual.
    */
-  observe(event: LiveDriverEvent): void {
+  observe(given: LiveDriverEvent): void {
+    // What else a harness says of a conversation (an approval's command, a question, a roster entry's command line and
+    // output, its activity, its goal, its session) hides the held values too; its updates are hidden as they're taken.
+    const held = given.type === "live-update" || given.type === "live-updates" ? null : this.access.dependencies.heldRedaction?.()
+    const event = redactHeld(given, held)
     observedDriverEvents.publish(event)
     try {
       this.accept(event)
@@ -368,7 +372,7 @@ export class LiveEvents {
     )
     // The person's variables this host holds are hidden in everything a conversation records and shows: what its
     // agent printed of one reads as its name. Every harness's updates come through here.
-    const updates = redactHeld(given, this.access.dependencies.heldValues?.() ?? [])
+    const updates = redactHeld(given, this.access.dependencies.heldRedaction?.())
     const prepared = updates.flatMap((item) => {
       try {
         return this.parts.assets.prepare(item)

@@ -1,5 +1,6 @@
 import { cloudFinLimits } from "./fin-capacity.js"
-import type { HeldValue } from "../base/variable-values.js"
+import type { HeldRedaction } from "@mako/sessions/held-redaction"
+import { redactHeld } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
 import { SnapshotSettlementReader } from "./live-journal.js"
@@ -201,7 +202,7 @@ export interface Conversations {
 
 export interface ConversationsDeps {
   /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
-  heldValues?(): readonly HeldValue[]
+  heldRedaction?(): HeldRedaction | null
   /**
    * The harness processes this host started, each with the conversation that owns it (`ProviderChildren.processes`):
    * what a run an agent's shell started is found under where no process's environment can be read (`lineageMarked`).
@@ -409,7 +410,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...keepAccountsFresh({ jobs: deps.jobs, accounts: host.accounts, live: () => live }),
     agents: () => agents,
     heldModels: (harness) => harnesses.profiles.held(harness)?.models,
-    ...(deps.heldValues && { heldValues: deps.heldValues }),
+    ...(deps.heldRedaction && { heldRedaction: deps.heldRedaction }),
     ...(deps.stopping && { stopping: deps.stopping }),
     ...(deps.builds && { builds: deps.builds }),
     unattended: deps.unattended,
@@ -849,6 +850,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 export interface ConversationMethodsDeps {
   /** Another device's call on its Fins here, held to the grant this device gave its Apex (`declareAgentMethods`). */
   agentCallTrust?: AgentCallTrust
+  /** The values this host holds or held, hidden in what an agent writes through Mako's tools (`redactHeld`). */
+  heldRedaction?(): HeldRedaction | null
   /** Whether a resolved path is a copy Mako kept of a file this conversation's records name (`ConversationMedia.kept`). */
   keptMedia?: (conversation: string, real: string) => Promise<boolean>
   conversations: Conversations
@@ -903,7 +906,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     conversations.snapshotBudget.changed()
     return conversations.snapshotBudget.preview()
   })
-  declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust)
+  declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust, (value) => redactHeld(value, deps.heldRedaction?.()))
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
   declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))
