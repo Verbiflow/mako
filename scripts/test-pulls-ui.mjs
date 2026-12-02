@@ -111,7 +111,13 @@ async function check() {
   assert.match(problem, /acme\/infra couldn't be read: this login can't see it\s*Open on GitHub/, "the failed repository is one line with its one fix")
   assert.equal(await evaluate("document.querySelectorAll('[data-pulls-panel] [data-board-problem]').length"), 1, "only the failed repository says so")
   assert.equal(await evaluate("Boolean(document.querySelector('[data-board-footer]'))"), false, "no footer under the list")
-  assert.match(await evaluate("document.querySelector('[data-pulls-panel] [data-board-freshness]').dataset.boardFreshness"), /^3 repositories · read/, "how fresh it is, in Read again's tooltip")
+  // No header row in the panel: Issues and Read again stand at the tab bar's end, how fresh it is in Read again's tooltip.
+  assert.equal(await evaluate("Boolean(document.querySelector('[data-pulls-panel] [role=tablist], [data-pulls-header]'))"), false, "no second row of tabs in the panel")
+  assert.match(await evaluate("document.querySelector('[data-side-rail] [data-tab-actions] [data-board-freshness]').dataset.boardFreshness"), /^read /, "how fresh it is, in Read again's tooltip")
+  await click("[data-side-rail] [data-pulls-issues]")
+  await until("document.querySelectorAll('[data-pulls-panel] [data-issue]').length > 0 && document.querySelector('[data-pulls-issues]').getAttribute('aria-pressed') === 'true'", "Issues by its toggle, lit")
+  await click("[data-side-rail] [data-pulls-issues]")
+  await until("document.querySelectorAll('[data-pulls-panel] [data-pull]').length > 0", "and back to pull requests")
   const marks = await evaluate("Object.fromEntries([...document.querySelectorAll('[data-pulls-panel] [data-pull]')].map((row) => [row.dataset.pull, [...row.querySelectorAll('svg')].filter((svg) => !svg.closest('[data-row-actions]')).length]))")
   assert.equal(marks["acme/api#418"], 1, "a ready row's one mark is its glyph: passing checks and a second pull request icon aren't drawn again")
 

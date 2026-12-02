@@ -185,11 +185,13 @@ async function check() {
   })()`)
   assert.equal(agents.color, agents.attention, "needs you reads in the attention hue")
 
-  // Under the pointer a tab names itself, what its count stands for, and its key.
+  // Under the pointer a tab names itself and its key; what its count stands for is only in its accessible name.
   const box = await evaluate("(() => { const r = document.querySelector('[data-side-rail] [data-surface-id=agents]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()")
   await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x, y: box.y })
-  await until("/Overview · 2 need you/.test(document.querySelector('[data-tab-tooltip]')?.innerText ?? '')", "the Overview tab's tooltip")
-  assert.match(await evaluate("document.querySelector('[data-tab-tooltip]').innerText.replace(/\\s+/g, ' ')"), /Overview · 2 need you.*⇧/, "its name, its count's words and its key")
+  await until("/Overview/.test(document.querySelector('[data-tab-tooltip]')?.innerText ?? '')", "the Overview tab's tooltip")
+  const tip = await evaluate("document.querySelector('[data-tab-tooltip]').innerText.replace(/\\s+/g, ' ')")
+  assert.match(tip, /^Overview.*⇧/, "its name and its key")
+  assert.doesNotMatch(tip, /need you/, "and no sentence of what the count stands for")
   await capture("desk-tab-tooltip.png")
   await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 4, y: 450 })
 

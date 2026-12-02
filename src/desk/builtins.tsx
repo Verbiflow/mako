@@ -30,7 +30,7 @@ import { quoteSelectionCommand } from "@/components/transcript/quote-reply-selec
 import { registerSurface } from "@/extend/surfaces"
 import { IdentityRow } from "@/components/identity/identity-row"
 import { ChangesPanel } from "@/components/inspector/changes-lazy"
-import { PullsPanel, PullsReading } from "@/components/pulls/pulls-panel"
+import { PullsActions, PullsPanel, PullsReading } from "@/components/pulls/pulls-panel"
 import { usePullsOffered } from "@/components/pulls/pulls-offered"
 import { AgentsReading, ChangesReading, ControlReading } from "@/components/stage/side-readings"
 import { AGENTS_LABEL, useAgentsLabel, useAgentsOffered } from "@/state/agents-offered"
@@ -77,6 +77,7 @@ export function installBuiltins(): () => void {
       render: PullsPanel,
       order: 0.5,
       reading: PullsReading,
+      actions: PullsActions,
       useOffered: usePullsOffered,
     }),
     registerSurface({
