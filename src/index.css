@@ -3142,6 +3142,11 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .rail-avatar:has(img) {
   background: var(--fill-selected);
 }
+/* An Apex of no project (a chat's) takes no hue: its round tile is a tint of the text colour. */
+.rail-avatar[data-apex-avatar="neutral"] {
+  background: var(--fill-selected);
+  color: var(--muted-foreground);
+}
 
 /*
  * A row's status (`StatusDot`): a 12 px slot at its end holding one quiet mark, a 6 px dot or the 9 px ring, and
@@ -3160,6 +3165,10 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   height: 6px;
   border-radius: 50%;
   background: var(--foreground);
+}
+/* At rest a row's end holds no dot and keeps no room for one: the title runs on to the time. */
+[data-row-end] > .status-dot[data-live-mark="idle"]:empty {
+  display: none;
 }
 .status-dot[data-live-mark="needs"] .status-dot-fill { background: var(--attention); }
 .status-dot[data-live-mark="failed"] .status-dot-fill { background: var(--negative); }

@@ -165,9 +165,8 @@ export async function checkInboxNavigation({ window, page, base, evaluate, until
   await sameSelection()
   const other = "/mock/claude.jsonl"
   assert.ok(other, "a different Thread is rendered")
-  // Opening the Apex showed its Fins on their own in the rail: Back returns to every Thread, and the Inbox stays.
-  await click('[data-apex-focus-back]')
-  await until(`!document.querySelector('[data-apex-focus]') && Boolean(document.querySelector('[data-inbox]'))`, "back to every Thread, the Inbox still open")
+  // Opening the Apex left the rail as it was: every Thread is still there to open.
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-apex-focus]')) || !document.querySelector(${JSON.stringify(`.thread-jump-scope [data-flip-key="${other}"]`)})`), false, "the rail still lists every Thread")
   await click(`.thread-jump-scope [data-flip-key="${other}"]`)
   await until(`!document.querySelector('[data-inbox]') && (window.navigationProbe.selection().path === ${JSON.stringify(other)} || window.navigationProbe.selection().key !== window.navigationProbe.key)`, "different Thread leaves Inbox")
   await click(liveSelector)
