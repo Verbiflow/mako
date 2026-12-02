@@ -87,6 +87,9 @@ const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units
 const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "remote-whole"]
 /** Captures a store reads through to find a session's while they aren't indexed (`capturesFound`): a few milliseconds. */
 const UNINDEXED_CAPTURES = 20_000
+const LastCaptureSchema = z.object({ last: z.number().nullable() })
+/** A session's change count and the count a remote was found holding it whole at (`RecordStore.pushState`). */
+const PushStateSchema = z.object({ changes: z.number().nullable(), whole: z.number().nullable() }).optional()
 /** A capture's time, as `lastCaptureAt` reads it. */
 const CaptureAtSchema = z.object({ at: z.number() }).optional()
 /** Each session's newest capture by `<harness>\n<native id>` (`RecordStore.captureHeads`), and the newest capture of all. */
@@ -1255,7 +1258,7 @@ export class RecordStore {
    */
   capturesFound(): boolean {
     if (this.prepared("SELECT 1 AS found FROM sqlite_master WHERE type = 'index' AND name = 'captures_by_session'").get()) return true
-    return (z.object({ last: z.number().nullable() }).parse(this.prepared("SELECT max(id) AS last FROM captures").get()).last ?? 0) < UNINDEXED_CAPTURES
+    return (LastCaptureSchema.parse(this.prepared("SELECT max(id) AS last FROM captures").get()).last ?? 0) < UNINDEXED_CAPTURES
   }
 
   /** Captures that took versions or were slow, newest first. */
@@ -2335,7 +2338,7 @@ export class RecordStore {
   pushState(remote: string, harness: string, nativeId: string): { changes: number; whole: boolean } | null {
     // A store this build only reads may not have the count: every push reads the session then, as before it.
     if (this.access !== "write") return null
-    const row = z.object({ changes: z.number().nullable(), whole: z.number().nullable() }).optional().parse(this.committedRead(`
+    const row = PushStateSchema.parse(this.committedRead(`
       SELECT c.changes, w.changes AS whole FROM sessions s LEFT JOIN session_changes c ON c.session = s.id
       LEFT JOIN remote_whole w ON w.remote = ? AND w.session = s.id WHERE s.harness = ? AND s.native_id = ?`).get(remote, harness, nativeId))
     if (!row) return null
