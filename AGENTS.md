@@ -7478,8 +7478,15 @@ yields (`cursorSdkRunEventSteps`, `cursorRunEntrySteps`); one replay in a
 step held the daemon 8 to 14 s on a loaded Mac. A push's export reads 500
 rows and passes at most 2,000 units a read (`RecordStore.exportSteps`), and
 what the account holds after it is noted 500 units a turn (`remoteHolds`).
+What a part's units held before it (`RecordSync.#heldBefore`, a lookup a
+unit) and the sizing of its chunks (`#fits`) go as `Steps` too, each unit
+found by its key (`RecordStore.versionFor`): found from its session's side,
+each lookup read every unit of the session, 8.9 ms in a 645,856-row Cursor
+chat, and pushes of chats whose rows the account held at earlier versions
+(a push cut short, rows written again) held the daemon's loop up to 101 s.
 `test/loop-holds.mjs` times each on a 25MB Cursor chat, a push of 30,000
-versions and an SDK run of 23,400 events against a 50 ms budget of the
+versions, a push of 4,000 units past their first versions and an SDK run of
+23,400 events against a 50 ms budget of the
 thread's own CPU time, which a runner taking the CPU away doesn't stretch
 (a push once read 117 ms on the clock on CI, unchanged), and a write
 waiting on another's lock by the loop turning all through the wait. `npm run
