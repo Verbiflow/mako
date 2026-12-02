@@ -1,4 +1,4 @@
-import { groupWords, rollupChip, rollupLabel } from "@mako/host/contracts/children"
+import { groupWords, rollupChip } from "@mako/host/contracts/children"
 import { isActiveNativeAgent } from "@mako/host/contracts/native-agents"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { rosterOnScreen } from "@/state/agents-offered"
@@ -32,12 +32,11 @@ export function AgentsReading({ conversation }: { conversation?: string }) {
     return {
       needs: counts.needs,
       chip: counts.total ? rollupChip(counts) : "",
-      label: counts.total ? rollupLabel(counts) : "",
       running: (live?.nativeAgents?.agents ?? []).filter((agent) => isActiveNativeAgent(agent) && !agent.ambient && !agent.child).length,
     }
   }, shallowEqual)
-  // Tight, who needs the person keeps its count in the attention hue; how the Fins stand keeps a count of what runs.
-  if (reading.needs) return <TabReading words={`${reading.needs} ${groupWords("needs", reading.needs)}`} count={String(reading.needs)} attention title={reading.label} />
+  // Who needs the person is a count in the attention hue; otherwise a count of what runs. The words are the tab's name.
+  if (reading.needs) return <TabReading words={`${reading.needs} ${groupWords("needs", reading.needs)}`} count={String(reading.needs)} attention />
   const words = reading.chip || (reading.running ? `${reading.running} running` : "")
-  return words ? <TabReading words={words} count={reading.running ? String(reading.running) : undefined} title={reading.label || undefined} /> : null
+  return words ? <TabReading words={words} count={reading.running ? String(reading.running) : undefined} /> : null
 }
