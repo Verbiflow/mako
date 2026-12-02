@@ -122,7 +122,7 @@ assert.doesNotMatch(trustMarkup, /Choose how long to allow it/)
   conversation.permission = { id: "plain", sessionId: id, kind: "execute", title: "bun run check", options: [{ optionId: "y", name: "Allow", kind: "allow_once" }, { optionId: "n", name: "Deny", kind: "reject_once" }] }
   publish()
   const plain = renderToStaticMarkup(<AcpPanel />)
-  assert.match(plain, /class="mx-auto flex min-h-0 w-full max-w-content flex-col"><div class="mx-3"><div><div [^>]*data-permission="plain"/, "the ask is in the composer's column, edge to edge with its box")
+  assert.match(plain, /class="mx-auto flex min-h-0 w-full max-w-content flex-col"><div class="mx-3"><div><div data-permission="plain"/, "the ask is in the composer's column, edge to edge with its box")
   assert.doesNotMatch(plain, /Choose how long to allow it/, "a plain Allow or Deny has no how long")
   conversation.permission = { id: "always", sessionId: id, kind: "execute", title: "bun run check", options: [{ optionId: "y", name: "Allow once", kind: "allow_once" }, { optionId: "a", name: "Always allow", kind: "allow_always" }, { optionId: "n", name: "Deny", kind: "reject_once" }] }
   publish()

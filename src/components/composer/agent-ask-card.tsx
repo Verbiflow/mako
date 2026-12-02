@@ -1,13 +1,11 @@
-import { use, useState } from "react"
-import { AskBringBack } from "@/components/composer/ask-bring-back"
-import { AskCard, AskChoice } from "@/components/composer/ask-stepper"
 import { HarnessIcon } from "@/components/ui/provider-icon"
-import { runChoice, wantLine } from "@/lib/ask-card"
+import { askNotice } from "@/lib/ask-card"
 import { useHarnessLabels } from "@/lib/harness-label"
+import type { ComposerNotice } from "@/extend/notices"
 import { activeLiveAcp, useAcp } from "@/state/acp"
-import { agentAskCard } from "@/state/agent-asks"
+import { agentAskCard, agentAskOf } from "@/state/agent-asks"
+import { bringBack } from "@/state/cloud-moves"
 import { openAutomations, showAutomation } from "@/state/automations-view"
-import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 
 /** An agent's automation proposal, opened where its change is shown and decided: its page, or the list for a new one. */
 function reviewProposal(project: string, id: string, change: string): void {
@@ -15,69 +13,22 @@ function reviewProposal(project: string, id: string, change: string): void {
   else showAutomation(project, id)
 }
 
-const NO_ASKS: readonly AgentAsk[] = []
-
 /**
  * What the agent on screen asked below full access through Mako's tools, read from its conversation, so every window
- * and device shows the one ask: the card every ask over the composer is (`AskCard`), its answers in the ask's own words
- * (`agentAskCard`), one ask at a time when it asked several.
+ * and device shows the one ask: the card every ask is drawn as (`askNotice`). A notice producer (`registerNotice`).
  */
-export function AgentAsks() {
-  const labels = useHarnessLabels()
-  const pressBack = use(AskBringBack)
-  const key = useAcp((state) => activeLiveAcp(state)?.key)
-  const harness = useAcp((state) => activeLiveAcp(state)?.harness)
-  const asks = useAcp((state) => activeLiveAcp(state)?.control?.asks ?? NO_ASKS)
-  const [at, setAt] = useState(0)
-  if (!key || !harness || !asks.length) return null
-  const index = Math.min(at, asks.length - 1)
-  const ask = asks[index]!
-  const card = agentAskCard(key, ask, labels[harness] ?? harness, pressBack, reviewProposal)
-  return (
-    <AskCard
-      askKey={`agent-ask:${key}:${asks.map((each) => each.id).join(",")}`}
-      at={index}
-      steps={asks.length}
-      onStep={setAt}
-      summary={asks.length === 1 ? wantLine(card) : `${asks.length} asks wait for your answer`}
-      data-agent-ask={ask.want.kind}
-      head={
-        <>
-          <span aria-hidden className="flex size-4 shrink-0 items-center justify-center [&_svg]:size-3.5">
-            <HarnessIcon harness={harness} />
-          </span>
-          <span className="min-w-0 truncate">{wantLine(card)}</span>
-        </>
-      }
-    >
-      <AgentAskBody key={ask.id} card={card} />
-    </AskCard>
-  )
+export function useAgentAskNotice(): ComposerNotice | null {
+  return useAskNotice(bringBack)
 }
 
-function AgentAskBody({ card }: { card: ReturnType<typeof agentAskCard> }) {
-  const [busy, setBusy] = useState(false)
-  const said = [card.description, card.detail].filter(Boolean)
-  return (
-    <div aria-busy={busy || undefined} className="flex flex-col gap-1.5">
-      {said.map((words) => (
-        <p key={words} className="max-w-prose text-label text-muted-foreground">{words}</p>
-      ))}
-      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-        {card.note ? <span className="text-label text-muted-foreground">{card.note}</span> : null}
-        {card.choices.map((choice, index) => (
-          <AskChoice
-            key={choice.answer}
-            n={index + 1}
-            tone={choice.primary ? "primary" : "quiet"}
-            data-agent-answer={choice.answer}
-            disabled={busy}
-            onClick={() => void runChoice(choice, setBusy)}
-          >
-            {choice.label}
-          </AskChoice>
-        ))}
-      </div>
-    </div>
-  )
+/** `pressBack`: how this form brings a Thread back, once the person allows its agent's ask to come back. */
+export function useAskNotice(pressBack: (conversationId: string) => void): ComposerNotice | null {
+  const labels = useHarnessLabels()
+  const live = useAcp((state) => activeLiveAcp(state))
+  const ask = agentAskOf(live ?? undefined)
+  if (!live || !ask) return null
+  return askNotice("agent-ask", agentAskCard(live.key, ask, labels[live.harness] ?? live.harness, pressBack, reviewProposal), {
+    icon: <HarnessIcon harness={live.harness} />,
+    data: { "data-agent-ask": ask.want.kind },
+  })
 }

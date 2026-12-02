@@ -2,7 +2,7 @@ import { useLimitBackNotice, useLimitContinueNotice } from "@/components/compose
 import { BOARD_MAX_FOLDERS } from "@mako/host/contracts/project-pulls"
 import { PullsPageView } from "@/components/pulls/pulls-page"
 import { revealFolder } from "@/state/rail-ranks"
-import { AskBringBack } from "@/components/composer/ask-bring-back"
+import { useAskNotice } from "@/components/composer/agent-ask-card"
 import { askBringBack } from "./moves"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -82,6 +82,11 @@ const RAIL_MAX = 420
  * page, so the web takes the chord web apps share for a new conversation; the palette offers it too.
  */
 const NEW_THREAD_KEYS = "mod+shift+o"
+
+/** A browser reaches a Mac through the sheet that picks it, where the desk's own window brings a Thread back itself. */
+function useWebAskNotice() {
+  return useAskNotice(askBringBack)
+}
 
 /**
  * Mako in a laptop's browser: the desktop app, drawn by the desktop's own pieces. Its title strip (the rail's header on
@@ -163,15 +168,14 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
   useThreadOpener((thread) => open({ kind: "thread", thread: thread.id }))
   const paletteRows = useMemo(() => paletteThreads(threads), [threads])
 
-  // Of the desk's notices above its composer, those a laptop's browser needs: a send to an old Session asks first.
-  // What an agent asked is the desk's own card (`AgentAsks`), which brings a Thread back through the sheet that picks
-  // the Mac (`AskBringBack`), where the desk's own window brings it back itself.
+  // Of the desk's notices above its composer, those a laptop's browser needs: a send to an old Session asks first, and
+  // what an agent asked is answered here as on the desk.
   useEffect(() => registerNotice("stale-send", useStaleSendNotice, -11), [])
   useEffect(() => registerNotice("limit-continue", useLimitContinueNotice, -4), [])
   useEffect(() => registerNotice("limit-back", useLimitBackNotice, -4), [])
+  useEffect(() => registerNotice("agent-ask", useWebAskNotice), [])
 
   return (
-    <AskBringBack value={askBringBack}>
     <TooltipProvider delayDuration={350}>
     <div className="web-desk flex min-h-0 min-w-0 flex-1 flex-col bg-shell">
       <DeskTitleBar starting={starting} onNew={() => newThread()} />
@@ -222,7 +226,6 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
       <ConfirmHost />
     </div>
     </TooltipProvider>
-    </AskBringBack>
   )
 }
 

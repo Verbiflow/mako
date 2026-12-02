@@ -165,7 +165,7 @@ function InboxPane() {
       if (failure) openAutomation(failure)
     },
     onKey: (event, key, typing) => {
-      if (key === undefined) return false
+      if (typing || event.metaKey || event.ctrlKey || event.altKey || key === undefined) return false
       const row = walkedRows(root.current).find((each) => each.dataset.listRow === key)
       const press = (selector: string) => {
         const button = row?.querySelector<HTMLButtonElement>(selector)
@@ -173,12 +173,7 @@ function InboxPane() {
         button.click()
         return true
       }
-      // A question form's answers go with ⌘↩, from its field too.
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) return press("[data-ask-send]")
-      if (typing || event.metaKey || event.ctrlKey || event.altKey) return false
-      if (/^[1-9]$/.test(event.key)) return press(`[data-inbox-choice="${event.key}"], [data-ask-choice="${event.key}"]`)
-      if (event.key === "ArrowLeft") return press('[data-ask-step="prev"]')
-      if (event.key === "ArrowRight") return press('[data-ask-step="next"]')
+      if (/^[1-9]$/.test(event.key)) return press(`[data-inbox-choice="${event.key}"]`)
       if (event.key === "a") return press('[data-inbox-answer="allow"], [data-inbox-answer="allow_once"]')
       if (event.key === "d") return press('[data-inbox-answer="refuse"], [data-inbox-answer="reject_once"]')
       if (event.key === "r" || (event.key === "Tab" && !event.shiftKey)) {

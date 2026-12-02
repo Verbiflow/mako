@@ -430,8 +430,3 @@ export function openInboxItem(item: InboxAsk | ReadInboxItem): void {
 export function answerApproval(item: ApprovalInboxItem, optionId: string): Promise<boolean> {
   return answerLiveApproval(item.conversation, item.permission.id, { kind: "choice", optionId })
 }
-
-/** A question form's answers, given from the Inbox as its Thread's card gives them; false when they didn't land. */
-export function answerQuestions(item: ApprovalInboxItem, answers: Record<string, string[]>): Promise<boolean> {
-  return answerLiveApproval(item.conversation, item.permission.id, { kind: "answers", answers })
-}

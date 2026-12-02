@@ -64,7 +64,6 @@ const SUITES = [
   "test:composer-edges-ui",
   "test:browser-settings-ui",
   "test:agent-ask-ui",
-  "test:ask-steps-ui",
   "test:internal-review-ui",
   // Its hidden window's capture timed out on every mac-host gate run (GPU or software, hidden or shown), while the
   // hidden windows of the UI suites here capture on the same macos-15 image.
