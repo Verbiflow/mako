@@ -176,6 +176,13 @@ export interface Conversations {
   /** An automation's `to`, applied as a run starts (`AutomationRoutes`); with the Apexes. */
   automationRoutes?: AutomationRoutes
   native: NativeRequests
+  /**
+   * What the last host left, taken up after the conversations open: the turns its exit cut short continued
+   * (`continueRestartedInSlices`), then its Fins resumed (`Agents.resumeInSlices`), each conversation read in first a
+   * slice at a time and after every window's own reads. Nothing waits on it to answer a window; a harness's launch
+   * waits on it (`HarnessAccounts.gateLaunches`), so none starts before what the last host left is in place.
+   */
+  resumed: Promise<void>
   continuation: ContinuationPlanner<unknown>
   /** Replies with their history as pages, for clients that page it. */
   history: LiveHistoryReader
@@ -512,8 +519,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   // An undo the last host died in the middle of is finished, or put back, from its saved plan.
   await live.resumeUndos().catch((error) => hostWarn("turn-undo", "an undo cut short couldn't be read", { error: error instanceof Error ? error.message : String(error) }))
-  // The turns the last host's exit cut short go on, if the person chose so, once their sessions reopen.
-  await live.continueRestartedInSlices()
   // Headless runs report to every window, and claim their session in the ledger while they run.
   const runs = new NativeRuns(host, emit, {
     admission: deps.admission,
@@ -764,7 +769,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         sessionOf: (thread) => kept?.thread(ThreadIdSchema.parse(thread))?.sessions[0],
       })
     }
-    await agents.resumeInSlices()
   }
   const native = new NativeRequests(join(dataRoot, "native-requests"), {
     read: (path) => catalog.readRef(path),
@@ -806,10 +810,22 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     fin: (thread) => agents?.finishedThreadAt(thread),
     busy: (id) => live.atWork(id) || Boolean(live.held(id)?.requests.some(request => request.status === "queued" || request.status === "held" || request.status === "dispatching")),
   }) : undefined
+  // What the last host left is taken up once the conversations are open, not before: read in as the host started, 45
+  // Fins' journals kept every window waiting 12 s for the core (2026-12-02). The turns its exit cut short go on, if the
+  // person chose so, once their sessions reopen; then its Fins resume.
+  const resumer = agents
+  const resumed = (async () => {
+    const began = performance.now()
+    await live.continueRestartedInSlices()
+    const continued = performance.now()
+    await resumer?.resumeInSlices()
+    hostLog("agents", "what the last host left taken up", { continuedMs: Math.round(continued - began), resumedMs: Math.round(performance.now() - continued) })
+  })().catch((error: Error) => hostWarn("agents", "what the last host left wasn't taken up", { error: error.message }))
   return {
     snapshotBudget: workspaceSnapshots.budget,
     commitAttribution,
     live,
+    resumed,
     finishedThreadAt: (thread) => retirementThreads?.finished(thread),
     scratchQuietSince: (thread) => retirementThreads?.quietSince(thread),
     continueOn,

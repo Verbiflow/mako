@@ -62,6 +62,8 @@ export interface RunningCommand {
 export class HostStopping {
   private readonly controller = new AbortController()
   private readonly owners = new Map<() => void | Promise<void>, string>()
+  /** Owners whose cancelling hasn't ended yet (`stillStopping`). */
+  private readonly cancelling = new Set<string>()
   private stopped: Promise<void> | undefined
   /** Where this host's probes run, once composition gives it one; without it they're spawned here. */
   probes: HostProbes | undefined
@@ -91,7 +93,9 @@ export class HostStopping {
     if (this.stopped) return this.stopped
     this.controller.abort(new HostStoppingError())
     const cancelling = [...this.owners].map(async ([cancel, name]) => {
+      this.cancelling.add(name)
       try { await cancel() } catch (cause) { throw new Error(`Could not stop ${name}`, { cause }) }
+      finally { this.cancelling.delete(name) }
     })
     this.owners.clear()
     this.stopped = Promise.allSettled(cancelling).then((results) => {
@@ -99,6 +103,11 @@ export class HostStopping {
       if (failed.length) throw new AggregateError(failed, "Outside work did not stop cleanly")
     })
     return this.stopped
+  }
+
+  /** The outside work `stop` is still cancelling, by name: what a slow stop says it waits on. */
+  stillStopping(): string[] {
+    return [...this.cancelling]
   }
 }
 

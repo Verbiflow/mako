@@ -195,6 +195,8 @@ export function declareThreadMethods(methods: MethodTable, { threads, live, nati
     // A caller that hears no events (a command line) is told what the harnesses' processes do now; a window's list
     // doesn't wait, and hears it as events.
     const activity = await catalog.activityNow("listing")
+    // A catalog just read is placed in Threads a slice at a time: the rail waits for its rows rather than place them here.
+    await catalog.railPlaced()
     return { ready: catalog.ready(), threads: catalog.rail(filter), activity }
   })
   methods.handle("mako:thread-open", (path: string) => catalog.open(path))
