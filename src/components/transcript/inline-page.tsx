@@ -36,16 +36,11 @@ function remember(path: string, report: PageReport) {
 /**
  * A page the agent made, drawn as the page: no card and no tabs, a hairline
  * round it, as tall as its content between `PAGE_MIN_HEIGHT` and
- * `PAGE_CAP`, where it fades and offers the rest. The hairline is outside
- * the height (`box-content`), so the page's viewport is exactly the height it
- * reported: a page whose root is its viewport otherwise reports 2 px less
- * each time, and shrinks to the minimum. A page whose layout follows its
- * viewport (`fills`) keeps the height it's drawn at, with no "Show all",
- * and keeps it when drawn again. Until it reports a height, and when it
- * never does, it holds a picture's default shape. A page that loaded and
- * draws nothing (an app's `index.html`, whose script runs only in its app)
- * says so in a quiet box of the minimum height, the page still under it in
- * case it draws later. Its name and what can be done
+ * `PAGE_CAP`, where it fades and offers the rest. Until it reports a
+ * height, and when it never does, it holds a picture's default shape. A
+ * page that loaded and draws nothing (an app's `index.html`, whose script
+ * runs only in its app) says so in a quiet box of the minimum height, the
+ * page still under it in case it draws later. Its name and what can be done
  * with it (its source, full screen, a tab of its own) wait on hover, like a
  * picture's.
  */
@@ -74,16 +69,11 @@ export function InlinePage({ hostRef, path, name, file, error, openPath, onExpan
     )
   const empty = report !== undefined && !report.drawn && report.settled
   const content = report?.drawn ? Math.max(report.height, PAGE_MIN_HEIGHT) : undefined
-  // A page that fills its viewport keeps the height it was given, and scrolls inside it as it would in a window.
-  const long = content !== undefined && content > PAGE_CAP && !report?.fills
+  const long = content !== undefined && content > PAGE_CAP
   const size: CSSProperties = empty ? { height: PAGE_MIN_HEIGHT } : content === undefined ? PAGE_UNMEASURED : { height: Math.min(content, whole ? PAGE_WHOLE_MAX : PAGE_CAP) }
   const heard = (next: PageReport) => {
-    // A page drawn again that filled its viewport before keeps the height it had, rather than growing to find out again.
-    if (report?.fills && !next.fills) return
-    // One that finds it fills its viewport keeps the height it's drawn at, whatever viewport it measured on the way.
-    const kept = next.fills && size.height !== undefined ? { ...next, height: Number(size.height) } : next
-    remember(path, kept)
-    setReport(kept)
+    remember(path, next)
+    setReport(next)
   }
   return (
     <div ref={hostRef} data-inline-file-preview={path} data-inline-page={empty ? "empty" : content === undefined ? "unmeasured" : "measured"} className="group/page not-prose relative my-3 w-full">
@@ -96,7 +86,7 @@ export function InlinePage({ hostRef, path, name, file, error, openPath, onExpan
           </LazyBoundary>
         </div>
       ) : (
-        <div data-page-frame className={cn("media-surface relative box-content overflow-hidden border border-hairline", long && !whole && "page-fade")} style={size}>
+        <div data-page-frame className={cn("media-surface relative overflow-hidden border border-hairline", long && !whole && "page-fade")} style={size}>
           {file?.previewUrl ? (
             <HtmlFrame url={file.previewUrl} name={name} fill onReport={heard} />
           ) : (

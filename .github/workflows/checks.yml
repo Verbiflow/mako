@@ -351,9 +351,6 @@ jobs:
       # A limit's one notice, in the Inbox, on the phone and in the laptop's browser, and a move on every list.
       - run: npm run test:limit-notice-ui
         timeout-minutes: 4
-      # A page an agent wrote settles inline at one height, whether its layout follows its viewport or its content.
-      - run: npm run test:page-fit-ui
-        timeout-minutes: 4
       # The job's Vite servers end with it, whatever the checks did.
       - if: always()
         run: if [ -f "$RUNNER_TEMP/ui-vite.pids" ]; then kill $(cat "$RUNNER_TEMP/ui-vite.pids") 2>/dev/null || true; fi
