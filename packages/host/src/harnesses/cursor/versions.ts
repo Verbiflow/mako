@@ -23,6 +23,6 @@ export const CURSOR_VERSIONS: HarnessVersions = {
   feed: { npm: "@cursor/sdk" },
   checked: {
     on: "2026-12-02",
-    how: "@cursor/sdk 1.5.3 in Mako's lockfile: native-tools/cursor-1.5.3.json, cursor-concepts.json, and its five patches found by shape in the ESM/CJS bundles with test:cursor-child passing (1.5.0's blob store reads through to SQLite itself, so the read-through patch is gone); the 18 live/store pairs are still 1.4.0's until they're recorded on Cursor's own model",
+    how: "@cursor/sdk 1.5.3 in Mako's lockfile: native-tools/cursor-1.5.3.json, cursor-concepts.json, and its five patches found by shape in the ESM/CJS bundles with test:cursor-child passing (1.5.0's blob store reads through to SQLite itself, so the read-through patch is gone), and its 18 live/store pairs recorded on Cursor's own model with 1.5.3",
   },
 }
