@@ -4705,6 +4705,16 @@ writes `.mako/*` from Settings. What every project shares goes above the list (`
 file (Settings' footer, the palette) opens `<user root>/preferences.json` (`mako:preferences-file`) in the person's
 editor. `scripts/test-project-settings.ts` and `test-project-settings-ui.mjs` cover them.
 
+Settings finds one setting, not only its section. Each section lists its settings in the order drawn
+(`SettingsSection.rows`: the name, other words for it, and an anchor where the name isn't one), and each is reached
+as `section#anchor`, the same deep link a group always had (`git#commit-messages`): the palette lists every setting
+by its name and words (`settings-items.ts`), Settings' own search lists the ones it finds under their section and
+lights the first as it's typed, and a line elsewhere names its row (`transcript#keep-awake`). A `SettingRow` carries
+its anchor (`data-setting-row`, its name's `settingAnchor` unless given); a group drawn otherwise is found by its id
+or its heading's whole name (`findSetting`). Landing scrolls it to the middle of the pane and lights it a moment with
+the selection's tone, no border (`revealSetting`, `data-setting-reveal`), again each time it's asked for.
+`test-palette-rank.ts` and `test-settings-rows-ui.mjs` (every listed setting lands lit and in view) cover it.
+
 Setup is what each place a project's Threads run in has for the project:
 Settings › Projects › a project › Setup, a Setup tab in a Thread's side panel
 showing that Thread's own place, and the phone's Settings › Projects. A
