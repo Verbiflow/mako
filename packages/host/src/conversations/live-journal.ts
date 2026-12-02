@@ -2048,13 +2048,23 @@ export function inspectJournal(root: string, id: string) {
   }
 }
 
-export function journalIds(root: string): string[] {
-  mkdirSync(root, { recursive: true })
-  return readdirSync(root).flatMap((name) => {
-    if (!name.endsWith(".sqlite")) return []
-    const id = UuidSchema.safeParse(name.slice(0, -7))
-    return id.success ? [id.data] : []
-  })
+export { journalIds } from "./journal-files.js"
+
+/** What a saved journal says of its conversation (`LiveJournal.summary`), or why it couldn't be read. */
+export type ListedJournal = { found: ReturnType<LiveJournal["summary"]> } | { error: string }
+
+/** A saved journal's listing (`ListedJournal`): opened, its summary read, and closed again. */
+export function listJournal(root: string, id: string): ListedJournal {
+  try {
+    const journal = new LiveJournal(root, id)
+    try {
+      return { found: journal.summary() }
+    } finally {
+      journal.close()
+    }
+  } catch (error) {
+    return { error: errorMessage({ error }) }
+  }
 }
 
 /** A block that begins a turn or names a request, as a cold journal's index holds it (`ColdJournal`). */

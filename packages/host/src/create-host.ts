@@ -30,7 +30,7 @@ import { runtimeBuild } from "./base/build-identity.js"
 import type { MachineRuntime } from "./usage/index.js"
 import { workspacesLoad } from "./workspaces/load.js"
 import { harnessesLoad } from "./harnesses/load.js"
-import { conversationsLoad } from "./conversations/load.js"
+import { conversationsLoad, listJournalsAhead } from "./conversations/load.js"
 
 /** What runs the host: the process it belongs to. */
 export interface HostOwner {
@@ -180,6 +180,13 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
       const stillStarting = () => {
         if (closing) throw new Error("The host stopped before its core loaded")
       }
+      // Every saved journal's listing, read on worker threads while this thread loads the modules below: listed on it as
+      // the conversations opened, the person's 369 journals were the core's longest step once it stopped waiting for
+      // the Fins' resume. One that fails is listed there as before.
+      const journals = listJournalsAhead(join(environment.dataRoot, "conversations")).catch((error: Error) => {
+        hostWarn("journal", "the journals weren't listed ahead; the conversations list them", { error: error.message })
+        return undefined
+      })
       for (const load of CORE_IMPORTS) {
         await new Promise<void>((resolve) => setImmediate(resolve))
         stillStarting()
@@ -188,7 +195,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
       stillStarting()
       const { openCore } = await import("./core.js")
       const opened = await stopping.run(() => openCore({
-        config, owner, methods, jobs, foreground, subscribed, secrets, terminals, control, stopping,
+        config, owner, methods, jobs, foreground, subscribed, secrets, terminals, control, stopping, journals,
         retryMachineWorkspace: () => machine?.retryWorkspace() ?? false,
         refreshMachineCarried: async () => {
           await machine?.refreshCarried()

@@ -66,11 +66,16 @@ const paths = { home: join(worldDir, "home"), dataRoot: join(worldDir, "data"), 
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAKO_|CLAUDE_|CODEX_HOME|CURSOR_|GROK_|XAI_|npm_)/.test(name)))
 const { directory, socket } = runtimeLocation(paths.dataRoot)
 
+/** The host running now, ended with this process however it ends: one left behind holds the world's data root. */
+let running: ReturnType<typeof spawn> | undefined
+process.on("exit", () => running?.kill("SIGKILL"))
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => process.exit(1))
+
 function startHost(extra: { record?: string; profileDir?: string } = {}) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const args = [...HOST_NODE_OPTIONS, ...(extra.record ? ["--import", recorder] : []),
     ...(extra.profileDir ? ["--cpu-prof", "--cpu-prof-dir", extra.profileDir, "--cpu-prof-interval", "1000"] : []), hostScript]
-  return spawn(process.execPath, args, {
+  return running = spawn(process.execPath, args, {
     env: { ...env, HOME: paths.home, TMPDIR: paths.temporary, MAKO_DATA_ROOT: paths.dataRoot, MAKO_WEB_SOCKET: socket, MAKO_PROD: "1", MAKO_TELEMETRY: "off",
       ...extra.record && { MAKO_HOST_LOAD_RECORD: extra.record } },
     stdio: ["ignore", "ignore", "inherit"],
@@ -103,6 +108,8 @@ async function stop(host: ReturnType<typeof startHost>): Promise<void> {
   host.kill("SIGTERM")
   await Promise.race([gone, delay(60_000)])
   if (host.exitCode === null && host.signalCode === null) {
+    // What it was doing, for the run that hung: the log goes with the world at the next run.
+    spawnSync("cp", [logFile(), join(dir, `hung-${Date.now()}.log`)])
     host.kill("SIGKILL")
     throw new Error("the host didn't quit within a minute")
   }
@@ -174,6 +181,7 @@ for (let run = 0; run < Number(values.runs); run += 1) {
   await delay(Number(values.settle) * 1000)
   const stopAt = Date.now()
   await stop(host)
+  const stopMs = Date.now() - stopAt
   const lines = logLines(from)
   const recording = readdirSync(record).find((name) => name.startsWith("main-"))
   const rec = recording ? z.object({ ticks: z.object({ at: z.array(z.number()), late: z.array(z.number()) }), holds: z.array(z.object({ from: z.number(), to: z.number(), during: z.array(z.string()) })) }).loose().parse(JSON.parse(readFileSync(join(record, recording), "utf8"))) : undefined
@@ -182,11 +190,11 @@ for (let run = 0; run < Number(values.runs); run += 1) {
   const profile = profileDir && readdirSync(profileDir).find((name) => name.endsWith(".cpuprofile"))
   const named = profile && recording ? recordedRun({ recording: join(record, recording), profile: join(profileDir, profile), phases: [{ name: "start", from: spawnedAt, to: stopAt }] }).every.sort((a, b) => b.ms - a.ms).slice(0, 12).map((hold) => ({ ms: hold.ms, at: hold.at - spawnedAt, top: hold.top, frames: hold.frames.slice(0, 4).map((frame) => `${frame.frame} ${frame.ms}`) })) : undefined
   const result = {
-    run, healthMs, bootMs, threadsMs, railMs, coreMs,
+    run, healthMs, bootMs, threadsMs, railMs, coreMs, stopMs,
     holds: { count: holds.length, maxMs: holds[0]?.ms ?? 0, over50: holds.filter((hold) => hold.ms > 50).length, lateP95: late[Math.floor(late.length * 0.95)] ?? 0, lateP99: late[Math.floor(late.length * 0.99)] ?? 0 },
     longest: holds.slice(0, 8),
     ...named && { named },
-    log: lines.filter((line) => /core step|catalog (placed|drawn|discovery)|read in Fins|domains .* loaded|compacted|event loop held/.test(line)).map((line) => line.slice(11, 700)),
+    log: lines.filter((line) => /core step|catalog (placed|drawn|discovery)|read in Fins|domains .* loaded|compacted|event loop held|last host left|stopping/.test(line)).map((line) => line.slice(11, 700)),
   }
   results.push(result)
   if (values.out) writeFileSync(values.out, JSON.stringify(results, null, 2))

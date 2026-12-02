@@ -22,7 +22,7 @@ import { clearAutoContinue } from "./live-auto-continue.js"
 import { JournalReaders } from "./journal-readers.js"
 import { cutLast } from "../contracts/turn-continuation.js"
 import { JournalWriter } from "./journal-writer.js"
-import { ColdJournal, LiveJournal, journalIds, storedRequest, turnIndexWhole } from "./live-journal.js"
+import { ColdJournal, LiveJournal, journalIds, listJournal, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
 import { backfillMemory } from "./live-ledger.js"
 import { conversationControl, residentOf, type Dependencies, type Resident } from "./live-runtime.js"
 import { interruptRequests, requestTurnEnd } from "./live-settlement.js"
@@ -123,34 +123,28 @@ export interface ForkFacts {
  */
 export type ColdRefusal = { kind: "busy" } | { kind: "structural"; why: string; record?: { path: string; harness: string } }
 
-/** What a saved journal says of its conversation (`LiveJournal.summary`), or why it couldn't be read. */
-export type ListedJournal = { found: ReturnType<LiveJournal["summary"]> } | { error: string }
+export type { ListedJournal } from "./live-journal.js"
 
 /** How long journals are listed in one go before the loop turns (`listJournals`). */
 const LIST_SLICE_MS = 8
 
-function listed(root: string, id: string): ListedJournal {
-  try {
-    const journal = new LiveJournal(root, id)
-    try {
-      return { found: journal.summary() }
-    } finally {
-      journal.close()
-    }
-  } catch (error) {
-    return { error: errorMessage({ error }) }
-  }
-}
+const listed = listJournal
 
 /**
- * Every saved journal's listing under `root`, read a few milliseconds' worth at a time, for the host to hand the
+ * Every saved journal's listing under `root` (but those `ahead` holds), read a few milliseconds' worth at a time, for the host to hand the
  * conversations as they are made (`Dependencies.listed`). Read inside their constructor, 370 journals held the loop
  * 460 ms as the host started, through which a window's first calls waited.
  */
-export async function listJournals(root: string): Promise<Map<string, ListedJournal>> {
+export async function listJournals(root: string, ahead?: ReadonlyMap<string, ListedJournal>): Promise<Map<string, ListedJournal>> {
   const journals = new Map<string, ListedJournal>()
   let since = performance.now()
   for (const id of journalIds(root)) {
+    // Listed ahead on worker threads (`listJournalsAhead`): only what they left out is read here.
+    const known = ahead?.get(id)
+    if (known) {
+      journals.set(id, known)
+      continue
+    }
     journals.set(id, listed(root, id))
     if (performance.now() - since < LIST_SLICE_MS) continue
     await new Promise<void>((resolve) => setImmediate(resolve))
