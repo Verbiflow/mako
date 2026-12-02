@@ -440,7 +440,7 @@ export const STEPS = [
 ]
 
 /**
- * The steps that pass only on macOS, each for the reason beside it, run by `--mac` on Mac runners: on every push to
+ * The steps that pass only on macOS, or that hold what only a Mac does, each for the reason beside it, run by `--mac` on Mac runners: on every push to
  * main, and on a pull request that touches the host or its tests (`ci-changes.mjs`'s `macHost`), with the parts of
  * Linux steps `MAC_PARTS` names: a suite taken apart runs on Linux but for the parts only a Mac passes.
  */
@@ -471,6 +471,9 @@ export const MAC_STEPS = [
   // Native recording is the Mac's: its pointer is drawn by the video helper's AVFoundation overlay, and the fixture's
   // B-frames and held last frame come from Homebrew's FFmpeg as a driver's video has them (Ubuntu's 6.1 drops the hold).
   [18, "tsx scripts/test-control-recording-idle.ts"],
+  // A folder's fs.watch is FSEvents on a Mac, which can start after its watch says it's ready and drop or delay what it
+  // hears: a first push is heard there all the same. It runs in the Linux gate too (test:fin-pull-waits), on inotify.
+  [14, "tsx scripts/test-git-marker-rearm.ts"],
 ]
 
 /**
