@@ -815,8 +815,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   // person chose so, once their sessions reopen; then its Fins resume.
   const resumer = agents
   const resumed = (async () => {
+    const began = performance.now()
     await live.continueRestartedInSlices()
+    const continued = performance.now()
     await resumer?.resumeInSlices()
+    hostLog("agents", "what the last host left taken up", { continuedMs: Math.round(continued - began), resumedMs: Math.round(performance.now() - continued) })
   })().catch((error: Error) => hostWarn("agents", "what the last host left wasn't taken up", { error: error.message }))
   return {
     snapshotBudget: workspaceSnapshots.budget,

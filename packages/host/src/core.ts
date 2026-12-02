@@ -1,6 +1,6 @@
 import type { PeerAgent } from "./transport/index.js"
 import { cloudFinLimits, type AccountApex } from "./conversations/index.js"
-import type { HostStopping } from "./base/host-stopping.js"
+import { untilStopped, type HostStopping } from "./base/host-stopping.js"
 import { randomBytes } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
 import { machineUsagePath } from "@mako/protocol/account-usage"
@@ -827,8 +827,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     wake.check()
     await signInsInStep?.()
     // And what the last host left, in place first (`Conversations.resumed`): the account a Fin's binding was moved to,
-    // the turns its exit cut short, its Fins' paused messages. The core opens without waiting for it.
-    await late.conversations?.resumed
+    // the turns its exit cut short, its Fins' paused messages. The core opens without waiting for it. A host stopping
+    // meanwhile launches nothing: a launch held here as it stopped kept its stop waiting for the resume, 60 s and more.
+    const resumed = late.conversations?.resumed
+    if (resumed) await untilStopped(resumed, shell.stopping.signal)
   })
   const telemetry = await declareTelemetryMethods(methods, {
     environment,
@@ -3363,7 +3365,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       // A shutdown's handoff goes on as the system stops the host: what it still sends to the cloud, its hold at most.
       await cloudHandOffs?.underWay(Date.now() + SHUTDOWN_HOLD_MS)
       step = "closing the record of changes"
-      const slow = STOP_SLOW_MS.map((ms) => setTimeout(() => hostWarn("lifecycle", "stopping is slow", { ms, step, on: shell.work.openWork?.().join(", ") || "no named work" }), ms))
+      /** What the stop's drain still waits on, by name, for the line a slow one writes. */
+      const waiting = new Set<string>()
+      const named = <T>(name: string, work: Promise<T>) => {
+        waiting.add(name)
+        return work.finally(() => waiting.delete(name))
+      }
+      const slow = STOP_SLOW_MS.map((ms) => setTimeout(() => hostWarn("lifecycle", "stopping is slow", {
+        ms, step, on: shell.work.openWork?.().join(", ") || "no named work",
+        ...waiting.size && { waiting: [...waiting].join(", ") },
+        ...shell.stopping.stillStopping().length && { cancelling: shell.stopping.stillStopping().join(", ") },
+      }), ms))
       try {
         jobs.stop()
         machineTracker?.saves.stop()
@@ -3376,7 +3388,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         sleepHandOff?.stop()
         keepAwake?.stop()
         step = "waiting for the calls under way and the providers' drains"
-        const drained = await Promise.allSettled([callsDrained, outsideDrained, telemetry.close(), (usageDigest.close(), usage.close())])
+        const drained = await Promise.allSettled([named("calls under way", callsDrained), named("outside work", outsideDrained), named("telemetry", telemetry.close()), named("usage", (usageDigest.close(), usage.close()))])
         // Turn-end marks, effects and bounds still arrive while outside work and host calls drain.
         unfollowEffects?.()
         unfollowBounds?.()
