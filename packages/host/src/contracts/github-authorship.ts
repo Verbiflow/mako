@@ -19,10 +19,10 @@ export type PullRequestsAs = (typeof PULL_REQUESTS_AS)[number]
  * Mako's GitHub App's bot as a commit names it: `<slug>[bot]` at GitHub's no-reply address for it, which links the
  * commit to the App's name and avatar. Only that shape, since the host writes it into the hook agents' Git runs.
  */
-export const MakoBotSchema = z.object({
+export const MakoBotSchema = z.lazy(() => z.object({
   name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}\[bot\]$/),
   email: z.string().regex(/^[0-9]{1,20}\+[a-z0-9][a-z0-9-]{0,99}\[bot\]@users\.noreply\.github\.com$/),
-})
+}))
 export type MakoBot = z.infer<typeof MakoBotSchema>
 
 /** The account's answer, read and saved alike (`/v1/accounts/:accountId/github-authorship`). */
