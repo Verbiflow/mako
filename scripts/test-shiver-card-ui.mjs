@@ -173,6 +173,14 @@ async function checkPage({ window, page, shots, base }) {
     await capture(`${name}-light`)
     await theme(false)
   }
+  /** The page's media read as under a finger (`pointer: coarse`, no hover), or as under a mouse again. */
+  const underAFinger = async (on) => {
+    if (!page.debugger.isAttached()) page.debugger.attach("1.3")
+    await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: on ? [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }, { name: "any-pointer", value: "coarse" }, { name: "any-hover", value: "none" }] : [] })
+    await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", on ? { enabled: true, maxTouchPoints: 5 } : { enabled: false })
+    await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+    assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"), on, on ? "the page reads as under a finger" : "the page reads as under a mouse")
+  }
   const click = (selector, evidence = false) =>
     evaluate(
       `(() => { const probe = ${evidence} ? window.__shiverEvidence : undefined; probe?.begin(); try { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) return false; node.click(); return true } finally { probe?.post() } })()`
@@ -696,6 +704,14 @@ async function checkPage({ window, page, shots, base }) {
   await until("Boolean(document.querySelector('[data-shiver]'))", "the Shiver card on the phone again")
   await evaluate("window.apexScene.setRunning(false); true")
   await settle()
+  // A phone's width alone doesn't make a target a thumb's: under a mouse the answers keep the desk's 28 px, and under a
+  // finger (the pointer the media says, not the width) they're 44 px.
+  const answerHeights = () => evaluate("[...document.querySelectorAll('[data-shiver] [data-shiver-row] button[data-fin-answer]')].map((button) => Math.round(button.getBoundingClientRect().height))")
+  const mouseHeights = await answerHeights()
+  assert.ok(mouseHeights.length > 0 && mouseHeights.every((height) => height === 28), `under a mouse at a phone's width the answers are the desk's 28 px: ${mouseHeights}`)
+  await capture("phone-under-a-mouse")
+  await underAFinger(true)
+  await settle()
   const phone = await evaluate(`(() => {
     const card = document.querySelector('[data-shiver]')
     const buttons = [...card.querySelectorAll('[data-shiver-row] button[data-fin-answer]')]
@@ -728,10 +744,12 @@ async function checkPage({ window, page, shots, base }) {
     null,
     "the phone's dock doesn't repeat the ask while the card is in view"
   )
+  assert.ok(phone.buttonHeights.length > 0, "the phone's card offers answers")
   for (const height of phone.buttonHeights)
-    assert.ok(
-      height >= 36,
-      `an answer button is a thumb's reach tall (${height}px)`
+    assert.equal(
+      height,
+      44,
+      `under a finger an answer button is a thumb's 44 px (${height}px)`
     )
   await both("phone")
   await evaluate(hideShiver)
@@ -761,6 +779,17 @@ async function checkPage({ window, page, shots, base }) {
     "the phone's line leaves once the card is back"
   )
 
+  // An iPad's width under a finger: the same 44 px answers, and the mouse's 28 px nowhere.
+  window.setContentSize(1024, 1366)
+  await settle()
+  const tabletHeights = await answerHeights()
+  assert.ok(tabletHeights.length > 0 && tabletHeights.every((height) => height === 44), `under a finger at an iPad's width the answers are 44 px: ${tabletHeights}`)
+  await capture("ipad-under-a-finger")
+  await underAFinger(false)
+  await settle()
+  const tabletMouse = await answerHeights()
+  assert.ok(tabletMouse.length > 0 && tabletMouse.every((height) => height === 28), `under a mouse at the same width they're the desk's 28 px: ${tabletMouse}`)
+  console.log(`PASS: answers are 44 px under a finger (phone ${phone.buttonHeights}, iPad ${tabletHeights}) and 28 px under a mouse at either width (${mouseHeights}; ${tabletMouse})`)
   // A quiet Fin (`&fins=quiet`): still working, nothing from it for 18 minutes. Its row says so, with what to do about it.
   window.setContentSize(1440, 900)
   await navigate(window, `${base}?mock&app=apex&fins=quiet`)

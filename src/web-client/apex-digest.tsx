@@ -202,7 +202,7 @@ function FinAskLine({ item, agent, apex, apexTitle, onOpen }: { item: DigestItem
         <span className="truncate text-ui font-medium text-foreground">{item.fin?.title}</span>
         <span className="line-clamp-2 text-label text-muted-foreground">{item.line}</span>
       </button>
-      {ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} compact typed /> : null}
+      {ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} typed /> : null}
     </div>
   )
 }

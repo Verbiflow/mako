@@ -37,6 +37,7 @@ export const section = {
     { title: "Try to stay awake with the lid closed", keywords: ["lid", "clamshell", "sleep", "power"] },
     { title: "Title Threads", keywords: ["titles", "name threads", "rename", "api key"] },
     { title: "Show reasoning", keywords: ["thinking", "reasoning", "chain of thought"] },
+    { title: "Compact tool calls", keywords: ["compact", "dense", "tool calls", "tool output", "commands"] },
   ],
   Component: ConversationSection,
 } as const satisfies SettingsSection
