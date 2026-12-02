@@ -74,7 +74,8 @@ import type { Control, ControlService } from "./control/index.js"
 import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
 import type { JsonObject } from "./contracts/json.js"
 import type { ApexFinCall } from "@mako/protocol/apex-cloud"
-import { MachineRunner, openDeviceTrust, relayedTrust, declareDeviceTrustMethods, remoteCallDigest, type AccountDevice, type RemoteCaller } from "./control/load.js"
+import type { Json } from "@mako/protocol"
+import { agentCallTrust, MachineRunner, openDeviceTrust, relayedTrust, declareDeviceTrustMethods, remoteCallDigest, type AccountDevice, type RemoteCaller } from "./control/load.js"
 import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, RemoteControl, SimulatorTools, controlLine, controlLoad, controlVideoMedia, machineDeviceReach, Vault, type RemoteControlDeps } from "./control/load.js"
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
@@ -116,6 +117,8 @@ const SavedOrderSchema = z.array(z.string()).catch([])
 /** What a failed command leaves on its error: its exit code, or that it was stopped for time. */
 const CommandExitSchema = z.object({ code: z.number().int(), stdout: z.string().default(""), stderr: z.string().default("") }).loose()
 const CommandKilledSchema = z.object({ killed: z.literal(true) }).loose()
+/** A proof's Apex call's answer, as the device it reached gave it (`mako:device-trust-proof-call`). */
+const ProofAnswer = z.json()
 
 /** What the host gives its core: the socket, the method table, and the domains that load on their own. */
 /** When a stop still running says where it is: well before the 15 s a machine's agent or a test waits for it. */
@@ -479,7 +482,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // Its health matters while file changes are being followed for someone: a window, the CLI, or agents at work.
   if (onMac()) shell.jobs.every("read fseventsd's health", 60_000, () => fileEvents.tick(), { firstAfterMs: 5_000, needs: [shell.subscribed, atWork] })
   declareFileEventsMethods(methods, fileEvents)
-  declareDeviceTrustMethods(methods, () => deviceTrust?.trust)
+  // A proof's host also makes an Apex's call on another device through the account, signed as an Apex's is.
+  const proofLink = deviceTrust && !environment.packaged && process.env.MAKO_DEVICE_TRUST_PROOF === "1"
+    ? placeLink(() => late.cloud, (device, call) => deviceTrust.trust.callerAuth(device, call))
+    : undefined
+  declareDeviceTrustMethods(methods, () => deviceTrust?.trust, proofLink && (async (device, channel, apex) => {
+    const self = (await late.cloud?.deviceId()) ?? ""
+    const answer = await proofLink.call({ kind: "device", device, name: device }, channel, [{ kind: "apex", device: self, thread: apex, session: apex, access: "full" }, channel === "mako:agents-list" ? { scope: "children" } : { child: apex }])
+    return ProofAnswer.parse(answer ?? null)
+  }))
   const workspaceClients = new WorkspaceClients(emit, { git, previews, watch: watchBackend, attachments: join(environment.userRoot, "attachments") })
   /** Start the first tab once, however many callers race for it. */
   const ready = (): Promise<HostPool> => workspaceClients.ready(hostClient())
@@ -1488,6 +1499,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...(machineRunner && { machineRunner }),
     // A cloud Apex's relayed call on its Fin here: held to the grant this device gave that Apex, and written down.
     ...(deviceTrust && { relayedTrust: (call: ApexFinCall, label: string) => relayedTrust(deviceTrust, call, label, accountCall() ?? call.caller.thread) }),
+    // An Apex on another of the person's devices on its Fins here: held to this device's grant; and this device's own
+    // calls on its Fins elsewhere, signed under the grant that device gave.
+    ...(deviceTrust && {
+      agentCallTrust: (via: string, channel: string, args: Json[]) => agentCallTrust(deviceTrust, via, channel, args, (apex) => {
+        const named = accountApexesOf(late.cloudConversations).find((each) => each.thread === apex)?.name
+        return named ? `Apex ${named}` : "an Apex on another of your devices"
+      }),
+      deviceSigner: (device: string, call: { thread: string; apex?: string; action: string; digest: string }) => deviceTrust.trust.callerAuth(device, call),
+    }),
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.
     ...(!fixtureDesk && config.cloudFinProof && { cloudFinProof: () => late.cloud }),
     finDefaults,

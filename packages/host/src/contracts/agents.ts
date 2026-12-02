@@ -1214,6 +1214,8 @@ export interface ApexCaller {
   epoch?: number
   /** With a start: its device keeps a record of the Fin with the account (`AgentsPlaceInput.parent.records`). */
   records?: true
+  /** From another device: the grant, runner certificate and signed request this device checks it by (`agent-call-trust.ts`). */
+  auth?: DeviceCallAuth
 }
 
 /**
@@ -1264,6 +1266,8 @@ export interface AgentsPlaceInput {
   fast?: boolean
   access: AccessTier
   workspace: PlaceWorkspace
+  /** The grant, runner certificate and signed request the target device checks it by (`agent-call-trust.ts`). */
+  auth?: DeviceCallAuth
   mode?: StartMode
   wake?: WakeOn
   queue?: boolean
@@ -1337,6 +1341,8 @@ export interface AgentsCancelInput {
   op: string
   parent: { device: string; thread: string; session: string; conversation?: string; access: AccessTier }
   reason?: string
+  /** The grant, runner certificate and signed request the target device checks it by (`agent-call-trust.ts`). */
+  auth?: DeviceCallAuth
 }
 
 /** `fin`: the Fin that start had made here, now stopped. Absent: it made none, and never will. */
@@ -1356,7 +1362,7 @@ export interface ApexFinRelayed {
   child: string
   channel: "mako:agents-list" | "mako:agents-read" | "mako:agents-send" | "mako:agents-answer" | "mako:agents-stop"
   /** `auth`: the grant, runner certificate and signed request this device checks it by (`@mako/protocol/device-trust`). */
-  caller: ApexCaller & { auth?: DeviceCallAuth }
+  caller: ApexCaller
   input: Record<string, JsonValue>
 }
 

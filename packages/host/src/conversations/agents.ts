@@ -2409,7 +2409,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (cloudAway) {
       // Sent from its first call to the account: from here a reservation may exist, so a stop must ask the account.
       this.keepAway(op, (away) => ({ ...away, sent: away.sent ?? this.now() }))
-      const made = await this.makeCloud(op, cloudAway, harness)
+      const made = await this.makeCloud(op, cloudAway, harness, apex.thread)
       if (!("folder" in made)) return made
       folder = made.folder
       if (start.cancelled) return this.refuse(op, "conflict", `Its ${APEX_WORD} stopped it before it started.`)
@@ -2465,7 +2465,8 @@ export class Agents implements AgentOperations, ConversationChildren {
    * step, never a second reservation, Thread or machine: reserved, then made into its cloud Thread on its own machine,
    * whose folder its committed source is prepared in. A lost answer keeps the start's row, asked again under its op.
    */
-  private async makeCloud(op: string, away: CloudAway, harness: string): Promise<AgentsStartResult | { folder: string }> {
+  /** `apex`: the Apex's Thread, which the account keeps for the Fin's machine, so a grant for the Apex serves its Fin there. */
+  private async makeCloud(op: string, away: CloudAway, harness: string, apex: string): Promise<AgentsStartResult | { folder: string }> {
     const cloud = this.deps.cloudFins
     if (!cloud) return this.refuse(op, "place-unavailable", `${upper(FIN_WORD)}s don't start in the cloud from this device now. Leave place out to start it here.`)
     const lost = (step: string, why: string) => {
@@ -2481,7 +2482,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!reserved.ok) return this.refuse(op, cloudRefusal(reserved.reason), cloudWords(reserved.reason))
     let made: CloudFinPlaced
     try {
-      made = await cloud.start({ ...away.start, repository: away.repository, harness })
+      made = await cloud.start({ ...away.start, repository: away.repository, harness, ...(reserved.limits.apexes && { apex }) })
     } catch (error) {
       return lost("start", errorMessage({ error }))
     }

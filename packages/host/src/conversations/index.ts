@@ -43,7 +43,7 @@ import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
 import { NativeRuns } from "./native-runs.js"
-import { declareAgentMethods } from "./agent-tools.js"
+import { declareAgentMethods, type AgentCallTrust } from "./agent-tools.js"
 import { declareApexMethods, declareRoutingMethods } from "./apex-methods.js"
 import { ApexRouter, type ApexRouterDeps, type RoutableApex } from "./routing.js"
 import { ApexBelonging, type BelongingThread } from "./apex-belonging.js"
@@ -53,7 +53,7 @@ import { RoutingRecords } from "./routing-records.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import { AutomationRoutes } from "./automation-routes.js"
 import { Apexes } from "./apexes.js"
-import { placeLink } from "./place-link.js"
+import { placeLink, type DeviceCallSigner } from "./place-link.js"
 import { machinePlaceLink, machineTree, type RunnerSigner } from "./apex-cloud.js"
 import type { PlaceLink } from "./agent-places.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
@@ -294,6 +294,10 @@ export interface ConversationsDeps {
    * Apex's device with.
    */
   machineNotices?(): NoticeLink | null
+  /** Another device's call on its Fins here, held to the grant this device gave its Apex (`declareAgentMethods`). */
+  agentCallTrust?: AgentCallTrust
+  /** What signs this device's calls on its Fins elsewhere, under the grant that device gave (`placeLink`). */
+  deviceSigner?: DeviceCallSigner
   /** A relayed call of a cloud Apex on its Fin here, held to this device's grant (`AgentsDeps.relayedTrust`). */
   relayedTrust?: AgentsDeps["relayedTrust"]
   /** On a cloud machine: what its Apex's calls to its Fins on devices are signed with (`MachineRunner`). */
@@ -531,7 +535,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   // The person's other devices, reached through the account; a Fin placed here works in this device's checkout of its project.
   // A cloud machine has no device: the account relays its Apex's calls to the Fins it placed on devices (`machinePlaceLink`).
-  const away: (PlaceLink & { close?(): void }) | undefined = deps.machineNotices ? machinePlaceLink(deps.machineNotices, fetch, deps.machineRunner) : deps.account && placeLink(deps.account)
+  const away: (PlaceLink & { close?(): void }) | undefined = deps.machineNotices ? machinePlaceLink(deps.machineNotices, fetch, deps.machineRunner) : deps.account && placeLink(deps.account, deps.deviceSigner)
   const checkouts = new PlacedCheckouts({
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
@@ -899,7 +903,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     conversations.snapshotBudget.changed()
     return conversations.snapshotBudget.preview()
   })
-  declareAgentMethods(methods, () => conversations.agents)
+  declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust)
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
   declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))

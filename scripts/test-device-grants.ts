@@ -16,6 +16,9 @@ import { DeviceKeys, deviceKeyHelper } from "@mako/host/control/device-key"
 import { DeviceTrustHost, type TrustAccount } from "@mako/host/control/device-trust"
 import { MachineRunner } from "@mako/host/control/machine-runner"
 import { RemoteControlHost, remoteCallDigest, type RemoteCaller, type RemoteSessions } from "@mako/host/control/remote-control"
+import { agentCallTrust } from "@mako/host/control/device-trust-open"
+import { agentCallDigest, agentCallParts, withAuth } from "@mako/host/contracts/agent-call-trust"
+import type { Json } from "@mako/protocol"
 
 /**
  * Device grants end to end in one process (`@mako/protocol/device-trust`): two devices on one account, each a
@@ -301,6 +304,35 @@ try {
     assert.equal(second?.grant?.scope.kind, "thread")
     await mac.host.run("desktop:linux", { ...local, auth: second! }, command, AbortSignal.timeout(5_000))
     assert.equal((await mac.access.recent(1))[0]?.trust, "granted")
+  }
+
+  // ── An Apex on the Linux box driving its Fins on the Mac (`mako:agents-*` between devices): signed by the Linux box
+  // under the Mac's grant for that Apex, checked by the Mac before its engine hears it. Asked once, standing for the Apex.
+  {
+    const caller = { kind: "apex", device: linux.id, thread: "apex-linux", session: "s-1", access: "full" }
+    const signed = async (channel: string, args: Json[]) => {
+      const parts = agentCallParts(args)!
+      const auth = await linux.trust.callerAuth(mac.id, { thread: parts.thread, apex: parts.thread, action: channel, digest: await agentCallDigest(channel, parts.bare) })
+      return withAuth(parts, auth!)
+    }
+    const macParts = { access: mac.access, trust: mac.trust }
+    const label = () => "Apex Release captain"
+    promptAnswer = "apex"
+    const asked = prompts.length
+    assert.equal(await agentCallTrust(macParts, "desktop:linux", "mako:agents-send", await signed("mako:agents-send", [caller, { to: "fin-1", message: "go on" }]), label), undefined, "allowed")
+    assert.equal(prompts.length, asked + 1, "asked once")
+    assert.equal(await agentCallTrust(macParts, "desktop:linux", "mako:agents-stop", await signed("mako:agents-stop", [caller, { child: "fin-1" }]), label), undefined, "its Apex's standing grant serves the next")
+    assert.equal(prompts.length, asked + 1, "not asked again")
+    const place = { version: 1, op: "op-1", clientKey: "k", parent: { device: linux.id, thread: "apex-linux", session: "s-1", access: "full" }, name: "fin-2" }
+    assert.equal(await agentCallTrust(macParts, "desktop:linux", "mako:agents-place", await signed("mako:agents-place", [place]), label), undefined, "placing a Fin under it too")
+    const tampered = await signed("mako:agents-send", [caller, { to: "fin-1", message: "go on" }])
+    const swapped = [tampered[0]!, { to: "fin-1", message: "rm -rf ~" }]
+    assert.match((await agentCallTrust(macParts, "desktop:linux", "mako:agents-send", swapped, label))?.why ?? "", /request-mismatch/)
+    assert.match((await agentCallTrust(macParts, "desktop:linux", "mako:agents-send", [caller, { to: "fin-1", message: "go on" }], label))?.why ?? "", /auth-missing/, "unsigned, refused")
+    assert.equal(await agentCallTrust(macParts, "desktop:linux", "mako:agents-notice", [{ any: 1 }], label), undefined, "a notice acts on nothing")
+    const audited = await mac.access.recent(6)
+    assert.ok(audited.some((entry) => entry.action === "agents-send" && entry.trust === "issued" && entry.scope?.startsWith("Apex")), JSON.stringify(audited.slice(0, 3)))
+    promptAnswer = "thread"
   }
 
   // ── Revoked from the other device: the Mac hears at once, and refuses the cloud Thread's grant.
