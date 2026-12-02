@@ -121,8 +121,13 @@ export function openCodeParent(db: DatabaseSync, table: "session" | "session_v2"
 /** The calls in a session's messages that name a child session, by child. Only rows holding such a name are decoded. */
 function parentCalls(db: DatabaseSync, v2: boolean, session: string): Map<string, Call> {
   const found = new Map<string, Call>()
+  const naming = "(instr(data, '\"sessionID\"') > 0 OR instr(data, '\"sessionId\"') > 0)"
+  // OpenCode 2.4 keeps an assistant message's parts in `session_part`, one row each, and its `content` empty.
+  const parts = v2 && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_part'").get()
+    ? ` UNION ALL SELECT data FROM session_part WHERE session_id = ?1 AND ${naming}`
+    : ""
   const rows = v2
-    ? db.prepare("SELECT data FROM session_message WHERE session_id = ? AND (instr(data, '\"sessionID\"') > 0 OR instr(data, '\"sessionId\"') > 0)").all(session)
+    ? db.prepare(`SELECT data FROM session_message WHERE session_id = ?1 AND ${naming}${parts}`).all(session)
     : db.prepare("SELECT data FROM part WHERE session_id = ? AND (instr(data, '\"sessionID\"') > 0 OR instr(data, '\"sessionId\"') > 0)").all(session)
   for (const row of rows) {
     const data = DataRow.safeParse(row).data?.data

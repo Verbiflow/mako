@@ -35,7 +35,7 @@ import {
 } from "./native-tools.ts"
 import { RpcMessage, rpcPeer, sandboxed as sandboxedIn, stop, strayStores, type Sandbox } from "./harness-sandbox.ts"
 import { warmUpAnswer, webSocket } from "./scripted-model.ts"
-import { connectMessage, requestEncoding, windsurfTools } from "./scripted-windsurf.ts"
+import { connectMessage, modelConfigs, requestEncoding, windsurfTools } from "./scripted-windsurf.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
 const nativeStores = new NativeStores(false)
@@ -451,7 +451,8 @@ async function windsurfEndpoint(): Promise<ModelEndpoint> {
       const method = path.split("/").pop() ?? ""
       if (answered.has(method)) {
         response.writeHead(200, { "content-type": "application/proto" })
-        return void response.end()
+        // The model catalog names the stand-in's one model: Devin 3000.16.11 sends no model request without one.
+        return void response.end(method === "GetCliModelConfigs" ? modelConfigs() : undefined)
       }
       const body = Buffer.concat(chunks)
       if (keepDir) void mkdir(keepDir, { recursive: true }).then(() => writeFile(join(keepDir, `${String(++kept).padStart(3, "0")}-${method}.bin`), body))

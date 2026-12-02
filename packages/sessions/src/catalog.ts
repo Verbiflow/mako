@@ -30,7 +30,8 @@ import {
   type CacheEntry,
 } from "./catalog-cache.js"
 import { translatorBuilds } from "./translator.js"
-import { pageOf, ThreadView, VIEW_MIN_DECODE_MS, ViewCache, type SessionView } from "./view-cache.js"
+import { hiddenView, pageOf, ThreadView, VIEW_MIN_DECODE_MS, ViewCache, type SessionView } from "./view-cache.js"
+import { HeldPrints } from "./held-redaction.js"
 import { isReplyEntry, type Entry } from "./entries.js"
 import {
   threadIdentity,
@@ -443,6 +444,8 @@ export class SessionCatalog {
   private readonly captureFailures = new Map<string, { at: number; since: number; message: string }>()
   /** Where the record store is kept, which the reading copies keep theirs beside; null for a catalog that writes nothing. */
   private readonly recordsFolder: string | null
+  /** The values held on this computer, by their prints (`held-redaction.ts`): hidden in what's captured and served. */
+  readonly held: HeldPrints | null
   /** Where each session last read back from the record store was restored, which its entries' records name. */
   private readonly restoredFrom = new Map<string, string>()
   private recordReads: RecordReads | null = null
@@ -529,6 +532,8 @@ export class SessionCatalog {
     this.writer = options.writer
     this.work = options.work
     this.attachments = options.attachmentReaders ? { readers: options.attachmentReaders, views: options.viewsPath, ...options.decodeAside && { aside: options.decodeAside.executable } } : null
+    // Every value a host here holds, hidden in what the catalog keeps and serves of a session (`held-redaction.ts`).
+    this.held = options.recordsPath ? new HeldPrints(options.recordsPath) : null
     if (options.recordsPath && !this.readOnly) this.records = this.openRecords(options.recordsPath, options.recordsHome, options.readBack, options.backfill ? options.log ?? null : undefined)
     this.recordsFolder = options.recordsPath && !this.readOnly ? options.recordsPath : null
     const build = this.translators
@@ -551,7 +556,7 @@ export class SessionCatalog {
   private openRecords(folder: string, home: string | undefined, readBack: ReadBack | undefined, backfill: BackfillLog | null | undefined): RecordCapture | null {
     try {
       // Records are read back into the private restored home only; a harness's own store is never written.
-      const store = new RecordStore(folder, new NativeStores(true, join(folder, RESTORED)), { writer: this.writer })
+      const store = new RecordStore(folder, new NativeStores(true, join(folder, RESTORED)), { writer: this.writer, held: this.held })
       if (readBack) {
         this.recordStore = store
         this.recordReads = new RecordReads(store, join(folder, RESTORED), readBack.readers, readBack.stores, home ?? homedir(), readBack.place?.kept)
@@ -2030,7 +2035,11 @@ export class SessionCatalog {
     if (this.readingCopies || !this.recordsFolder || this.readOnly || this.stopped) return this.readingCopies
     const log = (level: "info" | "warn", message: string, fields: Record<string, string | number>) => (level === "warn" ? console.warn : console.info)(`Reading copies: ${message}`, JSON.stringify(fields))
     this.readingCopies = new ReadingCopies(join(this.recordsFolder, "copies"), {
-      view: (path) => this.served(path, true),
+      // What a copy holds goes to the account: the values held here are hidden in it, as in what the host reads.
+      view: async (path) => {
+        const served = await this.served(path, true)
+        return served && { ...served, view: hiddenView(served.view, (await this.held?.current()) ?? null) }
+      },
       stamp: (path) => this.stampOf(path),
       translator: (harness) => this.translators(harness),
     }, log, { budget: this.uploadBudget, ...this.work && { work: this.work }, linkDue: () => this.emit({ type: "link-due", form: "copies" }) })

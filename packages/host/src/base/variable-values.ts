@@ -1,6 +1,9 @@
+import { createHash, randomBytes } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { hiddenValue, REDACT_MIN_CHARS, VARIABLE_NAME } from "@mako/protocol/variables"
+import { VARIABLE_NAME } from "@mako/protocol/variables"
+import { heldFolder, HeldPrintsWriter, HeldRedaction, printsOf } from "@mako/sessions/held-redaction"
+import { hostWarn } from "./host-log.js"
 
 /*
  * The values of the person's environment variables (`@mako/protocol/variables`) a host holds, in memory only, for two
@@ -9,7 +12,9 @@ import { hiddenValue, REDACT_MIN_CHARS, VARIABLE_NAME } from "@mako/protocol/var
  *
  * On a cloud machine they're the files its agent placed (`/run/mako/secrets/borrow/vars`, one per name), which every
  * new shell exports; this host reads them only to hide them. On a Mac they're what the account gave this host for a
- * Thread of a project the person turned on here. Nothing here is ever written anywhere, answered or logged.
+ * Thread of a project the person turned on here. No value is ever written anywhere, answered or logged: what this host
+ * keeps is their prints (`@mako/sessions/held-redaction`), in the record store's `held` folder, which the processes that
+ * capture and serve sessions read to hide the values in the record store, the account's copies and every view.
  */
 
 export type HeldValue = { name: string; value: string }
@@ -34,11 +39,42 @@ export async function placedVariableNames(dir = MACHINE_VARIABLES_DIR): Promise<
 export class VariableValues {
   readonly #byThread = new Map<string, Record<string, string>>()
   #placed: Held[] = []
+  readonly #prints: HeldPrintsWriter | null
+  #redaction: HeldRedaction | null = null
+  #kept: Promise<void> = Promise.resolve()
+
+  /**
+   * `prints`: where this host keeps the prints of what it holds (`HeldPrintsWriter`), which every process that captures
+   * or serves sessions reads, and which keep a value hidden once it's no longer held. Without one, only what it holds
+   * now is hidden, and only in what it records itself.
+   */
+  constructor(prints: HeldPrintsWriter | null = null) {
+    this.#prints = prints
+    // The prints an earlier life of this host kept, retired now, hide what its agents printed then.
+    if (prints) this.#keep()
+  }
 
   /** Keeps the values a Thread's processes get, replacing what it held; none forgets them. */
   hold(thread: string, values: Record<string, string>): void {
     if (Object.keys(values).length) this.#byThread.set(thread, { ...values })
     else this.#byThread.delete(thread)
+    this.#keep()
+  }
+
+  /**
+   * A value the person just gave this host to send on (Settings): hidden from now on, though no Thread holds it yet, so
+   * an agent that already has it from elsewhere never shows it. Kept only as its prints, retired at once.
+   */
+  saw(name: string, value: string): Promise<void> {
+    if (!this.#prints) return Promise.resolve()
+    const prints = this.#prints
+    const held = this.held()
+    this.#kept = this.#kept.then(async () => {
+      await prints.hold([...held, { name, value }])
+      await prints.hold(this.held())
+      await this.#refresh()
+    }).catch((error: Error) => hostWarn("variables", "the prints of a value couldn't be kept", { error: error.message }))
+    return this.#kept
   }
 
   /** The values a Thread's processes get, as the account last gave them to this host. */
@@ -53,9 +89,26 @@ export class VariableValues {
     return all
   }
 
+  /**
+   * Resolves once what this host holds now is in its prints, so a process given a value starts only after every
+   * capture of what it writes would hide it.
+   */
+  settled(): Promise<void> {
+    return this.#kept
+  }
+
+  /** What this host hides in what it records and shows: what it holds and held before, by their prints. */
+  redaction(): HeldRedaction | null {
+    return this.#redaction
+  }
+
   /** Reads the machine's placed values again. */
   async readPlaced(dir = MACHINE_VARIABLES_DIR): Promise<void> {
-    this.#placed = await readPlacedVariables(dir)
+    const placed = await readPlacedVariables(dir)
+    const same = placed.length === this.#placed.length && placed.every((each, index) => each.name === this.#placed[index]?.name && each.value === this.#placed[index]?.value)
+    this.#placed = placed
+    if (!same) this.#keep()
+    await this.#kept
   }
 
   /**
@@ -68,24 +121,47 @@ export class VariableValues {
     timer.unref()
     return () => clearInterval(timer)
   }
+
+  #keep(): void {
+    const held = this.held()
+    const prints = this.#prints
+    if (!prints) {
+      this.#kept = this.#kept.then(async () => {
+        this.#redaction = await memoryRedaction(held)
+      })
+      return
+    }
+    this.#kept = this.#kept.then(async () => {
+      await prints.hold(held)
+      await this.#refresh()
+    }).catch((error: Error) => hostWarn("variables", "the prints of what this host holds couldn't be kept", { error: error.message }))
+  }
+
+  async #refresh(): Promise<void> {
+    if (!this.#prints) return
+    const prints = await this.#prints.prints()
+    this.#redaction = prints.length ? new HeldRedaction(prints, await this.#prints.key()) : null
+  }
+}
+
+/** A redaction of `held` alone, keyed for this process only: for a host that keeps no prints. */
+async function memoryRedaction(held: readonly Held[]): Promise<HeldRedaction | null> {
+  const key = { salt: randomBytes(16), base: (randomBytes(4).readUInt32LE(0) | 1) >>> 0 }
+  const prints = held.flatMap(({ name, value }) => printsOf(name, value, key))
+  return prints.length ? new HeldRedaction(prints, key) : null
+}
+
+/** Where this host keeps its prints in the record store's `held` folder: a file of its own, named for its data root. */
+export function heldPrintsWriter(recordsFolder: string, dataRoot: string): HeldPrintsWriter {
+  return new HeldPrintsWriter(heldFolder(recordsFolder), `host-${createHash("sha256").update(dataRoot).digest("hex").slice(0, 16)}`)
 }
 
 /**
- * `value` with every held value hidden behind its name (`[NAME hidden]`), in every string it holds, however deep: the
- * same object when nothing is held or hidden, so a conversation's updates cost nothing while no variable is set. Read as
- * the JSON a conversation keeps, which is what anything recorded or shown of it is: each value is found as it's written
- * inside a JSON string, escaped as JSON escapes it, and replaced by its hidden form written the same way.
+ * `value` with every value this host holds or held hidden behind its name (`[NAME hidden]`), in every string it holds,
+ * however deep: the same object when nothing is held or hidden, so a conversation's updates cost nothing while no
+ * variable is set. Read as the JSON a conversation keeps, which is what anything recorded or shown of it is: each value
+ * is found as it's written inside a JSON string, escaped as JSON escapes it (`valueForms`), and replaced by its name.
  */
-export function redactHeld<T>(value: T, held: readonly Held[]): T {
-  const values = held.filter((each) => each.value.length >= REDACT_MIN_CHARS)
-  if (!values.length) return value
-  const text = JSON.stringify(value)
-  if (text === undefined) return value
-  const escaped = values.map(({ name, value: secret }) => ({ name: JSON.stringify(hiddenValue(name)).slice(1, -1), value: JSON.stringify(secret).slice(1, -1) }))
-  if (!escaped.some((each) => text.includes(each.value))) return value
-  let hidden = text
-  for (const each of escaped.sort((left, right) => right.value.length - left.value.length)) hidden = hidden.split(each.value).join(each.name)
-  // SAFETY: `hidden` is `value`'s own JSON with only the contents of strings changed, each string still JSON-escaped, so
-  // it parses back to a value of the same shape as `value`.
-  return JSON.parse(hidden) as T
+export function redactHeld<T>(value: T, redaction: HeldRedaction | null | undefined): T {
+  return redaction ? redaction.hide(value) : value
 }

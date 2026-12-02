@@ -78,6 +78,11 @@ export function openCodeHistorySealed(stores: NativeStores, path: string, native
   try {
     db = stores.open(realpathSync(target.database))
     db.exec("PRAGMA busy_timeout=100")
+    // OpenCode 2.4 keeps an assistant message's parts in `session_part`, its `content` left empty.
+    const parts = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_part'").get()
+      ? `OR EXISTS (SELECT 1 FROM session_part part WHERE part.message_id = message.id
+          AND json_extract(part.data, '$.state.reasoningEncryptedContent') <> '')`
+      : ""
     return Boolean(db.prepare(`SELECT 1 FROM session_message message
       WHERE message.session_id = ?1 AND message.type = 'assistant'
         AND message.seq < coalesce((SELECT later.seq FROM session_message later
@@ -85,8 +90,8 @@ export function openCodeHistorySealed(stores: NativeStores, path: string, native
             AND later.seq > (SELECT turn.seq FROM session_message turn WHERE turn.session_id = ?1 AND turn.id = ?2)
           ORDER BY later.seq LIMIT 1 OFFSET ?3), 9e18)
         AND json_extract(message.data, '$.model.providerID') = 'opencode'
-        AND EXISTS (SELECT 1 FROM json_each(message.data, '$.content') part
-          WHERE json_extract(part.value, '$.state.reasoningEncryptedContent') <> '')
+        AND (EXISTS (SELECT 1 FROM json_each(message.data, '$.content') part
+          WHERE json_extract(part.value, '$.state.reasoningEncryptedContent') <> '') ${parts})
       LIMIT 1`).get(nativeId, runId, steers))
   } catch {
     return false

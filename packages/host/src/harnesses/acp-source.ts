@@ -226,6 +226,8 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
    * turn runs. Opened once the session has its id; what it reads the host draws and records as drawn.
    */
   liveFiles?(input: { nativeId: string; env: NodeJS.ProcessEnv; since: number }): AcpLiveFiles
+  /** How Mako recovers a turn whose model stopped answering, for an agent that waits on it with no limit of its own. */
+  stallRecovery?: AcpStallRecovery
   /**
    * Turns the agent starts on its own. Declared only by an agent that reports
    * when such a turn ends: without that, a turn opened on unprompted output
@@ -310,6 +312,28 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
   hookWrites?: { via: string; submitRuns?(text: string): boolean }
   available(appPath: string): boolean
   launch(options: AcpLaunchOptions): Promise<AcpLaunch | null>
+}
+
+/**
+ * A turn is stalled when it is open and nothing has happened for `afterMs`: no update from the agent, nothing new in
+ * its own files (`liveFiles`), and nothing it waits on: no call open (a command, a subagent, a long write the agent
+ * reported starting), no background task, no subagent working, no question or approval for the person, no retry the
+ * agent is waiting out. Mako then says so in one quiet line, cancels the request that hung and sends
+ * `MODEL_STALL_PROMPT` into the same session, which keeps everything the turn did; after `retries` such recoveries the
+ * next stall fails the turn instead. `afterMs` must pass the longest silence the agent keeps while still working, a
+ * model writing a large call before it says anything of it.
+ */
+export interface AcpStallRecovery {
+  /** The evidence for `afterMs` and for how the agent takes a cancel and the prompt after it. */
+  via: string
+  afterMs: number
+  retries: number
+  /**
+   * What became of a message the person sent into the turn while it was stalled: `kept`, the agent put it in the
+   * session as it arrived, so the resumed request carries it; `resent`, it's lost with the cancelled request, so it is
+   * the resumed prompt.
+   */
+  steers: "kept" | "resent"
 }
 
 export interface AcpLiveFiles {

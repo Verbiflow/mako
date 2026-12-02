@@ -46,7 +46,9 @@ export function useTabBarFit(bar: RefObject<HTMLElement | null>, row: RefObject<
     const inner = row.current
     if (!outer || !inner) return
     const style = getComputedStyle(outer)
-    const room = outer.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    // The open panel's own controls at the bar's end (`SideTabs`' actions) take their width from the tabs' room.
+    const actions = outer.querySelector<HTMLElement>("[data-tab-actions]")?.getBoundingClientRect().width ?? 0
+    const room = outer.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - actions
     const need = inner.getBoundingClientRect().width
     const at = current.current
     needs.current[at] = need

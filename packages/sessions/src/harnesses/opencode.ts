@@ -7,9 +7,9 @@ import { DIRECT_MESSAGES, RETRY_MARKERS, SETUP_NOTICES, STOP_MARKER } from "../s
 export const OPENCODE_VOCABULARY = defineVocabulary({
   harness: "opencode",
   checked: {
-    version: "2.3.2",
-    on: "2026-11-18",
-    against: "the model request of 2.3.2's native API per agent on an Anthropic and an OpenAI model (scripts/fixtures/native-tools; 2.2.3 adds experimental_image_generate where a provider has an image model, OpenAI's here, and rewords shell and execute; 2.2.6 rewords shell again; 2.2.7 changes no tool; 2.3.0 drops subagent's background, every subagent now running apart from its turn, rewords shell, subagent and execute, and sends patch and execute to an OpenAI model as freeform tools, whose one string still lands in patchText and code; 2.3.2 offers experimental_image_generate to an Anthropic model too when another configured provider has an image model, unchanged, rewords read (no longer saying images and PDFs go to the model directly), and rewords shell: a foreground command still running at its timeout now moves to the background instead of ending (2.3.0's shell_timeout_background flag, now always on), which OpenCodeShells reads as background work as it reads a background command, since its shell outlives its call), opencode.db and opencode-next.db through audit:tools as of 2026-10-12, and the permission names Mako launches with",
+    version: "2.4.3",
+    on: "2026-12-02",
+    against: "the model request of 2.4.3's native API per agent on an Anthropic and an OpenAI model (scripts/fixtures/native-tools; 2.2.3 adds experimental_image_generate where a provider has an image model, OpenAI's here, and rewords shell and execute; 2.2.6 rewords shell again; 2.2.7 changes no tool; 2.3.0 drops subagent's background, every subagent now running apart from its turn, rewords shell, subagent and execute, and sends patch and execute to an OpenAI model as freeform tools, whose one string still lands in patchText and code; 2.3.2 offers experimental_image_generate to an Anthropic model too when another configured provider has an image model, unchanged, rewords read (no longer saying images and PDFs go to the model directly), and rewords shell: a foreground command still running at its timeout now moves to the background instead of ending (2.3.0's shell_timeout_background flag, now always on), which OpenCodeShells reads as background work as it reads a background command, since its shell outlives its call; 2.4.3 rewords execute, and subagent for the agents that offer it, and renames experimental_image_generate generate_image, offered only where the catalog lists an image model, which the capture's providers don't), opencode.db and opencode-next.db through audit:tools as of 2026-10-12, and the permission names Mako launches with",
   },
   mcp: [],
   tools: {
@@ -30,14 +30,14 @@ export const OPENCODE_VOCABULARY = defineVocabulary({
     skill: { kind: "skill" },
     execute: { kind: "code", wraps: { form: "script", key: "code" }, effects: { calls: "result.toolCalls" } },
     // Generates or edits an image in the background and saves it to `path`; its job's end is a synthetic notice.
-    experimental_image_generate: { kind: "image" },
+    experimental_image_generate: { kind: "image", aliases: ["generate_image"], unlisted: "2.4.3 offers generate_image only where its model catalog lists an image model; the capture's Anthropic and OpenAI providers list none, and sessions from 2.2.3 to 2.3.2 record experimental_image_generate." },
     search: { kind: "tool-search", unlisted: "2.0.27 defines it for neither model family nor any agent Mako uses; older sessions record it." },
   },
   concepts: {
     checked: {
-      version: "2.3.2",
-      on: "2026-11-18",
-      against: "the 2.3.2 binary's bundled loaders through harness:self-report (every declared name, and every skill and MCP place listed), and @opencode/schema and @opencode/protocol 2.0.27 types as read on 2026-10-12 (opencode.ai/docs still describe 1.x)",
+      version: "2.4.3",
+      on: "2026-12-02",
+      against: "the 2.4.3 binary's bundled loaders through harness:self-report (every declared name, and every skill and MCP place listed), and @opencode/schema and @opencode/protocol 2.0.27 types as read on 2026-10-12 (opencode.ai/docs still describe 1.x)",
     },
     instructions: {
       files: ["AGENTS.md"],
@@ -67,11 +67,11 @@ export const OPENCODE_VOCABULARY = defineVocabulary({
   },
   storage: {
     checked: {
-      version: "2.0.27",
-      on: "2026-10-13",
-      against: "anomalyco/opencode at 5aabb619c0 (packages/core session projector.ts, revert.ts, sql.ts; packages/schema session-revert.ts) and the opencode.db that 2.0.1 and 2.0.27 wrote",
+      version: "2.4.3",
+      on: "2026-12-02",
+      against: "anomalyco/opencode at 5aabb619c0 (packages/core session projector.ts, revert.ts, sql.ts; packages/schema session-revert.ts), the opencode.db that 2.0.1 and 2.0.27 wrote, and the one 2.4.3 wrote, which keeps an assistant message's parts in session_part rows (by message_id and ordinal) and its content empty",
     },
-    where: "~/.local/share/opencode/opencode.db (SQLite: session_v2 and session_message; a store migrated from v1 keeps session, message and part beside them)",
+    where: "~/.local/share/opencode/opencode.db (SQLite: session_v2 and session_message, and from 2.4 session_part for an assistant message's parts; a store migrated from v1 keeps session, message and part beside them)",
     encodings: ["plain"],
     history: {
       "holds-undo": "session_v2.revert (session.revert in v1): messages from its messageID on, from its partID on in v1, until the next prompt commits it",

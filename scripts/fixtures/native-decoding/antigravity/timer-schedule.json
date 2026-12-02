@@ -1,0 +1,96 @@
+{
+  "harness": "antigravity",
+  "source": "Official agy 1.5.22 ACP worker against a scripted Gemini endpoint in a scratch home (2026-12-02): a schedule call waiting on a background task, with the arguments a person's session sent (DurationSeconds 600, its Prompt and its TimerCondition naming task-483). The call stays open until the task ends or the timer runs out, and ends with no output.",
+  "native": {
+    "version": "1.5.22",
+    "origin": "captured"
+  },
+  "about": "A timer reads by its name and arguments (Timer: up to 10 min for task-483, then its prompt), never by a number among its arguments.",
+  "session": {},
+  "steps": [
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "0fd4d3aa-6ce2-4c27-9bc0-62441343863f",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "08ffc5b5-a7b0-468c-ad77-da4ee3f46361",
+            "name": "schedule",
+            "args": {
+              "DurationSeconds": 600,
+              "Prompt": "Check live GPU calibration task-483 progress or completion",
+              "TimerCondition": "0fd4d3aa-6ce2-4c27-9bc0-62441343863f/task-483"
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run schedule",
+            "rawInput": {
+              "DurationSeconds": 600,
+              "Prompt": "Check live GPU calibration task-483 progress or completion",
+              "TimerCondition": "0fd4d3aa-6ce2-4c27-9bc0-62441343863f/task-483"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "08ffc5b5-a7b0-468c-ad77-da4ee3f46361",
+            "title": "Run schedule",
+            "name": "schedule",
+            "toolKind": "other",
+            "status": "in_progress",
+            "input": "{\n  \"DurationSeconds\": 600,\n  \"Prompt\": \"Check live GPU calibration task-483 progress or completion\",\n  \"TimerCondition\": \"0fd4d3aa-6ce2-4c27-9bc0-62441343863f/task-483\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "0fd4d3aa-6ce2-4c27-9bc0-62441343863f",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "08ffc5b5-a7b0-468c-ad77-da4ee3f46361",
+            "name": "schedule",
+            "args": {
+              "DurationSeconds": 600,
+              "Prompt": "Check live GPU calibration task-483 progress or completion",
+              "TimerCondition": "0fd4d3aa-6ce2-4c27-9bc0-62441343863f/task-483"
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run schedule",
+            "rawInput": {
+              "DurationSeconds": 600,
+              "Prompt": "Check live GPU calibration task-483 progress or completion",
+              "TimerCondition": "0fd4d3aa-6ce2-4c27-9bc0-62441343863f/task-483"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "08ffc5b5-a7b0-468c-ad77-da4ee3f46361",
+            "title": "Run schedule",
+            "status": "completed",
+            "input": "{\n  \"DurationSeconds\": 600,\n  \"Prompt\": \"Check live GPU calibration task-483 progress or completion\",\n  \"TimerCondition\": \"0fd4d3aa-6ce2-4c27-9bc0-62441343863f/task-483\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -670,10 +670,6 @@ export class LiveDispatch {
         // code by itself waits for it here, as it is worded and before it is admitted.
         const held = heldSubmission(dependencies.writeHolds, driver.firstWrite?.submitRuns, active, text)
         if (held) await stagedWait(resident.snapshot.session.id, "held submission", () => held)
-        if (binding) {
-          const model = request.tuning?.model ?? binding.tuning?.model ?? resident.snapshot.session.settings?.model
-          dependencies.commitMaker?.(resident.snapshot.session.id, { harness: binding.provider, ...model && { model } })
-        }
         return stagedCall(resident.snapshot.session.id, "driver.prompt", () => driver.prompt(active, text, request.attachments, request.tuning, dispatch))
       })
       .catch(async (error) => {

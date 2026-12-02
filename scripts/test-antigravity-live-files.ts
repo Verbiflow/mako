@@ -2,6 +2,9 @@
 // a backgrounded command's output so far, on files laid out and worded as agy 1.5.22 wrote them in a scratch home.
 import assert from "node:assert/strict"
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
+import { BinaryWriter } from "@bufbuild/protobuf"
+import type { JsonObject } from "@mako/host/contracts/json"
 import { join } from "node:path"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 import { AgyLiveFiles, agyRetry } from "@mako/host/harnesses/antigravity/live-files"
@@ -57,3 +60,51 @@ writeFileSync(join(tasks, "task-5.log"), "y".repeat(20_000))
 const long = await files.read()
 assert.deepEqual(long.outputs.map((output) => [output.id, output.output.length, output.output.at(-1)]), [["call_2", 8 * 1024, "y"]], "a long output keeps its last 8 KB, and a new call takes the new file, never an ended one's")
 console.log("PASS: a backgrounded command's output so far is its call's, read as agy appends it")
+
+/** An update as agy sends it, with the tool's own `name`, which ACP's types don't declare. */
+function agy(fields: JsonObject): SessionNotification["update"] {
+  // SAFETY: each is shaped as agy 1.5.22 sent it (scripted endpoint, 2026-12-02), with the fields `AgyLiveFiles` reads.
+  return fields as SessionNotification["update"]
+}
+// A workflow goes on in the background as a command does: its log, as agy writes it, is its call's output so far.
+const workflow = { Description: "One helper answers", Script: "log(\"start\")", WaitMsBeforeAsync: 2000 }
+files.observe(agy({ sessionUpdate: "tool_call", toolCallId: "wf", name: "run_workflow", kind: "other", title: "Run run_workflow", status: "in_progress", rawInput: workflow }))
+writeFileSync(join(tasks, "task-7.log"), "- start\n")
+assert.deepEqual((await files.read()).outputs.filter((output) => output.id === "wf"), [{ id: "wf", output: "- start\n" }], "a workflow's log is its call's")
+// Its result, a search's and a swarm call's end with no output over ACP: what the model read is the step's output file.
+const conversations = join(data, "conversations")
+mkdirSync(conversations, { recursive: true })
+const store = new DatabaseSync(join(conversations, SESSION + ".db"))
+store.exec("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)")
+const ran = (idx: number, toolId: string) => store.prepare("INSERT INTO steps VALUES (?, 132, ?)").run(idx,
+  new BinaryWriter().tag(5, 2).bytes(new BinaryWriter().tag(4, 2).bytes(new BinaryWriter().tag(1, 2).string(toolId).finish()).finish()).finish())
+ran(7, "wf")
+ran(8, "search")
+const steps = join(data, "brain", SESSION, ".system_generated", "steps")
+files.observe(agy({ sessionUpdate: "tool_call", toolCallId: "search", name: "search_web", kind: "search", title: "\"python f-strings\" on Web", status: "in_progress", rawInput: { query: "python f-strings" } }))
+files.observe(agy({ sessionUpdate: "tool_call_update", toolCallId: "search", name: "search_web", kind: "search", status: "completed", rawInput: { query: "python f-strings" } }))
+files.observe(agy({ sessionUpdate: "tool_call_update", toolCallId: "wf", name: "run_workflow", kind: "other", status: "completed", rawInput: workflow }))
+const results = async () => (await files.read()).outputs.filter((output) => output.id === "wf" || output.id === "search")
+assert.deepEqual(await results(), [], "not written yet")
+mkdirSync(join(steps, "8"), { recursive: true })
+writeFileSync(join(steps, "8", "output.txt"), "Created At: 2026-12-02T05:26:49-08:00\nCompleted At: 2026-12-02T05:26:49-08:00\nThe search for \"python f-strings\" returned the following summary:\nF-strings format values inline.\n")
+mkdirSync(join(steps, "7"), { recursive: true })
+writeFileSync(join(steps, "7", "output.txt"), "Workflow \"One helper answers\" completed.\nLogs:\n- start\n- [agent:self] Helper: done (46e67e31-8682-4fd8-9abd-2b465d6dcf7e): {\"answer\":\"42\"}\n")
+assert.deepEqual(await results(), [
+  { id: "search", output: "The search for \"python f-strings\" returned the following summary:\nF-strings format values inline." },
+  { id: "wf", output: "Workflow \"One helper answers\" completed.\nLogs:\n- start\n- [agent:self] Helper: done (46e67e31-8682-4fd8-9abd-2b465d6dcf7e): {\"answer\":\"42\"}" },
+], "each reads as what the model read, without the times agy puts before it")
+assert.deepEqual(await results(), [], "and once")
+store.close()
+console.log("PASS: a workflow's log while it runs, and a workflow's, a search's and a swarm call's result once they end, fill their calls")
+
+// A timer waiting on a background task (`TimerCondition`, the call a person's session sent) shows that task's output
+// as it's written: the work going on while nothing else is said.
+writeFileSync(join(tasks, "task-483.log"), "calibrating 1/40\n")
+files.observe(agy({ sessionUpdate: "tool_call", toolCallId: "timer", name: "schedule", kind: "other", title: "Run schedule", status: "in_progress",
+  rawInput: { DurationSeconds: 600, Prompt: "Check live GPU calibration task-483 progress or completion", TimerCondition: `${SESSION}/task-483` } }))
+const timed = async () => (await files.read()).outputs.filter((output) => output.id === "timer")
+assert.deepEqual(await timed(), [{ id: "timer", output: "calibrating 1/40\n" }], "the task's output so far is the timer's")
+appendFileSync(join(tasks, "task-483.log"), "calibrating 2/40\n")
+assert.deepEqual(await timed(), [{ id: "timer", output: "calibrating 1/40\ncalibrating 2/40\n" }])
+console.log("PASS: a timer waiting on a background task shows that task's output while it waits")

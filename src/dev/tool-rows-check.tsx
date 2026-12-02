@@ -22,13 +22,15 @@ import { listedFacts, type WebSession } from "@/web-client/threads"
 import { fixtureHarnesses } from "./harness-fixtures"
 import { installMockBridge } from "./mock-bridge"
 import { wordsBlocks } from "./tool-words-fixture"
+import { answerTurns } from "./turn-answers-fixture"
 
 /**
  * A Cursor turn's file edits streaming as the host's batches bring them, for `test-tool-rows-ui.mjs`: each call opens
  * as "Editing", its path arrives, and it settles as "Edit" while the next one opens. `?surface=desk` draws it in the
  * Mac's conversation (`AcpPanel`), `?surface=phone` in the phone's live Session; `?turns=` sets how many turns of file
  * rows come before it (over 200 windows the transcript); `?theme=light` draws it light. `window.toolRows.stream`
- * plays the turn, `settle` ends it.
+ * plays the turn, `settle` ends it. `?rows=answers` draws six settled turns whose answer stays in view beside housekeeping, an
+ * answered question, a steer and the like (`turn-answers-fixture.ts`) instead.
  */
 
 const search = new URLSearchParams(location.search)
@@ -36,7 +38,8 @@ const surface = search.get("surface") === "phone" ? "phone" : "desk"
 const theme = search.get("theme") === "light" ? "light" : "dark"
 // `?rows=words` draws one turn of every tool of Mako's own server and the row facts (`tool-words-fixture.ts`) instead.
 const words = search.get("rows") === "words"
-const TURNS = Number(search.get("turns") ?? (words ? 0 : 12))
+const answers = search.get("rows") === "answers"
+const TURNS = Number(search.get("turns") ?? (words || answers ? 0 : 12))
 await (surface === "phone" ? import("../web-client/style.css") : import("../index.css"))
 applyTheme(theme)
 
@@ -76,7 +79,11 @@ for (let index = 0; index < TURNS; index += 1) {
   blocks.push({ type: "text", text: `Part ${index} of the notes is up to date.` })
 }
 const live = requestId(TURNS + 1)
-if (words) {
+if (answers) {
+  const settled = answerTurns(requestId, TURNS + 1)
+  requests.push(...settled.requests)
+  blocks.push(...settled.blocks)
+} else if (words) {
   requests.push({ id: live, text: "Start the Fins, open the PR and check the app", attachments: [], status: "completed" })
   blocks.push(...wordsBlocks(live))
 } else {
@@ -93,7 +100,7 @@ const snapshot: LiveSnapshot = {
     cwd,
     title: "Design notes for the preview task",
     connection: "connected",
-    status: "running",
+    status: answers ? "ready" : "running",
     modes: [{ id: "agent", name: "Agent", access: "ask" }],
     currentMode: "agent",
     configOptions: [],

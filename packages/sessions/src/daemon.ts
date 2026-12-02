@@ -73,6 +73,7 @@ import type {
 import type { ChildTranscripts } from "./children.js"
 import type { KeptRestore } from "./kept-restore.js"
 import { onMac, onWindows } from "./platform.js"
+import type { HeldPrints } from "./held-redaction.js"
 
 export type { DaemonEvent, DaemonStats } from "./daemon-wire.js"
 
@@ -231,6 +232,19 @@ function socketLink(socket: Socket, frameLimit: number, overflow: string): Daemo
   }
 }
 
+/** `link` with what's held hidden in each frame it sends, as the values' names; `link` itself with nothing to hide by. */
+function hiddenLink(link: DaemonLink, held: HeldPrints | null): DaemonLink {
+  if (!held) return link
+  return {
+    ...link,
+    send(frame) {
+      const redaction = held.last()
+      const hidden = redaction?.hideJson(Buffer.from(frame, "utf8"))
+      link.send(hidden ? hidden.toString("utf8") : frame)
+    },
+  }
+}
+
 export function portLink(port: DaemonPort, frameLimit: number): DaemonLink {
   let closed = false
   const closeListeners = new Set<() => void>()
@@ -378,6 +392,9 @@ function catalogService(
       link.close()
       return false
     }
+    // Every frame a host reads of a session hides the values held on this computer as their names
+    // (`held-redaction.ts`): its history, a page, an entry, its original records, a followed write, a title.
+    link = hiddenLink(link, catalog.held)
     clients.add(link)
     options.log?.("info", "client connected", { clients: clients.size })
     watchIdle()
@@ -389,6 +406,8 @@ function catalogService(
 
     const handle = async (frame: DaemonRequestFrame) => {
       try {
+        // What's held now, so the answer hides a value a host took a moment ago.
+        await catalog.held?.current()
         switch (frame.op) {
           case "ping": {
             const memory = process.memoryUsage()

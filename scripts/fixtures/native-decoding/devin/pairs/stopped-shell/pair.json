@@ -1,13 +1,13 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.14.30821"
+    "version": "3000.16.11"
   },
   "about": "Run `tail -f notes.md` in the shell. A long shell command the person stops while it runs.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#rocky-newt",
+      "path": ".local/share/devin/cli/sessions.db#loud-capri",
       "known": [
         {
           "side": "-",
@@ -23,7 +23,7 @@
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/67b3b9ba-3036-443b-8810-cd46013eb86b.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/f57ba3d3-e003-4ac3-ac2e-a60e0f3b2388.db",
       "known": [
         {
           "side": "-",

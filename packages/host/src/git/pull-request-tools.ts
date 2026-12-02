@@ -1,5 +1,4 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { withPullRequestLine } from "./commit-attribution.js"
 import { readFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
@@ -40,8 +39,8 @@ export interface RepositoryPlace {
 
 interface Deps {
   git: Git
-  /** The line a pull request the conversation opens ends with, naming its harness, model and Thread; none while that's off. */
-  attribution?(conversationId: string): string | undefined
+  /** A body an agent wrote, as it goes to GitHub: no harness's credit, and Mako's line while the setting is on (`creditedBody`). */
+  credit?(body: string): string
   /** Where the conversation edits; throws when Mako isn't running it or the folder holds no repository. */
   place(conversationId: string): Promise<RepositoryPlace>
   /** A pull request changed: cached pull requests are forgotten and windows read GitHub again. */
@@ -60,6 +59,8 @@ interface Deps {
   title?(conversationId: string): string | undefined
   /** The turns at each base (`AccountLandLeases`, the account's where it holds them); the tools' own when absent. */
   land?: LandBook
+  /** A title or body as it goes to GitHub: with the values the host holds hidden as their names. */
+  hidden?(text: string): string
   now?(): number
 }
 
@@ -227,8 +228,10 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
       // A title or body to change is work of its own on an open pull request, whether or not there are commits to push.
       const editing = Boolean(draft.title?.trim()) || draft.body !== undefined
       const one = meant(place, repository) ?? await onlyOne(place, editing ? "edit" : "work")
-      const body = draft.body === undefined ? undefined : withPullRequestLine(draft.body, deps.attribution?.(conversationId))
-      const result = await openPullRequest(deps.git, one.root, { ...draft, ...body !== undefined && { body } }, one.startedFrom, deps.person)
+      const hide = deps.hidden ?? ((text: string) => text)
+      const body = draft.body === undefined ? undefined : hide(draft.body)
+      const title = draft.title === undefined ? undefined : hide(draft.title)
+      const result = await openPullRequest(deps.git, one.root, { ...draft, ...title !== undefined && { title }, ...body !== undefined && { body } }, one.startedFrom, deps.person, deps.credit)
       deps.changed()
       const left = result.uncommitted
         ? ` ${plural(result.uncommitted, "file")} with uncommitted changes stayed behind; commit what belongs in it and call again to push.`

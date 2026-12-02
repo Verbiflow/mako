@@ -1,13 +1,13 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.14.30821"
+    "version": "3000.16.11"
   },
   "about": "Run `sleep 3` in the shell, then tell me how it went. A message steered in while a shell command runs, which the harness reads at its next step, then the answer it asked for.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#tree-spectrum",
+      "path": ".local/share/devin/cli/sessions.db#neon-shoe",
       "known": [
         {
           "side": "-",
@@ -23,7 +23,7 @@
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/5974047a-289f-46b8-8eeb-ba9037e9abbb.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/48286a2c-76ce-43ae-8937-24498e6c4556.db",
       "known": [
         {
           "side": "-",
