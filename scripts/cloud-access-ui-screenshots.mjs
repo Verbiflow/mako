@@ -49,7 +49,7 @@ try {
     )
   const shot = async (name, query, height, check, width = 1280) => {
     const { stdout } = await chromium(query, height, width, "--dump-dom")
-    check(stdout.replace(/<(style|script)\b[\s\S]*?<\/\1>/g, " ").replace(/<[^>]*>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/\s+/g, " "))
+    check(stdout.replace(/<(style|script)\b[\s\S]*?<\/\1>/g, " ").replace(/<[^>]*>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " "))
     await chromium(query, height, width, "--force-device-scale-factor=2", `--screenshot=${join(out, name)}`)
     assert.ok(existsSync(join(out, name)), `${name} was written`)
   }
