@@ -38,7 +38,8 @@ export function openDeviceTrust(options: {
   const log = (message: string, fields?: HostLogFields) => hostLog("device-trust", message, fields)
   const helper = deviceKeyHelper(options)
   const keys = new DeviceKeys({ userRoot: options.userRoot, ...(options.keychain && { keychain: options.keychain }), helper: () => helper }, log)
-  let named: { device: string; name: string } | undefined
+  /** This device's name as the account lists it, read once a sign-in (and again at most every few minutes when it couldn't be). */
+  let named: { device: string; name: string; at: number; read: boolean } | undefined
   const account: TrustAccount = {
     facts: async (): Promise<TrustFacts | undefined> => {
       const cloud = options.account()
@@ -48,12 +49,12 @@ export function openDeviceTrust(options: {
       const id = cloud.accountId?.()
       const env = cloud.cloudOrigin?.()
       if (!device || !id || !env) return undefined
-      if (named?.device !== device) {
+      if (named?.device !== device || (!named.read && Date.now() - named.at > 5 * 60_000)) {
         const listed = await cloud.devices?.().catch(() => undefined)
         const name = listed?.devices.find((each) => each.id === device)?.name
-        if (name) named = { device, name }
+        named = { device, name: name ?? "This device", at: Date.now(), read: name !== undefined }
       }
-      return { env, account: id, device, name: named && named.device === device ? named.name : "This device" }
+      return { env, account: id, device, name: named.name }
     },
     read: async () => (await options.account()?.deviceTrust?.()) ?? null,
     post: async (path, body, method) => {

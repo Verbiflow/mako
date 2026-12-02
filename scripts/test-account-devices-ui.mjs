@@ -169,7 +169,7 @@ async function checkWindow() {
   // first, each from where, which Thread and what, secrets masked, a refusal said.
   const ACCESS = "[data-device-access]"
   await until(`document.querySelectorAll('${ACCESS} [data-device-audit]').length === 4`, "what Threads elsewhere did here")
-  assert.match(await evaluate(`document.querySelector('${ACCESS}').innerText.replace(/\\n+/g, '\\n')`), /^Use from elsewhere\nThreads on your other devices and in the cloud can use this Mac\nOnly Threads at full access: commands, files, its network and its browser\. Each use is listed below\./)
+  assert.match(await evaluate(`document.querySelector('${ACCESS}').innerText.replace(/\\n+/g, '\\n')`), /^Use from elsewhere\nThreads on your other devices and in the cloud can use this Mac\nOnly Threads at full access, under a grant this Mac gives: commands, files, its network and its browser\. Each use is listed below, with its grant\./)
   const audit = await evaluate(`[...document.querySelectorAll('${ACCESS} [data-device-audit]')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())`)
   const when = String.raw`(?:just now|\d+[mhd] ago)`
   assert.match(audit[0], new RegExp(`^${when} Cloud · Checkout flow · 127\\.0\\.0\\.1:5173$`), JSON.stringify(audit))
@@ -182,6 +182,24 @@ async function checkWindow() {
   await until(`document.querySelector('${ACCESS} [role="switch"]').getAttribute('aria-checked') === 'false'`, "the switch off")
   await press(`${ACCESS} [role="switch"]`)
   await until(`document.querySelector('${ACCESS} [role="switch"]').getAttribute('aria-checked') === 'true'`, "the switch on again")
+
+  // Trusted devices: protection, an ask waiting with its three answers, a refused Thread to allow again, another device
+  // asking to join (its name unverified; Approve held until six digits and the tick that it's the person's own), and
+  // each trusted device's grants with time left and Revoke.
+  const GRANTS = "[data-device-grants]"
+  await until(`Boolean(document.querySelector('${GRANTS} [data-grant-ask]'))`, "device grants")
+  const grantsText = await evaluate(`document.querySelector('${GRANTS}').innerText.replace(/\\s+/g, ' ')`)
+  assert.match(grantsText, /Let Docs refresh use this Mac\? A Thread in the cloud wants to run commands here\. Its name was given by Mako's cloud and isn't verified\. Don't allow Allow for this Apex for 30 days Allow for this Thread/)
+  assert.match(grantsText, /gpu-rig asks to join your trusted devices Its name is what it says about itself, and isn't verified/)
+  assert.match(grantsText, /Never approve a code someone sent you\./)
+  assert.match(grantsText, /Scrape the dashboard You revoked its grant\. It isn't asked about again until you allow it\. Allow again/)
+  assert.match(grantsText, /Checkout flow · this Thread commands, files, ports, screen and browser · \d+ days left/)
+  assert.match(grantsText, /Release captain · Apex and its Fins/)
+  const approve = `[...document.querySelectorAll('${GRANTS} [data-pairing="approving"] button')].find((each) => each.innerText.trim() === 'Approve')`
+  assert.equal(await evaluate(`${approve}.disabled`), true, "Approve waits for the code and the tick")
+  await both("device-grants", [GRANTS])
+  await press(`${GRANTS} [data-grant-ask] button`)
+  await until(`!document.querySelector('${GRANTS} [data-grant-ask]')`, "the ask answered")
 
   // Remove asks first, and says what stops: the device's sign-in, wherever it is.
   await pressIn("gpu-rig", "Remove")
