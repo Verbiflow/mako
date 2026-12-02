@@ -46,7 +46,7 @@ await mkdir(join(machineHome, "project"), { recursive: true })
 await mkdir(join(machineHome, ".local", "share", "devin", "cli"), { recursive: true })
 await copyFile(RECORDED, storeOf(machineHome))
 const emitted = []
-for (const title of ["ran-before", "ran-after"]) emitted.push((await emitDevinSession(stores, thread(join(machineHome, "project"), title), { cwd: join(machineHome, "project"), home: machineHome })).sessionId)
+for (const title of ["ran-before", "ran-after", "ran-older"]) emitted.push((await emitDevinSession(stores, thread(join(machineHome, "project"), title), { cwd: join(machineHome, "project"), home: machineHome })).sessionId)
 const migrated = new DatabaseSync(storeOf(machineHome))
 migrated.exec("ALTER TABLE tool_call_state ADD COLUMN source_node_ids TEXT")
 migrated.exec("CREATE TABLE live_row_times (session_id TEXT NOT NULL, row_key TEXT NOT NULL, started_at TEXT NOT NULL, PRIMARY KEY (session_id, row_key))")
@@ -54,16 +54,24 @@ const migration = migrated.prepare("INSERT INTO refinery_schema_history (version
 migration.run(18, "tool_call_state_source_nodes", "2026-10-27T07:20:00.000001Z", "14244171890362117183")
 migration.run(19, "add_message_search", "2026-10-27T07:20:00.000002Z", "6147380107132451368")
 migration.run(20, "live_row_times", "2026-10-27T07:20:00.000003Z", "5168998490651718395")
-for (const id of emitted)
+for (const id of emitted.slice(0, 2))
   migrated.prepare("INSERT INTO tool_call_state (session_id, tool_call_id, tool_call_json, tool_call_update_json, source_node_ids) VALUES (?, ?, ?, ?, ?)")
     .run(id, "call_1", JSON.stringify({ toolCallId: "call_1", title: "write move-proof.txt" }), JSON.stringify({ toolCallId: "call_1", status: "completed" }), JSON.stringify([7]))
 migrated.close()
+// `ran-older`: written on that migrated store by an older Devin, as a machine running a device's own older build does:
+// its row leaves the newer column empty.
+const older = emitted[2]
+const olderStore = new DatabaseSync(storeOf(machineHome))
+olderStore.prepare("INSERT INTO tool_call_state (session_id, tool_call_id, tool_call_json, tool_call_update_json) VALUES (?, ?, ?, ?)")
+  .run(older, "call_1", JSON.stringify({ toolCallId: "call_1", title: "write move-proof.txt" }), JSON.stringify({ toolCallId: "call_1", status: "completed" }))
+olderStore.close()
 const machine = new RecordStore(join(root, "machine-records"), stores)
 const machineDevin = new DevinCliProvider(stores, machineHome)
 // `ran-before`: as every Devin session was stamped while Mako took the handshake's word; `ran-after`: as the launch reads it off the executable.
 const [before, after] = emitted
 await machine.capture({ harness: "devin", nativeId: before, home: machineHome, records: await machineDevin.records(`${storeOf(machineHome)}#${before}`), observed: "0.0.0-dev" })
 await machine.capture({ harness: "devin", nativeId: after, home: machineHome, records: await machineDevin.records(`${storeOf(machineHome)}#${after}`), observed: "3000.11.205" })
+await machine.capture({ harness: "devin", nativeId: older, home: machineHome, records: await machineDevin.records(`${storeOf(machineHome)}#${older}`), observed: "3000.10.23" })
 
 // The cloud's records routes a receive reads, served from the machine's store.
 const server = createServer(async (request, response) => {
@@ -133,7 +141,17 @@ try {
   assert.deepEqual(unread[0].restored.lacks, ["tool_call_state.source_node_ids"])
   nothingWritten("a store without the records' columns")
   assert.equal(await digest(storeOf(macHome)), untouched, "this Mac's Devin store is byte for byte as it was")
-  console.log("PASS: a Devin session a newer Devin wrote is refused as outdated before anything is written: a writer that names no build, a newer writer, and a store without the records' columns")
+
+  // One the same build wrote on the machine's newer store leaves the newer column empty: it fits this Mac's store, written without it.
+  const same = await receive(older, { version: "3000.10.23" })
+  assert.equal(same[0].restored.kind, "restored", `a row whose newer column is empty fits: ${JSON.stringify(same[0].restored)}`)
+  const there = new DatabaseSync(storeOf(macHome), { readOnly: true })
+  try {
+    assert.deepEqual(there.prepare("SELECT tool_call_id FROM tool_call_state WHERE session_id = ?").all(older).map((row) => row.tool_call_id), ["call_1"])
+  } finally {
+    there.close()
+  }
+  console.log("PASS: a Devin session a newer Devin wrote is refused as outdated before anything is written: a writer that names no build, a newer writer, and a store without the records' columns; one the same build wrote on a newer store, its newer column empty, comes back")
 } finally {
   await mac.stop()
   await machine.close()

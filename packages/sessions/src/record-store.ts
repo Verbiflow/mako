@@ -704,6 +704,23 @@ function schemaInOrder(statements: readonly string[]): string[] {
   return ordered
 }
 
+/** Each database's tables' columns, as a restore writing into it reads them once. */
+const COLUMNS = new WeakMap<DatabaseSync, Map<string, Set<string>>>()
+
+/**
+ * `row` without the columns `table` has no place for: only empty ones reach a write, since a restore is refused where
+ * a row holds a value in one (`OutdatedRuntime.lacks`).
+ */
+function withoutAbsent(db: DatabaseSync, table: string, row: RecordRow): RecordRow {
+  let tables = COLUMNS.get(db)
+  if (!tables) COLUMNS.set(db, tables = new Map())
+  let columns = tables.get(table)
+  if (!columns) tables.set(table, columns = new Set(ColumnNameSchema.array().parse(db.prepare(`SELECT name FROM pragma_table_info(?)`).all(table)).map((column) => column.name)))
+  if (!columns.size || Object.keys(row).every((column) => columns.has(column))) return row
+  return Object.fromEntries(Object.entries(row).filter(([column]) => columns.has(column)))
+}
+const ColumnNameSchema = z.object({ name: z.string() })
+
 /**
  * A captured schema written into the database a restore opened: each object the database lacks, by name, and
  * the user version when it has none. One it already holds stays as it is, whatever its text: a store its harness
@@ -3919,7 +3936,7 @@ export class RecordStore {
       const statements = new Map<string, StatementSync>()
       for (const row of await this.inRowidOrder(db, plan.rows, aliases)) {
         const alias = aliases.get(row.table) ?? null
-        const values = moveRow(places, await this.forkRow(owners, plan.name, row.table, row.id, row.head), plan.moves[row.table] ?? [])
+        const values = withoutAbsent(db, row.table, moveRow(places, await this.forkRow(owners, plan.name, row.table, row.id, row.head), plan.moves[row.table] ?? []))
         if (alias) delete values[alias]
         const names = Object.keys(values)
         // A row the plan found missing that is there now (a trigger of the harness's added it, or the harness itself meanwhile) stays as it is.
@@ -4165,11 +4182,14 @@ export class RecordStore {
       const tables = new Set(db ? TableNameSchema.array().parse(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).map((row) => row.name) : [])
       const identity = await this.rowIdentities(name, db, tables)
       closeIdentities = identity.close
+      // A column the table here has no place for is lacking only where the row holds a value in it: one it leaves
+      // empty (a newer build's column an older one wrote the row without) says nothing the store here can't, and the
+      // row is written without it (`withoutAbsent`).
       const fits = (table: string, row: RecordRow) => {
         const columns = identity.columns(table)
-        for (const column of Object.keys(row)) {
+        for (const [column, value] of Object.entries(row)) {
           const lacking = `${table}.${column}`
-          if (!columns?.has(column) && !plan.lacks.includes(lacking)) plan.lacks.push(lacking)
+          if (!columns?.has(column) && value !== null && !plan.lacks.includes(lacking)) plan.lacks.push(lacking)
         }
       }
       /** A row unit, found at the destination by `found`: as `key` names it, or as its content does. */
@@ -4363,7 +4383,7 @@ export class RecordStore {
           continue
         }
         const decoded = decodeRow(row.bytes ?? await this.versionBytes(row.id, row.head))
-        const values = moves ? moveRow(places, decoded, moves) : decoded
+        const values = withoutAbsent(db, key.table, moves ? moveRow(places, decoded, moves) : decoded)
         if (!alias) {
           const names = Object.keys(values)
           statement(`INSERT OR REPLACE INTO ${quoted(key.table)} (${names.map(quoted).join(", ")}) VALUES (${names.map(() => "?").join(", ")})`)
