@@ -5,10 +5,12 @@ import type { CloudAccessCandidate } from "@/state/cloud-access"
 import { accountProjects } from "./account"
 import { webCloudAccess } from "./cloud-access"
 import { useWebClient } from "./client"
+import { useForm } from "./route"
 
 /**
- * Settings › Cloud access in a laptop's browser: the desktop's own section, over the account's projects (the
- * repositories its Macs offered and its cloud Threads ran in) and the gateway.
+ * Settings › Cloud access in a browser: the desktop's own page over the gateway, with the account's projects (the
+ * repositories its Macs offered and its cloud Threads ran in) to narrow a connection to. A laptop's browser draws it
+ * in the desktop's panes; a phone or an iPad in its own Settings, under its own heading, with rows a finger takes.
  */
 export function WebCloudAccess() {
   const client = useWebClient()
@@ -18,7 +20,7 @@ export function WebCloudAccess() {
     let live = true
     void accountProjects(client.gateway).then(
       (projects) => live && setCandidates(projects.map((project) => ({ name: project.name, repository: project.url }))),
-      // Unread, the list is the account's own cloud access: what it has targets for.
+      // Unread, a connection is narrowed to what it named already.
       () => live && setCandidates([]),
     )
     return () => {
@@ -27,5 +29,13 @@ export function WebCloudAccess() {
   }, [client])
   const apexList = useApexList()
   const apexes = useMemo(() => [...new Set(apexList.map((apex) => apex.name))], [apexList])
-  return <CloudAccessSettings client={access} candidates={candidates} apexes={apexes} />
+  const desk = useForm() === "desk"
+  const page = <CloudAccessSettings client={access} candidates={candidates} apexes={apexes} layout={desk ? "desk" : "touch"} />
+  if (desk) return page
+  return (
+    <section className="flex flex-col gap-2" data-touch-cloud-access>
+      <h2 className="text-label font-medium text-faint">Cloud access</h2>
+      {page}
+    </section>
+  )
 }

@@ -6,13 +6,12 @@ import {
   AZURE_ID,
   CLOUD_NAMES,
   CLOUD_TOKEN_MINUTES,
-  CloudTargetInputSchema,
+  CloudConnectionInputSchema,
   GCP_PROVIDER,
-  type CloudAccessProject,
+  type CloudConnection,
+  type CloudConnectionInput,
   type CloudKind,
   type CloudScope,
-  type CloudTarget,
-  type CloudTargetInput,
 } from "@mako/host/contracts/cloud-access"
 import { Action, Check, Field, Segmented } from "@/components/ui/kit"
 import { cn } from "@/lib/utils"
@@ -25,32 +24,46 @@ import {
   azureCommands,
   gcpCommands,
   gcpProvider,
+  narrowingWords,
   oidcFacts,
-  setupName,
+  SETUP_NAMES,
+  setupFacts,
   VAULT_MOUNT,
   vaultCommands,
   type SetupFacts,
 } from "@/lib/cloud-access-setup"
-import { said } from "@/state/cloud-access"
+import { narrowed, said } from "@/state/cloud-access"
+import { useCloudAccessLayout } from "./cloud-access-layout"
 
-/** A target as a form builds it, before who may use it is added. */
-type Unscoped = { [Kind in CloudTargetInput["kind"]]: Omit<Extract<CloudTargetInput, { kind: Kind }>, "scope"> }[CloudTargetInput["kind"]]
+/** A connection as a form builds it, before who may use it is added. */
+type Unscoped = { [Kind in CloudConnectionInput["kind"]]: Omit<Extract<CloudConnectionInput, { kind: Kind }>, "scope"> }[CloudConnectionInput["kind"]]
 
 type SetupProps = {
   kind: CloudKind
-  facts: SetupFacts
-  /** The target being changed; none for a new one. */
-  target: CloudTarget | undefined
+  issuer: string
+  account: string
+  /** The connection being changed; none for a new one. */
+  connection: CloudConnection | undefined
+  /** The person's projects, `owner/repo`, a connection may be narrowed to. */
+  projects: readonly string[]
   apexes: readonly string[]
-  save: (input: CloudTargetInput) => Promise<CloudAccessProject>
+  save: (input: CloudConnectionInput) => Promise<CloudConnection>
   onCancel: () => void
-  onSaved: (project: CloudAccessProject) => void
+  onSaved: (connection: CloudConnection) => void
+}
+
+/** The steps of one cloud's setup, from the facts of who may use it as chosen so far. */
+type Steps = (facts: SetupFacts) => Array<{ title: string; body: ReactNode }>
+
+/** Field rows: side by side at a desk, stacked under a finger. */
+function useGrid(desk: string): string {
+  return useCloudAccessLayout() === "touch" ? "grid grid-cols-1 gap-3" : cn("grid gap-3", desk)
 }
 
 /**
- * Connecting one cloud, or changing it, on one screen: what to run in the cloud (prefilled with this project's issuer
- * and subject, filled in further as the person types), the role or identity to use, and who may use it. Save keeps it
- * in the account; the row tests it at once.
+ * Connecting one cloud, or changing it, on one screen: what to run in the cloud (prefilled with the account's issuer
+ * and subjects, filled in further as the person types and narrows it), the role or identity to use, and who may use
+ * it. Save keeps it in the account; the row tests it at once.
  */
 export function CloudSetup(props: SetupProps) {
   switch (props.kind) {
@@ -67,27 +80,29 @@ export function CloudSetup(props: SetupProps) {
 /* ------------------------------------------------------------------ */
 
 function AwsSetupForm(props: SetupProps) {
-  const saved = props.target?.kind === "aws" ? props.target : undefined
+  const saved = props.connection?.kind === "aws" ? props.connection : undefined
   const parsed = saved ? /^arn:aws[\w-]*:iam::(\d{12}):role\/(?:.*\/)?([^/]+)$/.exec(saved.roleArn) : null
   const [accountId, setAccountId] = useState(parsed?.[1] ?? "")
-  const [roleName, setRoleName] = useState(parsed?.[2] ?? setupName(props.facts.project.project))
+  const [roleName, setRoleName] = useState(parsed?.[2] ?? SETUP_NAMES.awsRole)
   const [typedArn, setTypedArn] = useState<string | undefined>(saved?.roleArn)
   const [region, setRegion] = useState(saved?.region ?? "")
   const [view, setView] = useState<"cli" | "template" | "policy">("cli")
   const setup = { accountId: accountId.trim(), roleName: roleName.trim() }
   // The ARN the commands make, until the person types another.
-  const roleArn = typedArn ?? awsRoleArn(props.facts, setup) ?? ""
+  const roleArn = typedArn ?? awsRoleArn(setup) ?? ""
   const accountWrong = accountId.trim() !== "" && !AWS_ACCOUNT_ID.test(accountId.trim())
+  const twoColumns = useGrid("grid-cols-2")
+  const arnColumns = useGrid("grid-cols-[1fr_10rem]")
   return (
     <SetupFrame
       {...props}
       unscoped={{ kind: "aws", roleArn: roleArn.trim(), ...(region.trim() && { region: region.trim() }) }}
-      steps={[
+      steps={(facts) => [
         {
           title: "Trust Mako in your AWS account",
           body: (
             <>
-              <div className="grid grid-cols-2 gap-3">
+              <div className={twoColumns}>
                 <Labelled label="AWS account ID" problem={accountWrong ? "12 digits, as the console shows it" : undefined}>
                   <Field value={accountId} inputMode="numeric" placeholder="123456789012" aria-label="AWS account ID" aria-invalid={accountWrong || undefined} onChange={(event) => setAccountId(event.target.value)} className={cn("font-mono", accountWrong && "ring-1 ring-negative/60")} />
                 </Labelled>
@@ -102,11 +117,11 @@ function AwsSetupForm(props: SetupProps) {
                 onChange={setView}
               />
               {view === "cli" ? (
-                <Code text={awsCommands(props.facts, setup)} note="Run these with a profile that can manage IAM. The provider is made once per AWS account; the role prints its ARN. Then attach the permissions Threads need." />
+                <Code text={awsCommands(facts, setup)} note={`Run these with a profile that can manage IAM. The provider is made once per AWS account; the role prints its ARN. Then attach the permissions Threads need. ${narrowingWords(facts)}`} />
               ) : view === "template" ? (
-                <Code text={awsTemplate(props.facts, setup)} file={`${setupName(props.facts.project.project)}.yaml`} note="Create a stack with it in the CloudFormation console, or with aws cloudformation deploy and CAPABILITY_NAMED_IAM. Set CreateProvider to false where the account already trusts Mako. Add the role’s permissions where the template says." />
+                <Code text={awsTemplate(facts, setup)} file="mako-cloud-access.yaml" note="Create a stack with it in the CloudFormation console, or with aws cloudformation deploy and CAPABILITY_NAMED_IAM. Set CreateProvider to false where the account already trusts Mako. Add the role’s permissions where the template says." />
               ) : (
-                <Code text={awsTrustPolicy(props.facts, setup)} note="For a role you make yourself: paste it as the role’s trust relationship. The account needs Mako’s OIDC provider, as the AWS CLI commands make it." />
+                <Code text={awsTrustPolicy(facts, setup)} note={`For a role you make yourself: paste it as the role’s trust relationship. The account needs Mako’s OIDC provider, as the AWS CLI commands make it. ${narrowingWords(facts)}`} />
               )}
             </>
           ),
@@ -115,9 +130,9 @@ function AwsSetupForm(props: SetupProps) {
           title: "The role Threads sign in as",
           body: (
             <>
-              <div className="grid grid-cols-[1fr_10rem] gap-3">
+              <div className={arnColumns}>
                 <Labelled label="Role ARN" problem={roleArn.trim() && !AWS_ROLE_ARN.test(roleArn.trim()) ? "An IAM role’s ARN: arn:aws:iam::<account>:role/<name>" : undefined}>
-                  <Field value={roleArn} placeholder="arn:aws:iam::123456789012:role/mako-acme-web" aria-label="Role ARN" spellCheck={false} onChange={(event) => setTypedArn(event.target.value)} className="font-mono" />
+                  <Field value={roleArn} placeholder="arn:aws:iam::123456789012:role/mako-cloud-access" aria-label="Role ARN" spellCheck={false} onChange={(event) => setTypedArn(event.target.value)} className="font-mono" />
                 </Labelled>
                 <Labelled label="Region (optional)">
                   <Field value={region} placeholder="us-west-2" aria-label="Region" spellCheck={false} onChange={(event) => setRegion(event.target.value)} className="font-mono" />
@@ -133,24 +148,25 @@ function AwsSetupForm(props: SetupProps) {
 }
 
 function GcpSetupForm(props: SetupProps) {
-  const saved = props.target?.kind === "gcp" ? props.target : undefined
+  const saved = props.connection?.kind === "gcp" ? props.connection : undefined
   const [projectId, setProjectId] = useState(saved?.projectId ?? "")
   const [projectNumber, setProjectNumber] = useState(saved ? (/projects\/(\d+)\//.exec(saved.provider)?.[1] ?? "") : "")
   const [serviceAccount, setServiceAccount] = useState(saved?.serviceAccount ?? "")
   const [typedProvider, setTypedProvider] = useState<string | undefined>(saved?.provider)
   const setup = { projectId: projectId.trim(), projectNumber: projectNumber.trim(), serviceAccount: serviceAccount.trim() }
   const numberWrong = projectNumber.trim() !== "" && !/^\d+$/.test(projectNumber.trim())
-  const provider = typedProvider ?? (setup.projectNumber && !numberWrong ? gcpProvider(props.facts, setup) : "")
+  const provider = typedProvider ?? (setup.projectNumber && !numberWrong ? gcpProvider(setup) : "")
+  const threeColumns = useGrid("grid-cols-3")
   return (
     <SetupFrame
       {...props}
       unscoped={{ kind: "gcp", provider: provider.trim(), ...(setup.serviceAccount && { serviceAccount: setup.serviceAccount }), ...(setup.projectId && { projectId: setup.projectId }) }}
-      steps={[
+      steps={(facts) => [
         {
           title: "Trust Mako in Google Cloud",
           body: (
             <>
-              <div className="grid grid-cols-3 gap-3">
+              <div className={threeColumns}>
                 <Labelled label="Project ID">
                   <Field value={projectId} placeholder="acme-prod" aria-label="Project ID" spellCheck={false} onChange={(event) => setProjectId(event.target.value)} className="font-mono" />
                 </Labelled>
@@ -161,7 +177,7 @@ function GcpSetupForm(props: SetupProps) {
                   <Field value={serviceAccount} placeholder="deploy@<project>.iam.gserviceaccount.com" aria-label="Service account" spellCheck={false} onChange={(event) => setServiceAccount(event.target.value)} className="font-mono" />
                 </Labelled>
               </div>
-              <Code text={gcpCommands(props.facts, setup)} note="Run these with gcloud signed in as an owner of the project. The pool trusts only this project’s Threads. Give the service account the roles they need." />
+              <Code text={gcpCommands(facts, setup)} note="Run these with gcloud signed in as an owner of the project. The provider takes only your account’s tokens. Google caps google.subject at 127 bytes, so it’s each token’s sub_hash; the project and Thread are attributes to narrow by. Give the service account the roles Threads need." />
             </>
           ),
         },
@@ -179,29 +195,32 @@ function GcpSetupForm(props: SetupProps) {
 }
 
 function AzureSetupForm(props: SetupProps) {
-  const saved = props.target?.kind === "azure" ? props.target : undefined
+  const saved = props.connection?.kind === "azure" ? props.connection : undefined
   const [tenantId, setTenantId] = useState(saved?.tenantId ?? "")
   const [clientId, setClientId] = useState(saved?.clientId ?? "")
   const [subscriptionId, setSubscriptionId] = useState(saved?.subscriptionId ?? "")
   const wrong = (value: string) => value.trim() !== "" && !AZURE_ID.test(value.trim())
+  const threeColumns = useGrid("grid-cols-3")
   return (
     <SetupFrame
       {...props}
       unscoped={{ kind: "azure", tenantId: tenantId.trim(), clientId: clientId.trim(), ...(subscriptionId.trim() && { subscriptionId: subscriptionId.trim() }) }}
-      steps={[
+      steps={(facts) => [
         {
           title: "Trust Mako in Microsoft Entra",
           body: (
             <Code
-              text={azureCommands(props.facts, { clientId: clientId.trim(), subscriptionId: subscriptionId.trim() })}
-              note={`Azure matches the subject exactly, so each project needs a credential of its own: ${props.facts.project.subjects.project}. The commands fill in as you paste the IDs below.`}
+              text={azureCommands(facts, { clientId: clientId.trim(), subscriptionId: subscriptionId.trim() })}
+              note={facts.projects?.length
+                ? `Azure matches the subject exactly, so each project named needs a credential of its own: ${facts.subjects.join(", ")}. The commands fill in as you paste the IDs below.`
+                : `Azure matches the subject exactly: every Thread’s token for this connection names your account, ${facts.subjects[0]}, so one credential is enough. The commands fill in as you paste the IDs below.`}
             />
           ),
         },
         {
           title: "The app Threads sign in as",
           body: (
-            <div className="grid grid-cols-3 gap-3">
+            <div className={threeColumns}>
               <Labelled label="Tenant ID" problem={wrong(tenantId) ? "A tenant ID is a GUID" : undefined}>
                 <Field value={tenantId} placeholder="00000000-0000-0000-0000-000000000000" aria-label="Tenant ID" spellCheck={false} onChange={(event) => setTenantId(event.target.value)} className="font-mono" />
               </Labelled>
@@ -220,13 +239,15 @@ function AzureSetupForm(props: SetupProps) {
 }
 
 function VaultSetupForm(props: SetupProps) {
-  const saved = props.target?.kind === "vault" ? props.target : undefined
+  const saved = props.connection?.kind === "vault" ? props.connection : undefined
   const [address, setAddress] = useState(saved?.address ?? "")
   const [namespace, setNamespace] = useState(saved?.namespace ?? "")
   const [mount, setMount] = useState(saved?.mount ?? VAULT_MOUNT)
-  const [role, setRole] = useState(saved?.role ?? setupName(props.facts.project.project))
+  const [role, setRole] = useState(saved?.role ?? SETUP_NAMES.vaultRole)
   const setup = { mount: mount.trim(), role: role.trim(), namespace: namespace.trim(), ...(saved?.audience && { audience: saved.audience }) }
   const addressWrong = address.trim() !== "" && !/^https:\/\/[^\s/]+/.test(address.trim())
+  const addressColumns = useGrid("grid-cols-[1fr_12rem]")
+  const twoColumns = useGrid("grid-cols-2")
   return (
     <SetupFrame
       {...props}
@@ -238,11 +259,11 @@ function VaultSetupForm(props: SetupProps) {
         ...(setup.namespace && { namespace: setup.namespace }),
         ...(saved?.audience && { audience: saved.audience }),
       }}
-      steps={[
+      steps={(facts) => [
         {
           title: "Your Vault",
           body: (
-            <div className="grid grid-cols-[1fr_12rem] gap-3">
+            <div className={addressColumns}>
               <Labelled label="Address" problem={addressWrong ? "Vault’s https address" : undefined}>
                 <Field value={address} placeholder="https://vault.acme.example:8200" aria-label="Vault address" spellCheck={false} onChange={(event) => setAddress(event.target.value)} className="font-mono" />
               </Labelled>
@@ -256,7 +277,7 @@ function VaultSetupForm(props: SetupProps) {
           title: "Trust Mako in Vault",
           body: (
             <>
-              <div className="grid grid-cols-2 gap-3">
+              <div className={twoColumns}>
                 <Labelled label="Auth mount">
                   <Field value={mount} aria-label="Auth mount" spellCheck={false} onChange={(event) => setMount(event.target.value)} className="font-mono" />
                 </Labelled>
@@ -264,7 +285,7 @@ function VaultSetupForm(props: SetupProps) {
                   <Field value={role} aria-label="Vault role" spellCheck={false} onChange={(event) => setRole(event.target.value)} className="font-mono" />
                 </Labelled>
               </div>
-              <Code text={vaultCommands(props.facts, setup)} note="Run these with a token that can manage auth methods, and name the policies Threads need. A mount of its own leaves your other JWT logins as they are." />
+              <Code text={vaultCommands(facts, setup)} note="Run these with a token that can manage auth methods, and name the policies Threads need. A mount of its own leaves your other JWT logins as they are." />
             </>
           ),
         },
@@ -274,19 +295,19 @@ function VaultSetupForm(props: SetupProps) {
 }
 
 function OidcSetupForm(props: SetupProps) {
-  const saved = props.target?.kind === "oidc" ? props.target : undefined
+  const saved = props.connection?.kind === "oidc" ? props.connection : undefined
   const [audience, setAudience] = useState(saved?.audience ?? "")
   return (
     <SetupFrame
       {...props}
       unscoped={{ kind: "oidc", audience: audience.trim() }}
-      steps={[
+      steps={(facts) => [
         {
           title: "Trust Mako’s issuer in your service",
           body: (
             <>
-              <dl className="grid grid-cols-[max-content_1fr_auto] items-center gap-x-4 gap-y-1 bg-raised/60 px-3 py-2 text-label">
-                {oidcFacts(props.facts, audience).map((fact) => (
+              <dl className="grid grid-cols-[max-content_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 bg-raised/60 px-3 py-2 text-label">
+                {oidcFacts(facts, audience).map((fact) => (
                   <div key={fact.name} className="contents">
                     <dt className="text-muted-foreground">{fact.name}</dt>
                     <dd className="min-w-0 truncate font-mono text-foreground" title={fact.value}>{fact.value}</dd>
@@ -316,19 +337,24 @@ function OidcSetupForm(props: SetupProps) {
 /* ------------------------------------------------------------------ */
 
 /** The steps, who may use it, and Save: what every cloud's setup shares. */
-function SetupFrame({ kind, facts, target, apexes, save, onCancel, onSaved, unscoped, steps }: SetupProps & { unscoped: Unscoped; steps: Array<{ title: string; body: ReactNode }> }) {
-  const [scope, setScope] = useState<CloudScope>(target?.scope ?? { kind: "project" })
+function SetupFrame({ kind, issuer, account, connection, projects, apexes, save, onCancel, onSaved, unscoped, steps }: SetupProps & { unscoped: Unscoped; steps: Steps }) {
+  const [scope, setScope] = useState<CloudScope>(connection?.scope ?? {})
+  const [narrowing, setNarrowing] = useState(connection ? narrowed(connection.scope) : false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
-  const input = CloudTargetInputSchema.safeParse({ ...unscoped, scope })
+  const chosen: CloudScope = narrowing ? scope : {}
+  const facts = setupFacts(issuer, account, kind, chosen)
+  const input = CloudConnectionInputSchema.safeParse({ ...unscoped, scope: chosen })
+  // Narrowed to nothing would be everyone's: one project or Apex at least.
+  const ready = input.success && !(narrowing && !narrowed(scope))
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (!input.success || busy) return
+    if (!ready || !input.success || busy) return
     setBusy(true)
     setError(undefined)
     void save(input.data).then(onSaved, (failure: Error) => setError(said(failure))).finally(() => setBusy(false))
   }
-  const all = [...steps, { title: "Who may use it", body: <ScopePicker scope={scope} project={facts.project.project} apexes={apexes} onChange={setScope} /> }]
+  const all = [...steps(facts), { title: "Who may use it", body: <ScopePicker narrowing={narrowing} scope={scope} projects={projects} apexes={apexes} onNarrowing={setNarrowing} onChange={setScope} /> }]
   return (
     <form onSubmit={submit} className="flex flex-col gap-5 py-1" data-cloud-setup={kind}>
       <ol className="flex flex-col gap-5">
@@ -350,46 +376,87 @@ function SetupFrame({ kind, facts, target, apexes, save, onCancel, onSaved, unsc
       ) : null}
       <div className="flex items-center justify-end gap-2">
         <Action size="sm" disabled={busy} onClick={onCancel}>Cancel</Action>
-        <Action size="sm" tone="solid" type="submit" disabled={!input.success || busy}>
-          {busy ? "Saving…" : target ? `Save ${CLOUD_NAMES[kind]}` : `Connect ${CLOUD_NAMES[kind]}`}
+        <Action size="sm" tone="solid" type="submit" disabled={!ready || busy}>
+          {busy ? "Saving…" : connection ? `Save ${CLOUD_NAMES[kind]}` : `Connect ${CLOUD_NAMES[kind]}`}
         </Action>
       </div>
     </form>
   )
 }
 
-/** Every Thread of the project, or only some Apexes and their Fins. */
-function ScopePicker({ scope, project, apexes, onChange }: { scope: CloudScope; project: string; apexes: readonly string[]; onChange: (scope: CloudScope) => void }) {
-  const chosen = scope.kind === "apexes" ? scope.apexes : []
-  const names = [...new Set([...apexes, ...chosen])].sort((a, b) => a.localeCompare(b))
-  const toggle = (name: string) => {
-    const next = chosen.includes(name) ? chosen.filter((each) => each !== name) : [...chosen, name]
-    onChange({ kind: "apexes", apexes: next })
+/** Everyone in the account, or only some projects and Apexes (and their Fins). */
+function ScopePicker({ narrowing, scope, projects, apexes, onNarrowing, onChange }: {
+  narrowing: boolean
+  scope: CloudScope
+  projects: readonly string[]
+  apexes: readonly string[]
+  onNarrowing: (narrowing: boolean) => void
+  onChange: (scope: CloudScope) => void
+}) {
+  const chosenProjects = scope.projects ?? []
+  const chosenApexes = scope.apexes ?? []
+  const projectNames = [...new Set([...projects, ...chosenProjects])].sort((a, b) => a.localeCompare(b))
+  const apexNames = [...new Set([...apexes, ...chosenApexes])].sort((a, b) => a.localeCompare(b))
+  const toggled = (list: readonly string[], name: string) => (list.includes(name) ? list.filter((each) => each !== name) : [...list, name])
+  const set = (next: { projects: readonly string[]; apexes: readonly string[] }) => {
+    const scope: CloudScope = {}
+    if (next.projects.length) scope.projects = [...next.projects]
+    if (next.apexes.length) scope.apexes = [...next.apexes]
+    onChange(scope)
   }
   return (
     <>
       <Segmented
         label="Who may use it"
-        value={scope.kind}
-        options={[{ value: "project", label: `Every Thread in ${project}` }, { value: "apexes", label: "Only some Apexes" }]}
-        onChange={(kind) => onChange(kind === "project" ? { kind: "project" } : { kind: "apexes", apexes: chosen })}
+        value={narrowing ? "some" : "everyone"}
+        options={[{ value: "everyone", label: "Everyone in the account" }, { value: "some", label: "Only some projects or Apexes" }]}
+        onChange={(value) => onNarrowing(value === "some")}
       />
-      {scope.kind === "apexes" ? (
-        names.length ? (
-          <div className="flex flex-col gap-1.5" data-cloud-scope-apexes>
-            {names.map((name) => (
-              <label key={name} className="flex items-center gap-2 text-ui">
-                <Check label={name} checked={chosen.includes(name)} onChange={() => toggle(name)} />
-                {name}
-              </label>
-            ))}
-            <p className="text-label text-faint">These Apexes and the Fins they start. Other Threads in {project} get no credentials.</p>
-          </div>
-        ) : (
-          <p className="text-label text-faint">No Apexes yet. Start one, and it can be chosen here.</p>
-        )
-      ) : null}
+      {narrowing ? (
+        <div className="flex flex-col gap-3" data-cloud-scope-narrowing>
+          <Choices
+            title="Projects"
+            empty="No projects on GitHub yet. Start a Thread in one, and it can be chosen here."
+            names={projectNames}
+            chosen={chosenProjects}
+            mono
+            onToggle={(name) => set({ projects: toggled(chosenProjects, name), apexes: chosenApexes })}
+          />
+          <Choices
+            title="Apexes"
+            empty="No Apexes yet. Start one, and it can be chosen here."
+            names={apexNames}
+            chosen={chosenApexes}
+            onToggle={(name) => set({ projects: chosenProjects, apexes: toggled(chosenApexes, name) })}
+          />
+          <p className="text-label leading-relaxed text-faint">
+            {narrowed(scope)
+              ? "Threads in the projects chosen, and the Apexes chosen with the Fins they start; both, when both are chosen. Other Threads get no credentials for it."
+              : "Choose a project or an Apex at least."}
+          </p>
+        </div>
+      ) : (
+        <p className="text-label leading-relaxed text-faint">Every cloud Thread, Apex and Fin in your account, in any project. A connection narrowed to a project is used there instead.</p>
+      )}
     </>
+  )
+}
+
+function Choices({ title, empty, names, chosen, mono, onToggle }: { title: string; empty: string; names: readonly string[]; chosen: readonly string[]; mono?: boolean; onToggle: (name: string) => void }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-label text-muted-foreground">{title}</span>
+      {names.length ? (
+        names.map((name) => (
+          <label key={name} className={cn("flex items-center gap-2 text-ui", mono && "font-mono")}>
+            <Check label={name} checked={chosen.includes(name)} onChange={() => onToggle(name)} />
+            <span className="min-w-0 truncate">{name}</span>
+          </label>
+        ))
+      ) : (
+        <p className="text-label text-faint">{empty}</p>
+      )}
+    </div>
   )
 }
 
@@ -417,7 +484,7 @@ function Code({ text, note, file }: { text: string; note?: string; file?: string
   return (
     <div className="flex flex-col gap-1.5">
       <div className="relative bg-raised">
-        <pre data-cloud-code className="max-h-72 overflow-auto px-3 py-2.5 pr-28 font-mono text-label leading-relaxed whitespace-pre text-foreground">{text}</pre>
+        <pre data-cloud-code className="max-h-72 overflow-auto px-3 pt-8 pb-2.5 font-mono text-label leading-relaxed whitespace-pre text-foreground">{text}</pre>
         <span className="absolute top-1 right-1 flex items-center gap-0.5 bg-raised">
           {file ? <Action size="xs" className="text-muted-foreground" onClick={download}>Download</Action> : null}
           <Action size="xs" className="text-muted-foreground" onClick={() => copy(text, "Copied")}>Copy</Action>

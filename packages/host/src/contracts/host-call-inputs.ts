@@ -106,6 +106,58 @@ const sharedInput2 = () =>
     asOf: z.number().int().nonnegative().max(8_640_000_000_000_000).optional(),
   })
 const sharedInput3 = () =>
+  z.union([
+    z.object({
+      kind: z.literal("aws"),
+      roleArn: z.string(),
+      scope: z.object({
+        projects: z.array(z.string()).optional(),
+        apexes: z.array(z.string()).optional(),
+      }),
+      region: z.string().optional(),
+    }),
+    z.object({
+      kind: z.literal("gcp"),
+      provider: z.string(),
+      scope: z.object({
+        projects: z.array(z.string()).optional(),
+        apexes: z.array(z.string()).optional(),
+      }),
+      serviceAccount: z.string().optional(),
+      projectId: z.string().optional(),
+    }),
+    z.object({
+      kind: z.literal("azure"),
+      tenantId: z.string(),
+      clientId: z.string(),
+      scope: z.object({
+        projects: z.array(z.string()).optional(),
+        apexes: z.array(z.string()).optional(),
+      }),
+      subscriptionId: z.string().optional(),
+    }),
+    z.object({
+      kind: z.literal("vault"),
+      address: z.string(),
+      role: z.string(),
+      scope: z.object({
+        projects: z.array(z.string()).optional(),
+        apexes: z.array(z.string()).optional(),
+      }),
+      mount: z.string().optional(),
+      namespace: z.string().optional(),
+      audience: z.string().optional(),
+    }),
+    z.object({
+      kind: z.literal("oidc"),
+      audience: z.string(),
+      scope: z.object({
+        projects: z.array(z.string()).optional(),
+        apexes: z.array(z.string()).optional(),
+      }),
+    }),
+  ])
+const sharedInput4 = () =>
   z.object({
     requestId: z.string(),
     expectedText: z.string(),
@@ -116,7 +168,7 @@ const sharedInput3 = () =>
       z.object({ kind: z.literal("resume") }),
     ]),
   })
-const sharedInput4 = () =>
+const sharedInput5 = () =>
   z
     .array(
       z.object({
@@ -146,7 +198,7 @@ const sharedInput4 = () =>
       })
     )
     .max(200)
-const sharedInput5 = () =>
+const sharedInput6 = () =>
   z.union([
     z.object({
       kind: z.literal("create"),
@@ -204,7 +256,7 @@ const sharedInput5 = () =>
     z.object({ kind: z.literal("remove"), entryId: z.string() }),
     z.object({ kind: z.literal("trust"), entryId: z.string() }),
   ])
-const sharedInput6 = () =>
+const sharedInput7 = () =>
   z.union([
     z.object({
       kind: z.literal("agent"),
@@ -1425,99 +1477,11 @@ const inputs = {
   "mako:clear-crashes": () => z.tuple([]),
   "mako:clear-queue": () => z.tuple([]),
   "mako:close-tab": () => z.tuple([z.string()]),
-  "mako:cloud-access": () => z.tuple([z.string().optional()]),
-  "mako:cloud-access-remove": () =>
-    z.tuple([
-      z.string(),
-      z.union([
-        z.literal("aws"),
-        z.literal("gcp"),
-        z.literal("azure"),
-        z.literal("vault"),
-        z.literal("oidc"),
-      ]),
-    ]),
-  "mako:cloud-access-save": () =>
-    z.tuple([
-      z.string(),
-      z.union([
-        z.object({
-          kind: z.literal("aws"),
-          roleArn: z.string(),
-          scope: z.union([
-            z.object({ kind: z.literal("project") }),
-            z.object({
-              kind: z.literal("apexes"),
-              apexes: z.array(z.string()),
-            }),
-          ]),
-          region: z.string().optional(),
-        }),
-        z.object({
-          kind: z.literal("gcp"),
-          provider: z.string(),
-          scope: z.union([
-            z.object({ kind: z.literal("project") }),
-            z.object({
-              kind: z.literal("apexes"),
-              apexes: z.array(z.string()),
-            }),
-          ]),
-          serviceAccount: z.string().optional(),
-          projectId: z.string().optional(),
-        }),
-        z.object({
-          kind: z.literal("azure"),
-          tenantId: z.string(),
-          clientId: z.string(),
-          scope: z.union([
-            z.object({ kind: z.literal("project") }),
-            z.object({
-              kind: z.literal("apexes"),
-              apexes: z.array(z.string()),
-            }),
-          ]),
-          subscriptionId: z.string().optional(),
-        }),
-        z.object({
-          kind: z.literal("vault"),
-          address: z.string(),
-          role: z.string(),
-          scope: z.union([
-            z.object({ kind: z.literal("project") }),
-            z.object({
-              kind: z.literal("apexes"),
-              apexes: z.array(z.string()),
-            }),
-          ]),
-          mount: z.string().optional(),
-          namespace: z.string().optional(),
-          audience: z.string().optional(),
-        }),
-        z.object({
-          kind: z.literal("oidc"),
-          audience: z.string(),
-          scope: z.union([
-            z.object({ kind: z.literal("project") }),
-            z.object({
-              kind: z.literal("apexes"),
-              apexes: z.array(z.string()),
-            }),
-          ]),
-        }),
-      ]),
-    ]),
-  "mako:cloud-access-test": () =>
-    z.tuple([
-      z.string(),
-      z.union([
-        z.literal("aws"),
-        z.literal("gcp"),
-        z.literal("azure"),
-        z.literal("vault"),
-        z.literal("oidc"),
-      ]),
-    ]),
+  "mako:cloud-access": () => z.tuple([]),
+  "mako:cloud-access-connect": () => z.tuple([sharedInput3()]),
+  "mako:cloud-access-remove": () => z.tuple([z.string()]),
+  "mako:cloud-access-save": () => z.tuple([z.string(), sharedInput3()]),
+  "mako:cloud-access-test": () => z.tuple([z.string(), z.string().optional()]),
   "mako:cloud-account": () => z.tuple([]),
   "mako:cloud-browser-session-end": () => z.tuple([z.string()]),
   "mako:cloud-browser-sessions": () => z.tuple([]),
@@ -2119,7 +2083,7 @@ const inputs = {
       }),
     ]),
   "mako:live-earlier": () => z.tuple([z.string()]),
-  "mako:live-edit-queued": () => z.tuple([z.string(), sharedInput3()]),
+  "mako:live-edit-queued": () => z.tuple([z.string(), sharedInput4()]),
   "mako:live-files-find": () =>
     z.tuple([z.string(), z.string(), z.number().optional()]),
   "mako:live-files-folders": () =>
@@ -2708,7 +2672,7 @@ const inputs = {
       z.string(),
       z.object({ context: z.number().optional() }).optional(),
     ]),
-  "mako:live-turn-media": () => z.tuple([z.string(), sharedInput4()]),
+  "mako:live-turn-media": () => z.tuple([z.string(), sharedInput5()]),
   "mako:live-turn-undo": () =>
     z.tuple([
       z.string(),
@@ -3088,7 +3052,7 @@ const inputs = {
         ]),
         cwd: z.string(),
       }),
-      sharedInput5(),
+      sharedInput6(),
       z.union([z.null(), z.string()]),
     ]),
   "mako:native-authoring-catalog": () => z.tuple([]),
@@ -3103,7 +3067,7 @@ const inputs = {
         ]),
         cwd: z.string(),
       }),
-      sharedInput5(),
+      sharedInput6(),
     ]),
   "mako:native-authoring-view": () =>
     z.tuple([
@@ -3118,7 +3082,7 @@ const inputs = {
       }),
     ]),
   "mako:native-dismiss": () => z.tuple([z.string()]),
-  "mako:native-edit-queued": () => z.tuple([sharedInput3()]),
+  "mako:native-edit-queued": () => z.tuple([sharedInput4()]),
   "mako:native-receipt": () => z.tuple([z.string()]),
   "mako:native-requests": () => z.tuple([]),
   "mako:native-routing": () => z.tuple([]),
@@ -3303,7 +3267,7 @@ const inputs = {
   "mako:rerun-checks": () => z.tuple([]),
   "mako:resolve-file-references": () =>
     z.tuple([sharedInput2(), z.array(z.string().min(1).max(4_096)).max(400)]),
-  "mako:resolve-turn-media": () => z.tuple([sharedInput4()]),
+  "mako:resolve-turn-media": () => z.tuple([sharedInput5()]),
   "mako:restart-client": () => z.tuple([]),
   "mako:restore-version": () => z.tuple([z.string(), z.number()]),
   "mako:reveal": () => z.tuple([z.string()]),
@@ -3439,7 +3403,7 @@ const inputs = {
     ]),
   "mako:simulators-act": () =>
     z.tuple([
-      sharedInput6(),
+      sharedInput7(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -3500,10 +3464,10 @@ const inputs = {
         ]),
       }),
     ]),
-  "mako:simulators-list": () => z.tuple([sharedInput6()]),
+  "mako:simulators-list": () => z.tuple([sharedInput7()]),
   "mako:simulators-open": () =>
     z.tuple([
-      sharedInput6(),
+      sharedInput7(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -3512,7 +3476,7 @@ const inputs = {
     ]),
   "mako:simulators-read": () =>
     z.tuple([
-      sharedInput6(),
+      sharedInput7(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -3526,7 +3490,7 @@ const inputs = {
     ]),
   "mako:simulators-record": () =>
     z.tuple([
-      sharedInput6(),
+      sharedInput7(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -3535,12 +3499,12 @@ const inputs = {
     ]),
   "mako:simulators-release": () =>
     z.tuple([
-      sharedInput6(),
+      sharedInput7(),
       z.object({ simulator: z.string(), host: z.string() }),
     ]),
   "mako:simulators-shot": () =>
     z.tuple([
-      sharedInput6(),
+      sharedInput7(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -3549,7 +3513,7 @@ const inputs = {
     ]),
   "mako:simulators-watch": () =>
     z.tuple([
-      sharedInput6(),
+      sharedInput7(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -4193,6 +4157,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:clear-queue", "workspaces"],
   ["mako:close-tab", "workspaces"],
   ["mako:cloud-access", "usage"],
+  ["mako:cloud-access-connect", "usage"],
   ["mako:cloud-access-remove", "usage"],
   ["mako:cloud-access-save", "usage"],
   ["mako:cloud-access-test", "usage"],
