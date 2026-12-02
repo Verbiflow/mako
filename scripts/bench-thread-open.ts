@@ -6,6 +6,9 @@ import { performance } from "node:perf_hooks"
 import { parseArgs } from "node:util"
 import { z } from "zod"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import type { LiveHistoryChunk, LiveHistorySnapshot } from "@mako/host/contracts/live-history"
+import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { namedWork } from "@mako/host/base/event-loop"
 import { followHostLog } from "@mako/host/base/host-log"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
@@ -26,8 +29,17 @@ import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts
  * `--mode open` (the default) opens each Thread alone, one after another, as a person does at rest: the time to the
  * window's first answer (its newest page) and to the whole history read and merged. `--mode startup` plays a host
  * starting: every conversation read in for its own work at once (as resuming Fins and a restart's turns do) while a
- * window opens each, and says when each window was answered and when every history was whole. Each run starts from
- * fresh copies of the journals. `--cpu-prof <dir>` writes the daemon's and this process's CPU profiles there.
+ * window opens each, and says when each window was answered and when every history was whole; the Thread in front
+ * (`--front <id>`, else the first) opens first, as the window the person looks at asks first. `--windows-after <ms>`
+ * opens the windows that long after the read-ins begin: on the person's Mac the host read its Fins in 11 s before its
+ * windows asked (2026-12-02); 0, the default, opens them at once. Each run starts from
+ * fresh copies of the journals. `--cpu-prof <dir>` writes the daemon's CPU profile there.
+ *
+ * `--reader` opens each window as the app's does (`mako:live-read`, `LiveHistoryReader.read`): a conversation nothing
+ * holds in memory is read where its journal lies, its newest page alone, and nothing more is read until it pages back.
+ *
+ * Run it as the app loads the host (`node scripts/run-as-built.mjs`, which `npm run bench:thread-open` does), after
+ * building the packages: under `tsx` the host's journal readers start slowly or not at all, and the windows wait on that.
  */
 const { values } = parseArgs({
   options: {
@@ -37,6 +49,9 @@ const { values } = parseArgs({
     mode: { type: "string", default: "open" },
     daemon: { type: "string" },
     "cpu-prof": { type: "string" },
+    front: { type: "string" },
+    reader: { type: "boolean", default: false },
+    "windows-after": { type: "string", default: "0" },
     keep: { type: "boolean", default: false },
   },
 })
@@ -47,7 +62,11 @@ const root = mkdtempSync(join(tmpdir(), "mako-bench-thread-open-"))
 const conversations = join(root, "conversations")
 cpSync(resolve(values.conversations), conversations, { recursive: true })
 const journals = (dir: string) => readdirSync(dir).filter((name) => name.endsWith(".sqlite")).map((name) => name.slice(0, -".sqlite".length))
-const ids = journals(conversations)
+const listed = journals(conversations)
+// The Thread in front first: the window the person looks at asks before the others.
+const frontId = values.front ? listed.find((id) => id.startsWith(values.front!)) : listed[0]
+if (values.front && !frontId) throw new Error(`no conversation ${values.front} among ${values.conversations}`)
+const ids = frontId ? [frontId, ...listed.filter((id) => id !== frontId)] : listed
 // Conversations read in for their own work alone (`--background`): no window opens them.
 const background = values.background ? journals(resolve(values.background)) : []
 if (values.background) cpSync(resolve(values.background), conversations, { recursive: true })
@@ -119,9 +138,25 @@ try {
     work,
   })
   const conversationsLive = live
+  const history = new LiveHistoryReader((path, before) => reader.page(path, before), undefined, undefined, (id) => conversationsLive.held(id), (key, id) => conversationsLive.coldViewReleased(key, id))
+  /** A window's read of conversation `id`, as `mako:live-read` answers one: its parts joined. */
+  const windowRead = async (id: string): Promise<LiveSnapshot | null> => {
+    const snapshot = () => conversationsLive.windowSnapshot(id)
+    let part: LiveHistoryChunk = await history.read(id, { kind: "snapshot" }, snapshot, () => conversationsLive.coldView(id))
+    const pieces = [part.data]
+    while (part.next !== null) {
+      part = await history.read(id, { kind: "part", record: part.record, offset: part.next }, snapshot)
+      pieces.push(part.data)
+    }
+    // SAFETY: a snapshot read's parts are the JSON of the snapshot the reader answered.
+    const read = JSON.parse(pieces.join("")) as LiveHistorySnapshot
+    return read && !("kind" in read) ? read : null
+  }
   const whole = (id: string) => {
     if (reads.has(id)) return true
     const snapshot = conversationsLive.held(id)
+    // Read cold, a window reads nothing more of its history until it pages back.
+    if (values.reader && !snapshot) return true
     return Boolean(snapshot && (!snapshot.baseSource || (snapshot.base && !snapshot.base.hasEarlier) || snapshot.historyFailure))
   }
   const until = async (done: () => boolean, ms = 600_000) => {
@@ -132,24 +167,30 @@ try {
     }
     return true
   }
-  const rows: { id: string; harness: string; entries: number; firstMs: number; wholeMs: number }[] = []
+  const rows: { id: string; harness: string; entries: number; firstMs: number; wholeMs: number; front?: true }[] = []
   const open = async (id: string, from: number) => {
     opened.add(id)
-    const snapshot = await work.run("mako:live-read", () => conversationsLive.windowSnapshot(id))
+    const snapshot = await work.run("mako:live-read", () => (values.reader ? windowRead(id) : conversationsLive.windowSnapshot(id)))
     const firstMs = performance.now() - from
     if (!snapshot) say(`  ${id.slice(0, 8)} couldn't be read in`)
     else if (!(await until(() => whole(id), 120_000))) {
       const held = conversationsLive.held(id)
       say(`  ${id.slice(0, 8)} never whole: base ${held?.base ? `${held.base.entries.length} hasEarlier=${held.base.hasEarlier}` : "none"} source=${held?.baseSource?.path} failure=${held?.historyFailure}`)
     }
-    rows.push({ id: id.slice(0, 8), harness: snapshot?.session.harness ?? "?", entries: reads.get(id)?.entries ?? conversationsLive.held(id)?.base?.entries.length ?? 0, firstMs: Math.round(firstMs), wholeMs: Math.round(performance.now() - from) })
+    rows.push({ id: id.slice(0, 8), harness: snapshot?.session.harness ?? "?", entries: reads.get(id)?.entries ?? conversationsLive.held(id)?.base?.entries.length ?? 0, firstMs: Math.round(firstMs), wholeMs: Math.round(performance.now() - from), ...id === frontId && { front: true as const } })
     say(`  ${JSON.stringify(rows.at(-1))}`)
   }
-  const began = performance.now()
+  let began = performance.now()
   if (values.mode === "startup") {
     // Read in for their own work, as a starting host does (`readIn`), while a window opens each.
     const bookkeeping = conversationsLive.readIn([...background, ...ids], "read in Fins to resume")
-    await Promise.all(ids.map((id) => open(id, began)))
+    const after = Number(values["windows-after"])
+    if (after > 0) {
+      await new Promise((resolve) => setTimeout(resolve, after))
+      began = performance.now()
+    }
+    const opening = began
+    await Promise.all(ids.map((id) => open(id, opening)))
     await bookkeeping
   } else {
     for (const id of ids) await open(id, performance.now())
@@ -157,7 +198,8 @@ try {
   const total = Math.round(performance.now() - began)
   for (const row of rows.sort((a, b) => a.wholeMs - b.wholeMs)) console.log(JSON.stringify(row))
   const firsts = rows.map((row) => row.firstMs).sort((a, b) => a - b)
-  console.log(JSON.stringify({ mode: values.mode, threads: rows.length, totalMs: total, firstP50: firsts[Math.floor(firsts.length / 2)], firstMax: firsts.at(-1), historyReads: readLines, pagesAsked: pages, background: background.length }))
+  const front = rows.find((row) => row.front)
+  console.log(JSON.stringify({ mode: values.mode, threads: rows.length, totalMs: total, frontFirst: front?.firstMs, firstP50: firsts[Math.floor(firsts.length / 2)], firstMax: firsts.at(-1), historyReads: readLines, pagesAsked: pages, background: background.length }))
 } finally {
   await live?.stop().catch(() => undefined)
   client?.close()

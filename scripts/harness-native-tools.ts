@@ -16,6 +16,7 @@ import { acpClientCapabilities, type ProviderAcpSource } from "@mako/host/harnes
 import { claudeSdkOptions } from "@mako/host/harnesses/claude/sdk-options"
 import { resolveCodexExecutable } from "@mako/host/harnesses/codex/executable"
 import { CODEX_CLIENT_CAPABILITIES, codexCollaborationMode, codexInteractiveConfig } from "@mako/host/harnesses/codex/settings"
+import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { createDevinAcpSource } from "@mako/host/harnesses/devin/acp"
 import { devinExecutable } from "@mako/host/harnesses/devin/executable"
 import { createGrokAcpSource } from "@mako/host/harnesses/grok/acp"
@@ -34,7 +35,7 @@ import {
 } from "./native-tools.ts"
 import { RpcMessage, rpcPeer, sandboxed as sandboxedIn, stop, strayStores, type Sandbox } from "./harness-sandbox.ts"
 import { warmUpAnswer, webSocket } from "./scripted-model.ts"
-import { connectMessage, requestEncoding, windsurfTools } from "./scripted-windsurf.ts"
+import { connectMessage, modelConfigs, requestEncoding, windsurfTools } from "./scripted-windsurf.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
 const nativeStores = new NativeStores(false)
@@ -115,10 +116,13 @@ function requestTools(body: RequestBody): unknown[] | undefined {
 }
 
 const Grouped = z.object({ tools: z.array(z.unknown()) }).loose()
-/** Tools counted inside the namespace groups that hold them. */
+/** Gemini's tools entry: one object holding every function the model may call. */
+const GeminiTools = z.object({ functionDeclarations: z.array(z.unknown()) }).loose()
+/** Tools counted inside the namespace groups (or Gemini's declaration lists) that hold them. */
 const leafCount = (tools: unknown[]): number => tools.reduce<number>((count, tool) => {
   const group = Grouped.safeParse(tool)
-  return count + (group.success ? leafCount(group.data.tools) : 1)
+  const declared = GeminiTools.safeParse(tool)
+  return count + (group.success ? leafCount(group.data.tools) : declared.success ? declared.data.functionDeclarations.length : 1)
 }, 0)
 
 /** A request's path and shape, without its content. */
@@ -369,6 +373,8 @@ async function acpCapture(input: {
   env: NodeJS.ProcessEnv
   cwd: string
   mode?: string
+  /** The auth method the launch names (`authenticateWith`), called as Mako's ACP engine calls it before a session. */
+  authenticate?: string
   endpoint: ModelEndpoint
 }): Promise<unknown[]> {
   const executable = resolveExecutable(input.command, input.env)
@@ -382,6 +388,7 @@ async function acpCapture(input: {
   })
   try {
     await peer.call("initialize", { protocolVersion: 1, clientCapabilities: JsonFields.parse(acpClientCapabilities(input.source)) })
+    if (input.authenticate) await peer.call("authenticate", { methodId: input.authenticate })
     const session = z.object({ sessionId: z.string() }).parse(await peer.call("session/new", { cwd: input.cwd, mcpServers: [] }))
     if (input.mode) await peer.call("session/set_mode", { sessionId: session.sessionId, modeId: input.mode })
     void peer.call("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text: "hi" }] }).catch(() => {})
@@ -444,7 +451,8 @@ async function windsurfEndpoint(): Promise<ModelEndpoint> {
       const method = path.split("/").pop() ?? ""
       if (answered.has(method)) {
         response.writeHead(200, { "content-type": "application/proto" })
-        return void response.end()
+        // The model catalog names the stand-in's one model: Devin 3000.16.11 sends no model request without one.
+        return void response.end(method === "GetCliModelConfigs" ? modelConfigs() : undefined)
       }
       const body = Buffer.concat(chunks)
       if (keepDir) void mkdir(keepDir, { recursive: true }).then(() => writeFile(join(keepDir, `${String(++kept).padStart(3, "0")}-${method}.bin`), body))
@@ -517,6 +525,40 @@ async function devinDefinitions(): Promise<Captures> {
   }
   const unoffered = withheld.length ? `; not ${withheld.join(", ")}, which Devin offers only to an account whose settings allow it` : ""
   return { version, source: `the tools in Devin's GetChatMessage request to a stand-in Windsurf API, devin acp launched as Mako's ACP source launches it, once per Mako mode and as a lead (nativeSpawnsOff)${unoffered}`, configurations }
+}
+
+const GeminiDeclaration = z.object({ name: z.string(), description: z.string().optional(), parameters: z.unknown().optional(), parametersJsonSchema: z.unknown().optional() }).loose()
+
+/**
+ * Antigravity's tools as agy declares them to Gemini: `agy acp` launched as Mako's ACP source launches it with a key
+ * (`authenticateWith`), its Gemini API pointed at the capture endpoint (`GOOGLE_GEMINI_BASE_URL`), and the first
+ * request's `functionDeclarations` read as function tools. Its modes offer the same tools, so one configuration.
+ */
+async function antigravityDefinitions(): Promise<Captures> {
+  const executable = resolveExecutable("agy", process.env)
+  if (!executable) throw new Error("Antigravity (agy) is not installed")
+  const version = /\d+(?:\.\d+)+/.exec((await run(executable, ["--version"])).stdout)?.[0]
+  if (!version) throw new Error("agy reported no version")
+  const configuration = await sandboxed("antigravity", async (sandbox): Promise<Configuration> => {
+    const endpoint = await modelEndpoint()
+    try {
+      // A made-up key and file storage: agy reads no keychain item, signs in to nothing and doesn't update itself.
+      const env: NodeJS.ProcessEnv = {
+        ...sandbox.env, GEMINI_API_KEY: CAPTURE_KEY, GOOGLE_GEMINI_BASE_URL: endpoint.url,
+        AGY_ACP_FORCE_FILE_STORAGE: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+      }
+      const launch = await antigravityAcp.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: antigravityAcp.access?.default })
+      if (!launch) throw new Error("Antigravity's ACP source declined to launch")
+      const tools = await acpCapture({ harness: "Antigravity", source: antigravityAcp, command: launch.command, args: launch.args, env, cwd: sandbox.project, authenticate: launch.authenticateWith, endpoint })
+      const declarations = tools.flatMap((tool) => GeminiTools.safeParse(tool).data?.functionDeclarations ?? [])
+        .map((declaration) => GeminiDeclaration.parse(declaration))
+        .map(({ name, description, parameters, parametersJsonSchema }) => ({ type: "function", function: { name, description, parameters: parametersJsonSchema ?? parameters } }))
+      return { name: "default", tools: definedTools("chat", declarations, sandbox.scrub) }
+    } finally {
+      await endpoint.close()
+    }
+  })
+  return { version, source: "The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint.", configurations: [configuration] }
 }
 
 type OpenCodeApi = Awaited<ReturnType<typeof startOpenCodeApi>>
@@ -640,6 +682,7 @@ async function cursorDefinitions(): Promise<Captures> {
 }
 
 const CAPTURES = new Map([
+  ["antigravity", antigravityDefinitions],
   ["claude", claudeDefinitions],
   ["codex", codexDefinitions],
   ["cursor", cursorDefinitions],

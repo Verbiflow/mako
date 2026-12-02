@@ -9,6 +9,7 @@ import { z } from "zod"
 import { EntrySchema, type Entry, type EntryOf } from "./entries.js"
 import type { UnreadIndex } from "./unread-index.js"
 import type { ZstdFrames } from "./zstd-frames.js"
+import type { HeldRedaction } from "./held-redaction.js"
 import { inSlices, type Steps } from "./slices.js"
 import { entryChars, trimToolOutput, VIEWER_PAGE, type Thread, type ThreadPageOptions, type ThreadTail } from "./format.js"
 import type { ResumePoint } from "./jsonl.js"
@@ -784,4 +785,28 @@ export class ViewCache {
 
 function* unreadOf(entries: Iterable<Entry>): Generator<EntryOf<"unread">> {
   for (const entry of entries) if (entry.type === "unread") yield entry
+}
+
+/**
+ * `view` with the values held on this computer hidden as their names in every entry it gives (`HeldRedaction.hide`):
+ * what a reading copy writes, which the account takes. `view` itself when nothing is held.
+ */
+export function hiddenView(view: SessionView, redaction: HeldRedaction | null): SessionView {
+  if (!redaction) return view
+  const hide = <T>(value: T): T => redaction.hide(value)
+  return {
+    get ref() { return view.ref },
+    get checkpoint() { return view.checkpoint },
+    get unread() { return view.unread },
+    get resume() { return view.resume },
+    get total() { return view.total },
+    get chars() { return view.chars },
+    get translator() { return view.translator },
+    page: (before, limit, options) => hide(view.page(before, limit, options)),
+    entry: (id) => hide(view.entry(id)),
+    at: (index) => hide(view.at(index)),
+    entries: (from) => hide(view.entries(from)),
+    json: async (start, end, frames) => (await view.json(start, end, frames)).map((line) => redaction.hideJson(line) ?? line),
+    thread: () => hide(view.thread()),
+  }
 }

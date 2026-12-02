@@ -7,9 +7,10 @@ import { exclusiveTokens, type HarnessTokens } from "./tokens.js"
 import { defineVocabulary } from "./vocabulary.js"
 import { DIRECT_MESSAGES, SETUP_NOTICES } from "../stream-merge.js"
 
-const checked = { version: "1.5.15", on: "2026-11-23", against: "The official agy ACP worker's Gemini request, session/new response and saved conversation." }
+const checked = { version: "1.5.22", on: "2026-12-02", against: "The official agy ACP worker's Gemini request (native-tools/antigravity-1.5.22.json: 1.5.22 adds update_steps and run_command's NotificationTimeoutSeconds, lets edit_file take several Edits, and makes the actions of manage_task, manage_subagents and swarm, and invoke_subagent's Model, enums), session/new response and saved conversation (the text-reply pair), first read on 1.5.15." }
 export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
   harness: "antigravity", checked, mcp: [],
+  unknownByName: "agy's arguments are its own (`DurationSeconds`, `TaskId`, `Action`), so the first of them says nothing of a tool Mako doesn't know.",
   // agy names its arguments in its own case (`Path`, `CommandLine`); a call's line reads them through `keys`.
   tools: {
     read_file: { kind: "read", keys: { path: ["Path"] } },
@@ -17,7 +18,9 @@ export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
     // Lists, reads, writes to and kills the conversation's background tasks (commands that outlived their wait, timers).
     manage_task: { kind: "agents", label: "Background tasks", keys: { description: ["TaskId", "Action"] } },
     send_message: { kind: "agent-message", keys: { prompt: ["Message"] } },
-    schedule: { kind: "other", label: "Timer", keys: { description: ["Prompt", "CronExpression"] } },
+    // A one-shot timer (`DurationSeconds`, fired early by `TimerCondition`, a background task ending) or a recurring one
+    // (`CronExpression`) that wakes the agent with `Prompt`: its row says how long it waits, for what, then the prompt.
+    schedule: { kind: "wait", label: "Timer", keys: { description: ["Prompt"] } },
     invoke_subagent: { kind: "agent", keys: { description: ["Role"], prompt: ["Prompt"] } },
     define_subagent: { kind: "agents", label: "Define agent", keys: { description: ["Name"] } },
     manage_subagents: { kind: "agents", keys: { description: ["Action"] } },
@@ -27,8 +30,8 @@ export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
     run_workflow: { kind: "code", label: "Workflow", keys: { description: ["Description"], code: ["Script"], path: ["ScriptPath"] } },
     swarm: { kind: "agents", label: "Swarm", keys: { description: ["name", "title", "action"] } },
     ask_question: { kind: "question" },
-    // The live checklist, drawn as the plan it is (`ANTIGRAVITY_ACP_HOOKS.restated`, `agyStepEntries`).
-    update_steps: { kind: "todo", unlisted: "agy 1.5.19 added it; the recorded definitions are 1.5.15's." },
+    // The live checklist, drawn as the plan it is (`ANTIGRAVITY_ACP_HOOKS.restated`, `agyStepEntries`); agy 1.5.19 added it.
+    update_steps: { kind: "todo" },
   },
   lacks: { search: "It defines no search tool: the agent searches files with grep or rg through run_command." },
   concepts: {

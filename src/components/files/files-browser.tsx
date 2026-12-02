@@ -206,7 +206,7 @@ export function FilesBrowser({ source, open, onOpenChange, active, onOpenFile, o
   return (
     <div className={cn("files-browser flex h-full min-h-0 flex-col", touch && "files-touch", className)}>
       <div className="shrink-0 px-2 pt-2 pb-1.5">
-        <label className="files-field relative flex h-8 items-center gap-2 bg-raised px-2.5 text-faint focus-within:text-muted-foreground">
+        <label className="files-field relative flex h-7 items-center gap-2 bg-fill-hover px-2.5 text-faint focus-within:text-muted-foreground [.files-touch_&]:h-8">
           <SearchIcon className="size-3.5 shrink-0" aria-hidden />
           <input
             ref={field}
@@ -224,7 +224,7 @@ export function FilesBrowser({ source, open, onOpenChange, active, onOpenFile, o
             placeholder={placeholder}
             aria-label="Search files by name and contents"
             aria-controls="files-rows"
-            className="h-full min-w-0 flex-1 bg-transparent text-ui text-foreground placeholder:text-faint focus:outline-none"
+            className="h-full min-w-0 flex-1 bg-transparent text-row text-foreground placeholder:text-faint focus:outline-none [.files-touch_&]:text-ui"
           />
           {query ? (
             <button type="button" aria-label="Clear the search" onClick={() => { setQuery(""); field.current?.focus() }} className="pressable -mr-1 flex size-6 items-center justify-center text-faint hover:text-foreground">
@@ -358,7 +358,7 @@ const RowView = memo(function RowView({ row, query, cursor, active, onPress, onP
           <ChevronRightIcon aria-hidden className={cn("files-chevron size-3 shrink-0 text-faint", row.open && "rotate-90")} />
           <FileIcon path={row.path} folder open={row.open} className="size-3.5 text-faint" />
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
-            <span className="min-w-0 truncate text-ui text-foreground/90">{row.name}</span>
+            <span className="min-w-0 truncate text-row text-foreground/90 [.files-touch_&]:text-ui">{row.name}</span>
             {row.changed ? <Changed /> : null}
           </span>
         </>
@@ -367,7 +367,7 @@ const RowView = memo(function RowView({ row, query, cursor, active, onPress, onP
           <span className="w-3 shrink-0" />
           <FileIcon path={row.path} className="files-icon size-3.5" />
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
-            <span className="files-name min-w-0 truncate text-ui">{row.name}</span>
+            <span className="files-name min-w-0 truncate text-row [.files-touch_&]:text-ui">{row.name}</span>
             {row.changed ? <Changed /> : null}
           </span>
         </>
@@ -412,7 +412,7 @@ function PathLabel({ path }: { path: string }) {
   const slash = path.lastIndexOf("/")
   return (
     <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-      <span className="files-name shrink-0 truncate text-ui">{path.slice(slash + 1)}</span>
+      <span className="files-name shrink-0 truncate text-row [.files-touch_&]:text-ui">{path.slice(slash + 1)}</span>
       {/* rtl truncates from the left, keeping the nearest folders. */}
       <span className="min-w-0 truncate text-label text-faint" dir="rtl">
         <bdi>{slash > 0 ? path.slice(0, slash) : ""}</bdi>
@@ -429,7 +429,7 @@ function NameHit({ hit }: { hit: Pick<FileFindHit, "path" | "at"> }) {
     <>
       <FileIcon path={hit.path} className="files-icon size-3.5" />
       <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-        <span className="files-name shrink-0 truncate text-ui">
+        <span className="files-name shrink-0 truncate text-row [.files-touch_&]:text-ui">
           <Letters text={hit.path} from={slash + 1} to={hit.path.length} at={at} />
         </span>
         <span className="min-w-0 truncate text-label text-faint" dir="rtl">

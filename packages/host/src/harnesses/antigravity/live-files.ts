@@ -3,7 +3,9 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 import { z } from "zod"
-import { agyApiError, agyDataDirectory, agyErrorWords } from "@mako/sessions"
+import { agyApiError, agyCallSteps, agyDataDirectory, agyErrorWords } from "@mako/sessions"
+import { agyCommandOutput } from "@mako/sessions/harnesses"
+import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import type { NativeActivityObservation } from "../../contracts/native-activity.js"
 import type { AcpLiveFiles, AcpLiveReading } from "../acp-source.js"
 
@@ -15,10 +17,17 @@ import type { AcpLiveFiles, AcpLiveReading } from "../acp-source.js"
  *   (agy 1.5.22, scripted endpoint, 2026-12-02), 8 refusals of 503 were 141 s before it gave up. Each retry is one
  *   line of the session's process log (`<data>/log/acp-*-<pid>.log`): `run.go:308] Run: attempt 2 failed (Error 429,
  *   Message: …, Status: RESOURCE_EXHAUSTED, Details: […]), retrying in 39.08s`.
- * - The output of a command still running. `run_command` waits `WaitMsBeforeAsync` and then leaves the command
- *   running in the background, and its call says nothing until the command ends: its output so far is the file
- *   `<data>/brain/<session>/.system_generated/tasks/task-<n>.log`, made when it goes to the background and appended
- *   to as it prints. A foreground command that ends within its wait has no file.
+ * - The output of a command or a workflow still running. `run_command` and `run_workflow` wait `WaitMsBeforeAsync`
+ *   and then leave their work running in the background, and the call says nothing until it ends: its output so far is
+ *   the file `<data>/brain/<session>/.system_generated/tasks/task-<n>.log`, made when it goes to the background and
+ *   appended to as it prints (a workflow's `log()` lines and its agents' starts and answers). A foreground command that
+ *   ends within its wait has no file.
+ * - What a timer waits on. `schedule` with a `TimerCondition` naming a background task (`<session>/task-483`) stays open
+ *   until that task ends or the timer runs out, saying nothing meanwhile: the task's file is what's happening, so it
+ *   is the timer's output so far.
+ * - The result of a web search, a swarm call, a timer or a workflow. Their calls end over ACP with no output at all (agy 1.5.22,
+ *   scripted endpoint, 2026-12-02); what the model read is `<data>/brain/<session>/.system_generated/steps/<idx>/output.txt`,
+ *   where `<idx>` is the conversation's step that ran the call.
  *
  * Reads only what each file added since its last read, at most `TAIL_BYTES` of a command's output.
  */
@@ -30,7 +39,17 @@ const RETRY = /\brun\.go:\d+\] Run: attempt (\d+) failed \((.*)\), retrying in (
 /** A Go duration's unit in ms, as agy's log writes the wait ("39.08s", "500ms", "2m"). */
 const unitMs = (unit: string) => unit === "ms" ? 1 : unit === "s" ? 1_000 : unit === "m" ? 60_000 : 3_600_000
 const TASK = /^task-(\d+)\.log$/
-const RunCommand = z.looseObject({ WaitMsBeforeAsync: z.number().optional() })
+/** A call that goes on in the background once it has run `WaitMsBeforeAsync` (`run_command`, `run_workflow`). */
+const Backgrounding = z.looseObject({ WaitMsBeforeAsync: z.number() })
+const NamedCall = z.looseObject({ name: z.string() })
+/** The calls whose result agy writes only to the step's output file. */
+const FILED_RESULTS = new Set(["search_web", "swarm", "run_workflow", "schedule"])
+/** A timer that ends early when a background task does: `TimerCondition` names it as `<session>/task-<n>`. */
+const TaskTimer = z.looseObject({ TimerCondition: z.string().regex(/(?:^|\/)task-\d+$/) })
+/** How many reads a finished call's result file is looked for before Mako stops looking. */
+const RESULT_READS = 20
+/** The most of a result read: a search's answer and its sources, a workflow's logs. */
+const RESULT_BYTES = 64 * 1024
 
 export interface AgyRetry {
   attempt: number
@@ -55,7 +74,8 @@ export function agyRetry(line: string): AgyRetry | undefined {
   }
 }
 
-interface RunningCall { id: string; startedAt: number; task?: string }
+/** `watches`: a timer showing the task it waits on, whose file is another call's. */
+interface RunningCall { id: string; startedAt: number; task?: string; watches?: true }
 
 export interface AgyLiveFilesInput {
   nativeId: string
@@ -75,10 +95,15 @@ export class AgyLiveFiles implements AcpLiveFiles {
   private readonly offsets = new Map<string, number>()
   /** Running `execute` calls by their id, in the order they started. */
   private readonly running = new Map<string, RunningCall>()
-  /** Each task file's output so far, by file, and the files whose call has ended. */
+  /** Each call's output so far, by call, and the task files whose call has ended. */
   private readonly outputs = new Map<string, string>()
   private readonly ended = new Set<string>()
   private retrying = false
+  /** Finished calls whose result is still to be read, by id: how many reads have looked for it. */
+  private readonly results = new Map<string, number>()
+  /** The conversation's steps already searched for the calls they ran, and the step each call ran in. */
+  private searched = -1
+  private readonly steps = new Map<string, number>()
 
   constructor(input: AgyLiveFilesInput) {
     this.input = input
@@ -91,23 +116,52 @@ export class AgyLiveFiles implements AcpLiveFiles {
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return
     const id = update.toolCallId
     if (update.status === "completed" || update.status === "failed") {
-      const task = this.running.get(id)?.task
-      if (task) this.ended.add(task)
+      const call = this.running.get(id)
+      if (call?.task && !call.watches) this.ended.add(call.task)
       this.running.delete(id)
+      this.outputs.delete(id)
+      this.offsets.delete(id)
+      if (update.status === "completed" && FILED_RESULTS.has(NamedCall.safeParse(update).data?.name ?? "") && !this.results.has(id)) this.results.set(id, 0)
       return
     }
-    if (update.sessionUpdate === "tool_call" && update.kind === "execute" && RunCommand.safeParse(update.rawInput).success && !this.running.has(id))
-      this.running.set(id, { id, startedAt: Date.now() })
+    if (update.sessionUpdate !== "tool_call" || this.running.has(id)) return
+    const timer = NamedCall.safeParse(update).data?.name === "schedule" ? TaskTimer.safeParse(update.rawInput).data : undefined
+    if (timer) this.running.set(id, { id, startedAt: Date.now(), task: `${timer.TimerCondition.split("/").at(-1)}.log`, watches: true })
+    else if (update.kind === "execute" || Backgrounding.safeParse(update.rawInput).success) this.running.set(id, { id, startedAt: Date.now() })
   }
 
   async read(): Promise<AcpLiveReading> {
-    const [activity, outputs] = await Promise.all([this.readLog(), this.running.size ? this.readTasks() : []])
-    return { ...activity !== undefined && { activity }, outputs }
+    const [activity, outputs, results] = await Promise.all([this.readLog(), this.running.size ? this.readTasks() : [], this.results.size ? this.readResults() : []])
+    return { ...activity !== undefined && { activity }, outputs: [...outputs, ...results] }
   }
 
   dispose(): void {
     this.running.clear()
     this.outputs.clear()
+    this.results.clear()
+  }
+
+  /** The result of each finished call agy wrote only to its step's output file, once it's there. */
+  private async readResults(): Promise<{ id: string; output: string }[]> {
+    if ([...this.results.keys()].some((id) => !this.steps.has(id))) {
+      const ran = agyCallSteps({ open: (path) => openReadOnly(path, { timeout: 150 }).database }, join(this.root, "conversations", this.input.nativeId + ".db"), this.searched)
+      for (const { idx, toolId } of ran) {
+        this.steps.set(toolId, idx)
+        this.searched = Math.max(this.searched, idx)
+      }
+    }
+    const outputs: { id: string; output: string }[] = []
+    for (const [id, reads] of this.results) {
+      const step = this.steps.get(id)
+      const text = step === undefined ? undefined : await readAdded(join(this.root, "brain", this.input.nativeId, ".system_generated", "steps", String(step), "output.txt"), 0, RESULT_BYTES)
+      if (text?.text) {
+        this.results.delete(id)
+        this.steps.delete(id)
+        outputs.push({ id, output: agyCommandOutput(text.text).trimEnd() })
+      } else if (reads + 1 >= RESULT_READS) this.results.delete(id)
+      else this.results.set(id, reads + 1)
+    }
+    return outputs
   }
 
   /** The newest retry line agy logged since the last read; `null` once a retry it reported is over (its next line isn't one). */
@@ -174,7 +228,7 @@ export class AgyLiveFiles implements AcpLiveFiles {
     } catch { return [] }
     // agy runs a step's calls one after another, so a command goes to the background before the next one starts:
     // each new file is the running call that started first and has none yet.
-    const claimed = new Set([...this.running.values()].flatMap((call) => call.task ? [call.task] : []))
+    const claimed = new Set([...this.running.values()].flatMap((call) => call.task && !call.watches ? [call.task] : []))
     for (const task of found.sort((left, right) => left.number - right.number)) {
       if (claimed.has(task.file)) continue
       const call = [...this.running.values()].find((each) => !each.task && each.startedAt <= task.born + 1_000)
@@ -185,12 +239,11 @@ export class AgyLiveFiles implements AcpLiveFiles {
     const outputs: { id: string; output: string }[] = []
     for (const call of this.running.values()) {
       if (!call.task) continue
-      const path = join(this.tasks, call.task)
-      const added = await readAdded(path, this.offsets.get(path) ?? 0, TAIL_BYTES)
+      const added = await readAdded(join(this.tasks, call.task), this.offsets.get(call.id) ?? 0, TAIL_BYTES)
       if (!added?.text) continue
-      this.offsets.set(path, added.offset)
-      const output = ((this.outputs.get(call.task) ?? "") + added.text).slice(-TAIL_BYTES)
-      this.outputs.set(call.task, output)
+      this.offsets.set(call.id, added.offset)
+      const output = ((this.outputs.get(call.id) ?? "") + added.text).slice(-TAIL_BYTES)
+      this.outputs.set(call.id, output)
       outputs.push({ id: call.id, output })
     }
     return outputs

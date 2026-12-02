@@ -31,6 +31,9 @@ export const openCodeFork: RecordFork = {
         })
       case "session_message":
         return ownedBy("session_id", ids, { id: (value) => derivedId(value, ids) })
+      // OpenCode 2.4 keeps an assistant message's parts here, keyed by the message they belong to.
+      case "session_part":
+        return ownedBy("session_id", ids, { message_id: (value) => derivedId(value, ids) })
       case "message":
         return ownedBy("session_id", ids, { id: (value) => derivedId(value, ids), data: (value) => renamedIds(value, ids) })
       case "part":

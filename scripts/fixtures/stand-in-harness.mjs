@@ -146,7 +146,6 @@ export async function installStandIn({ load, providerHost, context, store }) {
   const unreported = harnessLacks("The stand-in agent sends no usage.")
   installHarness(providerHost, {
     provider: STAND_IN,
-    commits: { signs: true, name: "Stand-in" },
     presentation: { mark: { viewBox: "0 0 16 16", paths: [{ d: "M0 0h16v16H0zM4 4v8h8V4z", fillRule: "evenodd" }], tint: "#2F6F4E" } },
     diagnostics: { sdk: "@agentclientprotocol/sdk" },
     usage: { context: unreported, window: unreported, compaction: unreported, tokens: unreported, cost: unreported, missedCalls: unreported, resetCredits: unreported, balance: unreported, limitSwitch: unreported, toolSpend: unreported },

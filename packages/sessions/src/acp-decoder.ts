@@ -7,7 +7,7 @@ import { normalizeAcpOptions, type AcpConfigOptionInput } from "./model-catalog.
 import type { ModelOption, SessionSettings } from "./settings.js"
 import { reportedEffects, type ReportedCall } from "./tool-effect-reading.js"
 import type { ToolEffect } from "./tool-effects.js"
-import type { TranscriptEvent } from "./events.js"
+import { isModelStallPrompt, modelStalledEvent, type TranscriptEvent } from "./events.js"
 
 const RawSchema = z.json().catch(null)
 type Raw = z.infer<typeof RawSchema>
@@ -331,6 +331,8 @@ export class AcpUpdateDecoder<Plans extends AcpPlanDecoder = AcpPlanDecoder> {
     const update = restated ?? notification.update
     if (update.sessionUpdate === "user_message_chunk") {
       if (this.echoed(update)) return []
+      // Mako's own resume of a turn whose model stopped answering, replayed as the agent keeps it.
+      if (update.content.type === "text" && isModelStallPrompt(update.content.text)) return [content({ kind: "event", ...modelStalledEvent("retried") })]
       const read = this.hooks?.replayedUser?.(update)
       if (read === null) return []
       if (read) return [content(read)]

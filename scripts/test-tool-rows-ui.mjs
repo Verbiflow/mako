@@ -14,6 +14,7 @@ import { atSize, withMotion } from "./lib/test-window.mjs"
  * the one above it ends, its words included. Each case runs on a short transcript and a windowed one (over 200 turns),
  * dark and light. Then a turn of every tool of Mako's own server and the row facts (`?rows=words`) says what each call
  * did, in Mako's words, with a failed command's exit, a read's range and an edit's size, none naming the `mako` server.
+ * Last, six settled turns whose answer a closed fold once hid (`?rows=answers`) keep it in view, desk and phone.
  *
  * Screenshots go to the printed directory, or to the directory given as the first argument; `--port` serves the page
  * on that port (default: any free one).
@@ -208,6 +209,33 @@ async function checkRows() {
       const watched = await evaluate("window.__rows.stop()")
       assert.deepEqual(watched.faults, [], `${label}: rows drew over one another`)
       console.log(`${label}: ${said.length} rows say what happened, none over another`)
+    }
+    // Six settled turns whose answer the fold once hid (`?rows=answers`): with every fold closed, each answer is in
+    // view, on the desk and on a phone; the progress notes and the empty reply are not.
+    for (const surface of ["desk", "phone"]) {
+      await send("Emulation.setDeviceMetricsOverride", { ...SIZES[surface], height: 2400 })
+      for (const theme of ["dark", "light"]) {
+        const label = `answers, ${surface}, ${theme}`
+        await window.loadURL(`${new URL("scripts/tool-rows.html", process.env.MAKO_ROWS_URL).href}?rows=answers&surface=${surface}&theme=${theme}`)
+        await until(`document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length >= 6`, `${label}: the turns`)
+        await evaluate("document.fonts.ready.then(() => true)")
+        await wait(300)
+        assert.equal(await evaluate(`document.querySelectorAll('[data-turn-fold="open"]').length`), 0, `${label}: every fold is closed`)
+        const read = await evaluate(`document.querySelector('[data-transcript-viewport]').innerText.replace(/\\s+/g, ' ')`)
+        for (const words of [
+          "I scoped the cookie to the apex domain", "Watching #38.",
+          "There are two ways to fix it", "Scoped the cookie to the apex domain; sign-in passes.",
+          "The helpers repeat the cookie options", "Leave session.ts alone",
+          "Yes: all 42 sign-in checks pass.",
+          "It passed twice in a row.",
+          "Everything is committed",
+        ])
+          assert.ok(read.includes(words), `${label}: "${words}" isn't in view: ${read}`)
+        for (const words of ["I'm rerunning the sign-in check twice.", "Waiting on the second run's report."])
+          assert.ok(!read.includes(words), `${label}: the progress note "${words}" is in view`)
+        await capture(`turn-answers-${surface}-${theme}`)
+        console.log(`${label}: every answer in view with its fold closed`)
+      }
     }
   } catch (error) {
     await capture("failure")

@@ -313,6 +313,8 @@ function TurnExchange({
     for (let at = 0; at < entries.length; at++) {
       const entry = entries[at]!
       if (entry.kind === "report") drawn.push(<FinReport key={entry.id} card={entry.card} timestamp={at === 0 ? exchange.prompt?.timestamp : undefined} />)
+      // A question the person answered, as its row in the work draws it: its answer one click away.
+      else if (entry.kind === "asked") drawn.push(<div key={entry.id} data-turn-asked className="flex flex-col"><ToolRow call={entry.call} /></div>)
       else if (entry.kind === "section" && entry.index >= 0) drawn.push(renderSection(entry.section, entry.index, whole))
       else if (entry.id === PROMPT_LINE && exchange.prompt) drawn.push(<MakoLine key={entry.id} mako={mako} prompt={exchange.prompt} />)
       else if (entry.id === OPENER_LINE && exchange.opener) drawn.push(<ProviderTurn key={entry.id} message={exchange.opener} provider={provider} />)

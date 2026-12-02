@@ -27,6 +27,7 @@ import { namesBuild } from "./runtime-version.js"
 import { SqliteBusy } from "./providers/sqlite-busy.js"
 import { atOnce, type Steps } from "./slices.js"
 import { mapLimit } from "@mako/protocol/map-limit"
+import { HeldPrints, type HeldRedaction } from "./held-redaction.js"
 
 export { decodeRow, encodeRow, taggedRow } from "./record-rows.js"
 
@@ -82,9 +83,14 @@ const READS_VERSION = 2
 /** The first format Mako released: a store from before it is moved aside. */
 const RELEASED_SCHEMA = 2
 /** Every table of the store, each guarded against an older build's writes once the format is raised (`guardStoreWrites`). */
-const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "meta"] as const
+const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "session_changes", "remote_whole", "meta"] as const
 /** Additive changes this build made to the format, each a name in `meta.additions`; a build that doesn't know one ignores what it added. */
-const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold"]
+const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "remote-whole"]
+/** Captures a store reads through to find a session's while they aren't indexed (`capturesFound`): a few milliseconds. */
+const UNINDEXED_CAPTURES = 20_000
+const LastCaptureSchema = z.object({ last: z.number().nullable() })
+/** A session's change count and the count a remote was found holding it whole at (`RecordStore.pushState`). */
+const PushStateSchema = z.object({ changes: z.number().nullable(), whole: z.number().nullable() }).optional()
 /** A capture's time, as `lastCaptureAt` reads it. */
 const CaptureAtSchema = z.object({ at: z.number() }).optional()
 /** Each session's newest capture by `<harness>\n<native id>` (`RecordStore.captureHeads`), and the newest capture of all. */
@@ -982,6 +988,11 @@ export interface RecordStoreOptions {
    * word on what it kept (`RewrittenFile`). A restore finds no file such a store holds captured whole by its digest.
    */
   fileDigests?: boolean
+  /**
+   * The values held on this computer, hidden in what the store takes of a session (`held-redaction.ts`): read from the
+   * store's own `held` folder unless given; null hides nothing.
+   */
+  held?: HeldPrints | null
 }
 
 /** The units a newest-only store's export numbered past a gap, by `<remote>\n<session>\n<unit key>`: the remote's number for the first version it sent, and the shift from this store's numbers. */
@@ -1020,6 +1031,12 @@ export class RecordStore {
   private readonly fileDigests: boolean
   /** What `exportSteps` numbered past a gap, for `remoteHolds` to note once the remote took it. */
   private readonly renumbered = new Map<string, Renumbered>()
+  /** `RecordStoreOptions.held`. */
+  private readonly held: HeldPrints | null
+  /** What each capture in progress hides, read as it began. */
+  private readonly redactions = new WeakMap<CaptureReport, HeldRedaction>()
+  /** What the restore running hides of the destination's files and rows as it compares them with what the store holds. */
+  private restoring: HeldRedaction | null = null
 
   /** How the restore running opens its destination's databases (`RestoreInput.stores`). */
   private writer: NativeStores
@@ -1051,6 +1068,7 @@ export class RecordStore {
     this.step = options.step
     this.newestOnly = options.newestOnly ?? false
     this.fileDigests = options.fileDigests ?? true
+    this.held = options.held === undefined ? new HeldPrints(folder) : options.held
     this.writer = stores
     this.folder = folder
     this.owner = new IntentOwner(folder)
@@ -1092,12 +1110,15 @@ export class RecordStore {
   /** Writes a session into a home; waits for a capture of it in progress, so it never restores half of one. */
   async restore(input: RestoreInput): Promise<RestoreReport> {
     await this.capturing.get(`${input.harness}\n${input.nativeId}`)?.catch(() => undefined)
+    const restoring = (await this.held?.current()) ?? null
     return this.serially(async () => {
       this.writer = input.stores ?? this.stores
+      this.restoring = restoring
       try {
         return await this.restoreNow(input)
       } finally {
         this.writer = this.stores
+        this.restoring = null
       }
     })
   }
@@ -1245,6 +1266,15 @@ export class RecordStore {
         throw error
       }
     })
+  }
+
+  /**
+   * Whether a session's captures are found without reading them all: indexed by session (`indexCaptures`), or few enough
+   * that reading them all is quick (a store its first backfill pass hasn't indexed yet).
+   */
+  capturesFound(): boolean {
+    if (this.prepared("SELECT 1 AS found FROM sqlite_master WHERE type = 'index' AND name = 'captures_by_session'").get()) return true
+    return (LastCaptureSchema.parse(this.prepared("SELECT max(id) AS last FROM captures").get()).last ?? 0) < UNINDEXED_CAPTURES
   }
 
   /** Captures that took versions or were slow, newest first. */
@@ -1414,7 +1444,7 @@ export class RecordStore {
     const versions = Number(this.prepared(`DELETE FROM versions WHERE unit IN (${own})`).run(session).changes)
     const units = Number(this.prepared(`DELETE FROM units WHERE id IN (${own})`).run(session).changes)
     // What remotes are known to hold of it goes too: a session made later may be given its number again.
-    for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_session_units", "remote_sessions"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
+    for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_session_units", "remote_sessions", "remote_whole", "session_changes"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
     this.prepared("DELETE FROM sessions WHERE id = ?").run(session)
     // A capture that found one of these chunks held before they became candidates, and hasn't named it yet, starts over.
     this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(DROPPED)
@@ -1826,6 +1856,29 @@ export class RecordStore {
     // `seq` plus `shift`. 0 but where the remote held a line of the unit this store lost and took its content anew.
     if (!TableColumnsSchema.parse(this.db.prepare("PRAGMA table_info(remote_session_units)").all()).some((column) => column.name === "shift"))
       this.db.exec("ALTER TABLE remote_session_units ADD COLUMN shift INTEGER NOT NULL DEFAULT 0")
+    // Addition: how often each session changed in a way a push could have something new to send for (a version added
+    // to one of its units, a unit added to it, what a remote is known to hold of it lowered or forgotten), counted by the
+    // store itself so every build's writes count; and the count at which each remote was found holding it whole
+    // (`noteRemoteWhole`). A push of a session the remote holds whole, nothing changed since, sends
+    // nothing and reads none of its units (`RecordSync.push`): a Cursor chat of 645,856 units was read through, 370 ms of
+    // CPU, to find nothing to send.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS session_changes (session INTEGER PRIMARY KEY, changes INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS remote_whole (remote TEXT NOT NULL, session INTEGER NOT NULL, changes INTEGER NOT NULL, PRIMARY KEY (remote, session)) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS session_changes_version AFTER INSERT ON versions BEGIN
+        INSERT INTO session_changes (session, changes) SELECT session, 1 FROM session_units WHERE unit = NEW.unit AND true
+          ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS session_changes_unit AFTER INSERT ON session_units BEGIN
+        INSERT INTO session_changes (session, changes) VALUES (NEW.session, 1) ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS session_changes_forgotten AFTER DELETE ON remote_session_units BEGIN
+        INSERT INTO session_changes (session, changes) VALUES (OLD.session, 1) ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS session_changes_lowered AFTER UPDATE OF head, shift ON remote_session_units WHEN NEW.head < OLD.head OR NEW.shift != OLD.shift BEGIN
+        INSERT INTO session_changes (session, changes) VALUES (OLD.session, 1) ON CONFLICT (session) DO UPDATE SET changes = changes + 1;
+      END;
+    `)
     const additions = new Set((meta("additions") ?? "").split(" ").filter(Boolean))
     if (ADDITIONS.some((name) => !additions.has(name)))
       this.db.prepare("INSERT INTO meta (key, value) VALUES ('additions', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run([...new Set([...additions, ...ADDITIONS])].join(" "))
@@ -2294,6 +2347,32 @@ export class RecordStore {
   }
 
   /**
+   * How far the session has changed for a push (`session_changes`), as committed, and whether `remote` was found
+   * holding it whole at that count (`noteRemoteWhole`): then a push has nothing to send. Null for a session the store
+   * doesn't hold.
+   */
+  pushState(remote: string, harness: string, nativeId: string): { changes: number; whole: boolean } | null {
+    // A store this build only reads may not have the count: every push reads the session then, as before it.
+    if (this.access !== "write") return null
+    const row = PushStateSchema.parse(this.committedRead(`
+      SELECT c.changes, w.changes AS whole FROM sessions s LEFT JOIN session_changes c ON c.session = s.id
+      LEFT JOIN remote_whole w ON w.remote = ? AND w.session = s.id WHERE s.harness = ? AND s.native_id = ?`).get(remote, harness, nativeId))
+    if (!row) return null
+    const changes = row.changes ?? 0
+    return { changes, whole: row.whole === changes }
+  }
+
+  /** A push of the session to `remote` ended with nothing left to send, as of `changes` (`pushState`, read as it began). */
+  noteRemoteWhole(remote: string, harness: string, nativeId: string, changes: number): Promise<void> {
+    this.writable()
+    return this.serially(async () => {
+      const session = this.sessionId(harness, nativeId, false)
+      if (session === null) return
+      await this.written(() => this.prepared("INSERT INTO remote_whole (remote, session, changes) VALUES (?, ?, ?) ON CONFLICT (remote, session) DO UPDATE SET changes = excluded.changes").run(remote, session, changes))
+    })
+  }
+
+  /**
    * What the session's units hold now, for checking that `remote` holds it whole (`ScopedUploads.verify`): each unit's
    * head as the remote numbers it (its shift added, `rebased`) and its content's chunks, the hashes of its current
    * versions (`currentVersions`) laid end to end, which a rebase's one `replace` names alike. Read `HELD_UNITS_A_READ`
@@ -2626,6 +2705,9 @@ export class RecordStore {
     // asked for before the harness deleted it, and run after, takes nothing.
     const own = read !== undefined && records.files.includes(read)
     if (own && !(await statRecord(read))) return report
+    // What's held is read once a capture: every unit it takes hides the same values.
+    const redaction = (await this.held?.current()) ?? null
+    if (redaction) this.redactions.set(report, redaction)
     await this.begin()
     this.generations.set(report, this.dropGeneration())
     this.takings.set(report, { observed: observed ?? null, writers: report.writers })
@@ -2663,7 +2745,8 @@ export class RecordStore {
         this.prepared("INSERT INTO captures (session, at, versions, new_bytes, stored_bytes, ms, waited_ms, reads, longest_read_ms, rows_read, rows_matched) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
           .run(session, started, report.taken, report.newBytes, report.storedBytes, report.ms, report.waitedMs, report.reads, report.longestReadMs, report.rowsRead, report.rowsMatched)
       if (stamp !== undefined) this.setMark(session, HELD_STAMP, stamp)
-      const row = listing?.() ?? null
+      const listed = listing?.() ?? null
+      const row = listed !== null && redaction ? redaction.maskText(listed) : listed
       if (row !== null) this.setMark(session, LISTING, row)
       if (records.children) this.setMark(session, CHILDREN_LINKED, "1")
       // Captured whole from its harness's files: the session is this store's again, no longer cold.
@@ -2708,32 +2791,40 @@ export class RecordStore {
       return unit.id
     }
     const head = this.head(unit)
-    const tail = head && head.kind !== "delete" && info.bytes >= head.size && appendsOnly(seenPath) ? head.tail : null
+    const redaction = this.redactions.get(report) ?? null
+    // With values held, a transcript is taken to its last whole line: a value its harness is still writing out is taken
+    // once it's whole, and hidden, never its first part as it was when the capture read. A line ending is never inside a
+    // value's form in a JSON Lines file, which escapes it.
+    let size = redaction && appendsOnly(seenPath) ? await wholeLinesEnd(path, info.bytes) : info.bytes
+    if (head && head.kind !== "delete" && head.size <= info.bytes) size = Math.max(size, head.size)
+    const take = (from: number, to: number) => (redaction ? redaction.stream(recordChunks(path, from, to)) : recordChunks(path, from, to))
+    const tail = head && head.kind !== "delete" && size >= head.size && appendsOnly(seenPath) ? head.tail : null
     // A launch's stream states the version that ran it; the harness's own files state theirs where its rule says.
     const stream = seenPath.startsWith(`${STREAMS_ROOT}:`)
     const scan = stream ? STREAM_RUNTIME_SCAN() : records.writer?.file?.(unit.key) ?? null
-    if (head && tail && (await tailHash(path, head.size)).equals(tail)) {
-      if (info.bytes > head.size) {
-        const { chunks } = await this.storeStream(recordChunks(path, head.size, info.bytes), report, true, false, scan)
-        this.addVersion(unit, "append", head.size, info.bytes, null, await tailHash(path, info.bytes), chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
-        countVersion(report, { unit: unit.key, kind: "append", bytes: info.bytes - head.size })
+    if (head && tail && (await tailHash(path, head.size, redaction)).equals(tail)) {
+      if (size > head.size) {
+        const { chunks } = await this.storeStream(take(head.size, size), report, true, false, scan)
+        this.addVersion(unit, "append", head.size, size, null, await tailHash(path, size, redaction), chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
+        countVersion(report, { unit: unit.key, kind: "append", bytes: size - head.size })
         if (this.step) await this.step("versioned")
       } else report.unchanged += 1
     } else {
       // The writer's word on what it kept is taken only for the version the store holds of the file as the writer found it.
-      const kept = rewritten && !this.fileDigests && !scan && head?.kind === "replace" && head.size === rewritten.was.bytes && unit.seen_path === seenPath && sameSeen(rewritten.was, unit.seen_identity, unit.seen_mtime, unit.seen_bytes) && sameSeen(rewritten.is, info.identity, info.mtimeMs, info.bytes)
+      const kept = rewritten && !redaction && !this.fileDigests && !scan && head?.kind === "replace" && head.size === rewritten.was.bytes && unit.seen_path === seenPath && sameSeen(rewritten.was, unit.seen_identity, unit.seen_mtime, unit.seen_bytes) && sameSeen(rewritten.is, info.identity, info.mtimeMs, info.bytes)
         ? await this.storeRewritten(path, info.bytes, head, rewritten, report)
         : null
-      const { chunks, digest, tail } = kept ?? (await this.storeStream(recordChunks(path, 0, info.bytes), report, true, this.fileDigests, scan))
-      if (head && head.kind !== "delete" && head.size === info.bytes && (digest ? head.digest?.equals(digest) : this.sameChunks(head, chunks))) report.unchanged += 1
+      const { chunks, digest, tail } = kept ?? (await this.storeStream(take(0, size), report, true, this.fileDigests, scan))
+      if (head && head.kind !== "delete" && head.size === size && (digest ? head.digest?.equals(digest) : this.sameChunks(head, chunks))) report.unchanged += 1
       else {
-        this.addVersion(unit, "replace", 0, info.bytes, digest, tail, chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
-        countVersion(report, { unit: unit.key, kind: "replace", bytes: info.bytes })
+        this.addVersion(unit, "replace", 0, size, digest, tail, chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
+        countVersion(report, { unit: unit.key, kind: "replace", bytes: size })
         if (this.step) await this.step("versioned")
       }
     }
+    // A line held back leaves the file unseen as it is, so the next capture takes it whole.
     this.prepared("UPDATE units SET seen_path = ?, seen_identity = ?, seen_mtime = ?, seen_bytes = ?, places = ? WHERE id = ?")
-      .run(seenPath, info.identity, info.mtimeMs, info.bytes, placed ? JSON.stringify(placed.places) : null, unit.id)
+      .run(seenPath, info.identity, info.mtimeMs, size, placed ? JSON.stringify(placed.places) : null, unit.id)
     return unit.id
   }
 
@@ -2775,7 +2866,9 @@ export class RecordStore {
       report.unchanged += 1
       return
     }
-    const found = info ? await linesOf(lines.path, lines) : Buffer.alloc(0)
+    const read = info ? await linesOf(lines.path, lines) : Buffer.alloc(0)
+    const redaction = this.redactions.get(report)
+    const found = redaction ? redaction.mask(read) : read
     if (found.length) await this.captureValue(harness, session, key, "lines", found, sha256(found), report)
     else {
       const unit = this.unitByKey(harness, key)
@@ -2840,7 +2933,10 @@ export class RecordStore {
     // An earlier build named this table's rows by its rowid alias, which names no row (`keyColumns`): the session lets
     // go of those units, and this capture takes the rows again under their identity, with bytes the store holds already.
     const alias = rowIdentity(source.db, table.table).alias
-    if (alias) this.retireAliasKeys(harness, session, `${name}\trow\t${table.table}\t`, alias)
+    // A table of a database many sessions share (`where`: the session's rows of it) names every session's rows under one
+    // key range: the session's own units are read from its side.
+    const shared = table.where !== undefined
+    if (alias) this.retireAliasKeys(harness, session, `${name}\trow\t${table.table}\t`, alias, shared)
     const located = positionColumns(source.db, table.table, keys)
     const positions = located?.columns
     const immutable = Boolean(table.immutable && keys.length && settled)
@@ -2860,7 +2956,7 @@ export class RecordStore {
       if (mark) this.clearMark(session, marked)
       // What the session holds loads with no read open, which would keep the harness from checkpointing meanwhile.
       source.end()
-      known = this.known(session, harness, `${name}\trow\t${table.table}\t`, `${name}\trow\t${table.table}\n`)
+      known = this.known(session, harness, `${name}\trow\t${table.table}\t`, `${name}\trow\t${table.table}\n`, shared)
       // In the read that lists the rows, so the mark names the rows this capture takes; under a schema not yet settled too, when it reads every row whole.
       digests = rowid ? this.keyDigests(source, table, rowid, keys, null) : null
     } else if (digests) report.rowsMatched += digests.keys.rowsBelow
@@ -2872,9 +2968,10 @@ export class RecordStore {
     let whole = true
     const page: ReadRow[] = []
     let pageBytes = 0
+    const redaction = this.redactions.get(report)
     const read = (row: RecordRow) => {
       report.rowsRead += 1
-      const bytes = encodeRow(row)
+      const bytes = encodeRow(redaction ? redaction.maskRow(row) : row)
       page.push({ key: rowUnitKey(name, table.table, keys, row), bytes, digest: sha256(bytes), writer: writerOf?.(table.table, row) ?? null })
       pageBytes += bytes.length
     }
@@ -2987,7 +3084,8 @@ export class RecordStore {
         took = true
         report.rowsRead += 1
         const row: RecordRow = { ...own }
-        const bytes = encodeRow(row)
+        const redaction = this.redactions.get(report)
+        const bytes = encodeRow(redaction ? redaction.maskRow(row) : row)
         await this.captureRow(harness, session, { key, bytes, digest: sha256(bytes), writer: writerOf?.(table.table, row) ?? null }, have, report)
       } else if (source.statement(lookupSql(table.table, lookup.columns)).get(...lookup.values)) {
         this.prepared("DELETE FROM session_units WHERE session = ? AND unit = ?").run(session, have.id)
@@ -3025,10 +3123,10 @@ export class RecordStore {
    * each no other session names, with what the store noted a remote holds of it. Their chunks are left unnamed, for a
    * sweep to take once nothing names them.
    */
-  private retireAliasKeys(harness: string, session: number, prefix: string, alias: string): void {
+  private retireAliasKeys(harness: string, session: number, prefix: string, alias: string, shared: boolean): void {
     const from = `${prefix}{${JSON.stringify(alias)}:`
     const units = UnitKeySchema.array().parse(this.prepared(`
-      SELECT u.id, u.key FROM session_units su JOIN units u ON u.id = su.unit
+      SELECT u.id, u.key FROM session_units su ${unitsJoin(shared)} units u ON u.id = su.unit
       WHERE su.session = ? AND u.harness = ? AND u.key >= ? AND u.key < ?`).all(session, harness, from, `${from}\uffff`))
     for (const unit of units) {
       const key = rowKeyOf(unit.key)
@@ -3043,11 +3141,11 @@ export class RecordStore {
     }
   }
 
-  /** The newest version of each of a session's units with keys in [from, to), in one read. */
-  private known(session: number, harness: string, from: string, to: string): Map<string, KnownUnit> {
+  /** The newest version of each of a session's units with keys in [from, to), in one read; `shared`, see `unitsJoin`. */
+  private known(session: number, harness: string, from: string, to: string, shared: boolean): Map<string, KnownUnit> {
     const known = new Map<string, KnownUnit>()
     for (const row of this.prepared(`
-      SELECT u.id, u.key, u.role, u.head, v.kind, v.size, v.digest FROM session_units su JOIN units u ON u.id = su.unit JOIN versions v ON v.unit = u.id AND v.seq = u.head
+      SELECT u.id, u.key, u.role, u.head, v.kind, v.size, v.digest FROM session_units su ${unitsJoin(shared)} units u ON u.id = su.unit JOIN versions v ON v.unit = u.id AND v.seq = u.head
       WHERE su.session = ? AND u.harness = ? AND u.key >= ? AND u.key < ?`).iterate(session, harness, from, to)) {
       const head = UnitHeadSchema.parse(row)
       known.set(head.key, { id: head.id, head: head.head, kind: head.kind, digest: head.digest ? Buffer.from(head.digest) : null, seen: false })
@@ -3935,8 +4033,16 @@ export class RecordStore {
   private async capturedWhole(unit: number, path: string, length: number): Promise<boolean> {
     if (!this.prepared("SELECT 1 FROM versions WHERE unit = ? AND kind = 'replace' AND size = ? LIMIT 1").get(unit, length)) return false
     const digest = createHash("sha256")
-    for await (const { bytes } of recordChunks(path, 0, length)) digest.update(bytes)
+    for await (const { bytes } of this.destinationBytes(path, length)) digest.update(bytes)
     return Boolean(this.prepared("SELECT 1 FROM versions WHERE unit = ? AND kind = 'replace' AND size = ? AND digest = ? LIMIT 1").get(unit, length, digest.digest()))
+  }
+
+  /**
+   * The destination's file to `length`, as the store would hold it: with what's held hidden, as a capture hides it, so a
+   * file that kept a value its agent printed is the version the store holds of it (masks are the values' lengths).
+   */
+  private destinationBytes(path: string, length: number): AsyncIterable<{ bytes: Buffer }> {
+    return this.restoring ? this.restoring.stream(recordChunks(path, 0, length)) : recordChunks(path, 0, length)
   }
 
   /** Whether the destination's first `length` bytes are the store's. */
@@ -3944,7 +4050,7 @@ export class RecordStore {
     if (length === 0) return true
     const ours = this.unitContent(unit, this.lastContentSeq(unit))
     let pending: Buffer = Buffer.alloc(0)
-    for await (const { bytes } of recordChunks(path, 0, length)) {
+    for await (const { bytes } of this.destinationBytes(path, length)) {
       let offset = 0
       while (offset < bytes.length) {
         if (!pending.length) {
@@ -4009,7 +4115,8 @@ export class RecordStore {
       return null
     }
     const ours = await this.versionBytes(unit.id, unit.head)
-    const theirs = existsSync(target) ? await linesOf(target, { field, value }) : Buffer.alloc(0)
+    const read = existsSync(target) ? await linesOf(target, { field, value }) : Buffer.alloc(0)
+    const theirs = this.restoring ? this.restoring.mask(read) : read
     if (theirs.equals(ours)) {
       record("skip", 0)
       return null
@@ -4080,7 +4187,7 @@ export class RecordStore {
           let lookup = lookups.get(sql)
           if (!lookup) lookups.set(sql, lookup = lookupStatement(db, found.table, found.columns))
           const row = lookup.get(...movedKey(places, found, moves))
-          present = row && { ...row }
+          present = row && (this.restoring ? this.restoring.maskRow({ ...row }) : { ...row })
         }
         // The newest version as the destination would hold it, read only when a value in it may move.
         const newest = moves && unit.kind !== "delete" ? decodeRow(await this.versionBytes(unit.id, unit.head)) : null
@@ -4566,14 +4673,47 @@ function windowHash(window: Buffer, size: number): Buffer {
   return createHash("sha256").update(`${size}\n`).update(window).digest()
 }
 
-/** The hash of the bytes just before `size`, which a rewrite of the transcript changes. */
-async function tailHash(path: string, size: number): Promise<Buffer> {
+/**
+ * The hash of the bytes just before `size`, which a rewrite of the transcript changes: with what's held hidden, as the
+ * store holds them, read from far enough before the window that a value crossing into it is found whole.
+ */
+async function tailHash(path: string, size: number, redaction: HeldRedaction | null = null): Promise<Buffer> {
   let window: Buffer = Buffer.alloc(0)
-  for await (const { bytes } of recordChunks(path, Math.max(0, size - TAIL_BYTES), size)) window = keepTail(window, bytes)
+  const from = Math.max(0, size - TAIL_BYTES - (redaction ? redaction.longest - 1 : 0))
+  const read = recordChunks(path, from, size)
+  for await (const { bytes } of redaction ? redaction.stream(read) : read) window = keepTail(window, bytes)
   return windowHash(window, size)
 }
+
+/** How far a capture takes a transcript: past its last line ending within `LINE_LOOK` of its end, else to its end. */
+async function wholeLinesEnd(path: string, size: number): Promise<number> {
+  if (size === 0) return 0
+  const from = Math.max(0, size - LINE_LOOK)
+  let end = -1
+  let at = from
+  for await (const { bytes } of recordChunks(path, from, size)) {
+    const found = bytes.lastIndexOf(0x0a)
+    if (found !== -1) end = at + found + 1
+    at += bytes.length
+  }
+  return end === -1 ? size : end
+}
+
+/** How far back a capture looks for a transcript's last line ending; a line longer than this is taken as it stands. */
+const LINE_LOOK = 4 * 1024 * 1024
 
 /** Adds each of `versions` to `list` once, in the order they first come. */
 function note(list: string[], versions: readonly string[]): void {
   for (const version of versions) if (!list.includes(version)) list.push(version)
+}
+
+/**
+ * How a session's units of one key range are joined to its list of them. Found by the range in `units (harness, key)`
+ * (a plain join), a table of a database many sessions share is every session's rows: a capture of one Devin CLI session
+ * walked every Devin session's rows of each table, in one stretch of the sync daemon's loop (14.8 s on 2026-12-02).
+ * `shared` reads the session's own units instead (`CROSS JOIN` keeps `session_units` the outer loop), which a session's
+ * own database's range already is.
+ */
+function unitsJoin(shared: boolean): string {
+  return shared ? "CROSS JOIN" : "JOIN"
 }

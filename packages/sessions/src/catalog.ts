@@ -30,7 +30,8 @@ import {
   type CacheEntry,
 } from "./catalog-cache.js"
 import { translatorBuilds } from "./translator.js"
-import { pageOf, ThreadView, VIEW_MIN_DECODE_MS, ViewCache, type SessionView } from "./view-cache.js"
+import { hiddenView, pageOf, ThreadView, VIEW_MIN_DECODE_MS, ViewCache, type SessionView } from "./view-cache.js"
+import { HeldPrints } from "./held-redaction.js"
 import { isReplyEntry, type Entry } from "./entries.js"
 import {
   threadIdentity,
@@ -48,6 +49,7 @@ import {
 } from "./providers/types.js"
 import { SessionArchive } from "./archive.js"
 import { ThreadRefSchema } from "./thread-schema.js"
+import { SLICE_MS } from "./slices.js"
 import type { KeptRestore } from "./kept-restore.js"
 import { ArchiveMigration, type ArchiveMigrationPassOptions, type ArchiveMigrationReport, type ArchiveMigrationSource } from "./archive-migration.js"
 import { AttachmentSweep, type AttachmentReaders } from "./attachment-sweep.js"
@@ -442,6 +444,8 @@ export class SessionCatalog {
   private readonly captureFailures = new Map<string, { at: number; since: number; message: string }>()
   /** Where the record store is kept, which the reading copies keep theirs beside; null for a catalog that writes nothing. */
   private readonly recordsFolder: string | null
+  /** The values held on this computer, by their prints (`held-redaction.ts`): hidden in what's captured and served. */
+  readonly held: HeldPrints | null
   /** Where each session last read back from the record store was restored, which its entries' records name. */
   private readonly restoredFrom = new Map<string, string>()
   private recordReads: RecordReads | null = null
@@ -528,6 +532,8 @@ export class SessionCatalog {
     this.writer = options.writer
     this.work = options.work
     this.attachments = options.attachmentReaders ? { readers: options.attachmentReaders, views: options.viewsPath, ...options.decodeAside && { aside: options.decodeAside.executable } } : null
+    // Every value a host here holds, hidden in what the catalog keeps and serves of a session (`held-redaction.ts`).
+    this.held = options.recordsPath ? new HeldPrints(options.recordsPath) : null
     if (options.recordsPath && !this.readOnly) this.records = this.openRecords(options.recordsPath, options.recordsHome, options.readBack, options.backfill ? options.log ?? null : undefined)
     this.recordsFolder = options.recordsPath && !this.readOnly ? options.recordsPath : null
     const build = this.translators
@@ -550,7 +556,7 @@ export class SessionCatalog {
   private openRecords(folder: string, home: string | undefined, readBack: ReadBack | undefined, backfill: BackfillLog | null | undefined): RecordCapture | null {
     try {
       // Records are read back into the private restored home only; a harness's own store is never written.
-      const store = new RecordStore(folder, new NativeStores(true, join(folder, RESTORED)), { writer: this.writer })
+      const store = new RecordStore(folder, new NativeStores(true, join(folder, RESTORED)), { writer: this.writer, held: this.held })
       if (readBack) {
         this.recordStore = store
         this.recordReads = new RecordReads(store, join(folder, RESTORED), readBack.readers, readBack.stores, home ?? homedir(), readBack.place?.kept)
@@ -1826,23 +1832,42 @@ export class SessionCatalog {
     const store = this.recordWriter
     const uploads = this.originals?.uploads
     const pushed = store && uploads ? store.pushed(uploads.remote) : new Map<string, { capture: number }>()
+    // Each session's listed paths, found once: looked for in the whole catalog for each session asked, a pass of 1,000
+    // went through its 5,500 entries 1,000 times.
+    const listed = new Map<string, ThreadRef[]>()
+    for (const entry of this.byPath.values()) {
+      if (!entry.ref) continue
+      const key = `${entry.ref.harness}\n${entry.ref.nativeId}`
+      listed.set(key, [...listed.get(key) ?? [], entry.ref])
+    }
     const outcomes: ColdOutcome[] = []
+    // A session whose answer needs nothing read from disk resolves within the turn it began in: the loop turns between
+    // sessions by the clock, not by what each awaited. Asked of 1,000 at once, the hourly pass held the daemon's loop 5
+    // to 11 s on 2026-12-02.
+    let sliceAt = performance.now()
     for (const session of sessions) {
-      outcomes.push(await this.coldOne(session, evict, pushed).catch((error: Error): ColdOutcome => ({ ...session, state: "kept", bytes: 0, why: `Its records couldn't be looked at: ${error.message}` })))
+      if (performance.now() - sliceAt >= SLICE_MS) {
+        await new Promise((resolve) => setImmediate(resolve))
+        sliceAt = performance.now()
+      }
+      const refs = listed.get(`${session.harness}\n${session.nativeId}`) ?? []
+      outcomes.push(await this.coldOne(session, evict, pushed, refs).catch((error: Error): ColdOutcome => ({ ...session, state: "kept", bytes: 0, why: `Its records couldn't be looked at: ${error.message}` })))
     }
     return outcomes
   }
 
-  private async coldOne({ harness, nativeId }: HeldQuery, evict: boolean, pushed: ReadonlyMap<string, { capture: number }>): Promise<ColdOutcome> {
+  private async coldOne({ harness, nativeId }: HeldQuery, evict: boolean, pushed: ReadonlyMap<string, { capture: number }>, refs: readonly ThreadRef[]): Promise<ColdOutcome> {
     const kept = (why: string, bytes = 0): ColdOutcome => ({ harness, nativeId, state: "kept", bytes, why })
     const store = this.recordWriter
     const capture = this.records
     const uploads = this.originals?.uploads
     if (!store || !capture || this.readOnly || this.stopped) return kept("Mako keeps no records here.")
+    // Without their index (`RecordStore.indexCaptures`, a backfill pass's), finding a session's captures reads every
+    // capture of every session: 1.4 million on one Mac, 40 ms or more a session asked. The next pass asks again.
+    if (!store.capturesFound()) return kept("Mako is still indexing its records here.")
     const mark = store.coldMark(harness, nativeId)
     if (mark) return { harness, nativeId, state: "cold", bytes: mark.bytes }
     if (!uploads) return kept("This device keeps no records in the account.")
-    const refs = [...this.byPath.values()].flatMap((entry) => (entry.ref?.harness === harness && entry.ref.nativeId === nativeId ? [entry.ref] : []))
     if (!refs.length) return kept("Its harness no longer lists it: only its records hold it here.")
     for (const ref of refs) {
       const provider = this.ownerOf(ref.path)
@@ -2010,7 +2035,11 @@ export class SessionCatalog {
     if (this.readingCopies || !this.recordsFolder || this.readOnly || this.stopped) return this.readingCopies
     const log = (level: "info" | "warn", message: string, fields: Record<string, string | number>) => (level === "warn" ? console.warn : console.info)(`Reading copies: ${message}`, JSON.stringify(fields))
     this.readingCopies = new ReadingCopies(join(this.recordsFolder, "copies"), {
-      view: (path) => this.served(path, true),
+      // What a copy holds goes to the account: the values held here are hidden in it, as in what the host reads.
+      view: async (path) => {
+        const served = await this.served(path, true)
+        return served && { ...served, view: hiddenView(served.view, (await this.held?.current()) ?? null) }
+      },
       stamp: (path) => this.stampOf(path),
       translator: (harness) => this.translators(harness),
     }, log, { budget: this.uploadBudget, ...this.work && { work: this.work }, linkDue: () => this.emit({ type: "link-due", form: "copies" }) })

@@ -1,7 +1,8 @@
 import { useState } from "react"
-import { ArrowUpRightIcon, PlusIcon, RefreshCwIcon } from "lucide-react"
+import { ArrowUpRightIcon, PackageIcon, PlusIcon, RefreshCwIcon } from "lucide-react"
 import { SETUP_ADDITIONS, threadPlace, viewAsks, type SetupPlaceView, type SetupView } from "@mako/host/contracts/setup"
-import { Action, Chip, Segmented } from "@/components/ui/kit"
+import { Action, Blank, Chip, IconAction, Segmented } from "@/components/ui/kit"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
 import { Shimmer } from "@/components/ui/shimmer"
 import { cn } from "@/lib/utils"
@@ -102,30 +103,53 @@ export function SetupPage({ folder, addOpen }: { folder: string; addOpen?: boole
  */
 export function ThreadSetup({ folder, thread, elsewhere, onAll }: { folder: string | undefined; thread: string | undefined; elsewhere: string | undefined; onAll?: (project: string) => void }) {
   const { view, failed } = useSetupView(folder)
-  if (!folder) return <p className="px-4 py-3 text-label text-faint">Open a Thread to see what its place has.</p>
-  if (!view) return failed ? <SetupReadFailed folder={folder} why={failed} className="px-4 py-3" /> : <p className="px-4 py-3 text-label text-faint"><Shimmer text="Reading this Thread's setup…" /></p>
+  if (!folder) return <Blank icon={<PackageIcon />} title="No Thread open" body="A Thread's setup shows here: its code, files, accounts, tools and services." />
+  if (!view) return failed ? <SetupReadFailed folder={folder} why={failed} className="px-3 py-3" /> : <SetupSkeleton />
   const id = threadPlaceId(view, elsewhere)
   const place = id ? (thread ? threadPlace(view, id, thread) : view.places.find((entry) => entry.id === id)) : undefined
-  if (!place) return <p className="px-4 py-3 text-label text-faint">This Thread&apos;s place has no setup to show.</p>
+  const all = () => (onAll ? onAll(view.root) : openProjectSettings(view.root, "setup"))
+  if (!place) return <Blank icon={<PackageIcon />} title="Nothing set up here yet" body={`What ${view.project} needs where this Thread runs shows here once it's added.`} action={<Action tone="tonal" size="sm" className="mt-2" onClick={all}>Open {view.project}&apos;s setup</Action>} />
   return (
     <div data-setup-panel={place.id} className="flex h-full min-h-0 flex-col">
-      <div className="flex h-8 shrink-0 items-center gap-2 px-4">
+      <div className="flex h-9 shrink-0 items-center gap-2 pr-2 pl-3">
         <span data-setup-place className="flex min-w-0 items-center gap-1.5 text-label text-muted-foreground">
-          <PlaceIcon place={place.place} className="size-3 shrink-0 text-faint" />
+          <PlaceIcon place={place.place} className="size-3.5 shrink-0 text-faint" />
           <span className="truncate">{place.place.kind === "cloud" ? "This Thread's cloud machine" : place.title}</span>
         </span>
         <span className="flex-1" />
-        <Action size="xs" className="-mr-1.5 shrink-0 text-label text-faint" onClick={() => (onAll ? onAll(view.root) : openProjectSettings(view.root, "setup"))}>
-          All of {view.project}
+        <IconAction size="xs" label={`All of ${view.project}'s setup`} tip={`All of ${view.project}'s setup, in Settings`} data-setup-all className="text-faint" onClick={all}>
           <ArrowUpRightIcon />
-        </Action>
+        </IconAction>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
         {view.away ? <SetupAwayNote className="pt-1" /> : null}
         <div className="flex flex-col gap-4 pt-1">
           <SetupPlaceBody folder={folder} view={place} now={readAt(view)} compact />
         </div>
       </div>
+    </div>
+  )
+}
+
+/** The side panel's shape while the Thread's setup is read: a place line, then two parts of rows. */
+function SetupSkeleton() {
+  return (
+    <div data-setup-loading aria-busy className="flex flex-col gap-5 px-3 pt-3">
+      <Skeleton className="h-3 w-32" />
+      {[3, 2].map((rows, part) => (
+        <div key={part} className="flex flex-col gap-2.5">
+          <Skeleton className="h-3 w-16" />
+          {Array.from({ length: rows }, (_, row) => (
+            <div key={row} className="flex items-start gap-2.5">
+              <Skeleton className="size-3.5 shrink-0" />
+              <div className="flex flex-1 flex-col gap-1.5">
+                <Skeleton className="h-3" style={{ width: `${70 - row * 12}%` }} />
+                <Skeleton className="h-2.5" style={{ width: `${50 + row * 8}%` }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      ))}
     </div>
   )
 }

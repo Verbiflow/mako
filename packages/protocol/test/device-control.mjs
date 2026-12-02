@@ -40,5 +40,9 @@ describe("a cloud Thread's operation on a device, relayed by the account", () =>
     assert.equal(deviceControlReply({ v: 1, id: "op-1", ok: false, problem: problem("owner-unavailable", "no answer", "c", "unknown", { status: 503 }) }).reason, "lost")
     const refused = deviceControlReply({ v: 1, id: "op-1", ok: false, problem: problem("conflict", "Mac doesn't take calls from Threads elsewhere", "c", "not-applied", { status: 500 }) })
     assert.deepEqual(refused, { ok: false, reason: "failed", why: "Mac doesn't take calls from Threads elsewhere" })
+    // The device's host refusing, as its thrown error reaches the account (`hostFailure`): the refusal, not a lost call.
+    const denied = deviceControlReply({ v: 1, id: "op-1", ok: false, problem: problem("failed", "The host call failed", "c", "unknown", { detail: "Mac refused it (denied): The person didn't allow it." }) })
+    assert.deepEqual(denied, { ok: false, reason: "failed", why: "Mac refused it (denied): The person didn't allow it." })
+    assert.equal(deviceControlReply({ v: 1, id: "op-1", ok: false, problem: problem("restarting", "The host restarted while running the call", "c", "unknown", { status: 503 }) }).reason, "lost")
   })
 })

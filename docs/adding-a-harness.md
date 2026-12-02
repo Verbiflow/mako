@@ -66,7 +66,7 @@ Each is a field of the definition's `usage`: `implemented` with where the harnes
 | Spend outside Mako | The `usageHistory` family. | Settings › Usage counts its sessions outside Mako. | implemented | implemented | implemented | implemented | implemented | implemented | implemented |
 | Reset credits | The accounts' `useResetCredit`, offered on the account's row. | Use a reset credit, on the account's row. | harness has none | implemented | harness has none | harness has none | harness has none | harness has none | Mako gap |
 | Balance | The `balances` its accounts' usage readings carry: credit or money left beyond the plan. | Credit or money left beyond the plan, on the account's row. | implemented | implemented | implemented | harness has none | Mako gap | implemented | Mako gap |
-| Switching at a limit | Whether Mako can offer another account when one nears its limit: selectable accounts whose `accountUsage` reads each one's own limits. | A line above the composer offering an account with room, when the one in use nears its limit or is refused. | implemented | implemented | implemented | harness has none | implemented | implemented | Mako gap |
+| Switching at a limit | Whether Mako can offer another account when one nears its limit: selectable accounts whose `accountUsage` reads each one's own limits. | A line above the composer offering an account with room, when the one in use nears its limit or is refused. | implemented | implemented | implemented | harness has none | implemented | implemented | implemented |
 
 ## 4. Shared features
 
@@ -130,10 +130,10 @@ List what no other harness has in the definition's `unique`: its name, what carr
 | Development desk | Its modes and plan approval in `src/dev/mock-bridge.ts` (`MOCK_MODES`, `MOCK_PLAN_APPROVALS`), copied from the real wire, so `?mock` shows what the harness shows. | review | – | – | – | – | – | – | – |
 
 - OpenCode, models: no default model: OpenCode's models are the person's own providers, so it starts on the model they configured.
-- Claude Code, versions: tested 2.1.327, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
-- Codex, versions: tested 0.170.0, oldest 0.142.0
+- Claude Code, versions: tested 2.1.334, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
+- Codex, versions: tested 0.173.0, oldest 0.142.0
 - Cursor, versions: tested 1.5.3, no oldest proven, bundled @cursor/sdk
-- OpenCode, versions: tested 2.3.2, oldest 2.0.0
+- OpenCode, versions: tested 2.4.3, oldest 2.0.0
 - Grok, versions: tested 1.0.98, oldest 0.2.97
-- Devin, versions: tested 3000.14.30821, no oldest proven
-- Antigravity, versions: tested 1.5.15, oldest 1.5.15
+- Devin, versions: tested 3000.16.11, no oldest proven
+- Antigravity, versions: tested 1.5.22, oldest 1.5.15

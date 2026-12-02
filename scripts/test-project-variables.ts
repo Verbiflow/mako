@@ -6,7 +6,7 @@ import "./lib/scratch-git.mjs"
  */
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -14,7 +14,7 @@ import { promisify } from "node:util"
 import { Git } from "@mako/git"
 import type { VariableListing, VariablePut, VariableScope } from "@mako/protocol/variables"
 import { hiddenValue } from "@mako/protocol/variables"
-import { VariableValues, placedVariableNames, redactHeld } from "@mako/host/base/variable-values"
+import { heldPrintsWriter, VariableValues, placedVariableNames, redactHeld } from "@mako/host/base/variable-values"
 import { ProjectVariables, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "@mako/host/workspaces/project-variables"
 import { applyThreadEnvironment } from "@mako/host/workspaces/thread-environment"
 import { HostMethods } from "@mako/host/transport/methods"
@@ -170,19 +170,44 @@ test("a Thread here of a project turned on gets the values in its processes' env
   assert.deepEqual(values.held(), [])
 })
 
-test("every held value is hidden in a conversation's updates, however deep, and an update without one is the same object", () => {
+test("every held value is hidden in a conversation's updates, however deep, and an update without one is the same object", async () => {
   const values = new VariableValues()
   values.hold(LOCAL_THREAD, { DB_PASSWORD: VALUES.thread, SHORT: "abc", QUOTED: 'say "hi"\\there' })
+  await values.settled()
   const update = { kind: "tool", id: "1", input: { command: `psql --password ${VALUES.thread}` }, output: [{ text: `ok ${VALUES.thread} abc` }, { text: 'and say "hi"\\there' }], at: 1 }
-  const hidden = redactHeld(update, values.held())
+  const hidden = redactHeld(update, values.redaction())
   assert.equal(hidden.input.command, `psql --password ${hiddenValue("DB_PASSWORD")}`)
   assert.equal(hidden.output[0]!.text, `ok ${hiddenValue("DB_PASSWORD")} abc`, "a value too short to hide stays")
   assert.equal(hidden.output[1]!.text, `and ${hiddenValue("QUOTED")}`, "a value JSON escapes is found as written")
   holdsNoValue(JSON.stringify(hidden), "the hidden update")
   const plain = { kind: "text", text: "nothing secret here" }
-  assert.equal(redactHeld(plain, values.held()), plain)
+  assert.equal(redactHeld(plain, values.redaction()), plain)
   values.hold(LOCAL_THREAD, {})
-  assert.equal(redactHeld(update, values.held()), update, "nothing held, nothing changes")
+  await values.settled()
+  assert.equal(redactHeld(update, values.redaction()), update, "nothing held, nothing changes")
+})
+
+test("a host keeps prints of what it holds, never a value, and what it held stays hidden once it's changed or gone", async () => {
+  const records = join(scratch, "records")
+  const values = new VariableValues(heldPrintsWriter(records, join(scratch, "data-root")))
+  values.hold(LOCAL_THREAD, { DB_PASSWORD: VALUES.thread })
+  await values.settled()
+  const folder = join(records, "held")
+  for (const name of await readdir(folder)) holdsNoValue(await readFile(join(folder, name), "utf8"), `the held folder's ${name}`)
+  values.hold(LOCAL_THREAD, { DB_PASSWORD: VALUES.replaced })
+  await values.settled()
+  assert.equal(redactHeld(`old ${VALUES.thread} new ${VALUES.replaced}`, values.redaction()), `old ${hiddenValue("DB_PASSWORD")} new ${hiddenValue("DB_PASSWORD")}`, "a changed value's old one stays hidden")
+  values.hold(LOCAL_THREAD, {})
+  await values.settled()
+  assert.equal(redactHeld(VALUES.replaced, values.redaction()), hiddenValue("DB_PASSWORD"), "and a value no longer held")
+  // A host started again hides what it held before it.
+  const again = new VariableValues(heldPrintsWriter(records, join(scratch, "data-root")))
+  await again.settled()
+  assert.equal(redactHeld(VALUES.thread, again.redaction()), hiddenValue("DB_PASSWORD"))
+  // A value the person writes in Settings is hidden before any Thread holds it.
+  await again.saw("NEW_KEY", VALUES.personal)
+  assert.equal(redactHeld(VALUES.personal, again.redaction()), hiddenValue("NEW_KEY"))
+  assert.deepEqual(again.held(), [], "and isn't held")
 })
 
 test("on a cloud machine, the values its agent placed are hidden too, and named, never shown", async () => {
@@ -192,10 +217,10 @@ test("on a cloud machine, the values its agent placed are hidden too, and named,
   await writeFile(join(dir, "not a name"), "ignored")
   const values = new VariableValues()
   await values.readPlaced(dir)
-  assert.equal(redactHeld(`key=${VALUES.project}`, values.held()), `key=${hiddenValue("STRIPE_KEY")}`)
+  assert.equal(redactHeld(`key=${VALUES.project}`, values.redaction()), `key=${hiddenValue("STRIPE_KEY")}`)
   assert.deepEqual(await placedVariableNames(dir), ["STRIPE_KEY"])
   await values.readPlaced(join(scratch, "none"))
-  assert.equal(redactHeld(`key=${VALUES.project}`, values.held()), `key=${VALUES.project}`)
+  assert.equal(redactHeld(`key=${VALUES.project}`, values.redaction()), `key=${VALUES.project}`)
 })
 
 test("the agents' environment_variables tool answers names and scopes, never a value", async () => {

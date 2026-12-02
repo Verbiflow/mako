@@ -1,5 +1,6 @@
 import { cloudFinLimits } from "./fin-capacity.js"
-import type { HeldValue } from "../base/variable-values.js"
+import type { HeldRedaction } from "@mako/sessions/held-redaction"
+import { redactHeld } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
 import { SnapshotSettlementReader } from "./live-journal.js"
@@ -25,8 +26,8 @@ import type { SessionSettings } from "@mako/sessions/settings"
 import type { HostEnvironment } from "../base/host-environment.js"
 import type { HostMethods } from "../transport/index.js"
 import type { MethodTable } from "../base/methods.js"
-import { hostWarn } from "../base/host-log.js"
-import { CommitAttribution } from "../git/index.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
+import { CommitAttribution, editPull, openPullsFrom, PullRequestCredit } from "../git/index.js"
 import { WorktreeThreadState } from "./worktree-thread-state.js"
 import { LiveConversations } from "./live-conversations.js"
 import { listJournals } from "./live-records.js"
@@ -180,7 +181,7 @@ export interface Conversations {
   history: LiveHistoryReader
   /** A call about a conversation another host owns is answered there. */
   route(channel: string, args: unknown[]): Promise<ConversationRoutingResult>
-  /** What names the harness, model and Thread on each agent commit and pull request (`commit-attribution.ts`). */
+  /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
   commitAttribution: CommitAttribution
   /** A harness's id as people read it, as the registry labels it. */
   harnessLabel(harness: string): string
@@ -201,7 +202,7 @@ export interface Conversations {
 
 export interface ConversationsDeps {
   /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
-  heldValues?(): readonly HeldValue[]
+  heldRedaction?(): HeldRedaction | null
   /**
    * The harness processes this host started, each with the conversation that owns it (`ProviderChildren.processes`):
    * what a run an agent's shell started is found under where no process's environment can be read (`lineageMarked`).
@@ -334,23 +335,26 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const { catalog, memory, store } = threads
   const { host } = harnesses
   const dataRoot = environment.dataRoot
-  // Each agent commit names its harness, model and Thread (`commit-attribution.ts`).
-  const commitAttribution = new CommitAttribution({
-    root: join(dataRoot, "commit-attribution"),
-    harnessLabel: (harness) => harnessLabel(host, harness),
-    commits: (harness) => host.harnesses.get(harness)?.commits,
-    place: (conversation) => {
-      const placed = store?.journalPlacement(conversation)
-      if (!placed) return undefined
-      const apex = store?.edges().of(placed.thread)?.parent
-      return { thread: placed.thread, ...apex && { apex } }
-    },
-  })
+  // Agents' commits and pull requests credit Mako, and no harness (`commit-attribution.ts`).
+  const commitAttribution = new CommitAttribution(join(dataRoot, "commit-attribution"))
   try {
     commitAttribution.install()
   } catch (error) {
-    hostWarn("git", "Mako's commit hooks couldn't be written; agents' commits go without its trailers", { error: error instanceof Error ? error.message : String(error) })
+    hostWarn("git", "Mako's commit hooks couldn't be written; agents' commits keep whatever credit their harness gives", { error: error instanceof Error ? error.message : String(error) })
   }
+  // A pull request an agent opened or edited with its own `gh` is put right as its turn ends (`pull-request-credit.ts`).
+  const pullRequestCredit = new PullRequestCredit({
+    pushedBranch: async (cwd) => {
+      const branch = await deps.git.output(cwd, ["branch", "--show-current"]).catch(() => "")
+      if (!branch) return undefined
+      const tracking = await deps.git.output(cwd, ["for-each-ref", "--count=1", "--format=%(refname)", `refs/remotes/*/${branch}`]).catch(() => "")
+      return tracking ? branch : undefined
+    },
+    pulls: (cwd, branch) => openPullsFrom(cwd, branch),
+    edit: (cwd, number, body) => editPull(cwd, number, { body }),
+    on: () => commitAttribution.settings().on,
+    log: (message, facts) => hostLog("git", message, facts),
+  })
   // `live` is made below; the reader asks it only once a read arrives.
   const history = new LiveHistoryReader(catalog.page, catalog.entry, deps.streams === undefined ? undefined : { record: catalog.original, streams: deps.streams },
     (id) => live.held(id), (key, id) => live.coldViewReleased(key, id))
@@ -409,7 +413,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...keepAccountsFresh({ jobs: deps.jobs, accounts: host.accounts, live: () => live }),
     agents: () => agents,
     heldModels: (harness) => harnesses.profiles.held(harness)?.models,
-    ...(deps.heldValues && { heldValues: deps.heldValues }),
+    ...(deps.heldRedaction && { heldRedaction: deps.heldRedaction }),
     ...(deps.stopping && { stopping: deps.stopping }),
     ...(deps.builds && { builds: deps.builds }),
     unattended: deps.unattended,
@@ -453,7 +457,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       deps.settled(id)
       agents?.moved(id)
     },
-    turnEnded: (id, cwd) => deps.turnEnded?.(id, cwd),
+    turnStarted: (id) => pullRequestCredit.turnStarted(id),
+    turnEnded: (id, cwd) => {
+      void pullRequestCredit.turnEnded(id, cwd)
+      deps.turnEnded?.(id, cwd)
+    },
     workMoved: (id) => deps.workMoved?.(id),
     turnLedger: deps.turnLedger,
     turnReview: deps.turnReview,
@@ -466,7 +474,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       workspaces.environments?.forLaunch(conversationId, title, cwd).then(
         (values) => {
           const session = threads.store?.journalPlacement(conversationId)?.session
-          const commits = { hooks: commitAttribution.hooks, file: commitAttribution.file(conversationId) }
+          const commits = { hooks: commitAttribution.hooks }
           return values && session ? { ...values, session, commits } : values && { ...values, commits }
         },
         (error) => {
@@ -474,7 +482,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
           return undefined
         }
       ) ?? Promise.resolve(undefined),
-    commitMaker: (conversationId, maker) => commitAttribution.note(conversationId, maker),
     controlInstructions: deps.controlInstructions,
     revokeTools: deps.revokeTools,
     suspendTools: deps.suspendTools,
@@ -849,6 +856,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 export interface ConversationMethodsDeps {
   /** Another device's call on its Fins here, held to the grant this device gave its Apex (`declareAgentMethods`). */
   agentCallTrust?: AgentCallTrust
+  /** The values this host holds or held, hidden in what an agent writes through Mako's tools (`redactHeld`). */
+  heldRedaction?(): HeldRedaction | null
   /** Whether a resolved path is a copy Mako kept of a file this conversation's records name (`ConversationMedia.kept`). */
   keptMedia?: (conversation: string, real: string) => Promise<boolean>
   conversations: Conversations
@@ -903,7 +912,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     conversations.snapshotBudget.changed()
     return conversations.snapshotBudget.preview()
   })
-  declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust)
+  declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust, (value) => redactHeld(value, deps.heldRedaction?.()))
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
   declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))

@@ -56,7 +56,6 @@ export const installCursor: ProviderModule = (host, context) => {
   installHarness(host, {
     provider: "cursor",
     presentation: cursorPresentation,
-    commits: { signs: true, name: "Cursor" },
     diagnostics: { sdk: "@cursor/sdk", runsInSdk: true },
     usage: {
       context: implemented("Each checkpoint's `token_details.used_tokens`, the reading Cursor desktop's meter shows: the last model call's input and output, saved after every call."),

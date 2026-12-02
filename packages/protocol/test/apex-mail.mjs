@@ -244,6 +244,8 @@ describe("An Apex in the cloud: its peers, its Fins on devices, and the account'
     assert.equal(apexFinCallReply(failed("owner-unavailable", "not-applied")).reason, "offline")
     assert.equal(apexFinCallReply(failed("not-found", "not-applied")).reason, "unsupported")
     assert.equal(apexFinCallReply(failed("owner-unavailable", "unknown")).reason, "lost")
+    assert.equal(apexFinCallReply(failed("restarting", "unknown")).reason, "lost")
+    assert.deepEqual(apexFinCallReply(failed("failed", "unknown")), { ok: false, reason: "failed", why: "d" }, "a host's own thrown error is its answer, not a lost call")
     assert.equal(apexFinCallReply(undefined).reason, "lost")
     assert.equal(ApexFinCallAnswerSchema.safeParse(apexFinCallReply(failed("failed", "not-applied"))).success, true)
   })

@@ -137,6 +137,7 @@ export function ListSection({
   folded = false,
   onFold,
   action,
+  dense = false,
   className,
   children,
   ...props
@@ -147,6 +148,8 @@ export function ListSection({
   folded?: boolean
   onFold?: () => void
   action?: ReactNode
+  /** A side panel's section: a shorter, fainter header over its rows. */
+  dense?: boolean
 }) {
   const heading = (
     <>
@@ -157,7 +160,7 @@ export function ListSection({
   )
   return (
     <section aria-label={label} data-list-section={label} data-folded={folded || undefined} className={cn("flex flex-col pt-3 first:pt-1", className)} {...props}>
-      <h2 className="group/heading flex h-8 items-center gap-1.5 text-label font-medium text-muted-foreground">
+      <h2 className={cn("group/heading flex items-center gap-1.5 text-label font-medium", dense ? "h-7 text-faint" : "h-8 text-muted-foreground")}>
         {onFold ? (
           <button type="button" aria-expanded={!folded} onClick={onFold} className="pressable flex h-full min-w-0 flex-1 items-center gap-1.5 px-2 text-left hover:text-foreground">
             {heading}

@@ -37,7 +37,7 @@ const reads = [
   /** The conversations held since this Mac went away; reads what `AwayNotes` holds. */
   "mako:handoff-away-held",
   "mako:conversation-settings",
-  /** Whether agents' commits name the harness, model and Thread; reads what `CommitAttribution` holds. */
+  /** Whether agents' commits and pull requests credit Mako; reads what `CommitAttribution` holds. */
   "mako:commit-attribution",
   /** Where keeping this Mac awake stands; reads what `KeepAwake` holds. */
   "mako:keep-awake",

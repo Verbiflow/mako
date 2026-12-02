@@ -120,6 +120,13 @@ export const antigravityAcp: ProviderAcpSource = {
   // So Full access runs in Accept edits and Mako answers every tool's request itself.
   access: { default: "ask", native: { ask: "default", edits: "accept-edits", plan: "plan" }, answered: { full: "accept-edits" } },
   liveFiles: (input) => new AgyLiveFiles(input),
+  // agy waits on a model stream that stopped with no limit and logs nothing: 11 minutes of silence on the person's Mac.
+  // It keeps up to 2.5 minutes of silence while it works, a model writing a large file before its call shows, so 4
+  // minutes is a stall. Measured 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home:
+  // `session/cancel` during a hung stream closes the request and answers the prompt `cancelled` within 25 ms, and a
+  // prompt after it runs in the same session with every step before it; a message sent into the turn during the stall
+  // was in that next request, as agy put it in the session when it arrived.
+  stallRecovery: { via: "`session/cancel`, then a prompt into the same session", afterMs: 4 * 60_000, retries: 2, steers: "kept" },
   // agy repeats each call's `rawInput` as `args`, which the SDK drops.
   mirroredUpdateFields: ["args"],
   nativeModes: [{ id: "default", name: "Default" }, { id: "accept-edits", name: "Accept edits" }, { id: "plan", name: "Plan" }],
