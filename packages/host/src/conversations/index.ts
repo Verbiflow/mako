@@ -1,4 +1,5 @@
 import { cloudFinLimits } from "./fin-capacity.js"
+import type { HeldValue } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
 import { SnapshotSettlementReader } from "./live-journal.js"
@@ -36,12 +37,13 @@ import { LiveHistoryReader } from "./live-history-reader.js"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-history.js"
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
 import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
+import { priceEstimate } from "../usage/index.js"
 import { harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
 import { NativeRuns } from "./native-runs.js"
-import { declareAgentMethods } from "./agent-tools.js"
+import { declareAgentMethods, type AgentCallTrust } from "./agent-tools.js"
 import { declareApexMethods, declareRoutingMethods } from "./apex-methods.js"
 import { ApexRouter, type ApexRouterDeps, type RoutableApex } from "./routing.js"
 import { ApexBelonging, type BelongingThread } from "./apex-belonging.js"
@@ -51,15 +53,15 @@ import { RoutingRecords } from "./routing-records.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import { AutomationRoutes } from "./automation-routes.js"
 import { Apexes } from "./apexes.js"
-import { placeLink } from "./place-link.js"
-import { machinePlaceLink, machineTree } from "./apex-cloud.js"
+import { placeLink, type DeviceCallSigner } from "./place-link.js"
+import { machinePlaceLink, machineTree, type RunnerSigner } from "./apex-cloud.js"
 import type { PlaceLink } from "./agent-places.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
 import { captureFinSource, verifyFinSource } from "./fin-source.js"
 import type { AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
-import { Agents, type CloudFins } from "./agents.js"
+import { Agents, type AgentsDeps, type CloudFins } from "./agents.js"
 import { continueOn as continuing, type ContinueOn } from "./continue-on.js"
 import { MacCapacity } from "./mac-capacity.js"
 import type { HostJobs } from "../base/host-jobs.js"
@@ -147,6 +149,9 @@ export { HarnessTool, declareHarnessToolMethods } from "./harness-tool.js"
 export { AutomationTool, declareAutomationToolMethods } from "./automation-tool.js"
 export { ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, threadToolText, type ThreadToolDoor } from "./thread-move-tool.js"
 
+/** The rewind budget's first pass after the host starts, with Settings › Storage's first collection. */
+const REWIND_BUDGET_FIRST_MS = 10 * 60_000
+
 /** Live turns and their journals, headless native runs, and who owns each conversation. */
 export interface Conversations {
   snapshotBudget?: SnapshotBudget
@@ -195,6 +200,8 @@ export interface Conversations {
 }
 
 export interface ConversationsDeps {
+  /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
+  heldValues?(): readonly HeldValue[]
   /**
    * The harness processes this host started, each with the conversation that owns it (`ProviderChildren.processes`):
    * what a run an agent's shell started is found under where no process's environment can be read (`lineageMarked`).
@@ -287,6 +294,12 @@ export interface ConversationsDeps {
    * Apex's device with.
    */
   machineNotices?(): NoticeLink | null
+  /** What signs this device's calls on its Fins elsewhere, under the grant that device gave (`placeLink`). */
+  deviceSigner?: DeviceCallSigner
+  /** A relayed call of a cloud Apex on its Fin here, held to this device's grant (`AgentsDeps.relayedTrust`). */
+  relayedTrust?: AgentsDeps["relayedTrust"]
+  /** On a cloud machine: what its Apex's calls to its Fins on devices are signed with (`MachineRunner`). */
+  machineRunner?: RunnerSigner
   /**
    * The account's cloud Fin calls, given only to a proof's isolated host (`HostConfig.cloudFinProof`): with them cloud
    * Fins open here (`AgentsDeps.cloudFins`); absent, `place: cloud` is refused as it ships.
@@ -379,9 +392,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   workspaceSnapshots.followHistory(workspaces.checkpointHistory)
   const settlement = new SnapshotSettlementReader(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false)
   workspaceSnapshots.followSettlement(() => settlement.read())
+  // Hourly, and first a while after the host starts: a store over its budget is brought under it whether or not a turn
+  // settles. The first pass came an hour in, so a store an update made evictable waited for work to start it.
   deps.jobs.every("settled rewind snapshot budget", 60 * 60_000, async () => {
     if ((await workspaceSnapshots.budget.settings()).mode === "evict") await workspaceSnapshots.budget.run()
-  })
+  }, { firstAfterMs: REWIND_BUDGET_FIRST_MS })
   const listed = await listJournals(join(dataRoot, "conversations"))
   // Idle providers stay warm by this machine's memory, where the host reads it; two of them where it doesn't.
   const capacity = deps.finCapacity
@@ -394,6 +409,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...keepAccountsFresh({ jobs: deps.jobs, accounts: host.accounts, live: () => live }),
     agents: () => agents,
     heldModels: (harness) => harnesses.profiles.held(harness)?.models,
+    ...(deps.heldValues && { heldValues: deps.heldValues }),
     ...(deps.stopping && { stopping: deps.stopping }),
     ...(deps.builds && { builds: deps.builds }),
     unattended: deps.unattended,
@@ -517,7 +533,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   // The person's other devices, reached through the account; a Fin placed here works in this device's checkout of its project.
   // A cloud machine has no device: the account relays its Apex's calls to the Fins it placed on devices (`machinePlaceLink`).
-  const away: (PlaceLink & { close?(): void }) | undefined = deps.machineNotices ? machinePlaceLink(deps.machineNotices) : deps.account && placeLink(deps.account)
+  const away: (PlaceLink & { close?(): void }) | undefined = deps.machineNotices ? machinePlaceLink(deps.machineNotices, fetch, deps.machineRunner) : deps.account && placeLink(deps.account, deps.deviceSigner)
   const checkouts = new PlacedCheckouts({
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
@@ -572,6 +588,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       },
       catalogOf: (harness) => harnesses.profiles.held(harness)?.models,
       limited: async (harness) => (await harnesses.accounts.limited(harness)) ?? undefined,
+      standing: (harness, account) => harnesses.accounts.heldStanding(harness, account),
+      price: (model, tokens, at) => priceEstimate(model, tokens, at)?.amount,
       finPolicy: () => deps.finDefaults?.reading().policy,
       accounts: (harness, on, all) => harnesses.accounts.standing(harness, on, all),
       connections: async (harness) => {
@@ -613,6 +631,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.machineNotices ? { mail: machineMail(deps.machineNotices) } : deps.account ? { mail: deviceMail(deps.account) } : {}),
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.readAccountApexes && { readAccountApexes: deps.readAccountApexes }),
+      ...(deps.relayedTrust && { relayedTrust: deps.relayedTrust }),
       remoteOf: (cwd) => deps.git.output(cwd, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
       checkoutOf: (remote) => checkouts.find(remote),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),
@@ -828,6 +847,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 }
 
 export interface ConversationMethodsDeps {
+  /** Another device's call on its Fins here, held to the grant this device gave its Apex (`declareAgentMethods`). */
+  agentCallTrust?: AgentCallTrust
   /** Whether a resolved path is a copy Mako kept of a file this conversation's records name (`ConversationMedia.kept`). */
   keptMedia?: (conversation: string, real: string) => Promise<boolean>
   conversations: Conversations
@@ -882,7 +903,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     conversations.snapshotBudget.changed()
     return conversations.snapshotBudget.preview()
   })
-  declareAgentMethods(methods, () => conversations.agents)
+  declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust)
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
   declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))

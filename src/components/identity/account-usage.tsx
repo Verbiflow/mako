@@ -68,7 +68,7 @@ export function AccountLimits({ density }: { density: Density }) {
     )
   if (density === "menu")
     return (
-      <div className="flex flex-col divide-y divide-hairline">
+      <div className="flex flex-col">
         {groups.map((group) => (
           <MenuHarness key={group.provider.provider} group={group} />
         ))}
@@ -148,13 +148,11 @@ export function HarnessAccounts({
 }
 
 /**
- * The recessed list Settings groups rows in. The hairline is drawn above the
- * rows so a hovered row's fill cannot cover the edge.
+ * The recessed list Settings groups rows in: a tone below the page, no outline
+ * and no line between rows.
  */
 const LIST =
-  "relative overflow-hidden bg-shell/55 divide-y divide-hairline " +
-  "after:pointer-events-none after:absolute after:inset-0 " +
-  "after:[box-shadow:inset_0_0_0_0.5px_var(--hairline)]"
+  "relative overflow-hidden bg-shell/55"
 
 /**
  * One login. With several to choose from the row is a radio: the whole row
@@ -265,7 +263,7 @@ function PageAccount({
           </span>
           <Action
             size="xs"
-            tone="outline"
+            tone="tonal"
             disabled={Boolean(busy)}
             onClick={() => void accountActions.keep(account.harness, account.name)}
             className="relative z-10"
@@ -279,13 +277,13 @@ function PageAccount({
             This {label} login expired or was signed out.
           </span>
           {meters ? (
-            <Action size="xs" tone="outline" onClick={() => openAccountRow(account.harness)} className="relative z-10">
+            <Action size="xs" tone="tonal" onClick={() => openAccountRow(account.harness)} className="relative z-10">
               Sign in again
             </Action>
           ) : (
             <Action
               size="xs"
-              tone="outline"
+              tone="tonal"
               disabled={Boolean(busy)}
               onClick={() => void accountActions.signIn(account.harness, account.name)}
               className="relative z-10"
@@ -682,7 +680,7 @@ function ResetCreditAction({ account, label }: { account: ProviderAccount; label
   return (
     <Action
       size="xs"
-      tone="outline"
+      tone="tonal"
       disabled={resetting || other}
       onClick={() => void accountActions.useReset(account.harness, account.name, label)}
       className="text-label"

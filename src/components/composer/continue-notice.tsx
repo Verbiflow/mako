@@ -115,7 +115,7 @@ function failedNotice(key: string, device: string, reason: string, choice: Liste
  * What the continue takes, in the account's words, before the press: its branch and that unpushed changes stay on the
  * device, its sessions as the device last sent them, the messages that go with it. Then the press, if the person says so.
  */
-async function confirmContinue(key: string, device: string): Promise<void> {
+export async function confirmContinue(key: string, device: string): Promise<void> {
   let asked
   try {
     asked = await askContinueOffer(key)

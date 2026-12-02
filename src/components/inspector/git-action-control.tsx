@@ -57,7 +57,7 @@ export function Explained({ reason, children }: { reason: string | null | undefi
 function ChecksGlyph({ pull }: { pull: PullRequest }) {
   const checks = summarizeChecks(pull.checks)
   if (!checks.total) return null
-  if (checks.failed) return <XIcon className="text-removed" />
+  if (checks.failed) return <XIcon className="text-negative" />
   if (checks.running) return <span className="size-1.5 animate-live rounded-full bg-caution" />
   if (checks.cancelled) return <CircleSlashIcon className="text-caution" />
   return <CheckIcon className="text-added" />

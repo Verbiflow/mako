@@ -82,10 +82,29 @@ export interface BoardPull {
   checks?: ChecksRollup
   /** The latest review of each reviewer, folded: any changes requested wins, else any approval. */
   review?: "approved" | "changes"
+  /**
+   * Whether it merges as it stands, from GitHub's `mergeable_state` of the pull request itself: `conflicts` (it
+   * conflicts with its base), `behind` (branch rules want it up to date first), `blocked` (branch rules wait on
+   * something else, a review most often), `clean`. Undefined until read, or while GitHub is still working it out.
+   */
+  mergeable?: BoardMergeable
   /** A review is asked of the signed-in person. */
   reviewRequested: boolean
   /** The signed-in person opened it. */
   mine: boolean
+}
+
+export type BoardMergeable = "clean" | "conflicts" | "behind" | "blocked"
+
+/** GitHub's `mergeable_state` in the board's words; `unknown` (still being worked out), `draft` and the rest say nothing. */
+export function boardMergeable(state: string | null | undefined): BoardMergeable | undefined {
+  switch (state) {
+    case "dirty": return "conflicts"
+    case "behind": return "behind"
+    case "blocked": return "blocked"
+    case "clean": case "unstable": case "has_hooks": return "clean"
+    default: return undefined
+  }
 }
 
 export interface BoardIssue {
@@ -130,14 +149,18 @@ export function boardKey(repository: string, number: number): string {
 
 // Sections
 
+/**
+ * Open pull requests by their next step, then the week's history. Ready to merge leads: it's the one a press finishes.
+ * Waiting on review shows only where GitHub says branch rules hold a green one back.
+ */
 export const PULL_SECTIONS = [
-  { key: "needs-you", label: "Needs you", folded: false },
   { key: "ready", label: "Ready to merge", folded: false },
+  { key: "attention", label: "Needs attention", folded: false },
   { key: "checks", label: "Waiting on checks", folded: false },
-  { key: "others", label: "Waiting on others", folded: false },
+  { key: "review", label: "Waiting on review", folded: false },
   { key: "draft", label: "Draft", folded: false },
-  { key: "merged", label: "Recently merged", folded: true },
-  { key: "closed", label: "Recently closed", folded: true },
+  { key: "merged", label: "Merged", folded: true },
+  { key: "closed", label: "Closed", folded: true },
 ] as const
 export type PullSection = (typeof PULL_SECTIONS)[number]["key"]
 
@@ -148,26 +171,44 @@ export const ISSUE_SECTIONS = [
 ] as const
 export type IssueSection = (typeof ISSUE_SECTIONS)[number]["key"]
 
+type Placed = Pick<BoardPull, "state" | "draft" | "checks" | "review" | "reviewRequested" | "mine" | "mergeable">
+
 /**
- * Where a pull request is listed.
- * - Needs you: a review asked of you, or yours with changes requested or a failing check.
- * - Ready to merge: checks green (or none) and no changes requested.
- * - Waiting on checks: a check still runs.
- * - Waiting on others: someone else's with changes requested or a failing check.
+ * Where a pull request is listed: by what has to happen next.
+ * - Needs attention: a check failed, changes were requested, it conflicts with its base or has to catch up with it,
+ *   or a review is asked of the signed-in person.
+ * - Waiting on checks: a check still runs, or its checks weren't read yet.
+ * - Waiting on review: green, but GitHub's branch rules hold it (`blocked`).
+ * - Ready to merge: checks green (or none) and nothing in the way.
  * - Draft, then merged and closed in the last seven days.
  */
-export function pullSection(pull: Pick<BoardPull, "state" | "draft" | "checks" | "review" | "reviewRequested" | "mine">): PullSection {
+export function pullSection(pull: Placed): PullSection {
   if (pull.state === "merged") return "merged"
   if (pull.state === "closed") return "closed"
-  const failing = (pull.checks?.failed ?? 0) > 0
-  const running = (pull.checks?.running ?? 0) > 0
-  if (pull.reviewRequested && !pull.draft) return "needs-you"
-  if (pull.mine && (pull.review === "changes" || failing)) return "needs-you"
   if (pull.draft) return "draft"
-  if (running) return "checks"
-  if (failing || pull.review === "changes") return "others"
-  if (!pull.checks) return "checks"
+  if (pullTrouble(pull) || pull.reviewRequested) return "attention"
+  if ((pull.checks?.running ?? 0) > 0 || !pull.checks) return "checks"
+  if (pull.mergeable === "blocked") return "review"
   return "ready"
+}
+
+/** What stands in an open pull request's way that someone has to act on, the first that applies. */
+export function pullTrouble(pull: Pick<BoardPull, "state" | "draft" | "checks" | "review" | "mergeable">): "checks" | "changes" | "conflicts" | "behind" | undefined {
+  if (pull.state !== "open" || pull.draft) return undefined
+  if (pull.mergeable === "conflicts") return "conflicts"
+  if ((pull.checks?.failed ?? 0) > 0) return "checks"
+  if (pull.review === "changes") return "changes"
+  if (pull.mergeable === "behind") return "behind"
+  return undefined
+}
+
+/**
+ * Whether it waits on the signed-in person: a review asked of them, or theirs with something in its way. What the
+ * panel's tab and the page's Needs you view count.
+ */
+export function needsYou(pull: Placed): boolean {
+  if (pull.state !== "open" || pull.draft) return false
+  return pull.reviewRequested || (pull.mine && pullTrouble(pull) !== undefined)
 }
 
 export function issueSection(issue: Pick<BoardIssue, "state" | "assigned">): IssueSection {
@@ -250,7 +291,7 @@ export function rowCode(row: { repository: string; number: number }, multi: Read
 /** The reading at the end of the panel's tab: how many need the person, else how many are open. */
 export function boardReading(pulls: readonly BoardPull[]): { text: string; attention: boolean } | undefined {
   const open = pulls.filter((pull) => pull.state === "open")
-  const needs = open.filter((pull) => pullSection(pull) === "needs-you").length
+  const needs = open.filter(needsYou).length
   if (needs > 0) return { text: `${needs} needs you`, attention: true }
   if (open.length > 0) return { text: `${open.length} open`, attention: false }
   return undefined

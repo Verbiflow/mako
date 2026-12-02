@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { CheckIcon, CircleDotIcon, ExternalLinkIcon, MinusIcon, XIcon } from "lucide-react"
-import { rowCode, type BoardIssue, type BoardPull, type BoardPullDetail } from "@mako/host/contracts/project-pulls"
+import { needsYou, rowCode, type BoardIssue, type BoardPull, type BoardPullDetail } from "@mako/host/contracts/project-pulls"
 import { Prose } from "@/components/transcript/markdown"
 import { Action, IconAction, Keys } from "@/components/ui/kit"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -60,7 +60,7 @@ export function BoardPreview({ row, multi, project }: { row: BoardPull | BoardIs
       </p>
       {pull ? (
         <>
-          {pullNote(pull) ? <p className="mt-2 text-label text-attention">{pullNote(pull)}</p> : null}
+          {pullNote(pull) ? <p className={cn("mt-2 text-label", needsYou(pull) ? "text-attention" : "text-muted-foreground")}>{pullNote(pull)}</p> : null}
           <div className="mt-4 flex items-center gap-2">
             <Action tone="quiet" size="sm" onClick={() => openBoardRow(pull, multi)}>Open as tab <Keys keys={["↵"]} /></Action>
           </div>

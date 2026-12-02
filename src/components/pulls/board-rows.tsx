@@ -12,8 +12,10 @@ import {
 } from "lucide-react"
 import {
   checksWords,
+  needsYou,
   problemWords,
   pullSection,
+  pullTrouble,
   rowCode,
   type BoardIssue,
   type BoardPull,
@@ -35,14 +37,15 @@ import { cn } from "@/lib/utils"
  * actions under the pointer or the keyboard.
  */
 
-/** What the glyph says: hue only where it means something (open, failing); merged and draft stay quiet. */
+/** What the glyph says: hue only where it means something (open, failing, conflicting); merged and draft stay quiet. */
 export function PullGlyph({ pull }: { pull: BoardPull }) {
-  const failing = (pull.checks?.failed ?? 0) > 0
+  const trouble = pullTrouble(pull)
   const [Icon, tone, label] =
     pull.state === "merged" ? [GitMergeIcon, "text-muted-foreground", "Merged"]
     : pull.state === "closed" ? [GitPullRequestClosedIcon, "text-faint", "Closed"]
     : pull.draft ? [GitPullRequestDraftIcon, "text-faint", "Draft"]
-    : failing ? [GitPullRequestIcon, "text-negative", "Checks failing"]
+    : trouble === "checks" ? [GitPullRequestIcon, "text-negative", "Checks failing"]
+    : trouble === "conflicts" ? [GitPullRequestIcon, "text-negative", "Conflicts with its base"]
     : [GitPullRequestIcon, "text-positive", "Open"]
   return (
     <span className="flex w-4 shrink-0 justify-center" title={label}>
@@ -110,7 +113,7 @@ export function PullRow({ pull, selected, multi, width, onSelect, onOpen, wide }
       <span style={{ width }} className="tabular shrink-0 text-label text-faint">{rowCode(pull, multi)}</span>
       {wide && pull.author ? <span className="hidden w-24 shrink-0 truncate text-label text-muted-foreground @lg/list:block">{pull.author}</span> : null}
       <span className={cn(ROW_TITLE, "flex-1", pull.state !== "open" && "text-foreground/70")}>{pull.title}</span>
-      {note ? <span className={cn(ROW_META, "hidden shrink-0 @md/list:block", pullSection(pull) === "needs-you" && "text-attention/90")}>{note}</span> : null}
+      {note ? <span data-pull-note className={cn(ROW_META, "hidden shrink-0 @md/list:block", needsYou(pull) && "text-attention/90")}>{note}</span> : null}
       {wide?.project ? <span className={cn(ROW_META, "hidden max-w-32 shrink-0 @xl/list:block")}>{wide.project}</span> : null}
       <ChecksCell pull={pull} />
       <RowEnd

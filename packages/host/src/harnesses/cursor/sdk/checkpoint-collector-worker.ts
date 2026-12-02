@@ -10,7 +10,7 @@ const TaskSchema = z.discriminatedUnion("kind", [
     stateRoot: z.string(),
     directory: z.string(),
     quietMs: z.number(),
-    stamp: z.object({ size: z.number(), mtimeMs: z.number(), rule: z.number().optional() }).optional(),
+    stamp: z.object({ size: z.number(), mtimeMs: z.number(), rule: z.number().optional(), dormant: z.boolean().optional() }).optional(),
   }),
   z.object({ kind: z.literal("read"), stateRoot: z.string(), agentId: z.string() }),
   z.object({ kind: z.literal("retire"), stateRoot: z.string(), agentId: z.string(), stamp: z.string(), quietMs: z.number() }),

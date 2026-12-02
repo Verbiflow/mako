@@ -125,7 +125,10 @@ const cursorBytes = new Map<string, number>()
 for (const session of sessions) {
   const thread = nativeOf.get(`${session.harness}\0${session.native_id}`)
   if (!thread) { unthreaded += session.bytes ?? 0; continue }
-  touch(thread, session.at)
+  // A capture is when the records last read the session, not when anyone worked in it: Mako's own collection rewrites
+  // a Cursor agent's store, and the capture after it had put 25 quiet Threads' worktrees (27.6 GB) back among the hot on
+  // 2026-12-01. The host reads a Thread's quiet from its journals; only a Thread without one goes by its captures.
+  if (!journalsOf.has(thread)) touch(thread, session.at)
   recordBytes.set(thread, (recordBytes.get(thread) ?? 0) + (session.bytes ?? 0))
   if (session.head && (session.pushed ?? 0) >= session.head) heldWhole += session.bytes ?? 0
   if (session.harness.startsWith("cursor")) {

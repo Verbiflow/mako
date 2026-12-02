@@ -461,6 +461,13 @@ export class AgentHost implements GitTab {
     await this.pushGit("index")
   }
 
+  /** Makes the workspace's folder a repository, then reads its status afresh: a folder Git had said was in none. */
+  async gitInit(): Promise<void> {
+    await this.workspaceGit.init()
+    this.workspaceGit.noteChange(undefined, "the folder became a Git repository")
+    await this.pushGit()
+  }
+
   async gitCommit(
     message: string,
     options: { amend?: boolean } = {}

@@ -202,6 +202,14 @@ export class AccountUsageReadings {
     })
   }
 
+  /** One account's latest good reading and who it was signed in as, from memory alone: never a read. */
+  heldOf(harness: string, name: string): { usage: Extract<AccountUsage, { status: "ok" }>; identity?: string } | undefined {
+    const key = `${harness}:${name}`
+    const usage = this.lastGood.get(key)
+    const identity = this.identities.get(key)
+    return usage && { usage, ...(identity && { identity }) }
+  }
+
   /** The account's credentials changed: what was read for them no longer applies. */
   forget(harness: string, name: string): void {
     this.forgetKey(`${harness}:${name}`)

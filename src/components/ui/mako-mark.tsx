@@ -12,8 +12,12 @@ import { cn } from "@/lib/utils"
  *   the mark stands on its own as an object: menus, Settings, dialogs.
  *
  * Inline rather than an <img>: it stays sharp at 12px and follows the theme.
+ *
+ * The lone fin is the brand's alone. `ApexMark` places this same path three
+ * times, a lead fin and its pod, so an Apex reads as Mako's own and never as
+ * the brand.
  */
-const FIN = "M4.97 5.01C14.94 6.3 20.86 13.77 27.77 26.99L4.97 26.99C8.16 22.52 10.88 13.84 4.97 5.01Z"
+export const FIN = "M4.97 5.01C14.94 6.3 20.86 13.77 27.77 26.99L4.97 26.99C8.16 22.52 10.88 13.84 4.97 5.01Z"
 
 export function MakoMark({ className }: { className?: string }) {
   return (

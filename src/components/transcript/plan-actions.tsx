@@ -147,7 +147,7 @@ function SavePlanDialog({
             <input
               ref={input}
               aria-label="Plan file path"
-              className="border border-hairline bg-surface px-3 py-2 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="bg-raised px-3 py-2 outline-none focus-visible:ring-1 focus-visible:ring-ring"
               value={path}
               onChange={(event) => setPath(event.target.value)}
             />
@@ -161,7 +161,7 @@ function SavePlanDialog({
           <button
             type="submit"
             disabled={!path.trim() || saving}
-            className="pressable self-end border border-hairline px-3 py-2 text-ui hover:bg-fill-hover disabled:opacity-40"
+            className="pressable self-end px-3 py-2 text-ui bg-fill-hover hover:bg-fill-selected disabled:opacity-40"
           >
             {saving ? "Saving…" : "Save plan"}
           </button>

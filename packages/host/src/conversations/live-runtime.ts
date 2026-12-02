@@ -1,4 +1,5 @@
 import type { Git } from "@mako/git"
+import type { HeldValue } from "../base/variable-values.js"
 import type { Admission } from "../base/admission.js"
 import type { Foreground } from "../base/foreground.js"
 import type { HostWork } from "../base/event-loop.js"
@@ -315,6 +316,8 @@ export function launchAccount(resident: Resident, harness: string): () => string
   }
 }
 export interface Dependencies {
+  /** The person's variables' values this host holds: hidden in every update a conversation takes (`LiveEvents.take`). */
+  heldValues?(): readonly HeldValue[]
   /** The models a harness offers as its catalog last read them; undefined while it hasn't been read. */
   heldModels?(harness: string): readonly SessionModel[] | undefined
   /** This host's start on its data root (`takeHostStart`), which its epoch carries; none, an epoch no window orders. */

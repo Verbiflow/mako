@@ -45,7 +45,7 @@ Each is a field of the live driver: implemented with what implements it, or abse
 | Approvals | `approvalEvidence` | Whether the harness asks before acting, and whether it reports the decision it applied. | Approval cards before the agent acts. | implemented | implemented | harness has none | implemented | implemented | implemented | implemented |
 | Questions | `questions` | How the agent asks the person a question: a blocking request or a session question. | Question cards above the composer. | implemented | implemented | harness has none | implemented | implemented | implemented | implemented |
 | Modes | `modeSwitching` | Switching the session's mode natively, with the modes it offers. | The access menu changes mode mid-conversation. | implemented | implemented | no-op | implemented | implemented | implemented | implemented |
-| Subagents | `nativeAgents` | Observing the subagents the harness starts. | The Agents panel. | implemented | implemented | implemented | implemented | implemented | implemented | Mako gap |
+| Subagents | `nativeAgents` | Observing the subagents the harness starts. | The Agents panel. | implemented | implemented | implemented | implemented | implemented | implemented | implemented |
 | Background work on Stop | `backgroundStop` | How Stop ends background work, or the evidence that none outlives its turn. | Stop ends background commands too. | implemented | implemented | by default | implemented | implemented | implemented | Mako gap |
 | Context breakdown | `contextBreakdown` | An itemized account of what fills the context window. | What fills the context, in the meter's popover. | implemented | harness has none | implemented | harness has none | harness has none | harness has none | harness has none |
 
@@ -134,6 +134,6 @@ List what no other harness has in the definition's `unique`: its name, what carr
 - Codex, versions: tested 0.170.0, oldest 0.142.0
 - Cursor, versions: tested 1.4.1, no oldest proven, bundled @cursor/sdk
 - OpenCode, versions: tested 2.3.2, oldest 2.0.0
-- Grok, versions: tested 1.0.89, oldest 0.2.97
+- Grok, versions: tested 1.0.98, oldest 0.2.97
 - Devin, versions: tested 3000.14.30821, no oldest proven
 - Antigravity, versions: tested 1.5.15, oldest 1.5.15

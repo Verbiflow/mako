@@ -140,6 +140,8 @@ export interface AcpToolReading {
    * client ("found 5 matches") or nothing; `undefined` reads the update as ACP does.
    */
   output?(update: AcpToolUpdate): string | undefined
+  /** A command's exit code, where the harness reports it outside ACP's `terminal_exit` (agy's `rawOutput.exit_code`). */
+  exitCode?(update: AcpToolUpdate): number | undefined
 }
 
 /** The fields of a tool row that one update carries; an update replaces the fields it carries and keeps the rest. */
@@ -194,7 +196,7 @@ export function acpToolFields(update: AcpToolUpdate, reading: AcpToolReading = {
   if (details.length) fields.details = details
   if (update.locations) fields.locations = acpLocationDetails(update.locations)
   if (attachments.length) fields.attachments = attachments
-  const exitCode = TerminalExitSchema.parse(update._meta?.["terminal_exit"])?.exit_code
+  const exitCode = TerminalExitSchema.parse(update._meta?.["terminal_exit"])?.exit_code ?? reading.exitCode?.(update)
   if (exitCode != null) fields.exitCode = exitCode
   return fields
 }

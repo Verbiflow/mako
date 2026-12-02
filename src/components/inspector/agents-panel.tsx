@@ -7,7 +7,8 @@ import { acp, activeLiveAcp, useAcp } from "@/state/acp"
 import { conversationWork, useAcpConversation, useRailAcp, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
 import { toggleAgentsPanel } from "@/state/window-routes"
 import { shallowEqual } from "@/state/store"
-import { threads, useThreads } from "@/state/threads"
+import { useThreads } from "@/state/threads"
+import { openTranscript, opensTranscript } from "@/state/native-transcripts"
 import { descriptorFor } from "@/state/descriptors"
 import { capabilityText } from "@mako/host/contracts/harness-capabilities"
 import { backgroundWork, backgroundWorkText } from "@mako/host/contracts/background-work"
@@ -67,13 +68,6 @@ function childOrigin(origin: NonNullable<NativeAgent["child"]>["origin"]): strin
 function workKind(agent: NativeAgent): string {
   const origin = agent.child && childOrigin(agent.child.origin)
   return origin ? `${kinds[agent.work ?? "agent"]} · ${origin}` : kinds[agent.work ?? "agent"]
-}
-
-/** A child's Session, which opens read-only like any session's transcript. */
-function openTranscript(agent: NativeAgent): void {
-  const child = agent.child
-  if (!child?.path || !child.nativeId) return
-  void threads.view({ harness: agent.provider, nativeId: child.nativeId, path: child.path, title: agent.title }, "native")
 }
 
 function activity(agent: NativeAgent): string | undefined {
@@ -396,7 +390,7 @@ export const AgentRow = memo(function AgentRow({ agent, conversation, transcript
           ) : null}
         </span>
       </button>
-      {transcript && agent.child?.path && agent.child.nativeId ? (
+      {transcript && opensTranscript(agent) ? (
         <button
           type="button"
           data-open-transcript

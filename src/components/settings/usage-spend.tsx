@@ -81,7 +81,7 @@ export function SpendOverview() {
         </IconAction>
       </div>
       {read.error && !read.summary ? (
-        <p className="bg-surface px-3 py-4 text-ui text-faint ring-1 ring-hairline" data-usage-error>
+        <p className="bg-shell/55 px-3 py-4 text-ui text-faint" data-usage-error>
           {read.error}
         </p>
       ) : read.summary === null ? (
@@ -114,7 +114,7 @@ function WindowSpend({ window, metric, truncated }: { window: UsageWindow; metri
 
   return (
     <div className="flex flex-col gap-3" data-usage-window={window.id}>
-      <div className="flex flex-col gap-5 bg-surface px-4 pt-4 pb-3 ring-1 ring-hairline">
+      <div className="flex flex-col gap-5 bg-shell/55 px-4 pt-4 pb-3">
         <div className="flex flex-col gap-0.5">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="tabular-nums text-title font-semibold" data-usage-total>
@@ -130,7 +130,7 @@ function WindowSpend({ window, metric, truncated }: { window: UsageWindow; metri
           </span>
         </div>
         <UsageChart window={window} metric={metric} series={series} focus={focus} />
-        <ul className="-mx-1.5 flex flex-col border-t border-hairline pt-2" onMouseLeave={() => setFocus(null)} data-usage-sources>
+        <ul className="-mx-1.5 flex flex-col pt-2" onMouseLeave={() => setFocus(null)} data-usage-sources>
           {sources.map((source) => {
             const entry = inkOf.get(source.source)
             const value = valueOf(amountOf(source), metric)
@@ -318,13 +318,13 @@ function BreakdownRow({
 function SpendSkeleton() {
   return (
     <div aria-busy className="flex flex-col gap-3" data-usage-loading>
-      <div className="flex flex-col gap-5 bg-surface px-4 pt-4 pb-3 ring-1 ring-hairline">
+      <div className="flex flex-col gap-5 bg-shell/55 px-4 pt-4 pb-3">
         <div className="flex flex-col gap-1.5">
           <Skeleton className="h-5 w-40" />
           <Skeleton className="h-3.5 w-56" />
         </div>
         <Skeleton className="ml-14 h-44" />
-        <div className="flex flex-col gap-2 border-t border-hairline pt-3">
+        <div className="flex flex-col gap-2 pt-3">
           <Skeleton className="h-4 w-full" />
           <Skeleton className="h-4 w-full" />
           <Skeleton className="h-4 w-2/3" />
@@ -336,7 +336,7 @@ function SpendSkeleton() {
 }
 
 function Empty({ children }: { children: ReactNode }) {
-  return <p className="bg-surface px-3 py-4 text-center text-ui text-faint ring-1 ring-hairline">{children}</p>
+  return <p className="bg-shell/55 px-3 py-4 text-center text-ui text-faint">{children}</p>
 }
 
 function amountOf(totals: UsageTotals): UsageAmount {

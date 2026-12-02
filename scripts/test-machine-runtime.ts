@@ -24,7 +24,7 @@ import { compactLiveBatch, type LiveBatch } from "@mako/host/contracts/live-conv
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { MachineRuntime, PASSING_EVENTS, type MachineRuntimeOptions } from "@mako/host/usage/machine-runtime"
 import { hostLog, hostWarn } from "@mako/host/base/host-log"
-import type { AgentMessage, ArtifactCapState, HostMessage, MachineRuntimeState } from "@mako/host/contracts/machine-agent"
+import type { AgentMessage, ArtifactCapState, HostMessage, MachineRuntimeState, MachineRefresh } from "@mako/host/contracts/machine-agent"
 import { hostCallInput, hostOperations, hostReplyValue, toHostOperation } from "@mako/host/contracts/host-operations"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
@@ -125,6 +125,7 @@ function machineAgent(options: { dataRoot: string; now?: () => number; work?: ()
   const calls: string[] = []
   const workspaces: string[] = []
   const prepared: string[] = []
+  const refreshed: string[] = []
   const prefetched: string[] = []
   const signedIn: string[] = []
   const installs: Array<{ harnesses: string[]; secrets: string }> = []
@@ -141,9 +142,16 @@ function machineAgent(options: { dataRoot: string; now?: () => number; work?: ()
       if (path.endsWith("/missing")) throw new Error("no such folder")
       if (path.endsWith("/slow")) await new Promise((resolve) => setTimeout(resolve, 300))
     },
-    prepareFolder: async (path) => {
+    prepareFolder: async (path, setup) => {
       prepared.push(path)
       if (path.endsWith("/missing")) throw new Error("no such folder")
+      if (setup?.version) return { source: "account" as const, version: setup.version, ok: true, ms: 5, steps: [{ name: "setup 1", ok: true, code: 0, ms: 5 }], log: "$ setup 1: npm install\n" }
+    },
+    refresh: async (path, why) => {
+      refreshed.push(`${path} ${why}`)
+      const ran: MachineRefresh = { at: new Date().toISOString(), why, ok: !path.endsWith("/broken"), ms: 3 }
+      if (path.endsWith("/broken")) ran.failed = "migrate exited with 1"
+      return ran
     },
     prefetchStart: async (harness) => {
       prefetched.push(harness)
@@ -191,6 +199,7 @@ function machineAgent(options: { dataRoot: string; now?: () => number; work?: ()
     calls,
     workspaces,
     prepared,
+    refreshed,
     prefetched,
     signedIn,
     installs,
@@ -773,7 +782,27 @@ test("a base's folder is prepared when the agent asks, and the host says so eith
   const failed = agent.messages.find((message) => message.type === "prepared" && message.path === "/home/node/work/missing")
   assert.equal(failed?.type === "prepared" && failed.ok, false, "a folder that failed is answered, so the base isn't held")
   assert.deepEqual(agent.prepared, ["/home/node/work/repo", "/home/node/work/missing"])
+  // The setup the gateway gave (protocol 13): run, and said back with the answer.
+  agent.tell({ type: "prepare", path: "/home/node/work/with-setup", setup: { version: 4, recipe: { processes: {} } } })
+  await agent.until("the setup answered", () => agent.messages.some((message) => message.type === "prepared" && message.path === "/home/node/work/with-setup"))
+  const setup = agent.messages.find((message) => message.type === "prepared" && message.path === "/home/node/work/with-setup")
+  assert.equal(setup?.type === "prepared" && setup.setup?.version, 4, "the version the snapshot was built with is said")
+  assert.equal(setup?.type === "prepared" && setup.setup?.source, "account")
   assert.equal(agent.workspaces.length, 0, "preparing a folder opens no workspace")
+})
+
+test("the recipe's refresh runs as the workspace opens and as the machine wakes, and the state says how it went", async () => {
+  let at = Date.now()
+  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-refresh-")), now: () => at })
+  agent.tell({ type: "workspace", path: "/home/node/work/broken" })
+  await agent.until("the refresh said", () => agent.state()?.refresh !== undefined)
+  assert.deepEqual(agent.refreshed, ["/home/node/work/broken the workspace opened"])
+  assert.equal(agent.state()?.refresh?.ok, false)
+  assert.equal(agent.state()?.refresh?.failed, "migrate exited with 1", "a failure is said, never retried here")
+  // A clock that jumped: the machine woke from a pause, and its checkout is brought current again.
+  at += 10 * 60_000
+  await agent.until("the refresh after the wake", () => agent.refreshed.length === 2, 10_000)
+  assert.equal(agent.refreshed[1], "/home/node/work/broken the machine woke")
 })
 
 test("the harness a machine boots for has its start run ahead, said in the host's own log", async () => {

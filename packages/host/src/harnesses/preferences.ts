@@ -95,6 +95,11 @@ export class PreferenceStore {
     return readPreference(name, this.#entry(name)?.value)
   }
 
+  /** When the edit in effect for `name` was made, here or on another device; undefined when it has none. */
+  editedAt(name: PreferenceName): number | undefined {
+    return this.#entry(name)?.at
+  }
+
   /** Whether `name` has an edit at all, here or in the account: one cleared back to the default counts. */
   has(name: PreferenceName): boolean {
     return this.#entry(name) !== undefined

@@ -11,7 +11,7 @@ export function LazyFailed({ what, className }: { what: string; className?: stri
     <div role="alert" data-lazy-failed="" className={cn("flex items-center gap-2 p-4 text-ui text-faint", className)}>
       <CloudOffIcon className="size-3.5 shrink-0" />
       <span className="min-w-0 flex-1">{what} couldn't load.</span>
-      <button type="button" className="pressable h-7 shrink-0 border border-hairline px-2.5 text-ui text-foreground" onClick={() => location.reload()}>
+      <button type="button" className="pressable h-7 shrink-0 bg-fill-hover hover:bg-fill-selected px-2.5 text-ui text-foreground" onClick={() => location.reload()}>
         Reload
       </button>
     </div>

@@ -347,8 +347,10 @@ export class LiveDispatch {
     const { dependencies } = this.access
     const { actions, checkpoints, transfers } = this.parts
     if (this.access.admission.closed) return
-    // The harness hears nothing new until the history it continues is read (`LiveSources.readBase`).
+    // The harness hears nothing new until the history it continues is read (`LiveSources.readBase`). With nothing to
+    // send there's nothing to wait for: a conversation read in for its own work isn't read whole for it.
     if (baseUnread(resident.snapshot) && !resident.snapshot.historyFailure) {
+      if (!transfers.pending(resident) && !resident.snapshot.requests.some((request) => request.status === "queued")) return
       void this.access.readBase(resident)
         .then(() => { if (!baseUnread(resident.snapshot) || resident.snapshot.historyFailure) this.drain(resident) })
         .catch((error) => hostWarn("live", "a queued message waits on a history read that failed", { conversation: resident.snapshot.session.id, error: errorMessage({ error }) }))

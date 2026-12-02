@@ -1,5 +1,6 @@
 import type { MachineSetup, MachineSetupCall, MachineSetupInput } from "@mako/host/contracts/machine-setups"
 import type { DeviceAccessView } from "@mako/host/contracts/device-access"
+import type { DeviceTrustAct, DeviceTrustView } from "@mako/host/contracts/device-trust"
 import type { SyncFailureView, SyncStatus, SyncTier } from "@mako/host/contracts/sync-status"
 import { JOIN_WAIT_MS } from "@mako/host/contracts/account-devices"
 import { advanceFixtureClock } from "./fixture-clock"
@@ -74,6 +75,25 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
       { at: minutesAgo(4), from: "cloud", via: "c-1", thread: "t-1", label: "Checkout flow", tier: "full", action: "exec", what: "npm run seed -- --token=***", outcome: "done", ms: 1_830 },
       { at: minutesAgo(40), from: "cloud", via: "c-2", thread: "t-2", label: "Docs", tier: "auto", action: "exec", what: "ls ~/Downloads", outcome: "refused", why: "access auto", ms: 2 },
     ],
+  }
+  // Device grants on this Mac (`DeviceGrantsPanel`): enforcing, a cloud Thread asking, a machine pairing, grants per device.
+  const DAY = 86_400_000
+  let trust: DeviceTrustView = {
+    available: true,
+    mode: "enforce",
+    key: { id: "k-this-mac", posture: "secure-enclave", listed: true },
+    devices: [
+      { id: thisMac.id, name: thisMac.name, listed: true, posture: "secure-enclave", you: true, grants: [
+        { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c01", device: thisMac.id, scope: "thread", label: "Checkout flow", caps: ["run", "files", "ports", "computer"], at: Date.now() - DAY, expires: Date.now() + 6 * DAY, revoked: false, mine: true },
+        { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c02", device: thisMac.id, scope: "apex", label: "Release captain", caps: ["run", "files", "ports", "computer"], at: Date.now() - 2 * DAY, expires: Date.now() + 28 * DAY, revoked: false, mine: true },
+      ] },
+      { id: MOCK_MACHINES.online, name: "build-box", listed: true, posture: "file", you: false, grants: [
+        { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c03", device: MOCK_MACHINES.online, scope: "thread", label: "Nightly benchmarks", caps: ["run", "files"], at: Date.now() - 3 * DAY, expires: Date.now() + 4 * DAY, revoked: false, mine: false },
+      ] },
+    ],
+    refused: [{ key: "thread:t-old", label: "Scrape the dashboard", why: "revoked", until: Date.now() + 3 * DAY }],
+    asks: [{ id: "ask-1", label: "Docs refresh", from: "cloud", place: "the cloud", needs: "run commands", apex: "Release captain", verified: false, at: Date.now() }],
+    pairings: [{ id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c09", role: "trusted", name: "gpu-rig", answered: true, ready: true, tries: 0, expires: Date.now() + 240_000 }],
   }
   const threadsSaid = params.get("threads")
   const threadsLink: Partial<CloudDevice> = threadsSaid === "on" || threadsSaid === "off" ? { link: { up: true, at: minutesAgo(2), quiet: false, threads: threadsSaid } } : {}
@@ -241,6 +261,15 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
       return { on, byDefault: true }
     },
     deviceAccess: async () => access,
+    deviceTrust: async () => trust,
+    deviceTrustAct: async (act: DeviceTrustAct) => {
+      if (act.kind === "mode") trust = { ...trust, mode: act.mode }
+      if (act.kind === "answer") trust = { ...trust, asks: trust.asks.filter((ask) => ask.id !== act.ask) }
+      if (act.kind === "allow-again") trust = { ...trust, refused: trust.refused.filter((each) => each.key !== act.key) }
+      if (act.kind === "pair-confirm" || act.kind === "pair-cancel") trust = { ...trust, pairings: trust.pairings.filter((pairing) => pairing.id !== act.pairing) }
+      if (act.kind === "revoke") trust = { ...trust, devices: trust.devices.map((device) => ({ ...device, grants: device.grants.map((grant) => (grant.id === act.grant ? { ...grant, revoked: true } : grant)) })) }
+      return { view: trust }
+    },
     deviceAccessSet: async (elsewhere: boolean) => {
       access = { ...access, setting: { elsewhere } }
       return access

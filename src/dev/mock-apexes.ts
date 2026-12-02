@@ -14,6 +14,13 @@ import type { ApexElsewhere } from "@mako/host/contracts/apex-belonging"
 const SEARCH = new URLSearchParams(globalThis.location?.search)
 const SCENE = SEARCH.get("app") === "apex" && SEARCH.get("apexes") !== "none"
 const NEW = SEARCH.get("apex") === "new"
+/** `&memory`: Settings › Memory's scene: more lessons, a second folder's rules, and what the Apex learned. */
+const MEMORY = SEARCH.has("memory")
+/** The second project folder `&memory` keeps rules and lessons for. */
+const MEMORY_FOLDER = "/Users/you/api"
+/** The Thread whose agent saved most of `&memory`'s lessons. */
+const MEMORY_SAVER = "1ead1ead-4000-4000-8000-00000000500d"
+const MEMORY_TITLES: Record<string, string> = MEMORY ? { [MEMORY_SAVER]: "Tidy the release checklist" } : {}
 
 const PLAN = `# ${APEX_TITLE}
 
@@ -81,12 +88,21 @@ export function addMockBetween(rows: BetweenRow[]): void {
 export function mockSentBack(): ReadonlyArray<{ conversation: string; request: string }> {
   return sentBackCalls
 }
+/** Move into Apex and Remove from Apex as this window asked its host, for a click-through to read. */
+const gatherCalls: Array<{ apex: string; threads: string[]; confirm: boolean }> = []
+const releaseCalls: string[] = []
+export function mockGathers(): ReadonlyArray<{ apex: string; threads: string[]; confirm: boolean }> {
+  return gatherCalls
+}
+export function mockReleases(): readonly string[] {
+  return releaseCalls
+}
 
 /** The second Apex a routing scene has, which a routed task's line offers. */
 export const MOCK_BACKEND_THREAD = "1ead1ead-3000-4000-8000-00000000b4ck"
 export const mockRoutingRecords: RoutingRecord[] = []
 
-export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "routingOf" | "routingSent" | "routingMove" | "routingClusters" | "routingMute" | "routingClusterDraft" | "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "apexBetween" | "apexSendBack" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
+export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "routingOf" | "routingSent" | "routingMove" | "routingClusters" | "routingMute" | "routingClusterDraft" | "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "releaseFromApex" | "apexSeen" | "apexPlan" | "apexBetween" | "apexSendBack" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory" | "remembered" | "putMemory"> {
   const now = Date.now()
   let apexes: ApexEntry[] = SCENE
     ? [{
@@ -120,7 +136,10 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
   const own = new Map<string, { apex?: string; "apex-fins"?: string }>(SCENE && !NEW ? [[APEX_THREAD, {
     apex: "Report pull requests and blockers, nothing else. Never merge without my word. Run the phone and iPad cases before you call anything done.",
     "apex-fins": "Open pull requests as drafts. End with: what changed, the PR, what you need from Mobile polish, and the shots.",
+    ...(MEMORY && { apex: "Report pull requests and blockers, nothing else. Never merge without my word. Run the phone and iPad cases before you call anything done.\n\n## Learned\n- 2026-11-24: The iPad sheet case needs the landscape run too; portrait alone missed the clipped footer.\n- 2026-11-29: Ask before bumping the web client's dependencies; a bump broke the phone build once." }),
   }]] : [])
+  /** `&memory`'s second folder: the person's rules there, kept apart from the Apex's folder. */
+  const elsewhere: { you?: string; shared?: string } = MEMORY ? { shared: "Migrations go in their own pull request. Run npm run test:db before pushing." } : {}
   let layers: PersonLayers = {
     you: "Sentence case everywhere. No emoji in copy.",
     youFolder: "",
@@ -128,6 +147,11 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
     memories: SCENE ? [
       { id: "m1", scope: "folder", folder: APEX_CWD, topic: "phone cases", lesson: "Run npm run test:phone before a PR that touches the web client.", savedAt: now - 2 * 86_400_000, confirmedAt: now - 3_600_000 },
       { id: "m2", scope: "you", topic: "reports", lesson: "Lead with the decision, then the options.", savedAt: now - 5 * 86_400_000, confirmedAt: now - 86_400_000 },
+      ...(MEMORY ? [
+        { id: "m3", scope: "you", topic: "commit messages", lesson: "Write the why in the body; keep the subject under 60 characters.", savedAt: now - 9 * 86_400_000, confirmedAt: now - 9 * 86_400_000, by: MEMORY_SAVER },
+        { id: "m4", scope: "you-folder", folder: APEX_CWD, topic: "screenshots", lesson: "Take them from a scratch profile with fixture data, light and dark.", savedAt: now - 3 * 86_400_000, confirmedAt: now - 5 * 3_600_000, by: MEMORY_SAVER },
+        { id: "m5", scope: "folder", folder: MEMORY_FOLDER, topic: "test database", lesson: "Start it with npm run db:up; the tests don't start it themselves.", savedAt: now - 6 * 86_400_000, confirmedAt: now - 2 * 86_400_000, by: MEMORY_SAVER },
+      ] satisfies Memory[] : []),
     ] satisfies Memory[] : [],
   }
   const tell = () => emit({ type: "apexes", apexes })
@@ -235,10 +259,17 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
       tell()
       return { released: [] }
     },
-    gatherIntoApex: async (_apex, threads, confirm) => ({
-      moved: confirm ? threads.map((thread) => ({ thread, title: "Moved Thread", name: "moved" })) : [],
-      stayed: confirm ? [] : threads.map((thread) => ({ thread, title: "Refresh icons", refused: "access-wider" as const, why: `“Refresh icons” runs on Full access, more than ${APEX_TITLE}'s Auto. Moving it in lowers it to Auto.`, confirmable: true as const })),
-    }),
+    gatherIntoApex: async (apex, threads, confirm) => {
+      gatherCalls.push({ apex, threads: [...threads], confirm: confirm === true })
+      return {
+        moved: confirm ? threads.map((thread) => ({ thread, title: "Moved Thread", name: "moved" })) : [],
+        stayed: confirm ? [] : threads.map((thread) => ({ thread, title: "Refresh icons", refused: "access-wider" as const, why: `“Refresh icons” runs on Full access, more than ${APEX_TITLE}'s Auto. Moving it in lowers it to Auto.`, confirmable: true as const })),
+      }
+    },
+    releaseFromApex: async (thread) => {
+      releaseCalls.push(thread)
+      return { released: { thread, title: "Released Fin", apex: APEX_THREAD, name: "released" } }
+    },
     apexSeen: async (thread) => {
       apexes = apexes.map((apex) => (apex.thread === thread ? { ...apex, seenAt: Date.now() } : apex))
       tell()
@@ -293,6 +324,8 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
     apexRules: async (thread, as) => reading(thread, as),
     saveRuleLayer: async (layer: RuleLayer, text, at) => {
       if ((layer === "apex" || layer === "apex-fins") && at.thread) own.set(at.thread, { ...own.get(at.thread), [layer]: text })
+      else if (at.folder === MEMORY_FOLDER && layer === "you-folder") elsewhere.you = text
+      else if (at.folder === MEMORY_FOLDER && layer === "folder") elsewhere.shared = text
       else if (layer === "you") layers = { ...layers, you: text }
       else if (layer === "you-folder") layers = { ...layers, youFolder: text }
       else if (layer === "folder") layers = { ...layers, folder: text }
@@ -300,6 +333,27 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
       return { chars: text.length }
     },
     ruleLayers: async () => layers,
+    remembered: async () => ({
+      layers: [
+        ...(layers.you ? [{ layer: "you" as const, text: layers.you, at: now - 12 * 86_400_000 }] : []),
+        ...(layers.youFolder ? [{ layer: "you-folder" as const, folder: APEX_CWD, text: layers.youFolder }] : []),
+        ...(layers.folder ? [{ layer: "folder" as const, folder: APEX_CWD, text: layers.folder, at: now - 4 * 86_400_000 }] : []),
+        ...(elsewhere.you ? [{ layer: "you-folder" as const, folder: MEMORY_FOLDER, text: elsewhere.you }] : []),
+        ...(elsewhere.shared ? [{ layer: "folder" as const, folder: MEMORY_FOLDER, text: elsewhere.shared, at: now - 20 * 86_400_000 }] : []),
+      ],
+      memories: layers.memories,
+      notes: apexes.flatMap((apex) => {
+        const kept = own.get(apex.thread)
+        if (!kept?.apex && !kept?.["apex-fins"]) return []
+        return [{ thread: apex.thread, name: apex.name, deliberate: true, ...(apex.folder && { folder: apex.folder }), ...(kept.apex && { rules: kept.apex, rulesAt: now - 26 * 3_600_000 }), ...(kept["apex-fins"] && { finRules: kept["apex-fins"], finRulesAt: now - 3 * 86_400_000 }) }]
+      }),
+      titles: MEMORY_TITLES,
+    }),
+    putMemory: async (memory) => {
+      layers = { ...layers, memories: [...layers.memories.filter((each) => each.id !== memory.id), memory] }
+      emit({ type: "apex-rules" })
+      return true
+    },
     forgetMemory: async (id) => {
       layers = { ...layers, memories: layers.memories.filter((memory) => memory.id !== id) }
       emit({ type: "apex-rules" })

@@ -1,6 +1,6 @@
 import { useEffect } from "react"
 import { PlusIcon, RefreshCwIcon } from "lucide-react"
-import { FIELD, Action, Chip, Segmented, Toggle } from "@/components/ui/kit"
+import { FIELD, Action, Chip, MendLine, Segmented, Toggle } from "@/components/ui/kit"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { Shimmer } from "@/components/ui/shimmer"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -21,7 +21,7 @@ export function NativeAuthoringSection() {
   const catalog = useAuthoring((state) => state.catalog)
   const provider = useAuthoring((state) => state.provider)
   const family = useAuthoring((state) => state.family)
-  const error = useAuthoring((state) => state.error)
+  const failure = useAuthoring((state) => state.failure)
   const notice = useAuthoring((state) => state.notice)
 
   useEffect(() => { void authoring.load() }, [])
@@ -76,7 +76,7 @@ export function NativeAuthoringSection() {
           {view ? <ViewBody view={view} /> : null}
         </>
       ) : null}
-      {error ? <p role="alert" className="whitespace-pre-wrap text-ui text-negative">{error}</p> : null}
+      {failure ? <MendLine mend={failure} /> : null}
       {notice ? <p role="status" className="text-ui text-muted-foreground">{notice}</p> : null}
     </div>
   )
@@ -158,7 +158,7 @@ function EntryRow({ view, source, entry, plan }: { view: AuthoringView; source: 
           {run ? <p className="mt-0.5 truncate font-mono text-label text-muted-foreground" title={run}>{run}</p> : null}
         </div>
         {view.operations.trust.supported && writable && entry.trust && entry.trust.state !== "trusted" && entry.trust.state !== "managed" ? (
-          <Action size="xs" tone="outline" disabled={busy || editing} onClick={() => void authoring.preview({ kind: "trust", entryId: entry.id })}>Trust</Action>
+          <Action size="xs" tone="tonal" disabled={busy || editing} onClick={() => void authoring.preview({ kind: "trust", entryId: entry.id })}>Trust</Action>
         ) : null}
         {view.operations.edit.supported && writable && editableDraft(entry) ? (
           <Action size="xs" disabled={busy || editing} onClick={() => { const draft = editableDraft(entry); if (draft) authoring.edit({ mode: "edit", entryId: entry.id, draft }) }}>Edit</Action>

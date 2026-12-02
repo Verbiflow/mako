@@ -8,9 +8,9 @@ import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
  * The Pull requests panel on the mock bridge (`?mock`), whose project holds three repositories: `acme/api` and
- * `acme/web` list, `acme/infra` can't be read. The tab reads "2 needs you" in the attention hue; rows sit in their
- * sections in order, coded `name#n`; the failed repository is one line with its one fix; merged and closed fold; the
- * keys walk, fold and switch to Issues. `--url <base>` uses a running Vite server. Run by hand: `npm run test:pulls-ui`.
+ * `acme/web` list, `acme/infra` can't be read. The tab reads "3 needs you" in the attention hue; rows sit in their
+ * sections by next step, coded `name#n`, each saying what's in its way; the failed repository is one line with its one
+ * fix; merged and closed fold; the keys walk, step between sections (opening a folded one), and switch to Issues. `--url <base>` uses a running Vite server. Run by hand: `npm run test:pulls-ui`.
  */
 
 if (process.versions.electron) {
@@ -31,7 +31,8 @@ if (process.versions.electron) {
     base = server.resolvedUrls.local[0]
   }
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-pulls-ui", main: fileURLToPath(import.meta.url) }))
-  const env = { ...process.env, MAKO_UI_TEST_ROOT: root, MAKO_UI_TEST_URL: base }
+  const shots = process.argv.indexOf("--shots")
+  const env = { ...process.env, MAKO_UI_TEST_ROOT: root, MAKO_UI_TEST_URL: base, ...(shots > 0 && { MAKO_PULLS_SHOTS: resolve(process.argv[shots + 1]) }) }
   delete env.ELECTRON_RUN_AS_NODE
   try {
     const child = spawn(resolve("node_modules/.bin/electron"), [root], { stdio: "inherit", env })
@@ -81,7 +82,7 @@ async function check() {
   // The tab: beside Changes, reading who needs the person in the attention hue.
   const tabs = await evaluate("[...document.querySelectorAll('[data-side-rail] [data-surface-id]')].map((row) => row.dataset.surfaceId)")
   assert.equal(tabs[tabs.indexOf("changes") + 1], "pulls", "Pull requests sits beside Changes")
-  await until("/2 needs you|^2$/.test(document.querySelector('[data-surface-id=pulls] [data-tab-reading]')?.innerText ?? '')", "the tab's reading")
+  await until("/3 needs you|^3$/.test(document.querySelector('[data-surface-id=pulls] [data-tab-reading]')?.innerText ?? '')", "the tab's reading")
   const hue = await evaluate(`(() => {
     const probe = document.createElement('span'); probe.className = 'text-attention'; document.body.append(probe)
     const attention = getComputedStyle(probe).color; probe.remove()
@@ -93,20 +94,42 @@ async function check() {
   await click("[data-side-rail] [data-surface-id=pulls]")
   await until("document.querySelectorAll('[data-pulls-panel] [data-pull]').length > 0", "the panel's rows")
   const sections = await evaluate("[...document.querySelectorAll('[data-pulls-panel] [data-list-section]')].map((section) => section.dataset.listSection + (section.dataset.folded ? ' (folded)' : ''))")
-  assert.deepEqual(sections, ["Needs you", "Ready to merge", "Waiting on checks", "Waiting on others", "Draft", "Recently merged (folded)", "Recently closed (folded)"], "the sections in their order, history folded")
-  const codes = await evaluate("[...document.querySelectorAll('[data-pulls-panel] [data-list-section=\"Needs you\"] [data-pull]')].map((row) => row.innerText.split('\\n').filter(Boolean)[0])")
-  assert.deepEqual(codes, ["web#90", "api#412"], "a project of several repositories names each row's repository, most recently updated first")
+  assert.deepEqual(sections, ["Ready to merge", "Needs attention", "Waiting on checks", "Waiting on review", "Draft", "Merged (folded)", "Closed (folded)"], "the sections by next step, history folded")
+  const counts = await evaluate("[...document.querySelectorAll('[data-pulls-panel] [data-list-section]')].map((section) => `${section.dataset.listSection} ${section.querySelector('h2 .tabular')?.textContent}`)")
+  assert.deepEqual(counts.slice(0, 5), ["Ready to merge 2", "Needs attention 4", "Waiting on checks 1", "Waiting on review 1", "Draft 1"], "each section counts its rows")
+  const codes = await evaluate("[...document.querySelectorAll('[data-pulls-panel] [data-list-section=\"Needs attention\"] [data-pull]')].map((row) => row.innerText.split('\\n').filter(Boolean)[0])")
+  assert.deepEqual(codes, ["web#90", "api#412", "web#93", "api#77"], "a project of several repositories names each row's repository, most recently updated first")
+  const notes = await evaluate("Object.fromEntries([...document.querySelectorAll('[data-pulls-panel] [data-pull]')].map((row) => [row.dataset.pull, row.querySelector('[data-pull-note]')?.textContent ?? null]))")
+  assert.equal(notes["acme/web#90"], "Review requested")
+  assert.equal(notes["acme/api#412"], "Checks failing")
+  assert.equal(notes["acme/web#93"], "Conflicts", "a conflict with its base says so")
+  assert.equal(notes["acme/api#77"], "Changes requested")
+  assert.equal(notes["acme/api#416"], "Review required", "held by branch rules, waiting on a review")
+  assert.equal(notes["acme/web#88"], "Approved")
   const problem = await evaluate("document.querySelector('[data-pulls-panel] [data-board-problem]')?.innerText")
   assert.match(problem, /acme\/infra couldn't be read: this login can't see it\s*Open on GitHub/, "the failed repository is one line with its one fix")
   assert.equal(await evaluate("document.querySelectorAll('[data-pulls-panel] [data-board-problem]').length"), 1, "only the failed repository says so")
-  assert.match(await evaluate("document.querySelector('[data-board-footer]').innerText"), /6 open · 3 repositories · read/, "the footer counts")
+  assert.match(await evaluate("document.querySelector('[data-board-footer]').innerText"), /9 open · 3 repositories · read/, "the footer counts")
 
-  // Keys while the panel holds focus: j walks, a folded section opens on its header, 2 switches to Issues.
+  // Keys while the panel holds focus: j walks, ] and [ step between sections, ] into a folded one opens it, a folded
+  // section opens on its header, 2 switches to Issues.
+  const panelSelected = "document.querySelector('[data-pulls-panel] [data-selected]')?.dataset.pull"
   await evaluate("document.querySelector('[data-pulls-panel] [data-pull]').focus(); document.querySelector('[data-pulls-panel] [data-pull]').click(); true")
+  await until(`${panelSelected} === 'acme/api#418'`, "the first row selected")
   await key("j")
-  await until("document.querySelector('[data-pulls-panel] [data-selected]')?.dataset.pull === 'acme/api#412'", "j selects the next row")
-  await click("[data-pulls-panel] [data-list-section='Recently merged'] h2 button")
-  await until("!document.querySelector('[data-pulls-panel] [data-list-section=\"Recently merged\"]').dataset.folded", "the merged section opens")
+  await until(`${panelSelected} === 'acme/web#88'`, "j selects the next row")
+  await key("]")
+  await until(`${panelSelected} === 'acme/web#90'`, "] steps to the next section's first row")
+  await key("[")
+  await until(`${panelSelected} === 'acme/api#418'`, "[ steps back to the previous section's first row")
+  for (const next of ["acme/web#90", "acme/api#415", "acme/api#416", "acme/web#91"]) {
+    await key("]")
+    await until(`${panelSelected} === '${next}'`, `] reaches ${next}`)
+  }
+  await key("]")
+  await until(`${panelSelected} === 'acme/api#409' && !document.querySelector('[data-pulls-panel] [data-list-section="Merged"]').dataset.folded`, "] into Merged opens it")
+  await click("[data-pulls-panel] [data-list-section='Closed'] h2 button")
+  await until("!document.querySelector('[data-pulls-panel] [data-list-section=\"Closed\"]').dataset.folded", "the closed section opens on its header")
   await key("2")
   await until("document.querySelectorAll('[data-pulls-panel] [data-issue]').length === 3", "the Issues view, its closed folded")
   const issueSections = await evaluate("[...document.querySelectorAll('[data-pulls-panel] [data-list-section]')].map((section) => section.dataset.listSection)")
@@ -120,10 +143,10 @@ async function check() {
   // opens the pull request as a tab, Escape goes back.
   await click('[data-rail-top-row="pulls"]')
   await until("document.querySelectorAll('[data-pulls-page] [data-pull]').length > 0", "the page's rows")
-  assert.match(await evaluate("document.querySelector('[data-pulls-page] [data-list-summary]').innerText"), /2 need you · 6 open · 3 repositories in \d+ projects/, "the page's summary")
+  assert.match(await evaluate("document.querySelector('[data-pulls-page] [data-list-summary]').innerText"), /3 need you · 9 open · 3 repositories in \d+ projects/, "the page's summary")
   assert.deepEqual(
     await evaluate("[...document.querySelectorAll('[data-pulls-page] [data-list-section]')].map((section) => section.dataset.listSection).slice(0, 5)"),
-    ["Needs you", "Ready to merge", "Waiting on checks", "Waiting on others", "Draft"],
+    ["Ready to merge", "Needs attention", "Waiting on checks", "Waiting on review", "Draft"],
     "the page's sections are the panel's"
   )
   assert.match(await evaluate("document.querySelector('[data-pulls-page] [data-board-problem]').innerText"), /acme\/infra couldn't be read/, "the page says the failed repository too")
@@ -137,6 +160,38 @@ async function check() {
   await key("Escape")
   await until("!document.querySelector('[data-pulls-page]')", "Escape puts the page away")
   console.log("Pull requests page: summary, sections, the failed line, preview, Enter as a tab, Escape passed")
+
+  // The page and the panel in each theme, for a reader's eye: a row of Needs attention previewed.
+  const shots = process.env.MAKO_PULLS_SHOTS
+  if (shots) {
+    const { mkdir } = await import("node:fs/promises")
+    const { nativeTheme } = await import("electron")
+    await mkdir(shots, { recursive: true })
+    for (const theme of ["light", "dark"]) {
+      nativeTheme.themeSource = theme
+      await window.loadURL(`${base}/?mock`).catch((error) => { if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error })
+      // The desk paints the account's theme (dark in the mock); a shot paints the one it's of.
+      // The mock's own toasts (a demo plugin that fails to load) aren't the page's.
+      const paint = `(() => { document.documentElement.classList.toggle("light", ${theme === "light"}); document.documentElement.style.colorScheme = "${theme}"; document.querySelectorAll("[data-sonner-toast]").forEach((toast) => toast.remove()); return true })()`
+      await click('[data-rail-top-row="pulls"]')
+      await until("document.querySelectorAll('[data-pulls-page] [data-pull]').length > 0", `the page (${theme})`)
+      await evaluate("document.querySelector('[data-pulls-page] [data-pull=\"acme/web#93\"]').click(); true")
+      await until("/Retries now back off/.test(document.querySelector('[data-board-preview]')?.innerText ?? '')", `the preview (${theme})`)
+      await evaluate("document.fonts.ready.then(() => true)")
+      await evaluate(paint)
+      await new Promise((done) => setTimeout(done, 500))
+      await writeFile(join(shots, `pulls-page-${theme}.png`), (await page.capturePage()).toPNG())
+      await key("Escape")
+      await until("!document.querySelector('[data-pulls-page]')", `the page away (${theme})`)
+      await click("[data-side-rail] [data-surface-id=pulls]")
+      await until("document.querySelectorAll('[data-pulls-panel] [data-pull]').length > 0", `the panel (${theme})`)
+      await evaluate(paint)
+      await new Promise((done) => setTimeout(done, 500))
+      const box = await evaluate("(() => { const r = document.querySelector('[data-pulls-panel]').getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) } })()")
+      await writeFile(join(shots, `pulls-panel-${theme}.png`), (await page.capturePage(box)).toPNG())
+    }
+    console.log(`Pull requests screenshots: ${shots}`)
+  }
   console.log(`Pull requests UI: the tab's reading, sections, name#n codes, a failed repository's one line, keys and Issues passed (${root})`)
   app.exit(0)
 }

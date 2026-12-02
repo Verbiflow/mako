@@ -47,6 +47,8 @@ const WORDS: readonly { tool: string; args: ToolArguments; answer?: string; labe
   { tool: "agents_wait", args: { children: ["a", "b"] }, label: "Wait on 2 Fins", running: "Waiting on 2 Fins", done: "Waited on 2 Fins" },
   { tool: "agents_wait", args: { children: ["a"] }, label: "Wait on fin:a", running: "Waiting on fin:a", done: "Waited on fin:a" },
   { tool: "agents_wait", args: {}, label: "Wait on all Fins", running: "Waiting on all Fins", done: "Waited on all Fins" },
+  { tool: "agents_status", args: {}, answer: JSON.stringify({ fins: { total: 3 } }), label: "Read how the Fins stand", running: "Reading how the Fins stand", done: "Read how 3 Fins stand" },
+  { tool: "agents_status", args: { detail: true }, answer: JSON.stringify({ fins: { total: 1 } }), label: "Read how the Fins stand", running: "Reading how the Fins stand", done: "Read how 1 Fin stands" },
   { tool: "pull_request_open", args: { title: "Words" }, answer: "Opened #374 into main: https://github.com/acme/app/pull/374", label: "Open the PR", running: "Opening the PR", done: "Opened PR #374", link: "https://github.com/acme/app/pull/374" },
   { tool: "pull_request_open", args: { repository: "api" }, answer: "api: #12 was already open; pushed 2 commits: https://github.com/acme/api/pull/12", label: "Open the PR in api", running: "Opening the PR in api", done: "Updated PR #12 in api", link: "https://github.com/acme/api/pull/12" },
   { tool: "pull_request_status", args: {}, answer: "pullRequest:\n  number: 374\n  url: https://github.com/acme/app/pull/374", label: "Read the PR", running: "Reading the PR", done: "Read PR #374", link: "https://github.com/acme/app/pull/374" },

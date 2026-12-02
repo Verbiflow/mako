@@ -4,12 +4,12 @@ import { ProjectDragLayer } from "@/components/rail/project-drag-layer"
 import { orderByHand, placedByHand, useProjectOrder } from "@/state/project-order"
 import { WorkGlyph } from "@/components/rail/work-status"
 import { foldedAsDone, useThreadMarks } from "@/state/thread-marks"
-import { rowThread } from "@/state/thread-groups"
+import { rowStarted, rowThread } from "@/state/thread-groups"
 import { railThreadRows } from "@/components/rail/rail-keys"
 import { archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
 import { markThreads, markedUnread } from "@/state/thread-marks"
 import { everyWhileShown } from "@/lib/window-shown"
-import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { RailAnnouncer } from "@/components/rail/thread-status"
 import type { RailAsk } from "@/lib/rail-announcement"
 import {
@@ -43,7 +43,8 @@ import {
   type ThreadFolderActivity,
 } from "@/lib/thread-folders"
 import { useRowFlip } from "@/components/rail/use-row-flip"
-import { EMPTY_FOLD, foldThreads, foldedThreadState, presenceStatusOf, unreadReview, type FoldRow, type ThreadFold } from "@/lib/thread-fold"
+import { useFoldAway } from "@/components/rail/use-fold-away"
+import { EMPTY_FOLD, foldThreads, foldedThreadState, presenceStatusOf, unreadReview, type FoldedThread, type FoldRow, type ThreadFold } from "@/lib/thread-fold"
 import { railSearchStore, setRailSearching, useRailSearch } from "@/state/rail-search"
 import { useThreadGroups } from "@/state/thread-groups"
 import { RailTip } from "@/components/rail/rail-tip"
@@ -61,11 +62,12 @@ import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
 import { checkoutSentence, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
 import { finLeaders, useRailAcp } from "@/state/acp-state"
 import { useApexes } from "@/state/apexes"
-import { focusApex, useRailFocus } from "@/state/rail-focus"
 import { runCommand } from "@/extend/commands"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { ApexesOpen } from "@/components/rail/apexes-open"
-import { RAIL_GROUPINGS, type RailGrouping } from "@/state/prefs"
+import { ApexesMenu, ApexSection } from "@/components/rail/apex-section"
+import { useApexDrag } from "@/components/rail/apex-drag"
+import { RAIL_DENSITIES, RAIL_GROUPINGS, type RailDensity, type RailGrouping } from "@/state/prefs"
 import {
   canonicalThreadRefs,
   readsThreadRefs,
@@ -114,6 +116,10 @@ import {
   CheckIcon,
   ClockIcon,
   ChevronDownIcon,
+  FolderIcon,
+  ListTreeIcon,
+  Rows2Icon,
+  Rows4Icon,
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
@@ -163,7 +169,6 @@ const FOLDER_LEAD_ROWS = 4
 const PAGE_ROWS = 5
 const PINNED_ROWS = 8
 /** An Apex on its own in the rail: loaded the first time one is opened, so the window's start carries none of it. */
-const ApexFocus = lazy(() => import("@/components/rail/apex-focus"))
 /** Threads the rail's Threads list draws before "Show more", and how many each press adds: the rest wait unrendered. */
 const THREAD_PAGE = 40
 const FOLDER_ROWS = 6
@@ -178,8 +183,14 @@ const staysHidden = (folder: ThreadFolder, hidden: readonly string[]) => folder.
 function byLatestMove(left: AcpPresence, right: AcpPresence): number {
   return (right.movedAt ?? right.createdAt) - (left.movedAt ?? left.createdAt)
 }
-/** A row of the organised list: a catalog row or a conversation, when it last moved, and its Thread. */
-type OrganisedRow = { key: string; at: string; thread: string | undefined } & ({ kind: "native"; ref: ThreadRef } | { kind: "live"; presence: AcpPresence })
+/** When a row's Thread began: its first Session's start, of every Session a folded row stands for. */
+function threadStarted(row: { createdAt?: number; startedAt?: string }, folded: FoldedThread | undefined): number {
+  const starts = (folded?.members ?? []).map((member) => rowStarted(member.kind === "native" ? member.ref : member.presence)).filter((at) => !Number.isNaN(at))
+  return starts.length ? Math.min(...starts) : rowStarted(row)
+}
+
+/** A row of the organised list: a catalog row or a conversation, when it last moved, when its Thread began, and its Thread. */
+type OrganisedRow = { key: string; at: string; thread: string | undefined; created: number } & ({ kind: "native"; ref: ThreadRef } | { kind: "live"; presence: AcpPresence })
 
 const INITIAL_TIME = Date.now()
 const NO_FOLDERS: ThreadFolder[] = []
@@ -188,8 +199,6 @@ const NO_LIVE: AcpPresence[] = []
 const NO_RANKS: FolderRanks = {}
 /** How long what the rail ranks on stays still, once the catalog is ready, before it's saved for the next window. */
 const SAVE_QUIET_MS = 2_000
-/** How long a folder takes to fold away (`duration-200` on its rows' grid), and a little past it. */
-const FOLD_MS = 250
 
 /**
  * What's typed in the search box, as the list takes it: at a transition's priority, so a keystroke is drawn in the
@@ -202,23 +211,6 @@ function useSought(): string {
     startTransition(() => setSought(query))
   }), [])
   return sought
-}
-
-/**
- * Whether what folds away under a header is drawn: while it's open, and for the length of its fold after it closes.
- * `fold` is called by whatever is about to open or close it. A closed folder's rows aren't in the page: with "More
- * folders" open they were several hundred rows, each with its subscriptions, drawn into no height.
- */
-function useFoldAway(closed: boolean) {
-  const [folding, setFolding] = useState(false)
-  const timer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  const fold = useCallback(() => {
-    window.clearTimeout(timer.current)
-    setFolding(true)
-    timer.current = window.setTimeout(() => setFolding(false), FOLD_MS)
-  }, [])
-  return { drawn: !closed || folding, folding, fold }
 }
 
 /**
@@ -290,6 +282,8 @@ export function AgentThreads() {
     [nativeRefs, owners, pinned]
   )
   const pinnedProjects = usePrefs((prefs) => prefs.pinnedProjects)
+  // How the person arranged the Apexes (folders, the sort): the rows glide when it changes, and ⌘1–9 count afresh.
+  const apexPlaces = usePrefs((prefs) => prefs.railApexes)
   const hiddenProjects = usePrefs((prefs) => prefs.hiddenProjects)
   const [showHidden, setShowHidden] = useState(false)
   const collapsed = usePrefs((prefs) => prefs.collapsedGroups)
@@ -300,7 +294,6 @@ export function AgentThreads() {
   const byProject = !searchActive && grouping === "project"
   // Apexes on top and every other Thread under them, as one list: the default, and with every Apex's Fins shown.
   const organised = !searchActive && (grouping === "apexes" || grouping === "apex-fins")
-  const focused = useRailFocus((state) => state.apex)
   // Every Thread that leads Fins, and every Apex made on purpose before its first: by value, so a Fin's step draws nothing.
   const leaders = useRailAcp(finLeaders)
   const deliberate = useApexes((state) => Object.keys(state.byThread).sort().join("\n"))
@@ -347,8 +340,7 @@ export function AgentThreads() {
       // ⌥1–4 organise the rail as its view menu lists them, from anywhere but a text field (where ⌥ types a character).
       if (event.altKey && !event.shiftKey && !event.defaultPrevented && !typing && /^Digit[1-4]$/.test(event.code)) {
         event.preventDefault()
-        focusApex(null)
-        setPref("railGrouping", RAIL_GROUPINGS[Number(event.code.slice(5)) - 1]!)
+        setPref("railGrouping", KEYED_GROUPINGS[Number(event.code.slice(5)) - 1]!)
         return
       }
       if (event.altKey || event.defaultPrevented) return
@@ -616,30 +608,28 @@ export function AgentThreads() {
     if (!organised) return null
     const pinnedAt = new Map(pinned.map((path, index) => [path, index]))
     const rows: OrganisedRow[] = [
-      ...shownRefs.filter((ref) => showsInRecent(ref, threadActivity[ref.path])).map((ref): OrganisedRow => ({ kind: "native", key: ref.path, at: shownRanks[ref.path]?.at ?? ref.updatedAt ?? "", ref, thread: rowThread(ref, threadOf) })),
-      ...shownLive.map((presence): OrganisedRow => ({ kind: "live", key: presence.key, at: new Date(presence.movedAt ?? presence.createdAt).toISOString(), presence, thread: rowThread(presence, threadOf) })),
+      ...shownRefs.filter((ref) => showsInRecent(ref, threadActivity[ref.path])).map((ref): OrganisedRow => ({ kind: "native", key: ref.path, at: shownRanks[ref.path]?.at ?? ref.updatedAt ?? "", ref, thread: rowThread(ref, threadOf), created: threadStarted(ref, fold.byLead.get(ref.path)) })),
+      ...shownLive.map((presence): OrganisedRow => ({ kind: "live", key: presence.key, at: new Date(presence.movedAt ?? presence.createdAt).toISOString(), presence, thread: rowThread(presence, threadOf), created: threadStarted(presence, fold.byLead.get(presence.key)) })),
     ].sort((a, b) => b.at.localeCompare(a.at))
     const apexes: OrganisedRow[] = []
     const others: OrganisedRow[] = []
     for (const row of rows) (row.thread && apexThreads.has(row.thread) ? apexes : others).push(row)
     const pinnedFirst = [...others.filter((row) => pinnedAt.has(row.key)).sort((a, b) => pinnedAt.get(a.key)! - pinnedAt.get(b.key)!), ...others.filter((row) => !pinnedAt.has(row.key))]
     return { apexes, others: pinnedFirst }
-  }, [organised, shownRefs, shownLive, shownRanks, threadActivity, threadOf, apexThreads, pinned])
-  // Threads Done for three days rest under one "N done" line at the list's foot, as they do in a project.
+  }, [organised, shownRefs, shownLive, shownRanks, threadActivity, threadOf, apexThreads, pinned, fold])
+  // Threads at rest wait under one "N settled" line at the list's foot: Done for three days, as in a project, or quiet
+  // for a week with nothing waiting, unread or given a Status. A pinned one stays.
   const settledKeys = useThreadMarks((state) => {
     if (!sections) return ""
+    const quietBefore = new Date(now - SETTLED_QUIET_MS).toISOString()
     let keys = ""
-    for (const row of sections.others) if (foldedAsDone(state.byThread[row.thread ?? ""], now)) keys += `${row.key}\n`
+    for (const row of sections.others) {
+      const mark = state.byThread[row.thread ?? ""]
+      const quiet = row.at !== "" && row.at < quietBefore && !pinned.includes(row.key) && mark?.unreadAt == null && !mark?.status && (row.kind === "native" ? restingStatus(statuses[row.key]) : row.presence.status === "ready")
+      if (foldedAsDone(mark, now) || quiet) keys += `${row.key}\n`
+    }
     return keys
   })
-  // The Apex shown on its own heads its view as its own row: the same row, opening it the same way, with its menu.
-  const focusedRow = useMemo(() => {
-    if (!focused) return null
-    const ref = shownRefs.find((each) => rowThread(each, threadOf) === focused)
-    if (ref) return <ThreadRow threadRef={ref} folded={fold.byLead.get(ref.path)} detailed alone />
-    const presence = shownLive.find((each) => rowThread(each, threadOf) === focused)
-    return presence ? <LiveAgentRow presence={presence} folded={fold.byLead.get(presence.key)} now={now} detailed alone /> : null
-  }, [focused, shownRefs, shownLive, threadOf, fold, now])
   const showPages = useCallback((key: string, next: number) => setPages((prev) => ({ ...prev, [key]: next })), [])
   const hiddenFold = useFoldAway(!showHidden)
   // The folders that would draw a header and nothing under it, by key: every Thread in them is pinned or folded as
@@ -666,10 +656,10 @@ export function AgentThreads() {
   }, [folders, hiddenProjects, rowlessKeys, handOrder, unfiltered, now, revealed, sortBy])
   // The rows' order can change only when one of these does; the glide reads the page again then, and at no other draw.
   const rowOrder = useMemo(
-    () => ({ folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden }),
-    [folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden]
+    () => ({ folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden, apexPlaces }),
+    [folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden, apexPlaces]
   )
-  useRowFlip(scroller, `${grouping}:${searchActive}:${focused ?? ""}`, rowOrder)
+  useRowFlip(scroller, `${grouping}:${searchActive}`, rowOrder)
   const inboxOpen = useInboxView((state) => state.open || state.automations || state.pulls)
   const quietPinned = held
   const shownPinned = showAllPinned
@@ -720,7 +710,7 @@ export function AgentThreads() {
         if (cap) cap.textContent = `⌘${index + 1}`
       } else delete row.dataset.jumpIndex
     }
-  }, [folders, held, jumpHints, shownRefs, shownLive, pages, showAllPinned, showAllFolders, collapsed, showHidden])
+  }, [folders, held, jumpHints, shownRefs, shownLive, pages, showAllPinned, showAllFolders, collapsed, showHidden, sections, apexPlaces])
 
   return (
     <FolderDrop className="flex min-h-0 flex-1 flex-col" data-rail-drop>
@@ -734,8 +724,8 @@ export function AgentThreads() {
           return
         }
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
-        // Threads, an Apex's Fins hung under it or shown on their own, and the Apex view's Back and head are one column.
-        const ROWS = "[data-thread-row], [data-fin-row], [data-rail-nav]"
+        // Threads and the Fins hung under an Apex are one column.
+        const ROWS = "[data-thread-row], [data-fin-row]"
         const current =
           event.target instanceof HTMLElement
             ? event.target.closest<HTMLElement>(ROWS)
@@ -754,15 +744,8 @@ export function AgentThreads() {
     >
       <RailAnnouncer asks={asks} />
       <RailTop />
-      {focused ? (
-        <Suspense fallback={<div className="flex-1" />}>
-          <ApexFocus apex={focused} head={focusedRow} />
-        </Suspense>
-      ) : (
-        <RailHeader counts={counts} filter={filter} />
-      )}
-      {/* Kept while an Apex is shown on its own, out of sight: Back returns to the list where it was. */}
-      <div className={cn("scroll-fade-scope flex min-h-0 flex-1 flex-col", focused && "hidden")}>
+      <RailHeader counts={counts} filter={filter} />
+      <div className="scroll-fade-scope flex min-h-0 flex-1 flex-col">
         <span
           ref={topFade}
           aria-hidden
@@ -994,8 +977,6 @@ function RailHeader({
           </MenuTrigger>
           <MenuContent align="end" sideOffset={4} className="min-w-56">
             <CustomizeItems />
-            <MenuSeparator />
-            <RailOptionsItems />
           </MenuContent>
         </Menu>
       </span>
@@ -1005,27 +986,63 @@ function RailHeader({
 
 /** What each way of organising the rail is called, in its view menu and on its header. */
 const GROUPING_WORDS = {
-  apexes: "Apexes and Threads",
-  "apex-fins": "Apexes with their Fins",
+  apexes: "Apexes & Threads",
+  "apex-fins": "Apexes with Fins",
   project: "By project",
   recent: "Recent",
   archived: "Archived",
 } satisfies Record<RailGrouping, string>
 
-/** What each way shows, under its name in the menu. */
-const GROUPING_HINTS = {
-  apexes: "Apexes on top, every other Thread below",
-  "apex-fins": "Each Apex with every Fin it runs",
-  project: "Threads under their projects",
-  recent: "Every Thread, newest first",
-  archived: "Threads you archived",
-} satisfies Record<RailGrouping, string>
+/** Each way's glyph, before its name in the menu and on the header. */
+function GroupingIcon({ grouping, className }: { grouping: RailGrouping; className?: string }) {
+  const glyph = cn("size-3.5 shrink-0", className)
+  switch (grouping) {
+    case "apexes":
+      return <ApexMark className={glyph} />
+    case "apex-fins":
+      return <ListTreeIcon aria-hidden className={glyph} />
+    case "project":
+      return <FolderIcon aria-hidden className={glyph} />
+    case "recent":
+      return <ClockIcon aria-hidden className={glyph} />
+    case "archived":
+      return <ArchiveIcon aria-hidden className={glyph} />
+  }
+}
+
+/** The ways ⌥1–4 pick, in the menu's order; Archived, a shelf rather than a way to list what's going on, has no key. */
+const KEYED_GROUPINGS: readonly RailGrouping[] = RAIL_GROUPINGS.filter((value) => value !== "archived")
+
+/** The rail's groupings, under "Group by"; Recent and Archived, every Thread in one list, stand apart under them. */
+const GROUPED: readonly RailGrouping[] = ["apexes", "apex-fins", "project"]
+
+const DENSITY_WORDS = { detailed: "Detailed", compact: "Compact" } satisfies Record<RailDensity, string>
 
 /**
- * The rail's view: its header names how the rail is organised, and opens the ways to organise it, the choice kept for
- * the next window. ⌥1 to ⌥4 pick one from anywhere outside a text field.
+ * The rail's view: its header names how the rail is organised, and opens the ways to organise it, the choices kept for
+ * the next window. Group by (Apexes & Threads, with every Apex's Fins, by project), Density (an Apex in two lines or
+ * one), then Recent and Archived, every Thread in one list. Each is its glyph and its name, the one in use lit with a
+ * check at its end; ⌥1 to ⌥4 pick a view from anywhere outside a text field.
  */
 function RailView({ grouping }: { grouping: RailGrouping }) {
+  const density = usePrefs((prefs) => prefs.railDensity)
+  const row = (chosen: boolean) => cn("gap-2.5 pr-1.5", chosen && "bg-fill-selected data-[highlighted]:bg-fill-selected")
+  const check = (chosen: boolean) => (
+    <span className="flex size-3.5 shrink-0 items-center justify-center">{chosen ? <CheckIcon aria-hidden className="size-3.5 text-foreground" /> : null}</span>
+  )
+  const words = (chosen: boolean, text: string) => <span className={cn("min-w-0 flex-1 truncate", chosen ? "text-foreground" : "text-foreground/85")}>{text}</span>
+  const item = (value: RailGrouping) => {
+    const chosen = grouping === value
+    const key = KEYED_GROUPINGS.indexOf(value)
+    return (
+      <MenuItem key={value} role="menuitemradio" aria-checked={chosen} data-rail-show={value} onSelect={() => setPref("railGrouping", value)} className={row(chosen)}>
+        <GroupingIcon grouping={value} className={chosen ? "text-foreground" : "text-muted-foreground"} />
+        {words(chosen, GROUPING_WORDS[value])}
+        {key >= 0 ? <span className="tabular pl-3 text-label text-faint">⌥{key + 1}</span> : null}
+        {check(chosen)}
+      </MenuItem>
+    )
+  }
   return (
     <Menu modal={false}>
       <MenuTrigger asChild>
@@ -1033,44 +1050,34 @@ function RailView({ grouping }: { grouping: RailGrouping }) {
           type="button"
           data-rail-threads-heading
           data-rail-view={grouping}
-          aria-label={`Organise the sidebar: ${GROUPING_WORDS[grouping]}`}
-          className="pressable -ml-1.5 flex h-6 min-w-0 items-center gap-1 px-1.5 text-label font-medium text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground"
+          aria-label={`Sidebar view: ${GROUPING_WORDS[grouping]}`}
+          className="pressable -ml-1.5 flex h-6 min-w-0 items-center gap-1.5 px-1.5 text-label font-medium text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground"
         >
+          <GroupingIcon grouping={grouping} className="size-3" />
           <span className="truncate">{GROUPING_WORDS[grouping]}</span>
-          <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+          <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
         </button>
       </MenuTrigger>
-      <MenuContent align="start" sideOffset={4} className="min-w-64">
-        <MenuLabel>Organise the sidebar</MenuLabel>
-        {RAIL_GROUPINGS.map((value, index) => (
-          <MenuItem key={value} role="menuitemradio" aria-checked={grouping === value} data-rail-show={value} onSelect={() => setPref("railGrouping", value)} className="items-start py-1.5">
-            <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">{grouping === value ? <CheckIcon className="size-3.5" /> : null}</span>
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span>{GROUPING_WORDS[value]}</span>
-              <span className="text-label text-faint">{GROUPING_HINTS[value]}</span>
-            </span>
-            {index < 4 ? <span className="mt-0.5 text-label text-faint">⌥{index + 1}</span> : null}
-          </MenuItem>
-        ))}
+      <MenuContent align="start" sideOffset={4} className="min-w-60">
+        <MenuLabel>Group by</MenuLabel>
+        {GROUPED.map(item)}
+        <MenuLabel>Density</MenuLabel>
+        {RAIL_DENSITIES.map((value) => {
+          const chosen = density === value
+          const Icon = value === "detailed" ? Rows2Icon : Rows4Icon
+          return (
+            <MenuItem key={value} role="menuitemradio" aria-checked={chosen} data-rail-density={value} onSelect={() => setPref("railDensity", value)} className={row(chosen)}>
+              <Icon aria-hidden className={cn("size-3.5 shrink-0", chosen ? "text-foreground" : "text-muted-foreground")} />
+              {words(chosen, DENSITY_WORDS[value])}
+              {check(chosen)}
+            </MenuItem>
+          )
+        })}
+        <MenuSeparator />
+        {item("recent")}
+        {item("archived")}
       </MenuContent>
     </Menu>
-  )
-}
-
-/** The Projects header's `⋯`: the other ways to list Threads. */
-function RailOptionsItems() {
-  const grouping = usePrefs((prefs) => prefs.railGrouping)
-  return (
-    <>
-      <MenuItem data-rail-show="archived" onSelect={() => setPref("railGrouping", grouping === "archived" ? "apexes" : "archived")}>
-        <ArchiveIcon className="size-3.5" />Archived threads
-        {grouping === "archived" ? <CheckIcon className="ml-auto size-3.5" /> : null}
-      </MenuItem>
-      <MenuItem data-rail-show="recent" onSelect={() => setPref("railGrouping", grouping === "recent" ? "apexes" : "recent")}>
-        <ClockIcon className="size-3.5" />Recent, all projects
-        {grouping === "recent" ? <CheckIcon className="ml-auto size-3.5" /> : null}
-      </MenuItem>
-    </>
   )
 }
 
@@ -1091,8 +1098,7 @@ function HarnessFilter({
   const [open, setOpen] = useState(false)
   const sortBy = usePrefs((prefs) => prefs.railSortBy)
   const scope = usePrefs((prefs) => prefs.railScope)
-  const grouping = usePrefs((prefs) => prefs.railGrouping)
-  const on = filter.length > 0 || scope === "workspace" || sortBy !== "recent" || grouping !== "apexes"
+  const on = filter.length > 0 || scope === "workspace" || sortBy !== "recent"
 
   const section = "px-2 pt-2 pb-1 text-label font-medium text-faint/80"
   const row = (active: boolean) =>
@@ -1122,25 +1128,6 @@ function HarnessFilter({
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={6} collisionPadding={8} className="max-h-[var(--radix-popover-content-available-height)] w-56 overflow-y-auto overscroll-contain p-1">
-        <p className={section}>Show</p>
-        {RAIL_GROUPINGS.map((value) => [value, GROUPING_WORDS[value]] as const).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            data-rail-show={value}
-            onClick={() => {
-              setPref("railGrouping", value)
-              setOpen(false)
-            }}
-            className={row(grouping === value)}
-          >
-            <span className="flex-1">{label}</span>
-            {grouping === value ? (
-              <CheckIcon className="size-3 text-foreground" />
-            ) : null}
-          </button>
-        ))}
-
         <p className={section}>Agents</p>
         {[...counts.entries()]
           .filter(([harness]) => harness in harnessLabels())
@@ -1520,7 +1507,7 @@ const FolderSection = memo(function FolderSection({
               type="button"
               onClick={() => onPages(folder.key, pages + 1)}
               data-folder-more={more}
-              className="flex h-7 w-full items-center pl-[34px] text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
+              className="flex h-7 w-full items-center pl-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
             >
               Show {more} more
             </button>
@@ -1529,7 +1516,7 @@ const FolderSection = memo(function FolderSection({
               type="button"
               onClick={() => onPages(folder.key, 0)}
               data-folder-less
-              className="flex h-7 w-full items-center pl-[34px] text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
+              className="flex h-7 w-full items-center pl-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
             >
               Show less
             </button>
@@ -1540,10 +1527,11 @@ const FolderSection = memo(function FolderSection({
               aria-expanded={showDone}
               data-folder-done={folded.size}
               onClick={() => setShowDone((current) => !current)}
-              className="flex h-7 w-full items-center gap-2 pl-[30px] text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
+              className="flex h-7 w-full items-center gap-2 pl-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
             >
               <WorkGlyph status="done" className="text-faint" />
-              {showDone ? "Fold the done" : `${folded.size} done`}
+              {folded.size} done
+              <ChevronRightIcon className={cn("size-3 transition-transform duration-200 ease-out", showDone && "rotate-90")} />
             </button>
           ) : null}
           {/* The Done Threads it holds, under it, all of them: they're out of the project's paging. */}
@@ -1557,6 +1545,14 @@ const FolderSection = memo(function FolderSection({
   )
 }, sameFolderSection)
 
+/** How long a quiet Thread stays in the list before it rests under "N settled". */
+const SETTLED_QUIET_MS = 7 * 24 * 3600_000
+
+/** A Thread that asks nothing of the person: idle, or its answer already read. */
+function restingStatus(status: ThreadStatus | undefined): boolean {
+  return status === undefined || status.kind === "idle" || (status.kind === "review" && !status.unread)
+}
+
 /** A group's title in the organised list: its name, how many at rest faintly, and its one action under the pointer. */
 function SectionTitle({ id, label, count, action, className }: { id: string; label: string; count?: number; action?: ReactNode; className?: string }) {
   return (
@@ -1565,7 +1561,7 @@ function SectionTitle({ id, label, count, action, className }: { id: string; lab
         {label}
         {count ? <span className="tabular font-normal text-faint/60">{count}</span> : null}
       </h3>
-      {action ? <span className="flex opacity-0 transition-opacity duration-100 group-hover/section:opacity-100 group-hover/rail:opacity-100 focus-within:opacity-100">{action}</span> : null}
+      {action ? <span className="flex opacity-0 transition-opacity duration-100 group-hover/section:opacity-100 group-hover/rail:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">{action}</span> : null}
     </div>
   )
 }
@@ -1587,9 +1583,10 @@ function organisedRow(row: OrganisedRow, fold: ThreadFold, now: number, detailed
 }
 
 /**
- * The rail's default: the Apexes, each two lines (its name, and where its Fins stand), any Fin that needs the person
- * hung under it; a calm gap; then every other Thread, one line each with its project's icon, pinned ones first, a page
- * at a time, and those Done for three days under one "N done" line. With `finsShown` every Apex shows all its Fins.
+ * The rail's default: the Apexes, each two lines (its name, then its project and what its Fins ask or where they
+ * stand), its open Fins under it once unfolded; a calm gap; then every other Thread, one line each with its project's
+ * icon, pinned ones first, a page at a time, and those at rest (Done for three days, or quiet for a week) under one
+ * "N settled" line. With `finsShown` every Apex shows its open Fins.
  */
 function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, onShowSettled, pages, onMore }: {
   sections: { apexes: readonly OrganisedRow[]; others: readonly OrganisedRow[] }
@@ -1609,6 +1606,10 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
   const rested = settledSet.size ? sections.others.filter((row) => settledSet.has(row.key)) : []
   const shown = open.slice(0, pages * THREAD_PAGE)
   const more = open.length - shown.length
+  // Every Apex has its Thread (it's how it's known for one); its catalog row is what a pinned tile draws.
+  const apexRows = useMemo(() => sections.apexes.flatMap((row) => (row.thread ? [{ ...row, thread: row.thread, tileRef: row.kind === "native" ? row.ref : undefined }] : [])), [sections.apexes])
+  // An Apex dragged over the title goes to the top level, out of any folder.
+  const dropOnTop = useApexDrag((state) => state.drag?.into === "")
   return (
     <div className="pt-0.5" data-organised={finsShown ? "apex-fins" : "apexes"}>
       <DraftThreads />
@@ -1616,11 +1617,15 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
         id="apexes"
         label="Apexes"
         count={sections.apexes.length}
-        action={routed ? undefined : <SectionAction label="New Apex" onClick={() => runCommand("apex.new")}><PlusIcon className="size-3.5" /></SectionAction>}
+        className={cn("transition-colors duration-100", dropOnTop && "bg-fill-selected")}
+        action={<>
+          {routed ? null : <SectionAction label="New Apex" onClick={() => runCommand("apex.new")}><PlusIcon className="size-3.5" /></SectionAction>}
+          <ApexesMenu />
+        </>}
       />
       <ApexesOpen value={finsShown}>
-        {sections.apexes.length ? (
-          sections.apexes.map((row) => organisedRow(row, fold, now, true))
+        {apexRows.length ? (
+          <ApexSection rows={apexRows} fold={fold} row={(row) => organisedRow(row, fold, now, true)} />
         ) : routed ? (
           <p className="px-2 pb-1 text-label text-faint">No Apexes yet</p>
         ) : (
@@ -1658,7 +1663,7 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
             className="pressable mt-1 flex h-7 w-full items-center gap-2 px-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
           >
             <WorkGlyph status="done" className="text-faint" />
-            {rested.length} done
+            {rested.length} settled
             <ChevronRightIcon className={cn("size-3 transition-transform duration-200 ease-out", showSettled && "rotate-90")} />
           </button>
           {showSettled ? rested.map((row) => organisedRow(row, fold, now, false)) : null}

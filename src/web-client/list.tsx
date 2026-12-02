@@ -30,7 +30,7 @@ import { useAccountList, type AccountListState } from "./account-list"
 import { useWebClient } from "./client"
 import { useEveryWebApex, useWebApexesOf, useWebPlanAsks } from "./apexes"
 import { foldsAsDone } from "@mako/host/contracts/thread-marks"
-import { ApexAvatar } from "@/components/rail/apex-avatar"
+import { ApexAvatar, ApexProjectLabel } from "@/components/rail/apex-avatar"
 import { StatusDot } from "@/components/rail/status-dot"
 import { ApexGlance } from "./apex-glance"
 import { NewApexSheet } from "./new-apex"
@@ -643,8 +643,11 @@ function titleTone(selected: boolean, thread: WebThread, unread: boolean, marks:
  * when held, and swipes left to Archive (`row-gestures.ts`). News (a run that finished since it was last opened here, a
  * Mark as unread from any device) wears the unread sphere and a full-tone title; a Done one fades.
  */
-export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks, unread = false, swipe = false, onHold, onArchive, apex, flat = false }: { thread: WebThread; selected: boolean; named: boolean; onOpen: () => void; context?: RowContext; marks?: ShownMarks; unread?: boolean; swipe?: boolean; onHold?: (anchor: HTMLElement | null) => void; onArchive?: () => void; apex?: ApexFold; flat?: boolean }) {
+export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks, unread = false, swipe = false, onHold, onArchive, apex, flat = false, projectShown = false }: { thread: WebThread; selected: boolean; named: boolean; onOpen: () => void; context?: RowContext; marks?: ShownMarks; unread?: boolean; swipe?: boolean; onHold?: (anchor: HTMLElement | null) => void; onArchive?: () => void; apex?: ApexFold; flat?: boolean; projectShown?: boolean }) {
   const detail = rowDetail(thread, named, context)
+  // An Apex's project: its face takes the project's hue, and in a list of every project its row names it.
+  const projectName = thread.projectFolder ? projectOf(thread.projectFolder) : undefined
+  const project = projectName ? { name: projectName, folder: undefined } : undefined
   const shown = marks ?? { markedUnread: thread.markedUnread === true, ...(thread.workStatus && { workStatus: thread.workStatus }) }
   const box = useRef<HTMLDivElement>(null)
   const front = useRef<HTMLDivElement>(null)
@@ -707,7 +710,7 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
               }}
               className="web-row-mark web-apex-fold"
             >
-              <ApexAvatar thread={thread.id} size={20} />
+              <ApexAvatar project={project} size={20} />
             </button>
           </>
         ) : (
@@ -719,6 +722,7 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
           {shownTitle(thread)}
           {thread.apex ? <span data-row-apex={thread.apex.thread} className="text-label text-faint"> · {thread.apex.title}</span> : null}
         </span>
+        {apex && project && projectShown && detail.tone !== "attention" ? <ApexProjectLabel project={project} className="max-w-[40%] text-label text-faint" /> : null}
         {detail.tone === "attention" ? (
           <span data-row-ask className="max-w-[45%] shrink truncate text-label text-faint">
             {detail.where ? <span data-row-where>{detail.where} · </span> : null}
@@ -884,7 +888,7 @@ function FlatList({ view, threads, apexes, rowProps, placedByApex, onOpen, onNew
   const rows = (list: readonly WebThread[], flat: boolean) =>
     list.map((thread) => (
       <li key={thread.id} data-flip-key={thread.id}>
-        <ListedThread {...rowProps(thread)} flat={flat && !apexes.has(thread.id)} placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
+        <ListedThread {...rowProps(thread)} flat={flat && !apexes.has(thread.id)} projectShown placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
       </li>
     ))
   return (

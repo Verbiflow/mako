@@ -183,7 +183,7 @@ export function RewindButton({
               <OthersWarning preview={state.preview} thread={thread} />
               <KeptAsIs files={state.preview.keptAsIs} />
               {!!state.preview.changedFiles.length && (
-                <ul className="text-code max-h-48 overflow-auto border border-border p-3 font-mono">
+                <ul className="text-code max-h-48 overflow-auto bg-raised p-3 font-mono">
                   {state.preview.changedFiles.map((path) => (
                     <li key={path} className="flex items-baseline gap-3">
                       <span className="min-w-0 flex-1 break-all">{path}</span>

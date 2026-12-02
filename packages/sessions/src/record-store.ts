@@ -85,6 +85,8 @@ const RELEASED_SCHEMA = 2
 const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "meta"] as const
 /** Additive changes this build made to the format, each a name in `meta.additions`; a build that doesn't know one ignores what it added. */
 const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold"]
+/** A capture's time, as `lastCaptureAt` reads it. */
+const CaptureAtSchema = z.object({ at: z.number() }).optional()
 /** Each session's newest capture by `<harness>\n<native id>` (`RecordStore.captureHeads`), and the newest capture of all. */
 export type CaptureHeads = { heads: Map<string, number>; through: number }
 /** One batch of `RecordStore.exportFor`: at most `limit` versions, from the unit after `cursor`. */
@@ -1199,6 +1201,50 @@ export class RecordStore {
       LEFT JOIN versions v ON v.unit = u.id AND v.seq = u.head
       WHERE ?1 IS NULL OR s.harness = ?1 GROUP BY s.id ORDER BY s.harness, s.native_id`)
       .all(harness ?? null))
+  }
+
+  /**
+   * Whether the store holds any of the session's records: a version of one of its units, as `units` lists them, found
+   * by the first. Asked as each page of a session read back is (`RecordReads.holds`) and before each capture, where
+   * `units` read every unit to count them: a Cursor agent's store is 450 thousand, 0.4 to 2 s and hundreds of MB of
+   * the sync daemon's heap each time, which retired it for its memory as a host started (2026-12-02).
+   */
+  holdsSession(harness: string, nativeId: string): boolean {
+    return this.prepared(`
+      SELECT 1 FROM sessions s JOIN session_units su ON su.session = s.id JOIN units u ON u.id = su.unit
+      JOIN versions v ON v.unit = u.id AND v.seq = u.head
+      WHERE s.harness = ? AND s.native_id = ? LIMIT 1`).get(harness, nativeId) !== undefined
+  }
+
+  /**
+   * When the store last captured the session, as `captures` says it with a limit of one, read by the session's own
+   * rows: by the captures' index (`indexCaptures`) where there is one. Asked at every page of a session read back
+   * (`RecordReads`), where `captures` walked the table back from its newest row through every other session's:
+   * most of 1.4 million rows for a session captured weeks ago, 0.25 to 1.9 s a page, on the sync daemon's loop.
+   */
+  lastCaptureAt(harness: string, nativeId: string): number | null {
+    const session = this.sessionId(harness, nativeId, false)
+    if (session === null) return null
+    return CaptureAtSchema.parse(this.prepared("SELECT at FROM captures WHERE session = ? ORDER BY id DESC LIMIT 1").get(session))?.at ?? null
+  }
+
+  /**
+   * Indexes the captures by session (`lastCaptureAt`; a session's newest capture for the uploads, `captureHeads`, and
+   * `captured`), once. Built in a backfill pass's own process: on 1.4 million captures it takes seconds, and the sync
+   * daemon's loop serves the windows. A build that doesn't know the index writes captures through it as any.
+   */
+  indexCaptures(): Promise<void> {
+    this.writable()
+    return this.serially(async () => {
+      await beginWriting(this.db, STORE_WRITE_WAIT_MS)
+      try {
+        this.db.exec("CREATE INDEX IF NOT EXISTS captures_by_session ON captures (session, id)")
+        this.db.exec("COMMIT")
+      } catch (error) {
+        this.rollback()
+        throw error
+      }
+    })
   }
 
   /** Captures that took versions or were slow, newest first. */
@@ -2404,13 +2450,20 @@ export class RecordStore {
     })
   }
 
-  /** A unit's version as a remote numbers it (`seq`), and what it holds, for saying where two lines of it part; null when this store doesn't hold it. */
+  /**
+   * A unit's version as a remote numbers it (`seq`), and what it holds, for saying where two lines of it part and for
+   * what a push's part leaves out (`RecordSync.#heldBefore`); null when this store doesn't hold it. The unit is found by
+   * its key, then checked to be the session's: found from the session's side, each call read every unit of it, 8.9 ms
+   * in a Cursor chat of 645,856 units, once for each unit of a push's part, and such pushes held the sync daemon's
+   * loop up to 101 s.
+   */
   versionFor(remote: string, harness: string, nativeId: string, key: string, seq: number): { seq: number; kind: string; size: number; chunks: string } | null {
     const row = VersionSideSchema.parse(this.committedRead(`
-      SELECT v.seq, v.kind, v.size, v.chunks FROM sessions s JOIN session_units su ON su.session = s.id JOIN units u ON u.id = su.unit
+      SELECT v.seq, v.kind, v.size, v.chunks FROM sessions s JOIN units u ON u.harness = s.harness AND u.key = ?
+      JOIN session_units su ON su.session = s.id AND su.unit = u.id
       LEFT JOIN remote_session_units r ON r.remote = ? AND r.session = s.id AND r.unit = u.id
       JOIN versions v ON v.unit = u.id AND v.seq = ? - coalesce(r.shift, 0)
-      WHERE s.harness = ? AND s.native_id = ? AND u.key = ?`).get(remote, seq, harness, nativeId, key))
+      WHERE s.harness = ? AND s.native_id = ?`).get(key, remote, seq, harness, nativeId))
     return row ? { seq: row.seq, kind: row.kind, size: row.size, chunks: Buffer.from(row.chunks).toString("hex") } : null
   }
 

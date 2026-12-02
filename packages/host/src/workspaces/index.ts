@@ -1,3 +1,4 @@
+import { RecipeRefresh } from "./setup-runs.js"
 import type { PriorityClass } from "../contracts/leases.js"
 import { AppDataRetention } from "./app-data-retention.js"
 import { ColdWorktrees, type ColdAccount } from "./cold-worktrees.js"
@@ -46,6 +47,7 @@ export { threadArchived } from "./thread-scratch.js"
 export { DEFAULT_WORKTREE_RETENTION } from "./worktree-retention.js"
 import { WatchReadings } from "./watch-readings.js"
 import { commandEnvironment, environmentTools, registerEnvironmentTools, type EnvironmentTools } from "./environment-tools.js"
+import { registerVariableTools, type ProjectVariables } from "./project-variables.js"
 import { spareInstaller } from "./spare-install.js"
 import { isSpareCheckout } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
@@ -88,8 +90,11 @@ export { captureCarry, cloneRepository, openCarry, placeOutside, planOutsideRetu
 export { mergeReturned, sameCheckout, unchangedSince } from "./move-merge.js"
 export { ProjectMissingError } from "./worktree-reattach.js"
 export { CloudCarriedFiles, declareCarriedFilesMethods } from "./cloud-carried-files.js"
+export { ProjectVariables, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "./project-variables.js"
 export { declareSetupMethods, SetupViews, type SetupViewDeps } from "./setup-view.js"
-export { projectRecipe, readProjectRecipe, type ProjectRecipeRead } from "./thread-recipe.js"
+export { projectRecipe, readProjectRecipe, recipePath, type ProjectRecipeRead } from "./thread-recipe.js"
+export { failedWords, RecipeRefresh, runBaseSetup, type BaseSetup, type SetupRun } from "./setup-runs.js"
+export { declareEnvironmentSetupMethods, EnvironmentSetups } from "./environment-setup.js"
 export { answeredElsewhere, elsewhereRefusal, type ElsewhereFolder } from "./elsewhere.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"
@@ -144,6 +149,8 @@ export interface Workspaces {
   cold: ColdWorktrees | null
   /** The recipe Mako keeps for each project, one file per repository, outside every checkout. */
   recipes: string | undefined
+  /** Each checkout's last run of its recipe's refresh steps, one at a time per checkout. */
+  refresh: RecipeRefresh
   /** Where recipes run here: this computer or a cloud machine. */
   where: RecipeWhere | undefined
   /** Whose app a key is, in words: a Worktree Thread's, or a folder's that Threads share. */
@@ -210,6 +217,8 @@ export interface WorkspacesDeps {
   daemonRestarts?: DaemonRestarts
   /** The host's probe child (`childProcessReader`), which reads the apps' processes too; one of its own without it. */
   probes?: ProcessReader
+  /** Brings a Thread's variables into this host's memory before its processes start (`ProjectVariables.prepare`). */
+  variables?: (checkout: string, thread: ThreadId) => Promise<Record<string, string>>
 }
 
 export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
@@ -238,7 +247,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         if (!threadData) throw new Error("Thread data ownership is unavailable.")
         return threadData.ensure(thread)
       },
-    }, recipesRoot: recipes, where: deps.where, recipes: deps.recipes })
+    }, recipesRoot: recipes, where: deps.where, recipes: deps.recipes, ...(deps.variables && { variables: deps.variables }) })
     : null
   const fileHistory = childHistory(undefined, deps.watchReadings, deps.daemonRestarts)
   const checkpointHistory = childHistory(undefined, new WatchReadings((message, fields) => hostLog("checkpoints", message, fields)), deps.daemonRestarts, deps.turnsNear ? undefined : CHECKPOINT_HISTORY_IDLE_MS, { role: "checkpoints", ...(deps.turnsNear && { kept: { idleMs: CHECKPOINT_HISTORY_IDLE_MS, while: deps.turnsNear } }) })
@@ -412,8 +421,9 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       registered: (thread) => existsSync(join(shared, "scratch-owners", `${thread}.json`)),
     })
   }
-  // Reconsider registered worlds left by a crash once conversations have opened, then hourly.
-  if (scratch) deps.jobs.every("retire owned Thread scratch", SCRATCH_PASS_MS, async () => { await scratch?.run(); await threadData?.run() }, { firstAfterMs: 60_000 })
+  // Reconsider registered worlds left by a crash once conversations have opened, then hourly; with them, what Threads
+  // left in their data folders before scratch had a place of its own, once it's expendable now.
+  if (scratch) deps.jobs.every("retire owned Thread scratch", SCRATCH_PASS_MS, async () => { await scratch?.run(); await threadData?.run(); await appData?.run() }, { firstAfterMs: 60_000 })
   if (retention && !deps.readOnly) deps.jobs.every("retire finished Thread worktrees", WORKTREE_RETENTION_MS, async () => { await retention.run() })
   const cold = worktrees && store && shared && retention && !deps.readOnly ? new ColdWorktrees({
     root: worktrees.root,
@@ -478,6 +488,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       resolves: (repoRoot, ref) => worktrees.resolves(repoRoot, ref),
     } : null,
     recipes,
+    refresh: new RecipeRefresh({ root: join(deps.dataRoot, "refresh") }),
     retention,
     scratch,
     threadData,
@@ -550,6 +561,8 @@ export interface WorkspaceMoversDeps {
   pullRequestsAs?(): Promise<PullRequestsAs | undefined>
   /** The turns at each base, the account's where it holds them (`AccountLandLeases`); this host's own when absent. */
   land?: LandBook
+  /** A project's variables, for the agents' `environment_variables` tool: names only. `onMachine`: a cloud machine's host. */
+  variables?: { projects: ProjectVariables | undefined; onMachine: boolean }
 }
 
 export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers {
@@ -622,6 +635,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     ...(deps.leaseOf && { leaseOf: deps.leaseOf }),
     traces: new TraceRefresh(),
     recipesRoot: workspaces.recipes,
+    refresh: workspaces.refresh,
     where: workspaces.where,
     hasSecret: deps.hasSecret,
     recipes: deps.recipes,
@@ -681,7 +695,7 @@ function worktreesChanged(worktrees: Workspaces["worktrees"], emit: (event: Host
   emit({ type: "github-changed" })
 }
 
-function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestLine }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined): MakoTools[] {
+function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestLine, variables }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined): MakoTools[] {
   const { worktrees } = workspaces
   const cwd = (id: string) => live.session(id)?.cwd
   const changed = () => worktreesChanged(worktrees, emit)
@@ -713,6 +727,7 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     (server, conversationId) => registerWorkspaceTools(server, workspace, conversationId),
     ...(appTools ? [(server, conversationId) => registerEnvironmentTools(server, appTools, conversationId)] satisfies MakoTools[] : []),
     (server, conversationId) => registerPullRequestTools(server, pulls, conversationId, (id) => sessionAccessTier(live.session(id)) === "full"),
+    ...(variables ? [(server, conversationId) => registerVariableTools(server, { onMachine: variables.onMachine, cwd, variables: variables.projects }, conversationId)] satisfies MakoTools[] : []),
   ]
 }
 

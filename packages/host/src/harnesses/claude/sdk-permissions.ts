@@ -298,25 +298,19 @@ export class ClaudePermissions {
   }
 
   readonly elicitation: OnElicitation = async (request, options) => {
-    const [{ ElicitRequestFormParamsSchema }, { elicitationContent, elicitationQuestion }] =
+    const [{ ElicitRequestFormParamsSchema }, { elicitationContent, elicitationForm }] =
       await Promise.all([heavy.mcpTypes.load("claude elicitation"), adapters.acpElicitation.load("claude elicitation")])
     const parsed = ElicitRequestFormParamsSchema.safeParse(request)
     if (!parsed.success) return { action: "cancel" }
     const schema = parsed.data.requestedSchema
-    const required = new Set(schema.required ?? [])
-    const questions = Object.entries(schema.properties)
-      .map(([id, property]) =>
-        elicitationQuestion(id, property, required.has(id))
-      )
-      .filter((question) => question !== null)
-    if (questions.length !== Object.keys(schema.properties).length)
-      return { action: "cancel" }
+    const form = elicitationForm(schema.properties, new Set(schema.required ?? []))
+    if (!form) return { action: "cancel" }
     const response = await this.ask(
-      { id: options.requestId, title: request.message, options: [], questions },
+      { id: options.requestId, title: request.message, options: [], questions: form.questions },
       options.signal
     )
     if (response.kind !== "answers") return { action: "decline" }
-    const content = elicitationContent(questions, response.answers)
+    const content = elicitationContent(form.questions, response.answers, form.others)
     return content ? { action: "accept", content } : { action: "decline" }
   }
 }

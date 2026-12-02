@@ -1,12 +1,14 @@
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { IntegrationCatalogSnapshot } from "@/lib/types"
 import { createHook, createStore } from "@/state/store"
+import { mend, type Mend } from "@/lib/mend"
 
 interface IntegrationsState {
   status: "idle" | "loading" | "ready" | "error"
   snapshot: IntegrationCatalogSnapshot | null
   updatingDriver: boolean
-  error?: string
+  /** The last read or update that didn't finish, with the action that tries it again. */
+  failure?: Mend
 }
 
 export const integrationsStore = createStore<IntegrationsState>({
@@ -19,7 +21,7 @@ export const useIntegrations = createHook(integrationsStore)
 export const integrations = {
   async load() {
     if (!hasBridge()) return
-    integrationsStore.set({ status: "loading", error: undefined })
+    integrationsStore.set({ status: "loading", failure: undefined })
     try {
       integrationsStore.set({
         status: "ready",
@@ -28,10 +30,7 @@ export const integrations = {
     } catch (error) {
       integrationsStore.set({
         status: "error",
-        error:
-          error instanceof Error
-            ? `Integrations could not be loaded: ${error.message}`
-            : "Integrations could not be loaded",
+        failure: mend("Connections weren't read", error, "Read again", () => void integrations.load()),
       })
     }
   },
@@ -44,15 +43,12 @@ export const integrations = {
 
   async updateComputerDriver() {
     if (!hasBridge() || integrationsStore.get().updatingDriver) return
-    integrationsStore.set({ updatingDriver: true, error: undefined })
+    integrationsStore.set({ updatingDriver: true, failure: undefined })
     try {
       await getMako().updateComputerDriver()
     } catch (error) {
       integrationsStore.set({
-        error:
-          error instanceof Error
-            ? `CUA Driver update failed: ${error.message}`
-            : "CUA Driver update failed",
+        failure: mend("The computer-use driver wasn't updated", error, "Try again", () => void integrations.updateComputerDriver()),
       })
     } finally {
       integrationsStore.set({ updatingDriver: false })

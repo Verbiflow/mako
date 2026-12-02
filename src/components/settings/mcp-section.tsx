@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Action, Check, Eyebrow } from "@/components/ui/kit"
+import { Action, Check, Eyebrow, MendLine } from "@/components/ui/kit"
 import { cn } from "@/lib/utils"
 import type { McpSyncTarget } from "@/lib/types"
 import { mcp, useMcp } from "@/state/mcp"
@@ -36,7 +36,7 @@ export function ComputerUse() {
           {state.permissions.desktop ? null : !state.permissions.accessibility ||
           state.permissions.screenRecording !== "granted" ? (
             <Action
-              tone="outline"
+              tone="tonal"
               onClick={() => void mcp.requestComputerPermissions()}
             >
               Allow access
@@ -73,7 +73,7 @@ export function ComputerUse() {
           </span>
           {state.driver.outdated ? (
             <Action
-              tone="outline"
+              tone="tonal"
               disabled={state.updatingDriver}
               onClick={() => void mcp.updateComputerDriver()}
             >
@@ -98,7 +98,7 @@ export function McpServers() {
 
   const authoringViews = useAuthoring((value) => value.catalog?.views)
   const applied = useAuthoring((value) => value.applied)
-  const authoringError = useAuthoring((value) => value.error)
+  const authoringFailure = useAuthoring((value) => value.failure)
   const authoringNotice = useAuthoring((value) => value.notice)
   const mcpViews = (authoringViews ?? []).filter((view) => view.family === "mcp" && !view.absent)
 
@@ -268,7 +268,7 @@ export function McpServers() {
                   </div>
                   <span className="flex shrink-0 items-start gap-1.5">
                     <Action
-                      tone="outline"
+                      tone="tonal"
                       disabled={
                         disabled ||
                         targets.length === 0 ||
@@ -295,7 +295,7 @@ export function McpServers() {
 
           <div className="flex items-center gap-2 pt-3">
             <Action
-              tone="outline"
+              tone="tonal"
               disabled={state.status === "loading"}
               onClick={() => void mcp.load()}
             >
@@ -311,12 +311,8 @@ export function McpServers() {
         </>
       ) : null}
 
-      {state.error ? (
-        <p className="pt-2 text-label text-removed">{state.error}</p>
-      ) : null}
-      {authoringError ? (
-        <p role="alert" className="pt-2 text-label text-removed">{authoringError}</p>
-      ) : null}
+      {state.failure ? <MendLine mend={state.failure} className="pt-2" /> : null}
+      {authoringFailure ? <MendLine mend={authoringFailure} className="pt-2" /> : null}
       {authoringNotice ? (
         <p role="status" className="pt-2 text-label text-muted-foreground">{authoringNotice}</p>
       ) : null}

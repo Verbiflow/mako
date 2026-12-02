@@ -10,6 +10,7 @@ import type {
   SkillSyncTarget,
 } from "@/lib/types"
 import { createHook, createStore } from "@/state/store"
+import { mend, type Mend } from "@/lib/mend"
 
 /**
  * Skill bodies already carried into a conversation, by the key the composer
@@ -24,7 +25,8 @@ interface SkillsState {
   status: "idle" | "loading" | "ready" | "syncing" | "error"
   snapshot: SkillRegistrySnapshot | null
   previews: Record<string, SkillSyncPreview[]>
-  error?: string
+  /** The last load, preview or write that didn't finish, with the action that tries it again. */
+  failure?: Mend
 }
 
 export const skillsStore = createStore<SkillsState>({
@@ -95,17 +97,14 @@ export const skills = {
 
   async load() {
     if (!hasBridge()) return
-    skillsStore.set({ status: "loading", error: undefined })
+    skillsStore.set({ status: "loading", failure: undefined })
     try {
       const snapshot = await getMako().discoverSkills()
       skillsStore.set({ status: "ready", snapshot, previews: {} })
     } catch (error) {
       skillsStore.set({
         status: "error",
-        error:
-          error instanceof Error
-            ? `Skills could not be loaded: ${error.message}`
-            : "Skills could not be loaded",
+        failure: mend(skillsStore.get().snapshot ? "Skills weren't read again" : "Skills weren't read", error, "Read again", () => void skills.load()),
       })
     }
   },
@@ -116,7 +115,7 @@ export const skills = {
     action: "sync" | "remove"
   ) {
     if (!hasBridge() || targets.length === 0) return
-    skillsStore.set({ status: "syncing", error: undefined })
+    skillsStore.set({ status: "syncing", failure: undefined })
     try {
       const previews = await Promise.all(
         targets.map((target) =>
@@ -132,10 +131,7 @@ export const skills = {
     } catch (error) {
       skillsStore.set({
         status: "error",
-        error:
-          error instanceof Error
-            ? `Skill preview failed: ${error.message}`
-            : "Skill preview failed",
+        failure: mend("The preview didn't finish", error, "Preview again", () => void skills.preview(skillId, targets, action)),
       })
     }
   },
@@ -154,7 +150,7 @@ export const skills = {
       ["add", "replace", "remove"].includes(preview.action)
     )
     if (actionable.length === 0) return
-    skillsStore.set({ status: "syncing", error: undefined })
+    skillsStore.set({ status: "syncing", failure: undefined })
     try {
       const snapshot = await getMako().applySkillSync(
         skillId,
@@ -168,10 +164,7 @@ export const skills = {
     } catch (error) {
       skillsStore.set({
         status: "error",
-        error:
-          error instanceof Error
-            ? `Skill sync failed: ${error.message}`
-            : "Skill sync failed",
+        failure: mend("The skill wasn't written", error, "Try again", () => void skills.apply(skillId)),
       })
     }
   },

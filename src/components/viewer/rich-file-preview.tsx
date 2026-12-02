@@ -49,7 +49,7 @@ export default function RichFilePreview({
               : "This file is empty.")}
         </pre>
         {file.truncated || file.contents.length > text.length ? (
-          <p className="border-t border-hairline px-4 py-2 text-label text-faint">
+          <p className="px-4 py-2 text-label text-faint">
             Source excerpt · open the original for the complete file.
           </p>
         ) : null}
@@ -181,7 +181,7 @@ function FileMediaPreview({
   if (format === "image")
     return (
       <div className={`bg-shell/40 ${expanded ? "flex h-full min-h-0 flex-col" : ""}`}>
-        {expanded ? <div className="flex shrink-0 items-center gap-1 border-b border-hairline px-4 py-2 text-label">
+        {expanded ? <div className="flex shrink-0 items-center gap-1 px-4 py-2 text-label">
           {([false, true] as const).map((actual) => <button key={String(actual)} type="button" aria-pressed={actualSize === actual} onClick={() => setActualSize(actual)} className={`pressable px-2 py-1 ${actualSize === actual ? "bg-fill-selected text-foreground" : "text-muted-foreground hover:bg-fill-hover"}`}>
             {actual ? "Actual size" : "Fit"}
           </button>)}

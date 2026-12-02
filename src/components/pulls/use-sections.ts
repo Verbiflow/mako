@@ -3,7 +3,7 @@ import { issueSections, pullSections, repositorySections, type BoardIssue, type 
 
 type Row = BoardPull | BoardIssue
 
-/** A board's sections: by state in their fixed order, or by repository. */
+/** A board's sections: pull requests by their next step and issues by state, each in their fixed order; or by repository. */
 export function useSections(kind: "pulls" | "issues", rows: readonly Row[], grouping: "state" | "repository", now: number): Section<Row>[] {
   return useMemo(() => {
     if (grouping === "repository") return repositorySections(rows, now)
