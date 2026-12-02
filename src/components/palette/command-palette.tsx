@@ -48,8 +48,8 @@ import {
   useNeedsItems,
   useProjectItems,
   useSettingsItems,
+  type SettingsEntry,
 } from "@/components/palette/palette-sources"
-import type { SettingsEntry } from "@/components/palette/settings-items"
 
 /**
  * While the palette is open, every key pressed is the palette's: this listener is on the window's capture phase and

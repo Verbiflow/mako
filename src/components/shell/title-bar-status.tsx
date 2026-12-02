@@ -105,7 +105,7 @@ function KeepAwakePill() {
   return (
     <button
       type="button"
-      onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "transcript#keep-awake" }))}
+      onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "transcript" }))}
       title={title}
       aria-label={title}
       data-keep-awake={hold.kind}

@@ -1,6 +1,5 @@
 import { cn } from "@/lib/utils"
 import type { Mend } from "@/lib/mend"
-import { settingAnchor } from "@/lib/setting-anchor"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useState, type ComponentProps, type ReactNode } from "react"
 import { CheckIcon } from "lucide-react"
@@ -292,21 +291,15 @@ export function Segmented<T extends string>({
   )
 }
 
-/**
- * One setting: a name and an explanation on the left, its control on the right. Its anchor (`data-setting-row`, its
- * name's `settingAnchor` unless given) is where a search or a deep link to it lands (`revealSetting`).
- */
+/** One setting: a name and an explanation on the left, its control on the right. */
 export function SettingRow({
   title,
-  anchor,
   warning,
   description,
   htmlFor,
   children,
 }: {
   title: string
-  /** Where links land, for a row whose name changes with what it shows. */
-  anchor?: string
   /** What's wrong now, when the control alone would read as all's well. */
   warning?: string
   description?: string
@@ -314,14 +307,14 @@ export function SettingRow({
   children?: ReactNode
 }) {
   return (
-    <div data-setting-row={anchor ?? settingAnchor(title)} className="flex min-h-14 items-center justify-between gap-10 py-3">
+    <div className="flex min-h-14 items-center justify-between gap-10 py-3">
       <div className="min-w-0">
         {htmlFor ? (
-          <label htmlFor={htmlFor} data-setting-title className="block text-ui font-medium">
+          <label htmlFor={htmlFor} className="block text-ui font-medium">
             {title}
           </label>
         ) : (
-          <div data-setting-title className="text-ui font-medium">{title}</div>
+          <div className="text-ui font-medium">{title}</div>
         )}
         {warning ? <p className="mt-0.5 max-w-[34rem] text-label leading-relaxed text-caution">{warning}</p> : null}
         {description ? (
@@ -351,7 +344,7 @@ export function ListCard({ className, children }: ComponentProps<"div">) {
 
 export function ListCardRow({ className, children, ...props }: ComponentProps<"div">) {
   return (
-    <div data-list-card-row className={cn("py-3 first:pt-3.5 last:pb-3.5", className)} {...props}>
+    <div className={cn("py-3 first:pt-3.5 last:pb-3.5", className)} {...props}>
       {children}
     </div>
   )

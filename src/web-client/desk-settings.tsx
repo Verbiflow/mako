@@ -18,12 +18,6 @@ export default function DeskSettings({ route, open }: { route: DeskSettingsRoute
   return <DeskSettingsPanes open={open} />
 }
 
-/** The part of an asked-for section after "#", as `SettingsPanes` lights it. */
-function anchorOf(asked: string | undefined): { anchor: string; at: number } | undefined {
-  const anchor = asked?.split("#")[1]
-  return anchor ? { anchor, at: performance.now() } : undefined
-}
-
 function DeskSettingsPanes({ open }: { open: (next: ScreenRoute) => void }) {
   const sections = useMemo(() => webSettingsSections((project) => open({ kind: "setup", project })), [open])
   // A section asked for by name opens here as on the desk: its id or an id merged into it, the part after "#" a group.
@@ -31,21 +25,17 @@ function DeskSettingsPanes({ open }: { open: (next: ScreenRoute) => void }) {
     const id = asked?.split("#")[0]
     return sections.find((entry) => entry.id === id || entry.aliases?.includes(id ?? ""))?.id
   }
-  const [first] = useState(() => takeAskedSettingsSection())
-  const [section, setSection] = useState(() => resolve(first) ?? sections[0]!.id)
-  // The setting the link names after "#", lit once its section is drawn, and again each time it's asked for.
-  const [asked, setAsked] = useState(() => anchorOf(first))
-  useEffect(() => onSettingsSectionAsked((next) => {
+  const [section, setSection] = useState(() => resolve(takeAskedSettingsSection()) ?? sections[0]!.id)
+  useEffect(() => onSettingsSectionAsked((asked) => {
     takeAskedSettingsSection()
-    const id = resolve(next)
+    const id = resolve(asked)
     if (id) setSection(id)
-    setAsked(anchorOf(next))
   }))
   const [query, setQuery] = useState("")
   const active = sections.find((entry) => entry.id === section) ?? sections[0]!
   return (
     <div data-desk-settings className="flex min-h-0 flex-1 flex-col bg-shell">
-      <SettingsPanes sections={sections} active={active} query={query} onQuery={setQuery} onSectionChange={(id) => { setSection(id); setAsked(undefined) }} asked={asked} />
+      <SettingsPanes sections={sections} active={active} query={query} onQuery={setQuery} onSectionChange={setSection} />
     </div>
   )
 }

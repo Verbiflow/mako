@@ -16,12 +16,5 @@ export const section = {
     "simulator", "iphone", "ipad", "ios", "xcode", "safari", "mobile", "phone", "tablet", "runtime",
     "screen recording", "accessibility", "driver",
   ],
-  rows: [
-    { title: "Browser", anchor: "browser-use", keywords: ["browser use", "chrome", "extension", "web"] },
-    { title: "Computer use", keywords: ["screen", "control", "desktop", "click"] },
-    { title: "Simulators", anchor: "simulators", keywords: ["ios", "android", "xcode", "emulator"] },
-    { title: "Services", keywords: ["integrations", "linear", "slack", "connect"] },
-    { title: "MCP servers", anchor: "mcp-servers", keywords: ["mcp", "tools", "servers", "sync to"] },
-  ],
   Component: IntegrationsSection,
 } as const satisfies SettingsSection

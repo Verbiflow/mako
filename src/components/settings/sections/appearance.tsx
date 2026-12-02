@@ -15,12 +15,5 @@ export const section = {
     "privacy", "telemetry", "analytics", "usage", "error reports", "tracking", "data", "opt out",
     "sync", "daemon", "keep syncing", "login", "closed",
   ],
-  rows: [
-    { title: "Theme", keywords: ["dark", "light", "system", "mode", "colour", "color"] },
-    { title: "Open files with", keywords: ["editor", "external editor", "vs code", "ide"] },
-    { title: "Usage analytics", keywords: ["telemetry", "privacy", "analytics"] },
-    { title: "Error reports", keywords: ["crash", "privacy", "reports"] },
-    { title: "Keep sessions in sync", keywords: ["daemon", "login", "background", "closed"] },
-  ],
   Component: GeneralSection,
 } as const satisfies SettingsSection

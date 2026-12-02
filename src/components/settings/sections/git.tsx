@@ -1,4 +1,3 @@
-import { localWords } from "@mako/protocol/computer-words"
 import { GitBranchIcon } from "lucide-react"
 import { GitSection } from "@/components/settings/git-section"
 import type { SettingsSection } from "./manifest"
@@ -47,17 +46,6 @@ export const section = {
     "remove",
     "archive",
     "landed",
-  ],
-  rows: [
-    { title: localWords("GitHub on this Mac"), keywords: ["github", "gh", "sign in", "connected"] },
-    { title: "Commit messages", anchor: "commit-messages", keywords: ["commit", "generate", "api key", "prompt", "instructions"] },
-    { title: "Depth", keywords: ["commit", "analysis", "diff", "depth"] },
-    { title: "Name the agent on its commits", keywords: ["made-with", "trailer", "co-author", "attribution"] },
-    { title: "Commits and pull requests in the cloud", anchor: "pull-requests", keywords: ["author", "github token", "cloud"] },
-    { title: "Open pull requests as me", keywords: ["github token", "author", "pull request", "pr"] },
-    { title: "Start new threads on their own branch", keywords: ["worktree", "branch", "own branch"] },
-    { title: "Remove a worktree when its Thread is archived, once its work has landed", keywords: ["worktree", "archive", "clean up", "landed"] },
-    { title: "Worktrees", keywords: ["worktree", "checkouts", "branches"] },
   ],
   Component: GitSection,
 } as const satisfies SettingsSection

@@ -22,14 +22,5 @@ export const section = {
     "moves",
     "attribution",
   ],
-  rows: [
-    { title: "Host log", keywords: ["log", "host.log", "logs"] },
-    { title: "Sessions daemon", keywords: ["daemon", "sync", "catalog"] },
-    { title: "Mako's footprint", keywords: ["memory", "cpu", "processes", "file watching"] },
-    { title: "Sync", keywords: ["sync", "account list", "upload"] },
-    { title: "Continue in the cloud", keywords: ["cloud", "continue"] },
-    { title: "Changes agents made", anchor: "diagnostics-changes", keywords: ["attribution", "changes", "files"] },
-    { title: "Provider residency", keywords: ["warm", "processes", "residency"] },
-  ],
   Component: DiagnosticsSection,
 } as const satisfies SettingsSection

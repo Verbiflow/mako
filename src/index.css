@@ -890,25 +890,6 @@ diffs-container {
  * ------------------------------------------------------------------ */
 
 /*
- * A setting a search or a deep link landed on (`revealSetting`): lit with the selection's tone, held a moment, then
- * faded, so the eye finds it without a border. Spread a little past its row on either side by its shadow's tone.
- */
-@keyframes setting-reveal {
-  0%,
-  35% {
-    background-color: var(--fill-selected);
-    box-shadow: 0 0 0 0.5rem var(--fill-selected);
-  }
-  100% {
-    background-color: transparent;
-    box-shadow: 0 0 0 0.5rem transparent;
-  }
-}
-[data-setting-reveal] {
-  animation: setting-reveal 2.2s var(--ease-out) both;
-}
-
-/*
  * The palette. Opened by keyboard dozens of times a day, so it moves only enough to be seen arriving: opacity and a
  * 0.98 scale on the menu's tokens, out a little faster. The caret is in its field on the chord's frame either way.
  */

@@ -73,16 +73,14 @@ export function SettingsDialog({
   const version = useUpdates((state) => state.version)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  // A deep link may name a setting or a group within its section, as `git#depth` or `git#commit-messages`.
+  // A deep link may name a group within its section, as `git#commit-messages`.
   const [sectionId = "", anchor] = section.split("#")
   const active = SECTIONS.find((entry) => entry.id === sectionId || entry.aliases?.includes(sectionId)) ?? SECTIONS[0]
-  // Each time Settings is asked for, the setting it names is lit again, even the one already shown.
-  const [askedAt, setAskedAt] = useState(() => performance.now())
   useEffect(() => {
-    const asked = () => setAskedAt(performance.now())
-    window.addEventListener("mako:settings", asked)
-    return () => window.removeEventListener("mako:settings", asked)
-  }, [])
+    if (!open || !anchor) return
+    const frame = requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: "start" }))
+    return () => cancelAnimationFrame(frame)
+  }, [open, anchor])
 
   return (
     <DialogPrimitive.Root
@@ -130,7 +128,6 @@ export function SettingsDialog({
             onQuery={setQuery}
             onSectionChange={onSectionChange}
             searchRef={searchRef}
-            asked={open && anchor ? { anchor, at: askedAt } : undefined}
             foot={
               <>
                 <button

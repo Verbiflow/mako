@@ -13,11 +13,5 @@ export const section = {
     "keys", "keyboard", "shortcut", "binding", "chord", "hotkey", "command", "rebind",
     "appshot", "capture", "window", "screenshot", "shift", "screen recording", "accessibility", "permission",
   ],
-  rows: [
-    { title: "Appshot shortcut", keywords: ["appshot", "screenshot", "hotkey", "global shortcut"] },
-    { title: "After an Appshot", keywords: ["appshot", "switch to mako", "stay"] },
-    { title: "What macOS needs to allow", keywords: ["screen recording", "accessibility", "permission", "privacy"] },
-    { title: "In Mako", keywords: ["shortcuts", "keybindings", "keys", "rebind", "chord"] },
-  ],
   Component: ShortcutsSection,
 } as const satisfies SettingsSection

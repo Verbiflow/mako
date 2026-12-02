@@ -1,6 +1,5 @@
 import { useEffect } from "react"
-import { listedThreadItems } from "@/components/palette/palette-sources"
-import type { SettingsEntry } from "@/components/palette/settings-items"
+import { listedThreadItems, type SettingsEntry } from "@/components/palette/palette-sources"
 import type { PaletteItem } from "@/components/palette/palette-search"
 import { webHarnessLabel } from "./labels"
 import { CLOUD_WHERE, type WebThread } from "./threads"

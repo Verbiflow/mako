@@ -1,4 +1,3 @@
-import { localWords } from "@mako/protocol/computer-words"
 import { MessagesSquareIcon } from "lucide-react"
 import { ConversationSection } from "@/components/settings/conversation-section"
 import type { SettingsSection } from "./manifest"
@@ -30,13 +29,6 @@ export const section = {
     "lid",
     "battery",
     "power",
-  ],
-  rows: [
-    { title: "Enter steers a running turn", keywords: ["steer", "queue", "enter", "mid-turn"] },
-    { title: localWords("Keep this Mac awake while agents work"), anchor: "keep-awake", keywords: ["sleep", "awake", "caffeinate", "battery", "power"] },
-    { title: "Try to stay awake with the lid closed", keywords: ["lid", "clamshell", "sleep", "power"] },
-    { title: "Title Threads", keywords: ["titles", "name threads", "rename", "api key"] },
-    { title: "Show reasoning", keywords: ["thinking", "reasoning", "chain of thought"] },
   ],
   Component: ConversationSection,
 } as const satisfies SettingsSection

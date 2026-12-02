@@ -18,14 +18,5 @@ export const section = {
     "volume",
     "unread",
   ],
-  rows: [
-    { title: "Desktop notifications", keywords: ["banner", "alert", "system"] },
-    { title: "Count on the app icon", keywords: ["badge", "dock", "count"] },
-    { title: "An answer is ready", keywords: ["done", "finished", "reply"] },
-    { title: "An agent needs me", keywords: ["approval", "question", "ask", "permission"] },
-    { title: "A run fails", keywords: ["error", "failure"] },
-    { title: "Interface sounds", keywords: ["sound", "audio", "chime"] },
-    { title: "Volume", keywords: ["sound", "loud", "quiet"] },
-  ],
   Component: NotificationsSection,
 } as const satisfies SettingsSection

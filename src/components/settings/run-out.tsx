@@ -16,7 +16,7 @@ export function RunOutRow() {
   const reading = useFinDefaults((state) => state.reading)
   const choice = reading?.onRunOut
   return (
-    <div data-run-out={choice} data-setting-row="run-out" title={choice ? runOutWords(choice) : undefined} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-1">
+    <div data-run-out={choice} title={choice ? runOutWords(choice) : undefined} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-1">
       <span className="text-ui text-muted-foreground">{RUN_OUT_TITLE}</span>
       <Segmented
         label={RUN_OUT_TITLE}
