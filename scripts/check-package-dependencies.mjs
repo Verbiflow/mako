@@ -37,5 +37,36 @@ for (const folder of (await readdir("packages")).sort()) {
   failed ||= undeclared.size > 0
   checked += files.length
 }
+/**
+ * The packaged app ships the packages above by copying their builds in (`build.files`), and electron-builder collects
+ * node_modules from the app's own `dependencies` only: what a copied package depends on ships when the app lists it,
+ * when another copied package is it, or when the copied package is itself one of the app's dependencies, which
+ * electron-builder walks. Anything else is missing from the installed app and its import fails at runtime: @mako/sessions'
+ * `@bufbuild/protobuf` shipped only as the Cursor SDK's own dependency until SDK 1.5 dropped it.
+ */
+const app = JSON.parse(await readFile("package.json", "utf8"))
+const shipped = new Map()
+for (const entry of app.build.files)
+  if (typeof entry === "object" && entry.from.startsWith("packages/"))
+    shipped.set(JSON.parse(await readFile(join(entry.from, "package.json"), "utf8")).name, entry.from)
+for (const [name, root] of shipped) {
+  if (app.dependencies[name]) continue
+  const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"))
+  const optional = manifest.peerDependenciesMeta ?? {}
+  const needed = [
+    ...Object.entries(manifest.dependencies ?? {}),
+    ...Object.entries(manifest.peerDependencies ?? {}).filter(([dependency]) => !optional[dependency]?.optional),
+  ]
+  for (const [dependency, version] of needed) {
+    if (shipped.has(dependency)) continue
+    if (!app.dependencies[dependency]) {
+      console.error(`${root}/package.json depends on ${dependency}, which the app's package.json doesn't list: the packaged app copies ${name} in without it. Add it to the app's dependencies at ${version}.`)
+      failed = true
+    } else if (manifest.dependencies?.[dependency] === version && app.dependencies[dependency] !== version) {
+      console.error(`${root}/package.json depends on ${dependency} ${version}, but the app's package.json ships ${app.dependencies[dependency]}.`)
+      failed = true
+    }
+  }
+}
 if (failed) process.exit(1)
-console.log(`package dependencies: every package the ${checked} files of packages/*/src import is declared by its own package`)
+console.log(`package dependencies: every package the ${checked} files of packages/*/src import is declared by its own package, and every dependency of the ${shipped.size} packages the app copies in ships with it`)
