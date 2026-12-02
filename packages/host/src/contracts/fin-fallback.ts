@@ -180,6 +180,24 @@ export function movedWords(move: FinMove, label: (harness: string) => string, no
   return { to: `Moved to ${where}`, why: `${spent} is at its limit${until}` }
 }
 
+/** How a waited-out limit's line begins, so a transcript knows it for the line saying what came of the limit. */
+export const WAITED_UNTIL = "Waited until "
+
+/** A waited-out limit's line: its label and why. */
+export interface WaitedWords {
+  label: string
+  detail: string
+}
+
+/**
+ * A limit waited out, in words: "Waited until 3:10 PM PST" and why, "the usage limit reset". The one line a Thread's
+ * transcript keeps once a held message goes at its reset, as a move keeps "Moved to …": nothing is asked, before or
+ * after. Its day too when the wait began on another (`since`).
+ */
+export function waitedWords(until: number, since: number): WaitedWords {
+  return { label: `${WAITED_UNTIL}${resetWords(until, since)}`, detail: "the usage limit reset" }
+}
+
 /** "Moved to Claude (work): personal is at its limit until 3:10 PM PST", as a Fin's row, strip and its Apex's digest say it. */
 export function movedLine(move: FinMove, label: (harness: string) => string, now: number): string {
   const words = movedWords(move, label, now)

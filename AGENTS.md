@@ -906,7 +906,12 @@ that account goes with the tree; a Fin that finished stays until a message finds
 it. Under wait or ask nothing moves by itself: a Thread's composer line offers
 the next place (`Agents.nextPlace`), and under ask a Fin held for the reset is
 said once in its tree's notice for the episode (`askLimit`, `paused`), in Needs
-you with Continue on and Wait. Each limit move keeps where it came from
+you with Continue on and Wait. However it ends, the episode leaves one quiet
+line in the Thread's transcript and asks nothing more: "Moved to …" for a move,
+"Back on …" for the way back, and "Waited until 3:10 PM PST" once a message held
+for a reset it knew goes at that reset (`waitedWords`, written as the held-wakes
+job releases it, once however many messages go); the limit's own line gives way
+to it (`standingNotes`). Each limit move keeps where it came from
 (`FinTurn.back`, `FinBack`: the first place, the place it went, the reset), kept
 across turns: at the reset, at the Thread's next turn boundary (idle at once, or
 when the running turn settles), it goes back through `continueOn` under continue

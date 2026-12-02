@@ -79,6 +79,7 @@ import type { TurnUndoScope } from "../contracts/turn-review.js"
 import { LiveClosing } from "./live-closing.js"
 import { LiveDispatch, nextQueued } from "./live-dispatch.js"
 import { latchedByStop } from "../contracts/delivery-retry.js"
+import { waitedWords } from "../contracts/fin-fallback.js"
 import { arriving, goesNext, goingFirst, holdDue, holdOf, keepsLine, released, sooner, transferDue } from "../contracts/request-hold.js"
 import { driverEvents, LiveEvents } from "./live-events.js"
 import { LiveForks } from "./live-forks.js"
@@ -157,6 +158,19 @@ const startingWork = (id: string): LifecycleWork => ({ id, token: id, title: "St
 /** A continuation of a turn a usage limit cut: it can wait days, so it holds no place, and takes one again to go on. */
 function limitCut(request: LiveRequest): boolean {
   return request.continues !== undefined && request.retry?.cause === "rate-limited"
+}
+
+/**
+ * The reset a held message waited for, when it was a usage limit's with a known reset: a retry its limit named the
+ * reset of, or a message the person put off until one (`wake`, after a turn the limit failed). `since` is when the wait
+ * began. A limit that names no reset is tried on the steps, and says nothing as each try goes.
+ */
+function limitReset(request: LiveRequest, requests: readonly LiveRequest[]): { until: number; since: number } | undefined {
+  const hold = holdOf(request)
+  if (hold?.kind === "retry") return hold.retry.cause === "rate-limited" && hold.retry.until !== undefined ? { until: hold.retry.until, since: hold.retry.since } : undefined
+  if (hold?.kind !== "until" || hold.wake.after === DIGEST_WAITS) return undefined
+  const after = hold.wake.after
+  return requests.find((each) => each.id === after)?.failure === "rate-limited" ? { until: hold.wake.at, since: request.createdAt ?? hold.wake.at } : undefined
 }
 
 /** A conversation read cold for a search, or why it isn't (`LiveConversations.coldSearch`). */
@@ -1391,6 +1405,12 @@ export class LiveConversations {
       resident.snapshot = previous
       this.storageFailed(resident, { error })
       return false
+    }
+    // A usage limit waited out leaves one line saying so, once, however many messages its reset sends.
+    const waited = ready.map((request) => limitReset(request, previous.requests)).find((reset) => reset !== undefined)
+    if (waited) {
+      const words = waitedWords(waited.until, waited.since)
+      this.recordNote(id, words.label, words.detail)
     }
     for (const request of ready) {
       const hold = holdOf(request)
