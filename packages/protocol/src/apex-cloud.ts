@@ -160,8 +160,9 @@ export function apexFinCallOperation(call: ApexFinCall, options: { id: string; t
 
 /**
  * The Fin's host's reply as the account answers the machine: its value, or why not. A device that isn't connected is
- * `offline`; one whose host has no such call is `unsupported`; a failure whose outcome isn't known is `lost`; any other
- * failure is `failed`, with the host's own sentence.
+ * `offline`; one whose host has no such call is `unsupported`; a failure the host itself answered (`failed`: its call
+ * threw) is `failed`, with the host's own sentence, whatever outcome it was sent with; a failure whose outcome isn't
+ * known otherwise (the link or the host went) is `lost`.
  */
 export function apexFinCallReply(reply: Reply | undefined): ApexFinCallAnswer {
   if (!reply) return { ok: false, reason: "lost" }
@@ -178,6 +179,8 @@ export function apexFinCallReply(reply: Reply | undefined): ApexFinCallAnswer {
   const why = (detail ?? title).slice(0, 2_000)
   if (type === "owner-unavailable" && outcome === "not-applied") return { ok: false, reason: "offline", why }
   if (type === "not-found") return { ok: false, reason: "unsupported", why }
+  // A host's thrown error goes out as `failed` with outcome `unknown` (`hostFailure`): it answered, so its sentence is the answer.
+  if (type === "failed") return { ok: false, reason: "failed", why }
   if (outcome === "unknown") return { ok: false, reason: "lost", why }
   if (type === "forbidden") return { ok: false, reason: "forbidden", why }
   return { ok: false, reason: "failed", why }
