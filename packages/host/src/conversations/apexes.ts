@@ -37,6 +37,8 @@ import {
   planText,
   digestNote,
   gatherWords,
+  joinedNote,
+  releasedNote,
   needsChanged,
   planGaps,
   planIsEmpty,
@@ -56,6 +58,7 @@ import {
   type ApexOwnRules,
   type PersonLayers,
   type ApexGatherResult,
+  type ApexReleaseResult,
   type ApexPlanInput,
   type ApexPlanReading,
   type ApexPlanResult,
@@ -685,10 +688,11 @@ export class Apexes {
   // ── Gathering Threads ──
 
   /**
-   * Existing top-level Threads become this Apex's Fins, keeping their history, folder and branch: one Apex per Thread,
-   * in the Apex's folder. A Thread on wider access than the Apex is lowered to it only once the person confirms.
-   * The Apex hears who joined, once, as Mako's note after its turn. `led` takes an Apex that leads Fins without a
-   * profile too, for a Thread the person files under one (`ApexBelonging.file`), which names it by its Thread's title.
+   * Existing top-level Threads become this Apex's Fins, keeping their history, folder and branch: one Apex per Thread.
+   * The Apex is a deliberate one or a top-level Thread that leads Fins (named by its Thread's title, or `led`'s name).
+   * A Thread of another project moves in once the person confirms, since the Apex and its Fins then read it; one on
+   * wider access than the Apex is lowered to it, which a person's move confirms by itself and an agent's names. The
+   * Apex hears who joined, once per move, as Mako's note after its turn.
    */
   async gather(apexThread: string, refs: readonly string[], confirm: boolean, actor: "person" | "agent", led?: { name: string }): Promise<ApexGatherResult> {
     const store = this.store()
@@ -696,12 +700,12 @@ export class Apexes {
     if (!store || !agents) return { refused: "unavailable", why: "Apexes need the Thread store, which didn't open on this host." }
     const apexConversation = agents.conversationFor(apexThread)
     const profile = store.apex(apexThread)
-    const apex = profile ?? (led && apexConversation && agents.isApex(apexConversation) && !store.edges().of(apexThread) ? led : undefined)
+    const apex = profile ?? (apexConversation && agents.isApex(apexConversation) && !store.edges().of(apexThread) ? (led ?? { name: this.ledName(apexThread, apexConversation) }) : undefined)
     const apexPlacement = apexConversation ? store.journalPlacement(apexConversation) : undefined
-    if (!apex || !apexConversation || !apexPlacement) return { refused: "not-apex", why: `That Thread isn't a deliberate ${APEX_WORD} on this device.` }
+    if (!apex || !apexConversation || !apexPlacement) return { refused: "not-apex", why: `That Thread isn't an ${APEX_WORD} on this device.` }
     const apexFolder = this.folderOf(apexConversation)
     const apexTier = sessionAccessTier(this.deps.live.session(apexConversation))
-    const moved: { thread: string; title: string; name: string }[] = []
+    const moved: { thread: string; title: string; name: string; at: number; folder?: string }[] = []
     const stayed: GatherRefused[] = []
     for (const ref of refs) {
       const found = this.findThread(ref)
@@ -715,7 +719,7 @@ export class Apexes {
       if (edge) {
         const above = store.edges().of(edge.parent)
         if (above) refuse("not-top-level")
-        else if (edge.parent === apexThread) moved.push({ thread: found.thread, title, name: edge.name })
+        else if (edge.parent === apexThread) moved.push({ thread: found.thread, title, name: edge.name, at: edge.createdAt })
         else refuse("in-another-apex", { other: store.apex(edge.parent)?.name ?? store.thread(ThreadIdSchema.parse(edge.parent))?.title ?? `another ${APEX_WORD}` })
         continue
       }
@@ -724,14 +728,17 @@ export class Apexes {
       if (this.deps.archived?.(found.conversation)) { refuse("archived"); continue }
       if (store.apex(found.thread) || store.edges().children(found.thread).some((child) => child.closedAt === undefined)) { refuse("is-apex"); continue }
       const folder = this.folderOf(found.conversation)
-      if (apexFolder && folder && !sameFolder(folder, apexFolder)) { refuse("other-folder", { folder: basename(folder) }); continue }
+      const otherFolder = Boolean(apexFolder && folder && !sameFolder(folder, apexFolder))
       const tier = sessionAccessTier(this.deps.live.session(found.conversation))
-      if (tier && apexTier && ACCESS_LADDER.indexOf(tier) > ACCESS_LADDER.indexOf(apexTier) && !confirm) {
-        refuse("access-wider", { access: accessWords(tier), apexAccess: accessWords(apexTier) }, true)
+      const wider = Boolean(tier && apexTier && ACCESS_LADDER.indexOf(tier) > ACCESS_LADDER.indexOf(apexTier))
+      if (!confirm && (otherFolder || wider)) {
+        // Both say themselves: the one the person is asked about first, so a single confirmation names it.
+        if (otherFolder) refuse("other-folder", { folder: folder && basename(folder) }, true)
+        else refuse("access-wider", { access: tier && accessWords(tier), apexAccess: apexTier && accessWords(apexTier) }, true)
         continue
       }
       const name = this.uniqueName(store, apexThread, title)
-      const lowered = tier && apexTier && ACCESS_LADDER.indexOf(tier) > ACCESS_LADDER.indexOf(apexTier) ? apexTier : undefined
+      const lowered = wider ? apexTier : undefined
       const attached: ThreadParent = {
         child: ThreadIdSchema.parse(found.thread),
         parent: ThreadIdSchema.parse(apexThread),
@@ -746,16 +753,48 @@ export class Apexes {
       }
       const kept = store.keepEdge(attached)
       if (kept.parent !== apexThread) { refuse("in-another-apex", { other: store.apex(kept.parent)?.name }); continue }
-      moved.push({ thread: found.thread, title, name: kept.name })
+      moved.push({ thread: found.thread, title, name: kept.name, at: kept.createdAt, ...(otherFolder && folder && { folder: basename(folder) }) })
     }
     if (moved.length) {
       agents.membersChanged(apexThread)
-      this.tellApex(apexConversation, `gather:${moved.map((each) => each.thread).join(",")}`,
-        `${moved.length === 1 ? `fin:${moved[0]!.name} (“${moved[0]!.title}”) joined your ${SHIVER}` : `${moved.length} Threads joined your ${SHIVER}: ${moved.map((each) => `fin:${each.name} (“${each.title}”)`).join(", ")}`}. The person moved ${moved.length === 1 ? "it" : "them"} in with ${moved.length === 1 ? "its" : "their"} history. Read ${moved.length === 1 ? "it" : "each"} with agents_read and fold ${moved.length === 1 ? "it" : "them"} into your plan under Now; reply to the person only if something needs them.`)
+      // Keyed by each edge's time: a Thread taken out and moved in again is news again, never a repeat of the first note.
+      this.tellApex(apexConversation, `gather:${moved.map((each) => `${each.thread}@${each.at}`).join(",")}`, joinedNote(moved))
       this.changed()
     }
     hostLog("apexes", "gathered", { apex: apexThread, moved: moved.length, stayed: stayed.length })
-    return { moved, stayed }
+    return { moved: moved.map(({ thread, title, name }) => ({ thread, title, name })), stayed }
+  }
+
+  /** What a Thread that leads Fins without a profile is called where an Apex's name is said: its Thread's title. */
+  private ledName(thread: string, conversation: string): string {
+    const id = ThreadIdSchema.safeParse(thread).data
+    return (id && this.store()?.thread(id)?.title?.trim()) || this.deps.live.session(conversation)?.title?.trim() || `this ${APEX_WORD}`
+  }
+
+  /**
+   * Remove from Apex: one of an Apex's Fins becomes a Thread of its own again, back in the list on every device, with
+   * its history, branch and reports kept. Its Apex hears it left, once, as Mako's note. A harness's own subagent runs
+   * in its Apex's process and can't leave it; a Fin placed on another device, or one whose Apex is on another device,
+   * is that device's record and is taken out there.
+   */
+  release(ref: string): ApexReleaseResult {
+    const store = this.store()
+    const agents = this.deps.agents()
+    if (!store || !agents) return { refused: "unavailable", why: "Apexes need the Thread store, which didn't open on this host." }
+    const found = this.findThread(ref)
+    const edge = found ? store.edges().of(found.thread) : undefined
+    const title = found?.title ?? ref
+    if (!found || !edge) return { refused: "not-fin", why: `“${title}” isn't one of an ${APEX_WORD}'s ${FIN_WORD}s here.` }
+    if (edge.origin === "discovered") return { refused: "in-process", why: `“${title}” runs inside its ${APEX_WORD}'s own session and ends with it; it can't become a Thread of its own.` }
+    if (edge.remote || edge.placed) return { refused: "elsewhere", why: `“${title}” ${edge.remote ? `works for an ${APEX_WORD} on another device` : "runs on another device"}: take it out there.` }
+    const released = store.releaseEdge(edge.child, ["started", "linked"])
+    if (!released) return { refused: "failed", why: `Mako couldn't take “${title}” out. Try again in a moment.` }
+    agents.membersChanged(released.parent)
+    const apexConversation = agents.conversationFor(released.parent)
+    if (apexConversation) this.tellApex(apexConversation, `release:${released.child}@${released.createdAt}`, releasedNote({ name: released.name, title }))
+    this.changed()
+    hostLog("apexes", "released", { apex: released.parent, thread: released.child, origin: released.origin })
+    return { released: { thread: released.child, title, apex: released.parent, name: released.name } }
   }
 
   /** One of an Apex's Fins goes to another Apex in the same folder: a move, with the same refusals. */
@@ -771,7 +810,7 @@ export class Apexes {
     if (target.thread === fromThread) return { refused: "invalid", why: `${ref} is yours already.` }
     if (edge.origin !== "attached" && edge.origin !== "started") return { refused: "invalid", why: `${ref} runs in your shell's process; it can't change ${APEX_WORD}s.` }
     // Its edge goes, and the other Apex gathers it, every refusal as for a Thread moved in by the person.
-    const released = store.releaseEdge(edge.child, true)
+    const released = store.releaseEdge(edge.child, ["started"])
     if (!released) return { refused: "failed", why: `Mako couldn't let ${ref} go.` }
     const result = await this.gather(target.thread, [found.thread], confirm, "agent")
     if ("refused" in result || !result.moved.length) {
@@ -1467,8 +1506,6 @@ export class Apexes {
     return { outcome: "saved", id: saved.id, ...(saved.replaced && { replaced: true as const }), scope: input.scope, next: AFTER_APEX.memorySaved }
   }
 }
-
-const SHIVER = "Shiver"
 
 /**
  * The description a change leaves: a whole one replaces it; a line alone (`purpose`, from a build before descriptions)

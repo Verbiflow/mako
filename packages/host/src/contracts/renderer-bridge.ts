@@ -102,6 +102,7 @@ import type { GitHubCliInstall, GitHubSignInEnd, GitHubSignInStart } from "./git
 import type { SignInHolders } from "./sign-in-holders.js"
 import type { CarriedFilesView } from "./cloud-carried-files.js"
 import type { GitHubTokenListing } from "./github-person.js"
+import type { CloudAccessAnswer, CloudAccessProject, CloudAccessTest, CloudKind, CloudTargetInput } from "./cloud-access.js"
 import type { CommitAuthor, GitHubAuthorship } from "./github-authorship.js"
 import type { GitHubAccessAnswer } from "./cloud-threads.js"
 import type { ThreadHarnessCheck } from "./cloud-harnesses.js"
@@ -127,7 +128,7 @@ import type { ProviderResidencySnapshot } from "./provider-residency.js"
 import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
-import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, RuleLayer } from "./apexes.js"
+import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, RuleLayer } from "./apexes.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
@@ -322,8 +323,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     dismissApexProposal: (thread: string) => invokeTrustedHost<ApexProfileResult>("mako:apex-describe-dismiss", thread),
     /** Back to a Thread: it keeps everything; Threads moved into it go back to being their own. */
     demoteApex: (thread: string) => invokeTrustedHost<{ released: string[] } | ApexRefused>("mako:apex-demote", thread),
-    /** Move into Apex: existing Threads become its Fins; `confirm` once the person agreed to lower their access. */
+    /** Move into Apex: existing Threads become its Fins; `confirm` once the person agreed to what the first answer named. */
     gatherIntoApex: (apex: string, threads: string[], confirm?: boolean) => invokeTrustedHost<ApexGatherResult>("mako:apex-gather", apex, threads, confirm),
+    /** Remove from Apex: one of an Apex's Fins is a Thread of its own again; its Apex is told. */
+    releaseFromApex: (thread: string) => invokeTrustedHost<ApexReleaseResult>("mako:apex-release", thread),
     apexSeen: (thread: string) => invokeTrustedHost<void>("mako:apex-seen", thread),
     apexPlan: (thread: string) => invokeTrustedHost<ApexPlanReading>("mako:apex-plan-read", thread),
     /** An Apex's messages with the other Apexes in the last week, newest first. */
@@ -722,6 +725,11 @@ export function createMakoBridge(transport: BridgeTransport) {
     githubToken: () => invokeTrustedHost<GitHubTokenListing | null>("mako:github-token"),
     githubTokenSave: (token: string, repository?: string) => invokeTrustedHost<GitHubTokenListing>("mako:github-token-save", token, repository),
     githubTokenRemove: () => invokeTrustedHost<void>("mako:github-token-remove"),
+    /* Cloud access: each project's cloud logins as the account keeps them, setting one cloud's, removing it and testing it. */
+    cloudAccess: (repository?: string) => invokeTrustedHost<CloudAccessAnswer>("mako:cloud-access", ...(repository === undefined ? [] : [repository])),
+    cloudAccessSave: (repository: string, target: CloudTargetInput) => invokeTrustedHost<CloudAccessProject>("mako:cloud-access-save", repository, target),
+    cloudAccessRemove: (repository: string, kind: CloudKind) => invokeTrustedHost<void>("mako:cloud-access-remove", repository, kind),
+    cloudAccessTest: (repository: string, kind: CloudKind) => invokeTrustedHost<CloudAccessTest>("mako:cloud-access-test", repository, kind),
     /* Who cloud commits and pull requests are authored as, and choosing it. */
     githubAuthorship: () => invokeTrustedHost<GitHubAuthorship | null>("mako:github-authorship"),
     githubAuthorshipSave: (as: CommitAuthor) => invokeTrustedHost<GitHubAuthorship>("mako:github-authorship-save", as),

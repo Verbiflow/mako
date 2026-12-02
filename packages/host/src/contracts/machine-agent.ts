@@ -31,6 +31,28 @@ export const MACHINE_AGENT_PROTOCOL = 12
 export const MACHINE_GITHUB_ENV = "MAKO_GITHUB_ACCESS"
 
 /**
+ * Set by the agent as it starts the host: the folder in memory where it keeps its Thread's cloud logins
+ * (`cloud-access.ts`): 15-minute tokens it renews, and what every shell exports for each cloud's own SDKs and CLIs.
+ * Beside them `access.json` (`MachineCloudAccessSchema`) says which targets the Thread has, never a token; an absent
+ * file, or one with no `aws` entry, is a Thread with no AWS role. The host reads only that, so a copy of a device's
+ * AWS profile isn't made where the project's role already reaches AWS.
+ */
+export const MACHINE_CLOUD_ACCESS_ENV = "MAKO_CLOUD_ACCESS"
+
+/** One target as `access.json` lists it: AWS's with its role, any other cloud by its kind alone. */
+export const MachineAwsAccessSchema = z.lazy(() => z.object({
+  kind: z.literal("aws"),
+  roleArn: z.string().min(1).max(2048),
+  region: z.string().min(1).max(64).optional(),
+  expiresAt: z.string().optional(),
+}).loose())
+export const MachineCloudAccessSchema = z.lazy(() => z.object({
+  checkedAt: z.string(),
+  targets: z.array(z.object({ kind: z.string().min(1).max(32) }).loose()).max(20),
+}).loose())
+export type MachineCloudAccess = z.infer<typeof MachineCloudAccessSchema>
+
+/**
  * Set by the agent as it starts the host: the folder in memory where it keeps the person's own GitHub token while they
  * open pull requests as themselves (`github-person.ts`). Git's credential helper and `gh` read it; the host never does,
  * and learns the state from `github-person`. A Git or `gh` call the host makes with `MACHINE_GITHUB_AS` set to `app`

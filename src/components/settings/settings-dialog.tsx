@@ -16,6 +16,7 @@ import { section as conversation } from "@/components/settings/sections/conversa
 import { section as keyboard } from "@/components/settings/sections/keyboard"
 import { section as projects } from "@/components/settings/sections/projects"
 import { section as git } from "@/components/settings/sections/git"
+import { section as cloudAccess } from "@/components/settings/sections/cloud-access"
 import { section as integrations } from "@/components/settings/sections/integrations"
 import { section as skills } from "@/components/settings/sections/skills"
 import { section as plugins } from "@/components/settings/sections/plugins"
@@ -35,6 +36,7 @@ const SECTIONS: readonly SettingsSection[] = [
   keyboard,
   projects,
   git,
+  cloudAccess,
   integrations,
   skills,
   plugins,

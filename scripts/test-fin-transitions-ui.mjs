@@ -114,6 +114,8 @@ async function check() {
   await viewport(1440, 900)
   const deskApex = async () => {
     await load("/?mock&app=apex")
+    // Its Fins hang under the Apex once it's unfolded (folded is the default).
+    await evaluate("import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })")
     await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the desk's Apex row")
     await openThread("12 Fins")
     await seen("[data-shiver]")

@@ -19,7 +19,7 @@ import { JumpCap, WorkGlyph } from "@/components/rail/work-status"
 import { WORK_STATUS_WORDS, type WorkStatus } from "@mako/host/contracts/thread-marks"
 import { useThreadMarks } from "@/state/thread-marks"
 import { archivedThread, nativeThreadTarget, useThreadArchives, type ThreadTarget } from "@/state/thread-lifecycle"
-import { useApexFins, useIsApex } from "@/state/fin-pips"
+import { useApexFins, useIsApex, useShownApexAsk, type ApexAsk } from "@/state/fin-pips"
 import { ApexAsks } from "@/components/rail/apex-asks"
 import {
   foldedThreadState,
@@ -148,7 +148,7 @@ export function ApexFold({ thread, open, label, children }: { thread: string; op
       <span data-apex-mark className="flex transition-opacity duration-100 group-hover:opacity-0 [.group:has(:focus-visible)_&]:opacity-0">{children}</span>
       <button
         type="button"
-        aria-label={open ? "Fold its Fins" : "Show all its Fins"}
+        aria-label={open ? "Hide Fins" : "Show Fins"}
         aria-expanded={open}
         data-apex-fold
         data-tip-quiet
@@ -169,19 +169,27 @@ export function ApexFold({ thread, open, label, children }: { thread: string; op
  * An Apex row's second line, faint: its project's own icon and name, then where its Fins stand in the words every
  * surface uses. The project gives way first, so the counts keep their room.
  */
-export function ApexLine({ project, line }: { project: ApexProject | undefined; line: string | undefined }) {
+export function ApexLine({ project, line, ask }: { project: ApexProject | undefined; line: string | undefined; ask?: ApexAsk | undefined }) {
   return (
     <span data-apex-detail className="flex min-w-0 items-center gap-1.5 text-label leading-4 text-faint">
       {project ? (
         <>
-          <ApexProjectLabel project={project} className="max-w-[60%]" />
+          <ApexProjectLabel project={project} className="max-w-[50%]" />
           <span aria-hidden className="shrink-0 text-faint/60">·</span>
         </>
       ) : null}
-      <span data-apex-line className="rail-fade min-w-0 flex-1">{line ?? "No Fins yet"}</span>
+      {ask ? (
+        <span data-apex-line data-apex-ask className="rail-fade min-w-0 flex-1 text-attention">
+          {ask.text}
+          {ask.more ? <span className="tabular text-faint"> +{ask.more}</span> : null}
+        </span>
+      ) : (
+        <span data-apex-line className="rail-fade min-w-0 flex-1">{line ?? "No Fins yet"}</span>
+      )}
     </span>
   )
 }
+
 
 function foldRowTarget(row: FoldRow): ThreadTarget {
   return row.kind === "native" ? nativeThreadTarget(row.ref) : { kind: "live", id: row.key }
@@ -239,10 +247,9 @@ export const ThreadRow = memo(function ThreadRow({
   // An Apex's row says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
   const promptedAt = useRailAcp((state) => (apex && ref.sessionId ? sessionPromptedAt(state, ref.sessionId) : undefined))
   const workedAt = useApexWorkedAt(apex ? thread : undefined, promptedAt)
-  // A deliberate Apex takes a Thread dragged onto it (Move into Apex), lit while one is over it.
-  const deliberate = useApexes((state) => (thread ? state.byThread[thread] !== undefined : false))
   // What a deliberate Apex holds, owes and queues: a few faint marks on its row, and its tip in words (design §33.4).
   const health = useApexes((state) => (thread ? state.byThread[thread]?.health : undefined))
+  // An Apex takes a Thread dragged onto it (Move into Apex), softly lit while one is over it.
   const dropping = useTabDrag((state) => Boolean(thread && state.zone && "apex" in state.zone && state.zone.apex === thread))
   const work = useThreadMarks((state) => (thread ? state.byThread[thread]?.status : undefined)) ?? null
   const markedUnread = useThreadMarks((state) => (thread ? state.byThread[thread]?.unreadAt != null : false))
@@ -330,11 +337,13 @@ export const ThreadRow = memo(function ThreadRow({
   const unreadMark = markedUnread && quiet
 
   const statusLabel = threadStatusLabel(status, markHarness)
-  const dot = <StatusDot state={unreadMark ? "unread" : threadMarkState(status)} label={statusLabel} />
   const projectName = ref.cwd ? (threadFolderKey(ref) ? workspaceName(project ?? ref.cwd) : "tmp") : undefined
   // An Apex is two lines wherever it isn't under its project's header: its name, then its project and its Fins.
   const apexProject = useApexProject(apex ? ref : undefined)
-  const twoLines = Boolean(apex && thread && (detailed || showFolder))
+  const density = usePrefs((prefs) => prefs.railDensity)
+  const twoLines = Boolean(apex && thread && (detailed || showFolder) && density === "detailed")
+  const ask = useShownApexAsk(thread, apex, working)
+  const dot = <StatusDot state={unreadMark ? "unread" : ask && !twoLines ? "needs" : threadMarkState(status)} label={ask && !twoLines ? `A Fin needs you: ${ask.text}` : statusLabel} />
   const lead = apex && thread ? (
     <ApexFold thread={thread} open={fins.open} label={statusLabel}>
       <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} />
@@ -367,7 +376,7 @@ export const ThreadRow = memo(function ThreadRow({
           open()
           // Dragged into the chat, the row opens beside what was there.
           // Dropped on the composer instead, it becomes a chip there.
-          if (thread) pressTab(event, { thread, title, shown, reference: threadToken(ref.harness, threadReferenceId(ref)) }, event.currentTarget)
+          if (thread) pressTab(event, { thread, title, shown, reference: threadToken(ref.harness, threadReferenceId(ref)), movable: !apex && !archived }, event.currentTarget)
         }}
         onClick={(event) => {
           if (pickByClick(pickRow, event, railThreadRowKeys)) return
@@ -426,7 +435,7 @@ export const ThreadRow = memo(function ThreadRow({
         data-conversation-id={target.kind === "live" ? target.id : undefined}
         data-thread-indent={indent || undefined}
         data-apex-row={apex || undefined}
-        data-apex-drop={deliberate && thread ? thread : undefined}
+        data-apex-drop={apex && thread ? thread : undefined}
         data-apex-dropping={dropping || undefined}
         data-apex-open={apex ? fins.open : undefined}
         data-fin-counts={fins.label}
@@ -436,7 +445,7 @@ export const ThreadRow = memo(function ThreadRow({
         data-work-status={work ?? undefined}
         data-marked-unread={unreadMark || undefined}
         data-row-detailed={twoLines || undefined}
-        className={cn(ROW_SURFACE, !lead && "pl-2.5", twoLines && "h-11 gap-2.5", dropping && "bg-fill-selected")}
+        className={cn(ROW_SURFACE, !lead && "pl-2.5", twoLines && "h-11 gap-2.5", dropping && "bg-fill-selected hover:bg-fill-selected")}
       >
         {lead}
         {editing !== null ? (
@@ -472,7 +481,7 @@ export const ThreadRow = memo(function ThreadRow({
               </span>
               {twoLines ? end : null}
             </span>
-            {twoLines ? <ApexLine project={apexProject} line={fins.line} /> : null}
+            {twoLines ? <ApexLine project={apexProject} line={fins.line} ask={ask} /> : null}
           </span>
         )}
         {twoLines && editing === null ? null : end}

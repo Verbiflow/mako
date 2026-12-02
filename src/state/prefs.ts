@@ -27,6 +27,10 @@ export type RailSortBy = "recent" | "created" | "name"
 export const RAIL_GROUPINGS = ["apexes", "apex-fins", "project", "recent", "archived"] as const
 export type RailGrouping = (typeof RAIL_GROUPINGS)[number]
 
+/** How much an Apex's row says: its name, its project and its Fins on two lines (the default), or its name alone. */
+export const RAIL_DENSITIES = ["detailed", "compact"] as const
+export type RailDensity = (typeof RAIL_DENSITIES)[number]
+
 interface PreferenceStringMap {
   [key: string]: string
 }
@@ -68,6 +72,7 @@ export interface Prefs {
   railScope: RailScope
   railSortBy: RailSortBy
   railGrouping: RailGrouping
+  railDensity: RailDensity
   providerModes: PreferenceStringMap
   /**
    * Enter during a running turn steers it when the provider can; Cmd/Ctrl+Enter
@@ -184,6 +189,7 @@ const defaults: Prefs = {
   railScope: "all",
   railSortBy: "recent",
   railGrouping: "apexes",
+  railDensity: "detailed",
   landWith: {},
   removeLandedOnArchive: false,
   providerModes: {},
@@ -476,6 +482,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     ),
     composerHarness: readComposerHarness(value.composerHarness),
     railGrouping: readChoice(value.railGrouping, RAIL_GROUPINGS, defaults.railGrouping),
+    railDensity: readChoice(value.railDensity, RAIL_DENSITIES, defaults.railDensity),
     landWith: readStringRecord(value.landWith),
     removeLandedOnArchive: readBoolean(value.removeLandedOnArchive, defaults.removeLandedOnArchive),
     providerModes: readStringRecord(value.providerModes),

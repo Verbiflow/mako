@@ -1436,10 +1436,25 @@ its profile written with its Session before its harness starts, `LiveStartOption
 (`apex` tool, `create`). Back to a Thread (`demote`) drops the profile and keeps its files and the Fins it started;
 the Threads moved into it are their own again (`ThreadStore.releaseEdge`, `origin: attached` only).
 Move into Apex (`gather`, a Thread's menu, a drag onto the Apex's row, `apex gather`) writes an `attached` edge for
-an existing top-level Thread in the Apex's folder: one Apex per Thread, and each refusal said in Mako's words
-(`gatherWords`: a Fin of a Fin, an Apex itself, archived, another folder, another Apex's, another device, or wider
-access, which moves in at the Apex's access once the person confirms). The Apex hears who joined once, as Mako's
-note after its turn (the `apex` service actor). `hand` gives one of its Fins to another Apex the same way.
+an existing top-level Thread: one Apex per Thread, and each refusal said in Mako's words (`gatherWords`: a Fin of a
+Fin, an Apex itself, archived, another Apex's, another device, not yet run here). The Apex is a deliberate one or any
+top-level Thread that leads Fins, named by its Thread's title; any Apex row of this device's is a drop target
+(`data-apex-drop`, `tab-drag.ts`), lit `--fill-selected` while a Thread that can move (not an Apex, not archived) is
+over it, and Esc puts the drag back. Only what changes who reads the Thread asks the person (`gatherNeedsConfirm`): a
+Thread of another project (`other-folder`), which once confirmed keeps working in its own folder while its Apex and
+that Apex's Fins read it. Wider access than the Apex's is lowered to it (`asked.access`): the person's move goes in at
+once and its toast says so; an agent's `gather` or `hand` names it and passes `confirm` once the person agreed. The
+Apex hears who joined, once per move (keyed by the edge's time, so a Thread taken out and moved in again is news
+again), as Mako's note after its turn (the `apex` service actor, `joinedNote`), and from then on the Thread's turns
+report to it as any Fin's do. `hand` gives one of its Fins to another Apex the same way. Remove from Apex
+(`mako:apex-release`, `Apexes.release`, the right-click menu of a Fin's row under its Apex in the rail and in its
+Overview, `FinContextMenu`) lets a Fin go: one moved in, filed, linked or started; never a harness's own subagent
+(`discovered`, its Apex's process) nor one placed on or led from another device, whose record it is there. Its edge
+goes (`ThreadStore.releaseEdge`), so it's a Thread of its own in every device's list again (the host's rows drop a
+child, `childThread`, and the Apex's row its Fin), its Apex hears it left (`releasedNote`) and its turns no longer
+reach it; the router doesn't offer it as Part of that Apex again, and the toast's Undo moves it back.
+`test-apexes.ts` holds the rules, `test-apex-adopt-ui.mjs` the drag and the menu by trusted input on the mock desk,
+and `prove-apex-adopt.ts` all of it on a real host in a scratch home, OpenCode answered by the scripted model.
 Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the folder (`<user root>/rule-layers.json`),
 the Apex's own and its Fins' (a Fin reads its Apex's Fin rules each turn, never the Apex's own); the person's rules
 for every Apex and every Fin stay their own lines. Each layer is a standing line of Mako's note (`ruleLayerLines`,
@@ -3544,7 +3559,24 @@ AWS credentials and config file, a token file. The program hears names, counts,
 paths and env names only. A copy is deleted at its time (an hour, at most
 eight), on `d.forget`, and whenever the machine's host starts or stops; a host
 with no vault (a Mac) refuses to copy and points at `d.run` on the device
-(`test-device-copies.ts`).
+(`test-device-copies.ts`). Where the project's cloud access gives the Thread an
+AWS role (`$MAKO_CLOUD_ACCESS/access.json` lists an `aws` target,
+`MACHINE_CLOUD_ACCESS_ENV`), `d.credential({aws})` refuses, naming the role,
+and asks the device nothing: `aws` already works there. A copy made where no
+role is set says so in its `note`, pointing at Settings › Cloud access.
+
+Settings › Cloud access (`cloud-access.tsx`, the desktop's and a laptop
+browser's) keeps each project's cloud logins in the account
+(`contracts/cloud-access.ts`): the account is an OIDC issuer, and a cloud
+(AWS, Google Cloud, Azure, Vault, or any OIDC service) trusts tokens whose
+subject names the project's Threads. The host reads, sets, removes and tests
+them (`mako:cloud-access`, `-save`, `-remove`, `-test`), keeping nothing; a
+browser reaches the same routes through the gateway. The guided setup's
+trust policy, commands and CloudFormation template are pure text from the
+issuer and the project's subjects (`src/lib/cloud-access-setup.ts`,
+`test-cloud-access-setup.ts`); `scripts/cloud-access-ui-screenshots.mjs`
+draws the section from the mock bridge. An environment that issues no
+cloud logins (`issuer: null`, or a cloud without the route) says only that.
 
 MCP uses top-level await and persistent lexical bindings; first-use documentation
 comes from the worker, with `control.rewriteDocumentation()` after lost context.
@@ -4692,16 +4724,20 @@ unread, and one the person placed by hand stay listed; a search or a filter list
 
 An Apex is a captain (Capy's pattern): its avatar is round, in its project's hue (the hue that project's own icon
 wears; a chat's Apex is neutral) with the Apex's mark on it, turning into the fold's chevron under the pointer; its
-Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the default)
-only the Fins that need the person show, each ask on a line under its name (beside it, a question left the
-name a few letters); open (`prefs.openApexes`, ←/→ on the row) every Fin in
-play, then "N finished". A ring in the trailing slot says its Fins work; their counts are the tip. Wherever it isn't
-under its project's header (Apexes & Threads, Recent, Archived) an Apex is two lines: its name with its time, then its
-project's own square icon and name and where its Fins stand (`ApexLine`); the phone's flat lists name the project
-beside the title. Opening an Apex opens its conversation and leaves the rail as it was: its Fins open as tabs beside
-it, from its hung rows, its Overview or the composer's chip. The header's view menu lists the five views, each with
-its glyph, the one in use lit and checked, ⌥1–4 in its order and Archived apart at its foot; the `⋯` and the filter
-repeat none of them.
+Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the default) none hang;
+open (`prefs.openApexes`, its own per Apex: the chevron, Show Fins / Hide Fins, or ←/→ on the row) its open Fins do,
+those that need the person first (each ask on a line under its name), then at work, then queued and quiet, six at
+most, the rest as "N more", which opens its Overview; with none open, "No open Fins". A finished Fin isn't listed.
+A ring in the trailing slot says its Fins work; their counts are the tip. Wherever it isn't under its project's
+header (Apexes & Threads, Recent, Archived) and the density is Detailed (`prefs.railDensity`), an Apex is two lines:
+its name with its time, then its project's own square icon and name and, while a Fin asks and the Apex itself isn't at
+work, that ask in the attention hue, else where its Fins stand (`ApexLine`); on one line an asking Apex's dot takes
+the attention hue. The phone's flat lists name the project beside the title. Opening an Apex opens its conversation
+and leaves the rail as it was: its Fins open as tabs beside it, from its hung rows, its Overview or the composer's
+chip. The header's view menu: Group by (Apexes & Threads, Apexes with Fins, By project), Density (Detailed, Compact),
+then Recent and Archived; each its glyph, the one in use lit and checked, ⌥1–4 the four views in that order. The `⋯`
+and the filter repeat none of them. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
+with nothing waiting, unread or given a Status, and not pinned) waits under one "N settled" line at the foot.
 
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's
 (`thread_marks`, `contracts/thread-marks.ts`, `mako:thread-mark`, replayed by its operation id), told to windows as

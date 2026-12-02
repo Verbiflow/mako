@@ -33,7 +33,7 @@ import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORK
 import { mockStorage } from "./mock-storage"
 import { mockProjects } from "./mock-projects"
 import type { BetweenRow } from "@mako/host/contracts/apexes"
-import { addMockBetween, mockApexes, mockBelonging, mockRoutingRecords, mockSentBack } from "./mock-apexes"
+import { addMockBetween, mockApexes, mockBelonging, mockGathers, mockReleases, mockRoutingRecords, mockSentBack } from "./mock-apexes"
 import type { RoutingRecord } from "@mako/host/contracts/routing"
 import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
@@ -74,6 +74,7 @@ import { mockCarriedFiles } from "./mock-carried-files"
 import { mockSetup } from "./mock-setup"
 import { mockSimulators } from "./mock-simulators"
 import { mockGitHubToken } from "./mock-github-token"
+import { mockCloudAccess } from "./mock-cloud-access"
 import { mockModelConnections } from "./mock-model-connections"
 import { matchPullRequests, pullSearchLimit, type PullRequestListing } from "@mako/host/contracts/pull-request-search"
 import { mockSetupMoment } from "./mock-thread-app"
@@ -707,6 +708,9 @@ export function installMockBridge() {
       },
       /** The handoffs the person sent back from this window. */
       sentBacks: () => [...mockSentBack()],
+      /** Move into Apex and Remove from Apex, as this window asked its host. */
+      gathers: () => [...mockGathers()],
+      releases: () => [...mockReleases()],
       /** The host's routing record of a task in a conversation, as `mako:routing-of` would read it. */
       routed(record: RoutingRecord) {
         mockRoutingRecords.push(record)
@@ -2186,6 +2190,7 @@ export function installMockBridge() {
     ...mockCarriedFiles(),
     ...mockSetup(),
     ...mockGitHubToken(),
+    ...mockCloudAccess(),
     ...mockModelConnections(),
     providerConnections: async () => [],
     providerConnectionAction: async () => {

@@ -64,7 +64,7 @@ import { useApexes } from "@/state/apexes"
 import { runCommand } from "@/extend/commands"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { ApexesOpen } from "@/components/rail/apexes-open"
-import { RAIL_GROUPINGS, type RailGrouping } from "@/state/prefs"
+import { RAIL_DENSITIES, RAIL_GROUPINGS, type RailDensity, type RailGrouping } from "@/state/prefs"
 import {
   canonicalThreadRefs,
   readsThreadRefs,
@@ -88,6 +88,7 @@ import {
   Menu,
   MenuContent,
   MenuItem,
+  MenuLabel,
   MenuSeparator,
   MenuTrigger,
 } from "@/components/ui/menu"
@@ -114,6 +115,8 @@ import {
   ChevronDownIcon,
   FolderIcon,
   ListTreeIcon,
+  Rows2Icon,
+  Rows4Icon,
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
@@ -622,11 +625,17 @@ export function AgentThreads() {
     const pinnedFirst = [...others.filter((row) => pinnedAt.has(row.key)).sort((a, b) => pinnedAt.get(a.key)! - pinnedAt.get(b.key)!), ...others.filter((row) => !pinnedAt.has(row.key))]
     return { apexes, others: pinnedFirst }
   }, [organised, shownRefs, shownLive, shownRanks, threadActivity, threadOf, apexThreads, pinned])
-  // Threads Done for three days rest under one "N done" line at the list's foot, as they do in a project.
+  // Threads at rest wait under one "N settled" line at the list's foot: Done for three days, as in a project, or quiet
+  // for a week with nothing waiting, unread or given a Status. A pinned one stays.
   const settledKeys = useThreadMarks((state) => {
     if (!sections) return ""
+    const quietBefore = new Date(now - SETTLED_QUIET_MS).toISOString()
     let keys = ""
-    for (const row of sections.others) if (foldedAsDone(state.byThread[row.thread ?? ""], now)) keys += `${row.key}\n`
+    for (const row of sections.others) {
+      const mark = state.byThread[row.thread ?? ""]
+      const quiet = row.at !== "" && row.at < quietBefore && !pinned.includes(row.key) && mark?.unreadAt == null && !mark?.status && (row.kind === "native" ? restingStatus(statuses[row.key]) : row.presence.status === "ready")
+      if (foldedAsDone(mark, now) || quiet) keys += `${row.key}\n`
+    }
     return keys
   })
   const showPages = useCallback((key: string, next: number) => setPages((prev) => ({ ...prev, [key]: next })), [])
@@ -986,7 +995,7 @@ function RailHeader({
 /** What each way of organising the rail is called, in its view menu and on its header. */
 const GROUPING_WORDS = {
   apexes: "Apexes & Threads",
-  "apex-fins": "Apexes with their Fins",
+  "apex-fins": "Apexes with Fins",
   project: "By project",
   recent: "Recent",
   archived: "Archived",
@@ -1010,29 +1019,35 @@ function GroupingIcon({ grouping, className }: { grouping: RailGrouping; classNa
 }
 
 /** The ways ⌥1–4 pick, in the menu's order; Archived, a shelf rather than a way to list what's going on, has no key. */
-const KEYED_GROUPINGS = RAIL_GROUPINGS.filter((value) => value !== "archived")
+const KEYED_GROUPINGS: readonly RailGrouping[] = RAIL_GROUPINGS.filter((value) => value !== "archived")
+
+/** The rail's groupings, under "Group by"; Recent and Archived, every Thread in one list, stand apart under them. */
+const GROUPED: readonly RailGrouping[] = ["apexes", "apex-fins", "project"]
+
+const DENSITY_WORDS = { detailed: "Detailed", compact: "Compact" } satisfies Record<RailDensity, string>
 
 /**
- * The rail's view: its header names how the rail is organised, and opens the ways to organise it, the choice kept for
- * the next window. Each way is its glyph and its name, the one in use lit with a check at its end; ⌥1 to ⌥4 pick one
- * from anywhere outside a text field, and Archived stands apart under them.
+ * The rail's view: its header names how the rail is organised, and opens the ways to organise it, the choices kept for
+ * the next window. Group by (Apexes & Threads, with every Apex's Fins, by project), Density (an Apex in two lines or
+ * one), then Recent and Archived, every Thread in one list. Each is its glyph and its name, the one in use lit with a
+ * check at its end; ⌥1 to ⌥4 pick a view from anywhere outside a text field.
  */
 function RailView({ grouping }: { grouping: RailGrouping }) {
-  const item = (value: RailGrouping, index: number) => {
+  const density = usePrefs((prefs) => prefs.railDensity)
+  const row = (chosen: boolean) => cn("gap-2.5 pr-1.5", chosen && "bg-fill-selected data-[highlighted]:bg-fill-selected")
+  const check = (chosen: boolean) => (
+    <span className="flex size-3.5 shrink-0 items-center justify-center">{chosen ? <CheckIcon aria-hidden className="size-3.5 text-foreground" /> : null}</span>
+  )
+  const words = (chosen: boolean, text: string) => <span className={cn("min-w-0 flex-1 truncate", chosen ? "text-foreground" : "text-foreground/85")}>{text}</span>
+  const item = (value: RailGrouping) => {
     const chosen = grouping === value
+    const key = KEYED_GROUPINGS.indexOf(value)
     return (
-      <MenuItem
-        key={value}
-        role="menuitemradio"
-        aria-checked={chosen}
-        data-rail-show={value}
-        onSelect={() => setPref("railGrouping", value)}
-        className={cn("gap-2.5 pr-1.5", chosen && "bg-fill-selected data-[highlighted]:bg-fill-selected")}
-      >
+      <MenuItem key={value} role="menuitemradio" aria-checked={chosen} data-rail-show={value} onSelect={() => setPref("railGrouping", value)} className={row(chosen)}>
         <GroupingIcon grouping={value} className={chosen ? "text-foreground" : "text-muted-foreground"} />
-        <span className={cn("min-w-0 flex-1 truncate", chosen ? "text-foreground" : "text-foreground/85")}>{GROUPING_WORDS[value]}</span>
-        {index < KEYED_GROUPINGS.length ? <span className="tabular pl-3 text-label text-faint">⌥{index + 1}</span> : null}
-        <span className="flex size-3.5 shrink-0 items-center justify-center">{chosen ? <CheckIcon aria-hidden className="size-3.5 text-foreground" /> : null}</span>
+        {words(chosen, GROUPING_WORDS[value])}
+        {key >= 0 ? <span className="tabular pl-3 text-label text-faint">⌥{key + 1}</span> : null}
+        {check(chosen)}
       </MenuItem>
     )
   }
@@ -1052,9 +1067,23 @@ function RailView({ grouping }: { grouping: RailGrouping }) {
         </button>
       </MenuTrigger>
       <MenuContent align="start" sideOffset={4} className="min-w-60">
-        {KEYED_GROUPINGS.map(item)}
+        <MenuLabel>Group by</MenuLabel>
+        {GROUPED.map(item)}
+        <MenuLabel>Density</MenuLabel>
+        {RAIL_DENSITIES.map((value) => {
+          const chosen = density === value
+          const Icon = value === "detailed" ? Rows2Icon : Rows4Icon
+          return (
+            <MenuItem key={value} role="menuitemradio" aria-checked={chosen} data-rail-density={value} onSelect={() => setPref("railDensity", value)} className={row(chosen)}>
+              <Icon aria-hidden className={cn("size-3.5 shrink-0", chosen ? "text-foreground" : "text-muted-foreground")} />
+              {words(chosen, DENSITY_WORDS[value])}
+              {check(chosen)}
+            </MenuItem>
+          )
+        })}
         <MenuSeparator />
-        {item("archived", KEYED_GROUPINGS.length)}
+        {item("recent")}
+        {item("archived")}
       </MenuContent>
     </Menu>
   )
@@ -1524,6 +1553,14 @@ const FolderSection = memo(function FolderSection({
   )
 }, sameFolderSection)
 
+/** How long a quiet Thread stays in the list before it rests under "N settled". */
+const SETTLED_QUIET_MS = 7 * 24 * 3600_000
+
+/** A Thread that asks nothing of the person: idle, or its answer already read. */
+function restingStatus(status: ThreadStatus | undefined): boolean {
+  return status === undefined || status.kind === "idle" || (status.kind === "review" && !status.unread)
+}
+
 /** A group's title in the organised list: its name, how many at rest faintly, and its one action under the pointer. */
 function SectionTitle({ id, label, count, action, className }: { id: string; label: string; count?: number; action?: ReactNode; className?: string }) {
   return (
@@ -1554,9 +1591,10 @@ function organisedRow(row: OrganisedRow, fold: ThreadFold, now: number, detailed
 }
 
 /**
- * The rail's default: the Apexes, each two lines (its name, and where its Fins stand), any Fin that needs the person
- * hung under it; a calm gap; then every other Thread, one line each with its project's icon, pinned ones first, a page
- * at a time, and those Done for three days under one "N done" line. With `finsShown` every Apex shows all its Fins.
+ * The rail's default: the Apexes, each two lines (its name, then its project and what its Fins ask or where they
+ * stand), its open Fins under it once unfolded; a calm gap; then every other Thread, one line each with its project's
+ * icon, pinned ones first, a page at a time, and those at rest (Done for three days, or quiet for a week) under one
+ * "N settled" line. With `finsShown` every Apex shows its open Fins.
  */
 function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, onShowSettled, pages, onMore }: {
   sections: { apexes: readonly OrganisedRow[]; others: readonly OrganisedRow[] }
@@ -1625,7 +1663,7 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
             className="pressable mt-1 flex h-7 w-full items-center gap-2 px-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
           >
             <WorkGlyph status="done" className="text-faint" />
-            {rested.length} done
+            {rested.length} settled
             <ChevronRightIcon className={cn("size-3 transition-transform duration-200 ease-out", showSettled && "rotate-90")} />
           </button>
           {showSettled ? rested.map((row) => organisedRow(row, fold, now, false)) : null}

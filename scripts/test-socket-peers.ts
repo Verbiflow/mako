@@ -27,6 +27,7 @@ assert.match(peerRefusal("mako:threads-act", [person, { action: "rename" }], [lo
 assert.match(peerRefusal("mako:settings-act", [{ kind: "agent", session: "s-high" }], [low], conversationOf) ?? "", /as its own Session/)
 assert.equal(peerRefusal("mako:git-status", [], [low], conversationOf), undefined, "a read")
 assert.match(peerRefusal("mako:github-token", [], [low], conversationOf) ?? "", /person's/, "the person's own reads aren't")
+assert.match(peerRefusal("mako:cloud-access-test", [], [low], conversationOf) ?? "", /person's/, "nor are the clouds their projects reach")
 assert.equal(peerMatters("mako:git-status"), false)
 assert.equal(peerMatters("mako:access-choose"), true)
 // Ancestry and groups: a child of the harness, and an orphan left in its group.

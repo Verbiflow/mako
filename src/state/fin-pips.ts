@@ -1,6 +1,6 @@
 import { finsWord } from "@mako/host/contracts/agents"
 import { useApexes } from "@/state/apexes"
-import { childGroup, childStateOf, rollupLabel, rollupLine, type Rollup } from "@mako/host/contracts/children"
+import { childGroup, childLine, childStateOf, openAsk, rollupLabel, rollupLine, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { threadAsking, threadRollup } from "@/state/fin-rollup"
 import { threadChildren, useRailAcp, type AcpState } from "@/state/acp-state"
@@ -52,6 +52,29 @@ function sameEntries(left: readonly NativeAgent[], right: readonly NativeAgent[]
 /** The Fins of an Apex that wait on the person, oldest first: a Fin moving among the others repaints nothing here. */
 export function useNeedsYouFins(thread: string | undefined): readonly NativeAgent[] {
   return useRailAcp((state) => threadAsking(state, thread), sameEntries)
+}
+
+/** What an Apex's Fins wait on the person for, as its row's second line says it: the first ask, and how many more. */
+export interface ApexAsk {
+  text: string
+  more: number
+}
+
+export function useApexAsk(thread: string | undefined): ApexAsk | undefined {
+  const asking = useNeedsYouFins(thread)
+  const first = asking[0]
+  if (!first) return undefined
+  const state = childStateOf(first)
+  return { text: openAsk(state)?.question || childLine(state) || `${first.title} needs you`, more: asking.length - 1 }
+}
+
+/**
+ * What an Apex row says of its Fins' asks: while one waits on the person and the Apex itself isn't at work, its two
+ * lines say the ask in the attention hue; on one line, its dot turns to the attention hue instead.
+ */
+export function useShownApexAsk(thread: string | undefined, apex: boolean, working: boolean): ApexAsk | undefined {
+  const ask = useApexAsk(apex ? thread : undefined)
+  return working ? undefined : ask
 }
 
 /** The pips counted as `rollup` counts their Fins: one asking its Apex is working. */

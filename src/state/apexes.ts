@@ -8,6 +8,7 @@ import {
   type ApexDigest,
   type ApexEntry,
   type ApexGathered,
+  gatherNeedsConfirm,
   type ApexRulesReading,
   type PersonLayers,
   type RuleLayer,
@@ -20,6 +21,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { threadChildren } from "@/state/acp-state"
 import { acpStore, useAcpConversation, useRailAcp } from "@/state/acp-state"
 import { confirmAction } from "@/state/confirm"
+import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { createHook, createStore } from "@/state/store"
 
 /**
@@ -261,29 +263,55 @@ export function closeApexDialog(): void {
 }
 
 /**
- * Move into Apex, from a menu or a drag: what moved is said in one line, what stayed out in Mako's words, and a
- * Thread that would only lose access asks once before it goes in at the Apex's.
+ * Move into Apex, from a menu or a drag onto its row: what moved is said in one line, what stayed out in Mako's words.
+ * Only a move that changes who reads the Thread asks first (another project, `gatherNeedsConfirm`); one that only
+ * lowers its access to the Apex's goes in at once, which its line says.
  */
-export async function moveIntoApex(apex: ApexEntry, threads: readonly string[], confirm: (why: string) => Promise<boolean>): Promise<void> {
+export async function moveIntoApex(apex: { thread: string; name: string }, threads: readonly string[], confirm: (why: string) => Promise<boolean>): Promise<void> {
   const first = await gatherIntoApex(apex.thread, threads)
   if (!first) return
   let moved = first.moved
-  const confirmable = first.stayed.filter((each) => each.confirmable)
+  const asks = first.stayed.filter(gatherNeedsConfirm)
+  const lowered = first.stayed.filter((each) => each.confirmable && !gatherNeedsConfirm(each))
   const refused = first.stayed.filter((each) => !each.confirmable)
-  if (confirmable.length && (await confirm(confirmable.map((each) => each.why).join(" ")))) {
-    const again = await gatherIntoApex(apex.thread, confirmable.map((each) => each.thread), true)
-    if (again) {
-      moved = [...moved, ...again.moved]
-      refused.push(...again.stayed)
+  const agreed = asks.length ? await confirm(asks.map((each) => each.why).join(" ")) : false
+  const again = [...lowered, ...(agreed ? asks : [])]
+  if (again.length) {
+    const second = await gatherIntoApex(apex.thread, again.map((each) => each.thread), true)
+    if (second) {
+      moved = [...moved, ...second.moved]
+      refused.push(...second.stayed)
     }
   }
-  if (moved.length) toast.success(moved.length === 1 ? `Moved into ${apex.name}` : `${moved.length} Threads moved into ${apex.name}`, { description: moved.length === 1 ? moved[0]!.title : undefined })
+  const lessAccess = lowered.filter((each) => moved.some((one) => one.thread === each.thread))
+  if (moved.length)
+    toast.success(moved.length === 1 ? `Moved into ${apex.name}` : `${moved.length} Threads moved into ${apex.name}`, {
+      description: lessAccess.length ? lessAccess.map((each) => each.why).join(" ") : moved.length === 1 ? moved[0]!.title : undefined,
+    })
   for (const each of refused) toast(`Stayed out of ${apex.name}`, { description: each.why })
 }
 
-/** Lowering a Thread's access to move it in is the person's to agree to, once, in the words the host gave. */
-export function confirmLowered(why: string): Promise<boolean> {
-  return confirmAction({ title: "Move it in at less access?", body: why, confirm: "Move it in" })
+/** Moving a Thread of another project in changes who reads it: the person's to agree to, once, in the host's words. */
+export function confirmMoveIn(why: string): Promise<boolean> {
+  return confirmAction({ title: "Move it in from another project?", body: why, confirm: "Move it in" })
+}
+
+/**
+ * Remove from Apex: the Fin is a Thread of its own again, back in the Threads list, and its Apex is told. Undo moves
+ * it back in, as it was.
+ */
+export async function releaseFromApex(fin: { thread: string; title: string }, apex: { thread: string; name: string }): Promise<boolean> {
+  const done = await getMako().releaseFromApex(fin.thread).catch((error: Error) => ({ refused: "failed" as const, why: error.message }))
+  if ("refused" in done) {
+    toast.error(`Still in ${apex.name}`, { description: done.why })
+    return false
+  }
+  toast.success(`Removed from ${apex.name}`, {
+    description: `${fin.title} is back in your Threads.`,
+    duration: ACTION_TOAST_MS,
+    action: { label: "Undo", onClick: () => void gatherIntoApex(apex.thread, [fin.thread], true) },
+  })
+  return true
 }
 
 /**

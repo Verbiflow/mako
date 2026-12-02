@@ -12,7 +12,7 @@ import type { DeviceAuditEntry } from "../contracts/device-access.js"
 import { maskSecrets, type DeviceAccess } from "./device-access.js"
 import { DeviceJobs, onDevice } from "./device-exec.js"
 import type { TrustCheck, TrustOutcome } from "./device-trust.js"
-import { COPY_DEFAULT_MS, COPY_MOST_MS, CredentialCopySchema, exportCredential, exportSite, SiteCopySchema, SiteSchema, type Vault } from "./device-secrets.js"
+import { awsRoleRefusal, COPY_DEFAULT_MS, COPY_MOST_MS, CredentialCopySchema, exportCredential, exportSite, federatedAwsRole, SiteCopySchema, SiteSchema, type Vault } from "./device-secrets.js"
 import { EntriesSchema, type Entry, type TransferStore } from "./device-transfer.js"
 import { Forwards, TunnelEnds } from "./device-tunnel.js"
 
@@ -714,6 +714,9 @@ export class RemoteControl {
       case "credential": {
         const vault = this.#vaultOr()
         const asked = CredentialAskSchema.parse(command)
+        // Where the project's cloud access gives this Thread an AWS role, that's how it reaches AWS: nothing is asked of the device.
+        const role = asked.aws !== undefined ? await federatedAwsRole() : undefined
+        if (role) throw new Error(awsRoleRefusal(role.roleArn))
         const copy = CredentialCopySchema.parse(await send({ action: "secret-credential", ...(asked.aws !== undefined ? { aws: asked.aws } : { gh: asked.gh ?? "" }) }))
         return vault.keepCredential(conversationId, device.name, copy, copyMs(asked.ttlMinutes))
       }

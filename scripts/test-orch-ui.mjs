@@ -105,6 +105,9 @@ async function check() {
     evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) return false; node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, detail: 1 })); node.click(); return true })()`)
 
   await window.loadURL(`${base}?mock&app=apex&apexes=none`)
+  // Its Fins hang under the Apex once it's unfolded (folded is the default).
+  await until("Boolean(document.querySelector('.thread-jump-scope [data-apex-row]'))", "the Apex in the rail")
+  await evaluate("import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })")
   await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the Apex's pips and asking Fins in the rail")
 
   // The rail lists the Apex once, and of its Fins only those that need the person, under it.
