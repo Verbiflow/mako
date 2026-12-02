@@ -17,6 +17,7 @@ export const AGENTS_HELP = `  mako agents start <harness> --brief-file <f> [--mo
                     [--touches <path>]… [--proceed <why>]
   mako agents move <fin|all> <harness> [--model <id>] [--reasoning <level>] [--fast|--standard] [--key <k>]
   mako agents list [--tree | --shiver | --apexes | --threads [words]]
+  mako agents status [--detail]
   mako agents read <fin> [--transcript | --actions] [--report <id>] [--after-ask <id>] [--after-action <id>]
   mako agents report <status> <summary> [--question <q>] [--action <words> --follow-up <target-json>] [--supersedes <id>]… [--key <k>]
   mako agents settle <fin> --report <id> --version <n> --target <json> --disposition <json> [--key <k>]
@@ -102,6 +103,7 @@ const OPTIONS = {
   thread: { type: "string", multiple: true },
   touches: { type: "string", multiple: true },
   proceed: { type: "string" },
+  detail: { type: "boolean" },
 } as const
 type Parsed = ReturnType<typeof parseArgs<{ args: string[]; allowPositionals: true; options: typeof OPTIONS }>>
 
@@ -161,6 +163,8 @@ async function input(verb: string, { values, positionals }: Parsed, cwd: string)
     }
     case "list":
       return { tool: tool("list"), input: values.threads ? { scope: "threads", ...(positionals.length && { query: positionals.join(" ") }) } : values.apexes ? { scope: "apexes" } : values.shiver || values.crew ? { scope: "shiver" } : values.tree ? { scope: "tree" } : {} }
+    case "status":
+      return { tool: tool("status"), input: values.detail ? { detail: true } : {} }
     case "read":
       if (!first) throw new Error("agents read needs a Fin")
       return { tool: tool("read"), input: { child: first, ...(values.transcript && { view: "transcript" }), ...(values.actions && { view: "actions" }), ...(values.report !== undefined && { report: values.report }), ...(values["after-ask"] !== undefined && { afterAsk: values["after-ask"] }), ...(values["after-action"] !== undefined && { afterAction: values["after-action"] }) } }
