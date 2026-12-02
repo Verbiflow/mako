@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Blank, IconAction } from "@/components/ui/kit"
+import { Action, Blank, IconAction } from "@/components/ui/kit"
 import { search, useSearch } from "@/state/search"
 import { viewer } from "@/state/viewer"
 import { actions } from "@/state/session"
@@ -38,6 +38,7 @@ export function SearchView() {
   const options = useSearch((state) => state.options)
   const results = useSearch((state) => state.results)
   const running = useSearch((state) => state.running)
+  const failed = useSearch((state) => state.failed)
   const input = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -114,8 +115,20 @@ export function SearchView() {
       <Summary results={results} running={running} query={query} />
 
       <div className="min-h-0 flex-1">
-        {results?.error ? (
-          <p className="p-4 text-ui text-removed">{results.error}</p>
+        {failed ? (
+          <Blank
+            icon={<SearchIcon />}
+            title="The search didn't finish"
+            action={<Action size="sm" className="mt-1" onClick={() => search.again()}>Search again</Action>}
+          />
+        ) : results?.error ? (
+          // The one error a search answers with: a pattern that isn't a regular expression yet, said as it is.
+          <Blank
+            icon={<RegexIcon />}
+            title="Not a regular expression yet"
+            body={results.error}
+            action={<Action size="sm" className="mt-1" onClick={() => search.toggle("regex")}>Search as plain text</Action>}
+          />
         ) : results && results.total > 0 ? (
           <Results results={results} />
         ) : query.trim().length < 2 ? (

@@ -71,6 +71,7 @@ import { ENVIRONMENT_SETUP_PROMPT } from "@mako/host/contracts/thread-environmen
 import { playSetupTurn } from "./mock-setup-turn"
 import { MOCK_GITHUB_USER_ID, mockCloudAccount } from "./mock-cloud-account"
 import { mockCarriedFiles } from "./mock-carried-files"
+import { mockProjectVariables } from "./mock-project-variables"
 import { mockSetup } from "./mock-setup"
 import { mockSimulators } from "./mock-simulators"
 import { mockGitHubToken } from "./mock-github-token"
@@ -1679,6 +1680,7 @@ export function installMockBridge() {
     gitUnstage: async () => {},
     gitStageAll: async () => {},
     gitUnstageAll: async () => {},
+    gitInit: async () => {},
     gitDiscard: async () => ({ stash: "0".repeat(40) }),
     gitRestoreDiscarded: async () => {},
     gitChangedSince: async () => ({ base: "b".repeat(40), files: GIT.files }),
@@ -2188,6 +2190,7 @@ export function installMockBridge() {
     ...mockCloudAccount(emit),
     ...mockSimulators(emit),
     ...mockCarriedFiles(),
+    ...mockProjectVariables(),
     ...mockSetup(),
     ...mockGitHubToken(),
     ...mockCloudAccess(),

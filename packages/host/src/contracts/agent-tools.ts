@@ -2,7 +2,8 @@ import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import type { ReportAction, ReportActionTarget, ReportActionsPage, ReportDisposition } from "./report-actions.js"
 import type { AccessTier } from "./access.js"
 import { type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexFinRelayed, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
-import { APEX_QUIET, type Rollup } from "./children.js"
+import { APEX_QUIET, type ChildGroup, type Rollup } from "./children.js"
+import type { BillingRoute } from "./account-usage.js"
 import type { HostCallReplay } from "./host-call-policy.js"
 import { AFTER_LIMIT, type AskOption, type FinAsk } from "./native-agents.js"
 import { TOUCHES_LIMIT } from "./fin-overlap.js"
@@ -533,6 +534,115 @@ export interface AgentsWaitInput {
 }
 export type AgentsWaitResult = { reports: { child: string; name: string; status: ReportStatus; line: string; at: number }[]; cursor: number; timedOut: boolean; next?: string; unchangedSince?: number } | AgentRefused
 
+/**
+ * `agents_status`: how an Apex's work stands in one read, from what the host holds in memory (never a journal or a
+ * transcript, never a provider's usage read): its Fins by where each stands and why the queued ones wait, its tree's
+ * room, what the Shiver spent by model and billing route, how much each harness it runs on has left before it runs out,
+ * and how full its own context is. Compact by default: only the Fins that aren't idle or done are named.
+ */
+export interface AgentsStatusInput {
+  /** Every Fin named, each with what it spent, its model in full and its pull requests' links. */
+  detail?: boolean
+}
+
+/**
+ * Why a Fin isn't at work: a place's room or its tree's running budget (`slot`), its harness's usage limit to reset
+ * (`limit`), its device to answer (`device`), Fins it starts after (`after`), or a start held for its Apex to decide
+ * (`held`: one it was to start after failed, its start was refused, or its Apex was stopped).
+ */
+export const STATUS_WAITS = ["slot", "limit", "device", "after", "held"] as const
+export type StatusWait = (typeof STATUS_WAITS)[number]
+
+/** One Fin as `agents_status` names it. */
+export interface StatusFin {
+  name: string
+  /**
+   * Where it stands, as every surface groups it (`childGroup`), except that a Fin waiting out its harness's usage limit
+   * is `queued` here, since nothing of it runs until the reset.
+   */
+  state: ChildGroup
+  /** A queued one's reason (`StatusWait`), and what it waits on, asks or failed with, in words. */
+  wait?: StatusWait
+  why?: string
+  /** Its harness and model: "Claude · Opus 5.5 · High". */
+  on: string
+  /** `device:<name>` or `cloud`; absent: this device. */
+  where?: string
+  /** Since it started: "40m". */
+  age: string
+  /** Working with nothing to show for this long (`QuietWatch`). */
+  quiet?: string
+  /** Its last report's status and line, and how long ago. */
+  report?: string
+  /** Its open pull requests: "#412", "acme/app#12 draft"; with `detail`, each one's link. */
+  prs?: string[]
+  /** With `detail`: what its Thread spent here, in USD at API prices, and its tokens. */
+  usd?: number
+  tokens?: number
+}
+
+/** What the Shiver (the Apex and every Fin under it) spent of one model on one billing route. */
+export interface StatusModelSpend {
+  model: string
+  harness: string
+  route: BillingRoute
+  /** At API prices: the harness's own cost, else Mako's estimate. */
+  usd: number
+  tokens: number
+  /** Turns of it with tokens and no price: `usd` is a floor. */
+  unpriced?: number
+}
+
+export interface StatusSpend {
+  usd: number
+  models: StatusModelSpend[]
+  /** The Shiver's Threads whose spend this host holds, and those it doesn't: placed on another device, or never measured here. */
+  threads: number
+  unread?: number
+  /** That a figure is at API prices, never a bill (`STATUS_SPEND_BASIS`). */
+  basis: string
+}
+export const STATUS_SPEND_BASIS = "At API prices; a subscription is billed by its plan, an API key by the token."
+
+/** How much a harness the Shiver runs on has left, as the last reading Mako holds of its account says. */
+export interface StatusHarness {
+  harness: string
+  account?: string
+  route: BillingRoute
+  /** Percent left of the window that runs out first, its length and scope ("5h", "7d Opus"), and when it resets. */
+  left?: number
+  window?: string
+  resets?: string
+  /** At its limit now. */
+  out?: true
+  /** How old the reading is; absent: none was taken on this host yet. */
+  read?: string
+  /** This tree's Fins at work on it. */
+  working: number
+}
+
+export interface AgentsStatus {
+  /** Fins by where each stands: `rollup`'s counts, with a Fin waiting out a usage limit counted queued. */
+  fins: Rollup
+  /** Why the queued ones wait, by reason. */
+  waits?: Partial<Record<StatusWait, number>>
+  /** This tree's Fins at work of its running budget, and the person's Fins at work on this device of how many run at once. */
+  room: { tree: { running: number; of: number }; here?: { working: number; of: number } }
+  /** The Fins named: compact names those that need someone, work, wait or failed; `detail`, every one. */
+  list: StatusFin[]
+  /** Fins left out of `list`: idle and done ones, and past `STATUS_LISTED`. */
+  more?: number
+  spend: StatusSpend
+  harnesses: StatusHarness[]
+  /** This Apex's own context: tokens in its window, of how many, and the percent left. */
+  context?: { used: number; size: number; left: number }
+  next?: string
+}
+export type AgentsStatusResult = AgentsStatus | AgentRefused
+
+/** The most Fins a compact status names; the rest are counted in `more`. */
+export const STATUS_LISTED = 12
+
 /** The operations an engine answers; each door calls one of these through its host call. */
 /** The same Thread goes on on another harness: one Fin, or `all` of the caller's. */
 export interface AgentsMoveInput {
@@ -586,6 +696,7 @@ export interface AgentOperations {
   settle(caller: AgentCaller, input: AgentsSettleInput): Promise<AgentsSettleResult>
   stop(caller: AgentCaller, input: AgentsStopInput): Promise<AgentsStopResult>
   wait(caller: AgentCaller, input: AgentsWaitInput): Promise<AgentsWaitResult>
+  status(caller: AgentCaller, input: AgentsStatusInput): Promise<AgentsStatusResult>
 }
 export type AgentVerb = keyof AgentOperations
 
@@ -690,6 +801,7 @@ export const ORCHESTRATION_INSTRUCTIONS = [
   `The person writes to this Thread: a message for a ${FIN_WORD} goes there with \`agents_send\` (\`forward: true\`) as your first call, then end your turn. Answer a ${FIN_WORD}'s question with \`agents_answer\` within your access, or \`person: true\` when it's theirs.`,
   `A ${FIN_WORD} whose harness runs out or should change moves with \`agents_move\`; never start a new one to take over.`,
   `The person's Apexes own areas (\`agents_list\` \`scope: apexes\`, which wakes nobody): read it before editing shared files or branches, and if this work is one's, say so and offer to send it. Message one only when the person asked or it alone can give or decide what you need: one message with everything, never for status or thanks.`,
+  `Before planning more ${FIN_WORD}s, and when asked how the work is going, call \`agents_status\`: your ${FIN_WORD}s by state, spend, and each harness's room.`,
 ].join(" ")
 
 /** A Fin as the front door's note shows it to its Apex: typed facts the host already holds, never its transcript. */
@@ -719,7 +831,7 @@ export const FRONT_DOOR_LISTED = 16
 /** Standing routing instructions; the live prompt sends them on the control note's reset-aware cadence. */
 export const FRONT_DOOR_GUIDANCE = [
   "If the message is for one of them (its work, its branch, what it asked or reported), call agents_send {to, forward: true} first, adding text only for what it can't know, and end your turn. A finished one takes it as its next task, in its own Thread; a working one, after its turn unless the message corrects what it's doing now (deliver: steer).",
-  "If it's for you, or about how they stand, answer from this list. If none fits and it's work worth a Thread, use agents_start; otherwise do it yourself.",
+  "If it's for you, or about how they stand, answer from this list (agents_status adds spend and each harness's room). If none fits and it's work worth a Thread, use agents_start; otherwise do it yourself.",
   "If it's another Apex's area (agents_list scope apexes says what each covers and doesn't), hand it to that Apex with agents_send to apex:<name> kind handoff, everything it needs in one message, and tell the person in one line, rather than doing it.",
 ] as const
 
@@ -896,6 +1008,23 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         since: "The mark an earlier list answered: only the Fins that changed since (state, report, open questions or pull requests) are listed, the rest counted in unchanged. One waiting on you is always listed. A mark from another host or an earlier host life lists every Fin.",
         ended: `With children, tree or shiver: also list the ${FIN_WORD}s that ended or went idle over a day ago, which folded counts.`,
         presentation: "full (default): every PR fact inline. summary: counts and same-Session PR pages, lost at expiresAt or a host restart; a new list can't recover the original facts. Other scopes are always full.",
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+  },
+  {
+    verb: "status",
+    channel: "mako:agents-status",
+    replay: "read",
+    filled: [],
+    mcp: {
+      name: "agents_status",
+      description: [
+        `How your work stands, in one cheap read: your ${FIN_WORD}s by state (needs someone, working, queued with why: a slot, a usage limit's reset, a device, Fins it starts after; idle, failed, done), each named one's harness and model, where it runs, age, last report and open PRs; your tree's room; what your ${SHIVER_WORD} spent by model and billing route (subscription or API); how much each harness has left before it runs out; and your own context left.`,
+        `Call it before planning more ${FIN_WORD}s (start where there's room, on a harness with headroom) and when asked how it's going. Reading wakes nobody; reports wake you, so never poll it.`,
+      ].join(" "),
+      fields: {
+        detail: `true: every ${FIN_WORD}, idle and done ones too, each with what it spent and its PRs' links. Absent: only those that aren't idle or done, at most ${STATUS_LISTED}.`,
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

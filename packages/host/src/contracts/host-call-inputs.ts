@@ -738,6 +738,8 @@ const inputs = {
         placedBecause: z.string().optional(),
       }),
     ]),
+  "mako:agents-status": () =>
+    z.tuple([sharedInput1(), z.object({ detail: z.boolean().optional() })]),
   "mako:agents-stop": () =>
     z.tuple([
       sharedInput1(),
@@ -1677,6 +1679,7 @@ const inputs = {
         model: z.string().optional(),
       }),
     ]),
+  "mako:git-init": () => z.tuple([]),
   "mako:git-log": () => z.tuple([z.number().optional()]),
   "mako:git-push": () =>
     z.tuple([z.object({ cwd: z.string(), branch: z.string() })]),
@@ -2985,6 +2988,35 @@ const inputs = {
       z.string(),
       z.object({ baseBranch: z.union([z.null(), z.string()]) }),
     ]),
+  "mako:project-variables": () => z.tuple([z.string()]),
+  "mako:project-variables-here": () => z.tuple([z.string(), z.boolean()]),
+  "mako:project-variables-remove": () =>
+    z.tuple([
+      z.string(),
+      z.object({
+        name: z.string(),
+        scope: z.union([
+          z.literal("thread"),
+          z.literal("project"),
+          z.literal("personal"),
+        ]),
+        thread: z.string().optional(),
+      }),
+    ]),
+  "mako:project-variables-write": () =>
+    z.tuple([
+      z.string(),
+      z.object({
+        name: z.string(),
+        scope: z.union([
+          z.literal("thread"),
+          z.literal("project"),
+          z.literal("personal"),
+        ]),
+        value: z.string(),
+        thread: z.string().optional(),
+      }),
+    ]),
   "mako:prompt": () =>
     z.tuple([
       z.string(),
@@ -3851,6 +3883,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-send", "conversations"],
   ["mako:agents-settle", "conversations"],
   ["mako:agents-start", "conversations"],
+  ["mako:agents-status", "conversations"],
   ["mako:agents-stop", "conversations"],
   ["mako:agents-wait", "conversations"],
   ["mako:apex-act", "conversations"],
@@ -4010,6 +4043,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:git-discard", "git"],
   ["mako:git-doctor", "git"],
   ["mako:git-generate-message", "git"],
+  ["mako:git-init", "git"],
   ["mako:git-log", "git"],
   ["mako:git-push", "git"],
   ["mako:git-remote", "git"],
@@ -4188,6 +4222,10 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:project-image", "git"],
   ["mako:project-settings", "workspaces"],
   ["mako:project-settings-save", "workspaces"],
+  ["mako:project-variables", "workspaces"],
+  ["mako:project-variables-here", "workspaces"],
+  ["mako:project-variables-remove", "workspaces"],
+  ["mako:project-variables-write", "workspaces"],
   ["mako:prompt", "workspaces"],
   ["mako:provider-connection-action", "harnesses"],
   ["mako:provider-connections", "harnesses"],

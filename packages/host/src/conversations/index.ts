@@ -1,4 +1,5 @@
 import { cloudFinLimits } from "./fin-capacity.js"
+import type { HeldValue } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
 import { SnapshotSettlementReader } from "./live-journal.js"
@@ -36,6 +37,7 @@ import { LiveHistoryReader } from "./live-history-reader.js"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-history.js"
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
 import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
+import { priceEstimate } from "../usage/index.js"
 import { harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
@@ -198,6 +200,8 @@ export interface Conversations {
 }
 
 export interface ConversationsDeps {
+  /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
+  heldValues?(): readonly HeldValue[]
   /**
    * The harness processes this host started, each with the conversation that owns it (`ProviderChildren.processes`):
    * what a run an agent's shell started is found under where no process's environment can be read (`lineageMarked`).
@@ -403,6 +407,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...keepAccountsFresh({ jobs: deps.jobs, accounts: host.accounts, live: () => live }),
     agents: () => agents,
     heldModels: (harness) => harnesses.profiles.held(harness)?.models,
+    ...(deps.heldValues && { heldValues: deps.heldValues }),
     ...(deps.stopping && { stopping: deps.stopping }),
     ...(deps.builds && { builds: deps.builds }),
     unattended: deps.unattended,
@@ -581,6 +586,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       },
       catalogOf: (harness) => harnesses.profiles.held(harness)?.models,
       limited: async (harness) => (await harnesses.accounts.limited(harness)) ?? undefined,
+      standing: (harness, account) => harnesses.accounts.heldStanding(harness, account),
+      price: (model, tokens, at) => priceEstimate(model, tokens, at)?.amount,
       finPolicy: () => deps.finDefaults?.reading().policy,
       accounts: (harness, on, all) => harnesses.accounts.standing(harness, on, all),
       connections: async (harness) => {

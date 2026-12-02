@@ -146,7 +146,7 @@ export const APEX_BOOKKEEPING = new Set(["list", "get", "plan", "plan_write", "p
  * What a tree says inside itself through Mako's tools, which nobody approves either: a Fin's report to its Apex, and
  * reading how the Fins stand. Starting, moving, stopping and answering Fins ask as before.
  */
-const WITHIN_THE_TREE = new Set(["agents_report", "agents_list", "agents_read", "agents_wait"])
+const WITHIN_THE_TREE = new Set(["agents_report", "agents_list", "agents_read", "agents_wait", "agents_status"])
 
 /** The part of a Mako tool call's input that says whether it asks: an `apex` action, an `agents_send` addressee. */
 export const AskedCallSchema = z.lazy(() => z.object({ action: z.string().optional(), to: z.string().optional(), clientKey: z.string().optional() }).loose())

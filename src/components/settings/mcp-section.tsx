@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Action, Check, Eyebrow } from "@/components/ui/kit"
+import { Action, Check, Eyebrow, MendLine } from "@/components/ui/kit"
 import { cn } from "@/lib/utils"
 import type { McpSyncTarget } from "@/lib/types"
 import { mcp, useMcp } from "@/state/mcp"
@@ -98,7 +98,7 @@ export function McpServers() {
 
   const authoringViews = useAuthoring((value) => value.catalog?.views)
   const applied = useAuthoring((value) => value.applied)
-  const authoringError = useAuthoring((value) => value.error)
+  const authoringFailure = useAuthoring((value) => value.failure)
   const authoringNotice = useAuthoring((value) => value.notice)
   const mcpViews = (authoringViews ?? []).filter((view) => view.family === "mcp" && !view.absent)
 
@@ -311,12 +311,8 @@ export function McpServers() {
         </>
       ) : null}
 
-      {state.error ? (
-        <p className="pt-2 text-label text-removed">{state.error}</p>
-      ) : null}
-      {authoringError ? (
-        <p role="alert" className="pt-2 text-label text-removed">{authoringError}</p>
-      ) : null}
+      {state.failure ? <MendLine mend={state.failure} className="pt-2" /> : null}
+      {authoringFailure ? <MendLine mend={authoringFailure} className="pt-2" /> : null}
       {authoringNotice ? (
         <p role="status" className="pt-2 text-label text-muted-foreground">{authoringNotice}</p>
       ) : null}

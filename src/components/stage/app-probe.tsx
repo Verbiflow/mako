@@ -30,9 +30,15 @@ export function AppProbeMenu({ cwd, now }: { cwd: string; now: number }) {
               ? localWords("The app isn't running. This is what it left running and changed on this Mac since it last started.")
               : localWords("What the app uses on this Mac beyond its checkout and ports, which a second copy of it would fight over.")}
           </p>
-          {probe?.error ? <p className="mt-1 text-label text-negative">{`The last look failed: ${probe.error}`}</p> : null}
         </div>
-        {view ? <ProbeReport view={view} /> : <p className="px-2 pb-2.5 text-label text-faint"><Shimmer text="Looking at what the app has open" /></p>}
+        {/* A look that didn't finish keeps the one before, its age above; Look again below is the fix either way. */}
+        {view ? (
+          <ProbeReport view={view} />
+        ) : probe?.error && !probe.looking ? (
+          <p className="px-2 pb-2.5 text-label text-muted-foreground">The look didn&apos;t finish this time.</p>
+        ) : (
+          <p className="px-2 pb-2.5 text-label text-faint"><Shimmer text="Looking at what the app has open" /></p>
+        )}
         <MenuSeparator />
         <MenuItem
           data-app-action="probe-again"

@@ -101,6 +101,7 @@ import type { CloudSignInHarness, CloudSignInsState } from "./cloud-sign-ins.js"
 import type { GitHubCliInstall, GitHubSignInEnd, GitHubSignInStart } from "./github-sign-in.js"
 import type { SignInHolders } from "./sign-in-holders.js"
 import type { CarriedFilesView } from "./cloud-carried-files.js"
+import type { ProjectVariableRemove, ProjectVariablesView, ProjectVariableWrite } from "./project-variables.js"
 import type { GitHubTokenListing } from "./github-person.js"
 import type { CloudAccessAnswer, CloudAccessProject, CloudAccessTest, CloudKind, CloudTargetInput } from "./cloud-access.js"
 import type { CommitAuthor, GitHubAuthorship } from "./github-authorship.js"
@@ -739,6 +740,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudCarriedFiles: (folder: string) => invokeTrustedHost<CarriedFilesView>("mako:cloud-carried-files", folder),
     cloudCarriedFilesDecide: (folder: string, allowed: boolean) => invokeTrustedHost<CarriedFilesView>("mako:cloud-carried-files-decide", folder, allowed),
     cloudCarriedFilesKeep: (folder: string, path: string, keep: boolean) => invokeTrustedHost<CarriedFilesView>("mako:cloud-carried-files-keep", folder, path, keep),
+    projectVariables: (folder: string) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables", folder),
+    projectVariablesWrite: (folder: string, write: ProjectVariableWrite) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-write", folder, write),
+    projectVariablesRemove: (folder: string, remove: ProjectVariableRemove) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-remove", folder, remove),
+    projectVariablesHere: (folder: string, on: boolean) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-here", folder, on),
     /* A project's Setup: what each place has for it and where each thing stands, and the person's taps on it. */
     setup: (folder: string) => invokeTrustedHost<SetupView>("mako:setup", folder),
     setupAct: (folder: string, act: SetupAct) => invokeTrustedHost<SetupActOutcome>("mako:setup-act", folder, act),
@@ -1047,6 +1052,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<GitDiff>("mako:git-since-diff", base, path),
     gitStageAll: () => invokeTrustedHost<void>("mako:git-stage-all"),
     gitUnstageAll: () => invokeTrustedHost<void>("mako:git-unstage-all"),
+    /** Makes the workspace's folder a Git repository (`git init`), for a project that isn't one yet. */
+    gitInit: () => invokeTrustedHost<void>("mako:git-init"),
     gitCommit: (message: string, options?: { amend?: boolean }) =>
       invokeTrustedHost<void>("mako:git-commit", message, options),
     gitPush: (input: GitPushInput) =>

@@ -24,6 +24,7 @@ import type { MoveAnswer, MoveCheckpoint, MoveHandOverRequest, MoveHandOverState
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import type { CloudRepository, GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { CloudCarriedFile } from "../contracts/cloud-carried-files.js"
+import type { VariableListing, VariablePut, VariableScope, VariablesAnswer, VariablesTaken } from "@mako/protocol/variables"
 import type { CommitAuthor } from "../contracts/github-authorship.js"
 import type { CloudKind, CloudTargetInput } from "../contracts/cloud-access.js"
 import type { CloudAccount as CloudAccountView } from "../contracts/cloud-account.js"
@@ -228,6 +229,14 @@ export interface CloudAccount {
     list(repository: string): Promise<CloudCarriedFile[]>
     put(repository: string, file: { path: string; data: Buffer; names: string[] }): Promise<CloudCarriedFile>
     remove(repository: string, path?: string): Promise<string[]>
+  }
+  /** A project's environment variables in the account (`@mako/protocol/variables`): listed by name, written, removed; values only to a Mac turned on for the project. */
+  variables?: {
+    list(repository: string | undefined, thread?: string): Promise<VariablesAnswer | undefined>
+    put(put: VariablePut): Promise<VariableListing>
+    remove(name: string, scope: VariableScope, where: { repository?: string; thread?: string }): Promise<boolean>
+    here(repository: string, on: boolean): Promise<string[]>
+    take(repository: string, thread?: string): Promise<VariablesTaken>
   }
   /** The account's broker, for Setup: what it holds for this person, this device's answer to an ask, a revoke. */
   borrow?: {
@@ -650,6 +659,13 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       list: (repository) => cloud.carriedFiles(repository),
       put: (repository, file) => cloud.putCarriedFile(repository, file),
       remove: (repository, path) => cloud.removeCarriedFiles(repository, path),
+    },
+    variables: {
+      list: (repository, thread) => cloud.variables(repository, thread),
+      put: (put) => cloud.putVariable(put),
+      remove: (name, scope, where) => cloud.removeVariable(name, scope, where),
+      here: (repository, on) => cloud.variablesHere(repository, on),
+      take: (repository, thread) => cloud.takeVariables(repository, thread),
     },
     borrow: {
       snapshot: (since) => cloud.borrowSnapshot(since),

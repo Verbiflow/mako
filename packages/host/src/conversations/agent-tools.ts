@@ -21,6 +21,7 @@ import {
   type AgentsSettleInput,
   type AgentsSendInput,
   type AgentsStartInput,
+  type AgentsStatusInput,
   type AgentsStopInput,
   type AgentsWaitInput,
   type PlacementOperations,
@@ -74,6 +75,7 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
   methods.handle("mako:agents-answer", (caller: AgentCaller, input: AgentsAnswerInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.answer(caller, input) ?? UNAVAILABLE)
   methods.handle("mako:agents-stop", (caller: AgentCaller, input: AgentsStopInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.stop(caller, input) ?? UNAVAILABLE)
   methods.handle("mako:agents-wait", (caller: AgentCaller, input: AgentsWaitInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.wait(caller, input) ?? UNAVAILABLE)
+  methods.handle("mako:agents-status", (caller: AgentCaller, input: AgentsStatusInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.status(caller, input) ?? UNAVAILABLE)
   methods.handle("mako:turn-wait", async (caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> =>
     machineAsPerson(caller) ? { refused: "not-yours", why: NOT_THE_PERSON } : (await agents()?.turnWait?.(caller, input)) ?? { refused: "unavailable", why: "This host keeps no waits." })
   // An Apex in the cloud's operation on a Fin it placed here: only the account relays one, so who's calling is read the same way.
