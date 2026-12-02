@@ -30,5 +30,9 @@ export const section = {
     "keys",
     "service account",
   ],
+  rows: [
+    { title: "Clouds", keywords: ["aws", "google cloud", "azure", "vault", "connect a cloud", "role"] },
+    { title: "What your cloud sees", keywords: ["claims", "token", "trust policy", "issuer", "oidc"] },
+  ],
   Component: CloudAccessSection,
 } as const satisfies SettingsSection

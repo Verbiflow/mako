@@ -3,6 +3,8 @@ import { performance } from "node:perf_hooks"
 import { damerau, matchField, parseQuery, prepare, TIER } from "../src/lib/palette-rank"
 import { fieldsOf, searchPalette, flatRows, type PaletteCategory, type PaletteItem, type PaletteSection } from "../src/components/palette/palette-search"
 import { memoryBoost, rememberPick, resetPaletteMemory } from "../src/state/palette-memory"
+import { settingsItems, type SettingsEntry } from "../src/components/palette/settings-items"
+import { settingAnchor } from "../src/lib/setting-anchor"
 
 /*
  * The palette's ranking, on rows shaped like a real window's: the desk's commands, Settings' sections, a few
@@ -117,6 +119,31 @@ assert.ok(ids("model").includes("command:model.pick"), "but Switch model… matc
 assert.equal(first("cafe"), "thread:cafe", "accents fold")
 assert.equal(first("restrat"), "command:app.restart", "a slip of the fingers (one transposition) still finds Restart")
 console.log("PASS: commands, Threads, settings and models by what people type")
+
+// A setting by its own name or a word for it, opening its section at its row; its section still found by the section's words.
+{
+  const sections: SettingsEntry[] = [
+    { id: "appearance", title: "Appearance", group: "App", keywords: ["theme", "dark", "light"], rows: [{ title: "Theme", keywords: ["dark", "light", "system"] }] },
+    { id: "transcript", title: "Conversation", group: "App", keywords: ["transcript", "steer"], rows: [
+      { title: "Enter steers a running turn", keywords: ["queue"] },
+      { title: "Keep this Mac awake while agents work", anchor: "keep-awake", keywords: ["sleep", "caffeinate"] },
+      { title: "Try to stay awake with the lid closed", keywords: ["lid", "clamshell"] },
+      { title: "Show reasoning", keywords: ["thinking"] },
+    ] },
+  ]
+  const items = settingsItems(sections)
+  const top = (query: string) => flatRows(search(query, "all", items))[0]?.item
+  assert.equal(top("show reasoning")?.id, "settings:transcript#show-reasoning", "a setting by its own name")
+  assert.equal(top("thinking")?.id, "settings:transcript#show-reasoning", "and by a word people use for it")
+  assert.equal(top("caffeinate")?.id, "settings:transcript#keep-awake", "a row whose name changes lands on its own anchor")
+  assert.equal(top("clamshell")?.id, "settings:transcript#try-to-stay-awake-with-the-lid-closed", "the anchor is its name's")
+  assert.equal(top("conversation")?.id, "settings:transcript", "the section by its own name")
+  assert.equal(top("show reasoning")?.meta, "Settings › Conversation", "the row says where it is")
+  assert.ok(items.every((item) => item.queryOnly), "settings wait for a query")
+  assert.equal(settingAnchor("Fins' data"), "fins-data")
+  assert.equal(settingAnchor("Remove a worktree when its Thread is archived, once its work has landed"), "remove-a-worktree-when-its-thread-is-archived-once-its-work-has-landed")
+  console.log("PASS: a setting by its name or its words, at its own anchor")
+}
 
 // A project's name is a Thread's secondary field: it never outranks a Thread titled with the word.
 {

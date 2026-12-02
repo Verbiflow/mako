@@ -1,8 +1,9 @@
-import type { ReactNode, RefObject } from "react"
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { SectionTitleContext } from "@/components/settings/section-title"
 import { SearchIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { SETTINGS_GROUPS, sectionKeywords, type SettingsSection } from "@/components/settings/sections/manifest"
+import { matchedRows, rowAnchor, SETTINGS_GROUPS, sectionKeywords, type SettingsRow, type SettingsSection } from "@/components/settings/sections/manifest"
+import { revealSetting, type SettingTarget } from "@/lib/setting-anchor"
 import type { HarnessDescriptor } from "@/lib/types"
 import { useThreads } from "@/state/thread-store"
 import { Keys } from "@/components/ui/kit"
@@ -11,9 +12,13 @@ function matches(entry: SettingsSection, term: string, harnesses: readonly Harne
   if (!term) return true
   return (
     entry.title.toLowerCase().includes(term) ||
-    sectionKeywords(entry, harnesses).some((keyword) => keyword.toLowerCase().includes(term))
+    sectionKeywords(entry, harnesses).some((keyword) => keyword.toLowerCase().includes(term)) ||
+    matchedRows(entry, term).length > 0
   )
 }
+
+/** A search's rows of a section shown under it in the nav: enough to choose from, never a second list. */
+const ROWS_SHOWN = 3
 
 /** The keyword that earned a row its place in a filtered nav — shown as a
  * small chip so a hit on "daemon" under Agents is legible, not mysterious. */
@@ -22,8 +27,13 @@ function matchedKeyword(
   term: string,
   harnesses: readonly HarnessDescriptor[]
 ): string | undefined {
-  if (entry.title.toLowerCase().includes(term)) return undefined
+  if (entry.title.toLowerCase().includes(term) || matchedRows(entry, term).length) return undefined
   return sectionKeywords(entry, harnesses).find((keyword) => keyword.toLowerCase().includes(term))
+}
+
+/** Where a row lands, with the name it's drawn under for one whose markup carries no anchor. */
+function targetOf(row: SettingsRow): SettingTarget {
+  return { anchor: rowAnchor(row), title: row.title }
 }
 
 /**
@@ -31,7 +41,7 @@ function matchedKeyword(
  * with its search-as-index at the side, one section at a time in a readable column beside it. What the sections are is
  * the caller's: the desktop's, or what a browser can reach.
  */
-export function SettingsPanes({ sections, active, query, onQuery, onSectionChange, searchRef, foot }: {
+export function SettingsPanes({ sections, active, query, onQuery, onSectionChange, searchRef, foot, asked }: {
   sections: readonly SettingsSection[]
   active: SettingsSection
   query: string
@@ -40,19 +50,44 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
   searchRef?: RefObject<HTMLInputElement | null>
   /** Under the nav: what the window says of itself (its settings file, its version). */
   foot?: ReactNode
+  /**
+   * A setting of the active section a link asked for (`section#anchor`), and when: lit as it's drawn, and again each
+   * time it's asked for.
+   */
+  asked?: { anchor: string; at: number }
 }) {
   const descriptors = useThreads((state) => state.descriptors)
   const term = query.trim().toLowerCase()
   const shown = sections.filter((entry) => matches(entry, term, descriptors))
+  const main = useRef<HTMLElement>(null)
+  // The setting to light, and when it was asked for, so the same one asked again lights again.
+  const [lit, setLit] = useState<(SettingTarget & { at: number }) | undefined>(undefined)
+  const light = (target: SettingTarget) => setLit({ ...target, at: performance.now() })
+  useEffect(() => (lit ? revealSetting(lit, () => main.current) : undefined), [lit])
+  const askedAnchor = asked?.anchor
+  const askedAt = asked?.at
+  useEffect(() => {
+    if (askedAnchor === undefined || askedAt === undefined) return
+    const row = sections.flatMap((entry) => entry.rows ?? []).find((entry) => rowAnchor(entry) === askedAnchor)
+    return revealSetting({ anchor: askedAnchor, ...(row && { title: row.title }) }, () => main.current)
+  }, [askedAnchor, askedAt, sections])
+  const go = (entry: SettingsSection, row?: SettingsRow) => {
+    if (term) entry.onSearch?.(term)
+    if (entry.id !== active.id) onSectionChange(entry.id)
+    if (row) light(targetOf(row))
+  }
   const search = (next: string) => {
     onQuery(next)
     const nextTerm = next.trim().toLowerCase()
     if (!nextTerm) return
     const hits = sections.filter((entry) => matches(entry, nextTerm, descriptors))
-    const destination = hits.find((entry) => entry.id === active.id) ?? hits[0]
+    const destination = hits.find((entry) => entry.id === active.id && matchedRows(entry, nextTerm).length) ?? hits.find((entry) => entry.id === active.id) ?? hits[0]
     if (!destination) return
     destination.onSearch?.(nextTerm)
     if (destination.id !== active.id) onSectionChange(destination.id)
+    // The setting the words name, lit as they're typed; the same one stays lit rather than flashing at each letter.
+    const row = matchedRows(destination, nextTerm)[0]
+    if (row && (lit?.anchor !== rowAnchor(row) || destination.id !== active.id)) light(targetOf(row))
   }
   return (
     <div className="flex min-h-0 flex-1">
@@ -68,6 +103,11 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
                 if (event.key === "Escape" && query) {
                   event.stopPropagation()
                   onQuery("")
+                } else if (event.key === "Enter" && term) {
+                  // Enter goes to the first setting found, or the first section when no setting is.
+                  event.preventDefault()
+                  const first = shown.find((entry) => entry.id === active.id && matchedRows(entry, term).length) ?? shown.find((entry) => matchedRows(entry, term).length) ?? shown[0]
+                  if (first) go(first, matchedRows(first, term)[0])
                 }
               }}
               placeholder="Search settings"
@@ -94,11 +134,12 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
                   </div>
                   {entries.map((entry) => {
                     const chip = term ? matchedKeyword(entry, term, descriptors) : undefined
+                    const rows = term ? matchedRows(entry, term).slice(0, ROWS_SHOWN) : []
                     const selected = active.id === entry.id
                     const Icon = entry.icon
                     return (
+                      <div key={entry.id} className="flex flex-col gap-px">
                       <button
-                        key={entry.id}
                         type="button"
                         data-settings-section={entry.id}
                         aria-current={selected ? "page" : undefined}
@@ -126,6 +167,18 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
                           </span>
                         ) : null}
                       </button>
+                      {rows.map((row) => (
+                        <button
+                          key={rowAnchor(row)}
+                          type="button"
+                          data-settings-row={`${entry.id}#${rowAnchor(row)}`}
+                          onClick={() => go(entry, row)}
+                          className="pressable flex h-7 w-full items-center pr-2 pl-8.5 text-left text-label text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground"
+                        >
+                          <span className="min-w-0 truncate">{row.title}</span>
+                        </button>
+                      ))}
+                      </div>
                     )
                   })}
                 </div>
@@ -137,7 +190,7 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
         {foot ? <div className="flex shrink-0 flex-col items-start gap-0.5 px-3 pt-1 pb-2.5">{foot}</div> : null}
       </nav>
 
-      <main className="min-w-0 flex-1 overflow-y-auto bg-surface">
+      <main ref={main} className="min-w-0 flex-1 overflow-y-auto bg-surface">
         <div
           key={active.id}
           className="mx-auto flex max-w-[50rem] flex-col gap-8 px-10 pt-9 pb-16 animate-in fade-in-0 slide-in-from-bottom-1 duration-200"

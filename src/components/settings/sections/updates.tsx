@@ -24,5 +24,8 @@ export const section = {
     "report an issue",
     "alpha",
   ],
+  rows: [
+    { title: "What's new", keywords: ["release notes", "changelog", "changes"] },
+  ],
   Component: UpdatesSection,
 } as const satisfies SettingsSection
