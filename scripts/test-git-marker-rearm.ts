@@ -1,6 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
+import { pbkdf2 } from "node:crypto"
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
@@ -12,6 +13,7 @@ import { watchGitMarkers } from "@mako/host/workspaces/git-dir-watch"
 
 import { watchGitMarkersHere } from "@mako/host/workspaces/git-marker-native"
 
+const pbkdf2Async = promisify(pbkdf2)
 const root = fs.mkdtempSync(join(tmpdir(), "mako-ref-rearm-"))
 let watching: { ready: Promise<void>; close(): void | Promise<void> } | undefined
 try {
@@ -90,9 +92,13 @@ try {
     })
     syncBuiltinESMExports()
     let heard = 0
+    // The thread pool kept busy past the write: a poll whose first look is a stat queued there (`watchFile`'s) would take
+    // the marker written just after the arm as where it began, and never report it. The poll compares its own stamp.
+    const pool = Array.from({ length: 8 }, () => pbkdf2Async("busy", "pool", 200_000, 32, "sha256"))
     watching = watchGitMarkersHere(gitDir, () => heard++, ["FETCH_HEAD", join("logs", "HEAD")], 20)
     assert.equal(watched.length, 0, "nothing in the Git directory is watched while its markers are missing")
     fs.writeFileSync(join(gitDir, "FETCH_HEAD"), "fetched")
+    await Promise.all(pool)
     for (const deadline = performance.now() + 5_000; !heard; await new Promise(resolve => setTimeout(resolve, 10))) {
       if (performance.now() > deadline) throw new Error("A marker that appeared in the Git directory was not heard")
     }

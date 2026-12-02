@@ -1,4 +1,4 @@
-import { readdirSync, statSync, unwatchFile, watch, watchFile, type FSWatcher, type Stats } from "node:fs"
+import { readdirSync, statSync, watch, type FSWatcher } from "node:fs"
 import { dirname, join, relative, sep } from "node:path"
 
 /** How often a marker not there yet, in the Git directory itself, is looked for (`FETCH_HEAD` before a first fetch). */
@@ -11,12 +11,14 @@ const MISSING_POLL_MS = 5_000
  * time a path joins or leaves it. So a folder that's there stays watched across its changes rather than being watched
  * anew at each, and a marker missing from the Git directory itself is polled, never heard through a watch of the Git
  * directory: fseventsd hands a folder's watcher every change beneath it, and in a repository's own Git directory that
- * is every object Git writes.
+ * is every object Git writes. The poll compares the marker's own stamp, taken as it's armed, rather than `watchFile`'s:
+ * that one's first look, a moment later on libuv's thread pool, takes a file that appeared before it as where it began
+ * and never reports it, so a `FETCH_HEAD` written just after the arm went unheard.
  */
 export function watchGitMarkersHere(gitDir: string, changed: () => void, markers: readonly string[], pollMs = MISSING_POLL_MS) {
   let closed = false
   const watchers = new Map<string, FSWatcher>()
-  const polls = new Map<string, { file: string; listener: (current: Stats, previous: Stats) => void }>()
+  const polls = new Map<string, ReturnType<typeof setInterval>>()
   const repairs = new Map<string, ReturnType<typeof setImmediate>>()
   const nearest = (path: string) => {
     let found = path
@@ -24,9 +26,7 @@ export function watchGitMarkersHere(gitDir: string, changed: () => void, markers
     return found
   }
   const unpoll = (path: string) => {
-    const poll = polls.get(path)
-    if (!poll) return
-    unwatchFile(poll.file, poll.listener)
+    clearInterval(polls.get(path))
     polls.delete(path)
   }
   const arm = (path: string, previous?: string) => {
@@ -45,24 +45,14 @@ export function watchGitMarkersHere(gitDir: string, changed: () => void, markers
       if (watched === gitDir && child !== undefined) {
         // Missing from the Git directory itself: its first missing part is looked for, and watched once it's there.
         const file = join(gitDir, child)
-        const listener = (current: Stats) => {
-          if (polls.get(path)?.listener !== listener || current.nlink === 0) return
-          const next = stamp(path)
-          arm(path, next)
-          if (next !== seen) changed()
-        }
-        watchFile(file, { persistent: false, interval: pollMs }, listener)
-        polls.set(path, { file, listener })
+        const poll = setInterval(() => {
+          if (polls.get(path) !== poll || stamp(file) === "") return
+          arm(path, seen)
+        }, pollMs)
+        // Marker watches are non-persistent, so a reader CLI isn't held open by one.
+        poll.unref()
+        polls.set(path, poll)
         if (previous !== undefined && seen !== previous) changed()
-        // It may have appeared between the stamp and the poll's first look, which takes it as where it began.
-        if (stamp(path) !== seen) {
-          const repair = setImmediate(() => {
-            repairs.delete(path)
-            if (!closed && polls.get(path)?.listener === listener) arm(path, seen)
-          })
-          repairs.set(path, repair)
-          repair.unref()
-        }
         return
       }
       const folder = watched === path && statSync(path).isDirectory()
