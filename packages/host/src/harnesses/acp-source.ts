@@ -15,7 +15,7 @@ import type { AccessTier } from "../contracts/access.js"
 import type { AcpAccessPolicy } from "./acp-access.js"
 import type { NativeApprovalDecision, NativeApprovalIdentity } from "../contracts/approval-response.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
-import type { NativeNotice } from "../contracts/native-activity.js"
+import type { NativeActivityObservation, NativeNotice } from "../contracts/native-activity.js"
 import type { LivePermissionRequest, LiveSessionState } from "../contracts/providers-acp.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
 import { event, type TranscriptEvent } from "@mako/sessions/events"
@@ -221,6 +221,12 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
   /** Provider evidence of background commands, and how Stop ends them. Required when Stop ends background work. */
   observeBackground?(): AcpBackgroundObserver
   /**
+   * What the agent writes only to its own files while a turn runs and says over ACP once the turn or the call ends
+   * (agy's retries of a refused model request, a backgrounded command's output so far), read once a second while a
+   * turn runs. Opened once the session has its id; what it reads the host draws and records as drawn.
+   */
+  liveFiles?(input: { nativeId: string; env: NodeJS.ProcessEnv; since: number }): AcpLiveFiles
+  /**
    * Turns the agent starts on its own. Declared only by an agent that reports
    * when such a turn ends: without that, a turn opened on unprompted output
    * could never settle, so its output stays with the previous turn.
@@ -304,6 +310,21 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
   hookWrites?: { via: string; submitRuns?(text: string): boolean }
   available(appPath: string): boolean
   launch(options: AcpLaunchOptions): Promise<AcpLaunch | null>
+}
+
+export interface AcpLiveFiles {
+  /** Every update of the session, so it follows which calls run. */
+  observe(update: SessionNotification["update"]): void
+  /** What its files added since the last read. */
+  read(): Promise<AcpLiveReading>
+  dispose(): void
+}
+
+export interface AcpLiveReading {
+  /** What the turn is doing that it says nowhere else; `null` once that's over. */
+  activity?: NativeActivityObservation | null
+  /** Running calls' output so far, whole. */
+  outputs: readonly { id: string; output: string }[]
 }
 
 export interface AcpBackgroundReport {

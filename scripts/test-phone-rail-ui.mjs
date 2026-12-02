@@ -293,6 +293,15 @@ async function checkRail() {
       await capture(`20-ipad-${theme}.png`)
       await press(`${row("apex")} [data-row-fold]`)
       console.log(`iPad, ${theme}: rows 44px, the open Apex lit, 4 groups, the setup card at the foot, no title`)
+
+      // In a list of every project an Apex names the project it was started in, by its tile and name; under its
+      // project's own row it doesn't say it again.
+      await load(`theme=${theme}`, PHONE)
+      assert.equal(await evaluate(`document.querySelector('${row("apex")} [data-apex-project]')`), null, `phone, ${theme}: under its project the Apex doesn't name it again`)
+      await window.loadURL(`${new URL("scripts/phone-rail.html", process.env.MAKO_RAIL_URL).href}?app=apex&theme=${theme}&view=recent`)
+      await until(`document.querySelector('${row("apex")} [data-apex-project]')?.textContent === 'mako'`, `phone, ${theme}: in Recent the Apex names its project`)
+      assert.equal(await evaluate(`Boolean(document.querySelector('${row("apex")} [data-apex-project] [data-project-avatar]'))`), true, `phone, ${theme}: with the project's own tile`)
+      console.log(`Phone, ${theme}: the Apex names its project in Recent and not under its project`)
     }
   } finally {
     clearTimeout(watchdog)

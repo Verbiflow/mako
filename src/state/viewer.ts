@@ -2,6 +2,7 @@ import { filePreviewFormat } from "@mako/host/contracts/file-preview"
 import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { anchorLine } from "@/lib/file-citations"
+import { causeText } from "@/lib/mend"
 import { acpStore } from "@/state/acp-state"
 import type { ProposedPlan } from "@mako/sessions/content"
 import type { FileContents, GitDiff } from "@/lib/types"
@@ -302,6 +303,20 @@ async function watchActiveFile() {
   await getMako().watchFile(active.path)
 }
 
+/** Each diff tab's loader by its title, so a diff that couldn't be read can be read again (`viewer.retry`). */
+const diffLoads = new Map<string, () => Promise<Omit<ViewerDiff, "title">>>()
+
+/**
+ * A read that failed: a tab already showing something keeps it, and the cause goes to the log either way. A tab with
+ * nothing yet keeps the cause, which `FileViewer` words with the one thing to do (read again, or close a file that's
+ * gone).
+ */
+function unread(showing: boolean, what: string, cause: unknown): Partial<ViewerDocument> {
+  const error = causeText(cause)
+  console.warn(`${what} ${JSON.stringify({ error })}`)
+  return showing ? { loading: false } : { loading: false, error }
+}
+
 export const viewer = {
   async open(
     path: string,
@@ -365,11 +380,22 @@ export const viewer = {
       updateDocument(document.id, patch)
     } catch (error) {
       if (!requestIsCurrent(document.id, mine)) return
-      updateDocument(document.id, {
-        loading: false,
-        error: error instanceof Error ? error.message : String(error),
-      })
+      // A tab that already shows the file keeps it: a read that fails mid-write resolves on the next one.
+      updateDocument(document.id, unread(document.file !== undefined, `${document.title} wasn't read`, error))
     }
+  },
+
+  /** Read a tab that couldn't be read once more, the way it was first asked for. */
+  retry(id: string) {
+    const document = viewerStore.get().documents[id]
+    if (!document) return
+    if (document.kind === "file") return void viewer.open(document.path, document.line, document.threadPath, document.liveId)
+    if (document.kind === "transcript") {
+      updateDocument(id, { loading: true, error: undefined })
+      return void viewer.readTranscript(id)
+    }
+    const load = diffLoads.get(document.path)
+    if (document.kind === "diff" && load) void viewer.openDiff(document.title, load)
   },
 
   /** Re-read an open file in place, without flashing its existing contents. */
@@ -430,6 +456,7 @@ export const viewer = {
       (candidate) => candidate.kind === "diff" && candidate.path === title
     )
     const mine = beginRequest(document.id)
+    diffLoads.set(title, load)
     void watchActiveFile()
     try {
       const loaded = await load()
@@ -440,10 +467,7 @@ export const viewer = {
       })
     } catch (error) {
       if (!requestIsCurrent(document.id, mine)) return
-      updateDocument(document.id, {
-        loading: false,
-        error: error instanceof Error ? error.message : String(error),
-      })
+      updateDocument(document.id, unread(document.diff !== undefined, `${title} wasn't read`, error))
     }
   },
 
@@ -499,7 +523,7 @@ export const viewer = {
     } catch (error) {
       if (!requestIsCurrent(id, mine)) return
       if (source.kind === "live" && of.path) return viewer.readTranscript(id, false)
-      updateDocument(id, document.file ? { loading: false } : { loading: false, error: error instanceof Error ? error.message : String(error) })
+      updateDocument(id, unread(document.file !== undefined, `${document.title} wasn't read`, error))
     }
   },
 
@@ -593,6 +617,23 @@ export const viewer = {
     const document = pane?.activeId ? state.documents[pane.activeId] : undefined
     if (document?.kind === "file") void viewer.refresh(document.path)
     if (document?.kind === "transcript") void viewer.readTranscript(document.id)
+  },
+
+  /**
+   * Open `path` in a tab of its own, as ⌘Enter does: what the focused pane previews now stays as a kept tab, and the
+   * file opened is kept too, so the next file opened doesn't replace it.
+   */
+  openInNewTab(path: string, line?: number) {
+    const state = viewerStore.get()
+    const focused = state.panes.find((pane) => pane.id === state.focusedPaneId) ?? state.panes[0]
+    const preview = focused?.tabIds.find((id) => state.documents[id] && !state.documents[id].pinned)
+    if (preview) viewer.pin(preview)
+    const opening = viewer.open(path, line)
+    const placed = Object.values(viewerStore.get().documents).find(
+      (document) => document.kind === "file" && document.path === path && !document.threadPath && !document.liveId
+    )
+    if (placed) viewer.pin(placed.id)
+    return opening
   },
 
   pin(id: string) {

@@ -12,7 +12,7 @@ import {
 } from "lucide-react"
 import { FaGithub, FaGoogle, FaMicrosoft, FaSlack } from "react-icons/fa"
 import { SiAtlassian, SiLinear, SiNotion, SiSentry } from "react-icons/si"
-import { Action, Eyebrow } from "@/components/ui/kit"
+import { Action, Eyebrow, MendLine } from "@/components/ui/kit"
 import { cn } from "@/lib/utils"
 import type { IntegrationCategory, IntegrationRecord } from "@/lib/types"
 import { integrations, useIntegrations } from "@/state/integrations"
@@ -109,7 +109,7 @@ export function IntegrationsSection() {
               Work context for every agent, through each agent’s own sign-in. Google uses a signed-in local browser session.
             </p>
           </div>
-          <Action tone="outline" size="xs" disabled={state.status === "loading"} onClick={() => void integrations.load()}>
+          <Action tone="tonal" size="xs" disabled={state.status === "loading"} onClick={() => void integrations.load()}>
             <RefreshCwIcon className="size-3" />
             Refresh
           </Action>
@@ -147,9 +147,7 @@ export function IntegrationsSection() {
           </p>
         ) : null}
 
-        {state.error ? (
-          <p className="text-label text-removed">{state.error}</p>
-        ) : null}
+        {state.failure ? <MendLine mend={state.failure} /> : null}
       </section>
 
       <section id={MCP_SERVERS} className="flex scroll-mt-9 flex-col gap-1" aria-label="MCP servers">
@@ -196,7 +194,7 @@ function IntegrationCard({ record }: { record: IntegrationRecord }) {
         </span>
         {state.kind === "setup" ? (
           <Action
-            tone="outline"
+            tone="tonal"
             onClick={() => {
               if (record.setupUrl) {
                 void integrations.openSetup(record.setupUrl)
@@ -209,7 +207,7 @@ function IntegrationCard({ record }: { record: IntegrationRecord }) {
             {record.setupUrl ? <ExternalLinkIcon className="size-3" /> : null}
           </Action>
         ) : state.kind === "conflict" ? (
-          <Action tone="outline" onClick={openMcpSettings}>
+          <Action tone="tonal" onClick={openMcpSettings}>
             Review
           </Action>
         ) : configured &&

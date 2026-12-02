@@ -165,6 +165,8 @@ async function check() {
     const open = async () => {
       await load(path, width, height, mobile)
       if (form === "desk") {
+        // Its Fins hang under the Apex once it's unfolded (folded is the default).
+        await evaluate("import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })")
         await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the rail")
         await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
       }

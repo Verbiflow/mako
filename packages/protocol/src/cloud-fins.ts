@@ -47,6 +47,8 @@ export const CloudFinStatusSchema = z.lazy(() => z.object({
    * at this revision reads it again only on a later one. Absent from a cloud that doesn't say them.
    */
   revision: Count.optional(),
+  /** This cloud takes a placement's Apex (`CloudFinPlace.apex`); absent from one from before, which refuses it. */
+  apexes: z.literal(true).optional(),
 }).refine((status) => status.unavailable !== undefined || (status.planSandboxes !== undefined && status.sandboxCentsPerHour !== undefined && status.dailySpendCents !== undefined && status.spentTodayCents !== undefined), "An available reading includes plan, price and usage"))
 export type CloudFinStatus = z.infer<typeof CloudFinStatusSchema>
 
@@ -66,6 +68,13 @@ export const CLOUD_FIN_START_PATH = "/v1/cloud/fins/start"
 export const CloudFinPlaceSchema = CloudFinStartSchema.extend({
   repository: ContinueRepositorySchema,
   harness: z.string().min(1).max(64),
+  /**
+   * The Apex the Fin is placed under, by its Thread: the account holds it to the placing device's own listed Apex and
+   * keeps it for the Fin's machine, whose runner certificate names it (`device-trust.ts`), so a device's standing grant
+   * for that Apex serves its Fin in the cloud too. A cloud from before takes no such field: a device sends it only to
+   * one whose answer to its reservation said it does (`CloudFinStatus.apexes`).
+   */
+  apex: z.string().min(1).max(200).optional(),
 }).strict()
 export type CloudFinPlace = z.infer<typeof CloudFinPlaceSchema>
 

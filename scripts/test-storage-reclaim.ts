@@ -4,6 +4,7 @@ import { access, mkdir, mkdtemp, readdir, realpath, rm, utimes, writeFile } from
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
+import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { storageLowBytes, type ReclaimItem, type ReclaimStore } from "@mako/host/contracts/storage"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
@@ -155,6 +156,43 @@ test("app data: a scratch folder an agent made itself, never registered, goes wi
   assert.equal((await retention.reclaim([made!], "now")).get(made!.id), true)
   assert.equal(await exists(join(data, madeThread, "scratch")), false)
   assert.equal(await exists(join(data, registeredThread, "scratch")), true)
+})
+
+test("old app data: its own pass removes what goes now, logs what went, and leaves what needs the OK", async () => {
+  // The store had no pass: an archived Thread's folder classed `now` went only when the disk ran low or the person chose.
+  const data = join(root, "app-data-pass")
+  const archivedThread = thread(), finishedThread = thread(), openThread = thread()
+  const old = new Date(Date.now() - 10 * DAY)
+  for (const id of [archivedThread, finishedThread, openThread]) {
+    const path = join(data, id, "bench")
+    await mkdir(path, { recursive: true })
+    await writeFile(join(path, "payload"), Buffer.alloc(256 * 1024, 1))
+    await utimes(join(path, "payload"), old, old)
+    await utimes(path, old, old)
+  }
+  let open = [join(data, openThread, "bench", "payload")]
+  const retention = new AppDataRetention({
+    root: data, title: (id) => `Thread ${id.slice(0, 4)}`, known: () => true,
+    owner: () => ({ quietAt: Date.now() - 10 * DAY, finishedAt: Date.now() - 10 * DAY }),
+    archived: (id) => id !== finishedThread, fin: () => false, ancestorsClosed: () => true,
+    whose: () => undefined, appRunning: async () => false, using: async () => [], openFiles: async () => open, idleDays: async () => 3,
+  })
+  const lines: HostLogLine[] = []
+  const stop = followHostLog((line) => lines.push(line))
+  try {
+    const pass = await retention.run()
+    assert.deepEqual([pass.removed, pass.kept], [1, 0], "only the archived Thread's folder is expendable now")
+    assert.ok(pass.freedBytes >= 256 * 1024, "what went is measured")
+    assert.equal(await exists(join(data, archivedThread, "bench")), false, "it went by itself")
+    assert.equal(await exists(join(data, finishedThread, "bench")), true, "a finished personal Thread's waits for the person")
+    assert.equal(await exists(join(data, openThread, "bench")), true, "an open file holds its Thread's")
+    const line = lines.find((row) => row.scope === "thread-data")
+    assert.equal(line?.fields?.["removed"], 1)
+    assert.equal(line?.fields?.["freed"], pass.freedBytes, "the log says what went and how much")
+    open = []
+    assert.equal((await retention.run()).removed, 1, "once nothing has it open, the next pass takes it")
+    assert.equal(await exists(join(data, openThread, "bench")), false)
+  } finally { stop() }
 })
 
 test("worktrees: an archived Thread's is retired like a finished Fin's; uncommitted or unpushed work never is", async () => {

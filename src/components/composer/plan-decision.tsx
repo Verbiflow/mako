@@ -42,7 +42,7 @@ export function PlanDecisionBar({ decision }: { decision: PlanDecision }) {
       role="region"
       aria-label="Plan waiting for a decision"
       data-plan-decision={approval ? "approval" : "build"}
-      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-hairline bg-raised/40 px-4 py-2"
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-raised/40 px-4 py-2"
     >
       <div className="flex min-w-0 flex-1 basis-72 items-center gap-1.5 text-ui">
         <IconAction label="Open the plan in a tab" size="xs" onClick={() => openPlanTab(source, plan)}>
@@ -67,7 +67,7 @@ export function PlanDecisionBar({ decision }: { decision: PlanDecision }) {
             {reject.name}
           </Action>
         ) : null}
-        <Action size="sm" tone="outline" disabled={building !== null} onClick={() => start("new")}>
+        <Action size="sm" tone="tonal" disabled={building !== null} onClick={() => start("new")}>
           <SendIcon />
           {building === "new" ? "Opening…" : "Build in new session"}
         </Action>

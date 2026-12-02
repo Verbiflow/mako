@@ -121,6 +121,9 @@ async function check() {
     // The desk, the Apex's own device: the Fin under the Apex in the rail, opening Loft's conversation of it.
     for (const scene of ["studio", "quiet", "unlisted"]) {
       const desk = await open(`${base}?mock&app=apex&placed=${scene}`, { width: Number(process.env.MAKO_PLACED_UI_WIDTH ?? 1440), height: 900 })
+      // Its Fins hang under the Apex once it's unfolded (folded is the default).
+      await desk.until("Boolean(document.querySelector('.thread-jump-scope [data-apex-row]'))", "the Apex in the rail")
+      await desk.evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })`)
       await desk.until(`Boolean(document.querySelector('.thread-jump-scope [data-asking-fin="${FIN_THREAD}"]'))`, "the placed Fin under its Apex in the rail")
       const rows = await desk.evaluate("[...document.querySelectorAll('.thread-jump-scope [data-thread-row]')].map((node) => node.innerText)")
       assert.ok(!rows.some((text) => text.includes(FIN_TITLE)), `the placed Fin is no row of its own in the rail (${scene}): ${JSON.stringify(rows)}`)
@@ -183,6 +186,7 @@ async function check() {
       for (const theme of ["dark", "light"]) {
         const laptop = await open(`${base}/scripts/web-desk.html?placed=${scene}&theme=${theme}`, { width: 1280, height: 800, phone: true })
         await laptop.until("document.querySelectorAll('[data-thread-row]').length > 0", "the rail's rows")
+        await laptop.evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })`)
         await laptop.until(`Boolean(document.querySelector('[data-asking-fin="${FIN_THREAD}"]'))`, "the placed Fin under its Apex in the laptop's rail")
         const rows = await laptop.evaluate("[...document.querySelectorAll('[data-thread-row]')].map((node) => node.innerText)")
         assert.ok(!rows.some((text) => text.includes(FIN_TITLE)), `no row of its own in the laptop's rail (${scene}): ${JSON.stringify(rows)}`)

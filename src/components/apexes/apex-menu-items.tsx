@@ -3,7 +3,7 @@ import { APEX_WORD } from "@mako/host/contracts/agents"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { confirmAction } from "@/state/confirm"
-import { confirmLowered, demoteApex, moveIntoApex, openPromoteApex, useApex, useApexList } from "@/state/apexes"
+import { confirmMoveIn, demoteApex, moveIntoApex, openPromoteApex, useApex, useApexList } from "@/state/apexes"
 import { useRailAcp } from "@/state/acp-state"
 import { threadRollup } from "@/state/fin-rollup"
 
@@ -45,7 +45,7 @@ export function ApexMenuItems({ thread, title, conversation }: { thread: string;
           <MenuSubContent className="max-w-80 min-w-56">
             <MenuLabel>Works for one {APEX_WORD}, keeps its history</MenuLabel>
             {others.map((each) => (
-              <MenuItem key={each.thread} data-move-into={each.thread} onSelect={() => void moveIntoApex(each, [thread], confirmLowered)} className="items-start">
+              <MenuItem key={each.thread} data-move-into={each.thread} onSelect={() => void moveIntoApex(each, [thread], confirmMoveIn)} className="items-start">
                 <ApexMark className="mt-0.5" />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{each.name}</span>

@@ -11,7 +11,7 @@ import { applyControlEnvironment } from "../base/control-launch.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironment } from "../contracts/thread-environments.js"
 import { THREAD_PORT_COUNT, THREAD_PORT_FIRST } from "../contracts/thread-environments.js"
 import type { AppActionOutcome, AppCheckStepView, AppCheckView, AppMark, AppOutputChunk, AppOutputCursor, AppOutputKey, AppProbeView, AppProcessView, RoomApp, RoomFit, RoomView, SetupProgress, SetupStep, ThreadAppView } from "../contracts/thread-app.js"
-import type { ProjectAppSetup, ProjectRecipeState, RecipeProcessView, RecipeProofSummary, RecipeVersionView } from "../contracts/project-app.js"
+import type { ProjectAppSetup, ProjectRecipeState, RecipeProcessView, RecipeProofSummary, RecipeVersionView, RecipeView } from "../contracts/project-app.js"
 import { applyThreadEnvironment, type FolderApp } from "./thread-environment.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { GUIDE_CHOICES, guideText, type GuideSection } from "./environment-guide.js"
@@ -28,6 +28,7 @@ import { KeyedAdmission } from "../base/keyed-admission.js"
 import { hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import { installCommand, installedDigests, installsDue, movableInstalls } from "./checkout-install.js"
+import { failedWords, type RecipeRefresh } from "./setup-runs.js"
 import { installStatus, settleHanded } from "./spare-install.js"
 import {
   checkoutOf,
@@ -76,6 +77,9 @@ import {
   syncedWith,
   inPlace,
   placedProofs,
+  writtenRecipe,
+  type RecipeVersion,
+  type WrittenRecipe,
 } from "./thread-recipe.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -160,7 +164,9 @@ interface Deps {
   /** The account's authority for projects it keeps the recipes of, and each store's mirror of it. */
   recipes?: RecipeAccounts
   /** Whether a named secret has a value here: the host's environment, or a carried file the account's store gave a cloud machine. */
-  hasSecret?(name: string): boolean
+/** Each checkout's recipe refresh, run before its app starts (`RecipeRefresh`). */
+  refresh?: RecipeRefresh
+    hasSecret?(name: string): boolean
   /** This device's broker for what worktrees take from their main checkouts; without it, one kept in memory. */
   borrowing?: Pick<CheckoutBorrowing, "bring">
   /** Whose app it is, in words, such as `the Thread "Fix login"`, to name whose app was stopped to make room. */
@@ -267,6 +273,25 @@ export interface DeskApp {
   stopApps(apps: string[]): Promise<void>
   /** The project's recipe written out, for Settings. */
   setup(cwd: string): Promise<ProjectAppSetup>
+  /**
+   * Publishes the published version before the current one again, as a new version carrying the proof it was published
+   * with: the person's undo of a version, from Settings. Answers the version it went back to and the new one.
+   */
+  rollback(cwd: string): Promise<{ from: number; to: number; version: number }>
+  /** What a rollback would do now: the version it brings back, and the one it replaces; undefined when there's none. */
+  rollbackTarget(cwd: string): Promise<{ from: number; to: number } | undefined>
+}
+
+/** The published version before `current` that a rollback brings back, newest first by when each was published. */
+export async function previousPublished(file: string, current: number | undefined): Promise<RecipeVersion | undefined> {
+  if (current === undefined) return undefined
+  const records = (await Promise.all((await versionNumbers(file)).map((version) => readVersion(file, version))))
+    .filter((record): record is RecipeVersion => record?.state === "published" && record.version !== current)
+  const now = (await readVersion(file, current))?.recipe
+  // The newest published before it whose recipe differs: bringing back the same recipe would change nothing.
+  return records
+    .sort((left, right) => (right.publishedAt ?? right.savedAt) - (left.publishedAt ?? left.savedAt))
+    .find((record) => now === undefined || JSON.stringify(record.recipe) !== JSON.stringify(now))
 }
 
 interface Context {
@@ -706,6 +731,18 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const local = proofs.local?.steps.every((step) => step.passed)
     return `Version ${read.version} of the recipe ${local ? "was proved on a Mac but never on a cloud machine" : "hasn't passed a proof yet"}: it runs here as its cloud part says, and a failure here may be what only differs here, such as a value, a patched process or a tool the machine lacks.`
   }
+  /**
+   * The recipe's refresh, as the app starts with none of its processes up: brings the checkout current. A failed step
+   * is said beside the start, with where its log is, and the app starts anyway; it runs again at the next start.
+   */
+  const refreshBefore = async (current: Ready, before: RunStatus[]): Promise<string | undefined> => {
+    if (!deps.refresh || !current.recipe.refresh?.length) return undefined
+    if (before.some((entry) => entry.kind === "process" && (entry.state.kind === "running" || entry.state.kind === "starting"))) return undefined
+    const run = await deps.refresh.run(current.checkout, current.recipe, env(current, current.recipe), "the app started")
+    const failed = run && failedWords(run)
+    if (!run || !failed) return undefined
+    return `The recipe's refresh step ${failed} before the app started, which started anyway; it runs again at the next start. Its output is in ${deps.refresh.logFile(current.checkout)}:\n${run.log.split("\n").slice(-20).join("\n")}`
+  }
   /** Starts the named processes, or all; under critical memory it joins the line with `again`, unless `anyway`. */
   const startIn = async (current: Ready, names: string[] | undefined, again: () => Promise<StartOutcome>, anyway = false): Promise<StartOutcome> => {
     const picked = chosen(current.recipe, current.read, names)
@@ -737,13 +774,14 @@ export function environmentTools(deps: Deps): EnvironmentTools {
         return { kind: "blocked", shown: true, message: `Preparing this checkout (${command}); the app starts by itself once it's done, and app_status shows when. app_logs with process "prepare" watches it.` }
       }
       if (preparing) return { kind: "blocked", ...preparing }
+      const refreshed = await refreshBefore(current, before)
       const room = anyway ? { notes: [] } : await makeRoom(app, current.checkout)
       if (room.refused) {
         line.set(app, { since: line.get(app)?.since ?? (deps.now ?? Date.now)(), again })
         followLine()
         return { kind: "waiting", notes: room.notes, message: room.refused }
       }
-      notes = room.notes
+      notes = refreshed ? [...room.notes, refreshed] : room.notes
     }
     line.delete(app)
     const unproved = await unprovedHere(current)
@@ -1712,6 +1750,34 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     async setup(cwd) {
       return (await setupView(cwd)).view
     },
+    async rollbackTarget(cwd) {
+      if (!deps.recipesRoot || !deps.folder) return undefined
+      const found = await deps.folder(cwd, false)
+      const file = await recipePath(git, deps.recipesRoot, found.checkout)
+      await deps.recipes?.forRead(file, found.checkout).catch(() => undefined)
+      const current = await publishedVersion(file, (deps.now ?? Date.now)())
+      const target = await previousPublished(file, current)
+      return current !== undefined && target ? { from: current, to: target.version } : undefined
+    },
+    async rollback(cwd) {
+      if (!deps.recipesRoot || !deps.folder) throw new Error("This Mako keeps no versions of recipes.")
+      const found = await deps.folder(cwd, false)
+      const file = await recipePath(git, deps.recipesRoot, found.checkout)
+      const authority = await deps.recipes?.forWrite(file, found.checkout)
+      const now = (deps.now ?? Date.now)()
+      const current = await publishedVersion(file, now)
+      const target = await previousPublished(file, current)
+      if (current === undefined || !target) throw new Error("The project has no earlier published version to go back to.")
+      const proofs = placedProofs(target)
+      const proof = proofs.cloud ?? proofs.local ?? target.proof
+      if (!proof) throw new Error(`Version ${target.version} was published without a proof, so it can't be published again as it was.`)
+      const environment = found.environment ?? placeholder(found.app)
+      const saved = await saveDraft(git, deps.recipesRoot, found.checkout, target.recipe, environment, { by: "the person, in Settings", reason: `Back to version ${target.version}: rolled back from version ${current}` }, now, authority)
+      if (saved.version.state === "published") return { from: current, to: target.version, version: saved.version.version }
+      const done = await publishDraft(saved.file, environment.app, saved.version.version, proof, now, authority)
+      deps.changed?.()
+      return { from: current, to: target.version, version: done.version }
+    },
     async start(cwd, target) {
       return deskOutcome(await deskStart(ready(await folderContext(cwd)), cwd, target))
     },
@@ -2108,7 +2174,7 @@ interface RecipeSummary {
   /** Where recipe_save writes, when that isn't the file in use. */
   savedIn?: string
   ignored?: string
-  contents?: Recipe | string
+  contents?: WrittenRecipe | string
 }
 
 function recipeSummary(read: Awaited<ReturnType<typeof readRecipe>>, history: VersionHistory | undefined, now: number, listed: boolean, whole: boolean): RecipeSummary | string {
@@ -2134,7 +2200,7 @@ function recipeSummary(read: Awaited<ReturnType<typeof readRecipe>>, history: Ve
   if (read.kind === "ready") {
     if (read.ignored) summary.ignored = `${read.ignored}: committed with the project, but the recipe saved in Mako comes first`
     // The whole recipe only when asked: a status read for the app's state needn't carry it every time.
-    if (whole) summary.contents = read.recipe
+    if (whole) summary.contents = writtenRecipe(read.recipe)
     else summary.contents = `${Object.keys(read.recipe.processes).length} processes (${Object.keys(read.recipe.processes).join(", ")}); app_status with recipe: true shows all of it`
   }
   return summary
@@ -2185,7 +2251,16 @@ async function recipeState(read: Read, app: AppKey, account?: { behind?: string 
         const check = recipe.checks[tier]
         return check === undefined ? [] : [[tier, Array.isArray(check) ? check : [{ command: check }]]]
       })),
-      prepare: recipe.prepare.map((step) => ({ command: step.command, inputs: step.inputs, outputs: step.outputs ?? [], link: step.link === true })),
+      prepare: recipe.prepare.map((step) => {
+        const view: RecipeView["prepare"][number] = { command: step.command, inputs: step.inputs, outputs: step.outputs ?? [], link: step.link === true }
+        if (step.phase) view.phase = step.phase
+        return view
+      }),
+      refresh: (recipe.refresh ?? []).map((step) => {
+        const view: NonNullable<RecipeView["refresh"]>[number] = { name: step.name, command: step.command }
+        if (step.timeoutSeconds) view.timeoutSeconds = step.timeoutSeconds
+        return view
+      }),
       carry: (recipe.carry ?? []).map((entry) => ({ ...entry, credentials: holdsCredentials(entry.path) })),
       oneAtATime: recipe.oneAtATime ?? false,
     },
@@ -2397,7 +2472,7 @@ function recipeFields(recipe: Recipe): Map<string, string> {
     for (const [key, value] of Object.entries(own ?? {})) put(`${path}.values.${key}`, value)
   }
   // A field added to the recipe fails to compile here until it's listed below.
-  const { $schema, values, processes, targets, checks, exclusiveChecks, prepare, carry, leave, oneAtATime, verify, cleanup, secretNames, places, ...unlisted } = recipe
+  const { $schema, values, processes, targets, checks, exclusiveChecks, prepare, refresh, carry, leave, oneAtATime, verify, cleanup, secretNames, places, ...unlisted } = recipe
   const none: Record<string, never> = unlisted
   void none
   put("$schema", $schema)
@@ -2441,12 +2516,18 @@ function recipeFields(recipe: Recipe): Map<string, string> {
   prepare.forEach(({ command, inputs, outputs, link, phase, ...unlistedStep }, index) => {
     const noneInStep: Record<string, never> = unlistedStep
     void noneInStep
-    put(`prepare[${index}].command`, command)
-    put(`prepare[${index}].inputs`, inputs)
-    put(`prepare[${index}].outputs`, outputs)
-    put(`prepare[${index}].link`, link)
-    put(`prepare[${index}].phase`, phase)
+    put(`setup[${index}].command`, command)
+    put(`setup[${index}].inputs`, inputs)
+    put(`setup[${index}].outputs`, outputs)
+    put(`setup[${index}].link`, link)
+    put(`setup[${index}].phase`, phase)
   })
+  for (const { name, command, timeoutSeconds, ...unlistedStep } of refresh ?? []) {
+    const noneInStep: Record<string, never> = unlistedStep
+    void noneInStep
+    put(`refresh.${name}.command`, command)
+    put(`refresh.${name}.timeoutSeconds`, timeoutSeconds === undefined ? undefined : String(timeoutSeconds))
+  }
   for (const entry of carry ?? []) put(`carry[${JSON.stringify(entry.path)}]`, entry.link ? "linked" : "copied")
   put("leave", leave)
   put("oneAtATime", oneAtATime)
@@ -2621,7 +2702,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
       description:
         "Save a new version of this project's recipe, which says how every Thread installs, starts and checks the app. Call it when setting one up, when repairing a broken one, and in the same turn as any change of yours that alters how the project installs, starts or is checked: a new install step, a renamed script, a new port, value or service. Pass the whole recipe; app_status shows the current one to edit. Mako checks it against this Thread's ports and this checkout's folders and refuses it with the reason if it can't run. It's saved as a draft only this Thread runs, so you can iterate with app_restart and app_check; recipe_publish then proves it and publishes it to every Thread. Returns what changed. To go back to an earlier version, pass its number as version instead of a recipe (app_status versions lists them): its recipe becomes a new draft, proved again by recipe_publish like any other. Every Thread waits on its start and checks many times a day, so keep them fast unless the user asked for more.",
       inputSchema: z.object({
-        recipe: z.record(z.string(), z.unknown()).optional().describe("The whole recipe: values, processes, checks, prepare, and targets, verify, carry, cleanup and oneAtATime when it needs them."),
+        recipe: z.record(z.string(), z.unknown()).optional().describe("The whole recipe: values, processes, checks, setup, and refresh, targets, verify, carry, cleanup and oneAtATime when it needs them."),
         version: z.number().int().positive().optional().describe("Instead of recipe: an earlier version's number, to save its recipe as a new draft."),
         reason: z.string().trim().min(1).max(REASON_MAX).describe("Why, in a line, for the project's version history, such as \"Run the API on its own port\", or for a version, why go back to it."),
       }).strict().refine((input) => (input.recipe === undefined) !== (input.version === undefined), "Pass a recipe or a version number, not both"),

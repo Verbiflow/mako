@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { problemType, type Actor, type Operation, type Reply, type Target } from "./envelope.js"
 import { Payload } from "./payload.js"
+import { callDigest } from "./device-trust.js"
 import { treeNoticeEdgeKey, treeEdgeNoticeKey, type TreeEdge } from "./tree-notices.js"
 import { PROTOCOL_VERSION } from "./version.js"
 
@@ -129,6 +130,14 @@ export function apexFinCallScoped(call: ApexFinCall, records: readonly TreeEdge[
   if (!records.some((edge) => treeEdgeNoticeKey(edge) === key)) return false
   const named = [call.input.to, call.input.child].filter((each) => each !== undefined)
   return named.every((each) => each === call.child)
+}
+
+/**
+ * What a relayed call's digest covers (`@mako/protocol/device-trust`): the Fin, the operation and its input, as both
+ * ends read them, so a request signed for one call carries no other.
+ */
+export function apexFinCallDigest(call: Pick<ApexFinCall, "channel" | "child" | "input">): Promise<string> {
+  return callDigest({ channel: call.channel, child: call.child, input: call.input })
 }
 
 /** The host call a relayed operation is delivered as: `mako:apex-fin-call`, its one argument the call. */

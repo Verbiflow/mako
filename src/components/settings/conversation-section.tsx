@@ -31,6 +31,7 @@ export function ConversationSection() {
       </SettingRow>
       <SettingRow
         title={localWords("Keep this Mac awake while agents work")}
+        anchor="keep-awake"
         warning={keepAwakeWarning(awake?.hold)}
         description={awake?.unavailable ?? localWords(`Holds off idle sleep while an agent here works or runs a command, not while it waits on you. ${awakeLid ? "" : "Closing the lid still sleeps it. "}Below ${KEEP_AWAKE_BATTERY_FLOOR}% battery, Mako lets the Mac sleep and says so`)}
       >
@@ -89,7 +90,7 @@ function ThreadTitlesRow() {
       {key ? (
         <Toggle label="Title Threads" on={on} onChange={() => void nameThreads(!on)} />
       ) : (
-        <Action tone="outline" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "git#commit-messages" }))}>
+        <Action tone="tonal" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "git#commit-messages" }))}>
           Add a key
         </Action>
       )}

@@ -13,7 +13,7 @@ const menuItem =
   "cursor-default px-2 py-1.5 text-ui outline-none data-[highlighted]:bg-fill-hover data-[disabled]:text-faint"
 /** A notice across the foot of the pane, square to its edges. */
 const bar =
-  "absolute inset-x-0 bottom-0 flex h-10 items-center gap-3 border-t border-hairline bg-shell pr-1.5 pl-3 text-ui"
+  "absolute inset-x-0 bottom-0 flex h-10 items-center gap-3 bg-shell pr-1.5 pl-3 text-ui"
 const searchTool =
   "pressable flex w-8 shrink-0 items-center justify-center text-muted-foreground transition-colors duration-150 hover:bg-fill-hover hover:text-foreground [&_svg]:size-4"
 
@@ -118,7 +118,7 @@ export function TerminalViewport({
             >
               Reference selection
             </ContextMenu.Item>
-            <ContextMenu.Separator className="my-1 h-px bg-hairline" />
+            <ContextMenu.Separator className="h-2" />
             <ContextMenu.Item
               className={menuItem}
               disabled={!canSplit}
@@ -164,7 +164,7 @@ export function TerminalViewport({
       ) : null}
       {fault ? (
         <div role="alert" className={cn(bar, "z-20")}>
-          <span className="min-w-0 flex-1 truncate text-negative">{fault}</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">{fault}</span>
           <button
             type="button"
             onClick={() => terminalActions.resync(session.id)}
@@ -175,7 +175,7 @@ export function TerminalViewport({
         </div>
       ) : null}
       {searching ? (
-        <div className="dock-alert absolute top-0 right-0 z-20 flex h-9 w-[min(24rem,100%)] items-stretch border-b border-l border-hairline bg-shell">
+        <div className="dock-alert absolute top-0 right-0 z-20 flex h-9 w-[min(24rem,100%)] items-stretch bg-shell">
           <input
             ref={searchInputRef}
             autoFocus

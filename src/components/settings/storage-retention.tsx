@@ -3,7 +3,8 @@ import type { SnapshotBudgetSettings } from "@mako/host/contracts/snapshot-budge
 import type { StorageBudgetSettings } from "@mako/host/contracts/storage"
 import type { ThreadScratchSettings } from "@mako/host/contracts/thread-scratch"
 import type { WorktreeRetentionReport, WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
-import { Field, ListCard, Select, SettingRow, Toggle } from "@/components/ui/kit"
+import { Field, ListCard, MendLine, Select, SettingRow, Toggle } from "@/components/ui/kit"
+import { mend, type Mend } from "@/lib/mend"
 import { formatBytes } from "@/lib/format"
 import { readSnapshotBudget, readThreadScratch, readWorktreeRetention, saveSnapshotBudget, saveThreadScratch, saveWorktreeRetention } from "@/state/worktrees"
 
@@ -18,18 +19,21 @@ const whole = (value: number, min: number, max: number) => Number.isInteger(valu
 /** How long each store keeps what it holds, and whether Mako frees space by itself when the disk runs low. */
 export function StorageRetention({ budget, lowBytes, onBudget }: { budget: StorageBudgetSettings; lowBytes: number; onBudget: (next: StorageBudgetSettings) => void }) {
   const [settings, setSettings] = useState<Settings>({ scratch: null, worktrees: null, rewind: null })
-  const [error, setError] = useState<string | null>(null)
-  const failed = (reason: Error) => setError(reason.message)
-  const read = useCallback(() => {
+  const [failure, setFailure] = useState<Mend | null>(null)
+  const read = useCallback(function read(): void {
+    setFailure(null)
+    const failed = (reason: Error) => setFailure(mend("Some of these settings weren't read", reason, "Read again", read))
     // Each store answers for itself: one unavailable here leaves the others' settings shown.
     void readThreadScratch().then((report) => setSettings((previous) => ({ ...previous, scratch: report.settings })), failed)
     void readWorktreeRetention().then((report) => setSettings((previous) => ({ ...previous, worktrees: report })), failed)
     void readSnapshotBudget().then((report) => setSettings((previous) => ({ ...previous, rewind: report.settings })), failed)
   }, [])
   useEffect(read, [read])
-  const saveScratch = (scratch: ThreadScratchSettings) => void saveThreadScratch(scratch).then((report) => setSettings((previous) => ({ ...previous, scratch: report.settings })), failed)
-  const saveWorktrees = (worktrees: WorktreeRetentionSettings) => void saveWorktreeRetention(worktrees).then((report) => setSettings((previous) => ({ ...previous, worktrees: report })), failed)
-  const saveRewind = (rewind: SnapshotBudgetSettings) => void saveSnapshotBudget(rewind).then((report) => setSettings((previous) => ({ ...previous, rewind: report.settings })), failed)
+  // A save that didn't go through says so with the same save once more; the control keeps what was saved before.
+  const saved = (again: () => void) => (reason: Error) => setFailure(mend("That change wasn't saved", reason, "Try again", again))
+  const saveScratch = (scratch: ThreadScratchSettings): void => void saveThreadScratch(scratch).then((report) => { setSettings((previous) => ({ ...previous, scratch: report.settings })); setFailure(null) }, saved(() => saveScratch(scratch)))
+  const saveWorktrees = (worktrees: WorktreeRetentionSettings): void => void saveWorktreeRetention(worktrees).then((report) => { setSettings((previous) => ({ ...previous, worktrees: report })); setFailure(null) }, saved(() => saveWorktrees(worktrees)))
+  const saveRewind = (rewind: SnapshotBudgetSettings): void => void saveSnapshotBudget(rewind).then((report) => { setSettings((previous) => ({ ...previous, rewind: report.settings })); setFailure(null) }, saved(() => saveRewind(rewind)))
   const { scratch, worktrees, rewind } = settings
 
   return (
@@ -103,7 +107,7 @@ export function StorageRetention({ budget, lowBytes, onBudget }: { budget: Stora
           </SettingRow>
         ) : null}
       </ListCard>
-      {error ? <p className="pt-2 text-label text-removed">{error}</p> : null}
+      {failure ? <MendLine mend={failure} className="pt-2" /> : null}
     </section>
   )
 }

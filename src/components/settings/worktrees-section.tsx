@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react"
 import { FolderOpenIcon, Trash2Icon } from "lucide-react"
 import type { WorktreeInventory } from "@mako/host/contracts/thread-worktrees"
-import { Action, Blank, Chip, IconAction, ListCard, ListCardRow, SettingRow, Toggle } from "@/components/ui/kit"
+import { Action, Blank, Chip, IconAction, ListCard, ListCardRow, MendLine, SettingRow, Toggle } from "@/components/ui/kit"
+import { mend, type Mend } from "@/lib/mend"
 import { Shimmer } from "@/components/ui/shimmer"
 import { formatBytes, formatRelative } from "@/lib/format"
 import { desktop } from "@/state/desktop"
@@ -86,13 +87,16 @@ function WorktreeRow({ checkout, onRemove }: { checkout: CheckoutDetail; onRemov
 
 export function WorktreesSection() {
   const [inventory, setInventory] = useState<WorktreeInventory | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<Mend | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const read = useCallback(() => readWorktreeInventory().then(
-    (next) => { setInventory(next); setError(null) },
-    (reason) => setError(reason instanceof Error ? reason.message : String(reason)),
-  ), [])
+  // A read that fails keeps the list read before; the line under it offers the read again.
+  const read = useCallback(function read(): Promise<void> {
+    return readWorktreeInventory().then(
+      (next) => { setInventory(next); setFailure(null) },
+      (reason) => setFailure(mend("The worktrees weren't read", reason, "Read again", () => void read())),
+    )
+  }, [])
   // Sizes are measured behind the list's answer: read again once the host says they're in.
   const sizesRound = useWorktreeSizesMeasured((state) => state.rounds)
   useEffect(() => { void read() }, [read, sizesRound])
@@ -125,7 +129,7 @@ export function WorktreesSection() {
           so anything committed there stays reachable.
         </p>
 
-        {!inventory && !error ? <p className="text-ui text-faint"><Shimmer text="Reading worktrees…" /></p> : null}
+        {!inventory && !failure ? <p className="text-ui text-faint"><Shimmer text="Reading worktrees…" /></p> : null}
 
         {inventory ? (
           <>
@@ -134,7 +138,7 @@ export function WorktreesSection() {
                 {worktrees.length ? `${plural(worktrees.length, "worktree")} · ${formatBytes(measured)} of their own files` : ""}
               </span>
               <Action
-                tone="outline"
+                tone="tonal"
                 size="xs"
                 disabled={busy || landed.length === 0}
                 title="Removes worktrees whose work is on their project's branch, or that never made a commit, when removing them loses nothing and nothing runs in them"
@@ -166,7 +170,7 @@ export function WorktreesSection() {
           </>
         ) : null}
 
-        {error ? <p className="pt-2 text-label text-removed">The worktrees couldn&apos;t be read: {error}</p> : null}
+        {failure ? <MendLine mend={failure} className="pt-2" /> : null}
       </section>
     </div>
   )

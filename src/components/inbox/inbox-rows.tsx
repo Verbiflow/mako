@@ -5,6 +5,8 @@ import { planQuestion } from "@mako/host/contracts/apexes"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
+import { AskSend, AskSteps, QuestionStep } from "@/components/composer/ask-stepper"
+import { useQuestionSteps } from "@/components/composer/use-question-steps"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { FinMark } from "@/components/stage/child-tabs"
 import { ApexMark } from "@/components/ui/apex-mark"
@@ -23,7 +25,7 @@ import { muteCluster } from "@/state/routing"
 import { clusterWords, type ClusterProposal } from "@mako/host/contracts/routing"
 import { automations, proposalById, useAutomations } from "@/state/automations"
 import { answerFin, type FinAnswer } from "@/state/fin-asks"
-import { answerApproval, openInboxItem, type AgentAskInboxItem, type ApprovalInboxItem, type FinInboxItem, type InboxAsk, type ReadInboxItem } from "@/state/inbox"
+import { answerApproval, answerQuestions, openInboxItem, type AgentAskInboxItem, type ApprovalInboxItem, type FinInboxItem, type InboxAsk, type ReadInboxItem } from "@/state/inbox"
 import { setupAskCard } from "@/state/setup"
 
 /*
@@ -63,8 +65,17 @@ function hintOf(item: InboxAsk): string | undefined {
     const options = item.ask.ask.options?.length ?? 0
     return options ? `${options} ${options === 1 ? "choice" : "choices"}` : "your words"
   }
-  if (item.kind === "approval") return item.answerable ? "approval" : undefined
+  if (item.kind === "approval") {
+    const questions = askedQuestions(item)
+    if (questions) return questions.length === 1 ? "a question" : `${questions.length} questions`
+    return item.answerable ? "approval" : undefined
+  }
   return undefined
+}
+
+/** An approval that is a question form, answerable here: its questions, while the agent that asked can still hear. */
+function askedQuestions(item: ApprovalInboxItem) {
+  return item.permission.questions?.length && !item.permission.gone ? item.permission.questions : undefined
 }
 
 function AskMark({ item }: { item: InboxAsk }) {
@@ -141,6 +152,8 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
               <FinAnswers item={item} sending={sending} send={(answer) => settle(answerFin(item.apex.conversation, item.ask, answer))} />
             ) : item.kind === "approval" && item.answerable ? (
               <ApprovalAnswers item={item} sending={sending} send={(option) => settle(answerApproval(item, option))} />
+            ) : item.kind === "approval" && askedQuestions(item) ? (
+              <QuestionAnswers key={item.permission.id} questions={askedQuestions(item)!} sending={sending} send={(answers) => settle(answerQuestions(item, answers))} />
             ) : item.kind === "agent-ask" ? (
               <AskChoices card={agentAskCard(item.conversation, item.ask, harnessLabel(item.harness))} sending={sending} setSending={setSending} />
             ) : item.kind === "setup" ? (
@@ -212,6 +225,40 @@ function ApprovalAnswers({ item, sending, send }: { item: ApprovalInboxItem; sen
         </Choice>
       ))}
     </>
+  )
+}
+
+/**
+ * An agent's question form, a question at a time as over the composer (`ask-stepper.tsx`): "2 of 4", 1–9 for the
+ * question's answers (the Inbox presses them), ←/→ between questions, and Send answers with ⌘↩.
+ */
+function QuestionAnswers({ questions, sending, send }: { questions: NonNullable<ApprovalInboxItem["permission"]["questions"]>; sending: boolean; send: (answers: Record<string, string[]>) => void }) {
+  const form = useQuestionSteps(questions)
+  const ready = form.complete()
+  const submit = () => {
+    if (ready && !sending) send(form.payload())
+  }
+  const current = form.current
+  return (
+    <div data-inbox-questions className="flex w-full min-w-0 flex-col gap-2" onClick={(event) => event.stopPropagation()}>
+      {current ? (
+        <QuestionStep
+          key={current.id}
+          question={current}
+          values={form.answers[current.id] ?? []}
+          disabled={sending}
+          onPick={(value) => form.pick(current, value)}
+          onType={(text) => form.type(current, text)}
+          onNext={form.next}
+          onSend={submit}
+        />
+      ) : null}
+      <div className="flex min-w-0 items-center gap-1.5">
+        <AskSteps at={form.at} count={form.shown.length} onStep={form.setAt} />
+        <span className="flex-1" />
+        <AskSend label="Send answers" ready={ready} busy={sending} onSend={submit} />
+      </div>
+    </div>
   )
 }
 

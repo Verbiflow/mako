@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils"
 import { useEffect, useMemo, useState } from "react"
 import { RefreshCwIcon } from "lucide-react"
-import { FIELD, Action } from "@/components/ui/kit"
+import { FIELD, Action, MendLine } from "@/components/ui/kit"
 import { skillColumns, skillMatrixRows } from "@/lib/skill-matrix"
 import { skills, useSkills } from "@/state/skills"
 import { SkillMatrix } from "./skill-matrix"
@@ -10,7 +10,7 @@ import { Shimmer } from "@/components/ui/shimmer"
 export function SkillsSection() {
   const snapshot = useSkills((state) => state.snapshot)
   const status = useSkills((state) => state.status)
-  const error = useSkills((state) => state.error)
+  const failure = useSkills((state) => state.failure)
   const [query, setQuery] = useState("")
 
   useEffect(() => {
@@ -66,7 +66,7 @@ export function SkillsSection() {
                 : ""}
             </span>
             <Action
-              tone="outline"
+              tone="tonal"
               size="xs"
               disabled={status === "loading"}
               onClick={() => void skills.load()}
@@ -95,7 +95,7 @@ export function SkillsSection() {
         </>
       ) : null}
 
-      {error ? <p className="pt-2 text-label text-removed">{error}</p> : null}
+      {failure ? <MendLine mend={failure} className="pt-2" /> : null}
     </div>
   )
 }

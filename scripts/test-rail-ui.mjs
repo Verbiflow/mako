@@ -107,7 +107,7 @@ async function checkWindow() {
 
   // No view switch: the Threads heading, then the glyphs, on one line that fits at the default width.
   const header = await evaluate(`(() => { const heading = document.querySelector('[data-rail-threads-heading]'); const glyph = document.querySelector('[aria-label="Filter and sort"]').getBoundingClientRect(); return {headingRight: heading.getBoundingClientRect().right, glyphLeft: glyph.left, heading: heading.textContent, switcher: document.querySelector('[aria-label="Thread view"]') !== null} })()`)
-  assert.equal(header.heading, "Projects")
+  assert.equal(header.heading, "By project")
   assert.equal(header.switcher, false, "the Projects / Recent / Status switch is gone")
   assert.ok(header.headingRight <= header.glyphLeft, `The heading must fit beside the glyphs, received ${JSON.stringify(header)}`)
   await capture("rail-projects.png")
@@ -280,8 +280,8 @@ async function checkWindow() {
   await capture("rail-projects-lifted.png")
   console.log("PASS: a prompt sent in a folder, from any device, lifts it, with a glide")
 
-  // 5. Recent, a choice in the filter menu, is the same rows in one list, held the same way.
-  await click('[aria-label="Filter and sort"]')
+  // 5. Recent, a choice in the heading's view menu, is the same rows in one list, held the same way.
+  await click('[data-rail-threads-heading]')
   await until(`document.querySelector('[data-rail-show="recent"]') !== null`)
   await click('[data-rail-show="recent"]')
   await until(`document.querySelector('[data-rail-threads-heading]')?.textContent === 'Recent'`)
@@ -306,17 +306,24 @@ async function checkWindow() {
   await until(`document.querySelector('[data-inbox]') === null`, "the Inbox row closes it again")
   console.log("PASS: rows hold their place; the Inbox holds what needs you")
 
-  // 6. Archived lives behind the filter glyph and names itself while showing.
+  // 6. Archived stands apart at the foot of the heading's view menu and names itself while showing; the filter lists
+  // agents, order and scope, and no view.
   await click('[aria-label="Filter and sort"]')
-  await until(`[...document.querySelectorAll('[data-slot="popover-content"] button')].some(button => button.dataset.railShow === 'archived')`)
+  await until(`document.querySelector('[data-slot="popover-content"]') !== null`)
+  assert.equal(await evaluate(`document.querySelector('[data-slot="popover-content"] [data-rail-show]')`), null, "the filter repeats no view")
   await capture("rail-filter.png")
-  const archivedButton = await evaluate(`(() => { const buttons = [...document.querySelectorAll('[data-slot="popover-content"] button')]; const index = buttons.findIndex(button => button.dataset.railShow === 'archived'); buttons[index].setAttribute('data-rail-test', 'archived'); return index })()`)
-  assert.ok(archivedButton >= 0)
-  await click('[data-rail-test="archived"]')
+  await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+  await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+  await until(`document.querySelector('[data-slot="popover-content"]') === null`)
+  await click('[data-rail-threads-heading]')
+  await until(`document.querySelector('[role="menu"] [data-rail-show="archived"]') !== null`)
+  await click('[role="menu"] [data-rail-show="archived"]')
   await until(`document.querySelector('[data-rail-threads-heading]')?.textContent === 'Archived'`, "the heading names Archived")
   await click('[data-rail-threads-heading]')
-  await until(`document.querySelector('[data-rail-threads-heading]')?.textContent === 'Projects'`)
-  console.log("PASS: Archived is reached from the filter and its heading returns to the projects")
+  await until(`document.querySelector('[role="menu"] [data-rail-show="project"]') !== null`)
+  await click('[role="menu"] [data-rail-show="project"]')
+  await until(`document.querySelector('[data-rail-threads-heading]')?.textContent === 'By project'`)
+  console.log("PASS: Archived is reached from the view menu and the menu returns to the projects")
 
   // 7. Reduced motion: rows still move, nothing glides.
   await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })

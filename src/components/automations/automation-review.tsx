@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import { useAutomations } from "@/state/automations"
 
-const answer = "pressable inline-flex h-7 min-w-18 items-center justify-center border px-3 text-ui font-medium transition-colors duration-100 focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-ring"
+const answer = "pressable inline-flex h-7 min-w-18 items-center justify-center px-3 text-ui font-medium transition-colors duration-100 focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-ring"
 
 const CONFIRM = { on: "Approve and turn on", run: "Approve and run", save: "Approve and save" } as const
 
@@ -31,14 +31,14 @@ export function AutomationReviewHost() {
               : "Its file says something else now than what you approved (a pull, an agent's edit, or an edit outside Mako). Approving runs what it says now:"}
           </p>
         </div>
-        <div className="mx-5 mt-3.5 min-h-0 flex-1 overflow-y-auto border border-hairline px-3.5 py-3">
+        <div className="mx-5 mt-3.5 min-h-0 flex-1 overflow-y-auto bg-shell/55 px-3.5 py-3">
           {review ? <AutomationDiff proposal={{ change: "update", ...(review.before !== undefined && { before: review.before }), after: review.after }} /> : null}
         </div>
-        <div className="mt-4.5 flex justify-end gap-2 border-t border-hairline px-5 py-3">
-          <button type="button" data-review-cancel="" onClick={() => live?.answer(false)} className={cn(answer, "border-hairline text-foreground/85 hover:bg-fill-hover hover:text-foreground")}>
+        <div className="mt-2 flex justify-end gap-2 px-5 py-3">
+          <button type="button" data-review-cancel="" onClick={() => live?.answer(false)} className={cn(answer, "text-foreground/85 hover:text-foreground bg-fill-hover hover:bg-fill-selected")}>
             Cancel
           </button>
-          <button type="button" data-review-approve="" onClick={() => live?.answer(true)} className={cn(answer, "border-transparent bg-primary text-primary-foreground hover:opacity-90")}>
+          <button type="button" data-review-approve="" onClick={() => live?.answer(true)} className={cn(answer, "bg-primary text-primary-foreground hover:opacity-90")}>
             {review ? CONFIRM[review.action] : "Approve"}
           </button>
         </div>

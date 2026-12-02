@@ -10,7 +10,7 @@ const subjectIcons = { folder: FolderIcon, branch: GitBranchIcon, app: AppWindow
 const proseSubjects: ReadonlySet<string> = new Set(["app", "session"])
 
 /** Both answers share one box, so neither reads heavier than the other. */
-const answer = "pressable inline-flex h-7 min-w-18 items-center justify-center border px-3 text-ui font-medium transition-colors duration-100 focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-ring"
+const answer = "pressable inline-flex h-7 min-w-18 items-center justify-center px-3 text-ui font-medium transition-colors duration-100 focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-ring"
 
 /** The one dialog `confirmAction` opens, mounted once beside the toaster. */
 export function ConfirmHost() {
@@ -52,7 +52,7 @@ export function ConfirmHost() {
           </div>
         </div>
         {request?.subjects?.length ? (
-          <ul className="mx-5 mt-3.5 divide-y divide-hairline border border-hairline bg-foreground/[0.025]">
+          <ul className="mx-5 mt-3.5 bg-shell/55 py-1">
             {request.subjects.map((subject) => {
               const SubjectIcon = subjectIcons[subject.kind]
               return (
@@ -77,12 +77,12 @@ export function ConfirmHost() {
             {request.note}
           </p>
         ) : null}
-        <div className="mt-4.5 flex justify-end gap-2 border-t border-hairline px-5 py-3">
+        <div className="mt-2 flex justify-end gap-2 px-5 py-3">
           <button
             type="button"
             data-confirm-cancel=""
             onClick={() => live?.answer(false)}
-            className={cn(answer, "border-hairline text-foreground/85 hover:bg-fill-hover hover:text-foreground")}
+            className={cn(answer, "text-foreground/85 hover:text-foreground bg-fill-hover hover:bg-fill-selected")}
           >
             Cancel
           </button>
@@ -93,8 +93,8 @@ export function ConfirmHost() {
             className={cn(
               answer,
               negative
-                ? "border-negative/30 bg-negative/12 text-negative hover:bg-negative/20"
-                : "border-transparent bg-primary text-primary-foreground hover:opacity-90"
+                ? "bg-negative/12 text-negative hover:bg-negative/20"
+                : "bg-primary text-primary-foreground hover:opacity-90"
             )}
           >
             {request?.confirm}

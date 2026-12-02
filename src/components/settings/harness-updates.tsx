@@ -90,7 +90,7 @@ export function RuntimeRow({
           role="status"
           className={cn(
             "min-w-0 flex-1 text-label text-faint",
-            view.tone === "negative" && "text-removed",
+            view.tone === "negative" && "text-negative",
             view.tone === "caution" && "text-caution",
             view.tone === "muted" && "text-muted-foreground"
           )}
@@ -100,7 +100,7 @@ export function RuntimeRow({
         {view.action ? (
           <Action
             size="xs"
-            tone="outline"
+            tone="tonal"
             disabled={pending || updating}
             aria-label={`${view.action.label} ${info.label ?? harnessLabel(provider)}`}
             onClick={() => void (view.action?.kind === "check" ? check() : runUpdate())}
@@ -118,7 +118,7 @@ export function RuntimeRow({
         ) : null}
       </div>
       {view.note ? (
-        <p role="alert" className="mt-1 text-label text-removed">
+        <p role="status" className="mt-1 text-label text-muted-foreground">
           {view.note}
         </p>
       ) : null}
@@ -195,8 +195,8 @@ export function InstallRow({
         </p>
       ) : null}
       {failed && !installing ? (
-        <p role="alert" className="mt-1 text-label text-removed">
-          Install failed: {failed}
+        <p role="status" className="mt-1 text-label text-muted-foreground [overflow-wrap:anywhere]">
+          The install didn&apos;t finish: {failed}
         </p>
       ) : null}
     </div>

@@ -20,6 +20,8 @@ const reads = [
   "mako:view-hints",
   /** Whether Threads elsewhere may use this device, and the newest of what they did here, as they stand. */
   "mako:device-access",
+  /** This device's grants, its key and its pairings as they stand (`DeviceTrustHost.view`). */
+  "mako:device-trust",
   /**
    * A client's tabs, conversations and models as they are, opening its first tab if it has none: asked twice, the same
    * answer. A cloud start asks it first, so marked so, its Thread sends it on without waiting for the disk.
@@ -129,6 +131,7 @@ const reads = [
   "mako:routing-clusters",
   "mako:routing-cluster-draft",
   "mako:rule-layers",
+  "mako:remembered",
   /** A GitHub owner's avatar, kept on disk once fetched: asking again reaches the same picture. */
   "mako:repo-avatar",
   /** A logo or icon file in a project's folder; reads a few directories, writes nothing. */
@@ -179,6 +182,8 @@ const reads = [
   "mako:agents-list",
   "mako:agents-read",
   "mako:agents-wait",
+  /** How an Apex's work stands (`agents_status`): read from memory, changes nothing. */
+  "mako:agents-status",
   /** What this host offers as a place for Fins, as it stands. */
   "mako:agents-capabilities",
   /** Simulators' setup line as it stands, re-read when asked; changes nothing on this Mac. */
@@ -239,10 +244,18 @@ const reads = [
   "mako:cloud-sign-ins",
   /** A project's carried files and where each stands in the cloud, read, never sent. */
   "mako:cloud-carried-files",
+  "mako:project-variables",
   /** A project's Setup: what each place reads of itself and what the broker grants, read, never changed. */
   "mako:setup",
+  /** A project's setup in Settings › Projects › Environment, and one cloud build's log: read, never changed. */
+  "mako:environment-setup",
+  "mako:environment-setup-log",
   /** Who the account's own GitHub token belongs to, read from the cloud; never the token. */
   "mako:github-token",
+  /** The account's cloud access as the account keeps it: roles and identities, never a credential. */
+  "mako:cloud-access",
+  /** Signs in to a cloud once with a one-off token the account mints, and throws the credentials away: a repeat tests again. */
+  "mako:cloud-access-test",
   /** Who the account's cloud commits and pull requests are authored as, read from the cloud. */
   "mako:github-authorship",
   /** Whether a cloud machine could clone a repository, read from the cloud; never a token. */
@@ -469,9 +482,18 @@ const replays = [
   "mako:cloud-carried-files-decide",
   /** Keeping a file on this Mac, or copying it again, a second time is the same end state. */
   "mako:cloud-carried-files-keep",
+  /** A variable written again with the same value, deleted again, or a project turned on again: the same end state. */
+  "mako:project-variables-write",
+  "mako:project-variables-remove",
+  "mako:project-variables-here",
+  /** Asking for the snapshot to be made again while one is made is the same build. */
+  "mako:environment-setup-rebuild",
   /** The same token saved twice is kept once; removing it twice leaves it off. */
   "mako:github-token-save",
   "mako:github-token-remove",
+  /** A connection is changed by its ID: saving the same twice is one, removing it twice leaves none. Connecting makes a new one, so it's never replayed. */
+  "mako:cloud-access-save",
+  "mako:cloud-access-remove",
   /** Choosing who cloud commits are authored as a second time is the same choice. */
   "mako:github-authorship-save",
   /** Setting the mode a session already has is a no-op. */
@@ -514,6 +536,8 @@ const replays = [
   "mako:routing-mute",
   "mako:apex-demote",
   "mako:apex-gather",
+  /** Remove from Apex twice finds no edge the second time and changes nothing. */
+  "mako:apex-release",
   /** Filing a Thread under an Apex twice keeps the one edge; taking it out twice finds none; a dismissal sets its mark. */
   "mako:apex-file",
   "mako:apex-unfile",
@@ -524,6 +548,8 @@ const replays = [
   "mako:apex-plan-answer",
   "mako:apex-rule-save",
   "mako:memory-forget",
+  /** `Apexes.putMemory`: the whole lesson by its id, so putting it twice keeps it once. */
+  "mako:memory-put",
   "mako:apex-act",
   "mako:memory-save",
   /** Importing names only fills Threads that have none, so a repeat changes nothing. */

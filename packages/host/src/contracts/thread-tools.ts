@@ -346,7 +346,7 @@ export const APEX_TOOL: ThreadToolDefinition = {
       `For yourself as an Apex: plan reads ${PLAN_FILE}, your memory between turns, which you're given at each turn's start; plan_write replaces it, plan_edit swaps old for new, plan_check ticks one item. Update it before ending any turn where what you're doing, waiting on or decided changed. Its sections are ${PLAN_SECTIONS.join(", ")}; items read "- [ ] fin:<name> what"; under Waiting on you, a question for the person ends in ? with its answers as [A | B], and anything else there is their to-do.`,
       "rules reads every layer you and your Fins read; rules_write sets layer apex (RULES.md, how you work this area) or fins (FIN-RULES.md, what every Fin of yours follows) whole; rules_edit swaps old for new in one, to add a line or fold one into another. Write one when the person gives a lasting instruction, or a mistake would repeat. A Thread that leads Fins keeps these files too.",
       "describe proposes a new description when the work you get has moved (they twice sent you work outside it, you handed off the same kind twice, or they said you handle something now): the person sees it and decides. You never change your description yourself, since it decides what work finds you.",
-      "gather moves Threads the person names into you; hand gives one Fin to another Apex. One that would lose access waits for the person: then pass confirm.",
+      "gather moves Threads the person names into you; hand gives one Fin to another Apex. One of another project, or one that would lose access, waits for the person: then pass confirm.",
     ].join(" "),
     fields: {
       action: "create, promote, demote, update, list, get, plan, plan_write, plan_edit, plan_check, rules, rules_write, rules_edit, describe, gather or hand.",
@@ -365,7 +365,7 @@ export const APEX_TOOL: ThreadToolDefinition = {
       layer: "rules_write, rules_edit: apex (yours) or fins (every Fin's).",
       threads: "gather: Threads by handle, title or ID. hand: the one Fin.",
       to: "hand: the Apex that takes it. get: which Apex; absent, this one.",
-      confirm: "gather, hand: true only after the person agreed to the access change the last answer named.",
+      confirm: "gather, hand: true only after the person agreed to the move the last answer named (another project, or less access).",
       clientKey: "Your own key: a repeat is the same action.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },

@@ -32,6 +32,7 @@ import { WebDevices } from "./devices"
 import { AgentsSettings } from "./agents-settings"
 import { ModelsSettings } from "./models-settings"
 import { UsageSettings } from "./usage-settings"
+import { WebCloudAccess } from "./cloud-access-settings"
 
 const DEFAULT_QUIET: QuietHours = { start: "22:00", end: "07:00" }
 /** The device's latest readings Diagnostics lists; Copy takes every one kept. */
@@ -61,6 +62,7 @@ export function Settings({ onBack, onSetup }: { onBack: (() => void) | undefined
           <Fins />
           <WebDevices />
           <PullRequests />
+          <WebCloudAccess />
           <Appearance />
           <ThisBrowser />
           <Diagnostics />

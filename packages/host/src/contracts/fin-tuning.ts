@@ -188,6 +188,8 @@ export interface FinChoicesReading {
   used: Readonly<Record<string, SessionSettings>>
   /** The person's rules for which work goes where. */
   policy: FinPolicy
+  /** When each role's standing rules were last written, where the account knows (Settings › Memory says it). */
+  roleRulesAt?: Partial<Record<RoleRules, number>>
   /** The person's own number of Fins at once for this device; absent: its capacity (Auto). */
   limit?: number
   /** This device's capacity; absent from a host before it. */

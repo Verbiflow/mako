@@ -35,7 +35,7 @@ export function GitDetailsButton({ detail }: { detail: string }) {
   return <Popover>
     <PopoverTrigger asChild><IconAction size="xs" label="View Git details" side="top" className="shrink-0 text-faint"><TerminalSquareIcon className="size-3.5" /></IconAction></PopoverTrigger>
     <PopoverContent data-git-details side="top" align="end" className="w-[min(28rem,calc(100vw-2rem))] p-0">
-      <div className="border-b border-hairline px-3 py-2 text-label font-medium">Git details</div>
+      <div className="px-3 pt-2.5 text-label font-medium">Git details</div>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-label leading-relaxed text-muted-foreground">{detail}</pre>
     </PopoverContent>
   </Popover>

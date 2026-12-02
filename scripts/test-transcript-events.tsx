@@ -21,6 +21,7 @@ import { createExchangeBuilder } from "../src/components/viewer/exchange-builder
 import type { ViewedThread } from "../src/state/thread-state"
 import { exchangeRequests, promptLabel, toExchanges, turnExchange, turnRequest, type Exchange as ExchangeData } from "../src/lib/exchanges"
 import { causeWords, eventLabel, eventWords, setupWords, standingNotes } from "../src/lib/transcript-events"
+import { waitedWords } from "@mako/host/contracts/fin-fallback"
 import { textOf } from "../src/lib/format"
 import { acpStore, type LiveAcpConversation } from "../src/state/acp"
 import { threadsStore } from "../src/state/threads"
@@ -321,6 +322,22 @@ assert.deepEqual(notesLeft([limited, moveLine]), ["Moved to Claude Code"], "a Fi
 assert.deepEqual(notesLeft([limited], [treeLine]), [], "an Apex's, the tree's line landing in the turn it started")
 assert.deepEqual(notesLeft([treeLine]), ["Cursor ran out until Sun 12:00 AM PST"])
 assert.deepEqual(notesLeft([limited]), ["Turn failed"], "nothing came of it: it stands")
+// A wait for the reset, once it ends: its one quiet line, in the limit's place, said as the host words it.
+{
+  const reset = Date.UTC(2026, 10, 5, 23, 10)
+  const waited = waitedWords(reset, reset - 2 * 3_600_000)
+  assert.match(waited.label, /^Waited until \d{1,2}:10 [AP]M/, "the time it waited until, its day left out on the same day")
+  assert.equal(waited.detail, "the usage limit reset")
+  assert.match(waitedWords(reset, reset - 3 * 86_400_000).label, /^Waited until [A-Z][a-z]{2},? /, "a wait from another day names the reset's day")
+  const waitedLine = { message: { note: waited }, after: 0 }
+  assert.deepEqual(notesLeft([limited], [waitedLine]), [], "the limit's line gives way to the wait's, in the next turn")
+  assert.deepEqual(notesLeft([limited, waitedLine]), [waited.label], "or in its own")
+  const drawn = eventWords(waited)
+  assert.deepEqual([drawn.glyph, drawn.tone], ["limit", undefined], "drawn as a limit's line, quiet: no tone, no action")
+  const line = draw(streamed([go, marker(waited)]))
+  assert.match(text(line), /Waited until/)
+  assert.match(line, /data-event-line/, "one event line, as a move's")
+}
 assert.equal(eventWords({ label: "Turn failed", detail: "Failed to authenticate: invalid API key. Claude usage limit reached.", tone: "error" }).tone, "error", "a fault only the person can fix stays a failure, whatever else it says")
 
 // A provider's retries that ended are the host's log's: a journal from before keeps their markers, and they draw nothing.

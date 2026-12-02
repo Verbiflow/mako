@@ -3,7 +3,8 @@ import { errorMessage } from "../base/error-message.js"
 import { hostStopping, untilStopped } from "../base/host-stopping.js"
 import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import type { JsonValue } from "../contracts/json.js"
-import type { AccountDevice, RemoteControlDeps } from "./remote-control.js"
+import { MachineRunner } from "./machine-runner.js"
+import { remoteCallDigest, type AccountDevice, type RemoteControlDeps } from "./remote-control.js"
 
 /*
  * A cloud Thread's machine reaching the person's devices (`@mako/protocol/device-control`, link version 38): it has no
@@ -36,13 +37,15 @@ async function callAccount(link: MachineAccountLink, path: string, init: { metho
  * and each operation relayed by the account, its refusals said as the device link's own would be, so the calling
  * Thread reads the same words wherever it runs.
  */
-export function machineDeviceReach(link: () => MachineAccountLink | null): Pick<RemoteControlDeps, "devices" | "call"> {
+export function machineDeviceReach(link: () => MachineAccountLink | null, runner = new MachineRunner(link)): Pick<RemoteControlDeps, "devices" | "call" | "authorize"> {
   const linked = () => {
     const now = link()
     if (!now) throw new Error("This machine isn't linked to Mako's cloud yet: try again in a moment.")
     return now
   }
   return {
+    // Each call signed by this machine's runner, under the grant the device gave its Thread (`MachineRunner`).
+    authorize: async (_conversationId, device, caller, command) => runner.authorize(device.id, { action: String(command.action), digest: await remoteCallDigest(caller, command) }),
     devices: async () => {
       const called = await callAccount(linked(), machineDevicesPath(linked().machine), { method: "GET" }, new AbortController().signal)
       if (called.status === 404) throw new Error(OLDER_CLOUD)

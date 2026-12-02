@@ -1,5 +1,5 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import {
   AlertCircleIcon,
   ArrowRightIcon,
@@ -36,6 +36,8 @@ import {
   chooseComposerModel,
   chooseComposerOption,
   replaceUnusableModel,
+  stepComposerReasoning,
+  type ComposerTarget,
 } from "@/state/composer-settings"
 import {
   listedModel,
@@ -59,6 +61,7 @@ import { profileUnread, providerProfileKey, providers, useProviders } from "@/st
 import { shallowEqual } from "@/state/store"
 import { setComposerHarness } from "@/state/threads"
 import { formatTokens } from "@/lib/format"
+import { accountQuota, modelPrice, modelQuota, quotaLow, quotaWords, type ModelQuota } from "@/lib/model-readings"
 import { rankModels } from "./model-rank"
 import { cn } from "@/lib/utils"
 import { missingHarness } from "@/lib/harness-install"
@@ -122,7 +125,7 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
         </button>
       </MenuTrigger>
-      <MenuContent side="top" align="start" className="w-[20rem]">
+      <MenuContent side="top" align="start" className="w-[22rem]">
         <YourModelRows view={view} />
         <MenuSeparator />
         <HarnessRows view={view} />
@@ -198,15 +201,36 @@ function knownValueLabel(choice: Pick<ModelChoice, "resolved">, option: ModelOpt
   return current?.kind === "known" ? settingValueLabel(option, current.value) : undefined
 }
 
+/** Where a choice in `harness` lands: the composer's own target, or a new conversation's when the harness changes. */
+function harnessTarget(view: ComposerSettingsView, harness: string): ComposerTarget {
+  return harness === view.target.harness ? view.target : { kind: "new", harness, cwd: view.target.cwd }
+}
+
 /** Pick `model` in `harness`, retargeting the composer when the harness changes. */
 function chooseHarnessModel(view: ComposerSettingsView, harness: string, model: string) {
   if (harness !== view.target.harness) setComposerHarness(harness)
-  chooseComposerModel(
-    harness === view.target.harness
-      ? view.target
-      : { kind: "new", harness, cwd: view.target.cwd },
-    model
-  )
+  chooseComposerModel(harnessTarget(view, harness), model)
+}
+
+/**
+ * ←/→ on a model's row: its reasoning a level down or up, the model first made the composer's when it isn't (moving
+ * the composer to its harness as choosing it would). False when the model has no level that way, so the menu keeps the
+ * key (in a harness's list, ArrowLeft then closes it).
+ */
+function stepHarnessModel(view: ComposerSettingsView, harness: string, model: string, step: -1 | 1, profile: HarnessProfile | undefined): boolean {
+  const stepped = stepComposerReasoning(harnessTarget(view, harness), model, step, profile)
+  if (stepped && harness !== view.target.harness) setComposerHarness(harness)
+  return stepped
+}
+
+/** A row's ←/→, as `stepHarnessModel` takes them: the key held from the menu only when it changed something. */
+function reasoningKeys(step: (by: -1 | 1) => boolean) {
+  return (event: ReactKeyboardEvent) => {
+    if ((event.key !== "ArrowLeft" && event.key !== "ArrowRight") || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+    if (!step(event.key === "ArrowRight" ? 1 : -1)) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
 }
 
 /* --------------------------------------------------------- your models */
@@ -219,7 +243,15 @@ function YourModelRows({ view }: { view: ComposerSettingsView }) {
   const listed = current ? listedModel(list, harness, current) : undefined
   return (
     <>
-      <MenuLabel>Your models</MenuLabel>
+      <MenuLabel>
+        <span className="flex items-center gap-2">
+          <span className="flex-1">Your models</span>
+          <span data-effort-keys className="flex items-center gap-1 font-normal">
+            <Keys keys={["←", "→"]} />
+            effort
+          </span>
+        </span>
+      </MenuLabel>
       {rows.map((row) => (
         <YourModelRow
           key={`${row.entry.harness}:${row.entry.model ?? ""}`}
@@ -227,6 +259,7 @@ function YourModelRows({ view }: { view: ComposerSettingsView }) {
           cwd={view.target.cwd}
           current={row.entry.harness === harness ? current : undefined}
           effort={row.entry.harness === harness ? currentEffort(view) : undefined}
+          onStep={(model, step, profile) => stepHarnessModel(view, row.entry.harness, model, step, profile)}
           onChoose={() => {
             const ready = readyModel(row.entry, view.target.cwd)
             if (!ready) return
@@ -262,6 +295,7 @@ function YourModelRow({
   cwd,
   current,
   effort,
+  onStep,
   onChoose,
 }: {
   row: ListedRow
@@ -269,6 +303,8 @@ function YourModelRow({
   /** The composer's model, when it's on this row's harness. */
   current: string | undefined
   effort?: string
+  /** ←/→: the row's model's reasoning a level down or up; false when nothing changed. */
+  onStep(model: string, step: -1 | 1, profile: HarnessProfile | undefined): boolean
   onChoose(): void
 }) {
   useHarnessIdentity()
@@ -277,15 +313,24 @@ function YourModelRow({
   const availability = rowAvailability(entry, profile)
   const label = availability.label
   const active = current !== undefined && availability.kind === "ready" && availability.model === current
+  const model = availability.kind === "ready" ? availability.model : undefined
   return (
-    <MenuItem onSelect={onChoose} title={availability.kind === "ready" ? undefined : availability.reason} className="group/listed">
+    <MenuItem
+      onSelect={onChoose}
+      onKeyDown={reasoningKeys((step) => model !== undefined && onStep(model, step, profile))}
+      data-your-model={model}
+      data-active={active || undefined}
+      title={availability.kind === "ready" ? undefined : availability.reason}
+      className="group/listed"
+    >
       <HarnessIcon harness={entry.harness} className="size-3.5" />
       <span className={cn("min-w-0 truncate", active ? "font-medium text-foreground" : "text-foreground/90")}>
         {label}
       </span>
-      <span className="min-w-0 flex-1 truncate text-label text-faint">
+      <span data-row-effort={(active && effort) || undefined} className="min-w-0 flex-1 truncate text-label text-faint">
         {availability.kind === "ready" ? ((active && effort) || harnessLabel(entry.harness)) : availability.kind === "loading" ? "Checking…" : "Unavailable"}
       </span>
+      {model !== undefined ? <ModelReadings harness={entry.harness} model={{ id: model, label }} /> : null}
       {entry.model !== undefined ? (
         <button
           type="button"
@@ -411,7 +456,9 @@ function HarnessModels({
         profile={view.profile}
         failure={view.error}
         selected={active ? view.model?.id : undefined}
+        effort={active ? currentEffort(view) : undefined}
         onChoose={(model) => chooseHarnessModel(composer, harness, model)}
+        onStep={(model, step) => stepHarnessModel(composer, harness, model, step, view.profile)}
       />
       <ModelOptionRows choice={composerChoice(view)} />
     </>
@@ -434,16 +481,22 @@ export function ModelList({
   profile,
   failure: loadFailure,
   selected,
+  effort,
   named = true,
   onChoose,
+  onStep,
 }: {
   harness: string
   profile: HarnessProfile | undefined
   failure?: string
   selected: string | undefined
+  /** The selected model's reasoning, said on its row. */
+  effort?: string
   /** Heads a short list with the harness's name; off where the menu already says whose models these are. */
   named?: boolean
   onChoose(model: string): void
+  /** ←/→ on a row: its model's reasoning a level down or up; false when nothing changed. Without it the keys are the menu's. */
+  onStep?(model: string, step: -1 | 1): boolean
 }) {
   useHarnessIdentity()
   const [query, setQuery] = useState("")
@@ -511,7 +564,7 @@ export function ModelList({
   return (
     <>
       {searchable ? (
-        <div className="shrink-0 px-1 pt-1 pb-1.5">
+        <div className="flex shrink-0 items-center gap-2 px-1 pt-1 pb-1.5">
           <input
             ref={search}
             value={query}
@@ -530,11 +583,17 @@ export function ModelList({
               } else if (event.key.length === 1 || event.key === "Backspace") event.stopPropagation()
             }}
             placeholder={`Search ${harnessLabel(harness)} models`}
-            className="h-7 w-full bg-raised px-2 text-ui placeholder:text-faint focus:outline-none"
+            className="h-7 min-w-0 flex-1 bg-raised px-2 text-ui placeholder:text-faint focus:outline-none"
           />
+          <HarnessQuota harness={harness} />
         </div>
       ) : named ? (
-        <MenuLabel>{harnessLabel(harness)}</MenuLabel>
+        <MenuLabel>
+          <span className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate">{harnessLabel(harness)}</span>
+            <HarnessQuota harness={harness} />
+          </span>
+        </MenuLabel>
       ) : null}
       {failure ? <p className="px-2 pb-1.5 text-label text-caution">{failure}</p> : null}
       <div ref={list} data-model-list="" style={floor ? { minHeight: floor } : undefined} className="max-h-[22rem] min-h-16 overflow-y-auto overscroll-contain">
@@ -546,8 +605,10 @@ export function ModelList({
               model={model}
               harness={harness}
               selected={selected === model.id}
+              effort={selected === model.id ? effort : undefined}
               listed={listed}
               onChoose={() => onChoose(model.id)}
+              onStep={onStep && ((step) => onStep(model.id, step))}
               onPin={() => (listed === "pinned" ? unpinModel({ harness, model: model.id }) : pinModel(harness, model.id))}
             />
           )
@@ -584,15 +645,19 @@ function ModelRow({
   model,
   harness,
   selected,
+  effort,
   listed,
   onChoose,
+  onStep,
   onPin,
 }: {
   model: HarnessModel
   harness: string
   selected: boolean
+  effort?: string
   listed: "pinned" | "default" | undefined
   onChoose(): void
+  onStep?(step: -1 | 1): boolean
   onPin(): void
 }) {
   const pinned = listed !== undefined
@@ -602,17 +667,23 @@ function ModelRow({
       role="menuitemradio"
       aria-checked={selected}
       onSelect={onChoose}
+      onKeyDown={onStep && !model.unavailable ? reasoningKeys(onStep) : undefined}
+      data-model-row={model.id}
       disabled={Boolean(model.unavailable)}
       data-model-unavailable={model.unavailable ? "" : undefined}
       title={model.unavailable}
       className="group/model py-1.5"
     >
       <span className="min-w-0 flex-1">
-        <span className={cn("block truncate", selected ? "font-medium text-foreground" : "text-foreground/90")}>
-          {model.label}
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className={cn("truncate", selected ? "font-medium text-foreground" : "text-foreground/90")}>
+            {model.label}
+          </span>
+          {effort ? <span data-row-effort={effort} className="shrink-0 text-label text-faint">{effort}</span> : null}
         </span>
         {note ? <span className="block truncate text-label text-faint">{note}</span> : null}
       </span>
+      {model.unavailable ? null : <ModelReadings harness={harness} model={model} scopedOnly />}
       {model.contextWindow ? (
         <span className="shrink-0 text-label text-faint tabular">
           {formatTokens(model.contextWindow)}
@@ -637,6 +708,64 @@ function ModelRow({
       <CheckIcon className={cn("size-3.5 shrink-0", selected ? "opacity-100" : "opacity-0")} />
     </MenuItem>
   )
+}
+
+/* ------------------------------------------------------------ readings */
+
+/**
+ * Beside a model's name: how much of its plan's limit is left for it on the harness's account in use (Settings › Usage
+ * reads the same windows), and how dear it is on one scale across harnesses. Faint, and in the warning hue only once
+ * the limit is nearly spent. Nothing for a reading Mako doesn't have.
+ */
+function ModelReadings({ harness, model, scopedOnly = false }: {
+  harness: string
+  model: { id: string; label: string }
+  /** In one harness's list, whose heading says the account's room once: only a limit of this model's own. */
+  scopedOnly?: boolean
+}) {
+  const usage = useActiveUsage(harness)
+  // Read as the menu opens; it opens afresh each time.
+  const [now] = useState(() => Date.now())
+  const reading = modelQuota(usage, model, now)
+  const quota = scopedOnly && reading?.window.scope === undefined ? undefined : reading
+  const price = modelPrice(model.id)
+  if (!quota && !price) return null
+  return (
+    <span className="flex shrink-0 items-center gap-2 text-label">
+      {quota ? <QuotaText quota={quota} now={now} /> : null}
+      {price ? (
+        <span data-model-price={price.tier} title={price.title} aria-label={`Price ${price.tier} of 4`} className="tabular text-faint">
+          {"$".repeat(price.tier)}
+          <span aria-hidden className="text-faint/35">{"$".repeat(4 - price.tier)}</span>
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
+/** What the harness's account in use last read of its limits. */
+function useActiveUsage(harness: string) {
+  return useAccounts((state) => {
+    const account = state.accounts.find((entry) => entry.harness === harness && entry.active && !entry.missing)
+    return account ? state.usage[usageKey(account.harness, account.name)] : undefined
+  })
+}
+
+function QuotaText({ quota, now }: { quota: ModelQuota; now: number }) {
+  const words = quotaWords(quota, now)
+  return (
+    <span data-model-quota={quota.kind} title={words.title} className={cn("tabular", quotaLow(quota) ? "text-caution" : "text-faint")}>
+      {words.text}
+    </span>
+  )
+}
+
+/** A harness's list says the room its account has once, at its head, rather than on every row. */
+function HarnessQuota({ harness }: { harness: string }) {
+  const usage = useActiveUsage(harness)
+  const [now] = useState(() => Date.now())
+  const quota = accountQuota(usage, now)
+  return quota ? <span data-harness-quota className="shrink-0 text-label font-normal"><QuotaText quota={quota} now={now} /></span> : null
 }
 
 /* ------------------------------------------------------------- options */
