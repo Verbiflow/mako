@@ -11,3 +11,9 @@ export const conversationsLoad = [
   () => Promise.all([import("./agents.js"), import("./cloud-conversations.js")]),
   () => import("./index.js"),
 ] as const
+
+/**
+ * Every saved journal's listing, read on worker threads (`listJournalsAhead`): the composition root begins it as the
+ * core's modules start to load, and the conversations take it once they open.
+ */
+export const listJournalsAhead = async (root: string) => (await import("./journal-listing.js")).listJournalsAhead(root)

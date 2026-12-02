@@ -13,6 +13,7 @@ import type { PullRequestListing } from "../contracts/pull-request-search.js"
 import type { PullReading } from "../contracts/pull-waits.js"
 import type { WorktreeBranchPull, WorktreePull } from "../contracts/thread-worktrees.js"
 import { MERGE_METHODS, type MergeMethod } from "../contracts/git-actions.js"
+import type { BranchPull } from "./pull-request-credit.js"
 import { commonDirOf, type Git } from "@mako/git"
 import { z } from "zod"
 
@@ -592,6 +593,17 @@ export async function listPulls(
     parseRawPullList
   )
   return raw ? raw.map(toPull) : []
+}
+
+const BranchPullsResponse = z.array(z.object({ number: z.number(), body: z.string().nullable(), created_at: z.string(), updated_at: z.string() }))
+
+/**
+ * The open pull requests from `branch` of the folder's repository, read from GitHub now over REST: never a reading
+ * kept for a minute, which could predate one an agent opened seconds ago.
+ */
+export async function openPullsFrom(cwd: string, branch: string): Promise<BranchPull[]> {
+  const output = await directGh(cwd, ["api", `repos/{owner}/{repo}/pulls?state=open&head={owner}:${encodeURIComponent(branch)}&per_page=10`])
+  return BranchPullsResponse.parse(JSON.parse(output)).map((pull) => ({ number: pull.number, body: pull.body ?? "", createdAt: pull.created_at, updatedAt: pull.updated_at }))
 }
 
 /** Runs `gh` with arguments in a folder and returns what it printed; a test hands in its own. */

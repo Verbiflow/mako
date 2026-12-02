@@ -19,6 +19,11 @@ function agentTeamsEnv(options: Parameters<NativeRunner["resume"]>[2]): Record<s
   return value === true || value === false ? { [AGENT_TEAMS]: value ? "1" : "0" } : undefined
 }
 
+/** As `sdk-options.ts` hands the SDK's: Mako credits itself on agents' commits and pull requests, so Claude Code adds no credit of its own. */
+function commandSettings(fast: boolean | undefined): string {
+  return JSON.stringify({ attribution: { commit: "", pr: "", sessionUrl: false }, includeCoAuthoredBy: false, ...fast !== undefined && { fastMode: fast } })
+}
+
 function withEnv(command: NativeCommand, env: Record<string, string> | undefined): NativeCommand {
   if (env) command.env = env
   return command
@@ -34,7 +39,7 @@ function freshCommand(prompt: string, options: Parameters<NativeRunner["fresh"]>
         "--dangerously-skip-permissions",
         ...(tuning.model ? ["--model", tuning.model] : []),
         ...(tuning.effort ? ["--effort", tuning.effort] : []),
-        ...(tuning.fast !== undefined ? ["--settings", JSON.stringify({ fastMode: tuning.fast })] : []),
+        "--settings", commandSettings(tuning.fast),
       ],
       prompt: { text: prompt },
     },
@@ -62,7 +67,7 @@ export const claudeNativeRunner: NativeRunner = {
           "--dangerously-skip-permissions",
           ...(tuning.model ? ["--model", tuning.model] : []),
           ...(tuning.effort ? ["--effort", tuning.effort] : []),
-          ...(tuning.fast !== undefined ? ["--settings", JSON.stringify({ fastMode: tuning.fast })] : []),
+          "--settings", commandSettings(tuning.fast),
         ],
         prompt: { text: prompt },
       },

@@ -303,6 +303,31 @@ async function sharedChildAndCrash(): Promise<void> {
 
 }
 
+/**
+ * A child started ahead of its first watch (`warm`, as the host starts beside its core's load) is the one that watch
+ * takes, not a second; one no watch came for holds nothing open.
+ */
+async function warmedChild(): Promise<void> {
+  const home = caseFolder("warm")
+  const kept = join(home, "kept")
+  mkdirSync(kept)
+  const readings = new WatchReadings()
+  const backend = childBackend(undefined, readings)
+  // An earlier case's child may still be letting go.
+  const earlier = new Set(watcherChildren())
+  const own = () => watcherChildren().filter((pid) => !earlier.has(pid))
+  backend.warm()
+  await until("the child starts ahead of any watch", () => own().length === 1, 15_000)
+  const [ahead] = own()
+  backend.warm()
+  const watch = recorder()
+  const subscription = await backend(kept, [], watch.listener)
+  assert.deepEqual(own(), [ahead], "the first watch takes the child started ahead")
+  assert.equal(readings.reading().starts.first, 1, "started once")
+  await drained(kept, watch)
+  await subscription.unsubscribe()
+}
+
 /** A canary heard late mutes nothing and restarts nothing, and the watch is told it's late. */
 async function lateCanary(): Promise<void> {
   // Late isn't silent: a canary heard 8 s late, as a degraded fseventsd
@@ -486,7 +511,7 @@ async function deadRootBeside(): Promise<void> {
 
 // Each case on its own folders and children, so CI can run them on separate shards (`CASES`, scripts/lib/cases.ts).
 try {
-  await runCases([historyReaderTermination, historyKeptBetweenTurns, markBesideDaemonLook, sharedChildAndCrash, lateCanary, silentCanary, degradedFseventsd, deadRootBeside])
+  await runCases([historyReaderTermination, historyKeptBetweenTurns, markBesideDaemonLook, sharedChildAndCrash, warmedChild, lateCanary, silentCanary, degradedFseventsd, deadRootBeside])
   // Only something else holding this process open lets an unref'd timer fire.
   setTimeout(() => {
     console.error("the watcher child still holds the process open with no watch left")

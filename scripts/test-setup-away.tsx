@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { Grant, LeaseEvent, SourceAsk } from "@mako/protocol/borrow"
 import { partSummary, rowAction, type SetupAsk, type SetupView } from "@mako/host/contracts/setup"
 import { PhoneSetup, SetupPage, ThreadSetup } from "@/components/setup/setup-page"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { AskRow } from "@/components/setup/setup-parts"
 import { ZodError } from "zod"
 import { allAsks, readFailure, readSetup, setSetupDrafter, setSetupSource, setupAskCard, setupDrafter, setupStore } from "@/state/setup"
@@ -81,7 +82,7 @@ await readSetup("shop")
 assert.match(renderToStaticMarkup(<SetupPage folder="shop" />), /data-setup-page=/, "the desk's form draws on the account broker's source")
 
 // The laptop's right rail has a Setup row, which opens Setup's layer.
-assert.match(renderToStaticMarkup(<SetupRailRow open={false} conversation="c-1" />), /data-surface-id="setup"/, "the laptop browser's rail has a Setup row")
+assert.match(renderToStaticMarkup(<TooltipProvider><SetupRailRow open={false} conversation="c-1" /></TooltipProvider>), /data-surface-id="setup"/, "the laptop browser's rail has a Setup row")
 openSetup()
 assert.equal(setupOpenStore.get().open, true)
 closeSetup()
@@ -150,7 +151,8 @@ assert.equal(partSummary({ part: "code", rows: [] }, NOW).line, "Nothing yet", "
 const awayNotes = (html: string) => html.split("data-setup-away-note").length - 1
 assert.equal(awayNotes(renderToStaticMarkup(<SetupPage folder="shop" />)), 1, "Settings › Setup, and the laptop browser's page")
 assert.equal(awayNotes(renderToStaticMarkup(<PhoneSetup folder="shop" />)), 1, "the phone")
-assert.equal(awayNotes(renderToStaticMarkup(<ThreadSetup folder="shop" thread="t-1" elsewhere="a cloud machine" />)), 1, "the laptop browser's rail")
+// The rail's header names its controls in tooltips, which the desk and the laptop browser provide.
+assert.equal(awayNotes(renderToStaticMarkup(<TooltipProvider><ThreadSetup folder="shop" thread="t-1" elsewhere="a cloud machine" /></TooltipProvider>)), 1, "the laptop browser's rail")
 assert.match(renderToStaticMarkup(<SetupPage folder="shop" />), /What each place has for shop/, "and the page names its project")
 
 // The phone names the asking Thread as the account lists it, aged from when it asked.
@@ -178,7 +180,7 @@ assert.match(failedPhone, /data-setup-failed/)
 assert.match(failedPhone, /Setup couldn(&#x27;|')t be read\. The account didn(&#x27;|')t answer\./)
 assert.match(failedPhone, /Try again/)
 assert.ok(failedPhone.split("Try again")[0]!.includes(ASK_TOUCH), "Try again is as tall as the answers under a finger")
-for (const surface of [<SetupPage folder="gone" />, <ThreadSetup folder="gone" thread="t-1" elsewhere={undefined} />]) assert.match(renderToStaticMarkup(surface), /Try again/)
+for (const surface of [<SetupPage folder="gone" />, <TooltipProvider><ThreadSetup folder="gone" thread="t-1" elsewhere={undefined} /></TooltipProvider>]) assert.match(renderToStaticMarkup(surface), /Try again/)
 
 // 4. An ask a project's two folders hold is one ask, in the Inbox and to answer.
 setSetupSource(undefined)

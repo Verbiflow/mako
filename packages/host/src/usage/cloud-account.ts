@@ -98,7 +98,7 @@ import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudCarriedFileSchema, type CloudCarriedFile } from "../contracts/cloud-carried-files.js"
 import { VARIABLES_PATHS, VariablePutAnswerSchema, VariableRemoveAnswerSchema, VariablesAnswerSchema, VariablesLocalAnswerSchema, VariablesTakenSchema, type VariableListing, type VariablePut, type VariableScope, type VariablesAnswer, type VariablesTaken } from "@mako/protocol/variables"
 import { GitHubTokenAnswerSchema, GitHubTokenListingSchema, type GitHubTokenListing } from "../contracts/github-person.js"
-import { CLOUD_ACCESS_UNAVAILABLE, CloudAccessAnswerSchema, CloudAccessProjectSchema, CloudAccessTestSchema, CloudTargetInputSchema, type CloudAccessAnswer, type CloudAccessProject, type CloudAccessTest, type CloudKind, type CloudTargetInput } from "../contracts/cloud-access.js"
+import { CLOUD_ACCESS_UNAVAILABLE, CloudAccessAnswerSchema, CloudAccessTestSchema, CloudConnectionInputSchema, CloudConnectionSchema, type CloudAccessAnswer, type CloudAccessTest, type CloudConnection, type CloudConnectionInput } from "../contracts/cloud-access.js"
 import { GitHubAuthorshipSchema, type CommitAuthor, type GitHubAuthorship } from "../contracts/github-authorship.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { SignInHoldersSchema, type SignInHolders } from "../contracts/sign-in-holders.js"
@@ -762,6 +762,16 @@ export class CloudAccounts {
   }
 
   /**
+   * The version of each harness this device runs, for a Thread started in the cloud to run there (`RuntimePins.suggest`):
+   * the account keeps each device's, and gives a machine the newest said for each harness with its sign-in. False from
+   * a cloud that doesn't keep them.
+   */
+  async putHarnessVersions(versions: Record<string, string | null>): Promise<boolean> {
+    const response = await this.#call("harness-versions.save", "PUT", `${this.#accountPath()}/harness-versions`, { versions }, false, [404])
+    return response.status !== 404
+  }
+
+  /**
    * What the account's broker holds for this person: its standing grants, live leases, lease log since `since`, and the
    * asks waiting on this device as a source, each parsed by the open contract. Null from a cloud without a broker yet.
    */
@@ -1149,33 +1159,39 @@ export class CloudAccounts {
   }
 
   /**
-   * The account's cloud access (`cloud-access.ts`): every project with a target, or only `repository`
-   * (`https://github.com/<owner>/<repo>`), whose targets may be none. A cloud that doesn't know the route yet issues
-   * no cloud logins, which is said as such and not as a failure.
+   * The account's cloud access (`cloud-access.ts`): its issuer and every connection. A cloud that doesn't know the
+   * route yet issues no cloud logins, which is said as such and not as a failure.
    */
-  async cloudAccess(repository?: string): Promise<CloudAccessAnswer> {
-    const query = repository ? `?repository=${encodeURIComponent(CloudRepositorySchema.parse({ url: repository }).url)}` : ""
-    const response = await this.#call("cloud-access.read", "GET", `${this.#accountPath()}/cloud-access${query}`, undefined, false, [404])
+  async cloudAccess(): Promise<CloudAccessAnswer> {
+    const response = await this.#call("cloud-access.read", "GET", `${this.#accountPath()}/cloud-access`, undefined, false, [404])
     return response.status === 404 ? CLOUD_ACCESS_UNAVAILABLE : CloudAccessAnswerSchema.parse(await response.json())
   }
 
-  /** Sets one cloud's target for a project, replacing the one it had; the cloud's refusal is said in its words. */
-  async saveCloudAccess(repository: string, target: CloudTargetInput): Promise<CloudAccessProject> {
-    const body = { repository: CloudRepositorySchema.parse({ url: repository }).url, target: CloudTargetInputSchema.parse(target) }
-    const response = await this.#call("cloud-access.save", "PUT", `${this.#accountPath()}/cloud-access`, body)
-    return CloudAccessProjectSchema.parse(await response.json())
+  /** Connects a cloud for the account, or the Threads its scope names; the cloud's refusal is said in its words. */
+  async connectCloudAccess(target: CloudConnectionInput): Promise<CloudConnection> {
+    const response = await this.#call("cloud-access.connect", "POST", `${this.#accountPath()}/cloud-access`, { target: CloudConnectionInputSchema.parse(target) })
+    return CloudConnectionSchema.parse(await response.json())
   }
 
-  /** Removes one cloud's target: new tokens stop within minutes, and what a machine already holds lapses within the hour. */
-  async removeCloudAccess(repository: string, kind: CloudKind): Promise<void> {
-    const url = CloudRepositorySchema.parse({ url: repository }).url
-    await this.#call("cloud-access.remove", "DELETE", `${this.#accountPath()}/cloud-access?repository=${encodeURIComponent(url)}&kind=${encodeURIComponent(kind)}`)
+  /** Changes one connection in place: its role or identity, and who may use it. */
+  async saveCloudAccess(id: string, target: CloudConnectionInput): Promise<CloudConnection> {
+    const response = await this.#call("cloud-access.save", "PUT", `${this.#accountPath()}/cloud-access/${encodeURIComponent(id)}`, { target: CloudConnectionInputSchema.parse(target) })
+    return CloudConnectionSchema.parse(await response.json())
   }
 
-  /** Signs in to the cloud once as a test Thread of the project would, and says who it was or the cloud's refusal. */
-  async testCloudAccess(repository: string, kind: CloudKind): Promise<CloudAccessTest> {
-    const body = { repository: CloudRepositorySchema.parse({ url: repository }).url, kind }
-    const response = await this.#call("cloud-access.test", "POST", `${this.#accountPath()}/cloud-access/test`, body)
+  /** Removes one connection: new tokens stop within minutes, and what a machine already holds lapses within the hour. */
+  async removeCloudAccess(id: string): Promise<void> {
+    await this.#call("cloud-access.remove", "DELETE", `${this.#accountPath()}/cloud-access/${encodeURIComponent(id)}`)
+  }
+
+  /**
+   * Signs in to the cloud once as a test Thread would (of `repository`, a project of the person's, when named), and
+   * says who it was or the cloud's refusal.
+   */
+  async testCloudAccess(id: string, repository?: string): Promise<CloudAccessTest> {
+    const body: Record<string, string> = {}
+    if (repository) body.repository = CloudRepositorySchema.parse({ url: repository }).url
+    const response = await this.#call("cloud-access.test", "POST", `${this.#accountPath()}/cloud-access/${encodeURIComponent(id)}/test`, body)
     return CloudAccessTestSchema.parse(await response.json())
   }
 

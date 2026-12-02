@@ -231,7 +231,8 @@
   --container-dialog: 544px;
 
   /*
-   * Three UI type sizes, no more: label for metadata, ui for everything you
+   * Four UI type sizes, no more: label for metadata and chrome, row for the
+   * dense rows of the right rail's panels, ui for everything else you
    * interact with, title for the few real headings. Prose and code have
    * their own voices in .mako-prose. Tracking flips sign at small sizes —
    * optical compensation, not styling.
@@ -239,6 +240,9 @@
   --text-label: 12px;
   --text-label--line-height: 16px;
   --text-label--letter-spacing: 0.05px;
+  --text-row: 13px;
+  --text-row--line-height: 18px;
+  --text-row--letter-spacing: -0.02px;
   --text-code: var(--diffs-font-size);
   --text-ui: 14px;
   --text-ui--line-height: 20px;

@@ -1,5 +1,6 @@
 import { cloudFinLimits } from "./fin-capacity.js"
-import type { HeldValue } from "../base/variable-values.js"
+import type { HeldRedaction } from "@mako/sessions/held-redaction"
+import { redactHeld } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
 import { SnapshotSettlementReader } from "./live-journal.js"
@@ -25,11 +26,11 @@ import type { SessionSettings } from "@mako/sessions/settings"
 import type { HostEnvironment } from "../base/host-environment.js"
 import type { HostMethods } from "../transport/index.js"
 import type { MethodTable } from "../base/methods.js"
-import { hostWarn } from "../base/host-log.js"
-import { CommitAttribution } from "../git/index.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
+import { CommitAttribution, editPull, openPullsFrom, PullRequestCredit } from "../git/index.js"
 import { WorktreeThreadState } from "./worktree-thread-state.js"
 import { LiveConversations } from "./live-conversations.js"
-import { listJournals } from "./live-records.js"
+import { listJournals, type ListedJournal } from "./live-records.js"
 import type { Dependencies as LiveDependencies } from "./live-runtime.js"
 import { NativeRequests } from "./native-requests.js"
 import { SharedConversations, type ConversationRoutingResult } from "./shared-conversations.js"
@@ -113,6 +114,7 @@ export { callThreadOf } from "./live-runtime.js"
 export { makoNote } from "./mako-note.js"
 export { OwnerFiles } from "./owner-files.js"
 export { CheckoutRepositories, ListedRepositories } from "./listed-repositories.js"
+export type { ListedJournal } from "./live-records.js"
 export { CloudMoves, namedUuid } from "./cloud-moves.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
@@ -175,12 +177,19 @@ export interface Conversations {
   /** An automation's `to`, applied as a run starts (`AutomationRoutes`); with the Apexes. */
   automationRoutes?: AutomationRoutes
   native: NativeRequests
+  /**
+   * What the last host left, taken up after the conversations open: the turns its exit cut short continued
+   * (`continueRestartedInSlices`), then its Fins resumed (`Agents.resumeInSlices`), each conversation read in first a
+   * slice at a time and after every window's own reads. Nothing waits on it to answer a window; a harness's launch
+   * waits on it (`HarnessAccounts.gateLaunches`), so none starts before what the last host left is in place.
+   */
+  resumed: Promise<void>
   continuation: ContinuationPlanner<unknown>
   /** Replies with their history as pages, for clients that page it. */
   history: LiveHistoryReader
   /** A call about a conversation another host owns is answered there. */
   route(channel: string, args: unknown[]): Promise<ConversationRoutingResult>
-  /** What names the harness, model and Thread on each agent commit and pull request (`commit-attribution.ts`). */
+  /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
   commitAttribution: CommitAttribution
   /** A harness's id as people read it, as the registry labels it. */
   harnessLabel(harness: string): string
@@ -200,8 +209,10 @@ export interface Conversations {
 }
 
 export interface ConversationsDeps {
+  /** Every saved journal's listing, read ahead on worker threads (`listJournalsAhead`); listed here when none, or one left out. */
+  journals?: Promise<ReadonlyMap<string, ListedJournal> | undefined>
   /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
-  heldValues?(): readonly HeldValue[]
+  heldRedaction?(): HeldRedaction | null
   /**
    * The harness processes this host started, each with the conversation that owns it (`ProviderChildren.processes`):
    * what a run an agent's shell started is found under where no process's environment can be read (`lineageMarked`).
@@ -334,23 +345,26 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const { catalog, memory, store } = threads
   const { host } = harnesses
   const dataRoot = environment.dataRoot
-  // Each agent commit names its harness, model and Thread (`commit-attribution.ts`).
-  const commitAttribution = new CommitAttribution({
-    root: join(dataRoot, "commit-attribution"),
-    harnessLabel: (harness) => harnessLabel(host, harness),
-    commits: (harness) => host.harnesses.get(harness)?.commits,
-    place: (conversation) => {
-      const placed = store?.journalPlacement(conversation)
-      if (!placed) return undefined
-      const apex = store?.edges().of(placed.thread)?.parent
-      return { thread: placed.thread, ...apex && { apex } }
-    },
-  })
+  // Agents' commits and pull requests credit Mako, and no harness (`commit-attribution.ts`).
+  const commitAttribution = new CommitAttribution(join(dataRoot, "commit-attribution"))
   try {
     commitAttribution.install()
   } catch (error) {
-    hostWarn("git", "Mako's commit hooks couldn't be written; agents' commits go without its trailers", { error: error instanceof Error ? error.message : String(error) })
+    hostWarn("git", "Mako's commit hooks couldn't be written; agents' commits keep whatever credit their harness gives", { error: error instanceof Error ? error.message : String(error) })
   }
+  // A pull request an agent opened or edited with its own `gh` is put right as its turn ends (`pull-request-credit.ts`).
+  const pullRequestCredit = new PullRequestCredit({
+    pushedBranch: async (cwd) => {
+      const branch = await deps.git.output(cwd, ["branch", "--show-current"]).catch(() => "")
+      if (!branch) return undefined
+      const tracking = await deps.git.output(cwd, ["for-each-ref", "--count=1", "--format=%(refname)", `refs/remotes/*/${branch}`]).catch(() => "")
+      return tracking ? branch : undefined
+    },
+    pulls: (cwd, branch) => openPullsFrom(cwd, branch),
+    edit: (cwd, number, body) => editPull(cwd, number, { body }),
+    on: () => commitAttribution.settings().on,
+    log: (message, facts) => hostLog("git", message, facts),
+  })
   // `live` is made below; the reader asks it only once a read arrives.
   const history = new LiveHistoryReader(catalog.page, catalog.entry, deps.streams === undefined ? undefined : { record: catalog.original, streams: deps.streams },
     (id) => live.held(id), (key, id) => live.coldViewReleased(key, id))
@@ -397,7 +411,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   deps.jobs.every("settled rewind snapshot budget", 60 * 60_000, async () => {
     if ((await workspaceSnapshots.budget.settings()).mode === "evict") await workspaceSnapshots.budget.run()
   }, { firstAfterMs: REWIND_BUDGET_FIRST_MS })
-  const listed = await listJournals(join(dataRoot, "conversations"))
+  const listed = await listJournals(join(dataRoot, "conversations"), await deps.journals)
   // Idle providers stay warm by this machine's memory, where the host reads it; two of them where it doesn't.
   const capacity = deps.finCapacity
   const warmProviders = capacity?.warm && capacity.look && capacity.subscribeMemoryPressure
@@ -409,7 +423,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...keepAccountsFresh({ jobs: deps.jobs, accounts: host.accounts, live: () => live }),
     agents: () => agents,
     heldModels: (harness) => harnesses.profiles.held(harness)?.models,
-    ...(deps.heldValues && { heldValues: deps.heldValues }),
+    ...(deps.heldRedaction && { heldRedaction: deps.heldRedaction }),
     ...(deps.stopping && { stopping: deps.stopping }),
     ...(deps.builds && { builds: deps.builds }),
     unattended: deps.unattended,
@@ -453,7 +467,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       deps.settled(id)
       agents?.moved(id)
     },
-    turnEnded: (id, cwd) => deps.turnEnded?.(id, cwd),
+    turnStarted: (id) => pullRequestCredit.turnStarted(id),
+    turnEnded: (id, cwd) => {
+      void pullRequestCredit.turnEnded(id, cwd)
+      deps.turnEnded?.(id, cwd)
+    },
     workMoved: (id) => deps.workMoved?.(id),
     turnLedger: deps.turnLedger,
     turnReview: deps.turnReview,
@@ -466,7 +484,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       workspaces.environments?.forLaunch(conversationId, title, cwd).then(
         (values) => {
           const session = threads.store?.journalPlacement(conversationId)?.session
-          const commits = { hooks: commitAttribution.hooks, file: commitAttribution.file(conversationId) }
+          const commits = { hooks: commitAttribution.hooks }
           return values && session ? { ...values, session, commits } : values && { ...values, commits }
         },
         (error) => {
@@ -474,7 +492,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
           return undefined
         }
       ) ?? Promise.resolve(undefined),
-    commitMaker: (conversationId, maker) => commitAttribution.note(conversationId, maker),
     controlInstructions: deps.controlInstructions,
     revokeTools: deps.revokeTools,
     suspendTools: deps.suspendTools,
@@ -505,8 +522,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   // An undo the last host died in the middle of is finished, or put back, from its saved plan.
   await live.resumeUndos().catch((error) => hostWarn("turn-undo", "an undo cut short couldn't be read", { error: error instanceof Error ? error.message : String(error) }))
-  // The turns the last host's exit cut short go on, if the person chose so, once their sessions reopen.
-  await live.continueRestartedInSlices()
   // Headless runs report to every window, and claim their session in the ledger while they run.
   const runs = new NativeRuns(host, emit, {
     admission: deps.admission,
@@ -757,7 +772,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         sessionOf: (thread) => kept?.thread(ThreadIdSchema.parse(thread))?.sessions[0],
       })
     }
-    await agents.resumeInSlices()
   }
   const native = new NativeRequests(join(dataRoot, "native-requests"), {
     read: (path) => catalog.readRef(path),
@@ -799,10 +813,22 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     fin: (thread) => agents?.finishedThreadAt(thread),
     busy: (id) => live.atWork(id) || Boolean(live.held(id)?.requests.some(request => request.status === "queued" || request.status === "held" || request.status === "dispatching")),
   }) : undefined
+  // What the last host left is taken up once the conversations are open, not before: read in as the host started, 45
+  // Fins' journals kept every window waiting 12 s for the core (2026-12-02). The turns its exit cut short go on, if the
+  // person chose so, once their sessions reopen; then its Fins resume.
+  const resumer = agents
+  const resumed = (async () => {
+    const began = performance.now()
+    await live.continueRestartedInSlices()
+    const continued = performance.now()
+    await resumer?.resumeInSlices()
+    hostLog("agents", "what the last host left taken up", { continuedMs: Math.round(continued - began), resumedMs: Math.round(performance.now() - continued) })
+  })().catch((error: Error) => hostWarn("agents", "what the last host left wasn't taken up", { error: error.message }))
   return {
     snapshotBudget: workspaceSnapshots.budget,
     commitAttribution,
     live,
+    resumed,
     finishedThreadAt: (thread) => retirementThreads?.finished(thread),
     scratchQuietSince: (thread) => retirementThreads?.quietSince(thread),
     continueOn,
@@ -849,6 +875,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 export interface ConversationMethodsDeps {
   /** Another device's call on its Fins here, held to the grant this device gave its Apex (`declareAgentMethods`). */
   agentCallTrust?: AgentCallTrust
+  /** The values this host holds or held, hidden in what an agent writes through Mako's tools (`redactHeld`). */
+  heldRedaction?(): HeldRedaction | null
   /** Whether a resolved path is a copy Mako kept of a file this conversation's records name (`ConversationMedia.kept`). */
   keptMedia?: (conversation: string, real: string) => Promise<boolean>
   conversations: Conversations
@@ -903,7 +931,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     conversations.snapshotBudget.changed()
     return conversations.snapshotBudget.preview()
   })
-  declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust)
+  declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust, (value) => redactHeld(value, deps.heldRedaction?.()))
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
   declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))

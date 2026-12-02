@@ -79,6 +79,56 @@ const options: Pick<HarnessCheckOptions, "writers" | "installed" | "updates"> = 
   assert.equal(aheadRefusal(check.ahead, label), "The cloud runs Codex 0.164.0 and Claude Code 2.1.310, older than the Codex 0.165.0 and Claude Code 2.1.320 that wrote this Thread here, so it can't pick up there yet. It can move once the cloud runs those or newer.")
 }
 
+// Within the span the harness proved interchangeable, the cloud's older build takes what a newer one wrote here, and
+// this Mac's older build takes what the cloud's writes: nothing is ahead or behind.
+{
+  const span = { from: "0.159.0", through: "0.165.0" }
+  const check = weighHarnesses(cloud, [{ harness: "codex", path: "/codex/newer.jsonl" }], {
+    ...options,
+    installed: (harness) => (harness === "codex" ? { version: "0.165.0", offer: npm("codex"), interchangeable: span } : options.installed(harness)),
+  })
+  assert.deepEqual(check, { kind: "known", image: cloud.image, ahead: [], behind: [] }, "Codex 0.165.0 wrote it here and the cloud runs 0.164.0, both within the span")
+  const older = weighHarnesses(cloud, [{ harness: "codex", path: "/codex/new.jsonl" }], {
+    ...options,
+    installed: (harness) => (harness === "codex" ? { version: "0.159.3", offer: npm("codex"), interchangeable: span } : options.installed(harness)),
+  })
+  assert.deepEqual(older, { kind: "known", image: cloud.image, ahead: [], behind: [] }, "this Mac's 0.159.3 takes what the cloud's 0.164.0 writes")
+  const outside = weighHarnesses(cloud, [{ harness: "codex", path: "/codex/new.jsonl" }], {
+    ...options,
+    installed: (harness) => (harness === "codex" ? { version: "0.159.3", offer: npm("codex"), interchangeable: { from: "0.160.0", through: "0.165.0" } } : options.installed(harness)),
+  })
+  assert.equal(outside.kind === "known" && outside.behind[0]?.here, "0.159.3", "below the span, the way back still needs the update")
+}
+
+// A harness whose build the cloud's machines install (`follows`) runs this Mac's own version there: neither ahead nor
+// behind. One they can't run (older than Mako speaks, or a build its vendor withdrew) is weighed as any other, before
+// the move, with the update that brings it back.
+{
+  const following = { ...cloud, follows: ["codex", "devin", "opencode"] }
+  const threadOf = [{ harness: "codex", path: "/codex/newer.jsonl" }, { harness: "devin", path: "/devin/s1" }, { harness: "opencode", path: "/opencode/s1" }, { harness: "grok", path: "/grok/s1" }]
+  const all = weighHarnesses(following, threadOf, { ...options, installed: (harness) => (harness === "codex" ? { version: "0.165.0", offer: npm("codex") } : options.installed(harness)) })
+  assert.deepEqual(all.kind === "known" && [all.ahead, all.behind.map((each) => each.harness)], [[], ["grok"]], "Codex written past the cloud's, and Devin and OpenCode older than its, all run this Mac's builds there; Grok isn't followed")
+  const withdrawn = weighHarnesses(following, threadOf, { ...options, followed: new Set(["codex", "opencode"]) })
+  assert.deepEqual(withdrawn.kind === "known" && withdrawn.behind.map((each) => each.harness), ["devin", "grok"], "a Devin build the cloud can't install is said before the move")
+}
+{
+  const asks: string[] = []
+  const check = new HarnessCheck({
+    ...options,
+    account: () => ({ cloudHarnesses: async () => ({ ...cloud, follows: ["devin", "opencode"] }) }),
+    reread: async () => undefined,
+    label: (harness) => harness,
+    followable: async (harness, version) => {
+      asks.push(`${harness} ${version}`)
+      return harness !== "devin"
+    },
+  })
+  const checked = await check.check([{ harness: "devin", path: "/devin/s1" }, { harness: "opencode", path: "/opencode/s1" }])
+  assert.deepEqual(checked.kind === "known" && checked.behind.map((each) => each.harness), ["devin"])
+  assert.deepEqual(asks.sort(), ["devin 3000.10.23", "opencode 2.0.1"], "each followed harness asked once, by this Mac's version")
+  assert.deepEqual(await check.follows(), ["devin", "opencode"])
+}
+
 // What blocks nothing: the same version both sides, a version here that can't be read, a harness the cloud doesn't
 // name, a Session whose writer nothing names (the arrival weighs that, knowing its install's age), and a Thread in
 // the cloud, which has no path here.

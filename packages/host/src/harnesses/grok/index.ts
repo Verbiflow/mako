@@ -23,6 +23,7 @@ import {
 } from "../../base/executable.js"
 import { grokPresentation } from "./presentation.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { grokRuntimeKit } from "./runtime-kit.js"
 
 /** xAI's installer, which takes a version as its argument. */
 const GROK_INSTALLER = "https://x.ai/cli/install.sh"
@@ -33,7 +34,6 @@ export const installGrok: ProviderModule = (host, context) => {
   installHarness(host, {
     provider: "grok",
     presentation: grokPresentation,
-    commits: { signs: false, name: "Grok", email: "grok@agents.mako.invalid" },
     diagnostics: { sdk: "@agentclientprotocol/sdk" },
     usage: {
       context: implemented("The main agent's last call, from each `response_completed`."),
@@ -94,6 +94,7 @@ export const installGrok: ProviderModule = (host, context) => {
       npmPackage: "@xai-official/grok",
       updateEnvironment: grokUpdateEnvironment,
       versions: GROK_VERSIONS,
+      runtimeKit: grokRuntimeKit,
       native: {
         label: "Update Grok",
         args: ["update"],

@@ -205,6 +205,8 @@ export class RuntimeUpdates {
   /** What each harness remembers of its installations (`ProviderUpdateSource.remembered`), by provider, as it was last told. */
   private remembered: Record<string, JsonObject> = {}
   private readonly checking = new Map<string, Promise<HarnessUpdateInfo>>()
+  /** On a cloud machine, the version each pinned harness runs there (`RuntimePins.version`). */
+  private pinned: ((harness: string) => string | undefined) | undefined
   /** The npm prefix each npm global install was last read under: where its update installs (`npmUpdate`). */
   private readonly npmRoots = new Map<string, NpmRoot>()
   private readonly updating = new Map<string, "updating" | "installing">()
@@ -324,10 +326,18 @@ export class RuntimeUpdates {
    * the person installed beside it, and only Mako's own update moves it.
    * The restore gate (`restoreGate`) weighs this against the records.
    */
+  /** On a cloud machine: the version a harness's Thread runs there, whatever else is installed (`RuntimePins.version`). */
+  pinRuntimes(pinned: (harness: string) => string | undefined): void {
+    this.pinned = pinned
+  }
+
   restoreRuntime(harness: string): RestoreRuntime {
     const sources = this.sources().filter((source) => source.provider === harness)
     const runtime = this.sessionSource(harness)
     if (!runtime) return { harness, version: null, offer: { kind: "manual" } }
+    // A cloud machine's Thread runs the build chosen for it (`RuntimePins`), whatever else is installed: the only one its sessions see.
+    const pinned = this.pinned?.(harness)
+    if (pinned !== undefined) return { harness, version: pinned, sole: true, offer: { kind: "owner", owner: "Mako" }, ...span(runtime.versions) }
     const installed = sources.filter((source) => this.updates[source.key]?.installed && this.updates[source.key]?.binary)
     // When the binary a version was read off was put there (its mtime, as the reading's signature holds it while unchanged), and whether it's the only install.
     const reading = (key: string): InstalledReading | null => {
@@ -350,11 +360,11 @@ export class RuntimeUpdates {
         const day = new Date(bundled.released).toISOString().slice(0, 10).replaceAll("-", ".")
         lines[bundled.imports] = { version: day, reader: `Mako's ${bundled.package} ${bundled.version}, published ${day}` }
       }
-      return { harness, version: runtime.versions.tested, offer: { kind: "owner", owner: "Mako" }, ...Object.keys(lines).length && { lines } }
+      return { harness, version: runtime.versions.tested, offer: { kind: "owner", owner: "Mako" }, ...Object.keys(lines).length && { lines }, ...span(runtime.versions) }
     }
     const info = this.updates[runtime.key]
     const own = reading(runtime.key)
-    const known = own ? { version: own.version, ...own.since !== undefined && { since: own.since }, ...own.sole !== undefined && { sole: own.sole } } : { version: null }
+    const known = own ? { version: own.version, ...own.since !== undefined && { since: own.since }, ...own.sole !== undefined && { sole: own.sole }, ...span(runtime.versions) } : { version: null }
     if (info?.update) return { harness, ...known, offer: { kind: "update", runtimeId: runtime.key, label: info.update.label } }
     if (info?.managedBy) return { harness, ...known, offer: { kind: "owner", owner: info.managedBy.replace(/\.app$/, "") } }
     const install = runtime.install[0]
@@ -1115,6 +1125,12 @@ export class RuntimeUpdates {
  * root comes before package managers because its installer may symlink into
  * a directory a manager also uses; among managers the real path decides.
  */
+/** A declaration's interchangeable span, as an install's reading carries it to the restore gate. */
+function span(versions: HarnessVersions | undefined): Pick<RestoreRuntime, "interchangeable"> {
+  const declared = versions?.interchangeable
+  return declared ? { interchangeable: { from: declared.from, through: declared.through } } : {}
+}
+
 /** The installed version a native restore resumes under, and how it's updated (`RuntimeUpdates.restoreRuntime`). */
 export interface RestoreRuntime {
   harness: string
@@ -1126,6 +1142,8 @@ export interface RestoreRuntime {
   sole?: boolean
   /** Other programs of the harness and their installs, for records they wrote (`WriterEvidence.line`). */
   lines?: Record<string, InstalledReading>
+  /** Versions whose records this one reads alike (`HarnessVersions.interchangeable`). */
+  interchangeable?: { from: string; through: string }
   offer: RuntimeUpdateOffer
 }
 

@@ -86,7 +86,7 @@ const delivering = new Map<string, WatchListener>()
 const treeBackend = trees.over(Object.assign(async (watched: string, _ignore: readonly string[], listener: WatchListener) => {
   delivering.set(watched, listener)
   return { unsubscribe: async () => { delivering.delete(watched) } }
-}, { recover: () => {}, paced: () => {} }))
+}, { recover: () => {}, warm: () => {}, paced: () => {} }))
 const quietListener: WatchListener = { events: () => {}, dropped: () => {}, gone: () => {}, muted: () => {} }
 const service = (runner: Git) => new ThreadWorktreeService(runner, worktreesRoot, threads, undefined, undefined, undefined, undefined, undefined, undefined, () => working(), undefined, undefined, noWatch, { shown: (path) => shown.has(path), heard: (path) => trees.covers(path) })
 

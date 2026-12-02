@@ -1,5 +1,5 @@
 import type { Git } from "@mako/git"
-import type { HeldValue } from "../base/variable-values.js"
+import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import type { Admission } from "../base/admission.js"
 import type { Foreground } from "../base/foreground.js"
 import type { HostWork } from "../base/event-loop.js"
@@ -317,7 +317,7 @@ export function launchAccount(resident: Resident, harness: string): () => string
 }
 export interface Dependencies {
   /** The person's variables' values this host holds: hidden in every update a conversation takes (`LiveEvents.take`). */
-  heldValues?(): readonly HeldValue[]
+  heldRedaction?(): HeldRedaction | null
   /** The models a harness offers as its catalog last read them; undefined while it hasn't been read. */
   heldModels?(harness: string): readonly SessionModel[] | undefined
   /** This host's start on its data root (`takeHostStart`), which its epoch carries; none, an epoch no window orders. */
@@ -361,8 +361,6 @@ export interface Dependencies {
   ): ConversationTools | undefined | Promise<ConversationTools | undefined>
   /** The Thread's values for an agent process about to start; never blocks the start when they can't be had. */
   threadEnvironment?(conversationId: string, title?: string, cwd?: string): Promise<ThreadEnvironment | undefined>
-  /** The harness and model a prompt goes on, which the conversation's next commits name (`CommitAttribution.note`). */
-  commitMaker?(conversationId: string, maker: { harness: string; model?: string }): void
   /** The Threads each conversation's Thread leads (`Agents`). */
   agents?(): ConversationChildren | undefined
   /**
@@ -406,6 +404,8 @@ export interface Dependencies {
   restoreWorktree?(id: string, cwd: string): Promise<void> | undefined
   /** The conversation changed in a way that may let a waiting move go ahead (`LiveConversations.relocation`); called on the write path. */
   settled?(conversationId: string): void
+  /** A turn began: the conversation went to running. */
+  turnStarted?(conversationId: string): void
   /** A turn ended in `cwd`, failed or stopped included. */
   turnEnded?(conversationId: string, cwd: string): void
   /** The attribution journal, which counts what each turn changed (`LiveTurnChanges`); undefined until it opens. */

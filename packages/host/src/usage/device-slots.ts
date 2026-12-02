@@ -246,10 +246,9 @@ export class DeviceSlots {
       if (running >= SLOTS_RUNNING_MAX) throw new Error(`This machine runs ${SLOTS_RUNNING_MAX} cloud Threads already.`)
       const asked = { deployment: request.deployment, key: request.key, image: request.image, size: request.size, labels: request.labels, agent: request.agent, want: "running" as const }
       // The slot kept warm for it, its agent running the same build: taken as it is, its host loaded already.
-      const spare = records.find((record) => record.want === "spare" && record.deployment === request.deployment && record.agent === request.agent && this.#running.has(record.id))
-      if (spare) {
-        const taken: SlotRecord = { ...spare, ...asked }
-        await this.#write(taken)
+      const kept = records.find((record) => record.want === "spare" && record.deployment === request.deployment && record.agent === request.agent)
+      const taken = kept && await this.#take(kept.id, asked)
+      if (taken) {
         this.#deps.log?.("a slot opened from the one kept warm", { slot: taken.id, deployment: taken.deployment, machine: taken.key.machine, generation: taken.key.generation })
         this.#spareSoon(request.deployment, request.agent)
         return this.#slotOf(taken.id, request.deployment)
@@ -379,8 +378,26 @@ export class DeviceSlots {
     }).catch((error: Error) => this.#deps.log?.("a slot couldn't be kept warm", { error: error.message }))
   }
 
+  /**
+   * The slot kept warm, made the gateway's machine in its own turn: after the start that made it, which writes its
+   * record once its agent answers. Taken before that, the start wrote it back to a spare, and a slot running a Thread
+   * went uncounted against the limit, unlisted, and open to the next machine's open. Undefined when it's no spare by
+   * then, or its agent didn't start.
+   */
+  async #take(id: string, asked: Omit<SlotRecord, "id" | "port" | "startedAt">): Promise<SlotRecord | undefined> {
+    return this.#turn(id, async () => {
+      const spare = await this.#read(id)
+      if (spare?.want !== "spare" || !this.#running.has(id)) return undefined
+      const taken: SlotRecord = { ...spare, ...asked }
+      await this.#write(taken)
+      return taken
+    })
+  }
+
+  /** Stops a slot kept warm and removes it, if it's still one when its turn comes: an open may have taken it. */
   async #closeSpare(id: string): Promise<void> {
     await this.#turn(id, async () => {
+      if ((await this.#read(id))?.want !== "spare") return
       await this.#stop(id)
       await rm(this.#folder(id), { recursive: true, force: true })
     })

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { RotateCwIcon } from "lucide-react"
+import { CircleDotIcon, RotateCwIcon } from "lucide-react"
 import { boardReading, multiRepositoryKeys, type BoardIssue, type BoardKind, type BoardPull } from "@mako/host/contracts/project-pulls"
 import { TabReading } from "@/components/stage/side-tab"
-import { ViewChips, type ListView } from "@/components/ui/list"
 import { useListKeys } from "@/components/ui/use-list-keys"
 import { IconAction } from "@/components/ui/kit"
+import { Skeleton } from "@/components/ui/skeleton"
 import { BoardList } from "@/components/pulls/board-list"
 import { stepSection } from "@/components/pulls/section-step"
 import { ProblemLines } from "@/components/pulls/board-rows"
@@ -18,9 +18,10 @@ import { everyWhileShown } from "@/lib/window-shown"
 import { copyAge } from "@/lib/format"
 
 /*
- * The right panel's Pull requests: the current project's, across its repositories, beside Changes. Its tab reads
- * "N needs you" in the attention hue or "N open"; Issues are its second view. It reads while it shows, and its tab
- * reads at a glance (`useBoardWatch`).
+ * The right panel's Pull requests: the current project's, across its repositories, beside Changes. Its tab counts
+ * what needs the person (in the attention hue) or what's open; Issues are its second view, a toggle at the tab bar's
+ * end beside Read again (`PullsActions`), so the panel is its list with no header row. It reads while it shows, and its
+ * tab reads at a glance (`useBoardWatch`).
  */
 
 export function PullsReading() {
@@ -29,6 +30,49 @@ export function PullsReading() {
   const reading = boardReading(rows)
   if (!reading) return null
   return <TabReading words={reading.text} count={reading.text.split(" ")[0]} attention={reading.attention} />
+}
+
+const VIEWS = ["pulls", "issues"] as const satisfies readonly BoardKind[]
+
+/**
+ * The panel's controls, at the tab bar's end: Issues as a toggle (lit while they show; 1 and 2 pick too) and Read
+ * again, whose tooltip says when the list was read.
+ */
+export function PullsActions() {
+  const folders = usePanelFolders()
+  const view = usePullsView((state) => state.panel.view)
+  const pulls = usePullBoard(folders)
+  const issueBoard = useIssueBoard(folders)
+  const readAt = (view === "pulls" ? pulls : issueBoard).readAt
+  const now = useMinute()
+  const issues = view === "issues"
+  return (
+    <>
+      <IconAction
+        size="xs"
+        label={issues ? "Back to pull requests" : "Issues"}
+        keys={[issues ? "1" : "2"]}
+        data-pulls-issues
+        data-on={issues}
+        aria-pressed={issues}
+        className="text-faint"
+        onClick={() => setPullsView("panel", { view: issues ? "pulls" : "issues", selected: undefined })}
+      >
+        <CircleDotIcon />
+      </IconAction>
+      <IconAction
+        size="xs"
+        label="Read again"
+        tip={readAt ? <span>Read again <span className="opacity-60">· read {copyAge(readAt, now)}</span></span> : undefined}
+        keys={["R"]}
+        data-board-freshness={readAt ? `read ${copyAge(readAt, now)}` : undefined}
+        className="text-faint"
+        onClick={() => void readBoard(folders, view, "refresh")}
+      >
+        <RotateCwIcon />
+      </IconAction>
+    </>
+  )
 }
 
 function useMinute(): number {
@@ -51,10 +95,6 @@ export function PullsPanel() {
   const rows: readonly (BoardPull | BoardIssue)[] = board.rows
   const byKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows])
   const multi = useMemo(() => multiRepositoryKeys(board.projects), [board.projects])
-  const views: ListView<BoardKind>[] = [
-    { value: "pulls", label: "Pull requests", count: pulls.rows.filter((row) => row.state === "open").length || undefined },
-    { value: "issues", label: "Issues", count: issues.rows.filter((row) => row.state === "open").length || undefined },
-  ]
   const pick = (next: BoardKind) => setPullsView("panel", { view: next, selected: undefined })
   // The panel's keys while focus is in it: the conversation's keys stay the conversation's.
   useListKeys({
@@ -63,7 +103,7 @@ export function PullsPanel() {
     selected,
     onSelect: (key) => setPullsView("panel", { selected: key }),
     onOpen: (key) => { const row = byKey.get(key); if (row) openBoardRow(row, multi) },
-    views: { count: views.length, pick: (index) => pick(views[index]!.value) },
+    views: { count: VIEWS.length, pick: (index) => pick(VIEWS[index]!) },
     onKey: (event, key, typing) => {
       if (typing || event.metaKey || event.ctrlKey || event.altKey) return false
       const row = key ? byKey.get(key) : undefined
@@ -74,12 +114,6 @@ export function PullsPanel() {
       return false
     },
   })
-  const open = rows.filter((row) => row.state === "open").length
-  const footer = [
-    `${open} open`,
-    board.repositories.length > 1 ? `${board.repositories.length} repositories` : undefined,
-    board.readAt ? `read ${copyAge(board.readAt, now)}` : undefined,
-  ].filter(Boolean).join(" · ")
   return (
     <div
       ref={root}
@@ -88,19 +122,12 @@ export function PullsPanel() {
       onFocus={() => setFocused(true)}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}
     >
-      <div className="flex h-10 shrink-0 items-center gap-1 px-1.5">
-        <ViewChips views={views} value={view} onChange={pick} label="Pull requests or issues" />
-        <span className="flex-1" />
-        <IconAction size="xs" label="Read again" keys={["R"]} onClick={() => void readBoard(folders, view, "refresh")}>
-          <RotateCwIcon />
-        </IconAction>
-      </div>
-      <div className="@container/list min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-4">
+      <div className="@container/list min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pt-1 pb-4">
         <ProblemLines repositories={board.repositories} folders={folders} kind={view} />
         {board.loading ? (
-          <p className="px-2 py-6 text-center text-label text-faint">Reading {view === "pulls" ? "pull requests" : "issues"}…</p>
+          <BoardSkeleton />
         ) : rows.length === 0 && !board.repositories.some((repository) => repository.problem) ? (
-          <p data-board-empty className="px-2 py-10 text-center text-ui text-faint">{view === "pulls" ? "No open pull requests" : "No open issues"}</p>
+          <p data-board-empty className="px-2 py-10 text-center text-label text-faint">{view === "pulls" ? "No open pull requests" : "No open issues"}</p>
         ) : (
           <BoardList
             place="panel"
@@ -114,7 +141,22 @@ export function PullsPanel() {
           />
         )}
       </div>
-      {board.repositories.length ? <p data-board-footer className="flex h-8 shrink-0 items-center bg-shell/60 px-3.5 text-label text-faint">{footer}</p> : null}
+    </div>
+  )
+}
+
+/** The list's shape while its first read is out: a section header and a few dense rows. */
+function BoardSkeleton() {
+  return (
+    <div data-board-loading aria-busy className="flex flex-col gap-1 px-2 pt-2">
+      <Skeleton className="mb-2 h-3 w-24" />
+      {[72, 58, 80, 64].map((width) => (
+        <div key={width} className="flex h-7 items-center gap-2">
+          <Skeleton className="size-3.5 shrink-0" />
+          <Skeleton className="h-3 w-10 shrink-0" />
+          <Skeleton className="h-3" style={{ width: `${width}%` }} />
+        </div>
+      ))}
     </div>
   )
 }

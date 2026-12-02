@@ -61,7 +61,6 @@ const features = {
 } as FeatureDeclarations
 const seventh: HarnessDefinition = {
   provider: "seventh",
-  commits: { signs: false, name: "Seventh", email: "seventh@agents.mako.invalid" },
   presentation: { mark },
   diagnostics: {},
   usage: {

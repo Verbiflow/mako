@@ -33,7 +33,7 @@ import type {
   SessionUpdate,
 } from "./types.js"
 import { EntrySink } from "../entry-sink.js"
-import { isReplyEntry, type Entry, type EntryOf } from "../entries.js"
+import { isReplyEntry, type Entry, type EntryOf, type RecordRef } from "../entries.js"
 import { openCodeFork } from "./opencode-fork.js"
 
 type JsonScalar = boolean | number | string | null
@@ -791,11 +791,13 @@ function currentEntries(
     .iterate(sessionId, until)
   const sink = new EntrySink()
   const execution: Execution = { running: false }
+  const parts = storedParts(database)
   for (const fields of stored) {
     const row = parseStoredRow(fields)
     if (!row) continue
-    sink.reading({ rows: [{ table: "session_message", key: { id: row.id } }] })
-    pushCurrent(sink, row, execution, sessionId, cwd)
+    const held = row.type === "assistant" ? parts?.(row) : undefined
+    sink.reading({ rows: [{ table: "session_message", key: { id: row.id } }, ...held?.rows ?? []] })
+    pushCurrent(sink, held ? { ...row, data: { ...row.data, content: held.content } } : row, execution, sessionId, cwd)
   }
   sink.reading(undefined)
   if (boundary !== undefined) {
@@ -803,6 +805,29 @@ function currentEntries(
     if (undone) sink.push(undoneEvent(undone))
   }
   return { entries: sink.done(), unread: sink.unreadRecords }
+}
+
+/**
+ * An assistant message's parts where OpenCode 2.4 keeps them: rows of `session_part` in `ordinal` order, the message's
+ * own `content` left empty. A message that still holds its parts (2.3 and before wrote them there, and the table
+ * stayed empty) reads as written. Undefined for a store without the table.
+ */
+function storedParts(database: DatabaseSync): ((row: StoredRow) => { content: JsonObject[]; rows: NonNullable<RecordRef["rows"]> } | undefined) | undefined {
+  if (!hasTable(database, "session_part")) return undefined
+  const select = database.prepare("SELECT ordinal, data FROM session_part WHERE message_id = ? ORDER BY ordinal")
+  return (row) => {
+    if (Array.isArray(row.data.content) && row.data.content.length) return undefined
+    const content: JsonObject[] = []
+    const rows: NonNullable<RecordRef["rows"]> = []
+    for (const fields of select.iterate(row.id)) {
+      const ordinal = sqliteNumber(fields.ordinal)
+      const data = parseObject(sqliteText(fields.data))
+      if (ordinal === undefined || !data) continue
+      content.push(data)
+      rows.push({ table: "session_part", key: { message_id: row.id, ordinal } })
+    }
+    return content.length ? { content, rows } : undefined
+  }
 }
 
 function legacyEntries(

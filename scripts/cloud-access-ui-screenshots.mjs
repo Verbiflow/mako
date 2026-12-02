@@ -8,8 +8,9 @@ import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
 // Settings › Cloud access from `scripts/cloud-access-check.html` (src/dev/cloud-access-check.tsx), in Settings' own
-// panes: the projects, one project's clouds with a test passed, AWS's guided setup in its three views, a refusal in
-// the cloud's words, each other cloud's setup, and an environment with no cloud logins. Fixture projects and the mock
+// panes: the account's clouds with a test passed, AWS's guided setup in its views and narrowed to a project, a refusal
+// in the cloud's words, each other cloud's setup, an environment with no cloud logins, and the page as a phone's and
+// an iPad's Settings draw it. Fixture projects and the mock
 // bridge only: no host, no home folder. The fixture is built once and opened from disk by a headless Chromium, which
 // checks what each must say and writes the screenshots into <out>; no port is taken.
 //
@@ -30,7 +31,7 @@ try {
   await build({ mode: "development", logLevel: "warn", base: "./", build: { outDir: built, emptyOutDir: true, minify: false, rollupOptions: { input: resolve("scripts/cloud-access-check.html") } } })
   await mkdir(out, { recursive: true })
   const page = pathToFileURL(join(built, "scripts", "cloud-access-check.html")).href
-  const chromium = (query, height, ...flags) =>
+  const chromium = (query, height, width, ...flags) =>
     run(
       executable,
       [
@@ -39,55 +40,57 @@ try {
         "--hide-scrollbars",
         "--allow-file-access-from-files",
         `--user-data-dir=${join(work, "profile")}`,
-        `--window-size=1280,${height}`,
+        `--window-size=${width},${height}`,
         "--virtual-time-budget=10000",
         ...flags,
         `${page}?${query}`,
       ],
       { maxBuffer: 64 * 1024 * 1024, timeout: 120_000 },
     )
-  const shot = async (name, query, height, check) => {
-    const { stdout } = await chromium(query, height, "--dump-dom")
-    check(stdout.replace(/<(style|script)\b[\s\S]*?<\/\1>/g, " ").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " "))
-    await chromium(query, height, "--force-device-scale-factor=2", `--screenshot=${join(out, name)}`)
+  const shot = async (name, query, height, check, width = 1280) => {
+    const { stdout } = await chromium(query, height, width, "--dump-dom")
+    check(stdout.replace(/<(style|script)\b[\s\S]*?<\/\1>/g, " ").replace(/<[^>]*>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " "))
+    await chromium(query, height, width, "--force-device-scale-factor=2", `--screenshot=${join(out, name)}`)
     assert.ok(existsSync(join(out, name)), `${name} was written`)
   }
   for (const theme of ["light", "dark"]) {
-    await shot(`cloud-access-projects-${theme}.png`, `theme=${theme}`, 720, (text) => {
-      assert.match(text, /Threads get 15-minute credentials\. No keys are stored\./)
-      assert.match(text, /web acme\/web AWS Vault/, "a project's connected clouds, in order")
-      assert.match(text, /api acme\/api Google Cloud/)
-      assert.match(text, /mobile acme\/mobile Not connected/)
-      assert.match(text, /notes Its origin isn’t on GitHub, so it has no cloud Threads to sign in\./)
-    })
-    await shot(`cloud-access-project-${theme}.png`, `theme=${theme}&project=acme/web&test=aws&claims`, 1040, (text) => {
-      assert.match(text, /arn:aws:iam::123456789012:role\/mako-acme-web Every Thread in acme\/web/)
-      assert.match(text, /Works .*Signed in as arn:aws:sts::123456789012:assumed-role\/mako-acme-web\/mako-settings-test/)
-      assert.match(text, /mako-acme-web on vault\.acme\.example:8200 Only Release, and its Fins/)
-      assert.match(text, /Google Cloud Act as a service account through workload identity .*Connect/)
+    await shot(`cloud-access-account-${theme}.png`, `theme=${theme}&test=aws&claims`, 1100, (text) => {
+      assert.match(text, /Connect a cloud once, and every cloud Thread, Apex and Fin in your account can sign in to it/)
+      assert.match(text, /AWS arn:aws:iam::123456789012:role\/mako-access Every Thread, Apex and Fin/, "the account's AWS role, everyone's")
+      assert.match(text, /Works .*Signed in as arn:aws:sts::123456789012:assumed-role\/mako-access\/mako-settings-test/)
+      assert.match(text, /arn:aws:iam::123456789012:role\/mako-acme-api-deploy Only acme\/api/, "a second role, narrowed to one project")
+      assert.match(text, /Add another AWS connection/)
+      assert.match(text, /mako on vault\.acme\.example:8200 Only Release, and its Fins/)
+      assert.match(text, /Azure Sign in as an app registration .*Connect/)
+      assert.match(text, /sub_hash/)
       assert.match(text, /Each Thread signs in with a token from https:\/\/api\.example\.com\/oidc/)
     })
-    await shot(`cloud-access-connect-aws-${theme}.png`, `theme=${theme}&project=acme/mobile&connect=aws&account=123456789012`, 1960, (text) => {
+    await shot(`cloud-access-connect-aws-${theme}.png`, `theme=${theme}&cloud-access=empty&connect=aws&account=123456789012`, 2100, (text) => {
       assert.match(text, /aws iam create-open-id-connect-provider --url https:\/\/api\.example\.com\/oidc --client-id-list sts\.amazonaws\.com/)
-      assert.match(text, /"api\.example\.com\/oidc:sub": "account\/acct_7Hq2xR\/project\/acme\/mobile\/thread\/\*"/)
-      assert.match(text, /Threads get 15-minute credentials for this role\. No keys are stored\./)
+      assert.match(text, /"api\.example\.com\/oidc:sub": "account\/acct_7Hq2xR\/\*"/, "the whole account's Threads, by default")
+      assert.match(text, /To narrow it in your cloud, match account\/acct_7Hq2xR\/project\/<owner>\/<repo>\/\* for one project/)
+      assert.match(text, /Everyone in the account/)
       assert.match(text, /Connect AWS/)
     })
   }
-  await shot("cloud-access-aws-template-light.png", "theme=light&project=acme/mobile&connect=aws&account=123456789012&view=template", 2040, (text) => {
+  await shot("cloud-access-aws-narrowed-light.png", "theme=light&cloud-access=empty&connect=aws&account=123456789012&view=policy&narrow=acme/web", 1900, (text) => {
+    assert.match(text, /"api\.example\.com\/oidc:sub": "account\/acct_7Hq2xR\/project\/acme\/web\/\*"/, "narrowed to a project in Mako, the trust follows")
+    assert.match(text, /Threads in the projects chosen/)
+  })
+  await shot("cloud-access-aws-template-light.png", "theme=light&cloud-access=empty&connect=aws&account=123456789012&view=template", 2100, (text) => {
     assert.match(text, /Type: AWS::IAM::OIDCProvider/)
     assert.match(text, /Download/)
   })
-  await shot("cloud-access-aws-policy-light.png", "theme=light&project=acme/mobile&connect=aws&account=123456789012&view=policy", 1560, (text) => {
-    assert.match(text, /"Federated": "arn:aws:iam::123456789012:oidc-provider\/api\.example\.com\/oidc"/)
-  })
-  await shot("cloud-access-refused-light.png", "theme=light&project=acme/api&test=gcp", 820, (text) => {
+  await shot("cloud-access-refused-light.png", "theme=light&test=gcp", 1000, (text) => {
     assert.match(text, /Refused .*Permission 'iam\.serviceAccounts\.getAccessToken' denied/)
   })
   for (const kind of ["gcp", "azure", "vault", "oidc"])
-    await shot(`cloud-access-connect-${kind}-light.png`, `theme=light&project=acme/mobile&connect=${kind}`, kind === "oidc" ? 1240 : 1800, (text) => {
-      if (kind === "gcp") assert.match(text, /--attribute-condition='assertion\.project=='\\''acme\/mobile'\\'''/)
-      if (kind === "azure") assert.match(text, /"subject": "account\/acct_7Hq2xR\/project\/acme\/mobile"/)
+    await shot(`cloud-access-connect-${kind}-light.png`, `theme=light&cloud-access=empty&connect=${kind}`, kind === "oidc" ? 1400 : 2000, (text) => {
+      if (kind === "gcp") {
+        assert.match(text, /--attribute-mapping=google\.subject=assertion\.sub_hash,/)
+        assert.match(text, /--attribute-condition='assertion\.account=='\\''acct_7Hq2xR'\\'''/)
+      }
+      if (kind === "azure") assert.match(text, /"subject": "account\/acct_7Hq2xR"/)
       if (kind === "vault") assert.match(text, /vault write auth\/mako\/config oidc_discovery_url=https:\/\/api\.example\.com\/oidc/)
       if (kind === "oidc") assert.match(text, /JWKS https:\/\/api\.example\.com\/oidc\/jwks/)
     })
@@ -95,6 +98,16 @@ try {
     assert.match(text, /Cloud logins aren't available in this environment yet\./)
     assert.doesNotMatch(text, /acme\/web/, "nothing else")
   })
+  // A phone's Settings and an iPad's: the same page, its rows' actions under them, the setup's fields stacked.
+  for (const [form, width] of [["phone", 390], ["ipad", 820]]) {
+    await shot(`cloud-access-${form}-light.png`, `theme=light&touch&width=${width}&test=aws`, 1500, (text) => {
+      assert.match(text, /Every Thread, Apex and Fin/)
+      assert.match(text, /Test Edit Disconnect/)
+    }, width)
+    await shot(`cloud-access-${form}-connect-light.png`, `theme=light&touch&width=${width}&cloud-access=empty&connect=aws&account=123456789012`, 2600, (text) => {
+      assert.match(text, /Connect AWS/)
+    }, width)
+  }
 } finally {
   await rm(work, { recursive: true, force: true })
 }

@@ -13,6 +13,8 @@ import { createHash } from "node:crypto"
 const PINNED = {
   // Staging (made 2026-12-02).
   "4e0387547c9fd5f8998991fedd59accadb5ebc0b27db6fd81c43b87c9e24df96": ["MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9d_6F4u_UnKgaLaRXbZinvCrGMayB7U0uYvAGFHce2Rsb1NY_sDQgO8DMJLPfoyE8j561NsA5fGkirg1KZ4yKA"],
+  // Production (made 2026-12-02).
+  "ac456a6c92e533af3c77c000984df56038a996084b5a61b15b4ec446e8e8f45d": ["MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIgdORA_232eJlGLQvss712ff2jsQzFIJM_QFWfkdeuPPvHZo5lx2runvv5f_IvLDje9bV5wLjU-JaxEiTFWvpQ"],
 } satisfies Record<string, readonly string[]>
 
 export function originPin(env: string): string {

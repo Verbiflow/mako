@@ -65,11 +65,11 @@ try {
   assertCursorSdkPatched(fromArchive(archive), archived(archive))
 
   // One site taken back to its unpatched bytes: the marker the rest of the file carries can't hide it.
-  const { file, sites } = installedPatch(read, files, "checkpoint-blobs", "esm")
+  const { file, sites } = installedPatch(read, files, "bidi-reads", "esm")
   const site = locate(original(file), sites[1].from)
   const partial = read(file).slice(0, sites[1].index) + original(file).slice(site.index, site.index + site.length) + read(file).slice(sites[1].index + sites[1].length)
   writeFileSync(join(sdk, file), partial)
-  assert.throws(() => assertCursorSdkPatched(read, files), /lacks Mako's complete read-through checkpoint blobs \(esm\)/, "the marker alone cannot hide a partial patch")
+  assert.throws(() => assertCursorSdkPatched(read, files), /lacks Mako's complete bidi reads that let go of each message \(esm\)/, "the marker alone cannot hide a partial patch")
   const incompleteArchive = join(root, "incomplete.asar")
   await packArchive(join(root, "app"), incompleteArchive)
   assert.throws(() => assertCursorSdkPatched(fromArchive(incompleteArchive), archived(incompleteArchive)), /lacks Mako's complete/, "the package gate checks the archive, not development dependencies")

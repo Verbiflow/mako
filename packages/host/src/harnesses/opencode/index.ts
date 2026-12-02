@@ -29,7 +29,6 @@ export const installOpenCode: ProviderModule = (host, context) => {
   return installHarness(host, {
     provider: "opencode",
     presentation: openCodePresentation,
-    commits: { signs: false, name: "OpenCode", email: "opencode@agents.mako.invalid" },
     diagnostics: { sdk: "@opencode/client" },
     usage: {
       context: implemented("The main session's last step: what it read, cached or not, and wrote."),

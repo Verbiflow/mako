@@ -7,7 +7,7 @@ import {
   type ControlPreviewRate,
 } from "@/lib/control-preview-painter"
 import { MonitorIcon, GlobeIcon, Maximize2Icon, SquareDashedMousePointerIcon } from "lucide-react"
-import { Blank } from "@/components/ui/kit"
+import { Blank, IconAction } from "@/components/ui/kit"
 import { Shimmer } from "@/components/ui/shimmer"
 import { cn } from "@/lib/utils"
 import { activeLiveAcp, useAcp } from "@/state/acp"
@@ -43,13 +43,11 @@ export function ControlPreviewPanel() {
       <section className="flex h-full flex-col" aria-label="Control preview">
         <Blank
           icon={<MonitorIcon />}
-          title={
-            conversationId ? "Nothing observed yet" : "No live conversation"
-          }
+          title={conversationId ? "Nothing on screen yet" : "No live conversation"}
           body={
             conversationId
-              ? "When this task drives a browser tab or an app window, its latest view appears here."
-              : "Open a live conversation to watch the browser and apps it controls."
+              ? "When the agent drives a browser tab or an app window, you watch it here."
+              : "A running conversation's browser tab or app window shows here as the agent drives it."
           }
         />
       </section>
@@ -60,7 +58,7 @@ export function ControlPreviewPanel() {
       className="flex h-full min-h-0 flex-col"
       aria-label="Control preview"
     >
-      <div className="flex h-8 shrink-0 items-center gap-2 px-4 text-label">
+      <div data-control-header className="flex h-9 shrink-0 items-center gap-2 pr-2 pl-3 text-label">
         {browser ? (
           <GlobeIcon className="size-3.5 shrink-0 text-faint" />
         ) : (
@@ -95,19 +93,20 @@ export function ControlPreviewPanel() {
           </span>
         ) : null}
         {browser && conversationId ? (
-          <button
-            type="button"
-            title="Point at something in this tab to add it to your message"
+          <IconAction
+            size="xs"
+            label={picking ? "Picking an element…" : "Pick an element"}
+            tip={picking ? "Picking an element…" : "Pick an element: point at something in this tab to add it to your message"}
+            data-control-pick
+            data-on={picking || undefined}
             disabled={picking}
             onClick={() => void elementPicks.start({ conversation: conversationId }, "this task’s tab")}
-            className="pressable -mr-1.5 flex h-6 shrink-0 items-center gap-1.5 px-1.5 text-label font-medium text-foreground hover:bg-fill-hover disabled:opacity-50"
           >
-            <SquareDashedMousePointerIcon className="size-3.5" aria-hidden />
-            {picking ? "Picking…" : "Pick an element"}
-          </button>
+            <SquareDashedMousePointerIcon />
+          </IconAction>
         ) : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-4">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-1 pb-4">
         {conversationId && (preview?.window || frame || preview?.video) ? (
           <button
             type="button"

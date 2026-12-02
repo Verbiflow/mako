@@ -239,7 +239,7 @@ export const SETTINGS_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "settings",
-    description: "Read or change the settings an agent may change for the person, as Settings does: hand-off-on-sleep, continue-after-restart, models (Your models: the order Mako picks and falls back through, and ⌃⌘1–5), run-out (continue, wait or ask when a model runs out), commit-model, commit-attribution (agents' commits and pull requests name harness, model and Thread), keep-awake, keep-awake-lid-closed, theme, hot-days (days Threads stay whole here) and free-space (now: Storage's Free up). Call it when the person asks. read answers at once; set happens now on full access, and on other access Mako asks the person first. Sign-ins, access and spend are the person's own: this can't change them.",
+    description: "Read or change the settings an agent may change for the person, as Settings does: hand-off-on-sleep, continue-after-restart, models (Your models: the order Mako picks and falls back through, and ⌃⌘1–5), run-out (continue, wait or ask when a model runs out), commit-model, commit-attribution (agents' commits and pull requests credit Mako, not their harness), keep-awake, keep-awake-lid-closed, theme, hot-days (days Threads stay whole here) and free-space (now: Storage's Free up). Call it when the person asks. read answers at once; set happens now on full access, and on other access Mako asks the person first. Sign-ins, access and spend are the person's own: this can't change them.",
     fields: {
       action: "read or set.",
       setting: "set: which one.",

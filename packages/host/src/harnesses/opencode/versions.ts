@@ -13,11 +13,16 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
  */
 export const OPENCODE_VERSIONS = {
   oldest: "2.0.0",
-  tested: "2.3.2",
+  tested: "2.4.3",
+  interchangeable: {
+    from: "2.2.2",
+    through: "2.4.3",
+    how: "scripts/measure-cross-version.ts on 2026-12-02: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 2.4.3 into 2.4.0, 2.3.2, 2.2.3 and 2.2.2, and 2.2.2 into 2.4.3. 2.2.1 and older have no session_v2.time_busy, which 2.4.3's (and 2.2.7's) session row holds, so the restore refuses it, and OpenCode keeps a session only in its database",
+  },
   feed: { npm: "@opencode/cli" },
   client: { package: "@opencode/client" },
   checked: {
-    on: "2026-11-18",
-    how: "tested: @opencode/client 2.1.4, which the vocabulary, native-tools/opencode-2.1.4.json, the decode pairs and opencode-concepts.json name, and harness:decode-pairs against the scripted model passes on 2.1.4. oldest: harness:decode-pairs on each release from 2.0.0 to 2.0.6 draws what it draws on 2.0.27 (21 scenarios the same, 7 skipped, and the one store-only note on stopped-shell), differing only in OpenCode's own shell output wording; the requests Mako sends that it doesn't (adding an MCP server, a slash command, both forks, a form's state and its cancel) answer on 2.0.0, 2.0.1 and 2.0.3 as on 2.0.27. Prereleases run from dev build 19656, the first with 2.0.4's API",
+    on: "2026-11-30",
+    how: "tested: @opencode/client 2.4.3, which the vocabulary, native-tools/opencode-2.4.3.json, the decode pairs and opencode-concepts.json name, and harness:decode-pairs against the scripted model passes on 2.4.3, whose store keeps an assistant message's parts in session_part. oldest: harness:decode-pairs on each release from 2.0.0 to 2.0.6 draws what it draws on 2.0.27 (21 scenarios the same, 7 skipped, and the one store-only note on stopped-shell), differing only in OpenCode's own shell output wording; the requests Mako sends that it doesn't (adding an MCP server, a slash command, both forks, a form's state and its cancel) answer on 2.0.0, 2.0.1 and 2.0.3 as on 2.0.27. Prereleases run from dev build 19656, the first with 2.0.4's API",
   },
 } as const satisfies HarnessVersions

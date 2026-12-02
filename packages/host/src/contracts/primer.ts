@@ -1,6 +1,6 @@
 import { SHOW_MEDIA_LINE } from "@mako/sessions/turn-media"
 import { ORCHESTRATION_INSTRUCTIONS } from "./agent-tools.js"
-import type { InstructionBlock } from "./mako-layer.js"
+import type { InstructionBlock, LayerCapabilities } from "./mako-layer.js"
 import { NATIVE_OVERRIDE } from "./native-calls.js"
 import type { RoutedThread } from "./native-routing.js"
 
@@ -57,7 +57,7 @@ function routes(thread: PrimerThread): string {
 export const POLICY = [
   "Do this Thread's own Git work yourself with Mako's tools: moving onto its branch, bringing or putting back what a move left, committing, pushing, updating from main, and opening or updating its pull request. Never ask the person to do in the app what a tool does; ask them only for a decision that is theirs, with your question tool, or agents_report if you're a Fin.",
   "Merge a pull request or a branch only when the person asks, or when this Thread is on full access and merging is the next step of its work.",
-  "Mako adds who made each commit; don't add or remove its Made-with trailer.",
+  "Mako credits itself on each commit and pull request made here: add no Co-authored-by trailer or \"Generated with\" line for yourself or your harness.",
   "Never put a token, key, password or other secret in your output, a commit, or a report.",
   "Report only what you ran and saw. Say what wasn't run or verified.",
   "Link files with ordinary Markdown links to their absolute path, optionally followed by :line, so the person can open them.",
@@ -93,9 +93,15 @@ export const MAKO_SERVER_INSTRUCTIONS = [
  */
 export const UNCHECKED_CALLS = "Mako can't check this harness's commands before they run, so nothing refuses them here and these are rules: never git worktree add or a new branch in the main checkout (worktree_move), gh pr create or gh pr merge (pull_request_open, pull_request_merge), an agent CLI or nohup for other work (agents_start), a dev server started by hand (app_start), or sleep, a loop or --watch to wait (wait, then end your turn). For the screen, the browser and Mac apps, the js tool on mako-computer, never osascript or screencapture."
 
-/** The `unchecked` block, for a harness whose calls Mako can't answer as they're made; none for the rest. */
-export function uncheckedBlocks(interception: { kind: string }): InstructionBlock[] {
-  return interception.kind === "native" ? [] : [{ id: "unchecked", text: UNCHECKED_CALLS }]
+/**
+ * What a harness's own reach leaves Mako to say beside the primer, wherever Mako's blocks go (its own slot or Mako's
+ * note): the `mako` server's instructions it never shows the model, whole or past its cut, and the `unchecked` rules
+ * where Mako can't answer its calls as they're made. Read from its declaration (`LayerCapabilities`), never its name.
+ */
+export function carriedBlocks(capabilities: Pick<LayerCapabilities, "interception" | "serverInstructions">): InstructionBlock[] {
+  const shown = capabilities.serverInstructions
+  const server = shown?.kind === "unread" ? serverBlock() : shown?.kind === "cut" ? serverTailBlock(shown.at) : undefined
+  return [...server ? [server] : [], ...capabilities.interception.kind === "native" ? [] : [{ id: "unchecked" as const, text: UNCHECKED_CALLS }]]
 }
 
 /** The server's instructions as a block, for a harness that doesn't read them from the server. */

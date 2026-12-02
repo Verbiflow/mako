@@ -104,7 +104,7 @@ import type { CarriedFilesView } from "./cloud-carried-files.js"
 import type { ProjectVariableRemove, ProjectVariablesView, ProjectVariableWrite } from "./project-variables.js"
 import type { EnvironmentSetupView } from "./environment-setup.js"
 import type { GitHubTokenListing } from "./github-person.js"
-import type { CloudAccessAnswer, CloudAccessProject, CloudAccessTest, CloudKind, CloudTargetInput } from "./cloud-access.js"
+import type { CloudAccessAnswer, CloudAccessTest, CloudConnection, CloudConnectionInput } from "./cloud-access.js"
 import type { CommitAuthor, GitHubAuthorship } from "./github-authorship.js"
 import type { GitHubAccessAnswer } from "./cloud-threads.js"
 import type { ThreadHarnessCheck } from "./cloud-harnesses.js"
@@ -483,7 +483,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** How the person set conversations to behave: whether Mako continues the turns its own restart cut short. */
     conversationSettings: () => invokeTrustedHost<ConversationSettings>("mako:conversation-settings"),
     setConversationSettings: (settings: ConversationSettings) => invokeTrustedHost<ConversationSettings>("mako:conversation-settings-set", settings),
-    /** Whether agents' commits and pull requests name the harness, model and Thread that made them (Settings › Git). */
+    /** Whether agents' commits and pull requests credit Mako (Settings › Git). */
     commitAttribution: () => invokeTrustedHost<{ on: boolean }>("mako:commit-attribution"),
     setCommitAttribution: (change: { on: boolean }) => invokeTrustedHost<{ on: boolean }>("mako:commit-attribution-set", change),
     liveStart: (harness: string, cwd: string, options: LiveStartOptions) =>
@@ -732,10 +732,11 @@ export function createMakoBridge(transport: BridgeTransport) {
     githubTokenSave: (token: string, repository?: string) => invokeTrustedHost<GitHubTokenListing>("mako:github-token-save", token, repository),
     githubTokenRemove: () => invokeTrustedHost<void>("mako:github-token-remove"),
     /* Cloud access: each project's cloud logins as the account keeps them, setting one cloud's, removing it and testing it. */
-    cloudAccess: (repository?: string) => invokeTrustedHost<CloudAccessAnswer>("mako:cloud-access", ...(repository === undefined ? [] : [repository])),
-    cloudAccessSave: (repository: string, target: CloudTargetInput) => invokeTrustedHost<CloudAccessProject>("mako:cloud-access-save", repository, target),
-    cloudAccessRemove: (repository: string, kind: CloudKind) => invokeTrustedHost<void>("mako:cloud-access-remove", repository, kind),
-    cloudAccessTest: (repository: string, kind: CloudKind) => invokeTrustedHost<CloudAccessTest>("mako:cloud-access-test", repository, kind),
+    cloudAccess: () => invokeTrustedHost<CloudAccessAnswer>("mako:cloud-access"),
+    cloudAccessConnect: (target: CloudConnectionInput) => invokeTrustedHost<CloudConnection>("mako:cloud-access-connect", target),
+    cloudAccessSave: (id: string, target: CloudConnectionInput) => invokeTrustedHost<CloudConnection>("mako:cloud-access-save", id, target),
+    cloudAccessRemove: (id: string) => invokeTrustedHost<void>("mako:cloud-access-remove", id),
+    cloudAccessTest: (id: string, repository?: string) => invokeTrustedHost<CloudAccessTest>("mako:cloud-access-test", id, ...(repository === undefined ? [] : [repository])),
     /* Who cloud commits and pull requests are authored as, and choosing it. */
     githubAuthorship: () => invokeTrustedHost<GitHubAuthorship | null>("mako:github-authorship"),
     githubAuthorshipSave: (as: CommitAuthor) => invokeTrustedHost<GitHubAuthorship>("mako:github-authorship-save", as),

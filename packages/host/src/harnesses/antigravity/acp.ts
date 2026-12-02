@@ -1,9 +1,10 @@
 import { agyArtifact, ANTIGRAVITY_ACP_HOOKS, inclusiveTokens } from "@mako/sessions/harnesses"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
-import { agyDataDirectory } from "@mako/sessions"
+import { AGY_STEP, agyApiError, agyDataDirectory, agyExecutorFailure, agyStepError } from "@mako/sessions"
 import { AntigravityAgents } from "./agents.js"
 import { antigravityResume } from "./resume.js"
+import { AgyLiveFiles } from "./live-files.js"
 import { resolveExecutable } from "../../base/executable.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import type { ProviderAcpSource } from "../acp-source.js"
@@ -26,13 +27,26 @@ const planArtifact = z.object({
 /** An `initialize` whose agent takes an append to its system prompt. */
 const SystemPromptOffer = z.looseObject({ _meta: z.looseObject({ antigravity: z.looseObject({ systemPrompt: z.looseObject({ append: z.literal(true) }) }) }) })
 const terminalStep = z.object({ idx: z.number(), step_type: z.number() })
+const stepPayload = z.object({ step_payload: z.instanceof(Uint8Array).nullable() })
 function lastStep(path?: string) {
   if (!path) return undefined
   try {
     const { database } = openReadOnly(path, { timeout: 150 })
-    try { return terminalStep.safeParse(database.prepare("SELECT idx, step_type FROM steps ORDER BY idx DESC LIMIT 1").get()).data }
-    finally { database.close() }
+    try {
+      const last = terminalStep.safeParse(database.prepare("SELECT idx, step_type FROM steps ORDER BY idx DESC LIMIT 1").get()).data
+      if (last?.step_type !== AGY_STEP.errorMessage) return last && { ...last, payload: null }
+      // What the error says, where the store keeps it; without it the error still fails the turn.
+      let payload: Uint8Array | null = null
+      try { payload = stepPayload.safeParse(database.prepare("SELECT step_payload FROM steps WHERE idx = ?").get(last.idx)).data?.step_payload ?? null } catch { payload = null }
+      return { ...last, payload }
+    } finally { database.close() }
   } catch { return undefined }
+}
+/** The failure an error step names, worded as the turn's failure is classified: `429 RESOURCE_EXHAUSTED: You exceeded your current quota.` */
+function stepFailure(payload: Uint8Array | null): string {
+  const text = agyStepError(payload)?.replace(/^(?:agent executor error:\s*)?(?:generating and executing:\s*)?/, "")
+  const api = text ? agyApiError(text) : undefined
+  return api ? `${api.code} ${api.status}: ${api.message}` : text?.split("\n")[0] || "Antigravity reported an executor error. See its message in the conversation."
 }
 
 export const antigravityAcp: ProviderAcpSource = {
@@ -47,9 +61,11 @@ export const antigravityAcp: ProviderAcpSource = {
     const before = lastStep(locate())?.idx ?? -1
     return () => {
       const after = lastStep(locate())
-      return after && after.idx > before && after.step_type === 17 ? "Antigravity reported an executor error. See its message in the conversation." : undefined
+      return after && after.idx > before && after.step_type === 17 ? stepFailure(after.payload) : undefined
     }
   },
+  // agy words the failure that ended its turn as an agent message; its store keeps it as the turn's error step.
+  agentMessage: agyExecutorFailure,
   nativePromptIdentity: NO_NATIVE_PROMPT_IDENTITY,
   resume: antigravityResume,
   fork: { kind: "transcript", via: "Mako starts a fresh Antigravity session with the retained turns." },
@@ -74,12 +90,14 @@ export const antigravityAcp: ProviderAcpSource = {
   },
   layer: {
     instructions: { kind: "native", via: "system-append", how: "`_meta.antigravity.systemPrompt.append` on each session request, where the agent's `initialize` offers it; Mako's note otherwise", inUse: true, verified: { version: "1.5.16", how: "its `initialize` advertised `systemPrompt.append`, in a scratch home" } },
-    toolServing: { kind: "native", via: "http-mcp", how: "HTTP MCP servers passed to each ACP session.", inUse: true },
+    toolServing: { kind: "native", via: "http-mcp", how: "HTTP MCP servers on each ACP session request, the grant as a bearer header; agy names a server's tools `mcp_<server>_<tool>`", inUse: true, verified: { version: "1.5.22", how: "`npm run harness:layer`, 2026-12-02: its model was offered both servers' tools and its call reached Mako's server" } },
+    environment: { kind: "native", via: "process-env", how: "the `agy acp` process's environment, which its per-session workers and their commands inherit", inUse: true },
     removal: { kind: "fallback", via: "words", loses: "Native tools stay available." },
     interception: { kind: "fallback", via: "words", loses: "The agent decides which tool to call." },
     subagents: { kind: "fallback", via: "words", loses: "Native subagents choose whether to follow the delegation instructions." },
     hooks: { kind: "absent", reason: "Mako installs no Antigravity hooks." },
     personSetup: "kept",
+    serverInstructions: { kind: "unread", reason: "agy lists each MCP server's tools in its system prompt and writes the server's instructions to `<appDataDir>/mcp/<server>/instructions.md`, which its model reads only if it chooses: none of them were in the model's request on 1.5.19 and 1.5.22 (`npm run harness:layer -- antigravity`, 2026-12-02)" },
   },
   modelRoutes: { kind: "absent", reason: "The agent lists the models for its Google sign-in or Gemini API key." },
   accountContinuation: { kind: "new-session", reason: "Changing credentials starts a session under the new account." },
@@ -103,6 +121,14 @@ export const antigravityAcp: ProviderAcpSource = {
   // unknown, `auto` needs a sandbox not rolled out), and `--dangerously-skip-permissions` holds for the whole process.
   // So Full access runs in Accept edits and Mako answers every tool's request itself.
   access: { default: "ask", native: { ask: "default", edits: "accept-edits", plan: "plan" }, answered: { full: "accept-edits" } },
+  liveFiles: (input) => new AgyLiveFiles(input),
+  // agy waits on a model stream that stopped with no limit and logs nothing: 11 minutes of silence on the person's Mac.
+  // It keeps up to 2.5 minutes of silence while it works, a model writing a large file before its call shows, so 4
+  // minutes is a stall. Measured 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home:
+  // `session/cancel` during a hung stream closes the request and answers the prompt `cancelled` within 25 ms, and a
+  // prompt after it runs in the same session with every step before it; a message sent into the turn during the stall
+  // was in that next request, as agy put it in the session when it arrived.
+  stallRecovery: { via: "`session/cancel`, then a prompt into the same session", afterMs: 4 * 60_000, retries: 2, steers: "kept" },
   // agy repeats each call's `rawInput` as `args`, which the SDK drops.
   mirroredUpdateFields: ["args"],
   nativeModes: [{ id: "default", name: "Default" }, { id: "accept-edits", name: "Accept edits" }, { id: "plan", name: "Plan" }],

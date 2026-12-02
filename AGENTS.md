@@ -96,7 +96,8 @@ checkpoints, moves between checkouts, automations and the harnesses'
 artifact previews. It reads the live conversations through
 `WorkspaceConversations`; composition makes what its tabs share
 (`TabServices`). The package declares
-every package it imports (`scripts/check-package-dependencies.mjs`, which holds every package to it). The package reaches its own files
+every package it imports (`scripts/check-package-dependencies.mjs`, which holds every package to it). The packaged app copies
+the packages' builds in, so the app's own `dependencies` list what they depend on; the same check holds it. The package reaches its own files
 by relative path. `scripts/check-host-boundaries.mjs`, in `npm run lint`,
 holds all of it, type imports included.
 
@@ -1766,6 +1767,48 @@ too, which any non-strict reader of a WAL store leaves);
 `scripts/test-account-root.ts` (in `test:accounts`) checks that the
 installed app and a profile read an existing `~/.mako/accounts` as earlier
 builds wrote it, and that the lease is per root.
+
+The person's environment variables (`@mako/protocol/variables`) a host holds
+are hidden in everything Mako keeps or shows of a session, never only in what
+it draws live (`held-redaction.ts` in `@mako/sessions`). A host keeps no value
+anywhere: it writes the prints of what it holds (`VariableValues`,
+`HeldPrintsWriter`: each form of a value, as it is and JSON-escaped once and
+twice, by its length, a salted SHA-256 and 20 bits of a keyed rolling hash of
+its first `REDACT_MIN_CHARS` bytes) to a file of its own in
+`<records>/held/`, before any process it starts is given the value
+(`ProjectVariables.prepare` waits on `settled`), and a value the person types
+in Settings is printed at once (`saw`). A value it stops holding (changed,
+deleted, its Thread done) keeps its prints, `RETIRED_PER_NAME` a name, so what
+an agent printed of it before stays hidden in every later capture of the same
+file. A cloud machine's placed values are read where they are
+(`/run/mako/secrets/borrow/vars`) by every reader (`HeldPrints`). One pass
+over the bytes finds any number of values (a rolling hash, a bitmap of the
+prefixes, the digest checked where one matches), and with nothing held there
+is no pass at all. The record store masks each value as it captures
+(`RecordStore.capture`): a file streamed through `HeldRedaction.stream`, a
+transcript taken to its last whole line, so a value its harness is still
+writing is never taken in part, rows and lines and the rail's row. A mask is
+the value's own length (`[DATABASE_URL hidden***]`, `maskFor`), so every size,
+tail and offset the store keeps is the harness's file's: a capture appends
+from where the file was, and a restore compares a destination's file with
+what's held after masking it the same way, so a Mac whose transcript kept the
+value takes a Thread back by appending, never a fork. The harness's own file
+keeps what its agent printed, since it resumes from it, and stays where the
+value already is: what syncs, moves (`sendRecords` sends the store's
+chunks), is restored on another machine or read back is masked, and the
+history there reads the mask while the variable is in its processes'
+environment where that machine holds it; nothing puts a value back. What a
+host reads of a session from its reader (`hiddenLink` on the daemon's and
+the worker's wire: pages, entries, originals, followed writes, titles) and
+what a reading copy writes (`hiddenView`) hide each value as its name
+(`[NAME hidden]`), as `LiveEvents` does for every event a harness sends, and
+so do agents' tool inputs (briefs, reports, messages, answers), a pull
+request's title and body, and an Apex's carried notes. A value shorter than
+`REDACT_MIN_CHARS` is never hidden. Records captured before a value was held
+keep what they held. `packages/sessions/test/held-redaction.mjs` and
+`scripts/test-project-variables.ts` cover it, and
+`scripts/prove-held-values.ts` runs an agent on the scripted model printing
+one in a scratch home.
 
 The record store (`~/.mako/records`) holds every session in the rail, not
 only those written since Mako started. Each capture keeps the session's
@@ -3632,23 +3675,28 @@ AWS credentials and config file, a token file. The program hears names, counts,
 paths and env names only. A copy is deleted at its time (an hour, at most
 eight), on `d.forget`, and whenever the machine's host starts or stops; a host
 with no vault (a Mac) refuses to copy and points at `d.run` on the device
-(`test-device-copies.ts`). Where the project's cloud access gives the Thread an
+(`test-device-copies.ts`). Where the account's cloud access gives the Thread an
 AWS role (`$MAKO_CLOUD_ACCESS/access.json` lists an `aws` target,
 `MACHINE_CLOUD_ACCESS_ENV`), `d.credential({aws})` refuses, naming the role,
 and asks the device nothing: `aws` already works there. A copy made where no
 role is set says so in its `note`, pointing at Settings › Cloud access.
 
-Settings › Cloud access (`cloud-access.tsx`, the desktop's and a laptop
-browser's) keeps each project's cloud logins in the account
+Settings › Cloud access (`cloud-access.tsx`, one account page on the
+desktop, in a laptop's browser and, laid out for a finger, in a phone's or
+iPad's Settings) keeps the account's cloud connections
 (`contracts/cloud-access.ts`): the account is an OIDC issuer, and a cloud
 (AWS, Google Cloud, Azure, Vault, or any OIDC service) trusts tokens whose
-subject names the project's Threads. The host reads, sets, removes and tests
-them (`mako:cloud-access`, `-save`, `-remove`, `-test`), keeping nothing; a
-browser reaches the same routes through the gateway. The guided setup's
-trust policy, commands and CloudFormation template are pure text from the
-issuer and the project's subjects (`src/lib/cloud-access-setup.ts`,
-`test-cloud-access-setup.ts`); `scripts/cloud-access-ui-screenshots.mjs`
-draws the section from the mock bridge. An environment that issues no
+subject names the account (`account/<a>/*`; Azure's exactly, `account/<a>`).
+A connection is every cloud Thread, Apex and Fin's unless narrowed to some
+projects or Apexes; a Thread uses the narrowest that admits it. The host
+reads, connects, changes, removes and tests them (`mako:cloud-access`,
+`-connect`, `-save`, `-remove`, `-test`), keeping nothing; a browser reaches
+the same routes through the gateway. The guided setup's trust policy,
+commands and CloudFormation template are pure text from the issuer and the
+connection's subjects (`src/lib/cloud-access-setup.ts`,
+`test-cloud-access-setup.ts`); Google's `google.subject` is the token's
+`sub_hash`, as Google caps it at 127 bytes. `scripts/cloud-access-ui-screenshots.mjs`
+draws the page from the mock bridge. An environment that issues no
 cloud logins (`issuer: null`, or a cloud without the route) says only that.
 
 MCP uses top-level await and persistent lexical bindings; first-use documentation
@@ -4406,10 +4454,14 @@ counts, words and keys.
   a switch's knob, a sheet's grab handle) is round, through `rounded-full`;
   a device frame drawn to its hardware keeps the hardware's corners.
 - **Two rails and the conversation between them; a tab is opened on purpose.**
-  The right rail is the left's twin, on the shell with its row (`RailRow`):
-  `SideRail` draws a row a surface in a fixed order, each with its `reading`
-  at the end (lines changed, who needs the person in the attention hue), and
-  `useOffered` keeps a row away while nothing stands behind it. A reading
+  The right rail is on the shell like the left: `SideRail` draws one bar of
+  tabs (`SideTab`: the surface's `icon` at 16px and its name, the names going
+  but the open tab's as the bar narrows, then that one; its name and key in a
+  tooltip), a surface each in a fixed order, each with its `reading` as a small
+  count or dot after the name (files changed, pull requests open, who needs the
+  person in the attention hue, a live control), the open surface's `actions` at
+  the bar's end, and `useOffered` keeps a tab
+  away while nothing stands behind it. A touch sheet draws the same tabs as words. A reading
   selects its own fact, so a token repaints no row. Changes is a list and a
   diff opens as a tab (`changesView` keeps Review, every diff in one scroll,
   in Settings). No Fin has a tab for starting: the Shiver card and the rail hold

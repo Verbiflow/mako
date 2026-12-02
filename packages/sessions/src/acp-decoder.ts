@@ -7,6 +7,7 @@ import { normalizeAcpOptions, type AcpConfigOptionInput } from "./model-catalog.
 import type { ModelOption, SessionSettings } from "./settings.js"
 import { reportedEffects, type ReportedCall } from "./tool-effect-reading.js"
 import type { ToolEffect } from "./tool-effects.js"
+import { isModelStallPrompt, modelStalledEvent, type TranscriptEvent } from "./events.js"
 
 const RawSchema = z.json().catch(null)
 type Raw = z.infer<typeof RawSchema>
@@ -60,6 +61,11 @@ export interface AcpDecoderHooks<Plans extends AcpPlanDecoder = AcpPlanDecoder> 
    * Without it a call reports none.
    */
   effects?: AcpEffectsReading
+  /**
+   * An agent message that is the agent's own report rather than its model's words, as the marker it draws: agy sends
+   * the failure its executor gave up on as an agent message. Read whole from each chunk; `undefined` keeps it text.
+   */
+  agentMessage?(text: string): TranscriptEvent | undefined
   /** An update the agent sends only to redraw its own display and never keeps in its store; Mako leaves it out, so a session reads the same reopened. */
   transient?(notification: SessionNotification): boolean
   /**
@@ -325,9 +331,15 @@ export class AcpUpdateDecoder<Plans extends AcpPlanDecoder = AcpPlanDecoder> {
     const update = restated ?? notification.update
     if (update.sessionUpdate === "user_message_chunk") {
       if (this.echoed(update)) return []
+      // Mako's own resume of a turn whose model stopped answering, replayed as the agent keeps it.
+      if (update.content.type === "text" && isModelStallPrompt(update.content.text)) return [content({ kind: "event", ...modelStalledEvent("retried") })]
       const read = this.hooks?.replayedUser?.(update)
       if (read === null) return []
       if (read) return [content(read)]
+    }
+    if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+      const marker = this.hooks?.agentMessage?.(update.content.text)
+      if (marker) return [content({ kind: "event", ...marker })]
     }
     const toolName = update.sessionUpdate === "tool_call" ? this.hooks?.toolName?.(update) : undefined
     const toolFailed = update.sessionUpdate === "tool_call_update" && update.status === "completed" && this.hooks?.toolFailed?.(update)

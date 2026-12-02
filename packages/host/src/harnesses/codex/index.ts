@@ -17,6 +17,7 @@ import { CODEX_VERSIONS } from "./versions.js"
 import { codexPlatformPackages } from "./platform-packages.js"
 import { codexUsageHistory } from "./usage-history.js"
 import { codexPresentation } from "./presentation.js"
+import { codexRuntimeKit } from "./runtime-kit.js"
 
 export const installCodex: ProviderModule = (host, context) => {
   const probe = createCodexProcessProbe()
@@ -25,7 +26,6 @@ export const installCodex: ProviderModule = (host, context) => {
   installHarness(host, {
     provider: "codex",
     presentation: codexPresentation,
-    commits: { signs: false, name: "Codex", email: "codex@agents.mako.invalid" },
     diagnostics: {},
     usage: {
       context: implemented("Codex's own reading in `thread/tokenUsage/updated`."),
@@ -84,6 +84,7 @@ export const installCodex: ProviderModule = (host, context) => {
       npmCompanions: (version) => codexPlatformPackages(version),
       homebrew: { name: "codex" },
       versions: CODEX_VERSIONS,
+      runtimeKit: codexRuntimeKit,
       install: [
         npmInstall("@openai/codex", CODEX_VERSIONS.tested, codexPlatformPackages(CODEX_VERSIONS.tested)),
         { label: "Install with Homebrew", command: "brew", args: ["install", "codex"] },

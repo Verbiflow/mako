@@ -7,7 +7,7 @@ import {
   ProposedPlanSchema,
 } from "./content.js"
 import { ToolEffectSchema } from "./tool-effects.js"
-import { EntrySchema, TurnUsageSchema, unfinished } from "./entries.js"
+import { EntrySchema, ReplyPhaseSchema, TurnUsageSchema, unfinished } from "./entries.js"
 import { entriesFromMessages } from "./entry-sink.js"
 import { NativeAgentOriginSchema } from "./native-agent-origin.js"
 
@@ -19,7 +19,7 @@ import { NativeAgentOriginSchema } from "./native-agent-origin.js"
  * what an earlier build kept.
  */
 export const DecodedBlockSchema = z.lazy(() => z.discriminatedUnion("type", [
-  z.object({ type: z.literal("text"), text: z.string(), id: z.string().optional() }),
+  z.object({ type: z.literal("text"), text: z.string(), phase: ReplyPhaseSchema.optional(), id: z.string().optional() }),
   z.object({ type: z.literal("thinking"), text: z.string(), id: z.string().optional() }),
   AttachmentContentSchema,
   ProposedPlanSchema,

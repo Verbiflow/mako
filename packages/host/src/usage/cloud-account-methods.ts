@@ -26,8 +26,8 @@ import type { RecordsLink } from "@mako/sessions/record-sync"
 import type { CloudRepository, GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { CloudCarriedFile } from "../contracts/cloud-carried-files.js"
 import type { VariableListing, VariablePut, VariableScope, VariablesAnswer, VariablesTaken } from "@mako/protocol/variables"
-import type { CommitAuthor } from "../contracts/github-authorship.js"
-import type { CloudKind, CloudTargetInput } from "../contracts/cloud-access.js"
+import type { CommitAuthor, GitHubAuthorship } from "../contracts/github-authorship.js"
+import type { CloudConnectionInput } from "../contracts/cloud-access.js"
 import type { CloudAccount as CloudAccountView } from "../contracts/cloud-account.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudSignInHarnessSchema } from "../contracts/cloud-sign-ins.js"
@@ -78,6 +78,8 @@ export interface CloudAccount {
   sourceProjectControl?(input: SourceProjectCommand): Promise<SourceProjectReceipt>
   /** A cloud machine's GitHub access to a repository, asked before a move boots anything; undefined from a cloud that can't say. */
   githubAccess?(repository: string): Promise<GitHubAccessAnswer | undefined>
+  /** Who the account's cloud commits are authored as, with Mako's bot as its gateway names it; null from a cloud that keeps none. */
+  githubAuthorship?(): Promise<GitHubAuthorship | null>
   /** A connection token while this Mac is signed in to Mako. */
   token(): Promise<string | undefined>
   /** The cloud's address this Mac reaches, such as `https://api.example.com`; undefined in a build without one. */
@@ -193,6 +195,8 @@ export interface CloudAccount {
   devices?(): Promise<{ devices: Array<{ id: string; name: string; kind?: string; platform?: string; lastSeenAt?: string; createdAt?: string }>; current: string }>
   /** The harness versions the cloud's machines run, or null from a cloud that doesn't say (`CloudAccounts.cloudHarnesses`). */
   cloudHarnesses?(): Promise<CloudHarnesses | null>
+  /** This device's harness versions, for Threads started in the cloud (`CloudAccount.putHarnessVersions`). */
+  putHarnessVersions?(versions: Record<string, string | null>): Promise<boolean>
   cloudFinLimits?(): Promise<CloudFinStatus | null>
   heldCloudFinLimits?(): CloudFinStatus | undefined
   /** This device's usage digest, told to the account (`CloudAccounts.putUsageDigest`). */
@@ -565,11 +569,12 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:github-token", () => cloud.githubToken())
   methods.handle("mako:github-token-save", (token: string, repository?: string) => cloud.saveGitHubToken(token, repository))
   methods.handle("mako:github-token-remove", () => cloud.removeGitHubToken())
-  // Cloud access: each project's cloud logins, kept by the account; this Mac reads, sets, removes and tests them and keeps none.
-  methods.handle("mako:cloud-access", (repository?: string) => cloud.cloudAccess(repository))
-  methods.handle("mako:cloud-access-save", (repository: string, target: CloudTargetInput) => cloud.saveCloudAccess(repository, target))
-  methods.handle("mako:cloud-access-remove", (repository: string, kind: CloudKind) => cloud.removeCloudAccess(repository, kind))
-  methods.handle("mako:cloud-access-test", (repository: string, kind: CloudKind) => cloud.testCloudAccess(repository, kind))
+  // Cloud access: the account's cloud logins, kept by the account; this Mac reads, connects, changes, removes and tests them and keeps none.
+  methods.handle("mako:cloud-access", () => cloud.cloudAccess())
+  methods.handle("mako:cloud-access-connect", (target: CloudConnectionInput) => cloud.connectCloudAccess(target))
+  methods.handle("mako:cloud-access-save", (id: string, target: CloudConnectionInput) => cloud.saveCloudAccess(id, target))
+  methods.handle("mako:cloud-access-remove", (id: string) => cloud.removeCloudAccess(id))
+  methods.handle("mako:cloud-access-test", (id: string, repository?: string) => cloud.testCloudAccess(id, repository))
   // Who cloud commits and pull requests are authored as: the person or Mako's bot, kept by the account.
   methods.handle("mako:github-authorship", () => cloud.githubAuthorship())
   methods.handle("mako:github-access", (repository: string) => cloud.githubAccess(repository))
@@ -588,6 +593,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       get: (sha256) => cloud.skillFile(sha256),
     },
     githubTokenForDevice: () => cloud.takeGitHubToken(),
+    githubAuthorship: () => cloud.githubAuthorship(),
     token: () => cloud.optionalConnectionToken(),
     gateway: () => cloud.gateway(),
     id: async () => {

@@ -213,10 +213,11 @@ interface ReplyMessage { bytes: Buffer; text?: string }
  * label 1, supports_images 5, max_tokens 18, model_uid 22): the model Devin
  * 3000.11.205 picks when it is offered none, with the context window and
  * image support a catalog states, which Devin reports to its client.
+ * Devin 3000.16.11 asks its model nothing until the catalog names one.
  */
 const SERVED = { uid: "swe-1-6-fast", label: "SWE-1.6 Fast", window: 256_000 }
 
-function modelConfigs(): Buffer {
+export function modelConfigs(): Buffer {
   return write.bytes(1, message(write.text(1, SERVED.label), write.number(5, 1), write.number(18, SERVED.window), write.text(22, SERVED.uid)))
 }
 
@@ -248,6 +249,11 @@ function endStream(fail?: ScriptedReply["fail"]): Buffer {
 export async function scriptedWindsurf(options: Pick<ScriptedModelOptions, "reply" | "aside" | "pace" | "sent"> & {
   /** A request that waits for other steps before it takes its own (`Script.waits`), held until it no longer does. */
   waits?: (heard: string) => boolean
+  /**
+   * The team lets its members' Devin connect MCP servers (`allow_mcp_servers`, field 1 of `GetCliTeamSettings`'s
+   * reply): an empty reply leaves it off, and Devin 3000.10.23 then connects none of the servers it's configured with.
+   */
+  allowsMcp?: boolean
 }) {
   const requests: ScriptedRequest[] = []
   const heardLog: string[] = []
@@ -273,7 +279,7 @@ export async function scriptedWindsurf(options: Pick<ScriptedModelOptions, "repl
       const method = path.split("/").pop()
       if (method !== "GetChatMessage") {
         response.writeHead(200, { "content-type": "application/proto" })
-        return void response.end(method === "GetCliModelConfigs" ? modelConfigs() : undefined)
+        return void response.end(method === "GetCliModelConfigs" ? modelConfigs() : method === "GetCliTeamSettings" && options.allowsMcp ? Buffer.from([0x08, 0x01]) : undefined)
       }
       const body = connectMessage(Buffer.concat(chunks), requestEncoding(request.headers))
       const { system, messages } = conversation(protoFields(body))

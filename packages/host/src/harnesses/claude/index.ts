@@ -19,11 +19,11 @@ import { claudeUsageHistory } from "./usage-history.js"
 import { claudePresentation } from "./presentation.js"
 import { CLAUDE_AUTH_LOG } from "./auth-diagnostics.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { claudeRuntimeKit } from "./runtime-kit.js"
 
 export const installClaude: ProviderModule = (host, context) => installHarness(host, {
   provider: "claude",
   presentation: claudePresentation,
-  commits: { signs: true, name: "Claude" },
   diagnostics: { sdk: "@anthropic-ai/claude-agent-sdk", signInLog: CLAUDE_AUTH_LOG },
   usage: {
     context: implemented("The main agent's last call: what it read, cached or not, and wrote."),
@@ -78,6 +78,7 @@ export const installClaude: ProviderModule = (host, context) => installHarness(h
     provider: "claude",
     primary: true,
     versions: CLAUDE_VERSIONS,
+    runtimeKit: claudeRuntimeKit,
     binary: (env) => claudeRuntime(env)?.executable ?? null,
     ...claudeReleasePolicy,
     // Sessions run the Claude Code build the Agent SDK ships inside Mako; a host made without it installs that build.

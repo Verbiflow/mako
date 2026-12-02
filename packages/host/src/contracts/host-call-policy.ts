@@ -37,7 +37,7 @@ const reads = [
   /** The conversations held since this Mac went away; reads what `AwayNotes` holds. */
   "mako:handoff-away-held",
   "mako:conversation-settings",
-  /** Whether agents' commits name the harness, model and Thread; reads what `CommitAttribution` holds. */
+  /** Whether agents' commits and pull requests credit Mako; reads what `CommitAttribution` holds. */
   "mako:commit-attribution",
   /** Where keeping this Mac awake stands; reads what `KeepAwake` holds. */
   "mako:keep-awake",
@@ -252,7 +252,7 @@ const reads = [
   "mako:environment-setup-log",
   /** Who the account's own GitHub token belongs to, read from the cloud; never the token. */
   "mako:github-token",
-  /** A project's cloud access as the account keeps it: roles and identities, never a credential. */
+  /** The account's cloud access as the account keeps it: roles and identities, never a credential. */
   "mako:cloud-access",
   /** Signs in to a cloud once with a one-off token the account mints, and throws the credentials away: a repeat tests again. */
   "mako:cloud-access-test",
@@ -491,7 +491,7 @@ const replays = [
   /** The same token saved twice is kept once; removing it twice leaves it off. */
   "mako:github-token-save",
   "mako:github-token-remove",
-  /** A cloud's target for a project is kept by its kind: saving the same twice is one, removing it twice leaves none. */
+  /** A connection is changed by its ID: saving the same twice is one, removing it twice leaves none. Connecting makes a new one, so it's never replayed. */
   "mako:cloud-access-save",
   "mako:cloud-access-remove",
   /** Choosing who cloud commits are authored as a second time is the same choice. */

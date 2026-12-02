@@ -1618,20 +1618,20 @@ export function installMockBridge() {
     capabilities: async () => capabilities,
     setActiveTools: async () => {},
     runCommand: async () => {},
-    search: async (query: string) => ({
-      query,
-      files: [
-        {
-          path: "src/state/session.ts",
-          lines: [{ line: 1, text: `// ${query}` }],
-          more: 0,
-        },
-      ],
-      threads: [],
-      total: 1,
-      truncated: false,
-      elapsed: 3,
-    }),
+    // Enough matches to scroll: a handful of files with several lines each, then two conversations.
+    search: async (query: string) => {
+      const files = ["src/state/session.ts", "src/state/acp.ts", "src/components/composer/composer.tsx", "src/lib/retry.ts", "electron/host/live.ts", "docs/retries.md"].map((path, file) => ({
+        path,
+        lines: Array.from({ length: 7 }, (_, at) => ({ line: 12 + file * 3 + at * 17, text: `  const attempt${at} = await ${query}(request, { backoff: ${250 * (at + 1)} })` })),
+        more: file === 0 ? 4 : 0,
+      }))
+      const threads = [
+        { path: "/mock/threads/retry-backoff.jsonl", title: "Retry failed charges with backoff", cwd: "/mock/projects/api", modified: new Date(Date.now() - 3_600_000).toISOString() },
+        { path: "/mock/threads/queue-drain.jsonl", title: "Drain the webhook queue", cwd: "/mock/projects/api", modified: new Date(Date.now() - 86_400_000).toISOString() },
+      ].map((thread) => ({ ...thread, lines: [{ role: "user" as const, text: `where did the ${query} logic go?` }, { role: "assistant" as const, text: `It moved into retry.ts; ${query} wraps every charge.` }], more: 0 }))
+      const total = files.reduce((sum, file) => sum + file.lines.length + file.more, 0) + threads.reduce((sum, thread) => sum + thread.lines.length, 0)
+      return { query, files, threads, total, truncated: false, elapsed: 3 }
+    },
     watchFile: async () => {},
     stageFilePart: async (name: string, data: string, into?: { path: string; offset: number }) => {
       // Pieces are whole three-byte groups, so their base64 joins: the file is what `stageFile` makes of them so far.

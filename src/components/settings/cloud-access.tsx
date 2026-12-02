@@ -1,23 +1,21 @@
-import { useMemo, useState, type ReactNode } from "react"
-import { ChevronLeftIcon, ChevronRightIcon, CircleAlertIcon } from "lucide-react"
-import { CLOUD_KINDS, CLOUD_NAMES, CLOUD_TOKEN_MINUTES, type CloudAccessAnswer, type CloudAccessProject, type CloudKind, type CloudTarget } from "@mako/host/contracts/cloud-access"
+import { useEffect, useState, type ReactNode } from "react"
+import { CircleAlertIcon } from "lucide-react"
+import { CLOUD_KINDS, CLOUD_NAMES, CLOUD_TOKEN_MINUTES, cloudProjectOf, type CloudConnection, type CloudKind } from "@mako/host/contracts/cloud-access"
 import { Action, Chip, Eyebrow, ListCard, ListCardRow } from "@/components/ui/kit"
-import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { cn } from "@/lib/utils"
-import { TOKEN_CLAIMS, type SetupFacts } from "@/lib/cloud-access-setup"
+import { TOKEN_CLAIMS } from "@/lib/cloud-access-setup"
 import {
-  cloudAccessChoiceStore,
+  connectionIdentity,
   said,
   scopeWords,
-  targetIdentity,
   TEST_REFUSALS,
   useCloudAccessAnswer,
-  useCloudAccessChoice,
   type CloudAccessCandidate,
   type CloudAccessClient,
   type TestPhase,
 } from "@/state/cloud-access"
 import { CloudSetup } from "./cloud-access-setup"
+import { CloudAccessLayoutContext, useCloudAccessLayout, type CloudAccessLayout } from "./cloud-access-layout"
 
 /** Said where this environment issues no cloud logins, and nothing else. */
 const UNAVAILABLE = "Cloud logins aren't available in this environment yet."
@@ -31,115 +29,240 @@ const OFFERS = {
   oidc: "Any service that trusts an OIDC issuer",
 } as const satisfies Record<CloudKind, string>
 
-const sameRepository = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-const ownerRepo = (repository: string) => repository.replace(/^https:\/\/github\.com\//, "")
-
 /**
- * Settings › Cloud access, the desktop's and a laptop browser's: each project's clouds, and one project's page to
- * connect, test, change and disconnect them. `candidates` are the person's projects (undefined while they're read),
- * `apexes` the account's Apex names a target can be kept to, and `blocked` what stands in the way of reading the
- * account at all, with the one action that clears it.
+ * Settings › Cloud access, one page for the account: each cloud's connections, to connect, test, change and
+ * disconnect. A connection is the whole account's unless narrowed to some projects or Apexes. `candidates` are the
+ * person's projects (undefined while they're read), offered to narrow a connection to and to test as; `apexes` the
+ * account's Apex names; `blocked` what stands in the way of reading the account at all, with the one action that
+ * clears it.
  */
-export function CloudAccessSettings({ client, candidates, apexes, blocked }: {
+export function CloudAccessSettings({ client, candidates, apexes, blocked, layout = "desk" }: {
   client: CloudAccessClient
   candidates: readonly CloudAccessCandidate[] | undefined
   apexes: readonly string[]
   blocked?: ReactNode
+  layout?: CloudAccessLayout
 }) {
-  const chosen = useCloudAccessChoice((state) => state.chosen)
-  if (blocked) return <>{blocked}</>
-  if (chosen) {
-    const candidate = candidates?.find((each) => each.repository && sameRepository(each.repository, chosen))
-    return <ProjectPage key={chosen} client={client} repository={chosen} name={candidate?.name ?? ownerRepo(chosen)} folder={candidate?.folder} apexes={apexes} onBack={() => cloudAccessChoiceStore.set({ chosen: undefined })} />
-  }
-  return <ProjectList client={client} candidates={candidates} onOpen={(repository) => cloudAccessChoiceStore.set({ chosen: repository })} />
+  return (
+    <CloudAccessLayoutContext value={layout}>
+      {blocked ? blocked : <AccountPage client={client} candidates={candidates ?? []} apexes={apexes} />}
+    </CloudAccessLayoutContext>
+  )
 }
 
-/* ------------------------------------------------------------------ */
-/* Every project                                                       */
-/* ------------------------------------------------------------------ */
-
-function ProjectList({ client, candidates, onOpen }: { client: CloudAccessClient; candidates: readonly CloudAccessCandidate[] | undefined; onOpen: (repository: string) => void }) {
-  const { phase, read } = useCloudAccessAnswer(client)
+function AccountPage({ client, candidates, apexes }: { client: CloudAccessClient; candidates: readonly CloudAccessCandidate[]; apexes: readonly string[] }) {
+  const { phase, read, replace, drop } = useCloudAccessAnswer(client)
   const answer = phase.kind === "ready" ? phase.answer : undefined
-  const rows = useMemo(() => projectRows(candidates ?? [], answer), [candidates, answer])
   if (answer && answer.issuer === null) return <p className="text-ui text-muted-foreground" data-cloud-access="unavailable">{UNAVAILABLE}</p>
-  const reachable = rows.filter((row) => row.repository)
-  const local = rows.filter((row) => !row.repository)
+  const projects = [...new Set(candidates.flatMap((each) => (each.repository ? [cloudProjectOf(each.repository)] : [])))]
+  const facts = answer?.issuer ? { issuer: answer.issuer, account: answer.account } : undefined
   return (
-    <div className="flex flex-col gap-7" data-cloud-access="list">
+    <div className="flex flex-col gap-7" data-cloud-access="account">
       <p className="text-ui leading-relaxed text-muted-foreground">
-        Let a project’s cloud Threads sign in to AWS, Google Cloud, Azure or Vault as a role you choose. Threads get {CLOUD_TOKEN_MINUTES}-minute credentials. No keys are stored.
+        Connect a cloud once, and every cloud Thread, Apex and Fin in your account can sign in to it as the role you choose. Threads get {CLOUD_TOKEN_MINUTES}-minute credentials. No keys are stored.
       </p>
       {phase.kind === "failed" ? <ReadFailed message={phase.message} onRetry={read} /> : null}
-      <section className="flex flex-col gap-2">
-        <Eyebrow>Projects</Eyebrow>
-        <ListCard className="px-0">
-          {!candidates || phase.kind === "loading" ? (
-            <ListCardRow className="px-4 text-label text-faint">Reading your projects…</ListCardRow>
-          ) : reachable.length === 0 && local.length === 0 ? (
-            <ListCardRow className="px-4 text-label text-faint">Start a Thread in a GitHub project and it shows up here.</ListCardRow>
-          ) : null}
-          {phase.kind !== "loading" && candidates ? (
-            <>
-              {reachable.map((row) => (
-                <button
-                  key={row.repository}
-                  type="button"
-                  data-cloud-access-project={row.name}
-                  onClick={() => onOpen(row.repository!)}
-                  className="group flex w-full items-center gap-3 py-3 pr-4 pl-4 text-left transition-colors duration-100 hover:bg-fill-hover"
-                >
-                  <ProjectAvatar name={row.name} folder={row.folder} className="size-5" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-ui font-medium text-foreground">{row.name}</span>
-                    <span className="mt-0.5 block truncate text-label text-faint">{ownerRepo(row.repository!)}</span>
-                  </span>
-                  {row.connected.length ? (
-                    <span className="flex shrink-0 items-center gap-1">
-                      {row.connected.map((kind) => <Chip key={kind}>{CLOUD_NAMES[kind]}</Chip>)}
-                    </span>
-                  ) : (
-                    <span className="shrink-0 text-label text-faint">Not connected</span>
-                  )}
-                  <ChevronRightIcon className="size-3.5 shrink-0 text-faint transition-colors duration-100 group-hover:text-muted-foreground" />
-                </button>
-              ))}
-              {local.map((row) => (
-                <div key={row.name} data-cloud-access-local={row.name} className="flex items-center gap-3 py-3 pr-4 pl-4">
-                  <ProjectAvatar name={row.name} folder={row.folder} className="size-5 opacity-60" />
-                  <span className="min-w-0 flex-1 opacity-70">
-                    <span className="block truncate text-ui text-muted-foreground">{row.name}</span>
-                    <span className="mt-0.5 block truncate text-label text-faint">Its origin isn’t on GitHub, so it has no cloud Threads to sign in.</span>
-                  </span>
-                </div>
-              ))}
-            </>
-          ) : null}
+      <section className="flex flex-col gap-2" data-setting-row="clouds">
+        <Eyebrow>Clouds</Eyebrow>
+        <ListCard className={cn(phase.kind === "loading" && "opacity-70")}>
+          {CLOUD_KINDS.map((kind) => (
+            <CloudKindRows
+              key={kind}
+              kind={kind}
+              client={client}
+              facts={facts}
+              connections={(answer?.connections ?? []).filter((each) => each.kind === kind)}
+              projects={projects}
+              testAs={candidates.find((each) => each.repository)?.repository ?? undefined}
+              apexes={apexes}
+              onSaved={replace}
+              onRemoved={drop}
+            />
+          ))}
         </ListCard>
       </section>
+      {facts ? <TokenClaims issuer={facts.issuer} /> : null}
     </div>
   )
 }
 
-type ProjectRow = CloudAccessCandidate & { connected: CloudKind[] }
+type Facts = { issuer: string; account: string }
 
-/** The person's projects, with any the account has targets for that this device doesn't list, connected ones first. */
-function projectRows(candidates: readonly CloudAccessCandidate[], answer: CloudAccessAnswer | undefined): ProjectRow[] {
-  const projects = answer?.projects ?? []
-  const connected = (repository: string | null) => {
-    const kinds = repository ? projects.find((each) => sameRepository(each.repository, repository))?.targets.map((target) => target.kind) ?? [] : []
-    return CLOUD_KINDS.filter((kind) => kinds.includes(kind))
+/** One cloud: each of its connections, the way to add one, and the setup when one is being added. */
+function CloudKindRows({ kind, client, facts, connections, projects, testAs, apexes, onSaved, onRemoved }: {
+  kind: CloudKind
+  client: CloudAccessClient
+  /** Undefined while the account is read. */
+  facts: Facts | undefined
+  connections: CloudConnection[]
+  projects: readonly string[]
+  testAs: string | undefined
+  apexes: readonly string[]
+  onSaved: (connection: CloudConnection) => void
+  onRemoved: (id: string) => void
+}) {
+  const layout = useCloudAccessLayout()
+  const [adding, setAdding] = useState(false)
+  /** A connection just made: its row tests it at once. */
+  const [fresh, setFresh] = useState<string | undefined>(undefined)
+  const name = CLOUD_NAMES[kind]
+  const setup = (connection: CloudConnection | undefined, done: () => void, tested: (connection: CloudConnection) => void) =>
+    facts ? (
+      <ListCardRow>
+        <CloudSetup
+          kind={kind}
+          issuer={facts.issuer}
+          account={facts.account}
+          connection={connection}
+          projects={projects}
+          apexes={apexes}
+          save={(input) => (connection ? client.save(connection.id, input) : client.connect(input))}
+          onCancel={done}
+          onSaved={(saved) => {
+            done()
+            onSaved(saved)
+            tested(saved)
+          }}
+        />
+      </ListCardRow>
+    ) : null
+  return (
+    <>
+      {connections.length === 0 ? (
+        <ListCardRow data-cloud={kind} className="flex flex-col gap-2">
+          <div className={cn("flex min-h-8 items-center gap-4", layout === "touch" && "gap-3")}>
+            <span className={cn("shrink-0 text-ui font-medium text-foreground", layout === "desk" ? "w-28" : "min-w-0 flex-1")}>
+              {name}
+              {layout === "touch" ? <span className="mt-0.5 block truncate text-label font-normal text-faint">{OFFERS[kind]}</span> : null}
+            </span>
+            {layout === "desk" ? <span className="min-w-0 flex-1 truncate text-label text-faint">{OFFERS[kind]}</span> : null}
+            {adding ? null : (
+              <Action size={layout === "touch" ? "sm" : "xs"} tone="tonal" disabled={!facts} data-cloud-connect={kind} onClick={() => setAdding(true)}>Connect</Action>
+            )}
+          </div>
+        </ListCardRow>
+      ) : (
+        connections.map((connection, index) => (
+          <ConnectionRow
+            key={connection.id}
+            first={index === 0}
+            connection={connection}
+            client={client}
+            testAs={connection.scope.projects?.length ? undefined : testAs}
+            setup={setup}
+            testNow={fresh === connection.id}
+            onRemoved={onRemoved}
+          />
+        ))
+      )}
+      {connections.length > 0 && !adding ? (
+        <ListCardRow className={cn("py-1.5", layout === "desk" && "pl-32")}>
+          <Action size="xs" className="-ml-1.5 text-faint" disabled={!facts} data-cloud-add={kind} onClick={() => setAdding(true)}>Add another {name} connection</Action>
+        </ListCardRow>
+      ) : null}
+      {adding ? setup(undefined, () => setAdding(false), (saved) => setFresh(saved.id)) : null}
+    </>
+  )
+}
+
+/** One connection: its identity, who may use it and its last test; Test, Edit and Disconnect. */
+function ConnectionRow({ first, connection, client, testAs, setup, testNow, onRemoved }: {
+  first: boolean
+  connection: CloudConnection
+  client: CloudAccessClient
+  testAs: string | undefined
+  setup: (connection: CloudConnection | undefined, done: () => void, tested: (connection: CloudConnection) => void) => ReactNode
+  /** Just connected: tested once, as it's drawn, as an edit is tested once saved. */
+  testNow: boolean
+  onRemoved: (id: string) => void
+}) {
+  const layout = useCloudAccessLayout()
+  const [mode, setMode] = useState<"idle" | "editing" | "confirming">("idle")
+  const [test, setTest] = useState<TestPhase | undefined>(testNow ? { kind: "testing" } : undefined)
+  const [removing, setRemoving] = useState(false)
+  const [error, setError] = useState<string | undefined>(undefined)
+  const { kind } = connection
+  const name = CLOUD_NAMES[kind]
+  const runTest = (id = connection.id) => {
+    setTest({ kind: "testing" })
+    void client.test(id, testAs).then(
+      (result) => setTest({ kind: "done", result }),
+      (failure: Error) => setTest({ kind: "failed", message: said(failure) }),
+    )
   }
-  const rows: ProjectRow[] = []
-  for (const candidate of candidates) {
-    if (candidate.repository && rows.some((row) => row.repository && sameRepository(row.repository, candidate.repository!))) continue
-    rows.push({ ...candidate, connected: connected(candidate.repository) })
+  // Just connected: tested once, as it's first drawn.
+  useEffect(() => {
+    if (!testNow) return
+    let live = true
+    void client.test(connection.id, testAs).then(
+      (result) => live && setTest({ kind: "done", result }),
+      (failure: Error) => live && setTest({ kind: "failed", message: said(failure) }),
+    )
+    return () => {
+      live = false
+    }
+  }, [testNow, client, connection.id, testAs])
+  const disconnect = () => {
+    setRemoving(true)
+    setError(undefined)
+    void client.remove(connection.id).then(
+      () => onRemoved(connection.id),
+      (failure: Error) => setError(said(failure)),
+    ).finally(() => setRemoving(false))
   }
-  for (const project of projects)
-    if (!rows.some((row) => row.repository && sameRepository(row.repository, project.repository)))
-      rows.push({ name: ownerRepo(project.repository), repository: project.repository, connected: connected(project.repository) })
-  return rows.sort((a, b) => Number(b.connected.length > 0) - Number(a.connected.length > 0))
+  const size = layout === "touch" ? "sm" : "xs"
+  const actions = (
+    <span className={cn("flex shrink-0 items-center gap-0.5", layout === "touch" && "-ml-2 gap-1")}>
+      {layout === "desk" ? <TestChip test={test} /> : null}
+      <Action size={size} className="text-muted-foreground" disabled={test?.kind === "testing" || mode === "editing"} onClick={() => runTest()}>Test</Action>
+      <Action size={size} className="text-muted-foreground" disabled={mode === "editing"} onClick={() => setMode("editing")}>Edit</Action>
+      <Action size={size} className="text-muted-foreground" disabled={mode !== "idle"} onClick={() => setMode("confirming")}>Disconnect</Action>
+    </span>
+  )
+  const identity = (
+    <>
+      <span className="block truncate font-mono text-label text-foreground" title={connectionIdentity(connection)}>{connectionIdentity(connection)}</span>
+      <span className="mt-0.5 block truncate text-label text-muted-foreground" data-cloud-scope>{scopeWords(connection.scope)}</span>
+    </>
+  )
+  return (
+    <>
+      <ListCardRow data-cloud={kind} data-cloud-connected="" data-cloud-connection={connection.id} className="flex flex-col gap-2">
+        {layout === "desk" ? (
+          <div className="flex min-h-8 items-center gap-4">
+            <span className="w-28 shrink-0 text-ui font-medium text-foreground">{first ? name : ""}</span>
+            <span className="min-w-0 flex-1">{identity}</span>
+            {actions}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 text-ui font-medium text-foreground">{name}</span>
+              <TestChip test={test} />
+            </div>
+            <span className="min-w-0">{identity}</span>
+            {actions}
+          </div>
+        )}
+        {test ? <TestOutcome test={test} connection={connection} /> : null}
+        {mode === "confirming" ? (
+          <div className="flex flex-wrap items-center gap-3 bg-raised/60 px-3 py-2">
+            <p className="min-w-0 flex-1 text-label leading-relaxed text-muted-foreground">
+              Disconnect {name}? New credentials stop within minutes, and Threads lose what they hold within the hour.
+            </p>
+            <span className="flex items-center gap-1">
+              <Action size={size} disabled={removing} onClick={() => setMode("idle")}>Cancel</Action>
+              <Action size={size} tone="danger" disabled={removing} onClick={disconnect}>{removing ? "Disconnecting…" : "Disconnect"}</Action>
+            </span>
+          </div>
+        ) : null}
+        {error && mode !== "editing" ? <p role="alert" className="text-label text-negative">{error}</p> : null}
+      </ListCardRow>
+      {mode === "editing"
+        ? setup(connection, () => setMode("idle"), (saved) => runTest(saved.id))
+        : null}
+    </>
+  )
 }
 
 function ReadFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
@@ -154,165 +277,6 @@ function ReadFailed({ message, onRetry }: { message: string; onRetry: () => void
   )
 }
 
-/* ------------------------------------------------------------------ */
-/* One project                                                         */
-/* ------------------------------------------------------------------ */
-
-function ProjectPage({ client, repository, name, folder, apexes, onBack }: {
-  client: CloudAccessClient
-  repository: string
-  name: string
-  folder: string | undefined
-  apexes: readonly string[]
-  onBack: () => void
-}) {
-  const { phase, read, replace } = useCloudAccessAnswer(client, repository)
-  const answer = phase.kind === "ready" ? phase.answer : undefined
-  const project = answer?.projects.find((each) => sameRepository(each.repository, repository))
-  const facts: SetupFacts | undefined = answer?.issuer && project ? { issuer: answer.issuer, project } : undefined
-  return (
-    <div className="flex flex-col gap-7" data-cloud-access-page={ownerRepo(repository)}>
-      <div>
-        <Action size="xs" className="-ml-1.5 mb-3 text-faint" onClick={onBack}>
-          <ChevronLeftIcon />
-          All projects
-        </Action>
-        <div className="flex items-center gap-2.5">
-          <ProjectAvatar name={name} folder={folder} className="size-6" />
-          <h3 className="min-w-0 truncate text-title font-semibold text-foreground">{name}</h3>
-          <span className="min-w-0 truncate font-mono text-label text-faint">{ownerRepo(repository)}</span>
-        </div>
-      </div>
-      {answer?.issuer === null ? (
-        <p className="text-ui text-muted-foreground" data-cloud-access="unavailable">{UNAVAILABLE}</p>
-      ) : phase.kind === "failed" ? (
-        <ReadFailed message={phase.message} onRetry={read} />
-      ) : (
-        <>
-          <p className="-mt-3 text-ui leading-relaxed text-muted-foreground">
-            Connect a cloud once and every Thread allowed to use it signs in on its own. Threads get {CLOUD_TOKEN_MINUTES}-minute credentials for each role. No keys are stored.
-          </p>
-          <section className="flex flex-col gap-2">
-            <Eyebrow>Clouds</Eyebrow>
-            <ListCard>
-              {CLOUD_KINDS.map((kind) => (
-                <CloudRow
-                  key={kind}
-                  kind={kind}
-                  client={client}
-                  repository={repository}
-                  facts={facts}
-                  project={project}
-                  target={project?.targets.find((target) => target.kind === kind)}
-                  apexes={apexes}
-                  onChanged={replace}
-                />
-              ))}
-            </ListCard>
-          </section>
-          {facts ? <TokenClaims facts={facts} /> : null}
-        </>
-      )}
-    </div>
-  )
-}
-
-/** One cloud of the project: connected with its identity, who may use it and its last test, or the way to connect it. */
-function CloudRow({ kind, client, repository, facts, project, target, apexes, onChanged }: {
-  kind: CloudKind
-  client: CloudAccessClient
-  repository: string
-  /** Undefined while the project is read. */
-  facts: SetupFacts | undefined
-  project: CloudAccessProject | undefined
-  target: CloudTarget | undefined
-  apexes: readonly string[]
-  onChanged: (project: CloudAccessProject) => void
-}) {
-  const [mode, setMode] = useState<"idle" | "setting-up" | "confirming">("idle")
-  const [test, setTest] = useState<TestPhase | undefined>(undefined)
-  const [removing, setRemoving] = useState(false)
-  const [error, setError] = useState<string | undefined>(undefined)
-  const runTest = () => {
-    setTest({ kind: "testing" })
-    void client.test(repository, kind).then(
-      (result) => setTest({ kind: "done", result }),
-      (failure: Error) => setTest({ kind: "failed", message: said(failure) }),
-    )
-  }
-  const disconnect = () => {
-    setRemoving(true)
-    setError(undefined)
-    void client.remove(repository, kind).then(
-      () => {
-        setMode("idle")
-        setTest(undefined)
-        if (project) onChanged({ ...project, targets: project.targets.filter((each) => each.kind !== kind) })
-      },
-      (failure: Error) => setError(said(failure)),
-    ).finally(() => setRemoving(false))
-  }
-  const name = CLOUD_NAMES[kind]
-  return (
-    <>
-      <ListCardRow data-cloud={kind} data-cloud-connected={target ? "" : undefined} className="flex flex-col gap-2">
-        <div className="flex min-h-8 items-center gap-4">
-          <span className="w-28 shrink-0 text-ui font-medium text-foreground">{name}</span>
-          <span className="min-w-0 flex-1">
-            {target ? (
-              <>
-                <span className="block truncate font-mono text-label text-foreground" title={targetIdentity(target)}>{targetIdentity(target)}</span>
-                <span className="mt-0.5 block truncate text-label text-muted-foreground">{scopeWords(target.scope, facts?.project.project ?? ownerRepo(repository))}</span>
-              </>
-            ) : (
-              <span className="block truncate text-label text-faint">{OFFERS[kind]}</span>
-            )}
-          </span>
-          {target ? (
-            <span className="flex shrink-0 items-center gap-0.5">
-              <TestChip test={test} />
-              <Action size="xs" className="text-muted-foreground" disabled={test?.kind === "testing" || mode === "setting-up"} onClick={runTest}>Test</Action>
-              <Action size="xs" className="text-muted-foreground" disabled={mode === "setting-up"} onClick={() => setMode("setting-up")}>Edit</Action>
-              <Action size="xs" className="text-muted-foreground" disabled={mode !== "idle"} onClick={() => setMode("confirming")}>Disconnect</Action>
-            </span>
-          ) : mode === "setting-up" ? null : (
-            <Action size="xs" tone="tonal" disabled={!facts} data-cloud-connect={kind} onClick={() => setMode("setting-up")}>Connect</Action>
-          )}
-        </div>
-        {target && test ? <TestOutcome test={test} target={target} /> : null}
-        {mode === "confirming" ? (
-          <div className="flex items-center gap-3 bg-raised/60 px-3 py-2">
-            <p className="min-w-0 flex-1 text-label leading-relaxed text-muted-foreground">
-              Disconnect {name}? New credentials stop within minutes, and Threads lose what they hold within the hour.
-            </p>
-            <Action size="xs" disabled={removing} onClick={() => setMode("idle")}>Cancel</Action>
-            <Action size="xs" tone="danger" disabled={removing} onClick={disconnect}>{removing ? "Disconnecting…" : "Disconnect"}</Action>
-          </div>
-        ) : null}
-        {error && mode !== "setting-up" ? <p role="alert" className="text-label text-negative">{error}</p> : null}
-      </ListCardRow>
-      {mode === "setting-up" && facts ? (
-        <ListCardRow>
-          <CloudSetup
-            kind={kind}
-            facts={facts}
-            target={target}
-            apexes={apexes}
-            save={(input) => client.save(repository, input)}
-            onCancel={() => setMode("idle")}
-            onSaved={(project) => {
-              setMode("idle")
-              onChanged(project)
-              // Saved, it's tested at once: who it signed in as, or the cloud's refusal.
-              runTest()
-            }}
-          />
-        </ListCardRow>
-      ) : null}
-    </>
-  )
-}
-
 function TestChip({ test }: { test: TestPhase | undefined }) {
   if (!test) return null
   if (test.kind === "testing") return <Chip className="mr-1.5">Testing…</Chip>
@@ -322,34 +286,35 @@ function TestChip({ test }: { test: TestPhase | undefined }) {
 }
 
 /** What a test found, in the cloud's own words. */
-function TestOutcome({ test, target }: { test: TestPhase; target: CloudTarget }) {
+function TestOutcome({ test, connection }: { test: TestPhase; connection: CloudConnection }) {
+  const indent = useCloudAccessLayout() === "desk" ? "pl-32" : ""
   if (test.kind === "testing") return null
-  if (test.kind === "failed") return <p className="pl-32 text-label leading-relaxed text-muted-foreground">{test.message}</p>
+  if (test.kind === "failed") return <p className={cn(indent, "text-label leading-relaxed text-muted-foreground")}>{test.message}</p>
   const result = test.result
   if (result.ok)
     return (
-      <p className="pl-32 text-label leading-relaxed text-muted-foreground" data-cloud-test="ok">
+      <p className={cn(indent, "text-label leading-relaxed text-muted-foreground")} data-cloud-test="ok">
         Signed in as <span className="font-mono text-foreground wrap-anywhere">{result.identity}</span>
       </p>
     )
   if (result.reason === "untestable")
     return (
-      <p className="pl-32 text-label leading-relaxed text-muted-foreground" data-cloud-test="untestable">
-        Only the service itself can check its tokens. Each carries the audience <span className="font-mono text-foreground">{target.audience}</span> and a subject matching <span className="font-mono text-foreground wrap-anywhere">{target.subject}</span>.
+      <p className={cn(indent, "text-label leading-relaxed text-muted-foreground")} data-cloud-test="untestable">
+        Only the service itself can check its tokens. Each carries the audience <span className="font-mono text-foreground">{connection.audience}</span> and a subject matching <span className="font-mono text-foreground wrap-anywhere">{connection.subjects.join(", ")}</span>.
       </p>
     )
   return (
-    <p className={cn("pl-32 text-label leading-relaxed", result.reason === "not-issuing" ? "text-muted-foreground" : "text-negative")} data-cloud-test={result.reason}>
+    <p className={cn(indent, "text-label leading-relaxed", result.reason === "not-issuing" ? "text-muted-foreground" : "text-negative")} data-cloud-test={result.reason}>
       {result.said}
     </p>
   )
 }
 
 /** What a token says, for writing a trust policy by hand: the issuer, its keys, and each claim. */
-function TokenClaims({ facts }: { facts: SetupFacts }) {
+function TokenClaims({ issuer }: { issuer: string }) {
   const [open, setOpen] = useState(false)
   return (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-col gap-2" data-setting-row="what-your-cloud-sees">
       <div className="flex items-center gap-3">
         <Eyebrow>What your cloud sees</Eyebrow>
         <Action size="xs" className="text-faint" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? "Hide" : "Show the token’s claims"}</Action>
@@ -358,13 +323,13 @@ function TokenClaims({ facts }: { facts: SetupFacts }) {
         <ListCard>
           <ListCardRow>
             <p className="text-label leading-relaxed text-muted-foreground">
-              Each Thread signs in with a token from <span className="font-mono text-foreground">{facts.issuer}</span>. It lives {CLOUD_TOKEN_MINUTES} minutes and is renewed before it lapses.
+              Each Thread signs in with a token from <span className="font-mono text-foreground wrap-anywhere">{issuer}</span>. It lives {CLOUD_TOKEN_MINUTES} minutes and is renewed before it lapses.
             </p>
             <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-label">
               {TOKEN_CLAIMS.map((each) => (
                 <div key={each.claim} className="contents">
                   <dt className="font-mono text-foreground/90">{each.claim}</dt>
-                  <dd className="text-muted-foreground">{each.says}</dd>
+                  <dd className="min-w-0 text-muted-foreground wrap-anywhere">{each.says}</dd>
                 </div>
               ))}
             </dl>

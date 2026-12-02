@@ -66,7 +66,7 @@ Each is a field of the definition's `usage`: `implemented` with where the harnes
 | Spend outside Mako | The `usageHistory` family. | Settings › Usage counts its sessions outside Mako. | implemented | implemented | implemented | implemented | implemented | implemented | implemented |
 | Reset credits | The accounts' `useResetCredit`, offered on the account's row. | Use a reset credit, on the account's row. | harness has none | implemented | harness has none | harness has none | harness has none | harness has none | Mako gap |
 | Balance | The `balances` its accounts' usage readings carry: credit or money left beyond the plan. | Credit or money left beyond the plan, on the account's row. | implemented | implemented | implemented | harness has none | Mako gap | implemented | Mako gap |
-| Switching at a limit | Whether Mako can offer another account when one nears its limit: selectable accounts whose `accountUsage` reads each one's own limits. | A line above the composer offering an account with room, when the one in use nears its limit or is refused. | implemented | implemented | implemented | harness has none | implemented | implemented | Mako gap |
+| Switching at a limit | Whether Mako can offer another account when one nears its limit: selectable accounts whose `accountUsage` reads each one's own limits. | A line above the composer offering an account with room, when the one in use nears its limit or is refused. | implemented | implemented | implemented | harness has none | implemented | implemented | implemented |
 
 ## 4. Shared features
 
@@ -119,7 +119,7 @@ List what no other harness has in the definition's `unique`: its name, what carr
 | Native tool definitions | `npm run harness:native-tools -- <harness>` records the tools the harness defines, per version, or `NO_SOURCE` in `scripts/native-tools.ts` says why they can't be recorded. | `test-native-tools.ts` | yes | yes | yes | yes | yes | yes | yes |
 | Usage | One field map in the vocabulary module, built on `inclusiveTokens` or `exclusiveTokens` as the harness counts cache, called by the live decoder, the history reader and the `usageHistory` scanner. The scanner reads the store where the harness's own variable moved it (`UsageScan.env`), and a record the harness marks incomplete says so. An ACP harness whose window comes from its model list gives its source `modelWindow`, and its recorder captures the `session/new` and `session/load` replies as `{response, result}` lines. | `test-session-usage.ts`, `test-harness-usage.ts`, `test-usage-declarations.ts`, `audit:capabilities` | – | – | – | – | – | – | – |
 | Models | A profile loader listing the harness's models through its own discovery, with `defaults.work` naming the model Mako starts on, or `defaults.none` saying why it names none. A model the harness lists but refuses to start carries `unavailable` with the reason the picker shows. Then `npm run harness:catalogs -- --harness <harness>` records the catalog the default is held to. | `test-model-defaults.ts`, `audit:capabilities` | yes | yes | yes | declared | yes | yes | yes |
-| Versions | `versions` on the `updates` source, in `packages/host/src/harnesses/<harness>/versions.ts`: the newest version the session flows passed on (`tested`), the oldest proven by running them against that build (`oldest`, or none), the feed its vendor publishes to, and the version each shared feature needs where a later release added it. Installs and Update go to `tested`; a runtime Mako bundles names its package instead. | `test-harness-definitions.ts` (every version record agrees with `tested`), `test-runtime-updates.ts`, `harness:doctor` | declared | declared | declared | declared | declared | declared | declared |
+| Versions | `versions` on the `updates` source, in `packages/host/src/harnesses/<harness>/versions.ts`: the newest version the session flows passed on (`tested`), the oldest proven by running them against that build (`oldest`, or none), the feed its vendor publishes to, the version each shared feature needs where a later release added it, and the span of versions proven to resume each other's sessions, newer into older included (`interchangeable`, measured with `scripts/measure-cross-version.ts` against the scripted model, each end of the span into the other): within it a restore takes records an older build didn't write, so a Thread moves between a device and a cloud machine on different builds. Installs and Update go to `tested`; a runtime Mako bundles names its package instead. | `test-harness-definitions.ts` (every version record agrees with `tested`), `test-runtime-updates.ts`, `harness:doctor` | declared | declared | declared | declared | declared | declared | declared |
 | Opening saved history | A baseline for its reader opening its largest kept pair to the first page, recorded by `npm run perf:decoders -- --update` with its decode, host and projection rows; `npm run perf:decoders -- --real` and `npm run harness:saved-open` time the largest sessions on the machine. | `test:performance` (`perf:decoders`) | yes | yes | yes | yes | yes | yes | yes |
 | Headless CLI from a shell | Its CLI's headless form (`claude -p`, `codex exec`, `agy -p`) in `AGENT_CLIS` (`packages/host/src/contracts/native-calls.ts`), with the harness `agents_start` takes, so a Fin running it from its shell is pointed at `agents_start` instead of starting an agent nobody can see, steer or stop. | `test-native-calls.ts`, `test-harness-definitions.ts` (this step) | yes | yes | yes | yes | yes | yes | yes |
 | Failure stand-in | A stand-in in `scripts/fixtures/native-failure-agent.mjs` that speaks enough of its protocol for setup, so its driver is tested against a process that dies. | `test:execution-ownership` (`test-native-failures.mjs` fails for a harness without one) | – | – | – | – | – | – | – |
@@ -130,10 +130,10 @@ List what no other harness has in the definition's `unique`: its name, what carr
 | Development desk | Its modes and plan approval in `src/dev/mock-bridge.ts` (`MOCK_MODES`, `MOCK_PLAN_APPROVALS`), copied from the real wire, so `?mock` shows what the harness shows. | review | – | – | – | – | – | – | – |
 
 - OpenCode, models: no default model: OpenCode's models are the person's own providers, so it starts on the model they configured.
-- Claude Code, versions: tested 2.1.327, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
-- Codex, versions: tested 0.170.0, oldest 0.142.0
-- Cursor, versions: tested 1.4.1, no oldest proven, bundled @cursor/sdk
-- OpenCode, versions: tested 2.3.2, oldest 2.0.0
-- Grok, versions: tested 1.0.89, oldest 0.2.97
-- Devin, versions: tested 3000.14.30821, no oldest proven
-- Antigravity, versions: tested 1.5.15, oldest 1.5.15
+- Claude Code, versions: tested 2.1.334, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
+- Codex, versions: tested 0.173.0, oldest 0.142.0
+- Cursor, versions: tested 1.5.3, no oldest proven, bundled @cursor/sdk
+- OpenCode, versions: tested 2.4.3, oldest 2.0.0
+- Grok, versions: tested 1.0.98, oldest 0.2.97
+- Devin, versions: tested 3000.16.11, no oldest proven
+- Antigravity, versions: tested 1.5.22, oldest 1.5.15

@@ -32,6 +32,8 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
 - **Server.** The harness reads the server block from the `mako` server. The exceptions:
   - Codex gets it in developer context instead, since Codex repeats server instructions into every tool lookup.
   - Devin never shows server instructions (`unread`), so the note carries the block.
+  - Antigravity lists each server's tools but leaves its instructions in a file the model reads only if it chooses
+    (`unread`), so its system prompt carries the block beside Mako's others (the note does where it offers no slot).
   - Grok shows only the first 2,047 characters (`cut`), so the note carries the rest, starting at the sentence the
     cut falls in (`serverTailBlock`).
 - **Calls.** Each harness's interception answers its calls: Claude's and Codex's pre-tool hooks, OpenCode's plugin,
@@ -75,7 +77,7 @@ When to use the device rather than the cloud:
 - Long or unattended work on the device belongs to a Fin placed there (`agents_start place: device:<name>`), not to a
   run held open from the cloud.
 - Browse as the person by driving their real browser on the device. Never ask them for cookies.
-- In a cloud Thread, AWS, Google Cloud, Azure and Vault work through the project's cloud access (Settings › Cloud
+- In a cloud Thread, AWS, Google Cloud, Azure and Vault work through the account's cloud access (Settings › Cloud
   access) with no keys: their CLIs and SDKs find 15-minute credentials as they are (`aws sts get-caller-identity`).
   `d.credential({aws})` is only the fallback where no role is set; it refuses where one is. Say so in the Thread
   when you fall back, and suggest Settings › Cloud access.

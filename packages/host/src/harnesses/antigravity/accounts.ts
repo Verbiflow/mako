@@ -5,6 +5,9 @@ import { credentialFingerprint, KeyTokens, type AccountRoot } from "../accounts-
 import type { Secrets } from "../../base/secrets.js"
 import type { CloudSignInCapability } from "../cloud-sign-in.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { childProcessEnv } from "../../base/child-environment.js"
+import { hostWarn } from "../../base/host-log.js"
+import { readAgyUsage } from "./usage.js"
 
 /**
  * Antigravity in the cloud runs on a Gemini API key: a key account's, through the path every key-taking harness shares
@@ -27,6 +30,13 @@ export const antigravityCloudSignIn: CloudSignInCapability = {
 export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
   // The default account's key, if any, is the person's environment's: Mako keeps no version of it.
   const keyTokens = new KeyTokens()
+  // Usage output Mako can't read says so in the log once for each outline of it, not on every read.
+  const unreadOutlines = new Set<string>()
+  const unread = (seen: string) => {
+    if (unreadOutlines.has(seen)) return
+    unreadOutlines.add(seen)
+    hostWarn("antigravity", "`agy usage --json` printed output Mako doesn't read", { seen })
+  }
   return withApiKeyAccounts({
     provider: "antigravity", label: "Antigravity", mode: "selectable",
     loginCommand: "agy acp --login",
@@ -39,7 +49,8 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
     },
     selectedAccount: () => ({ name: "default" }),
     credentialRevision: async (_name, env = process.env) => credentialFingerprint([env.GEMINI_HOME ?? null, keyTokens.of(env.GEMINI_API_KEY)]),
-    accountUsage: async () => ({ status: "unavailable", detail: "Antigravity manages this account's limits." }),
+    // A saved key's account never reaches here (`withApiKeyAccounts` answers for it); this is the terminal's sign-in.
+    accountUsage: async () => readAgyUsage(childProcessEnv(process.env), unread),
     async removeAccount() { throw new Error("The terminal owns this sign-in.") },
     cloudSignIn: antigravityCloudSignIn,
   }, root, secrets, async (key, env, dir) => {

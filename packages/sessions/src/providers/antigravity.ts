@@ -9,6 +9,7 @@ import type { Entry, ThreadRef } from "../format.js"
 import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, AgySteps, agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
 import { tokenSum, type HarnessTokens } from "../harnesses/tokens.js"
 import type { NativeStores } from "../read-only-sqlite.js"
+import { isModelStallPrompt, modelStalledEvent, retriesEvent, TURN_FAILED, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
 import type { NativeFile, SessionProvider } from "./types.js"
 import { CHILD_LIMIT, type ChildTranscript } from "../children.js"
 
@@ -33,6 +34,63 @@ export function agyDataDirectory(env: NodeJS.ProcessEnv): string {
 export function agyConversationPath(env: NodeJS.ProcessEnv, id: string): string | undefined {
   if (!idFile.test(id + ".db")) return undefined
   return join(env.GEMINI_HOME || join(env.HOME || homedir(), ".gemini"), agyDataDirectory(env), "conversations", id + ".db")
+}
+
+/**
+ * A Gemini API error as agy words it, in a failed attempt's step, its executor's failure and its log:
+ * `Error 429, Message: You exceeded your current quota., Status: RESOURCE_EXHAUSTED, Details: [map[…]]` (a Gemini API
+ * key), or `RESOURCE_EXHAUSTED (code 429): Individual quota reached. … Resets in 4m42s.` (a Google sign-in). `limit`:
+ * the account's quota or rate limit refused it, by its status (429, `RESOURCE_EXHAUSTED`) or its reason
+ * (`QUOTA_EXHAUSTED`); `resetsAt` when the error names the moment (`quotaResetTimeStamp`).
+ */
+export interface AgyApiError {
+  code: number
+  status: string
+  message: string
+  limit: boolean
+  resetsAt?: number
+  /** The Gemini API quota that refused it, by the length its `quotaId` names (`…PerMinute`, `…PerDay`). */
+  window?: string
+}
+
+const API_ERROR = /\bError (\d{3}), Message: (.*?), Status: ([A-Z_]+|\d{3}[^,]*)(?:, Details: |$)/s
+const STATUS_ERROR = /\b([A-Z][A-Z_]{3,}) \(code (\d{3})\): ([^\n]*)/
+const QUOTA_WINDOWS: readonly (readonly [RegExp, string])[] = [[/PerMinute\b/, "Per-minute limit"], [/PerHour\b/, "Hourly limit"], [/PerDay\b/, "Daily limit"]]
+const QUOTA_ID = /\bquotaId:([A-Za-z]+)/
+const RESET_STAMP = /\bquotaResetTimeStamp:(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))/
+
+export function agyApiError(text: string): AgyApiError | undefined {
+  const api = API_ERROR.exec(text)
+  const named = api ? undefined : STATUS_ERROR.exec(text)
+  const [code, status, message] = api ? [api[1]!, api[3]!, api[2]!] : named ? [named[2]!, named[1]!, named[3]!] : []
+  if (!code || !status || message === undefined) return undefined
+  const resetsAt = Date.parse(RESET_STAMP.exec(text)?.[1] ?? "")
+  const limit = code === "429" || status === "RESOURCE_EXHAUSTED" || /\breason:QUOTA_EXHAUSTED\b/.test(text)
+  const quota = QUOTA_ID.exec(text)?.[1]
+  const window = quota ? QUOTA_WINDOWS.find(([pattern]) => pattern.test(quota))?.[1] : undefined
+  return { code: Number(code), status, message: message.trim(), limit, ...Number.isFinite(resetsAt) && { resetsAt }, ...limit && window && { window } }
+}
+
+/** "You exceeded your current quota. (429 RESOURCE_EXHAUSTED)": Gemini's words, then its code and status. */
+export function agyErrorWords(error: AgyApiError): string {
+  return `${error.message || "The model request failed."} (${error.code} ${error.status})`
+}
+
+/**
+ * The marker for the error that ended agy's turn: the turn failed, as a usage limit when Gemini said so. agy says it
+ * live as an agent message (`\n⚠ agent executor error: generating and executing: <error>\n`) and keeps it as the
+ * turn's last error step; both read the same.
+ */
+export function agyFailureEvent(text: string): TranscriptEvent {
+  const failure = text.replace(/^\s*(?:⚠\s*)?agent executor error:\s*/, "").replace(/^generating and executing:\s*/, "").trim()
+  const api = agyApiError(failure)
+  const marker = turnFailedEvent(api ? agyErrorWords(api) : failure.split("\n")[0])
+  return api?.limit ? usageLimitEvent(marker, { ...api.window && { window: api.window }, ...api.resetsAt !== undefined && { resetsAt: api.resetsAt } }) : marker
+}
+
+/** What agy sends live as an agent message when its executor gave up on the turn: its failure, not the model's words. */
+export function agyExecutorFailure(text: string): TranscriptEvent | undefined {
+  return /^\s*⚠ agent executor error: /.test(text) ? agyFailureEvent(text) : undefined
 }
 
 /** A protobuf message's fields by number, its varints apart from its length-delimited values; fixed-width ones skipped. */
@@ -127,6 +185,12 @@ const wordsAt = (fields: ProtoFields, field: number) => {
   return bytes ? strictText(bytes) : ""
 }
 
+/** What an error step (17) says: its details' message (24, 3, 2), whole. */
+export function agyStepError(payload: Uint8Array | null): string | undefined {
+  if (!payload) return undefined
+  try { return wordsAt(messageAt(messageAt(messageFields(payload), 24), 3), 2) || undefined } catch { return undefined }
+}
+
 /**
  * One row of the `steps` table as entries. A step holds its kind (1), status
  * (4) and metadata (5): when it was made (1) and done (8), and for a tool's
@@ -146,6 +210,7 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
     const metadata = messageAt(step, 5)
     if (kind === AGY_STEP.userInput) {
       const text = wordsAt(messageAt(step, 19), 2)
+      if (text && isModelStallPrompt(text)) return [{ type: "event", id, ...modelStalledEvent("retried") }]
       return text ? [{ type: "user", id, text }] : unread("unreadable")
     }
     if (kind === AGY_STEP.plannerResponse) {
@@ -160,7 +225,11 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
     }
     if (kind === AGY_STEP.errorMessage) {
       const text = wordsAt(messageAt(messageAt(step, 24), 3), 2)
-      return text ? [{ type: "event", id, label: "Turn failed", detail: text.split("\n")[0] }] : unread("unreadable")
+      if (!text) return unread("unreadable")
+      // A model request agy tries again: one step for each failed attempt, which `agyRetrySteps` folds into one marker.
+      const attempt = /^API error \(attempt (\d+)\): /.exec(text)
+      if (attempt) return [{ type: "event", id, ...retriesEvent({ count: Number(attempt[1]), outcome: "recovered" }, agyWords(text.slice(attempt[0].length))) }]
+      return [{ type: "event", id, ...agyFailureEvent(text) }]
     }
     const call = messageAt(metadata, 4)
     const name = wordsAt(call, 2)
@@ -199,6 +268,37 @@ const WrittenFile = z.object({ Path: z.string(), Content: z.string() }).loose()
 function parsedJson<Arguments extends z.ZodType>(schema: Arguments, text: string): z.infer<Arguments> | undefined {
   try { return schema.safeParse(JSON.parse(text)).data }
   catch { return undefined }
+}
+
+/** An attempt's error in a retry's words: Gemini's own, then its code and status. */
+function agyWords(text: string): string {
+  const api = agyApiError(text)
+  return api ? agyErrorWords(api) : text.split("\n")[0]!
+}
+
+/** What agy keeps as the failed attempt of a model request its client cancelled. */
+const AGY_CANCELED = "context canceled by user"
+
+/**
+ * agy keeps a step for every failed attempt of a model request it tries again: one marker says them all, "Recovered
+ * after 3 retries", or "Retried 8 times" before the failure it gave up on.
+ */
+export function agyRetrySteps(entries: Entry[]): Entry[] {
+  const out: Entry[] = []
+  for (const entry of entries) {
+    const last = out.at(-1)
+    // A request its client cancelled, a Stop or Mako's own when the model stopped answering: agy keeps the cancel as
+    // a failed attempt, but nothing was retried. The stop or Mako's resume after it says what happened.
+    if (entry.type === "event" && entry.retries && entry.detail === AGY_CANCELED) continue
+    if (entry.type === "event" && entry.retries && last?.type === "event" && last.retries) {
+      out[out.length - 1] = { ...entry, ...retriesEvent({ count: entry.retries.count, outcome: "recovered" }, entry.detail ?? last.detail) }
+      continue
+    }
+    if (entry.type === "event" && entry.label === TURN_FAILED && last?.type === "event" && last.retries)
+      out[out.length - 1] = { ...last, ...retriesEvent({ count: last.retries.count, outcome: "gave-up" }, last.detail) }
+    out.push(entry)
+  }
+  return out
 }
 
 /** The conversation's workspace folders, as the summary keeps them: a JSON list of `file:` URIs. */
@@ -254,6 +354,39 @@ export function agyWorkflowAgents(stores: Pick<NativeStores, "open">, path: stri
   return found
 }
 
+/** Where a workflow agent came from (`agyWorkflowOrigin`). */
+export interface AgyWorkflowOrigin {
+  /** The conversation whose workflow started it. */
+  parent: string
+  /** That conversation's `run_workflow` call. */
+  toolId?: string
+  /** The role the workflow gave it (`agent(…, role="Helper")`). */
+  role?: string
+}
+
+const trajectoryRow = z.object({ data: z.instanceof(Uint8Array) })
+/**
+ * The workflow run that started a conversation, as its own metadata keeps it (`trajectory_metadata_blob`, agy 1.5.22):
+ * the parent conversation (12.1.1), the `run_workflow` call (12.1.3.1) and the role (12.1.4). A workflow agent's
+ * summary names no parent, so this is the one place that says whose it is. `null`: the conversation is read and isn't
+ * a workflow's; undefined: it can't be read yet (agy is still making it).
+ */
+export function agyWorkflowOrigin(stores: Pick<NativeStores, "open">, path: string): AgyWorkflowOrigin | null | undefined {
+  try {
+    const db = stores.open(path)
+    try {
+      const blob = trajectoryRow.safeParse(db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").get()).data?.data
+      if (!blob) return undefined
+      const run = messageAt(messageAt(messageFields(blob), 12), 1)
+      const parent = wordsAt(run, 1)
+      if (!idFile.test(parent + ".db")) return null
+      const toolId = wordsAt(messageAt(run, 3), 1)
+      const role = wordsAt(run, 4).trim()
+      return { parent, ...toolId && { toolId }, ...role && { role } }
+    } finally { db.close() }
+  } catch { return undefined }
+}
+
 /** The id of the call step `idx` of a conversation ran, as its transcript draws it (`agyStepEntries`). */
 export function agyStepCallId(stores: Pick<NativeStores, "open">, path: string, idx: number): string | undefined {
   try {
@@ -263,6 +396,22 @@ export function agyStepCallId(stores: Pick<NativeStores, "open">, path: string, 
       return payload ? wordsAt(messageAt(messageAt(messageFields(payload), 5), 4), 1) || undefined : undefined
     } finally { db.close() }
   } catch { return undefined }
+}
+/** Each step after `after` that ran a call, with the call's id: `agyStepCallId`, read from the other end. */
+export function agyCallSteps(stores: Pick<NativeStores, "open">, path: string, after: number): { idx: number; toolId: string }[] {
+  const found: { idx: number; toolId: string }[] = []
+  try {
+    const db = stores.open(path)
+    try {
+      for (const raw of db.prepare("SELECT idx, step_type, step_payload FROM steps WHERE idx > ? ORDER BY idx").iterate(after)) {
+        const row = step.safeParse(raw).data
+        let toolId = ""
+        try { toolId = row?.step_payload ? wordsAt(messageAt(messageAt(messageFields(row.step_payload), 5), 4), 1) : "" } catch { /* A step of a newer build's shape names no call. */ }
+        if (row && toolId) found.push({ idx: row.idx, toolId })
+      }
+    } finally { db.close() }
+  } catch { /* A conversation agy is writing reads next time. */ }
+  return found
 }
 const metadataRow = z.object({ data: z.instanceof(Uint8Array) })
 export class AntigravityProvider implements SessionProvider {
@@ -320,7 +469,10 @@ export class AntigravityProvider implements SessionProvider {
       if (!row || !row.step_count) return null
       const uri = Workspaces.safeParse(row.workspace_uris).data?.[0]
       const parent = linksChildren(db) ? childRow.safeParse(db.prepare("SELECT parent_conversation_id, agent_name FROM conversation_summaries WHERE conversation_id = ?").get(nativeId)).data : undefined
-      const childOf = parent?.parent_conversation_id ? { nativeId: parent.parent_conversation_id, path: join(dirname(file.path), parent.parent_conversation_id + ".db") } : undefined
+      // A workflow's agent names no parent in its summary, only in its own metadata.
+      const workflow = parent?.agent_name && !parent.parent_conversation_id ? agyWorkflowOrigin(this.stores, file.path) : undefined
+      const childOf = parent?.parent_conversation_id ? { nativeId: parent.parent_conversation_id, path: join(dirname(file.path), parent.parent_conversation_id + ".db") }
+        : workflow ? { nativeId: workflow.parent, path: join(dirname(file.path), workflow.parent + ".db"), ...workflow.toolId && { toolId: workflow.toolId } } : undefined
       return { harness: this.harness, nativeId, path: file.path, title: row.title || row.preview.slice(0, 120) || (childOf && parent?.agent_name) || "",
         cwd: uri?.startsWith("file:") ? fileURLToPath(uri) : undefined, updatedAt: row.last_modified_time, bytes: file.bytes, ...(childOf && { childOf }) }
     } finally { db.close() }
@@ -381,7 +533,7 @@ export class AntigravityProvider implements SessionProvider {
         const row = step.parse(raw)
         entries.push(...agyStepEntries(row.idx, row.step_type, row.step_payload))
       }
-      return { ref, entries }
+      return { ref, entries: agyRetrySteps(entries) }
     } finally { db.close() }
   }
   /**

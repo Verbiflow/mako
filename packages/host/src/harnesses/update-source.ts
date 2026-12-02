@@ -1,4 +1,5 @@
 import type { HarnessUpdateCommand } from "../contracts/harness-updates.js"
+import type { RuntimeKit } from "./runtime-pins.js"
 import type { HarnessVersions } from "../contracts/harness-versions.js"
 import type { ProviderCapability } from "./registry.js"
 import type { JsonObject } from "@mako/sessions/store-format"
@@ -140,6 +141,12 @@ export interface ProviderUpdateSource
    * provider needs no local CLI.
    */
   install: HarnessUpdateCommand[]
+  /**
+   * How a cloud machine installs another build of the harness beside its image's, for a Thread whose device runs that
+   * build (`RuntimePins`). Absent where the image's build always runs: one Mako ships in its own SDK, or whose builds
+   * can't be named by version.
+   */
+  runtimeKit?: RuntimeKit
 }
 
 /**

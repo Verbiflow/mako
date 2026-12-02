@@ -42,6 +42,14 @@ export function Action({
   return <button type="button" className={cn(base, tones[tone], sizes[size], className)} {...props} />
 }
 
+/** A state dot in an icon button's corner: what the icon stands for is on, or wants a look. */
+const DOTS = {
+  positive: "bg-positive",
+  caution: "bg-caution",
+  attention: "bg-attention",
+  neutral: "bg-muted-foreground",
+} as const
+
 export function IconAction({
   className,
   tone = "ghost",
@@ -49,6 +57,9 @@ export function IconAction({
   label,
   keys,
   side = "bottom",
+  dot,
+  tip,
+  children,
   ...props
 }: ComponentProps<"button"> & {
   tone?: keyof typeof tones
@@ -56,6 +67,10 @@ export function IconAction({
   label: string
   keys?: string[]
   side?: "top" | "bottom" | "left" | "right"
+  /** A state dot in the corner, in the hue of what it says. */
+  dot?: keyof typeof DOTS
+  /** The tooltip's words where they say more than the name (`label` stays the button's name). */
+  tip?: ReactNode
 }) {
   const square = size === "xs" ? "size-6" : size === "sm" ? "size-7" : "size-8"
   return (
@@ -64,12 +79,15 @@ export function IconAction({
         <button
           type="button"
           aria-label={label}
-          className={cn(base, tones[tone], sizes[size], "px-0", square, className)}
+          className={cn(base, tones[tone], sizes[size], "relative px-0", square, className)}
           {...props}
-        />
+        >
+          {children}
+          {dot ? <span aria-hidden data-dot={dot} className={cn("pointer-events-none absolute top-1 right-1 size-1.5 rounded-full", DOTS[dot])} /> : null}
+        </button>
       </TooltipTrigger>
-      <TooltipContent side={side} className="gap-2">
-        {label}
+      <TooltipContent side={side} className="max-w-72 gap-2">
+        {tip ?? label}
         {keys?.length ? <Keys keys={keys} inverted /> : null}
       </TooltipContent>
     </Tooltip>

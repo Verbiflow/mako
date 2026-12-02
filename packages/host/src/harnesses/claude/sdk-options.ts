@@ -1,11 +1,9 @@
-import { applyControlEnvironment } from "../../base/control-launch.js"
-import { applyThreadEnvironment } from "../../workspaces/index.js"
 import type { Options } from "@anthropic-ai/claude-agent-sdk"
 import type { ClaudeSdkConfiguration } from "./sdk-driver.js"
 import { acpMcpServers, MAKO_TOOL_TIMEOUT_MS } from "../../tools/index.js"
 import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
 import type { AdmittedStartOptions } from "../live-driver.js"
-import { layerOf } from "../mako-layer.js"
+import { applyLayerEnvironment, layerOf } from "../mako-layer.js"
 import { claudeLayer } from "./layer.js"
 import { CLAUDE_FIN_AGENT, CLAUDE_FIN_DEFINITION } from "./routing.js"
 import { ClaudeModeSchema, ClaudeTuningSchema } from "./input.js"
@@ -18,8 +16,7 @@ export async function claudeSdkOptions(
   trace: ProviderLaunchTrace
 ): Promise<ClaudeSdkConfiguration> {
   const { env, account } = input.accountLaunch
-  applyControlEnvironment(env, input.conversationTools?.control)
-  applyThreadEnvironment(env, input.threadEnvironment)
+  applyLayerEnvironment(env, input)
   const runtime = trace.sync("runtime-discovery", () => claudeRuntime(env))
   if (env.CLAUDE_CODE_EXECUTABLE && !runtime)
     throw new Error("The configured Claude Code executable is unavailable")
@@ -83,7 +80,11 @@ export async function claudeSdkOptions(
     // setPermissionMode is accepted; the mode itself stays explicit.
     permissionMode: initialMode.success ? initialMode.data : undefined,
     allowDangerouslySkipPermissions: true,
-    settings: tuning.fast === undefined ? undefined : { fastMode: tuning.fast },
+    // Mako credits itself on agents' commits and pull requests (`git/commit-attribution.ts`), so Claude Code adds no
+    // `Co-Authored-By: Claude`, "Generated with Claude Code" or session link of its own, whatever the person's own
+    // settings say: flag settings rank above theirs. The object form, and `includeCoAuthoredBy`, are what a configured
+    // older build reads.
+    settings: { attribution: { commit: "", pr: "", sessionUrl: false }, includeCoAuthoredBy: false, ...tuning.fast !== undefined && { fastMode: tuning.fast } },
     settingSources: ["user", "project", "local"],
     systemPrompt: { type: "preset", preset: "claude_code", ...appended && { append: appended } },
     ...primer && tools?.makoUrl && { agents: { [CLAUDE_FIN_AGENT]: CLAUDE_FIN_DEFINITION } },

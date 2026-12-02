@@ -1,7 +1,7 @@
 import { hostWarn } from "../base/host-log.js"
 import type { RoutedThread } from "../contracts/native-routing.js"
-import type { InstructionBlock } from "../contracts/mako-layer.js"
-import { primerBlocks, serverBlock, serverTailBlock, UNCHECKED_CALLS } from "../contracts/primer.js"
+import type { LayerCapabilities } from "../contracts/mako-layer.js"
+import { carriedBlocks, primerBlocks } from "../contracts/primer.js"
 import type { ThreadEnvironment } from "../contracts/thread-environments.js"
 import { CLOUD_MACHINE_INSTRUCTIONS, threadEnvironmentInstructions } from "../workspaces/index.js"
 import type { ControlInstructions } from "./control-cadence.js"
@@ -15,12 +15,8 @@ export interface MakoNoteSources {
   controlLine(bindingId: string): string | undefined
   /** Whether the conversation's harness takes Mako's blocks in a slot of its own (`makoInstructions`); undefined before it has one. */
   ownSlot(conversationId: string): boolean | undefined
-  /** Whether the conversation's harness never shows the model the `mako` server's instructions (`LayerCapabilities.serverInstructions`). */
-  serverUnread?(conversationId: string): boolean
-  /** How many characters of the `mako` server's instructions the conversation's harness shows, where it cuts them (Grok). */
-  serverCut?(conversationId: string): number | undefined
-  /** Whether Mako can't answer the conversation's harness's calls as they're made (`LayerCapabilities.interception`). */
-  unchecked?(conversationId: string): boolean
+  /** How the conversation's harness takes the Mako layer (`ProviderLiveDriver.layer`): what of its reach Mako's words carry (`carriedBlocks`). */
+  layer?(conversationId: string): LayerCapabilities | undefined
   notices(conversationId: string, signal: AbortSignal): string[] | Promise<string[]>
 }
 
@@ -57,8 +53,9 @@ export function makoNote(sources: MakoNoteSources) {
   return async (bindingId: string, conversationId: string, thread: Pick<RoutedThread, "role">): Promise<ControlInstructions> => {
     const notices = await promptNotices(sources, conversationId)
     const launched = sources.launchedWith(conversationId)
+    const carried = sources.layer?.(conversationId)
     const blocks = sources.ownSlot(conversationId) === false
-      ? [...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none", computer: true }), ...serverLines(sources, conversationId), ...sources.unchecked?.(conversationId) ? [{ id: "unchecked" as const, text: UNCHECKED_CALLS }] : []]
+      ? [...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none", computer: true }), ...carried ? carriedBlocks(carried) : []]
       : []
     return {
       standing: {
@@ -70,12 +67,4 @@ export function makoNote(sources: MakoNoteSources) {
       notices,
     }
   }
-}
-
-/** The `mako` server's instructions the harness won't show the model itself: all of them, the lines past its cut, or none. */
-function serverLines(sources: MakoNoteSources, conversationId: string): InstructionBlock[] {
-  if (sources.serverUnread?.(conversationId)) return [serverBlock()]
-  const cut = sources.serverCut?.(conversationId)
-  const tail = cut === undefined ? undefined : serverTailBlock(cut)
-  return tail ? [tail] : []
 }

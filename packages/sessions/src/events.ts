@@ -302,6 +302,25 @@ export const TURN_FAILED = "Turn failed"
 export const INTERRUPTED = "Interrupted"
 /** The harness ended the turn by its own rule, neither stopped by the person nor failed; the detail says which rule. */
 export const TURN_ENDED = "Turn ended"
+/** Mako found the model silent past its harness's limit and asked again (`ProviderAcpSource.stallRecovery`). */
+export const MODEL_STALLED = "The model stopped answering"
+
+/**
+ * What Mako sends an agent whose model stopped answering, once it cancelled the request that hung: the same session,
+ * told to carry on. A transcript draws it as `modelStalledEvent`, never as the person's words, live, replayed or read
+ * back from the harness's own store.
+ */
+export const MODEL_STALL_PROMPT = "The model request before this one stopped answering, so it was cancelled. Continue the task from where you left off, without redoing work that already finished."
+
+/** The quiet line for a turn whose model stopped answering: `retrying` while Mako asks again, `retried` once read back. */
+export function modelStalledEvent(detail: "retrying" | "retried"): TranscriptEvent {
+  return event(MODEL_STALLED, detail)
+}
+
+/** `text` is Mako's own resume of a stalled turn (`MODEL_STALL_PROMPT`), not the person's words. */
+export function isModelStallPrompt(text: string): boolean {
+  return text.trim() === MODEL_STALL_PROMPT
+}
 
 export interface Compaction {
   trigger?: "automatic" | "manual"

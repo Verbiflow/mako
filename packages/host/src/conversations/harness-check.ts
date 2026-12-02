@@ -9,7 +9,8 @@ import { localWords } from "@mako/protocol/computer-words"
 
 /**
  * A Thread's harnesses here weighed against the cloud's, before it moves either way, by the one rule every restore
- * takes (`restoreGate`): records go only into the version that wrote them or a newer one.
+ * takes (`restoreGate`): records go only into the version that wrote them, a newer one, or one its harness proved
+ * interchangeable with it (`HarnessVersions.interchangeable`).
  *
  * - Going: a Session whose newest writer here is newer than the cloud's version would be refused as it arrives
  *   (`MoveArrival`), after its machine started and this Mac let go of it. It's refused here instead (`ahead`).
@@ -42,6 +43,12 @@ export type HarnessCheckOptions = {
   updates(): HarnessUpdates
   /** A harness's name as the person reads it, for a refusal's words. */
   label(harness: string): string
+  /**
+   * Whether the cloud's machines can run this Mac's `version` of a harness they follow (`CloudHarnesses.follows`): one
+   * older than Mako speaks, or a build its vendor withdrew, runs the image's instead, which is then weighed as any
+   * harness the cloud doesn't follow, so the person hears it before the move. Absent: every version can.
+   */
+  followable?(harness: string, version: string): Promise<boolean>
 }
 
 /** A Session a check weighs: its harness, and its native session's path here when it has one (a Thread still here). */
@@ -64,8 +71,19 @@ export class HarnessCheck {
     if ("missed" in held) return { kind: "unknown", reason: held.missed }
     const weighed = new Set(sessions.map((session) => session.harness).filter((harness) => held.cloud.harnesses[harness]))
     await Promise.all([...weighed].map((harness) => this.#options.reread(harness)))
-    const check = weighHarnesses(held.cloud, sessions, this.#options)
+    const followed = new Set<string>()
+    await Promise.all([...weighed].filter((harness) => held.cloud.follows?.includes(harness)).map(async (harness) => {
+      const version = this.#options.installed(harness).version
+      if (version !== null && (await (this.#options.followable?.(harness, version) ?? Promise.resolve(true)).catch(() => true))) followed.add(harness)
+    }))
+    const check = weighHarnesses(held.cloud, sessions, { ...this.#options, followed })
     return check.kind === "known" && check.ahead.length ? { ...check, refusal: aheadRefusal(check.ahead, this.#options.label) } : check
+  }
+
+  /** The harnesses whose device's own build the cloud's machines run (`CloudHarnesses.follows`), or undefined when it doesn't say. */
+  async follows(): Promise<readonly string[] | undefined> {
+    const held = await this.#cloud()
+    return "cloud" in held ? held.cloud.follows : undefined
   }
 
   async #cloud(): Promise<Held> {
@@ -106,13 +124,18 @@ export class HarnessCheck {
  * than the cloud's (`behind`), with the offer that gets it there. A harness the cloud doesn't run, or one whose
  * version here can't be read, is left out: nothing is known to refuse it.
  */
-export function weighHarnesses(cloud: CloudHarnesses, sessions: readonly CheckedSession[], options: Pick<HarnessCheckOptions, "writers" | "installed" | "updates">): ThreadHarnessCheck {
+export function weighHarnesses(cloud: CloudHarnesses, sessions: readonly CheckedSession[], options: Pick<HarnessCheckOptions, "writers" | "installed" | "updates"> & { followed?: ReadonlySet<string> }): ThreadHarnessCheck {
+  // A harness whose build the machine installs runs this Mac's own version there (or one interchangeable with it):
+  // neither ahead nor behind. One it can't (`followed` leaves it out) is weighed against the image's, as any other.
+  const follows = (harness: string) => cloud.follows?.includes(harness) === true && options.installed(harness).version !== null && (options.followed?.has(harness) ?? true)
   const ahead: HarnessAhead[] = []
   for (const session of sessions) {
     const there = cloud.harnesses[session.harness]
-    if (!there || session.path === undefined) continue
+    if (!there || session.path === undefined || follows(session.harness)) continue
     // A writer nothing names is left to the arrival, which knows how old its install is (`InstalledReading.since`).
-    const gate = restoreGate(options.writers(session.path), there)
+    // Within the span of versions the harness proved interchangeable, the cloud's older build takes what a newer one wrote here.
+    const span = options.installed(session.harness).interchangeable
+    const gate = restoreGate(options.writers(session.path), span ? { version: there, interchangeable: span } : there)
     if (gate.kind !== "older") continue
     const known = ahead.find((each) => each.harness === session.harness)
     if (!known) ahead.push({ harness: session.harness, wrote: gate.wrote.version, cloud: there })
@@ -121,7 +144,7 @@ export function weighHarnesses(cloud: CloudHarnesses, sessions: readonly Checked
   const behind: HarnessBehind[] = []
   for (const harness of new Set(sessions.map((session) => session.harness))) {
     const there = cloud.harnesses[harness]
-    if (!there) continue
+    if (!there || follows(harness)) continue
     const installed = options.installed(harness)
     // What the cloud will have written, weighed as the way back weighs it.
     const gate = restoreGate({ record: [there], observed: [] }, installedReading(installed))

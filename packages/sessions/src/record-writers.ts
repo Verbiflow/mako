@@ -213,6 +213,12 @@ const InstallSchema = z.object({
    * 1.0.31, published 2026.09.03").
    */
   reader: z.string().optional(),
+  /**
+   * The versions of its harness whose records this install and any other of them read alike, proven by each end of
+   * the span resuming a session the other wrote, through Mako's restore (`scripts/measure-cross-version.ts`): records a
+   * newer version in the span wrote go into an older one in it (`HarnessVersions.interchangeable`).
+   */
+  interchangeable: z.object({ from: z.string(), through: z.string() }).optional(),
 })
 /** An install, and what reads the records of other programs of the harness (`WriterEvidence.line`): `cursor-agent`'s, which the Cursor SDK imports. */
 export const InstalledReadingSchema = InstallSchema.extend({ lines: z.record(z.string(), InstallSchema).optional() })
@@ -226,9 +232,13 @@ export type InstalledReading = z.infer<typeof InstalledReadingSchema>
  * newer one wrote.
  *
  * - A known writer (from the records, Mako, a log or the only install there
- *   was): the install must be at least as new.
+ *   was): the install must be at least as new, or both must be within the
+ *   span of versions its harness proved interchangeable
+ *   (`InstalledReading.interchangeable`), where an older build reads what a
+ *   newer one wrote.
  * - A range: the install must be at least its upper bound, the newest
- *   version that could have written the session.
+ *   version that could have written the session, or the range and the
+ *   install all within the interchangeable span.
  * - Nothing known (a session written outside Mako that left no evidence, or
  *   one the backfill hasn't looked at yet): only an install provably at least
  *   as new as anything that could have written it is allowed, the only
@@ -237,7 +247,7 @@ export type InstalledReading = z.infer<typeof InstalledReadingSchema>
  * - An install whose version can't be read blocks nothing.
  */
 export type RestoreGate =
-  | { kind: "same-or-newer"; wrote?: RecordWriter; installed: string; why: "writer" | "range" | "install predates the session" }
+  | { kind: "same-or-newer"; wrote?: RecordWriter; installed: string; why: "writer" | "range" | "install predates the session" | "interchangeable" }
   | { kind: "older"; wrote: RecordWriter; installed: string; line?: string; reader?: string }
   /** `installed` null: the program the records are of (`line`) isn't installed here. */
   | { kind: "unproven"; installed: string | null; line?: string; reader?: string; upTo?: string; evidence: "range" | "unknown" }
@@ -264,15 +274,29 @@ export function restoreGate(writers: SessionWriters | null | undefined, installe
   if (!reading || statedVersion(reading.version.trim().replace(/^v/i, "")) === null) return wrote ? { kind: "unknown", missing: "installed", wrote } : { kind: "unknown", missing: "installed" }
   const version = reading.version
   const program = { ...line !== undefined && { line }, ...reading.reader !== undefined && { reader: reading.reader } }
-  if (wrote)
-    return compareVersions(version, wrote.version) >= 0 ? { kind: "same-or-newer", wrote, installed: version, why: "writer" } : { kind: "older", wrote, installed: version, ...program }
+  if (wrote) {
+    if (compareVersions(version, wrote.version) >= 0) return { kind: "same-or-newer", wrote, installed: version, why: "writer" }
+    return interchange(reading, wrote.version) ? { kind: "same-or-newer", wrote, installed: version, why: "interchangeable" } : { kind: "older", wrote, installed: version, ...program }
+  }
   const evidence = writers?.evidence
   if (evidence?.source === "range" && evidence.upTo !== undefined && compareVersions(version, evidence.upTo) >= 0) return { kind: "same-or-newer", installed: version, why: "range" }
+  if (evidence?.source === "range" && evidence.upTo !== undefined && evidence.from !== undefined && interchange(reading, evidence.upTo, evidence.from)) return { kind: "same-or-newer", installed: version, why: "interchangeable" }
   const first = evidence?.writes?.first
   if (reading.sole && reading.since !== undefined && first !== undefined && reading.since <= first) return { kind: "same-or-newer", installed: version, why: "install predates the session" }
   return evidence?.source === "range" && evidence.upTo !== undefined
     ? { kind: "unproven", installed: version, ...program, upTo: evidence.upTo, evidence: "range" }
     : { kind: "unproven", installed: version, ...program, evidence: "unknown" }
+}
+
+/**
+ * Whether `reading` takes records every writer of which is from `oldest` up to `newest` (one version when they're the
+ * same): the install and all of them within the span its harness proved interchangeable.
+ */
+function interchange(reading: InstalledReading, newest: string, oldest = newest): boolean {
+  const span = reading.interchangeable
+  if (!span) return false
+  const within = (version: string) => compareVersions(version, span.from) >= 0 && compareVersions(version, span.through) <= 0
+  return within(reading.version) && within(newest) && within(oldest)
 }
 
 /** The install a restore refused, as the restore's report and its caller carry it: the version that wrote the records, or the newest that could have, or neither when nothing says. */
