@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils"
 
 /**
  * An Apex's face on the rail: a round tile (a square is a project's alone) in a hue its Thread picks from the project
- * icons' set, the Apex's branching stem on it. The same Apex wears the same hue on every device.
+ * icons' set, the Apex's mark (a lead fin and its pod) on it. The same Apex wears the same hue on every device.
  */
 export function ApexAvatar({ thread, size = 16, className }: { thread: string; size?: number; className?: string }) {
   const hue = GENERATED_ICONS[identityHash(thread) % GENERATED_ICONS.length]!.hue
