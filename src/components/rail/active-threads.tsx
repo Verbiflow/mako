@@ -28,6 +28,7 @@ import {
 import { StatusDot } from "@/components/rail/status-dot"
 import { ApexAvatar } from "@/components/rail/apex-avatar"
 import { useApexProject } from "@/components/rail/apex-project"
+import { pressApex } from "@/components/rail/apex-drag"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { threadMarkState, threadStatusLabel } from "@/lib/live-mark-state"
 import { threadStatus, useThreads, type ThreadStatus } from "@/state/threads"
@@ -220,6 +221,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         data-picked={picked || undefined}
         aria-selected={picked || undefined}
         aria-current={lit || undefined}
+        onPointerDown={apex && thread ? (event) => pressApex(event, { thread, title, project: apexProject }) : undefined}
         onClick={(event) => {
           if (pickByClick(pickRow, event, railThreadRowKeys)) return
           clearPicked()
