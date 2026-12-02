@@ -9,7 +9,7 @@ import {
 } from "./content.js"
 import { sameNearLimit, sameSetupEvent } from "./events.js"
 import { type ToolEffect } from "./tool-effects.js"
-import { effects, joined, MakoCommandSchema, plan, providerTurnFields, RecordRefSchema, ReplyPhaseSchema, transcriptEventFields as transcriptEvent, unfinished, type Entry, type EntryOf } from "./entries.js"
+import { effects, joined, MakoCommandSchema, plan, providerTurnFields, RecordRefSchema, transcriptEventFields as transcriptEvent, unfinished, type Entry, type EntryOf } from "./entries.js"
 
 /** A moment in epoch milliseconds, stamped by the host where it received or sent the content. */
 const at = z.number().nonnegative().optional()
@@ -44,8 +44,6 @@ export const LiveUpdateSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("text"),
     text: z.string(),
-    /** The harness's word for what the reply is (`ReplyPhase`), where it gives one: carried by its record, not its deltas. */
-    phase: ReplyPhaseSchema.optional(),
     id: z.string().optional(),
     replace: z.boolean().optional(),
     stream,
@@ -215,8 +213,6 @@ export function mergeLiveUpdates(
       text: next.replace ? next.text : previous.text + next.text,
       replace: next.replace || previous.replace,
     }
-    const phase = next.kind === "text" && previous.kind === "text" ? next.phase ?? previous.phase : undefined
-    if (phase && merged.kind === "text") merged.phase = phase
     const frames = joined(previous.stream, next.stream)
     if (frames) merged.stream = frames
     return merged
@@ -808,9 +804,7 @@ function reduce(
           previous?.type === update.kind && !update.replace
             ? previous.text + update.text
             : update.text
-        // A record's word for its reply outlasts the deltas that stream it again, which carry none.
-        const phase = update.kind === "text" ? update.phase ?? (previous?.type === "text" ? previous.phase : undefined) : undefined
-        const block: Entry = phase ? { type: "text", text, phase, id: update.id } : { type: update.kind, text, id: update.id }
+        const block: Entry = { type: update.kind, text, id: update.id }
         replace(index, block)
         break
       }

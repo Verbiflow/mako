@@ -699,7 +699,7 @@ function translator(after?: string, state?: TurnState): CodexTranslator {
       case "text":
         if (update.id && assistant?.id !== update.id) assistant = null
         openAssistant(at).id = update.id
-        openAssistant(at).blocks.push(update.phase ? { type: "text", text: update.text, phase: update.phase } : { type: "text", text: update.text })
+        openAssistant(at).blocks.push({ type: "text", text: update.text })
         return
       case "thinking":
         place(at, { type: "thinking", text: update.text })

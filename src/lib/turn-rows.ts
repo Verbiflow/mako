@@ -9,20 +9,17 @@ import { makoCallWords, pairTools, summarizeToolWork, type ToolWorkSummary } fro
 import { workHeadline } from "@/lib/work-headline"
 import type { ToolCall } from "@/extend/slots"
 import { eventWords } from "@/lib/transcript-events"
-import { stretchAnswer } from "@/lib/turn-answer"
 
 /**
  * One thing a turn holds besides its prompt, in the order it happened. What opened it where a prompt would stand,
  * when that isn't a message: a report its wake carried (`report`; `open` while the roster still holds its decision
  * open) or a line of Mako's or the provider's (`line`). Then each section of its answer, with its place among them
- * (`index`; a note that landed before any answer has -1). Under a closed fold only, a question the person answered,
- * by its call (`asked`): its row stays in view beside the reply that asked it.
+ * (`index`; a note that landed before any answer has -1).
  */
 export type TurnEntry =
   | { kind: "report"; id: string; card: FinReportCard; open: boolean }
   | { kind: "line"; id: string; title: string; tone?: EventTone }
   | { kind: "section"; id: string; index: number; section: PlacedSection }
-  | { kind: "asked"; id: string; call: ToolCall }
 
 export type ReportEntry = Extract<TurnEntry, { kind: "report" }>
 
@@ -132,6 +129,9 @@ function workedFor(sections: readonly PlacedSection[], from: number | undefined)
   return worked
 }
 
+/** A section that answers: the agent's words, what it showed the person or made for them, or where it sent their message. */
+const answers = (section: PlacedSection) => section.kind === "prose" || section.kind === "shown" || section.kind === "made" || section.kind === "routed" || section.kind === "apex-sent"
+
 /** The most phrases a line says before its time. */
 const PHRASES = 3
 
@@ -141,7 +141,6 @@ const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 function stays(entry: TurnEntry): boolean {
   if (entry.kind === "report") return reportStays(entry.card, entry.open)
   if (entry.kind === "line") return Boolean(entry.tone)
-  if (entry.kind === "asked") return true
   return stillDrawn(entry.section)
 }
 
@@ -193,23 +192,26 @@ function titleOf(parts: readonly FoldPart[]): string | undefined {
  * answer behind one line: its work, the words between the work, the reports and lines that opened it, its notices.
  * A stretch with no work folds only when a line saves rows: it holds a report, or two lines or more, and no words.
  * What needs someone never folds: such a report stands before the line as its own block, and anything else that
- * wants the person stays drawn under the closed line (`kept`), as do the replies the stretch's answer leans on
- * (`stretchAnswer`: the answer before housekeeping, the reply before an answered question). The answer, a steer, and
- * what the agent showed or made are messages; an empty reply is drawn nowhere. In `head` mode nothing but what opened the turn folds, so the line a wake's reports stand
+ * wants the person stays drawn under the closed line (`kept`). The answer, a steer, and what the agent showed or
+ * made are messages. In `head` mode nothing but what opened the turn folds, so the line a wake's reports stand
  * behind is already there while the turn runs, and takes the work in when it settles without moving.
  */
 export function turnRows({ opening = [], sections, began, mode = "settled", stop }: TurnRowsInput): TurnRow[] {
   const rows: TurnRow[] = []
   const message = (entry: TurnEntry): TurnRow => ({ kind: "message", id: entry.id, entry })
-  const entryOf = (index: number): Extract<TurnEntry, { kind: "section" }> => ({ kind: "section", id: sections[index]!.id, index, section: sections[index]! })
+  const entryOf = (index: number): TurnEntry => ({ kind: "section", id: sections[index]!.id, index, section: sections[index]! })
   const steers = sections.filter((section) => section.kind === "steer").length
   /** Rows for the stretch `sections[start, end)`; `lead` is what opened the turn, for its first stretch. */
   const close = (part: number, start: number, end: number, lead: readonly TurnEntry[], from: number | undefined, continued: boolean) => {
     const head = mode === "head"
-    const settled = head ? undefined : stretchAnswer(sections, start, end, part < steers)
-    const answer = settled?.answer ?? start
-    const drawn = (index: number) => !settled?.silent.has(index)
-    const span = Array.from({ length: answer - start }, (_, offset) => entryOf(start + offset)).filter((entry) => drawn(entry.index))
+    let answer = end
+    if (head) answer = start
+    else {
+      while (answer > start && sections[answer - 1]!.kind === "note") answer--
+      if (answer > start && answers(sections[answer - 1]!)) while (answer > start && answers(sections[answer - 1]!)) answer--
+      else answer = end
+    }
+    const span = Array.from({ length: answer - start }, (_, offset) => entryOf(start + offset))
     const worked = span.some((entry) => entry.kind === "section" && entry.section.kind === "work")
     const members = [...lead, ...span]
     // A report that needs someone stands before the line, where the wake set it.
@@ -220,7 +222,7 @@ export function turnRows({ opening = [], sections, began, mode = "settled", stop
     const folds = worked || (!worded && (hidden.some((entry) => entry.kind === "report") || hidden.length > 1))
     if (!folds) {
       for (const entry of lead) rows.push(entry.kind === "report" ? { kind: "report", id: entry.id, entry } : message(entry))
-      for (let index = start; index < end; index++) if (drawn(index)) rows.push(message(entryOf(index)))
+      for (let index = start; index < end; index++) rows.push(message(entryOf(index)))
       return
     }
     for (const entry of standing) rows.push({ kind: "report", id: entry.id, entry })
@@ -235,18 +237,11 @@ export function turnRows({ opening = [], sections, began, mode = "settled", stop
       const verb = cut ? (cut === "chosen" ? "Stopped" : "Interrupted") : continued ? "Continued" : "Worked"
       parts.push({ kind: "worked", text: time === undefined ? verb : `${verb} ${cut ? "after" : "for"} ${formatDuration(time)}` })
     }
-    // Under the closed line, in order: what wants the person, the replies the answer leans on, and each question answered.
-    const kept = inside.flatMap((entry): TurnEntry[] => {
-      const index = entry.kind === "section" ? entry.index : -1
-      const calls = settled?.asked.get(index) ?? []
-      const own = stays(entry) || Boolean(settled?.replies.has(index)) ? [entry] : []
-      return [...own, ...calls.map((call): TurnEntry => ({ kind: "asked", id: `asked-${call.id}`, call }))]
-    })
     rows.push({
-      kind: "fold", id: `fold-${part}`, part, parts, title: titleOf(parts), members: inside, kept,
+      kind: "fold", id: `fold-${part}`, part, parts, title: titleOf(parts), members: inside, kept: inside.filter(stays),
       needs: work.failed > 0 || work.cutOff > 0, continued, head, from, ...(did && { did }), ...(time !== undefined && { worked: time }), messages, work,
     })
-    for (let index = answer; index < end; index++) if (drawn(index)) rows.push(message(entryOf(index)))
+    for (let index = answer; index < end; index++) rows.push(message(entryOf(index)))
   }
   let start = 0
   let from = began

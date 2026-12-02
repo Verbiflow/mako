@@ -490,7 +490,6 @@ function flatItems(message: DecodedEntry): FlatItem[] {
 function blockItem(block: DecodedBlock): FlatItem {
   switch (block.type) {
     case "text":
-      return { entry: block.phase ? { type: "text", text: block.text, phase: block.phase } : { type: "text", text: block.text }, native: block.id, source: block }
     case "thinking":
       return { entry: { type: block.type, text: block.text }, native: block.id, source: block }
     case "attachment":

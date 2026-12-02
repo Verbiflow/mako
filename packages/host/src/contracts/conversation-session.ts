@@ -3,7 +3,6 @@ import type { TranscriptEvent } from "@mako/sessions/events"
 import type { ToolIdentity } from "@mako/sessions/tool-identity"
 import type { MediaCandidate } from "@mako/sessions/turn-media"
 import type { ChildTranscript } from "@mako/sessions/children"
-import type { ReplyPhase } from "@mako/sessions/entries"
 import type {
   AttachmentContent,
   Entry,
@@ -96,8 +95,7 @@ export type ChatRole = "user" | "assistant" | "tool" | "system"
 
 export type Block =
   | ProposedPlan
-  /** `phase`: what the harness says the reply is (`ReplyPhase`), where it says. */
-  | { type: "text"; text: string; phase?: ReplyPhase }
+  | { type: "text"; text: string }
   | { type: "thinking"; thinking: string }
   | {
       type: "toolCall"
