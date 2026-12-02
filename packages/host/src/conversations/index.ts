@@ -1,4 +1,3 @@
-import type { MachineRunner } from "../control/machine-runner.js"
 import { cloudFinLimits } from "./fin-capacity.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
@@ -53,7 +52,7 @@ import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import { AutomationRoutes } from "./automation-routes.js"
 import { Apexes } from "./apexes.js"
 import { placeLink } from "./place-link.js"
-import { machinePlaceLink, machineTree } from "./apex-cloud.js"
+import { machinePlaceLink, machineTree, type RunnerSigner } from "./apex-cloud.js"
 import type { PlaceLink } from "./agent-places.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
@@ -294,7 +293,7 @@ export interface ConversationsDeps {
   /** A relayed call of a cloud Apex on its Fin here, held to this device's grant (`AgentsDeps.relayedTrust`). */
   relayedTrust?: AgentsDeps["relayedTrust"]
   /** On a cloud machine: what its Apex's calls to its Fins on devices are signed with (`MachineRunner`). */
-  machineRunner?: Pick<MachineRunner, "authorize">
+  machineRunner?: RunnerSigner
   /**
    * The account's cloud Fin calls, given only to a proof's isolated host (`HostConfig.cloudFinProof`): with them cloud
    * Fins open here (`AgentsDeps.cloudFins`); absent, `place: cloud` is refused as it ships.

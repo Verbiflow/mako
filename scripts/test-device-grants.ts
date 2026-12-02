@@ -147,7 +147,7 @@ async function gateway(thread: string, apex?: string): Promise<string> {
     request.on("end", () => {
       void (async () => {
         if (request.url?.endsWith("/runner-cert")) {
-          const { runner } = z.object({ runner: z.string() }).parse(JSON.parse(body))
+          const { runner } = RunnerAsk.parse(JSON.parse(body))
           const cert = await signRunnerCert({ env: ENV, account: ACCOUNT, issuer: { kind: "platform", key: platform.id }, runner, thread, ...(apex && { apex }), machine: "m-1", at: clock, expires: clock + RUNNER_CERT_MOST_MS }, platform)
           response.end(JSON.stringify({ cert }))
           return
@@ -164,12 +164,12 @@ async function gateway(thread: string, apex?: string): Promise<string> {
   })
   servers.push(server)
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
-  const address = server.address()
-  if (!address || typeof address === "string") throw new Error("no port")
-  return `http://127.0.0.1:${address.port}`
+  return `http://127.0.0.1:${Listening.parse(server.address()).port}`
 }
 
 let finRunner: MachineRunner | undefined
+const RunnerAsk = z.object({ runner: z.string() })
+const Listening = z.object({ port: z.number() })
 const caller: RemoteCaller = { thread: "journal-cloud", label: "Fix the flaky test", tier: "full" }
 
 /** A cloud machine's call on `target`, signed by its runner as `machineDeviceReach` signs it. */
@@ -190,10 +190,10 @@ try {
   assert.equal((await linux.trust.view()).key?.listed, false)
 
   // ── Observe (the default): a call without a grant runs, and the audit says why enforce would have refused it.
-  const runner = new MachineRunner(() => null)
   {
-    const unsigned = await mac.host.run("cloud:t-cloud", caller, { action: "exec-stop", job: "none" }, AbortSignal.timeout(5_000)).catch((error: Error) => error.message)
-    assert.ok(typeof unsigned === "string" || unsigned !== undefined, "it ran (the job itself is unknown)")
+    // It ran: what it answered (the job itself is unknown here) is the device's own, not a refusal.
+    const answered = await mac.host.run("cloud:t-cloud", caller, { action: "exec-stop", job: "none" }, AbortSignal.timeout(5_000)).then(() => "ran", (error: Error) => error.message)
+    assert.doesNotMatch(answered, /refused it/)
     const recent = await mac.access.recent(5)
     assert.equal(recent[0]?.trust, "would-refuse")
     assert.equal(recent[0]?.refusal, "auth-missing")
@@ -303,8 +303,23 @@ try {
     assert.equal((await linux.trust.act({ kind: "revoke", grant: grant.id })).error, undefined)
     await mac.trust.refresh()
     const call = await cloudCall(machine, mac, { action: "observe" })
-    // The account no longer gives the machine a revoked grant; carried anyway, the Mac refuses it.
-    await assert.rejects(mac.host.run("cloud:t-cloud", { ...caller, auth: { ...call.auth!, grant } }, { action: "observe" }, AbortSignal.timeout(5_000)), /grant-revoked/)
+    // Whether the machine still carries it (its grants are read every 30 s) or not, the Mac refuses without asking again.
+    const asked = prompts.length
+    await assert.rejects(call.run(), /grant-revoked/)
+    assert.equal(prompts.length, asked, "not asked again")
+    clock += 31_000
+    const fresh = await cloudCall(machine, mac, { action: "observe" })
+    assert.equal(fresh.auth?.grant, undefined, "the account no longer gives the machine a revoked grant")
+    await assert.rejects(fresh.run(), /grant-revoked/)
+    // Carried anyway, the Mac refuses it.
+    const stale = await cloudCall(machine, mac, { action: "observe" })
+    await assert.rejects(mac.host.run("cloud:t-cloud", { ...caller, auth: { ...stale.auth!, grant } }, { action: "observe" }, AbortSignal.timeout(5_000)), /grant-revoked/)
+    // Allowed again from the Mac's Settings, it's asked about once more.
+    const refused = (await mac.trust.view()).refused.find((each) => each.why === "revoked")
+    assert.ok(refused)
+    await mac.trust.act({ kind: "allow-again", key: refused.key })
+    await (await cloudCall(machine, mac, { action: "observe" })).run()
+    assert.equal(prompts.length, asked + 1, "asked once more")
   }
 
   // ── Expired: a week on, the Linux Thread's grant lapses; the runner's certificate too, and a new one is asked for.
@@ -315,8 +330,11 @@ try {
     const late = await linux.trust.callerAuth(mac.id, { thread: local.thread, action: "observe", digest: await remoteCallDigest(local, command) })
     assert.ok(late && late.cert.expires > clock, "a fresh runner certificate")
     const expired = account.grants.find((each) => each.scope.kind === "thread" && each.scope.thread === "journal-linux")!
+    // Expired, it's the person's to answer again: asked once more, and refused when they say no.
     promptAnswer = "deny"
-    await assert.rejects(mac.host.run("desktop:linux", { ...local, auth: { ...late, grant: expired } }, command, AbortSignal.timeout(5_000)), /grant-expired/)
+    const asked = prompts.length
+    await assert.rejects(mac.host.run("desktop:linux", { ...local, auth: { ...late, grant: expired } }, command, AbortSignal.timeout(5_000)), /denied/)
+    assert.equal(prompts.length, asked + 1, "asked again")
     promptAnswer = "thread"
   }
 

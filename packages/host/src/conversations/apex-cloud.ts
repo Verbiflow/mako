@@ -1,4 +1,4 @@
-import { AccountApexesAnswerSchema, ApexFinCallAnswerSchema, ApexFinCallSchema, machineApexesPath, machineFinCallPath, machineTreeEdgesPath } from "@mako/protocol/apex-cloud"
+import { AccountApexesAnswerSchema, ApexFinCallAnswerSchema, ApexFinCallSchema, apexFinCallDigest, machineApexesPath, machineFinCallPath, machineTreeEdgesPath } from "@mako/protocol/apex-cloud"
 import { LandLeaseAnswerSchema, machineLandLeasePath } from "@mako/protocol/land-lease"
 import type { LandAccount } from "../git/index.js"
 import { TreeEdgeAnswerSchema, type TreeEdgeAnswer } from "@mako/protocol/tree-notices"
@@ -10,13 +10,10 @@ import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/ho
 import type { PlaceLink, TreeAccount } from "./agent-places.js"
 import type { AccountApex } from "./apex-mail.js"
 import { accountNotices, type NoticeLink } from "./notice-post.js"
-import { callDigest } from "@mako/protocol/device-trust"
-import type { MachineRunner } from "../control/machine-runner.js"
+import type { DeviceCallAuth } from "@mako/protocol/device-trust"
 
-/** What a relayed Fin call's digest covers: the Fin, the operation and its input, as both ends read them. */
-export function apexFinCallDigest(call: { channel: string; child: string; input: Record<string, unknown> }): Promise<string> {
-  return callDigest({ channel: call.channel, child: call.child, input: call.input })
-}
+/** What signs a cloud machine's calls to the person's devices (control's `MachineRunner`), as this domain needs it. */
+export type RunnerSigner = { authorize(device: string, call: { action: string; digest: string }): Promise<DeviceCallAuth | undefined> }
 
 /**
  * A cloud machine's host as an Apex's place (`@mako/protocol/apex-cloud`, link version 37): a machine has no device's
@@ -125,7 +122,7 @@ export class MachinePeers {
  * host (`machineFinCallPath`). The answer is the Fin's host's own; why one didn't come is thrown as a call to another
  * place throws (`awayRefusal` reads it): not connected, its Mako too old, or lost.
  */
-export function machinePlaceLink(link: () => NoticeLink | null, fetching: typeof fetch = fetch, runner?: Pick<MachineRunner, "authorize">): PlaceLink {
+export function machinePlaceLink(link: () => NoticeLink | null, fetching: typeof fetch = fetch, runner?: RunnerSigner): PlaceLink {
   return {
     relays: true,
     self: async () => undefined,

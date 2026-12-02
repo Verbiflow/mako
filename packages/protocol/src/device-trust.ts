@@ -3,7 +3,6 @@ import { z } from "zod"
 import type { Json } from "./ids.js"
 
 type CryptoKeyPair = webcrypto.CryptoKeyPair
-type CryptoKey = webcrypto.CryptoKey
 
 /**
  * Device grants: a Thread elsewhere (in the cloud, or on another of the person's devices) acts on a device only under a
@@ -306,17 +305,25 @@ export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
   return bytes
 }
 
+/** What's signed and digested: JSON, whose objects may leave a field out (`undefined`, never written). */
+export type Canonical = Json | undefined | readonly Canonical[] | { readonly [key: string]: Canonical }
+
 /** JSON with keys sorted at every depth and nothing absent written: the same text for the same value, everywhere. */
-export function canonicalJson(value: Json | undefined | object): string {
-  if (Array.isArray(value)) return `[${value.map((each: Json) => canonicalJson(each)).join(",")}]`
+export function canonicalJson(value: Canonical): string {
+  if (Array.isArray(value)) return `[${value.map((each: Canonical) => canonicalJson(each)).join(",")}]`
   if (value instanceof Object)
-    return `{${Object.entries(value).filter(([, each]) => each !== undefined).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)).map(([key, each]) => `${JSON.stringify(key)}:${canonicalJson(each as Json)}`).join(",")}}`
+    return `{${Object.entries(value).filter(([, each]) => each !== undefined).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)).map(([key, each]: [string, Canonical]) => `${JSON.stringify(key)}:${canonicalJson(each)}`).join(",")}}`
   return JSON.stringify(value)
 }
 
-export async function sha256Url(data: Uint8Array<ArrayBuffer> | string): Promise<string> {
-  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data
+/** SHA-256 of some bytes, base64url. */
+export async function sha256Url(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
+}
+
+/** SHA-256 of a text's UTF-8, base64url. */
+export function sha256OfText(text: string): Promise<string> {
+  return sha256Url(new TextEncoder().encode(text))
 }
 
 /** A key's ID: the first 22 characters of its SPKI's SHA-256, base64url (132 bits). */
@@ -325,7 +332,7 @@ export async function keyIdOf(spki: string): Promise<string> {
 }
 
 /** The bytes an object is signed as: its kind and its canonical JSON, without the fields that are its signatures. */
-export function signedBytes(kind: string, value: object, without: readonly string[] = ["sig", "proof"]): Uint8Array<ArrayBuffer> {
+export function signedBytes(kind: string, value: { readonly [key: string]: Canonical }, without: readonly string[] = ["sig", "proof"]): Uint8Array<ArrayBuffer> {
   const rest = Object.fromEntries(Object.entries(value).filter(([key]) => !without.includes(key)))
   return new TextEncoder().encode(`mako-device-trust/1 ${kind}\n${canonicalJson(rest)}`)
 }
@@ -355,19 +362,11 @@ export function newKeyPair(extractable = false): Promise<CryptoKeyPair> {
   return crypto.subtle.generateKey(ECDSA, extractable, ["sign", "verify"])
 }
 
-const imported = new Map<string, Promise<CryptoKey>>()
-
 /** Whether `sig` is `spki`'s signature of `bytes`; any malformed part is a no. */
 export async function verifySignature(spki: string, sig: string, bytes: Uint8Array<ArrayBuffer>): Promise<boolean> {
   try {
-    let key = imported.get(spki)
-    if (!key) {
-      key = crypto.subtle.importKey("spki", fromBase64Url(spki), ECDSA, false, ["verify"])
-      if (imported.size > 512) imported.clear()
-      imported.set(spki, key)
-      key.catch(() => imported.delete(spki))
-    }
-    return await crypto.subtle.verify(SIGN, await key, fromBase64Url(sig), bytes)
+    const key = await crypto.subtle.importKey("spki", fromBase64Url(spki), ECDSA, false, ["verify"])
+    return await crypto.subtle.verify(SIGN, key, fromBase64Url(sig), bytes)
   } catch {
     return false
   }
@@ -382,7 +381,7 @@ export function possession(env: string, account: string, key: KeyRecord): Uint8A
 
 /** An entry's hash: what the next entry names as `prev`, and what a device pins. */
 export function keyEntryHash(entry: KeyEntry): Promise<string> {
-  return sha256Url(canonicalJson(entry))
+  return sha256OfText(canonicalJson(entry))
 }
 
 /** An entry, signed by `by` (and proven by `held`, the entered key, for `genesis`, `add` and `rotate`). */
@@ -485,8 +484,8 @@ export async function revokeSigned(revoke: Revoke, expect: { env: string; accoun
 }
 
 /** A call's digest: SHA-256 of its canonical JSON. */
-export function callDigest(call: Json | object): Promise<string> {
-  return sha256Url(canonicalJson(call))
+export function callDigest(call: Canonical): Promise<string> {
+  return sha256OfText(canonicalJson(call))
 }
 
 /** A fresh nonce: 16 random bytes. */
@@ -593,13 +592,13 @@ export async function verifyDeviceCall(auth: DeviceCallAuth | undefined, context
 }
 
 /** What each capability lets a Thread do, as a sentence's end reads it. */
-export const CAPABILITY_WORDS: Readonly<Record<DeviceCapability, string>> = {
+export const CAPABILITY_WORDS = {
   run: "run commands",
   files: "read and write files",
   ports: "reach its ports and network",
   computer: "see and use its screen, apps and browser",
   "sign-ins": "copy its sign-ins to the cloud",
-}
+} as const satisfies Record<DeviceCapability, string>
 
 /**
  * What a control action needs of a grant. `status`, `help` and `capabilities` say only what Mako is, and need none.
@@ -634,7 +633,7 @@ export async function pairingRevealed(commit: string, nonce: string): Promise<bo
  * the trusted one's, so whoever sits between can't choose keys that land on the same digits but by a one in a million chance.
  */
 export async function pairingCode(parts: { newSpki: string; trustedSpki: string; newNonce: string; trustedNonce: string }): Promise<string> {
-  const digest = fromBase64Url(await sha256Url(`mako-device-pairing/1\n${parts.newSpki}\n${parts.trustedSpki}\n${parts.newNonce}\n${parts.trustedNonce}`))
+  const digest = fromBase64Url(await sha256OfText(`mako-device-pairing/1\n${parts.newSpki}\n${parts.trustedSpki}\n${parts.newNonce}\n${parts.trustedNonce}`))
   const number = ((digest[0]! << 24) | (digest[1]! << 16) | (digest[2]! << 8) | digest[3]!) >>> 0
   return String(number % 1_000_000).padStart(6, "0")
 }

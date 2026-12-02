@@ -1,13 +1,22 @@
-import type { ApexFinCall } from "@mako/protocol/apex-cloud"
-import { capabilityOf, DeviceCallAuthSchema } from "@mako/protocol/device-trust"
-import { apexFinCallDigest } from "../conversations/apex-cloud.js"
+import { apexFinCallDigest, type ApexFinCall } from "@mako/protocol/apex-cloud"
+import { capabilityOf, DeviceCallAuthSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
+import type { JsonValue } from "../contracts/json.js"
 import type { Keychain } from "../base/keychain.js"
 import { hostLog, type HostLogFields } from "../base/host-log.js"
-import type { CloudAccount } from "../usage/cloud-account-methods.js"
 import { DeviceAccess } from "./device-access.js"
 import { DeviceKeys, deviceKeyHelper } from "./device-key.js"
 import { DeviceTrustHost, type TrustAccount, type TrustFacts, type TrustPrompt } from "./device-trust.js"
 import { pinnedPlatformKeys } from "./platform-keys.js"
+
+/** What device grants read of this host's account (usage's `CloudAccount`): who it is, and the account's device trust. */
+export interface TrustCloud {
+  deviceId(): Promise<string | undefined>
+  accountId?(): string | undefined
+  cloudOrigin?(): string | undefined
+  devices?(): Promise<{ devices: Array<{ id: string; name: string }> }>
+  deviceTrust?(): Promise<DeviceTrust | null>
+  postDeviceTrust?(path: string, body: JsonValue, method?: "POST" | "DELETE"): Promise<TrustPostAnswer>
+}
 
 /** This device's switch and audit for Threads elsewhere, and its grants: made as the host starts, light, before control. */
 export type DeviceTrustParts = { access: DeviceAccess; trust: DeviceTrustHost }
@@ -21,12 +30,12 @@ export function openDeviceTrust(options: {
   appRoot: string
   packaged: boolean
   keychain: Keychain | undefined
-  account: () => CloudAccount | undefined
+  account: () => TrustCloud | undefined
   prompt: TrustPrompt
   changed: () => void
 }): DeviceTrustParts {
   const access = new DeviceAccess(options.userRoot)
-  const log = (message: string, fields?: object) => hostLog("device-trust", message, fields as HostLogFields | undefined)
+  const log = (message: string, fields?: HostLogFields) => hostLog("device-trust", message, fields)
   const helper = deviceKeyHelper(options)
   const keys = new DeviceKeys({ userRoot: options.userRoot, ...(options.keychain && { keychain: options.keychain }), helper: () => helper }, log)
   let named: { device: string; name: string } | undefined
@@ -61,6 +70,9 @@ export function openDeviceTrust(options: {
     mode: () => access.protection(),
     setMode: async (mode) => void await access.setProtection(mode),
     prompt: options.prompt,
+    // A checkout's host only: a proof's shorter grants, and its second look at each request as a replay.
+    ...(!options.packaged && Number(process.env.MAKO_DEVICE_GRANT_MS) > 0 && { grantMs: Number(process.env.MAKO_DEVICE_GRANT_MS) }),
+    ...(!options.packaged && process.env.MAKO_DEVICE_TRUST_PROOF === "1" && { replayProof: true }),
     changed: options.changed,
     log,
   })

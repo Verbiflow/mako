@@ -47,7 +47,7 @@ const PermissionsSchema = z.object({
 const NoParams = z.object({}).strict()
 
 /** What the native prompt for a device grant says: who asks, from where, what for, and the Apex it may stand for. */
-export const DeviceGrantPromptSchema = z.object({
+export const DeviceGrantPromptSchema = z.lazy(() => z.object({
   device: z.string().max(200),
   label: z.string().max(200),
   from: z.enum(["cloud", "device"]),
@@ -55,7 +55,7 @@ export const DeviceGrantPromptSchema = z.object({
   needs: z.string().max(200),
   apex: z.string().max(200).optional(),
   verified: z.boolean(),
-}).strict()
+}).strict())
 export type DeviceGrantPrompt = z.infer<typeof DeviceGrantPromptSchema>
 
 export const DESKTOP_METHODS = [

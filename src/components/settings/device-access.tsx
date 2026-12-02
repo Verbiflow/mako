@@ -20,14 +20,14 @@ function fromWords(entry: DeviceAuditEntry, devices: readonly CloudDevice[]): st
   return devices.find((device) => device.id === entry.via.replace(/^desktop:/, ""))?.name ?? "Another device"
 }
 
-const TRUST_WORDS: Record<NonNullable<DeviceAuditEntry["trust"]>, (entry: DeviceAuditEntry) => string | undefined> = {
+const TRUST_WORDS = {
   granted: (entry) => entry.scope,
   issued: (entry) => entry.scope && `${entry.scope}, just allowed`,
   free: () => undefined,
   unchecked: () => undefined,
   "would-refuse": (entry) => `would be refused: ${entry.refusal ?? "no grant"}`,
   refused: (entry) => `refused: ${entry.refusal ?? "no grant"}`,
-}
+} satisfies Record<NonNullable<DeviceAuditEntry["trust"]>, (entry: DeviceAuditEntry) => string | undefined>
 
 const OUTCOME_WORDS = { done: undefined, refused: "refused", failed: "failed" } satisfies Record<DeviceAuditEntry["outcome"], string | undefined>
 
@@ -50,7 +50,7 @@ export function DeviceAccessPanel({ devices, label }: { devices: readonly CloudD
         <ListCardRow className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="text-ui">Threads on your other devices and in the cloud can use {label}</p>
-            <p className="text-label text-faint">Only Threads at full access, under a grant this Mac gives: commands, files, its network and its browser. Each use is listed below, with its grant.</p>
+            <p className="text-label text-faint">Only Threads at full access, under a grant {label} gives: commands, files, its network and its browser. Each use is listed below, with its grant.</p>
           </div>
           <Toggle label={`Threads elsewhere can use ${label}`} on={on} disabled={busy} onChange={() => void deviceAccess.set(!on)} />
         </ListCardRow>

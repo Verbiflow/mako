@@ -10,7 +10,10 @@ import { createHash } from "node:crypto"
  * A development host (a checkout's, never a packaged app's) also takes `MAKO_PLATFORM_KEYS`, `<origin>=<key>,…`, for a
  * cloud of one's own.
  */
-const PINNED: Readonly<Record<string, readonly string[]>> = {}
+const PINNED = {
+  // Staging (made 2026-12-02).
+  "4e0387547c9fd5f8998991fedd59accadb5ebc0b27db6fd81c43b87c9e24df96": ["MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9d_6F4u_UnKgaLaRXbZinvCrGMayB7U0uYvAGFHce2Rsb1NY_sDQgO8DMJLPfoyE8j561NsA5fGkirg1KZ4yKA"],
+} satisfies Record<string, readonly string[]>
 
 export function originPin(env: string): string {
   return createHash("sha256").update(env).digest("hex")
@@ -18,5 +21,6 @@ export function originPin(env: string): string {
 
 export function pinnedPlatformKeys(env: string, development: boolean): readonly string[] {
   const own = !development ? [] : (process.env.MAKO_PLATFORM_KEYS ?? "").split(",").map((each) => each.trim().split("=")).filter(([origin, key]) => origin === env && key).map(([, key]) => key!)
-  return [...(PINNED[originPin(env)] ?? []), ...own]
+  const pin = originPin(env)
+  return [...(Object.entries(PINNED).find(([each]) => each === pin)?.[1] ?? []), ...own]
 }

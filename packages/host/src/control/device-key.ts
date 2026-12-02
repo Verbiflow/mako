@@ -3,7 +3,10 @@ import { dirname, join } from "node:path"
 import { webcrypto } from "node:crypto"
 import { z } from "zod"
 import { fromBase64Url, keyIdOf, newKeyPair, toBase64Url, type KeyPosture, type TrustSigner } from "@mako/protocol/device-trust"
+import { endChildInput } from "@mako/sessions/child-input"
 import { hostCommand } from "../base/host-command.js"
+import type { HostLogFields } from "../base/host-log.js"
+import { onMac } from "../base/platform.js"
 import type { Keychain } from "../base/keychain.js"
 
 /*
@@ -48,9 +51,12 @@ export type DeviceKeyPlaces = {
 
 const HelperAnswerSchema = z.object({ spki: z.string().optional(), blob: z.string().optional(), sig: z.string().optional(), error: z.string().optional() })
 
-async function helperCall(helper: string, command: "create" | "sign", input?: object): Promise<z.infer<typeof HelperAnswerSchema>> {
+/** What `sign` reads: the key's handle and the bytes, both base64. */
+type SignAsk = { blob: string; data: string }
+
+async function helperCall(helper: string, command: "create" | "sign", input?: SignAsk): Promise<z.infer<typeof HelperAnswerSchema>> {
   const run = hostCommand(helper, [command], { timeout: 15_000 })
-  run.child.stdin?.end(input ? JSON.stringify(input) : "")
+  endChildInput(run.child, input ? JSON.stringify(input) : "")
   const { stdout } = await run
   const answer = HelperAnswerSchema.parse(JSON.parse(stdout))
   if (answer.error) throw new Error(answer.error)
@@ -106,7 +112,7 @@ async function opened(places: Places, stored: Stored): Promise<DeviceKey | undef
 }
 
 /** Makes a new key, held the best way this device can. `item` names its keychain item. */
-async function made(places: Places, item: string, log: (message: string, fields?: object) => void): Promise<{ stored: Stored; key: DeviceKey }> {
+async function made(places: Places, item: string, log: (message: string, fields?: HostLogFields) => void): Promise<{ stored: Stored; key: DeviceKey }> {
   if (places.helper) {
     try {
       const answer = await helperCall(places.helper, "create")
@@ -143,10 +149,10 @@ async function made(places: Places, item: string, log: (message: string, fields?
  */
 export class DeviceKeys {
   readonly #places: DeviceKeyPlaces
-  readonly #log: (message: string, fields?: object) => void
+  readonly #log: (message: string, fields?: HostLogFields) => void
   readonly #held = new Map<string, Promise<DeviceKey>>()
 
-  constructor(places: DeviceKeyPlaces, log: (message: string, fields?: object) => void = () => {}) {
+  constructor(places: DeviceKeyPlaces, log: (message: string, fields?: HostLogFields) => void = () => {}) {
     this.#places = places
     this.#log = log
   }
@@ -197,7 +203,7 @@ export const DEVICE_KEY_HELPER = "mako-device-key"
 
 /** Where the helper is: a packaged app's, beside its executable; a checkout's, in its build. Undefined off a Mac, or unbuilt. */
 export async function deviceKeyHelper(environment: { appRoot: string; packaged: boolean }): Promise<string | undefined> {
-  if (process.platform !== "darwin") return undefined
+  if (!onMac()) return undefined
   const helper = environment.packaged
     ? join(dirname(dirname(environment.appRoot)), "MacOS", DEVICE_KEY_HELPER)
     : join(environment.appRoot, "build", DEVICE_KEY_HELPER)

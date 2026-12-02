@@ -7,12 +7,13 @@ import {
   GrantSchema, PAIRING_MS, RUNNER_CERT_MOST_MS, STANDING_GRANT_MOST_MS, THREAD_GRANT_MOST_MS,
   deviceTrustPairingPath, keyEntryHash, newKeyPair, newNonce, pairingCode, pairingNonce, pairingRevealed, possession, readKeyList, revokeSigned,
   signDeviceCall, signGrant, signKeyEntry, signRevoke, signRunnerCert, softwareSigner, verifyDeviceCall, verifySignature,
-  type DeviceCallAuth, type DeviceCapability, type DeviceTrust, type DeviceTrustRefusal, type Grant, type KeyEntry, type KeyListPin, type KeyRecord,
+  type DeviceCallAuth, type DeviceCapability, type DeviceTrust, type DeviceTrustRefusal, type Grant, type KeyEntry, type KeyRecord,
   type NonceBook, type Pairing, type ProtectionMode, type RunnerCert, type TrustPostAnswer, type TrustSigner,
 } from "@mako/protocol/device-trust"
 import type { DeviceGrantPrompt } from "../contracts/desktop-channel.js"
 import type { DeviceGrantAskView, DeviceGrantView, DevicePairingView, DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "../contracts/device-trust.js"
 import type { JsonValue } from "../contracts/json.js"
+import type { HostLogFields } from "../base/host-log.js"
 import type { DeviceKey, DeviceKeys } from "./device-key.js"
 
 /*
@@ -40,6 +41,8 @@ const ASK_KEPT_MS = 10 * 60_000
 const PAIRING_TRIES = 3
 /** A runner certificate is made again when this little of it is left. */
 const RUNNER_RENEW_MS = 10 * 60_000
+/** The refusals the person's answer settles: everything else about the call checked out. */
+const ANSWERABLE: ReadonlySet<DeviceTrustRefusal> = new Set(["grant-missing", "capability-missing", "grant-expired", "grant-revoked"])
 /** What a prompt grants: everything but copying sign-ins, which is granted when a call needs it. */
 const USUAL_CAPS: DeviceCapability[] = ["run", "files", "ports", "computer"]
 
@@ -67,9 +70,13 @@ export type DeviceTrustDeps = {
   mode(): Promise<ProtectionMode>
   setMode(mode: ProtectionMode): Promise<void>
   prompt?: TrustPrompt
+  /** A development host's shorter grant life, for a proof that watches one expire (`MAKO_DEVICE_GRANT_MS`). */
+  grantMs?: number
+  /** A proof's host checks each call's request a second time, as a cloud replaying it would, and writes down how it went. */
+  replayProof?: boolean
   /** Settings › Devices should read the view again. */
   changed?(): void
-  log?(message: string, fields?: object): void
+  log?(message: string, fields?: HostLogFields): void
   now?(): number
 }
 
@@ -97,7 +104,8 @@ const StateSchema = z.object({
   issued: z.array(GrantSchema).default([]),
   unpublished: z.array(z.string()).default([]),
   revoked: z.array(z.string()).default([]),
-  denied: z.array(z.object({ key: z.string(), until: z.number() })).default([]),
+  /** Threads and Apexes refused here until `until`: the person said no (`denied`), or revoked their grant (`revoked`). */
+  denied: z.array(z.object({ key: z.string(), until: z.number(), label: z.string().default(""), why: z.enum(["denied", "revoked"]).default("denied") })).default([]),
 })
 type State = z.infer<typeof StateSchema>
 
@@ -168,7 +176,7 @@ export class DeviceTrustHost {
     return this.#deps.now?.() ?? Date.now()
   }
 
-  #log(message: string, fields?: object): void {
+  #log(message: string, fields?: HostLogFields): void {
     this.#deps.log?.(message, fields)
   }
 
@@ -191,7 +199,7 @@ export class DeviceTrustHost {
       await mkdir(dirname(this.#statePath), { recursive: true })
       await writeFile(`${this.#statePath}.part`, state)
       await rename(`${this.#statePath}.part`, this.#statePath)
-    }).catch((error: unknown) => this.#log("this device's trust record wasn't written", { error: String(error) }))
+    }).catch((error: Error) => this.#log("this device's trust record wasn't written", { error: error.message }))
     return this.#saving
   }
 
@@ -207,7 +215,7 @@ export class DeviceTrustHost {
     // Without the account's word, read again at most every few seconds, however many calls ask.
     if (revision === undefined && this.#now() - this.#lastAsked < 2_000) return
     this.#lastAsked = this.#now()
-    void this.refresh().catch((error: unknown) => this.#log("device trust wasn't read again", { error: String(error) }))
+    void this.refresh().catch((error: Error) => this.#log("device trust wasn't read again", { error: error.message }))
   }
 
   /** Reads the account's device trust again, and does what it calls for here; one at a time, the last ask kept. */
@@ -251,7 +259,7 @@ export class DeviceTrustHost {
       if (posted.ok) this.#again = true
       return
     }
-    const read = await readKeyList(trust.keys, { env: facts.env, account: facts.account, ...(this.#state.pin && { pin: this.#state.pin as KeyListPin }) })
+    const read = await readKeyList(trust.keys, { env: facts.env, account: facts.account, ...(this.#state.pin && { pin: this.#state.pin }) })
     if (!read.ok) {
       // Kept to the side: what this device read before stands, and the account's list isn't acted on.
       this.#listProblem = `The account's device list breaks at entry ${read.seq}: ${read.why}.`
@@ -263,11 +271,11 @@ export class DeviceTrustHost {
     }
     for (const revoke of trust.revokes)
       if (revoke.device === facts.device && !this.#state.revoked.includes(revoke.grant) && (await revokeSigned(revoke, { env: facts.env, account: facts.account, live: this.#live }))) {
-        this.#state.revoked.push(revoke.grant)
+        this.#revoked(revoke.grant)
         this.#log("a grant was revoked", { grant: revoke.grant, by: revoke.by })
       }
     // Grants given here while the account couldn't be reached go to it now.
-    for (const id of [...this.#state.unpublished]) {
+    for (const id of this.#state.unpublished) {
       const grant = this.#state.issued.find((each) => each.id === id)
       if (!grant || (await this.#deps.account.post(DEVICE_TRUST_GRANTS_PATH, grant)).ok) this.#state.unpublished = this.#state.unpublished.filter((each) => each !== id)
     }
@@ -309,11 +317,15 @@ export class DeviceTrustHost {
       nonces: this.nonces,
       now: this.#now(),
     }, { action: call.action, digest, needs: call.needs, ...(call.via.startsWith("desktop:") && { thread: call.thread }) })
+    if (this.#deps.replayProof && call.auth) void this.#replayCheck(call.auth, { env: facts.env, account: facts.account, device: facts.device, own: { id: key.id, spki: key.spki } }, { action: call.action, digest, needs: call.needs })
     if (verdict.ok) return { run: true, trust: verdict.grant ? "granted" : "free", ...(verdict.grant && { grant: verdict.grant }) }
     if (mode === "observe") return { run: true, trust: "would-refuse", refusal: verdict.refusal, why: verdict.why, ...(verdict.grant && { grant: verdict.grant }) }
-    if ((verdict.refusal === "grant-missing" || verdict.refusal === "capability-missing") && call.needs) {
+    // No grant that serves (none, one too narrow, one expired or revoked) is the one fault the person can answer.
+    if (ANSWERABLE.has(verdict.refusal) && call.needs) {
       const scope = { thread: verdict.thread ?? call.thread, ...(verdict.apex && { apex: verdict.apex }), via: call.via, label: call.label }
-      if (this.#denied(scope)) return { run: false, refusal: "denied", why: `The person said no to ${call.label} on this device. They can allow it in Settings › Devices.` }
+      const held = this.#denied(scope)
+      if (held?.why === "revoked") return { run: false, refusal: "grant-revoked", why: `The person revoked ${call.label}'s grant on ${facts.name}. It's asked about again only once they allow it again there, in Settings › Devices.` }
+      if (held) return { run: false, refusal: "denied", why: `The person said no to ${call.label} on ${facts.name}. They can allow it again there, in Settings › Devices.` }
       const answer = await this.#ask(scope, call, facts)
       if (answer === "deny") return { run: false, refusal: "denied", why: `The person didn't allow ${call.label} to use this device.` }
       if (answer === undefined) return { run: false, refusal: verdict.refusal, why: `${verdict.why} The person was asked on ${facts.name} and hasn't answered yet: try again once they have.` }
@@ -323,9 +335,25 @@ export class DeviceTrustHost {
     return { run: false, refusal: verdict.refusal, why: verdict.why, ...(verdict.grant && { grant: verdict.grant }) }
   }
 
-  #denied(scope: { thread: string; apex?: string; via: string }): boolean {
+  #denied(scope: { thread: string; apex?: string }): State["denied"][number] | undefined {
     const now = this.#now()
-    return this.#state.denied.some((each) => each.until > now && (each.key === `thread:${scope.via}:${scope.thread}` || (scope.apex !== undefined && each.key === `apex:${scope.apex}`)))
+    return this.#state.denied.find((each) => each.until > now && (each.key === `thread:${scope.thread}` || (scope.apex !== undefined && each.key === `apex:${scope.apex}`)))
+  }
+
+  /** A grant of this device's revoked: its Thread or Apex isn't asked about again until the person allows it again. */
+  #revoked(grant: string): void {
+    if (!this.#state.revoked.includes(grant)) this.#state.revoked.push(grant)
+    const issued = this.#state.issued.find((each) => each.id === grant)
+    if (!issued) return
+    const key = issued.scope.kind === "thread" ? `thread:${issued.scope.thread}` : `apex:${issued.scope.apex}`
+    this.#state.denied = [...this.#state.denied.filter((each) => each.key !== key), { key, until: issued.expires, label: issued.scope.label, why: "revoked" }]
+  }
+
+  /** A proof's second look at a request it just took, as a replay would come: written down beside the audit. */
+  async #replayCheck(auth: DeviceCallAuth, who: { env: string; account: string; device: string; own: { id: string; spki: string } }, facts: { action: string; digest: string; needs: DeviceCapability | undefined }): Promise<void> {
+    const again = await verifyDeviceCall(auth, { ...who, platform: this.#deps.platform(who.env), live: this.#live, revoked: (grant) => this.#state.revoked.includes(grant), nonces: this.nonces, now: this.#now() }, facts)
+    const line = JSON.stringify({ at: new Date(this.#now()).toISOString(), action: facts.action, nonce: auth.req.nonce, outcome: again.ok ? "taken" : again.refusal })
+    await appendFile(join(this.#deps.userRoot, "devices", "replay-checks.jsonl"), `${line}\n`).catch(() => undefined)
   }
 
   /** Asks the person once for this Thread: natively when a desktop can, and in Settings › Devices either way. */
@@ -374,7 +402,7 @@ export class DeviceTrustHost {
     this.#pending.delete(key)
     const facts = await this.#deps.account.facts()
     if (answer === "deny") {
-      this.#state.denied.push({ key: `thread:${pending.scope.via}:${pending.scope.thread}`, until: this.#now() + DENIED_MS })
+      this.#state.denied.push({ key: `thread:${pending.scope.thread}`, until: this.#now() + DENIED_MS, label: pending.scope.label, why: "denied" })
       await this.#save()
     } else if (facts && !(answer === "apex" && !pending.scope.apex)) {
       // Made here too, so an answer given after the call stopped waiting still stands for the next call.
@@ -405,7 +433,7 @@ export class DeviceTrustHost {
       scope: standing ? { kind: "apex", apex: scope.apex!, label: scope.label } : { kind: "thread", thread: scope.thread, label: scope.label },
       caps,
       at: now,
-      expires: now + (standing ? STANDING_GRANT_MOST_MS : THREAD_GRANT_MOST_MS),
+      expires: now + Math.min(this.#deps.grantMs ?? Infinity, standing ? STANDING_GRANT_MOST_MS : THREAD_GRANT_MOST_MS),
       ...(renews && renews.device === facts.device && { renews: renews.id }),
     }, key)
     this.#state.issued.push(grant)
@@ -547,7 +575,7 @@ export class DeviceTrustHost {
     await this.open()
     const mode = await this.#deps.mode()
     const facts = await this.#deps.account.facts()
-    const empty: DeviceTrustView = { available: false, mode, devices: [], asks: [], pairings: [] }
+    const empty: DeviceTrustView = { available: false, mode, devices: [], asks: [], refused: [], pairings: [] }
     if (!facts) return empty
     if (!this.#trust) await this.refresh().catch(() => undefined)
     const trust = this.#trust
@@ -589,13 +617,14 @@ export class DeviceTrustHost {
       ...(this.#listProblem && { listProblem: this.#listProblem }),
       devices,
       asks: [...this.#pending.values()].map((pending) => pending.view),
+      refused: this.#state.denied.filter((each) => each.until > now).map((each) => ({ key: each.key, label: each.label, why: each.why, until: each.until })),
       pairings,
     }
   }
 
   /** One of the person's changes from this device's own windows. */
   async act(act: DeviceTrustAct): Promise<DeviceTrustActed> {
-    const error = await this.#act(act).catch((failure: unknown) => (failure instanceof Error ? failure.message : String(failure)))
+    const error = await this.#act(act).catch((failure: Error) => failure.message)
     if (act.kind !== "answer" && act.kind !== "mode") await this.refresh().catch(() => undefined)
     return { view: await this.view(), ...(error && { error }) }
   }
@@ -608,6 +637,11 @@ export class DeviceTrustHost {
     }
     if (act.kind === "answer") return this.#answer(act.ask, act.answer)
     if (act.kind === "refresh") return undefined
+    if (act.kind === "allow-again") {
+      this.#state.denied = this.#state.denied.filter((each) => each.key !== act.key)
+      await this.#save()
+      return undefined
+    }
     const facts = await this.#deps.account.facts()
     if (!facts) return "Sign this device in to Mako first."
     const key = await this.#key(facts)
@@ -616,7 +650,7 @@ export class DeviceTrustHost {
         const grant = [...(this.#trust?.grants ?? []), ...this.#state.issued].find((each) => each.id === act.grant)
         if (!grant) return "No such grant."
         if (grant.device === facts.device && !this.#state.revoked.includes(grant.id)) {
-          this.#state.revoked.push(grant.id)
+          this.#revoked(grant.id)
           await this.#save()
         } else if (!this.#live.has(key.id)) return "Only a device on your device list revokes another's grants: pair this one first."
         const revoke = await signRevoke({ id: randomUUID(), env: facts.env, account: facts.account, device: grant.device, grant: grant.id, at: this.#now() }, key)

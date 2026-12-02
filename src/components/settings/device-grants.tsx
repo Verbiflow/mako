@@ -96,6 +96,15 @@ export function DeviceGrantsPanel({ label }: { label: string }) {
         </ListCardRow>
         {view.pairings.map((pairing) => (pairing.role === "joining" ? <Joining key={pairing.id} pairing={pairing} label={label} /> : <Approving key={pairing.id} pairing={pairing} busy={busy} />))}
         {view.asks.map((ask) => <Ask key={ask.id} ask={ask} label={label} busy={busy} />)}
+        {view.refused.map((refused) => (
+          <ListCardRow key={refused.key} data-grant-refused={refused.why} className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-ui">{refused.label || "A Thread elsewhere"}</p>
+              <p className="text-label text-faint">{refused.why === "revoked" ? "You revoked its grant" : "You didn't allow it"}. It isn't asked about again until you allow it.</p>
+            </div>
+            <Action size="xs" disabled={busy !== undefined} onClick={() => void deviceTrust.act({ kind: "allow-again", key: refused.key })}>Allow again</Action>
+          </ListCardRow>
+        ))}
         {view.listProblem ? (
           <ListCardRow>
             <p className="text-label text-pretty text-caution">{view.listProblem} {label} keeps the list it read before.</p>

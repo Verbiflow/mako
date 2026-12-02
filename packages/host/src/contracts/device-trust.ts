@@ -50,11 +50,13 @@ export type DeviceTrustView = {
   listProblem?: string
   devices: Array<{ id: string; name: string; listed: boolean; posture?: KeyPosture; you: boolean; grants: DeviceGrantView[] }>
   asks: DeviceGrantAskView[]
+  /** Threads and Apexes refused here for now: said no to, or their grant revoked. Allowing one again lets it ask. */
+  refused: Array<{ key: string; label: string; why: "denied" | "revoked"; until: number }>
   pairings: DevicePairingView[]
 }
 
 /** What Settings › Devices changes: each the person's own, from this device's windows alone. */
-export const DeviceTrustActSchema = z.discriminatedUnion("kind", [
+export const DeviceTrustActSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("mode"), mode: z.enum(["off", "observe", "enforce"]) }).strict(),
   z.object({ kind: z.literal("answer"), ask: z.string().min(1).max(200), answer: z.enum(["thread", "apex", "deny"]) }).strict(),
   z.object({ kind: z.literal("revoke"), grant: z.uuid() }).strict(),
@@ -64,8 +66,9 @@ export const DeviceTrustActSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pair-confirm"), pairing: z.uuid(), code: z.string().regex(/^\d{6}$/) }).strict(),
   z.object({ kind: z.literal("pair-cancel"), pairing: z.uuid() }).strict(),
   z.object({ kind: z.literal("remove-key"), device: z.string().min(1).max(200) }).strict(),
+  z.object({ kind: z.literal("allow-again"), key: z.string().min(1).max(400) }).strict(),
   z.object({ kind: z.literal("refresh") }).strict(),
-])
+]))
 export type DeviceTrustAct = z.infer<typeof DeviceTrustActSchema>
 
 /** An act's answer: the view after it, and what didn't go, in a sentence. */

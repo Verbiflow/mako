@@ -91,6 +91,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
         { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c03", device: MOCK_MACHINES.online, scope: "thread", label: "Nightly benchmarks", caps: ["run", "files"], at: Date.now() - 3 * DAY, expires: Date.now() + 4 * DAY, revoked: false, mine: false },
       ] },
     ],
+    refused: [{ key: "thread:t-old", label: "Scrape the dashboard", why: "revoked", until: Date.now() + 3 * DAY }],
     asks: [{ id: "ask-1", label: "Docs refresh", from: "cloud", place: "the cloud", needs: "run commands", apex: "Release captain", verified: false, at: Date.now() }],
     pairings: [{ id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c09", role: "trusted", name: "gpu-rig", answered: true, ready: true, tries: 0, expires: Date.now() + 240_000 }],
   }
@@ -264,6 +265,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     deviceTrustAct: async (act: DeviceTrustAct) => {
       if (act.kind === "mode") trust = { ...trust, mode: act.mode }
       if (act.kind === "answer") trust = { ...trust, asks: trust.asks.filter((ask) => ask.id !== act.ask) }
+      if (act.kind === "allow-again") trust = { ...trust, refused: trust.refused.filter((each) => each.key !== act.key) }
       if (act.kind === "pair-confirm" || act.kind === "pair-cancel") trust = { ...trust, pairings: trust.pairings.filter((pairing) => pairing.id !== act.pairing) }
       if (act.kind === "revoke") trust = { ...trust, devices: trust.devices.map((device) => ({ ...device, grants: device.grants.map((grant) => (grant.id === act.grant ? { ...grant, revoked: true } : grant)) })) }
       return { view: trust }
