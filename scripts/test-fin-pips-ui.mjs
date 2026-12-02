@@ -3,15 +3,18 @@ import { spawn } from "node:child_process"
 import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { childGroup, childStateOf, orderedChildren, rollup, rollupLabel, rollupLine } from "@mako/host/contracts/children"
+import { childGroup, childStateOf, openAsk, orderedChildren, rollup, rollupLabel, rollupLine } from "@mako/host/contracts/children"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
+const APEX_THREAD = "1ead1ead-0000-4000-8000-000000001ead"
+
 /**
  * An Apex's row through the production rail and phone list, on the mock bridge's Apex (`?mock&app=apex`): its fin,
- * one line, its Fins counted in its tip as `rollup` counts them (the pips are the Overview's); folded, each Fin that
- * needs the person hung under it with its ask and nothing else of the Shiver in the rail; a Fin going to needs-you nests and leaves once answered, rows below it moving
- * by that row alone while every other row keeps its place, the folder's paging untouched; a nested row opens its Fin
+ * one line, its Fins counted in its tip as `rollup` counts them (the pips are the Overview's); folded (the default) no
+ * Fin hangs under it and its second line says the first ask; open, its open Fins hang under it, those that need the
+ * person first, six at most; a Fin going to needs-you moves up among them and back once answered, the rows below moving
+ * together while every other row keeps its place, the folder's paging untouched; a nested row opens its Fin
  * in place, and answering one in the Inbox takes it from under its Apex at once. On the phone the Apex's row counts them the
  * same and its asking Fins hang under it, listed once.
  * Screenshots land in the printed directory. `--url <base>` uses a running Vite server instead of starting one.
@@ -101,11 +104,21 @@ async function check() {
   const setRoster = (agents) => evaluate(`window.apexScene.setChildren(${JSON.stringify(agents)}); true`)
   const withState = (agent, state) => ({ ...agent, child: { ...agent.child, state } })
 
-  // The desk, as a window boots: the Apex's row from its host's summary, its asking Fins once the Inbox reads its roster.
+  // The desk, as a window boots: the Apex's row from its host's summary, folded, what its Fins ask on its second line
+  // once the Inbox reads its roster.
   await load("/?mock&app=apex")
   await until(`Boolean(document.querySelector('.thread-jump-scope [data-apex-row] [data-apex-mark]'))`, "the Apex's row in the rail")
-  await until(`document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2`, "the Apex's asking Fins under it")
+  await until(`Boolean(document.querySelector('.thread-jump-scope [data-apex-row] [data-apex-ask]'))`, "the Apex's ask on its second line")
   const roster = await rosterOf()
+  const firstAsk = orderedChildren(roster).find((agent) => childGroup(childStateOf(agent)) === "needs")
+  const folded = await evaluate(`({ fins: document.querySelectorAll('.thread-jump-scope [data-fin-row]').length, ask: document.querySelector('.thread-jump-scope [data-apex-row] [data-apex-ask]').textContent, fold: document.querySelector('.thread-jump-scope [data-apex-row] [data-apex-fold]').getAttribute('aria-label') })`)
+  assert.equal(folded.fins, 0, "folded, the default, no Fin hangs under the Apex")
+  assert.equal(folded.ask, `${openAsk(childStateOf(firstAsk)).question} +1`, "its second line says the first ask, in the attention hue, and how many more")
+  assert.equal(folded.fold, "Show Fins", "its fold says what it does")
+  await capture("desktop-folded-dark.png")
+  // Open, its open Fins hang under it, those that need the person first.
+  await evaluate(`import('/src/state/prefs.ts').then(({toggleApexOpen}) => { toggleApexOpen(${JSON.stringify(APEX_THREAD)}); return true })`)
+  await until(`document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2`, "the Apex's asking Fins under it")
   assert.equal(roster.length, 12)
   const counts = rollup(roster)
   let rail = await evaluate(railState)
@@ -114,7 +127,7 @@ async function check() {
   assert.equal(rail.fin, true, "the Apex wears a Thread's fin")
   // In the rail's Apexes (its default) an Apex is two lines: its name, and where its Fins stand in the words every surface uses.
   assert.equal(rail.height, 44, "the Apex's row is two lines, 44 px")
-  assert.equal(rail.line, rollupLine(counts), "its second line says where its Fins stand")
+  assert.notEqual(rail.line, rollupLine(counts), "while a Fin asks and the Apex rests, its second line is the ask, not its counts")
   assert.equal(rail.project, "mako", "and, before that, the project it was started in, by name")
   assert.equal(rail.projectTile, true, "with the project's own square icon")
   assert.ok(rail.lineEnd >= rail.timeEnd - 1, `the second line runs under the time, the row's whole width: ${rail.lineEnd} against ${rail.timeEnd}`)
@@ -122,7 +135,11 @@ async function check() {
   const asking = orderedChildren(roster).filter((agent) => childGroup(childStateOf(agent)) === "needs")
   assert.deepEqual(rail.asking.map((row) => row.thread), asking.map((agent) => agent.child.thread), "the Fins that need you hang under the Apex, oldest first")
   for (const row of rail.asking) assert.ok(row.text.length > 0 && (await evaluate(`document.querySelector('[data-asking-fin="${row.thread}"] [data-asking-line]')?.textContent ?? ''`)).length > 0, `${row.text}: its ask under its name`)
-  for (const agent of roster) if (!asking.includes(agent)) assert.ok(!rail.rail.includes(agent.title), `no other Fin is in the rail: ${agent.title}`)
+  const open = orderedChildren(roster.filter((agent) => childStateOf(agent).kind !== "ended" && childGroup(childStateOf(agent)) !== "failed"))
+  const listed = await evaluate(`[...document.querySelectorAll('.thread-jump-scope [data-hung-fins] [data-fin-row]')].map((row) => row.dataset.finRow)`)
+  assert.deepEqual(listed, open.slice(0, 6).map((agent) => agent.child.thread), "open, its open Fins: those that need you, then at work, then waiting, six at most")
+  assert.equal(await evaluate(`Number(document.querySelector('.thread-jump-scope [data-fins-more]')?.dataset.finsMore ?? 0)`), open.length - 6, "the rest as N more")
+  for (const agent of roster) if (!open.includes(agent)) assert.ok(!listed.includes(agent.child.thread), `a finished Fin isn't listed: ${agent.title}`)
   await capture("desktop-dark.png")
 
   // A batch brings the roster: the tip counts it, a Fin asking its Apex among the working.
@@ -146,8 +163,11 @@ async function check() {
   const after = rail.rows.filter((row) => row.key !== `fin:${working.child.thread}`)
   assert.deepEqual(after.map((row) => row.key), before.map((row) => row.key), "every other row keeps its order")
   const top = rail.rows[nested].top
-  // An asking Fin's row is its name with what it needs under it, two lines: 44 px, never the name squeezed beside it.
-  for (const [index, row] of after.entries()) assert.equal(row.top - before[index].top, row.top > top ? 44 : 0, `${row.key} moves by the nested row alone`)
+  // An asking Fin's row is its name with what it needs under it, two lines: what's above it stays, what's below moves down.
+  for (const [index, row] of after.entries()) {
+    if (row.top < top) assert.equal(row.top - before[index].top, 0, `${row.key} above it stays`)
+    else assert.ok(row.top - before[index].top >= 0, `${row.key} below it moves down, never up`)
+  }
   assert.ok(await evaluate(`(() => { const row = document.querySelector('[data-asking-fin=${JSON.stringify(working.child.thread)}]'); const title = row.querySelector('[data-asking-title]').getBoundingClientRect(); const line = row.querySelector('[data-asking-line]').getBoundingClientRect(); return line.top >= title.bottom - 1 && title.width > row.getBoundingClientRect().width / 2 })()`), "its ask sits under its name, which keeps the row's width")
   await capture("desktop-asking-dark.png")
 
@@ -184,12 +204,13 @@ async function check() {
   // Folders page their Threads in the rail organised by project.
   await evaluate(`import('/src/state/prefs.ts').then(({setPref}) => setPref('railGrouping', 'project'))`)
   await until(`document.querySelectorAll('.thread-jump-scope [data-project-section]').length > 0`, "the rail by project")
-  const paging = await evaluate(`[...document.querySelectorAll('.thread-jump-scope section')].filter((section) => /bench-/.test(section.innerText)).map((section) => ({ rows: section.querySelectorAll('[data-thread-row]').length, more: [...section.querySelectorAll('button')].some((button) => /^Show \\d+ more/.test(button.innerText)), asking: section.querySelectorAll('[data-asking-fin]').length }))`)
+  const paging = await evaluate(`[...document.querySelectorAll('.thread-jump-scope section')].filter((section) => /bench-/.test(section.innerText)).map((section) => ({ rows: section.querySelectorAll('[data-thread-row]').length, more: [...section.querySelectorAll('button')].some((button) => /^Show \\d+ more/.test(button.innerText)), asking: section.querySelectorAll('[data-asking-fin]').length, needs: section.querySelectorAll('[data-apex-row] [data-live-mark="needs"]').length }))`)
+  assert.ok(paging.some((folder) => folder.needs > 0), "a folded Apex whose Fins ask wears the attention dot on its one line")
   assert.ok(paging.length > 0, "the bench's folders are listed")
   for (const folder of paging) {
     assert.ok(folder.rows <= 5, `a folder shows its first rows only (${folder.rows})`)
     assert.ok(folder.more, "and offers Show N more")
-    assert.ok(folder.asking > 0, "its Apexes' asking Fins hang under them")
+    assert.equal(folder.asking, 0, "folded, its Apexes hang no Fins")
   }
 
   // The phone: the Apex's row counts its Fins as the desk's does; folded, its asking Fins hang under it, once each.
