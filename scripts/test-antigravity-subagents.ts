@@ -22,6 +22,12 @@ function sent(fields: JsonObject): SessionUpdate & AcpToolUpdate {
   return fields as SessionUpdate & AcpToolUpdate
 }
 
+/** A call's first frame, as `toolName` reads it. */
+function opened(fields: JsonObject): Extract<SessionUpdate, { sessionUpdate: "tool_call" }> {
+  // SAFETY: a `tool_call` frame agy 1.5.22 sent, as above.
+  return fields as Extract<SessionUpdate, { sessionUpdate: "tool_call" }>
+}
+
 const PARENT = "6b97e514-d43d-4ca7-9ad8-b03c4d898f18"
 const CHILD = "cc31372c-7c10-44d1-b2cb-5f52efa2c59b"
 /** The parent's `invoke_subagent` call, as ACP named it live. */
@@ -99,7 +105,7 @@ try {
   } finally { observer.dispose() }
 
   // Live calls read as their tools: agy names each on its updates, beside ACP's kind.
-  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolName(sent({ sessionUpdate: "tool_call", toolCallId: "a", title: "Run invoke_subagent", name: "invoke_subagent" })), "invoke_subagent")
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolName(opened({ sessionUpdate: "tool_call", toolCallId: "a", title: "Run invoke_subagent", name: "invoke_subagent" })), "invoke_subagent")
   // Live, the same: the output the person reads, and the exit apart, so a command that failed reads failed.
   const ran = sent({ sessionUpdate: "tool_call_update", toolCallId: "c", name: "run_command", status: "completed",
     rawOutput: { output: "Created At: 2026-12-02T02:44:59-08:00\nCompleted At: 2026-12-02T02:45:00-08:00\nCommand exited with code 2.\n\nCommand output:\nboom\r\n", exit_code: 2 } })
