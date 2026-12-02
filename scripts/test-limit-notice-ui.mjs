@@ -360,6 +360,20 @@ async function check() {
     await until("Boolean(document.querySelector('[data-shiver] [data-limit-notice]'))", `${name}: its notice`)
     await until("Boolean(document.querySelector('[data-limit-use]'))", `${name}: with the next place`)
     assert.match(await text("[data-limit-notice]"), /^2 Fins wait for Cursor\. ?They go on by themselves at \w{3},? .+Continue on Codex$/, `${name}: the reset, that they go on by themselves, and the next place`)
+    // An account's reading landing asks for the place again; the one found stays on screen while it does. The readings
+    // land one by one as the desk opens, and the button went with each until the answer came back.
+    assert.equal(await evaluate(`import('/src/state/accounts.ts').then(async ({ accountsStore }) => {
+      let went = false
+      const watching = new MutationObserver((records) => {
+        for (const record of records) for (const node of record.removedNodes) if (node instanceof Element && (node.matches('[data-limit-use]') || node.querySelector('[data-limit-use]'))) went = true
+      })
+      watching.observe(document.body, { childList: true, subtree: true })
+      accountsStore.set((state) => ({ usage: { ...state.usage, ["codex:reading-" + crypto.randomUUID()]: { status: "unavailable" } } }))
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      went ||= !document.querySelector('[data-limit-use]')
+      watching.disconnect()
+      return went
+    })`), false, `${name}: an account's reading landing keeps the next place on screen`)
     await evaluate("document.querySelector('[data-limit-notice]').scrollIntoView({ block: 'center' }); true")
     await shoot(`${name}-waiting`, "[data-shiver]")
     const at = await evaluate(`(() => {
