@@ -17,7 +17,6 @@ import { DEVIN_VERSIONS, devinNewest, devinSetup } from "./versions.js"
 import { devinPresentation } from "./presentation.js"
 import { devinUsageHistory } from "./usage-history.js"
 import { localWords } from "@mako/protocol/computer-words"
-import { devinRuntimeKit } from "./runtime-kit.js"
 
 export const installDevin: ProviderModule = (host, context) => {
   const acp = createDevinAcpSource(context.stores)
@@ -79,7 +78,6 @@ export const installDevin: ProviderModule = (host, context) => {
       binary: (env) => devinExecutable(env),
       managedBy: [["external_agents", "Zed"]],
       versions: DEVIN_VERSIONS,
-      runtimeKit: devinRuntimeKit,
       // The standalone install keeps versions under ~/.local/share/devin and
       // links ~/.local/bin/devin; its versioned setup script installs one. No `args`: Mako's Update is that script
       // at `tested`, never `devin update`.

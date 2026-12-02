@@ -16,8 +16,7 @@ import { buildsDirectory, buildsFile, fetchBuilds, readBuilds } from "../lib/har
  *           and in proof/measure, scripts/measure-host.mjs with the fixtures it runs
  *   video/  the video helper's source (native/video-linux), which the image compiles against Debian's libraries
  *   harnesses/  the harness builds Mako keeps (vendor/harness-builds/sources.json) and that list, each archive checked
- *           by its sha256, which the image lays out before the host installs the rest (proof/seed-harnesses.mjs); and
- *           the other builds a cloud machine keeps beside the tested ones (prebaked.json, proof/prebake-runtimes.mjs)
+ *           by its sha256, which the image lays out before the host installs the rest (proof/seed-harnesses.mjs)
  *
  * No source, test, environment file or .git enters it. `manifest.json`
  * records every file with its hash and the commit it was built from.
@@ -52,14 +51,13 @@ for (const { name, files: published } of packed) {
   if (!browserOnly.has(name)) assert.ok(published.some((file) => file.path.startsWith("dist/")), `${name} isn't built: run npm run build:control-runtime first`)
   for (const file of published) await copy(join(folders.get(name), file.path), join("app", folders.get(name), file.path))
 }
-for (const file of ["host-process.mjs", "install-harnesses.mjs", "seed-harnesses.mjs", "prebake-runtimes.mjs", "prove.mjs"]) await copy(join("scripts/linux-host", file), join("proof", file))
+for (const file of ["host-process.mjs", "install-harnesses.mjs", "seed-harnesses.mjs", "prove.mjs"]) await copy(join("scripts/linux-host", file), join("proof", file))
 for (const file of ["measure-host.mjs", "lib/scratch-git.mjs", "fixtures/acp-stream-agent.mjs", "fixtures/host-measure-preload.cjs"])
   await copy(join("scripts", file), join("proof/measure/scripts", file))
 await copy("native/video-linux/mako-video.c", "video/mako-video.c")
 const builds = await readBuilds(".")
 await fetchBuilds(builds, buildsDirectory("."))
 await copy(buildsFile("."), join("harnesses", "sources.json"))
-await copy("vendor/harness-builds/prebaked.json", join("harnesses", "prebaked.json"))
 for (const archive of new Set(builds.map((build) => build.archive))) await copy(join(buildsDirectory("."), archive), join("harnesses", archive))
 
 const commit = (await run("git", ["rev-parse", "HEAD"])).stdout.trim()

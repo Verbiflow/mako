@@ -205,8 +205,6 @@ export class RuntimeUpdates {
   /** What each harness remembers of its installations (`ProviderUpdateSource.remembered`), by provider, as it was last told. */
   private remembered: Record<string, JsonObject> = {}
   private readonly checking = new Map<string, Promise<HarnessUpdateInfo>>()
-  /** On a cloud machine, the version each pinned harness runs there (`RuntimePins.version`). */
-  private pinned: ((harness: string) => string | undefined) | undefined
   /** The npm prefix each npm global install was last read under: where its update installs (`npmUpdate`). */
   private readonly npmRoots = new Map<string, NpmRoot>()
   private readonly updating = new Map<string, "updating" | "installing">()
@@ -326,18 +324,10 @@ export class RuntimeUpdates {
    * the person installed beside it, and only Mako's own update moves it.
    * The restore gate (`restoreGate`) weighs this against the records.
    */
-  /** On a cloud machine: the version a harness's Thread runs there, whatever else is installed (`RuntimePins.version`). */
-  pinRuntimes(pinned: (harness: string) => string | undefined): void {
-    this.pinned = pinned
-  }
-
   restoreRuntime(harness: string): RestoreRuntime {
     const sources = this.sources().filter((source) => source.provider === harness)
     const runtime = this.sessionSource(harness)
     if (!runtime) return { harness, version: null, offer: { kind: "manual" } }
-    // A cloud machine's Thread runs the build chosen for it (`RuntimePins`), whatever else is installed: the only one its sessions see.
-    const pinned = this.pinned?.(harness)
-    if (pinned !== undefined) return { harness, version: pinned, sole: true, offer: { kind: "owner", owner: "Mako" }, ...span(runtime.versions) }
     const installed = sources.filter((source) => this.updates[source.key]?.installed && this.updates[source.key]?.binary)
     // When the binary a version was read off was put there (its mtime, as the reading's signature holds it while unchanged), and whether it's the only install.
     const reading = (key: string): InstalledReading | null => {
