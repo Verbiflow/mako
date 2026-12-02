@@ -37,12 +37,7 @@ export type WatchBackend = (root: string, ignore: readonly string[], listener: W
  * The host's backend: every watch in one child, which `recover` starts again once fseventsd has, so every watch hears
  * `dropped` and rescans; and told how far behind each poll that stands in for it runs (`paced`, `WatchReadings`).
  */
-export type ChildWatchBackend = WatchBackend & {
-  recover(): void
-  paced(poll: symbol, spacingMs: number | undefined): void
-  /** Starts the child before its first watch, let go after `IDLE_MS` if none comes: a window's first tab waits for its watch. */
-  warm(): void
-}
+export type ChildWatchBackend = WatchBackend & { recover(): void; paced(poll: symbol, spacingMs: number | undefined): void }
 
 type ParcelCallback = (error: Error | null, events: WatchEvent[]) => void
 type ParcelSubscribe = (root: string, callback: ParcelCallback, options: { ignore: string[] }) => Promise<WatchSubscription>
@@ -143,11 +138,6 @@ export function childBackend(script = defaultChildScript(), readings = new Watch
     post({ t: "unsub", id })
     hold(keepsAlive())
     if (watches.size) return
-    idleLater()
-  }
-
-  /** The child let go `IDLE_MS` from now unless a watch comes first. */
-  const idleLater = () => {
     clearTimeout(idle)
     idle = setTimeout(() => {
       if (watches.size || !child) return
@@ -318,16 +308,7 @@ export function childBackend(script = defaultChildScript(), readings = new Watch
     stale.kill()
     try { start("recovery") } catch { giveUp() }
   }
-  const warm = () => {
-    if (child || restart || watches.size || stopping?.aborted) return
-    try {
-      start("first")
-    } catch {
-      return
-    }
-    idleLater()
-  }
-  return Object.assign(backend, { recover, warm, paced: (poll: symbol, spacingMs: number | undefined) => readings.paced(poll, spacingMs) })
+  return Object.assign(backend, { recover, paced: (poll: symbol, spacingMs: number | undefined) => readings.paced(poll, spacingMs) })
 }
 
 /** What changed on disk in a stretch of time, from the file system's own history. */

@@ -467,46 +467,6 @@ function twoHosts(): void {
   second.close()
 }
 
-/**
- * A host starting places every row of its catalog again, each one placed by the host before: read, never written, so
- * the store's caches (its Threads' groups, read again after every write) stand. `placeAll` places the same rows a
- * slice at a time, as `placeMany` does at once.
- */
-async function settledRowsAtStart(): Promise<void> {
-  const path = join(root, "settled.sqlite")
-  const before = new ThreadStore(path, { now })
-  const rows = Array.from({ length: 300 }, (_, index) => row(index % 2 ? "codex" : "claude", `settled-${index}`, `/settled/${index}.jsonl`))
-  const placed = before.placeMany(rows, catalog)
-  const forked = before.place(row("codex", "settled-fork", "/settled/fork.jsonl"), catalog)
-  before.close()
-
-  const starting = new ThreadStore(path, { now })
-  const version = starting.version()
-  const groups = starting.groups()
-  assert.deepEqual(starting.placeMany(rows, catalog), placed, "each row in the Thread the host before placed it in")
-  assert.equal(starting.version(), version, "nothing written for rows already placed")
-  assert.equal(starting.groups(), groups, "the groups held, not read again")
-  // A row the store never saw is still written, beside them.
-  const fresh = row("claude", "settled-new", "/settled/new.jsonl")
-  const mixed = starting.placeMany([...rows.slice(0, 5), fresh], catalog)
-  assert.notEqual(starting.version(), version, "a new row is written")
-  assert.equal(mixed.size, 6)
-  assert.ok(mixed.get(fresh.path)?.thread && !placed.has(fresh.path))
-  // A harness fork's row goes through the write, which joins it to its parent's Thread as before.
-  const fork = { ...row("codex", "settled-fork", "/settled/fork.jsonl"), parentNativeId: "settled-1" }
-  assert.equal(starting.place(fork, catalog).session, forked.session)
-  starting.close()
-
-  const sliced = new ThreadStore(path, { now })
-  const many = [...rows, ...Array.from({ length: 700 }, (_, index) => row("grok", `sliced-${index}`, `/sliced/${index}.jsonl`))]
-  assert.equal(await sliced.placeAll(many, catalog), 1_000, "every row placed, slice by slice")
-  const again = sliced.placedAlready(many)
-  assert.equal(again.size, 1_000, "and held in memory")
-  for (const ref of rows) assert.deepEqual(again.get(ref.path), placed.get(ref.path))
-  assert.equal(await sliced.placeAll(many, catalog), 0, "none placed twice")
-  sliced.close()
-}
-
 function placementLog(): void {
   const path = join(root, "placement-log.sqlite")
   const first = new ThreadStore(path, { now })
@@ -757,7 +717,6 @@ try {
   threadGroups()
   manyAtOnce()
   twoHosts()
-  await settledRowsAtStart()
   placementLog()
   membership()
   oneWorktreePerThread()

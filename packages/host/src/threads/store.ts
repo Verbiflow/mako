@@ -148,13 +148,8 @@ export function heldBy(text: string): "edges" | "threads" | "both" | "neither" {
   if (table) return HELD_BY_TABLE.get(table) ?? "both"
   return READ_ONLY.test(text) ? "neither" : "both"
 }
-/**
- * How long `placeAll` places rows before the loop turns, and the rows it starts with: each slice's size follows how long
- * the last one took. A fixed 200 rows was 10 ms here and 100 ms on a person's busy Mac, whose rows cost 0.5 ms each
- * (a realpath and eight reads); 5,513 rows placed at once held their host 2.7 s as it started (2026-12-02).
- */
-const PLACE_SLICE_MS = 8
-const PLACE_FIRST_SLICE = 25
+/** Rows `placeAll` places between two turns of the loop: under 20 ms of it. */
+const PLACE_ALL_BATCH = 200
 
 /** What an operation acts on; its digest tells a replay from a conflict. */
 interface OperationContent {
@@ -2933,50 +2928,19 @@ export class ThreadStore {
   resolveRefs(refs: readonly SourceRef[], actor: Actor): Map<string, ThreadPlacement> {
     this.syncVersion()
     const located = refs.map((ref) => ({ ref, path: this.realPath(ref.path) }))
-    if (!this.writable) return this.readBack(refs, this.recordedPlacements(located), false)
-    // A row placed before, whose records all name one Session, is read and not written (`settledSession`): as a host
-    // starts, every row of the catalog is one, and a write for each batch of them threw away every cache the store
-    // keeps (the Threads' groups read again after each, 60 to 200 ms apiece).
-    const placed = new Map<string, ThreadPlacement>()
-    const unsettled = located.filter((entry) => {
-      const session = this.settledSession({ ...entry.ref, path: entry.path })
-      if (session) placed.set(entry.ref.path, this.placeSession(session))
-      return !session
+    const placed = !this.writable ? this.recordedPlacements(located) : this.write(() => {
+      const known = located.filter((entry) => this.locator(entry.path))
+      const unknown = parentsFirst(located.filter((entry) => !this.locator(entry.path)))
+      const result = new Map<string, ThreadPlacement>()
+      for (const entry of [...known, ...unknown])
+        result.set(entry.ref.path, this.placeSession(this.resolveOne({ ...entry.ref, path: entry.path }, actor)))
+      return result
     })
-    if (unsettled.length) {
-      const written = this.write(() => {
-        const known = unsettled.filter((entry) => this.locator(entry.path))
-        const unknown = parentsFirst(unsettled.filter((entry) => !this.locator(entry.path)))
-        const result = new Map<string, ThreadPlacement>()
-        for (const entry of [...known, ...unknown])
-          result.set(entry.ref.path, this.placeSession(this.resolveOne({ ...entry.ref, path: entry.path }, actor)))
-        return result
-      })
-      for (const [path, found] of written) placed.set(path, found)
-    }
-    return this.readBack(refs, placed, unsettled.length > 0)
-  }
-
-  /**
-   * The Session a catalog row's records all name, when resolving it would write nothing (`resolveOne`): its path and
-   * its identity recorded, no other Session claiming it, and no harness fork to join its parent's Thread. Undefined for
-   * a row that would be written.
-   */
-  private settledSession(ref: SourceRef): string | undefined {
-    if (ref.parentNativeId) return undefined
-    const { located, byPath, bySource, claimed } = this.recorded(ref)
-    if (!located || !bySource) return undefined
-    if ((byPath && byPath !== bySource) || (claimed && claimed !== bySource)) return undefined
-    return bySource
-  }
-
-  /** `placed` as each row's Session stands after the last write (`written`), each remembered. */
-  private readBack(refs: readonly SourceRef[], placed: Map<string, ThreadPlacement>, written = true): Map<string, ThreadPlacement> {
     // A later row in the batch can merge an earlier row's Session, so every
     // row is read back after the last write.
     for (const ref of refs) {
       const session = placed.get(ref.path)?.session
-      const current = session && (written ? this.sessionPlacement(session) : placed.get(ref.path))
+      const current = session && this.sessionPlacement(session)
       if (!current) continue
       placed.set(ref.path, current)
       this.remember(placementKey(ref), current)
@@ -3054,28 +3018,10 @@ export class ThreadStore {
     this.syncVersion()
     const ordered = parentsFirst(refs.filter((ref) => !this.placements.has(placementKey(ref))).map((ref) => ({ ref }))).map(({ ref }) => ref)
     let placed = 0
-    let size = PLACE_FIRST_SLICE
-    for (let start = 0; start < ordered.length;) {
-      const batch = ordered.slice(start, start + size).filter((ref) => !this.placements.has(placementKey(ref)))
-      start += size
-      if (batch.length) {
-        const began = performance.now()
-        placed += this.resolveRefs(batch, actor).size
-        const took = performance.now() - began
-        size = Math.max(5, Math.min(500, Math.round(batch.length * PLACE_SLICE_MS / Math.max(took, 0.5))))
-      }
+    for (let start = 0; start < ordered.length; start += PLACE_ALL_BATCH) {
+      const batch = ordered.slice(start, start + PLACE_ALL_BATCH).filter((ref) => !this.placements.has(placementKey(ref)))
+      if (batch.length) placed += this.resolveRefs(batch, actor).size
       await new Promise<void>((resolve) => setImmediate(resolve))
-    }
-    return placed
-  }
-
-  /** The placements of `refs` this store holds in memory already, by path; reads and writes nothing. */
-  placedAlready(refs: readonly SourceRef[]): Map<string, ThreadPlacement> {
-    this.syncVersion()
-    const placed = new Map<string, ThreadPlacement>()
-    for (const ref of refs) {
-      const cached = this.placements.get(placementKey(ref))
-      if (cached) placed.set(ref.path, cached)
     }
     return placed
   }

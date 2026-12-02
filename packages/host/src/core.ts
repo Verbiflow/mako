@@ -1,6 +1,6 @@
 import type { PeerAgent } from "./transport/index.js"
 import { cloudFinLimits, type AccountApex } from "./conversations/index.js"
-import { untilStopped, type HostStopping } from "./base/host-stopping.js"
+import type { HostStopping } from "./base/host-stopping.js"
 import { randomBytes } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
 import { machineUsagePath } from "@mako/protocol/account-usage"
@@ -228,17 +228,8 @@ export interface Core {
 
 /** How long a hibernated provider's Local Control session waits for it to wake. */
 
-/** Each step of the core's opening as it ends, with how long it took since the last (`steps`), logged once it's open. */
-function stepTimer() {
-  const steps: string[] = []
-  let at = performance.now()
-  const step = (stage: string) => {
-    if (process.env.MAKO_RUNTIME_TRACE === "1") console.info("[mako-runtime]", stage)
-    const now = performance.now()
-    steps.push(`${stage} ${Math.round(now - at)}`)
-    at = now
-  }
-  return { step, steps }
+const trace = (stage: string) => {
+  if (process.env.MAKO_RUNTIME_TRACE === "1") console.info("[mako-runtime]", stage)
 }
 
 /**
@@ -321,7 +312,6 @@ function inPersonsHome(): boolean {
 }
 
 export async function openCore(shell: CoreShell): Promise<Core> {
-  const { step: trace, steps: coreSteps } = stepTimer()
   const { config, owner, methods, jobs, secrets } = shell
   const { environment, fixtureDesk } = config
   const { crashes } = owner
@@ -464,11 +454,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const watchReadings = new WatchReadings((message, fields) => hostLog("watch", message, fields))
   // Every tree watch goes through one backend, which says what each hears to whoever follows files without watching.
   const watchedTrees = new WatchedTrees()
-  const watchChild = childBackend(undefined, watchReadings)
-  const watchBackend = watchedTrees.over(watchChild)
-  // A window's first answer (`mako:boot`) waits for its first tab's watch, which waited for this child to start once the
-  // core had loaded: it starts now, beside the core's load. A host no window opens lets it go in half a minute.
-  if (config.machineAgentFd === undefined) watchChild.warm()
+  const watchBackend = watchedTrees.over(childBackend(undefined, watchReadings))
   const conversationFiles = new ConversationFiles(git, previews, (root, changed, gone, dropped) => watchTree(git, watchBackend, root, changed, gone, dropped))
   // On while an agent works here (a turn, an approval or question waiting, background work) or this Mac serves another
   // place's: what keeps the Mac awake, readies Threads to move and hands them off on sleep looks only then.
@@ -534,7 +520,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   await children.reap().catch((error) => {
     hostWarn("children", "reap failed", { error: error instanceof Error ? error.message : String(error) })
   })
-  trace("earlier agents reaped")
   const threads = openThreads({
     environment,
     readOnly: fixtureDesk,
@@ -557,7 +542,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     atWork,
   })
   const { catalog, store } = threads
-  trace("threads opened")
   // On a cloud Thread's machine its simulators are a Mac of the person's, borrowed under a session lease through the
   // machine's own routes to the account's broker.
   const borrowedSimulators = config.machineAgentFd === undefined
@@ -718,7 +702,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     trees: watchedTrees,
     daemonRestarts: fileEvents,
   })
-  trace("harnesses and workspaces opened")
   late.fileHistory = workspaces.fileHistory
   late.checkpointHistory = workspaces.checkpointHistory
   // Who changed what in every checkout a Thread works in. It catches up on its own, after the host is up.
@@ -826,11 +809,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   providerHost.accounts.gateLaunches(async () => {
     wake.check()
     await signInsInStep?.()
-    // And what the last host left, in place first (`Conversations.resumed`): the account a Fin's binding was moved to,
-    // the turns its exit cut short, its Fins' paused messages. The core opens without waiting for it. A host stopping
-    // meanwhile launches nothing: a launch held here as it stopped kept its stop waiting for the resume, 60 s and more.
-    const resumed = late.conversations?.resumed
-    if (resumed) await untilStopped(resumed, shell.stopping.signal)
   })
   const telemetry = await declareTelemetryMethods(methods, {
     environment,
@@ -849,7 +827,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       threads: catalog.list().length,
     }),
   })
-  trace("telemetry declared")
   declareUnreadRecordMethods(methods, { views, records, live: () => unknown.kinds(), since: Date.now(), streams })
   // This host's Sessions on the account's list, and a watched conversation's live updates to another device.
   // The rows the sync window may take, read again only once the catalog says its list changed: a sweep finds nothing new
@@ -1676,7 +1653,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     admission,
   })
-  trace("conversations opened")
   late.conversations = opened
   // Mako's bot as the account's gateway names it, which agents' commits credit (`commit-attribution.ts`); a Mac signed
   // out, or a gateway that can't say, keeps the one the host knows.
@@ -3096,7 +3072,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // The last host's readings paint first; this host's own run a few seconds
   // behind startup, and hourly for the public versions.
   await harnesses.updates.load()
-  trace("harness versions read")
   // A machine reads its harnesses' versions as it warms (`warm`), before its image's snapshot: the next reading is due
   // in an hour, not seconds into a copy's first start.
   if (!fixtureDesk) harnesses.updates.start(shell.jobs, config.machineAgentFd !== undefined ? { firstAfterMs: 60 * 60_000 } : {})
@@ -3137,8 +3112,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   for (const [name, cancel] of Object.entries(outside)) shell.stopping.register(name, cancel)
   // A moment after the host answers its first clients, so a window's opening calls aren't behind a package's load.
   setTimeout(() => warmLaunch("the host is ready"), WARM_AFTER_READY_MS).unref()
-  trace("methods declared")
-  hostLog("domains", "core steps", { steps: coreSteps.join(", ") })
 
   return {
     route: async (channel, args) => {
@@ -3365,17 +3338,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       // A shutdown's handoff goes on as the system stops the host: what it still sends to the cloud, its hold at most.
       await cloudHandOffs?.underWay(Date.now() + SHUTDOWN_HOLD_MS)
       step = "closing the record of changes"
-      /** What the stop's drain still waits on, by name, for the line a slow one writes. */
-      const waiting = new Set<string>()
-      const named = <T>(name: string, work: Promise<T>) => {
-        waiting.add(name)
-        return work.finally(() => waiting.delete(name))
-      }
-      const slow = STOP_SLOW_MS.map((ms) => setTimeout(() => hostWarn("lifecycle", "stopping is slow", {
-        ms, step, on: shell.work.openWork?.().join(", ") || "no named work",
-        ...waiting.size && { waiting: [...waiting].join(", ") },
-        ...shell.stopping.stillStopping().length && { cancelling: shell.stopping.stillStopping().join(", ") },
-      }), ms))
+      const slow = STOP_SLOW_MS.map((ms) => setTimeout(() => hostWarn("lifecycle", "stopping is slow", { ms, step, on: shell.work.openWork?.().join(", ") || "no named work" }), ms))
       try {
         jobs.stop()
         machineTracker?.saves.stop()
@@ -3388,7 +3351,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         sleepHandOff?.stop()
         keepAwake?.stop()
         step = "waiting for the calls under way and the providers' drains"
-        const drained = await Promise.allSettled([named("calls under way", callsDrained), named("outside work", outsideDrained), named("telemetry", telemetry.close()), named("usage", (usageDigest.close(), usage.close()))])
+        const drained = await Promise.allSettled([callsDrained, outsideDrained, telemetry.close(), (usageDigest.close(), usage.close())])
         // Turn-end marks, effects and bounds still arrive while outside work and host calls drain.
         unfollowEffects?.()
         unfollowBounds?.()

@@ -84,7 +84,7 @@ export class WatchedTrees {
           await subscription.unsubscribe()
         },
       }
-    }, { recover: () => inner.recover(), warm: () => inner.warm(), paced: (poll: symbol, spacingMs: number | undefined) => inner.paced(poll, spacingMs) })
+    }, { recover: () => inner.recover(), paced: (poll: symbol, spacingMs: number | undefined) => inner.paced(poll, spacingMs) })
     return watch
   }
 }
