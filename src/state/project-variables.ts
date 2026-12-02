@@ -83,7 +83,7 @@ async function follow(folder: string, write: ProjectVariableWrite, began: number
   }
   const seconds = Math.max(1, Math.round((Date.now() - began) / 1000))
   if (!reach?.threads) say(folder, write.name, "Saved. Each Thread gets it as it starts.")
-  else if (reach.current >= reach.threads) say(folder, write.name, `In ${reach.threads === 1 ? "the running Thread" : `all ${reach.threads} running Threads`} within ${seconds} s.`)
+  else if (reach.current >= reach.threads) say(folder, write.name, `In ${reach.threads === 1 ? "the running Thread" : reach.threads === 2 ? "both running Threads" : `all ${reach.threads} running Threads`} within ${seconds} s.`)
   else say(folder, write.name, `Saved. ${reach.current} of ${reach.threads} running Threads have it so far; the rest get it as they wake.`)
 }
 
