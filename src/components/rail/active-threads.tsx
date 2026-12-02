@@ -14,7 +14,7 @@ import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps }
 import { ApexesOpen } from "@/components/rail/apexes-open"
 import { ApexFold, ApexLine, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
 import { purposeWords, titleTone } from "@/lib/rail-marks"
-import { useApexFins } from "@/state/fin-pips"
+import { useApexFins, useShownApexAsk } from "@/state/fin-pips"
 import { archivedLive, nativeThreadTarget, useThreadArchives, type ThreadTarget } from "@/state/thread-lifecycle"
 import { copyAge, formatRelative, workspaceName } from "@/lib/format"
 import {
@@ -43,6 +43,7 @@ import { useThreadPurposes } from "@/state/thread-purposes"
 import { useThreadTitles } from "@/state/thread-titles"
 import { openFoldedThread } from "@/state/thread-sessions"
 import { cn } from "@/lib/utils"
+import { usePrefs } from "@/state/prefs"
 
 const IDLE: ThreadStatus = { kind: "idle" }
 
@@ -159,11 +160,14 @@ export const LiveAgentRow = memo(function LiveAgentRow({
     archiveTargets,
   }
   const markLabel = otherSession ? threadStatusLabel(status, markHarness) : label
-  const dot = <StatusDot state={!otherSession && presence.status === "starting" ? "starting" : unreadMark ? "unread" : threadMarkState(status)} label={markLabel} />
   const projectName = threadFolderKey(presence) ? workspaceName(presence.workspace ?? presence.cwd) : "tmp"
   // An Apex is two lines wherever it isn't under its project's header: its name, then its project and its Fins.
   const apexProject = useApexProject(apex ? presence : undefined)
-  const twoLines = Boolean(apex && thread && (detailed || !indent))
+  const density = usePrefs((prefs) => prefs.railDensity)
+  const twoLines = Boolean(apex && thread && (detailed || !indent) && density === "detailed")
+  const ask = useShownApexAsk(thread, apex, status.kind === "working")
+  const asked = Boolean(ask && !twoLines)
+  const dot = <StatusDot state={!otherSession && presence.status === "starting" ? "starting" : unreadMark ? "unread" : asked ? "needs" : threadMarkState(status)} label={asked && ask ? `A Fin needs you: ${ask.text}` : markLabel} />
 
   const end = (
     <>
@@ -244,7 +248,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
             </span>
             {twoLines ? end : null}
           </span>
-          {twoLines ? <ApexLine project={apexProject} line={fins.line} /> : null}
+          {twoLines ? <ApexLine project={apexProject} line={fins.line} ask={ask} /> : null}
         </span>
         {twoLines ? null : end}
         <span

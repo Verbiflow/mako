@@ -1,4 +1,4 @@
-import { askWords, childLine, childStateOf, childWord, openAsk } from "@mako/host/contracts/children"
+import { askWords, childGroup, childLine, childStateOf, childWord, openAsk, orderedChildren } from "@mako/host/contracts/children"
 import { placeDevice } from "@mako/host/contracts/agents"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { memo } from "react"
@@ -6,35 +6,65 @@ import { useHarnessIdentity } from "@/lib/harness-label"
 import { StatusDot } from "@/components/rail/status-dot"
 import { finMarkState } from "@/lib/live-mark-state"
 import { useNeedsYouFins } from "@/state/fin-pips"
-import { openFinInApex, useApexView, useFinOpenable, useThreadChildren } from "@/state/apex-fins"
+import { acp, acpStore } from "@/state/acp"
+import { apexConversation, openFinInApex, useApexView, useFinOpenable, useThreadChildren } from "@/state/apex-fins"
+import { stage } from "@/state/stage"
+import { threads, threadsStore } from "@/state/threads"
 import { cn } from "@/lib/utils"
+
+/** Open Fins listed under an Apex before the rest wait behind "N more". */
+const FINS_SHOWN = 6
+
+/** Opens the Apex's own conversation and, beside it, its Overview: every Fin by where it stands. */
+function openApexOverview(apex: string): void {
+  const conversation = apexConversation(acpStore.get(), apex)
+  if (conversation) acp.open(conversation.key)
+  else {
+    const ref = threadsStore.get().threads.find((each) => each.threadId === apex)
+    if (ref) void threads.view(ref)
+  }
+  stage.open("agents")
+}
 
 /**
  * An Apex's Fins under its rail row, as Capy hangs a captain's crew: a 1 px line from the Apex's fin and a square
- * elbow into each. Folded (the default) only the Fins that wait on the person show, each with its ask under its
- * title; open, every Fin still in play shows, those that need the person first, then the finished as one line. A row
- * opens its Fin in place in the Apex's Thread, as the Agents panel does. The counts are the Apex's tip and Overview.
+ * elbow into each. Folded (the default) none hang: what waits on the person is the Apex's second line. Open
+ * (`prefs.openApexes`, its own per Apex) its open Fins show, those that need the person first, then those at work,
+ * then the queued and the quiet, six at most and the rest as "N more", which opens its Overview; with none open, one
+ * quiet line says so. A finished Fin isn't listed: the Apex's line counts it. A row opens its Fin in place in the
+ * Apex's Thread, as the Agents panel does.
  */
 export const ApexAsks = memo(function ApexAsks({ apex, apexTitle, open = false }: { apex: string | undefined; apexTitle: string; open?: boolean }) {
-  const asking = useNeedsYouFins(apex)
+  const asking = useNeedsYouFins(open ? apex : undefined)
   const all = useThreadChildren(open ? apex : undefined)
-  if (!apex) return null
+  if (!apex || !open) return null
   const asks = new Set(asking.map((agent) => agent.nativeId))
-  const live = open ? all.filter((agent) => !asks.has(agent.nativeId) && childStateOf(agent).kind !== "ended") : []
-  const shown = [...asking, ...live]
-  const finished = open ? all.filter((agent) => !asks.has(agent.nativeId) && childStateOf(agent).kind === "ended").length : 0
-  if (!shown.length && !finished) return null
+  const live = orderedChildren(all.filter((agent) => childStateOf(agent).kind !== "ended" && childGroup(childStateOf(agent)) !== "failed"))
+  const ordered = [...live.filter((agent) => asks.has(agent.nativeId)), ...live.filter((agent) => !asks.has(agent.nativeId))]
+  const shown = ordered.slice(0, FINS_SHOWN)
+  const more = ordered.length - shown.length
   return (
-    <div data-hung-fins={apex} data-hung-fins-open={open || undefined}>
+    <div data-hung-fins={apex} data-hung-fins-open>
       {shown.map((agent, index) => (
-        <FinRow key={agent.nativeId} apex={apex} apexTitle={apexTitle} agent={agent} needs={asks.has(agent.nativeId)} last={index === shown.length - 1 && !finished} />
+        <FinRow key={agent.nativeId} apex={apex} apexTitle={apexTitle} agent={agent} needs={asks.has(agent.nativeId)} last={index === shown.length - 1 && !more} />
       ))}
-      {finished ? (
-        <div data-fins-finished={finished} className="relative flex h-7 items-center pl-[52px] text-label text-faint">
+      {more ? (
+        <button
+          type="button"
+          data-fins-more={more}
+          onClick={() => openApexOverview(apex)}
+          className="pressable relative flex h-7 w-full items-center pl-[52px] text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
+        >
           <span aria-hidden className="rail-branch" data-last />
-          {finished} finished
-        </div>
+          {more} more
+        </button>
       ) : null}
+      {shown.length ? null : (
+        <div data-fins-none className="relative flex h-7 items-center pl-[52px] text-label text-faint">
+          <span aria-hidden className="rail-branch" data-last />
+          No open Fins
+        </div>
+      )}
     </div>
   )
 })

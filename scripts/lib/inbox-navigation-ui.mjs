@@ -5,6 +5,8 @@ import { checkInboxOpenBoundaries } from "./inbox-open-boundaries-ui.mjs"
 export async function checkInboxNavigation({ window, page, base, evaluate, until, frames, click, capture }) {
   await window.loadURL(`${base}?mock&app=apex`)
   await until(`Boolean(document.querySelector('.thread-jump-scope [data-apex-row]'))`, "navigation fixture")
+  // Its Fins hang under the Apex once it's unfolded (folded is the default).
+  await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })`)
   await click('.thread-jump-scope [data-apex-row]')
   await until(`Boolean(document.querySelector('[data-session-tab][aria-selected="true"]'))`, "the live Thread's selected tab")
   await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/threads.ts'), import('/src/state/viewer.ts'), import('/src/state/thread-groups.ts')]).then(([{acp, acpStore}, {threadsStore}, {viewerStore}, {threadGroupsStore}]) => {

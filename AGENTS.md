@@ -4692,16 +4692,20 @@ unread, and one the person placed by hand stay listed; a search or a filter list
 
 An Apex is a captain (Capy's pattern): its avatar is round, in its project's hue (the hue that project's own icon
 wears; a chat's Apex is neutral) with the Apex's mark on it, turning into the fold's chevron under the pointer; its
-Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the default)
-only the Fins that need the person show, each ask on a line under its name (beside it, a question left the
-name a few letters); open (`prefs.openApexes`, ←/→ on the row) every Fin in
-play, then "N finished". A ring in the trailing slot says its Fins work; their counts are the tip. Wherever it isn't
-under its project's header (Apexes & Threads, Recent, Archived) an Apex is two lines: its name with its time, then its
-project's own square icon and name and where its Fins stand (`ApexLine`); the phone's flat lists name the project
-beside the title. Opening an Apex opens its conversation and leaves the rail as it was: its Fins open as tabs beside
-it, from its hung rows, its Overview or the composer's chip. The header's view menu lists the five views, each with
-its glyph, the one in use lit and checked, ⌥1–4 in its order and Archived apart at its foot; the `⋯` and the filter
-repeat none of them.
+Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the default) none hang;
+open (`prefs.openApexes`, its own per Apex: the chevron, Show Fins / Hide Fins, or ←/→ on the row) its open Fins do,
+those that need the person first (each ask on a line under its name), then at work, then queued and quiet, six at
+most, the rest as "N more", which opens its Overview; with none open, "No open Fins". A finished Fin isn't listed.
+A ring in the trailing slot says its Fins work; their counts are the tip. Wherever it isn't under its project's
+header (Apexes & Threads, Recent, Archived) and the density is Detailed (`prefs.railDensity`), an Apex is two lines:
+its name with its time, then its project's own square icon and name and, while a Fin asks and the Apex itself isn't at
+work, that ask in the attention hue, else where its Fins stand (`ApexLine`); on one line an asking Apex's dot takes
+the attention hue. The phone's flat lists name the project beside the title. Opening an Apex opens its conversation
+and leaves the rail as it was: its Fins open as tabs beside it, from its hung rows, its Overview or the composer's
+chip. The header's view menu: Group by (Apexes & Threads, Apexes with Fins, By project), Density (Detailed, Compact),
+then Recent and Archived; each its glyph, the one in use lit and checked, ⌥1–4 the four views in that order. The `⋯`
+and the filter repeat none of them. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
+with nothing waiting, unread or given a Status, and not pinned) waits under one "N settled" line at the foot.
 
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's
 (`thread_marks`, `contracts/thread-marks.ts`, `mako:thread-mark`, replayed by its operation id), told to windows as
