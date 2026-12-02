@@ -294,8 +294,6 @@ export interface ConversationsDeps {
    * Apex's device with.
    */
   machineNotices?(): NoticeLink | null
-  /** Another device's call on its Fins here, held to the grant this device gave its Apex (`declareAgentMethods`). */
-  agentCallTrust?: AgentCallTrust
   /** What signs this device's calls on its Fins elsewhere, under the grant that device gave (`placeLink`). */
   deviceSigner?: DeviceCallSigner
   /** A relayed call of a cloud Apex on its Fin here, held to this device's grant (`AgentsDeps.relayedTrust`). */
@@ -849,6 +847,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 }
 
 export interface ConversationMethodsDeps {
+  /** Another device's call on its Fins here, held to the grant this device gave its Apex (`declareAgentMethods`). */
+  agentCallTrust?: AgentCallTrust
   /** Whether a resolved path is a copy Mako kept of a file this conversation's records name (`ConversationMedia.kept`). */
   keptMedia?: (conversation: string, real: string) => Promise<boolean>
   conversations: Conversations

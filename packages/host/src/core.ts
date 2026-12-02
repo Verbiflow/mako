@@ -1499,13 +1499,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...(machineRunner && { machineRunner }),
     // A cloud Apex's relayed call on its Fin here: held to the grant this device gave that Apex, and written down.
     ...(deviceTrust && { relayedTrust: (call: ApexFinCall, label: string) => relayedTrust(deviceTrust, call, label, accountCall() ?? call.caller.thread) }),
-    // An Apex on another of the person's devices on its Fins here: held to this device's grant; and this device's own
-    // calls on its Fins elsewhere, signed under the grant that device gave.
+    // This device's own calls on its Fins elsewhere, signed under the grant that device gave.
     ...(deviceTrust && {
-      agentCallTrust: (via: string, channel: string, args: Json[]) => agentCallTrust(deviceTrust, via, channel, args, (apex) => {
-        const named = accountApexesOf(late.cloudConversations).find((each) => each.thread === apex)?.name
-        return named ? `Apex ${named}` : "an Apex on another of your devices"
-      }),
       deviceSigner: (device: string, call: { thread: string; apex?: string; action: string; digest: string }) => deviceTrust.trust.callerAuth(device, call),
     }),
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.
@@ -2904,6 +2899,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   declareConversationMediaMethods(methods, conversationMedia)
   declareConversationMethods(methods, {
+    // An Apex on another of the person's devices on its Fins here: held to this device's grant first.
+    ...(deviceTrust && {
+      agentCallTrust: (via: string, channel: string, args: Json[]) => agentCallTrust(deviceTrust, via, channel, args, (apex) => {
+        const named = accountApexesOf(late.cloudConversations).find((each) => each.thread === apex)?.name
+        return named ? `Apex ${named}` : "an Apex on another of your devices"
+      }),
+    }),
     keptMedia: (conversation, real) => conversationMedia.kept(conversation, real),
     conversations: opened,
     profiles: harnesses.profiles,
