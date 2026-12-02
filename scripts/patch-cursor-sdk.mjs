@@ -1,14 +1,8 @@
 // Two Cursor SDK costs grow with the whole conversation instead of the turn:
 //
-// 1. The local agent store copies every checkpoint blob an agent ever wrote into
-//    memory, as base64 and then as bytes, at the start of every run (loadLatest),
-//    on the first checkpoint save, and when reading the conversation. A 2.4 GB
-//    conversation needs 3.2 GB of base64 and exhausts the child's V8 heap; smaller
-//    ones keep the whole store resident until the child exits. The patched store
-//    reads through to SQLite one blob at a time. `checkpoints.get` already hands
-//    back a copy of its own, so a read is not copied again: a turn on a 146-turn
-//    conversation rewrites its transcript from every blob, and the extra copy
-//    added 60 MB to that turn's peak (2026-11-04).
+// 1. Through 1.4.x the local agent store copied every checkpoint blob an agent ever wrote into memory at the start of
+//    every run, and Mako patched it to read through to SQLite one blob at a time. Since 1.5.0 the SDK's own blob
+//    store reads through (`checkpoints.get` per blob, only local-only blobs held), so that patch is gone.
 // 2. The transcript writer rewrites the full JSONL transcript, hydrating every
 //    message blob, at each checkpoint, and again for every subagent the
 //    conversation ever spawned. The patched writer uses the SDK's own incremental
@@ -77,7 +71,7 @@ import { applyAnchored, bind, locate } from "./lib/anchored-patch.mjs"
 
 /** The release the anchors below were written against. Any other is patched by shape, or refused naming why. */
 export const CURSOR_SDK_ANCHORED_ON = "1.4.0"
-const MARKER = "/*mako:patched:13*/"
+const MARKER = "/*mako:patched:14*/"
 const ANY_MARKER = "/*mako:patched"
 
 /**
@@ -94,30 +88,6 @@ const APPEND_TRANSCRIPT = [
   "return mako$e.writeFromStateIncremental(mako$t,mako$r,mako$n,mako$c,mako$o)})).then((mako$c=>{mako$s.count=mako$c||0,mako$s.archives=mako$a(),mako$s.last=mako$s.count>0?mako$k(mako$r.rootPromptMessagesJson[mako$s.count-1]):void 0}),(()=>{mako$s.count=0})),mako$s.chain}",
 ].join("")
 
-/** The blob store: `i.nj` keys a blob id, `g` loads every blob of an agent, `R` holds them. */
-const CHECKPOINT_BLOBS = [
-  ["class R{constructor(t){this.persistBlob=t,this.blobs=new Map}", `${MARKER}class R{constructor(t,mako$r){this.persistBlob=t,this.loadBlob=mako$r,this.blobs=new Map}`],
-  [
-    "async getBlob(t,r){return this.blobs.get((0,i.nj)(r))}",
-    "async getBlob(t,r){const mako$e=(0,i.nj)(r),mako$s=this.blobs.get(mako$e);return void 0===mako$s&&this.loadBlob?await this.loadBlob(mako$e):mako$s}",
-  ],
-  ["this.blobs.set(n,s),await(this.persistBlob?.(n,s))}", "this.blobs.set(n,s),await(this.persistBlob?.(n,s)),this.loadBlob&&this.blobs.get(n)===s&&this.blobs.delete(n)}"],
-  [
-    "const e=await this.getScopedAgentDocument(t);return e?.latestCheckpoint?this.setBlobStore(t,await g(this.localStore,t,e.latestCheckpoint)):this.createPersistingBlobStore(t)}",
-    "return await this.getScopedAgentDocument(t),this.createPersistingBlobStore(t)}",
-  ],
-  [
-    "createPersistingBlobStore(t){const r=new R(this.createPersistBlob(t));return this.blobStores.set(t,r),r}",
-    "createPersistingBlobStore(t){const r=new R(this.createPersistBlob(t),this.createLoadBlob(t));return this.blobStores.set(t,r),r}createLoadBlob(mako$t){return async mako$r=>{const mako$e=await this.localStore.checkpoints.get({agentId:mako$t,blobId:mako$r});return mako$e??void 0}}",
-  ],
-  [
-    "const e=await g(this.localStore,t,r.latestCheckpoint),n=this.setBlobStore(t,e),s=await n.getBlob((0,o.q6)(),T(e.rootBlobId));",
-    "const n=this.createPersistingBlobStore(t),s=await n.getBlob((0,o.q6)(),T(r.latestCheckpoint.rootBlobId));",
-  ],
-  ["const e=await g(this.localStore,t,r.latestCheckpoint),i=new s.We;", "const e=r.latestCheckpoint,i=new s.We;"],
-  ["const u=new n.pH(this.setBlobStore(t,e),i);", "const u=new n.pH(this.createPersistingBlobStore(t),i);"],
-]
-
 /**
  * `y` rejects when an append fails, `J` when the stream is aborted. One subscription on `y` rejects every read still
  * waiting, not only the latest: two outstanding `next()` calls both reject in the unpatched SDK. A read after the
@@ -126,7 +96,7 @@ const CHECKPOINT_BLOBS = [
 const BIDI_READS = [
   [
     "I={[Symbol.asyncIterator](){const t=B[Symbol.asyncIterator]();return{next:()=>Promise.race([t.next(),y]),",
-    "I={[Symbol.asyncIterator](){const t=B[Symbol.asyncIterator]();let mako$f;const mako$o=[];y.catch((mako$t=>{mako$f=[mako$t];for(const mako$r of mako$o)mako$r(mako$t);mako$o.length=0}));return{next:()=>mako$f?Promise.reject(mako$f[0]):new Promise(((mako$r,mako$e)=>{mako$o.push(mako$e),t.next().then((mako$t=>{const mako$n=mako$o.indexOf(mako$e);mako$n<0||mako$o.splice(mako$n,1),mako$r(mako$t)}),(mako$t=>{const mako$n=mako$o.indexOf(mako$e);mako$n<0||mako$o.splice(mako$n,1),mako$e(mako$t)}))})),",
+    MARKER + "I={[Symbol.asyncIterator](){const t=B[Symbol.asyncIterator]();let mako$f;const mako$o=[];y.catch((mako$t=>{mako$f=[mako$t];for(const mako$r of mako$o)mako$r(mako$t);mako$o.length=0}));return{next:()=>mako$f?Promise.reject(mako$f[0]):new Promise(((mako$r,mako$e)=>{mako$o.push(mako$e),t.next().then((mako$t=>{const mako$n=mako$o.indexOf(mako$e);mako$n<0||mako$o.splice(mako$n,1),mako$r(mako$t)}),(mako$t=>{const mako$n=mako$o.indexOf(mako$e);mako$n<0||mako$o.splice(mako$n,1),mako$e(mako$t)}))})),",
   ],
   ["let g,_;const J=new Promise(((t,r)=>{_=()=>r(new d)}));", "let g,_,mako$z;const J=new Promise(((t,r)=>{_=()=>{const mako$t=new d;r(mako$t),mako$z?.(mako$t)}}));"],
   ["const r=await Promise.race([m.next(),J]);", "const r=await new Promise(((mako$t,mako$r)=>{mako$z=mako$r,m.next().then(mako$t,mako$r)}));"],
@@ -218,7 +188,6 @@ const STORE_LOCK_WAIT = [["PRAGMA busy_timeout = 5000;", "PRAGMA busy_timeout = 
 
 /** Each patch once: what it is for, the 1.4.0 chunk it was written in (where to look first) and its replacements. */
 const PATCHES = [
-  { id: "checkpoint-blobs", change: "read-through checkpoint blobs", chunk: "index.js", replacements: CHECKPOINT_BLOBS },
   { id: "bidi-reads", change: "bidi reads that let go of each message", chunk: "index.js", replacements: BIDI_READS },
   { id: "transcripts", change: "incremental, locked transcript writes", chunk: "993.js", replacements: TRANSCRIPTS },
   { id: "run-log", change: "the run log", chunk: "993.js", replacements: RUN_LOG },
