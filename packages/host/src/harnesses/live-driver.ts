@@ -518,7 +518,7 @@ export interface ProviderLiveDriver extends ProviderCapability {
   /** How a lead's native spawns go to Mako instead (`contracts/native-routing.ts`). */
   nativeRouting: NativeRoutingCapability
   /** How the harness takes the Mako layer (`contracts/mako-layer.ts`): its adapter's capabilities. Every installed harness declares it (`test-harness-definitions.ts`). */
-  layer?: LayerCapabilities
+  layer: LayerCapabilities
   /** Which of the person's model connections it runs on, and how (`contracts/model-routes.ts`). */
   modelRoutes: ModelRouteAdapter
   /**

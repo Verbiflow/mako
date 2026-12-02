@@ -1,8 +1,6 @@
 import { providerCall, failureEvidenceOf, ProviderFailureError, providerTextEvidence, HostFailureError, providerExitEvidence } from "../contracts/provider-failure.js"
 import type { WriteHolds } from "./write-holds.js"
 import { CALL_GATE_HOLD_MS } from "./call-gate.js"
-import { applyControlEnvironment } from "../base/control-launch.js"
-import { applyThreadEnvironment } from "../workspaces/index.js"
 import type { ApprovalSubmission, NativeApprovalIdentity } from "../contracts/approval-response.js"
 import { handOff, preparePrompt, preparePromptAsync, TurnInProgressError, type PromptDispatch } from "./prompt-dispatch.js"
 import { z } from "zod"
@@ -68,9 +66,9 @@ import { parseVersion } from "../contracts/runtime-version.js"
 import { ProviderStartupWatch, stderrDetail } from "./provider-startup.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { acpLayer } from "./acp-layer.js"
-import { layerOf } from "./mako-layer.js"
+import { applyLayerEnvironment, layerOf } from "./mako-layer.js"
 import { instructionText } from "../contracts/mako-layer.js"
-import { uncheckedBlocks } from "../contracts/primer.js"
+import { carriedBlocks } from "../contracts/primer.js"
 import { bindProviderPid } from "../base/provider-children.js"
 import { errorMessage } from "../base/error-message.js"
 import { objectValue } from "../base/json-values.js"
@@ -407,9 +405,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     delete env.CLAUDECODE
     delete env.CLAUDE_CODE_ENTRYPOINT
     spec.configureEnvironment(env)
-    applyControlEnvironment(env, options.conversationTools?.control)
     const accountHeld = (spec.accountVariables ?? []).map((name) => [name, env[name]] as const)
-    applyThreadEnvironment(env, options.threadEnvironment)
+    applyLayerEnvironment(env, options)
     // A project's own GEMINI_API_KEY is for its app; the agent keeps the account its launch was decided for.
     for (const [name, value] of accountHeld) if (value === undefined) delete env[name]; else env[name] = value
     const executable = await dependencies.processes.executables.find(spec.command, env)
@@ -814,9 +811,10 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       const advertised = initialized.agentCapabilities?.promptCapabilities ?? {}
       live.promptCapabilities = source.readsUnadvertised?.image ? { ...advertised, image: true } : advertised
       live.closesSession = Boolean(initialized.agentCapabilities?.sessionCapabilities?.close)
-      // Mako's blocks go into the agent's own system prompt where it offers that, and Mako's note leaves them out.
+      // Mako's blocks go into the agent's own system prompt where it offers that, and Mako's note leaves them out: with
+      // them, what the agent's reach leaves Mako to say, as the note would carry it (`carriedBlocks`).
       const layer = layerOf(options)
-      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? instructionText({ ...layer, instructions: [...layer.instructions, ...layer.instructions.length ? uncheckedBlocks(source.layer.interception) : []] }) : undefined
+      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? instructionText({ ...layer, instructions: [...layer.instructions, ...layer.instructions.length ? carriedBlocks(source.layer) : []] }) : undefined
       const systemPrompt = blocks === undefined ? undefined : source.systemPrompt!.meta(blocks)
       dependencies.instructionsHeld?.(id, systemPrompt !== undefined)
       const mcpCapabilities = initialized.agentCapabilities?.mcpCapabilities
@@ -831,6 +829,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           )
         : []
       if (mcpCapabilities?.http) live.mcpServers.push(...makoMcp)
+      // An agent that takes HTTP servers neither in its session nor in a config of the launch's own never sees Mako's tools.
+      else if (makoMcp.length && !spec.prepareMcp) hostWarn("acp", "Mako's servers not delivered: the agent takes no HTTP MCP servers", { harness, conversation: id })
       const resume = forking ? await forking : options.resume
       if (forking) hostLog("acp", "forked natively", { harness, conversation: id, from: options.fork?.nativeId, session: resume })
       const session = await openAuthenticatedSession({

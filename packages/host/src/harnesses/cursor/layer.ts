@@ -12,7 +12,8 @@ export const cursorLayer: LayerAdapter<CursorLayerFragment> = {
   harness: "cursor",
   capabilities: {
     instructions: { kind: "fallback", via: "prompt-note", loses: "they arrive in Mako's note ahead of the person's message, in the user's voice, whole once per transcript and then only as they change; the SDK's `systemPrompt` replaces Cursor's own prompt, so Mako never uses it" },
-    toolServing: { kind: "native", via: "http-mcp", how: "the agent's `mcpServers`, the grant as a bearer header", inUse: true },
+    toolServing: { kind: "native", via: "http-mcp", how: "the agent's `mcpServers`, the grant as a bearer header", inUse: true, verified: { version: "1.4.1", how: "the SDK's local agent, given this adapter's servers and a stand-in for Cursor's service (as `harness:self-report` runs it), connected to both and sent their tools and the mako server's instructions in its request context, 2026-12-02; Cursor's model sits behind its service, so `harness:layer` has no sealed run of it" } },
+    environment: { kind: "native", via: "process-env", how: "the SDK child's environment, which its shell inherits", inUse: true },
     removal: { kind: "native", via: "tool-list", how: "`disallowedTools` (deny wins over `tools`; main loop only); today only `task`, for a lead", inUse: true },
     interception: { kind: "native", via: "shell-guard", how: "the SDK child's shell spawn guard; tools other than the shell fall back to words", inUse: true },
     subagents: { kind: "fallback", via: "words", loses: "Cursor curates its own `task` subagents; the instructions say when to start a Fin" },

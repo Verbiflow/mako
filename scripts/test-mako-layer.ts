@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
-import { NATIVE_CAPABILITIES, TOOL_FAMILIES, replacementPath, type LayerCapabilities } from "@mako/host/contracts/mako-layer"
+import { NATIVE_CAPABILITIES, TOOL_FAMILIES, replacementPath, type LayerAdapter, type LayerCapabilities } from "@mako/host/contracts/mako-layer"
 import { nativeSpawnsOff, type RoutedThread } from "@mako/host/contracts/native-routing"
-import { MAKO_THREAD_SERVER, withoutInstructions } from "@mako/host/contracts/mcp-reach"
-import { MAKO_SERVER_INSTRUCTIONS } from "@mako/host/contracts/primer"
+import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER, withoutInstructions } from "@mako/host/contracts/mcp-reach"
+import { carriedBlocks, MAKO_SERVER_INSTRUCTIONS } from "@mako/host/contracts/primer"
+import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { conversationServers, launchBlocks, launchInstructions, type ConversationTools } from "@mako/host/harnesses/live-driver"
 import { layerOf } from "@mako/host/harnesses/mako-layer"
 import { claudeLayer, type ClaudeLayerFragment } from "@mako/host/harnesses/claude/layer"
@@ -90,6 +92,36 @@ for (const { harness, capabilities } of declared) {
 }
 assert.deepEqual(declared.map(({ capabilities }) => replacementPath(capabilities, "remove")), ["removal", "removal", "removal", "removal", "removal", "removal"])
 assert.deepEqual(declared.map(({ capabilities }) => replacementPath(capabilities, "guide")), ["guide", "guide", "guide", "guide", "guide", "guide"])
+
+// Every registered harness, as the host installs it, declares how it takes the layer and delivers Mako's servers by
+// that declaration: an ACP agent through Mako's ACP adapter, any other through its own (`ADAPTERS`). A harness added
+// to the registry without a delivery case here fails, as does one whose servers don't reach its launch.
+const ADAPTERS = new Map([claudeLayer, codexLayer, cursorLayer, opencodeLayer].map((adapter): [string, LayerAdapter<unknown>] => [adapter.harness, adapter]))
+const providerHost = createHarnessHost(detachedHarnessContext(new NativeStores(false)))
+const full = layerOf({ conversationTools: grants[2], nativeRouting: routings[1] })
+assert.deepEqual(full.servers.map((server) => server.name), [MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER], "a launch with a Thread's grant has both servers")
+const registered = providerHost.liveDrivers.list()
+assert.ok(registered.length >= 7, "every harness Mako ships is registered")
+for (const driver of registered) {
+  const harness = driver.provider
+  const capabilities = driver.layer
+  assert.equal(capabilities.personSetup, "kept", `${harness} keeps the person's setup`)
+  const { instructions, toolServing, environment, removal, interception, subagents, hooks } = capabilities
+  for (const [name, support] of Object.entries({ instructions, toolServing, environment, removal, interception, subagents, hooks }))
+    assert.ok(support.kind === "native" ? support.how.length > 0 : support.kind === "fallback" ? support.loses.length > 0 : support.reason.length > 0, `${harness} says how it stands on ${name}`)
+  assert.equal(toolServing.kind, "native", `${harness} serves Mako's tools to its model`)
+  assert.equal(environment.kind, "native", `${harness} gives the Thread's environment to the commands its agent runs`)
+  const acp = providerHost.acpSources.get(harness)
+  const adapter = acp ? acpLayer(harness, acp.layer, acp.nativeRouting) : ADAPTERS.get(harness)
+  assert.ok(adapter, `${harness} has a delivery case in test-mako-layer.ts: an ACP source, or its LayerAdapter in ADAPTERS`)
+  assert.equal(adapter.capabilities, capabilities, `${harness}'s driver declares the capabilities its adapter delivers by`)
+  const fragment = JSON.stringify(adapter.apply(full, "c"))
+  for (const server of full.servers)
+    assert.ok(fragment.includes(JSON.stringify(server.name)) && fragment.includes(server.url), `${harness}'s launch carries Mako's ${server.name} server`)
+  // A harness whose own slot holds Mako's blocks and doesn't show the server's instructions hears them in that slot.
+  if (instructions.kind === "native" && capabilities.serverInstructions?.kind === "unread")
+    assert.ok(carriedBlocks(capabilities).some((block) => block.id === "server"), `${harness} carries the server's instructions beside Mako's blocks`)
+}
 
 // Every native capability Mako replaces names a family Mako serves.
 for (const [native, { by }] of Object.entries(NATIVE_CAPABILITIES)) assert.ok(by in TOOL_FAMILIES, `${native} is replaced by a family`)

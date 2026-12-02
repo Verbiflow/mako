@@ -38,7 +38,8 @@ export const codexLayer: LayerAdapter<CodexLayerFragment> = {
   harness: "codex",
   capabilities: {
     instructions: { kind: "native", via: "developer-context", how: "`turn/start` `additionalContext` as application entries of at most 4,000 bytes each, which Codex shows whole; `developerInstructions` on the thread would carry it once. Never `baseInstructions`, which replaces Codex's own", inUse: true },
-    toolServing: { kind: "native", via: "http-mcp", how: "`config.mcp_servers` on the thread, the grant read from the environment; `mako` without its instructions (`?instructions=0`) when the primer carries them", inUse: true },
+    toolServing: { kind: "native", via: "http-mcp", how: "`config.mcp_servers` on the thread, the grant read from the environment; `mako` without its instructions (`?instructions=0`) when the primer carries them", inUse: true, verified: { version: "0.173.0", how: "`npm run harness:layer`, 2026-12-02: its model was offered both servers and its call reached Mako's server" } },
+    environment: { kind: "native", via: "process-env", how: "the `codex app-server` process's environment, which its commands inherit", inUse: true, verified: { version: "0.173.0", how: "`npm run harness:layer`, 2026-12-02: its shell had the Thread's values and Git's `core.hooksPath`" } },
     removal: { kind: "native", via: "config-switch", how: "`config` switches on the thread; today `agents.enabled` and `features.multi_agent_v2`, which take spawning out", inUse: true },
     interception: { kind: "native", via: "pre-tool-hook", how: "`PreToolUse` command hooks in the thread's config, trusted in the same layer, posting each shell or browser call to Mako (`codexCallsConfig`)", inUse: true },
     subagents: { kind: "fallback", via: "words", loses: "Codex declares no agents Mako can define; the instructions say when to start a Fin" },

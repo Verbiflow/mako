@@ -1597,19 +1597,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         const slot = harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)?.makoInstructions
         return harness === undefined ? undefined : slot !== undefined && slot.holds?.(conversationId) !== false
       },
-      serverUnread: (conversationId) => {
+      layer: (conversationId) => {
         const harness = late.conversations?.live.session(conversationId)?.harness
-        return harness !== undefined && harnesses.host.liveDrivers.get(harness)?.layer?.serverInstructions?.kind === "unread"
-      },
-      unchecked: (conversationId) => {
-        const harness = late.conversations?.live.session(conversationId)?.harness
-        const interception = harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)?.layer?.interception
-        return interception !== undefined && interception.kind !== "native"
-      },
-      serverCut: (conversationId) => {
-        const harness = late.conversations?.live.session(conversationId)?.harness
-        const shown = harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)?.layer?.serverInstructions
-        return shown?.kind === "cut" ? shown.at : undefined
+        return harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)?.layer
       },
       notices: async (conversationId, signal) => {
         const returned = await late.cloudReturns?.notices(conversationId, signal) ?? []

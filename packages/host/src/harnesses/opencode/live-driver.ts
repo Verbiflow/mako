@@ -17,11 +17,9 @@ import type { OpenCodeEvent } from "@opencode/client"
 import type { SessionSettings } from "@mako/sessions/settings"
 import { OPENCODE_PLAN_AGENT, UNNAMED_TURN, type ProviderTurnCause } from "@mako/sessions"
 import { compactionFailedEvent, type NativeEventSource, type TranscriptEvent } from "@mako/sessions/events"
-import { applyControlEnvironment } from "../../base/control-launch.js"
 import { launchContext, reportedRuntime } from "../../base/execution-context.js"
 import { NO_NATIVE_EXCLUSION } from "../../contracts/execution-context.js"
 import { openCodeRecordLocator } from "./resume-store.js"
-import { applyThreadEnvironment } from "../../workspaces/index.js"
 import { hostLog, hostWarn } from "../../base/host-log.js"
 import { accessModeId, type AccessTier } from "../../contracts/access.js"
 import type { LiveActionResult } from "../../contracts/live-actions.js"
@@ -44,7 +42,7 @@ import type { OpenCodeServers } from "./servers.js"
 import { resolveOpenCodeInstallation, openCodeExecutable, locateOpenCodeSession, verifyOpenCodeSession, OpenCodeVersions } from "./installation.js"
 import { configureOpenCodePermissions, configureOpenCodeRouting } from "./permissions.js"
 import { opencodeLayer } from "./layer.js"
-import { layerOf } from "../mako-layer.js"
+import { applyLayerEnvironment, layerOf } from "../mako-layer.js"
 import {
   OPENCODE_DEFAULT_MODE,
   openCodeAgentForMode,
@@ -866,8 +864,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       const tools = options.conversationTools
       const gated = Boolean(options.nativeCalls && tools?.makoUrl)
       const pluginFolder = await configureOpenCodeCalls(env, options.conversationId, gated && tools?.makoUrl ? { url: tools.makoUrl.replace(/\/mako$/, "/calls"), token: tools.token } : undefined)
-      applyControlEnvironment(env, options.conversationTools?.control)
-      applyThreadEnvironment(env, options.threadEnvironment)
+      applyLayerEnvironment(env, options)
       const installation = await trace.step("runtime-discovery", () => resolveOpenCodeInstallation(env, versions))
       const nativePath = options.resume ? await trace.step("session-resume", () => verifyOpenCodeSession(stores, options.resume!, options.threadPath, env)) : undefined
       const cwd = requestedCwd && existsSync(requestedCwd) ? requestedCwd : homedir()

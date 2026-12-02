@@ -1,6 +1,6 @@
 import { SHOW_MEDIA_LINE } from "@mako/sessions/turn-media"
 import { ORCHESTRATION_INSTRUCTIONS } from "./agent-tools.js"
-import type { InstructionBlock } from "./mako-layer.js"
+import type { InstructionBlock, LayerCapabilities } from "./mako-layer.js"
 import { NATIVE_OVERRIDE } from "./native-calls.js"
 import type { RoutedThread } from "./native-routing.js"
 
@@ -93,9 +93,15 @@ export const MAKO_SERVER_INSTRUCTIONS = [
  */
 export const UNCHECKED_CALLS = "Mako can't check this harness's commands before they run, so nothing refuses them here and these are rules: never git worktree add or a new branch in the main checkout (worktree_move), gh pr create or gh pr merge (pull_request_open, pull_request_merge), an agent CLI or nohup for other work (agents_start), a dev server started by hand (app_start), or sleep, a loop or --watch to wait (wait, then end your turn). For the screen, the browser and Mac apps, the js tool on mako-computer, never osascript or screencapture."
 
-/** The `unchecked` block, for a harness whose calls Mako can't answer as they're made; none for the rest. */
-export function uncheckedBlocks(interception: { kind: string }): InstructionBlock[] {
-  return interception.kind === "native" ? [] : [{ id: "unchecked", text: UNCHECKED_CALLS }]
+/**
+ * What a harness's own reach leaves Mako to say beside the primer, wherever Mako's blocks go (its own slot or Mako's
+ * note): the `mako` server's instructions it never shows the model, whole or past its cut, and the `unchecked` rules
+ * where Mako can't answer its calls as they're made. Read from its declaration (`LayerCapabilities`), never its name.
+ */
+export function carriedBlocks(capabilities: Pick<LayerCapabilities, "interception" | "serverInstructions">): InstructionBlock[] {
+  const shown = capabilities.serverInstructions
+  const server = shown?.kind === "unread" ? serverBlock() : shown?.kind === "cut" ? serverTailBlock(shown.at) : undefined
+  return [...server ? [server] : [], ...capabilities.interception.kind === "native" ? [] : [{ id: "unchecked" as const, text: UNCHECKED_CALLS }]]
 }
 
 /** The server's instructions as a block, for a harness that doesn't read them from the server. */

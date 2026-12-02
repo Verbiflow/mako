@@ -5,7 +5,22 @@ import type { LayerCapabilities } from "@mako/host/contracts/mako-layer"
 const FIXTURE = "Injected driver fixture"
 const none = { kind: "unavailable", reason: FIXTURE } as const
 
-type Capabilities = Pick<ProviderLiveDriver, "resume" | "fork" | "steering" | "questions" | "nativeAgents" | "nativeRouting" | "modelRoutes" | "contextBreakdown" | "compaction" | "modeSwitching" | "goals" | "sideQuestions" | "review">
+type Capabilities = Pick<ProviderLiveDriver, "resume" | "fork" | "steering" | "questions" | "nativeAgents" | "nativeRouting" | "modelRoutes" | "contextBreakdown" | "compaction" | "modeSwitching" | "goals" | "sideQuestions" | "review" | "layer">
+
+/** A fake harness's adapter that takes nothing of the Mako layer natively. */
+export const noLayer: LayerCapabilities = {
+  instructions: { kind: "fallback", via: "prompt-note", loses: FIXTURE },
+  toolServing: { kind: "fallback", via: "http-mcp", loses: FIXTURE },
+  environment: { kind: "absent", reason: FIXTURE },
+  removal: { kind: "absent", reason: FIXTURE },
+  interception: { kind: "absent", reason: FIXTURE },
+  subagents: { kind: "absent", reason: FIXTURE },
+  hooks: { kind: "absent", reason: FIXTURE },
+  personSetup: "kept",
+}
+
+/** A fake driver's layer that leaves Mako's words nothing to carry for it (`carriedBlocks`): its calls answered as they're made. */
+const quietLayer: LayerCapabilities = { ...noLayer, interception: { kind: "native", via: "client-hook", how: FIXTURE, inUse: false } }
 
 /** A fake driver that declares none of the live capabilities; spread it first and override what the test drives. Goals fall to Mako's loop, as for any harness without its own. */
 export const noCapabilities: Capabilities = {
@@ -22,17 +37,7 @@ export const noCapabilities: Capabilities = {
   goals: { kind: "mako", reason: FIXTURE },
   sideQuestions: none,
   review: { kind: "mako", reason: FIXTURE },
-}
-
-/** A fake harness's adapter that takes nothing of the Mako layer natively. */
-export const noLayer: LayerCapabilities = {
-  instructions: { kind: "fallback", via: "prompt-note", loses: FIXTURE },
-  toolServing: { kind: "fallback", via: "http-mcp", loses: FIXTURE },
-  removal: { kind: "absent", reason: FIXTURE },
-  interception: { kind: "absent", reason: FIXTURE },
-  subagents: { kind: "absent", reason: FIXTURE },
-  hooks: { kind: "absent", reason: FIXTURE },
-  personSetup: "kept",
+  layer: quietLayer,
 }
 
 /** The same for a fake ACP source, whose subagents, steering and resume carry their wire hooks. */

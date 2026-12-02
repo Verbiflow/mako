@@ -1,6 +1,8 @@
+import { applyControlEnvironment } from "../base/control-launch.js"
 import { hostLog } from "../base/host-log.js"
 import { TOOL_FAMILIES, replacement, type LayerServer, type MakoLayer, type Replacement, type ToolFamily } from "../contracts/mako-layer.js"
 import { nativeSpawnsOff } from "../contracts/native-routing.js"
+import { applyThreadEnvironment } from "../workspaces/index.js"
 import { conversationServers, launchBlocks, type ProviderStartOptions } from "./live-driver.js"
 
 /**
@@ -44,4 +46,14 @@ export function spawnsRemoved(layer: MakoLayer, harness: string, via: string, co
 /** Mako's servers as an HTTP MCP client takes them, the grant as a bearer header. */
 export function bearerServers(layer: MakoLayer): Array<LayerServer & { authorization: string }> {
   return layer.servers.map((server) => ({ ...server, authorization: `Bearer ${server.token}` }))
+}
+
+/**
+ * The layer's environment on the process a driver starts, which every command the agent runs inherits: Local
+ * Control's CLI on `PATH` and its session, and the Thread's values with the attribution hooks Git reads from
+ * `GIT_CONFIG_*`. Each clears what a Mako that started this host from a Thread left there.
+ */
+export function applyLayerEnvironment(env: NodeJS.ProcessEnv, options: Pick<ProviderStartOptions, "conversationTools" | "threadEnvironment">): void {
+  applyControlEnvironment(env, options.conversationTools?.control)
+  applyThreadEnvironment(env, options.threadEnvironment)
 }
