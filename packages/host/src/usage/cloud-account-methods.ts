@@ -653,6 +653,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     liveSent: () => cloud.liveSent(),
     devices: () => cloud.devices(),
     cloudHarnesses: () => cloud.cloudHarnesses(),
+    putHarnessVersions: (versions) => cloud.putHarnessVersions(versions),
     cloudFinLimits: () => cloud.cloudFinLimits(),
     heldCloudFinLimits: () => cloud.currentCloudFinLimits(),
     putUsageDigest: (digest) => cloud.putUsageDigest(digest),
