@@ -11,6 +11,11 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
 export const CODEX_VERSIONS: HarnessVersions = {
   oldest: "0.142.0",
   tested: "0.173.0",
+  interchangeable: {
+    from: "0.165.0",
+    through: "0.173.0",
+    how: "scripts/measure-cross-version.ts on 2026-12-02: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 0.173.0 into 0.170.0 and 0.165.0, and 0.165.0 into 0.173.0. Below it, 0.164.0 back to 0.142.0 resume 0.173.0's rollout file natively, but their state database's threads table lacks a column 0.173.0's row holds (attached_thread_parent_id from 0.164.0 down, more below 0.160.0), so the restore refuses it",
+  },
   feed: { npm: "@openai/codex" },
   checked: {
     on: "2026-12-02",
