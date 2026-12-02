@@ -11,6 +11,7 @@ import { apexConversation, openFinInApex, useApexView, useFinOpenable, useThread
 import { stage } from "@/state/stage"
 import { threads, threadsStore } from "@/state/threads"
 import { cn } from "@/lib/utils"
+import { FinContextMenu } from "@/components/apexes/fin-menu"
 
 /** Open Fins listed under an Apex before the rest wait behind "N more". */
 const FINS_SHOWN = 6
@@ -87,36 +88,38 @@ const FinRow = memo(function FinRow({ apex, apexTitle, agent, needs, last }: { a
   const beside = ask ? ask.question : line
   const asked = needs && Boolean(beside)
   return (
-    <button
-      type="button"
-      data-asking-fin={needs ? thread : undefined}
-      data-fin-row={thread}
-      data-asked={asked || undefined}
-      data-fin-place={where}
-      data-active={lit || undefined}
-      data-openable={openable}
-      aria-disabled={openable ? undefined : true}
-      aria-label={[agent.title, needs ? "needs you" : undefined, line, where ? `on ${where}` : undefined].filter(Boolean).join(", ")}
-      data-tip={[agent.title, needs ? `Needs you${line ? `: ${line}` : ""}` : line, where ? (agent.child?.placedBecause ? `Ran ${agent.child.placedBecause}` : `On ${where}`) : undefined, openable ? undefined : NOT_OPENABLE].filter(Boolean).join("\n")}
-      onClick={() => openFinInApex(apex, apexTitle, agent)}
-      className={cn(
-        "rail-calm group relative flex w-full items-center gap-2 pr-1.5 pl-[30px] text-left transition-colors duration-100 hover:bg-fill-hover data-active:bg-raised data-active:hover:bg-raised",
-        asked ? "min-h-7 py-1" : "h-7",
-        !openable && "cursor-default opacity-60 hover:bg-transparent",
-      )}
-    >
-      <span aria-hidden className="rail-branch" data-last={last || undefined} />
-      <span className="flex size-4 shrink-0 items-center justify-center">
-        <StatusDot state={finMarkState(state)} label={line ? `${childWord(state)}: ${line}` : childWord(state)} />
-      </span>
-      {/* What it needs goes under its name, never beside it: beside, a question took the row and left the name a few
-          letters. "Needs you" is never the whole of it, and the fin already says it needs you. */}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span data-asking-title className={cn("rail-fade min-w-0 text-ui", lit ? "font-medium text-foreground" : needs ? "text-foreground" : "text-foreground/65")}>
-          {agent.title}
+    <FinContextMenu agent={agent} apex={{ thread: apex }} apexTitle={apexTitle}>
+      <button
+        type="button"
+        data-asking-fin={needs ? thread : undefined}
+        data-fin-row={thread}
+        data-asked={asked || undefined}
+        data-fin-place={where}
+        data-active={lit || undefined}
+        data-openable={openable}
+        aria-disabled={openable ? undefined : true}
+        aria-label={[agent.title, needs ? "needs you" : undefined, line, where ? `on ${where}` : undefined].filter(Boolean).join(", ")}
+        data-tip={[agent.title, needs ? `Needs you${line ? `: ${line}` : ""}` : line, where ? (agent.child?.placedBecause ? `Ran ${agent.child.placedBecause}` : `On ${where}`) : undefined, openable ? undefined : NOT_OPENABLE].filter(Boolean).join("\n")}
+        onClick={() => openFinInApex(apex, apexTitle, agent)}
+        className={cn(
+          "rail-calm group relative flex w-full items-center gap-2 pr-1.5 pl-[30px] text-left transition-colors duration-100 hover:bg-fill-hover data-active:bg-raised data-active:hover:bg-raised",
+          asked ? "min-h-7 py-1" : "h-7",
+          !openable && "cursor-default opacity-60 hover:bg-transparent",
+        )}
+      >
+        <span aria-hidden className="rail-branch" data-last={last || undefined} />
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <StatusDot state={finMarkState(state)} label={line ? `${childWord(state)}: ${line}` : childWord(state)} />
         </span>
-        {asked ? <span data-asking-line className="min-w-0 truncate text-label leading-4 text-faint">{beside}</span> : null}
-      </span>
-    </button>
+        {/* What it needs goes under its name, never beside it: beside, a question took the row and left the name a few
+            letters. "Needs you" is never the whole of it, and the fin already says it needs you. */}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span data-asking-title className={cn("rail-fade min-w-0 text-ui", lit ? "font-medium text-foreground" : needs ? "text-foreground" : "text-foreground/65")}>
+            {agent.title}
+          </span>
+          {asked ? <span data-asking-line className="min-w-0 truncate text-label leading-4 text-faint">{beside}</span> : null}
+        </span>
+      </button>
+    </FinContextMenu>
   )
 })

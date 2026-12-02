@@ -126,7 +126,7 @@ import type { ProviderResidencySnapshot } from "./provider-residency.js"
 import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
-import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, RuleLayer } from "./apexes.js"
+import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, RuleLayer } from "./apexes.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
@@ -321,8 +321,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     dismissApexProposal: (thread: string) => invokeTrustedHost<ApexProfileResult>("mako:apex-describe-dismiss", thread),
     /** Back to a Thread: it keeps everything; Threads moved into it go back to being their own. */
     demoteApex: (thread: string) => invokeTrustedHost<{ released: string[] } | ApexRefused>("mako:apex-demote", thread),
-    /** Move into Apex: existing Threads become its Fins; `confirm` once the person agreed to lower their access. */
+    /** Move into Apex: existing Threads become its Fins; `confirm` once the person agreed to what the first answer named. */
     gatherIntoApex: (apex: string, threads: string[], confirm?: boolean) => invokeTrustedHost<ApexGatherResult>("mako:apex-gather", apex, threads, confirm),
+    /** Remove from Apex: one of an Apex's Fins is a Thread of its own again; its Apex is told. */
+    releaseFromApex: (thread: string) => invokeTrustedHost<ApexReleaseResult>("mako:apex-release", thread),
     apexSeen: (thread: string) => invokeTrustedHost<void>("mako:apex-seen", thread),
     apexPlan: (thread: string) => invokeTrustedHost<ApexPlanReading>("mako:apex-plan-read", thread),
     /** An Apex's messages with the other Apexes in the last week, newest first. */

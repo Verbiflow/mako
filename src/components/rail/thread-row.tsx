@@ -247,10 +247,9 @@ export const ThreadRow = memo(function ThreadRow({
   // An Apex's row says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
   const promptedAt = useRailAcp((state) => (apex && ref.sessionId ? sessionPromptedAt(state, ref.sessionId) : undefined))
   const workedAt = useApexWorkedAt(apex ? thread : undefined, promptedAt)
-  // A deliberate Apex takes a Thread dragged onto it (Move into Apex), lit while one is over it.
-  const deliberate = useApexes((state) => (thread ? state.byThread[thread] !== undefined : false))
   // What a deliberate Apex holds, owes and queues: a few faint marks on its row, and its tip in words (design §33.4).
   const health = useApexes((state) => (thread ? state.byThread[thread]?.health : undefined))
+  // An Apex takes a Thread dragged onto it (Move into Apex), softly lit while one is over it.
   const dropping = useTabDrag((state) => Boolean(thread && state.zone && "apex" in state.zone && state.zone.apex === thread))
   const work = useThreadMarks((state) => (thread ? state.byThread[thread]?.status : undefined)) ?? null
   const markedUnread = useThreadMarks((state) => (thread ? state.byThread[thread]?.unreadAt != null : false))
@@ -377,7 +376,7 @@ export const ThreadRow = memo(function ThreadRow({
           open()
           // Dragged into the chat, the row opens beside what was there.
           // Dropped on the composer instead, it becomes a chip there.
-          if (thread) pressTab(event, { thread, title, shown, reference: threadToken(ref.harness, threadReferenceId(ref)) }, event.currentTarget)
+          if (thread) pressTab(event, { thread, title, shown, reference: threadToken(ref.harness, threadReferenceId(ref)), movable: !apex && !archived }, event.currentTarget)
         }}
         onClick={(event) => {
           if (pickByClick(pickRow, event, railThreadRowKeys)) return
@@ -436,7 +435,7 @@ export const ThreadRow = memo(function ThreadRow({
         data-conversation-id={target.kind === "live" ? target.id : undefined}
         data-thread-indent={indent || undefined}
         data-apex-row={apex || undefined}
-        data-apex-drop={deliberate && thread ? thread : undefined}
+        data-apex-drop={apex && thread ? thread : undefined}
         data-apex-dropping={dropping || undefined}
         data-apex-open={apex ? fins.open : undefined}
         data-fin-counts={fins.label}
@@ -446,7 +445,7 @@ export const ThreadRow = memo(function ThreadRow({
         data-work-status={work ?? undefined}
         data-marked-unread={unreadMark || undefined}
         data-row-detailed={twoLines || undefined}
-        className={cn(ROW_SURFACE, !lead && "pl-2.5", twoLines && "h-11 gap-2.5", dropping && "bg-fill-selected")}
+        className={cn(ROW_SURFACE, !lead && "pl-2.5", twoLines && "h-11 gap-2.5", dropping && "bg-fill-selected hover:bg-fill-selected")}
       >
         {lead}
         {editing !== null ? (

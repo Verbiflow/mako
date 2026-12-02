@@ -81,12 +81,21 @@ export function addMockBetween(rows: BetweenRow[]): void {
 export function mockSentBack(): ReadonlyArray<{ conversation: string; request: string }> {
   return sentBackCalls
 }
+/** Move into Apex and Remove from Apex as this window asked its host, for a click-through to read. */
+const gatherCalls: Array<{ apex: string; threads: string[]; confirm: boolean }> = []
+const releaseCalls: string[] = []
+export function mockGathers(): ReadonlyArray<{ apex: string; threads: string[]; confirm: boolean }> {
+  return gatherCalls
+}
+export function mockReleases(): readonly string[] {
+  return releaseCalls
+}
 
 /** The second Apex a routing scene has, which a routed task's line offers. */
 export const MOCK_BACKEND_THREAD = "1ead1ead-3000-4000-8000-00000000b4ck"
 export const mockRoutingRecords: RoutingRecord[] = []
 
-export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "routingOf" | "routingSent" | "routingMove" | "routingClusters" | "routingMute" | "routingClusterDraft" | "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "apexSeen" | "apexPlan" | "apexBetween" | "apexSendBack" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
+export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "routingOf" | "routingSent" | "routingMove" | "routingClusters" | "routingMute" | "routingClusterDraft" | "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "releaseFromApex" | "apexSeen" | "apexPlan" | "apexBetween" | "apexSendBack" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory"> {
   const now = Date.now()
   let apexes: ApexEntry[] = SCENE
     ? [{
@@ -235,10 +244,17 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
       tell()
       return { released: [] }
     },
-    gatherIntoApex: async (_apex, threads, confirm) => ({
-      moved: confirm ? threads.map((thread) => ({ thread, title: "Moved Thread", name: "moved" })) : [],
-      stayed: confirm ? [] : threads.map((thread) => ({ thread, title: "Refresh icons", refused: "access-wider" as const, why: `“Refresh icons” runs on Full access, more than ${APEX_TITLE}'s Auto. Moving it in lowers it to Auto.`, confirmable: true as const })),
-    }),
+    gatherIntoApex: async (apex, threads, confirm) => {
+      gatherCalls.push({ apex, threads: [...threads], confirm: confirm === true })
+      return {
+        moved: confirm ? threads.map((thread) => ({ thread, title: "Moved Thread", name: "moved" })) : [],
+        stayed: confirm ? [] : threads.map((thread) => ({ thread, title: "Refresh icons", refused: "access-wider" as const, why: `“Refresh icons” runs on Full access, more than ${APEX_TITLE}'s Auto. Moving it in lowers it to Auto.`, confirmable: true as const })),
+      }
+    },
+    releaseFromApex: async (thread) => {
+      releaseCalls.push(thread)
+      return { released: { thread, title: "Released Fin", apex: APEX_THREAD, name: "released" } }
+    },
     apexSeen: async (thread) => {
       apexes = apexes.map((apex) => (apex.thread === thread ? { ...apex, seenAt: Date.now() } : apex))
       tell()

@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { LISTED_PLAN_CHARS, type ListedApex } from "@mako/protocol/thread-listing"
-import { APEX_WORD, FIN_WORD } from "./agents.js"
+import { APEX_WORD, FIN_WORD, SHIVER_WORD } from "./agents.js"
 import { askWords, childGroup, childLine, childStateOf, openAsk } from "./children.js"
 import type { NativeAgent } from "./native-agents.js"
 
@@ -676,7 +676,7 @@ export const APEX_NOTE_PREFIX = "[mako · not the person] "
 export function apexNoteLine(text: string): string {
   const body = text.startsWith(APEX_NOTE_PREFIX) ? text.slice(APEX_NOTE_PREFIX.length) : text
   const first = body.split(/(?<=\.)\s/, 1)[0] ?? body
-  return first.replace(/fin:[\w.-]+ \(“([^”]+)”\)/g, "$1").replace(/joined your Shiver\.?$/, `joined the ${"Shiver"}`).replace(/\.$/, "")
+  return first.replace(/fin:[\w.-]+ \(“([^”]+)”\)/g, "$1").replace(/(joined|left) your Shiver\.?$/, `$1 the ${SHIVER_WORD}`).replace(/\.$/, "")
 }
 
 // ── Gathering Threads ──
@@ -700,8 +700,16 @@ export interface GatherRefused {
   title?: string
   refused: GatherRefusal
   why: string
-  /** A refusal the person can confirm past: moving it in lowers its access to the Apex's. */
+  /**
+   * A refusal the person can confirm past: a Thread of another project (`other-folder`), which moved in is read by an
+   * Apex and Fins that couldn't read it before, or one whose access is lowered to the Apex's (`access-wider`).
+   */
   confirmable?: true
+}
+
+/** Whether moving a Thread in changes who reads it: only then is it the person's to confirm (`other-folder`). */
+export function gatherNeedsConfirm(stayed: Pick<GatherRefused, "refused" | "confirmable">): boolean {
+  return stayed.confirmable === true && stayed.refused === "other-folder"
 }
 
 export interface GatherFacts {
@@ -729,7 +737,7 @@ export function gatherWords(refused: GatherRefusal, facts: GatherFacts): string 
     case "archived":
       return `“${title}” is archived. Restore it first, then move it in.`
     case "other-folder":
-      return `“${title}” works in ${facts.folder ?? "another folder"}, and ${apex}'s ${FIN_WORD}s stay in ${facts.apexFolder ?? "its own"}.`
+      return `“${title}” is in ${facts.folder ?? "another project"}, and ${apex} works in ${facts.apexFolder ?? "another"}. Moved in, ${apex} and its ${FIN_WORD}s can read it; it keeps working in ${facts.folder ?? "its own folder"}.`
     case "in-another-apex":
       return `“${title}” already works for ${facts.other ?? `another ${APEX_WORD}`}. A Thread works for one ${APEX_WORD}: hand it over from there.`
     case "other-device":
@@ -816,6 +824,33 @@ export interface ApexGathered {
 }
 export type ApexGatherResult = ApexGathered | ApexRefused
 
+/**
+ * Why a Fin can't be taken out of its Apex: it's no Fin (`not-fin`), it runs inside its Apex's own process (`in-process`,
+ * a harness's own subagent), or it or its Apex is on another device, whose record it is (`elsewhere`).
+ */
+export type ReleaseRefusal = "not-fin" | "in-process" | "elsewhere" | "unavailable" | "failed"
+
+/** Remove from Apex: the Fin is a Thread of its own again, in the list; its Apex was told. */
+export type ApexReleaseResult =
+  | { released: { thread: string; title: string; apex: string; name: string } }
+  | { refused: ReleaseRefusal; why: string }
+
+/**
+ * Threads moved into an Apex, said to it once as Mako's note: who joined (as `apexNoteLine` reads it back), where one
+ * of another project works, and what to do with them.
+ */
+export function joinedNote(moved: readonly { name: string; title: string; folder?: string }[]): string {
+  const one = moved.length === 1
+  const named = (each: { name: string; title: string }) => `fin:${each.name} (“${each.title}”)`
+  const elsewhere = moved.filter((each) => each.folder).map((each) => ` ${named(each)} works in ${each.folder}, another project: its files are there, not in yours.`).join("")
+  return `${one ? `${named(moved[0]!)} joined your ${SHIVER_WORD}` : `${moved.length} Threads joined your ${SHIVER_WORD}: ${moved.map(named).join(", ")}`}. The person moved ${one ? "it" : "them"} in with ${one ? "its" : "their"} history, and ${one ? "its turns report" : "their turns report"} to you from now on.${elsewhere} Read ${one ? "it" : "each"} with agents_read and fold ${one ? "it" : "them"} into your plan under Now; reply to the person only if something needs them.`
+}
+
+/** A Fin taken out of its Apex, said to that Apex once as Mako's note: it no longer reports there. */
+export function releasedNote(fin: { name: string; title: string }): string {
+  return `fin:${fin.name} (“${fin.title}”) left your ${SHIVER_WORD}. The person took it out, and it's a Thread of their own again: it no longer reports to you and you can't message it as a ${FIN_WORD}; take it out of your plan.`
+}
+
 /** What one reader of an Apex takes of every layer, as its context preview shows it. */
 export interface ApexRulesReading {
   as: "apex" | "fin"
@@ -856,7 +891,7 @@ export interface ApexActInput {
   threads?: string[]
   /** hand: the Apex that takes it, by name, handle or Thread ID. get: which Apex; absent, this one. */
   to?: string
-  /** gather, hand: the person agreed to the access change the last answer named. */
+  /** gather, hand: the person agreed to what the last answer named: another project, or less access. */
   confirm?: boolean
   /** plan_write: the whole plan; rules_write: the whole layer. */
   text?: string

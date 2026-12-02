@@ -514,6 +514,8 @@ const replays = [
   "mako:routing-mute",
   "mako:apex-demote",
   "mako:apex-gather",
+  /** Remove from Apex twice finds no edge the second time and changes nothing. */
+  "mako:apex-release",
   /** Filing a Thread under an Apex twice keeps the one edge; taking it out twice finds none; a dismissal sets its mark. */
   "mako:apex-file",
   "mako:apex-unfile",
