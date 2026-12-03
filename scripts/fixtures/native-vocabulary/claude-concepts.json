@@ -1,9 +1,9 @@
 {
   "harness": "claude",
-  "version": "2.1.334",
-  "on": "2026-12-02",
+  "version": "2.1.335",
+  "on": "2026-12-03",
   "searched": "claude",
-  "probed": 36,
+  "probed": 38,
   "missing": [],
   "mcpConfig": {
     "via": "its own listing",
