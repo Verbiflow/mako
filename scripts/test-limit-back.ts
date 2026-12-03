@@ -53,6 +53,8 @@ function world(name: string, runOut: RunOut, reply: (turn: ScriptedTurn, n: numb
   return { world: made, accounts }
 }
 const events = (w: AgentsWorld, conversation: string) => (w.live.snapshot(conversation)?.blocks ?? []).flatMap((block) => block.type === "event" ? [block.label] : [])
+/** What a transcript line of Mako's says under its label: why it moved. */
+const detailOf = (w: AgentsWorld, conversation: string, label: string) => (w.live.snapshot(conversation)?.blocks ?? []).flatMap((block) => block.type === "event" && block.label === label ? [block.detail] : []).at(-1)
 const harnessOf = (w: AgentsWorld, conversation: string) => w.live.session(conversation)?.harness
 const prompts = (w: AgentsWorld, conversation: string) => w.prompts.filter((prompt) => prompt.conversation === conversation).map((prompt) => prompt.harness)
 const accountOf = (w: AgentsWorld, conversation: string) => w.launches.filter((launch) => launch.conversation === conversation).at(-1)?.account
@@ -60,12 +62,16 @@ const held = (w: AgentsWorld, conversation: string, reset?: number) => w.live.sn
 
 try {
   // Every setting, an older build's continue included: a Thread with no Fins waits, and the person's click moves it.
+  // The window personal hit, where its reading or cooldown names one, is said the same on the line and the move.
+  const WINDOWS = { continue: undefined, ask: "5-hour limit", wait: "Opus limit" } as const
   for (const choice of ["continue", "ask", "wait"] as const) {
     let reset = 0
+    const window = WINDOWS[choice]
     const { world: w, accounts } = world(`thread-${choice}`, choice, (turn, n) => {
       if (n === 1) {
         reset = Date.now() + 1_000
         accounts.claude[0]!.spentUntil = reset
+        if (window) accounts.claude[0]!.window = window
         turn.world.endWith(turn.conversation, { limit: { resetsAt: reset }, fail: LIMIT })
         return "Half of it."
       }
@@ -83,6 +89,7 @@ try {
     assert.deepEqual(places?.places[0], { place: "claude:work", label: "work", why: "account", harness: "claude", account: "work" })
     assert.equal(places?.from, "personal")
     assert.equal(places?.until, reset)
+    assert.equal(places?.window, window, `${choice}: the composer's line gets the window from the host`)
     // "Wait ▾": the person's own time moves the held message, never before the reset its limit named.
     const waiting = w.live.snapshot(thread.conversation)!.requests.find((request) => request.status === "held" && request.retry?.cause === "rate-limited")!
     w.live.editQueued(thread.conversation, { requestId: waiting.id, expectedText: waiting.text, change: { kind: "at", at: reset - 500 } })
@@ -102,6 +109,9 @@ try {
     assert.equal(accountOf(w, thread.conversation), "work", "it runs on work")
     assert.equal(w.live.pinnedAccount(thread.conversation, "claude"), "work", "and stays there")
     assert.ok(events(w, thread.conversation).includes("Continued on work"), JSON.stringify(events(w, thread.conversation)))
+    const why = detailOf(w, thread.conversation, "Continued on work")
+    if (window) assert.equal(why, `you chose it when personal hit its ${window}`, `${choice}: the transcript names the window`)
+    else assert.match(why ?? "", /^you chose it when personal ran out, until /, `${choice}: with no window named, when it's back`)
     // The way back: offered once personal has room, never taken by itself.
     assert.deepEqual(await w.agents.backPlace(thread.conversation), { label: "personal", at: reset }, "offered at the reset, which is ahead")
     delete accounts.claude[0]!.spentUntil
@@ -285,6 +295,7 @@ try {
       if (n === 1) {
         reset = Date.now() + 60_000
         accounts.claude[0]!.spentUntil = reset
+        accounts.claude[0]!.window = "weekly limit"
         turn.world.endWith(turn.conversation, { limit: { resetsAt: reset }, fail: LIMIT })
         return "Half."
       }
@@ -324,6 +335,10 @@ try {
     await until("the Fin's turn on work", () => prompts(w, fin).length === 2)
     assert.equal(accountOf(w, fin), "work")
     assert.ok(events(w, fin).includes("Continued on work"), JSON.stringify(events(w, fin)))
+    // The window, the same in the Fin's transcript, its row and its Apex's transcript.
+    assert.equal(detailOf(w, fin, "Continued on work"), "you chose it when personal hit its weekly limit", `${choice}: the Fin's line`)
+    assert.equal(w.agents.roster(apex.conversation).find((agent) => agent.child)?.child?.moved, "Continued on work: you chose it when personal hit its weekly limit", `${choice}: its row`)
+    assert.ok((w.live.snapshot(apex.conversation)?.blocks ?? []).some((block) => block.type === "event" && block.label.endsWith("continued on work") && block.detail === "you chose it when personal hit its weekly limit"), `${choice}: its Apex's line`)
     await w.close()
   }
   console.log("a Fin: ask and wait both hold it, one notice (quiet under wait) offers its own click, and it goes on work")

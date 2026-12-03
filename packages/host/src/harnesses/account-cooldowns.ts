@@ -3,7 +3,7 @@ import { publishFile } from "../base/published-files.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import type { AccountUsage } from "../contracts/accounts.js"
-import { limitResetAt, spentUntil } from "../contracts/account-usage.js"
+import { limitResetAt, spentUntil, spentWindowName } from "../contracts/account-usage.js"
 import { limitReset } from "../contracts/limit-reset.js"
 import { cooledDown, coolingDown, cooldownReading, limitKind, scopeCovers, type Cooldown, type CooldownReading, type CooldownScope, type TurnEnd } from "../contracts/limit-cooldown.js"
 import type { ProviderFailureEvidence } from "../contracts/provider-failure-evidence.js"
@@ -25,6 +25,7 @@ const CooldownSchema = z.object({
   steppedAt: z.number(),
   refusedAt: z.number(),
   seen: z.object({ spent: z.boolean(), resets: z.array(z.number()) }).optional(),
+  window: z.string().max(80).optional(),
 }).loose()
 const FileSchema = z.object({ version: z.literal(1), cooldowns: z.array(z.unknown()) })
 
@@ -81,8 +82,10 @@ export class AccountCooldowns {
       spent: spentUntil(reading, now, scopedModel) !== undefined,
       resets: reading.windows.filter((window) => window.resetsAt !== null && window.resetsAt > now && scopeCovers(window.scope, scopedModel)).map((window) => window.resetsAt!),
     }
+    // Which limit it is, where the reading names it: every line about the account says it so (`limit-window.ts`).
+    const window = reading && spentWindowName(reading, now, resetsAt, scopedModel)
     const key = keyOf(account, scope)
-    const next = cooledDown(records.get(key), { harness, account, scope, kind, at: now, ...(resetsAt !== undefined && { resetsAt }), ...(seen && { seen }) })
+    const next = cooledDown(records.get(key), { harness, account, scope, kind, at: now, ...(resetsAt !== undefined && { resetsAt }), ...(seen && { seen }), ...(window && { window }) })
     records.set(key, next)
     hostLog("accounts", "an account's limit refused a turn", { harness, scope: scope === "account" ? "account" : "model", kind, step: next.step, ...(next.until !== undefined && { until: new Date(next.until).toISOString() }), next: new Date(next.next).toISOString() })
     await this.#save(harness, records, now)

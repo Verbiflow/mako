@@ -63,7 +63,7 @@ import { AccountHolds, type AccountHold, type AccountHolder } from "./account-ho
 import { AccountUsageReadings } from "./account-usage-readings.js"
 import { AccountCooldowns } from "./account-cooldowns.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
-import { bindingWindow, LIMIT_NEAR_PERCENT, limitOffer, spentUntil, unreadUsage, windowsAt, type AccountLimitOffer, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
+import { bindingWindow, LIMIT_NEAR_PERCENT, limitOffer, spentUntil, spentWindowName, unreadUsage, windowsAt, type AccountLimitOffer, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
 import type { FallbackAccount } from "../contracts/fin-fallback.js"
 import { CredentialRevisions } from "./credential-revisions.js"
 import { AccountSignIns, SignInRecoveryWriteError, type VerifiedSignIn } from "./account-sign-ins.js"
@@ -782,6 +782,17 @@ export class HarnessAccounts {
       })
     }
     return standing
+  }
+
+  /**
+   * The limit `account` is out on, as every line names it ("5-hour limit", `spentWindowName`): the reading's window
+   * that stops `model` and resets at `until`, else the one its last refusal's reading named (its cooldown's, which a
+   * restart keeps). None where neither says which.
+   */
+  async limitWindow(harness: string, account: string, model?: string, until?: number): Promise<string | undefined> {
+    const now = Date.now()
+    return spentWindowName(this.usage.heldOf(harness, account)?.usage, now, until, model)
+      ?? (await this.cooldowns.holding(harness, account, model, now).catch(() => undefined))?.window
   }
 
   /** The account's own refusal on a limit, as a reading's `spent` says it: until its reset, or none named. */

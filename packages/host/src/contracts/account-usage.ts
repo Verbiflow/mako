@@ -1,5 +1,6 @@
 import type { AccountUsage, UsageWindow } from "./accounts.js"
 import { scopeCovers } from "./limit-cooldown.js"
+import { limitWindowName } from "./limit-window.js"
 
 /**
  * The window that stops the account first: the most spent one. A Codex
@@ -63,6 +64,19 @@ export function spentUntil(usage: AccountUsage | undefined, now: number, model?:
   if (usage?.status !== "ok") return undefined
   const spent = usage.windows.some((window) => window.usedPercent >= 100 && (window.resetsAt === null || window.resetsAt > now) && scopeCovers(window.scope, model))
   return spent ? { until: limitResetAt(usage, now, model) } : undefined
+}
+
+/**
+ * The spent window of a reading, as every line names it (`limitWindowName`): of those that stop `model` (its own cap
+ * counts, `scopeCovers`), the one whose reset is `until`, else the account's own that frees it last, else a model's.
+ * None while no such window is spent.
+ */
+export function spentWindowName(usage: AccountUsage | undefined, now: number, until?: number, model?: string): string | undefined {
+  if (usage?.status !== "ok") return undefined
+  const spent = usage.windows.filter((window) => window.usedPercent >= 100 && (window.resetsAt === null || window.resetsAt > now) && scopeCovers(window.scope, model))
+  const window = spent.find((each) => until !== undefined && each.resetsAt !== null && Math.abs(each.resetsAt - until) < 60_000)
+    ?? [...spent].sort((a, b) => Number(a.scope !== undefined) - Number(b.scope !== undefined) || (b.resetsAt ?? Infinity) - (a.resetsAt ?? Infinity))[0]
+  return window && limitWindowName(window)
 }
 
 /**

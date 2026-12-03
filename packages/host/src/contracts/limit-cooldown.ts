@@ -96,6 +96,8 @@ export interface Cooldown {
    * a reset it named where it showed room it didn't have (a reading that lags the harness's refusal).
    */
   seen?: { spent: boolean; resets: number[] }
+  /** The limit it is, as the reading at a refusal named it ("5-hour limit", `spentWindowName`); absent in a build before it. */
+  window?: string
 }
 
 /** A refusal as a cooldown reads it. */
@@ -107,6 +109,7 @@ export interface Refusal {
   at: number
   resetsAt?: number
   seen?: Cooldown["seen"]
+  window?: string
 }
 
 /**
@@ -121,11 +124,12 @@ export function cooledDown(previous: Cooldown | undefined, refusal: Refusal): Co
   const live = previous && previous.kind === refusal.kind ? previous : undefined
   const reset = refusal.resetsAt !== undefined && refusal.resetsAt > at ? refusal.resetsAt : undefined
   const until = live?.until !== undefined && live.until > at ? live.until : reset !== undefined && (live?.until === undefined || reset > live.until) ? reset : undefined
-  const base = { harness: refusal.harness, account: refusal.account, scope: refusal.scope, kind: refusal.kind, since: live?.since ?? at, refusedAt: at, ...(refusal.seen && { seen: refusal.seen }) }
+  const window = refusal.window ?? live?.window
+  const base = { harness: refusal.harness, account: refusal.account, scope: refusal.scope, kind: refusal.kind, since: live?.since ?? at, refusedAt: at, ...(refusal.seen && { seen: refusal.seen }), ...(window && { window }) }
   if (until !== undefined) return { ...base, until, next: until, step: live?.step ?? 0, steppedAt: live?.steppedAt ?? at }
   if (refusal.kind === "throttle") return { ...base, next: reset ?? at, step: 0, steppedAt: at }
   // Inside the window of the step already taken, this refusal is that step's: several Threads refused at once are one.
-  if (live && live.until === undefined && live.step > 0 && at < live.next) return { ...live, refusedAt: at, ...(refusal.seen && { seen: refusal.seen }) }
+  if (live && live.until === undefined && live.step > 0 && at < live.next) return { ...live, refusedAt: at, ...(refusal.seen && { seen: refusal.seen }), ...(window && { window }) }
   const step = (live?.step ?? 0) + 1
   return { ...base, next: at + cooldownStep(step), step, steppedAt: at }
 }

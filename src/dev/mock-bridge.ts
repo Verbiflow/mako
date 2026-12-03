@@ -1,5 +1,8 @@
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
+import { harnessLabel } from "@/lib/harness-label"
+import { movedWords } from "@mako/host/contracts/fin-fallback"
+import { limitWindowName } from "@mako/host/contracts/limit-window"
 import { mockBoard, mockPullDetail } from "@/dev/mock-board"
 import type { AccountRoom, LimitNoticeChoice, LimitWaitChoice, LimitWaitUntil } from "@mako/host/contracts/agents"
 import type { CooldownReading } from "@mako/host/contracts/limit-cooldown"
@@ -240,6 +243,8 @@ const mockConversationSettings: MockConversationSettings = { value: { continueAf
  */
 const mockReturnOutdated = { value: new URLSearchParams(globalThis.location?.search).get("return") ?? "" }
 /** Where the fixture's project moved to, as the person chooses it in the folder chooser. */
+/** The limit a Thread's own account is out on in the accounts scene, as the host names it. */
+const MOCK_LIMIT_WINDOW = limitWindowName({ windowMinutes: 300 })
 const MOCK_MOVED_PROJECT = "/Users/you/Code/billing-api"
 const MOCK_RETURN_WORKTREE = "/Users/you/.mako/worktrees/billing-api-3f2a91c0/retry-billing-webhooks"
 
@@ -522,6 +527,8 @@ export function installMockBridge() {
   /** What each account's limits hold it to, as a scene sets it (`accountCooldowns`). */
   const mockCooldowns = new Map<string, { model?: string; reading: CooldownReading }[]>()
   let treeOnAccount = false
+  /** The host names the limit a Thread's own account is out on (`LimitPlaces.window`), as its reading or cooldown does. */
+  let limitWindowNamed = false
   const switchCalls: { conversation: string; account: string }[] = []
   /** A Thread a limit moved, offered back at its reset (`agentsBackPlace`), as a test sets it. */
   const mockBacks = new Map<string, { label: string; at: number }>()
@@ -731,6 +738,11 @@ export function installMockBridge() {
         treeOnAccount = value
         // The notice's count is the host's list of waits, the three the places name (`noticeWaits`).
         setChildren((liveSnapshots.get(APEX_CONVERSATION)?.nativeAgents?.agents ?? []).map(agent => ({ ...agent, ...(agent.child && { child: { ...agent.child, ...(agent.child.limitNotice?.waiting && { limitNotice: { ...agent.child.limitNotice, waiting: { ...agent.child.limitNotice.waiting, count: value ? 3 : 2 } } }) } }) })))
+        return true
+      },
+      /** The account's reading names the limit it hit ("5-hour limit"): the host carries it to the line and the move's words. */
+      limitWindow(value: boolean) {
+        limitWindowNamed = value
         return true
       },
       switches: () => [...switchCalls],
@@ -4054,13 +4066,14 @@ export function installMockBridge() {
       const agent = liveSnapshots.get(conversation)?.nativeAgents?.agents.find(agent => agent.child?.limitNotice?.id === notice && agent.child.limitNotice.waiting)
       return shiverLimitRoom && agent?.child ? { label: "Codex", harness: "codex", choice: { notice, place: "codex", waits: [{ thread: agent.child.thread, request: agent.child.limitNotice!.waiting!.version ?? shiverWait }] } } : null
     },
-    // The host's places from a limit: a Thread's own account "personal" is out, "work" has room, then Codex; a tree's
-    // the one place its notice finds (Codex), or "work" first and three Fins waiting in the accounts scene.
+    // The host's places from a limit: a Thread's own account "personal" is out (on its 5-hour limit once the scene's
+    // reading names it), "work" has room, then Codex; a tree's the one place its notice finds (Codex), or "work" first and three Fins waiting in the
+    // accounts scene.
     agentsLimitPlaces: async (conversation: string, notice?: string) => {
       const harness = liveSnapshots.get(conversation)?.session.harness ?? "claude"
       const work = { place: `${harness}:account-work`, label: "work@example.com", why: "account" as const, harness, account: "account-work" }
       const codex = { place: "codex", label: "Codex", why: "harness" as const, harness: "codex" }
-      if (!notice) return { harness, from: "personal@example.com", places: [work, codex] }
+      if (!notice) return { harness, from: "personal@example.com", ...(limitWindowNamed && { window: MOCK_LIMIT_WINDOW }), places: [work, codex] }
       const next = await window.mako!.agentsNextPlace(conversation, notice)
       if (!next?.choice) return null
       // As the host lists them (`noticeWaits`): every Fin its notice counts, the first the one it's on.
@@ -4075,7 +4088,15 @@ export function installMockBridge() {
       if (!treeOnAccount) return { harness, places: [{ place: next.harness, label: next.label, why: "harness" as const, harness: next.harness }], waits }
       return { harness, from: "personal@example.com", places: [work, codex], waits: [...waits.slice(0, 1), { thread: "1ead1ead-0000-4000-8000-0000000000f2", request: "1ead1ead-0000-4000-8000-0000000000e2", name: "Docs pass" }, { thread: "1ead1ead-0000-4000-8000-0000000000f3", request: "1ead1ead-0000-4000-8000-0000000000e3", name: "Icon audit" }] }
     },
-    agentsContinueAt: async (conversation: string) => { continueCalls.push(conversation); return true },
+    // The click goes, and the transcript says it as the host's `continueAt` does, in the move's words (`movedWords`).
+    agentsContinueAt: async (conversation: string, _id: string, place?: string) => {
+      continueCalls.push(conversation)
+      const harness = liveSnapshots.get(conversation)?.session.harness ?? "claude"
+      const step = place === "codex" ? { why: "harness" as const, harness: "codex" } : { why: "account" as const, harness, account: "account-work", label: "work@example.com" }
+      const words = movedWords({ step, from: { harness, account: "personal@example.com" }, ...(limitWindowNamed && { window: MOCK_LIMIT_WINDOW }) }, harnessLabel, Date.now())
+      pushLive(conversation, [{ kind: "event", label: words.to, detail: words.why }])
+      return true
+    },
     agentsSwitchAccount: async (conversation: string, _id: string, account: string) => { switchCalls.push({ conversation, account }); return true },
     agentsAccountRoom: async () => mockRoom,
     agentsBackPlace: async (conversation: string) => mockBacks.get(conversation) ?? null,

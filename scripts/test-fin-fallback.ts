@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { resetWords } from "@mako/host/contracts/account-usage"
+import { resetWords, spentWindowName } from "@mako/host/contracts/account-usage"
+import { hitWords, limitWindowName } from "@mako/host/contracts/limit-window"
 import { episodeId, fallbackOrder, limitNoticeId, modelFamily, movedLine, sameReset, stepKey, type FallbackInput } from "@mako/host/contracts/fin-fallback"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
@@ -86,6 +87,25 @@ function harness(name: string, patch: Partial<Harness> = {}): Harness {
   assert.equal(movedLine({ step: { why: "account", harness: "claude", account: "work", label: "work" }, from: { harness: "claude", account: "personal" }, until, window: "5-hour limit" }, label, now), "Continued on work: you chose it when personal hit its 5-hour limit", "the window, where its reading named it")
   assert.equal(movedLine({ step: { why: "connection", harness: "opencode", connection: "router", connectionName: "Router", model: "m" }, from: { harness: "opencode" } }, label, now), "Continued on Router on Opencode: you chose it when Opencode's account ran out")
   assert.equal(movedLine({ step: { why: "harness", harness: "codex" }, from: { harness: "claude", account: "work" }, until }, label, now), `Continued on Codex: you chose it when Claude (work) ran out, until ${at}`)
+  // The window's name, the same on every surface: the composer's line says `hitWords` too.
+  assert.deepEqual([300, 10_080, 1_440, 43_200].map((windowMinutes) => limitWindowName({ windowMinutes })), ["5-hour limit", "weekly limit", "daily limit", "monthly limit"])
+  assert.equal(limitWindowName({ windowMinutes: 10_080, scope: "Opus" }), "Opus limit", "a model's own cap by its model")
+  assert.equal(hitWords("personal", "weekly limit"), "personal hit its weekly limit")
+  assert.equal(movedLine({ step: { why: "account", harness: "claude", account: "work", label: "work" }, from: { harness: "claude", account: "personal" }, until, window: "weekly limit" }, label, now), "Continued on work: you chose it when personal hit its weekly limit")
+  assert.equal(movedLine({ step: { why: "harness", harness: "codex" }, from: { harness: "claude", account: "work" }, until, window: "Opus limit" }, label, now), "Continued on Codex: you chose it when Claude (work) hit its Opus limit")
+  // Which window a reading names: the one whose reset is the wait's, else the account's own that frees it last; a
+  // model's own cap only for that model.
+  const reading = { status: "ok" as const, windows: [
+    { usedPercent: 100, windowMinutes: 300, resetsAt: now + 3_600_000 },
+    { usedPercent: 100, windowMinutes: 10_080, resetsAt: now + 3 * 86_400_000 },
+    { usedPercent: 100, windowMinutes: 10_080, resetsAt: now + 86_400_000, scope: "Opus" },
+  ] }
+  assert.equal(spentWindowName(reading, now, now + 3_600_000), "5-hour limit", "the window whose reset the wait names")
+  assert.equal(spentWindowName(reading, now), "weekly limit", "else the account's own that frees it last")
+  assert.equal(spentWindowName(reading, now, now + 86_400_000, "claude-opus-5-5"), "Opus limit", "a model's cap for that model")
+  assert.equal(spentWindowName({ status: "ok", windows: [reading.windows[2]!] }, now), undefined, "a model's cap stops no other model")
+  assert.equal(spentWindowName({ status: "ok", windows: [{ ...reading.windows[0]!, usedPercent: 99 }] }, now), undefined, "nothing spent, nothing named")
+  assert.equal(spentWindowName({ status: "ok", windows: [reading.windows[0]!] }, now + 3_600_000), undefined, "a window past its reset has room")
   console.log("order: accounts, connections, harnesses, access, visits and the switch")
 }
 
@@ -236,11 +256,14 @@ try {
       fin: (turn, end) => {
         if (turn === 1) {
           held.claude[0]!.spentUntil = RESET
+          // Its reading names the window it hit (`HarnessAccounts.limitWindow`); work's, at the next turn, the week.
+          held.claude[0]!.window = "5-hour limit"
           end({ limit: { window: "5-hour limit", resetsAt: RESET }, fail: LIMIT })
           return "Labelled 40."
         }
         if (turn === 2) {
           held.claude[1]!.spentUntil = RESET
+          held.claude[1]!.window = "weekly limit"
           // The first account has room again: still not one this turn goes back to.
           delete held.claude[0]!.spentUntil
           end({ limit: { resetsAt: RESET }, fail: LIMIT })
@@ -259,23 +282,24 @@ try {
     const finLaunches = r.world.launches.filter((launch) => launch.conversation === r.fin() || launch.harness === "codex")
     assert.deepEqual(finLaunches.slice(0, 2).map((launch) => [launch.harness, launch.account, launch.resume]), [["claude", "personal", undefined], ["claude", "work", `native-${r.fin()}`]], "the same native session resumed on the next account")
     assert.deepEqual(finLaunches[2] && [finLaunches[2].harness, finLaunches[2].resume], ["codex", undefined], "a new Codex session for the hand-off")
-    const line = `Continued on Codex: you chose it when Claude (work) ran out, until ${resetWords(RESET, clock())}`
+    const line = "Continued on Codex: you chose it when Claude (work) hit its weekly limit"
     assert.deepEqual(edgeOf(r).tuned?.rerouted?.to, { why: "harness", harness: "codex" })
-    assert.equal(r.world.agents.roster(r.apex.conversation)[0]!.child!.moved, line)
+    assert.equal(edgeOf(r).tuned?.rerouted?.window, "weekly limit", "the record keeps the window, a field older builds pass over")
+    assert.equal(r.world.agents.roster(r.apex.conversation)[0]!.child!.moved, line, "its row names the window")
     assert.ok(noted(r, "Continued on work") && noted(r, "Continued on Codex"), "each move is a line in its transcript")
     // And in its Apex's, where the person reads the Shiver: the Fin's name, where it went, and why under it.
     const apexLines = (r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).flatMap((block) => (block.type === "event" ? [[block.label, block.detail]] : []))
     const title = r.world.store.thread(edgeOf(r).child)?.title ?? edgeOf(r).name
     assert.deepEqual(apexLines.filter(([label]) => label?.startsWith(`${title} continued on`)), [
-      [`${title} continued on work`, `you chose it when personal ran out, until ${resetWords(RESET, clock())}`],
-      [`${title} continued on Codex`, `you chose it when Claude (work) ran out, until ${resetWords(RESET, clock())}`],
+      [`${title} continued on work`, "you chose it when personal hit its 5-hour limit"],
+      [`${title} continued on Codex`, "you chose it when Claude (work) hit its weekly limit"],
     ], `each move is a line in its Apex's transcript too: ${JSON.stringify(apexLines)}`)
     const thread = edgeOf(r).child
     assert.deepEqual(r.world.store.reportsOf(thread, 0).map((report) => [report.status, report.summary]), [["done", "Labelled all 120."]], "one report, the turn that finished the work: no failure for a limit it moved past")
     await until("its Apex to hear", () => r.wakes.length === 1)
     assert.ok(r.wakes[0]!.includes('"labels" (Codex)'), `it's named for the harness it's on: ${r.wakes[0]!.slice(0, 200)}`)
-    assert.ok(r.wakes[0]!.includes(`"labels" continued on work: you chose it when personal ran out`), r.wakes[0])
-    assert.ok(r.wakes[0]!.includes(`"labels" continued on Codex: you chose it when Claude (work) ran out`), r.wakes[0])
+    assert.ok(r.wakes[0]!.includes(`"labels" continued on work: you chose it when personal hit its 5-hour limit.`), r.wakes[0])
+    assert.ok(r.wakes[0]!.includes(`"labels" continued on Codex: you chose it when Claude (work) hit its weekly limit.`), r.wakes[0])
     assert.equal(r.wakes.length, 1, "the moves never woke the Apex by themselves")
     await r.world.close()
   }

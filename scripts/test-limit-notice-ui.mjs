@@ -481,9 +481,9 @@ async function check() {
     await evaluate("window.apexScene.treeOnAccount(false)")
 
     const key = await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => activeAcp(acpStore.get()).key)")
-    const heldAt = await evaluate(HOLD_AT_LIMIT)
-    // The account's own reading names the window it hit.
-    await evaluate(`import('/src/state/accounts.ts').then(({ accountsStore }) => { const state = accountsStore.get(); const usage = state.usage['claude:default']; accountsStore.set({ usage: { ...state.usage, 'claude:default': { ...(usage ?? { status: 'ok' }), status: 'ok', windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: ${heldAt.at} }, { usedPercent: 64, windowMinutes: 10080, resetsAt: ${heldAt.at} + 3 * 86400000 }] } } }); return true })`)
+    // The host names the window the account hit, from its reading or cooldown (`LimitPlaces.window`).
+    await evaluate("window.apexScene.limitWindow(true)")
+    await evaluate(HOLD_AT_LIMIT)
     await until("Boolean(document.querySelector('[data-limit-line=out]'))", "accounts: the Thread's line")
     await until("document.querySelector('[data-limit-line]')?.innerText.includes('hit its 5-hour limit')", "accounts: the line names its window")
     assert.match(await text("[data-limit-line]"), /^Out until .+ · personal@example\.com hit its 5-hour limit\s*Continue on work\s*Wait$/, "when it's back first, then the account and the window it hit, and the one click")
@@ -514,6 +514,14 @@ async function check() {
     await until("Boolean(document.querySelector('[data-limit-line=checking]'))", "accounts: no reset known")
     assert.match(await text("[data-limit-line]"), /^Out · checking again at .+ · personal@example\.com hit its 5-hour limit/, "a reset no one knows is a time Mako looks again, never a promise")
     await shotOf("accounts-thread-checking", "[data-limit-line]")
+    // The click, and the transcript's line for it in the same words as the composer's: the window, not "ran out".
+    await evaluate("[...document.querySelectorAll('[data-limit-line] button')].find((each) => each.innerText.trim() === 'Continue on work').click(); true")
+    await until("Boolean(document.querySelector('[data-event^=\"Continued on\"]'))", "accounts: the move's line in the transcript")
+    const moved = await text("[data-event^=\"Continued on\"]")
+    assert.match(moved, /Continued on work@example\.com/, `the line says where it went: ${moved}`)
+    assert.match(moved, /you chose it when personal@example\.com hit its 5-hour limit/, `and the window it hit, as the composer's line says it: ${moved}`)
+    assert.doesNotMatch(moved, /ran out/, `never "ran out" once the window is known: ${moved}`)
+    await evaluate("window.apexScene.limitWindow(false)")
     await evaluate(`import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => { const state = acpStore.get(); const current = activeAcp(state); acpStore.set({ conversations: { ...state.conversations, [current.key]: { ...current, requests: current.requests.filter((request) => request.id !== 'held-at-limit') } } }); return true })`)
     await until("!document.querySelector('[data-limit-line]')", "accounts: the line goes with the wait")
 
@@ -543,7 +551,7 @@ async function check() {
     assert.match(await text("[data-limit-back]"), /^personal has room again.*Back to personal$/)
     await shotOf("accounts-back", "[data-limit-back]")
 
-    for (const [label, detail] of [["Continued on work@example.com", "you chose it when personal@example.com hit its 5-hour limit"], ["Running on work@example.com", "you moved it from personal@example.com"], ["Back on personal@example.com", "you moved it back: it has room again"], ["Started a new session on work@example.com with this conversation", "personal@example.com's history couldn't continue there"]])
+    for (const [label, detail] of [["Running on work@example.com", "you moved it from personal@example.com"], ["Back on personal@example.com", "you moved it back: it has room again"], ["Started a new session on work@example.com with this conversation", "personal@example.com's history couldn't continue there"]])
       await evaluate(`window.apexScene.note(${JSON.stringify(key)}, ${JSON.stringify(label)}, ${JSON.stringify(detail)})`)
     await until("document.querySelectorAll('[data-event^=\"Back on\"], [data-event^=\"Continued on\"]').length >= 2", "accounts: the Thread's lines")
     await evaluate(`(() => { ${BRING_UP} bringUp(document.querySelector('[data-event^="Continued on"]')); return true })()`)

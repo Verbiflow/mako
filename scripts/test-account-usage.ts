@@ -131,6 +131,19 @@ assert.equal(
   undefined
 )
 
+// Claude 0.3.335's `/usage` adds `utilization_precise`, the share to a tenth: used for room where it's below the limit,
+// never to say a window is spent, which only `utilization` does.
+assert.deepEqual(
+  parseClaudeUsage(
+    JSON.stringify({
+      five_hour: { utilization: 90, utilization_precise: 90.6, resets_at: null },
+      seven_day: { utilization: 100, utilization_precise: 99.8, resets_at: null },
+      seven_day_opus: { utilization: 40, utilization_precise: null, resets_at: null },
+    })
+  ).windows.map((window) => window.usedPercent),
+  [90.6, 100, 40]
+)
+
 // A model's weekly cap reported only in `limits` (the live API on
 // 2026-10-13: "Fable", with the per-model fields null); one that has its own
 // field is not read twice, and the session and weekly entries add nothing.
@@ -877,11 +890,12 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
     await cooldowns.refused("codex", "personal", { message: "You've hit your usage limit" }, spent, at)
     assert.equal((await cooldowns.holding("codex", "personal", undefined, at + 1))?.until, at + 3_600_000, "the reading's reset, for a refusal whose words name none")
     assert.equal((await new AccountCooldowns(root).holding("codex", "personal", undefined, at + 1))?.until, at + 3_600_000, "a restarted host reads it")
+    assert.equal((await new AccountCooldowns(root).holding("codex", "personal", undefined, at + 1))?.window, "5-hour limit", "and which limit it is, as the reading at the refusal named it")
     await cooldowns.refused("codex", "personal", { message: "429 Too Many Requests" }, undefined, at)
     const opusReading: AccountUsage = { status: "ok", windows: [{ usedPercent: 20, windowMinutes: 300, resetsAt: at + 3_600_000 }, { usedPercent: 100, windowMinutes: 10_080, resetsAt: at + 86_400_000, scope: "Opus" }] }
     await cooldowns.refused("claude", "work", { message: "You've hit your Opus limit", model: "claude-opus-4-5" }, opusReading, at)
     assert.equal(await cooldowns.holding("claude", "work", "claude-sonnet-4-5", at + 1), undefined, "a model's limit holds only that model")
-    assert.ok(await cooldowns.holding("claude", "work", "claude-opus-4-5", at + 1))
+    assert.equal((await cooldowns.holding("claude", "work", "claude-opus-4-5", at + 1))?.window, "Opus limit", "a model's limit by its model")
     for (const reader of readers) reader("codex", "personal", { status: "ok", readAt: Date.now() + 1, windows: [{ usedPercent: 10, windowMinutes: 300, resetsAt: at + 3_600_000 }] })
     await new Promise((resolve) => setTimeout(resolve, 50))
     assert.equal(await cooldowns.holding("codex", "personal", undefined, Date.now()), undefined, "a reading with room ends it")

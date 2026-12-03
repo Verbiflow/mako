@@ -1,18 +1,12 @@
+import { limitPeriod } from "@mako/host/contracts/limit-window"
 import type { UsageBalance, UsageResetCredits, UsageWindow } from "@/lib/types"
 
 const HOUR = 60
 const DAY = 24 * HOUR
 
-/** "5-hour", "Daily", "Weekly", "Monthly": the name a plan page uses. */
+/** "5-hour", "Daily", "Weekly", "Monthly": the name a plan page uses (`limitPeriod`). */
 export function usageWindowPeriod(minutes: number): string {
-  if (minutes <= 0) return "Current period"
-  if (minutes === DAY) return "Daily"
-  if (minutes === 7 * DAY) return "Weekly"
-  if (minutes >= 28 * DAY && minutes <= 31 * DAY) return "Monthly"
-  if (minutes < DAY && minutes % HOUR === 0) return `${minutes / HOUR}-hour`
-  if (minutes < HOUR) return `${minutes}-minute`
-  if (minutes % DAY === 0) return `${minutes / DAY}-day`
-  return `${Math.round(minutes / HOUR)}-hour`
+  return limitPeriod(minutes).replace(/^\S/, (first) => first.toUpperCase())
 }
 
 /** "5-hour limit", "Weekly Opus limit". */

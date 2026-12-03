@@ -10,6 +10,8 @@ export interface FinMovesDeps {
   runOut(): RunOut
   /** The harness's accounts in the person's order; `on` is the one the Fin runs on, `all` reads every one's room. */
   accounts(harness: string, on?: string, all?: boolean): Promise<readonly FallbackAccount[]>
+  /** The limit `account` is out on, as every line names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
+  window?(harness: string, account: string, model?: string, until?: number): Promise<string | undefined>
   /** The person's model connections as `harness`'s declared routes take them. */
   connections?(harness: string): Promise<readonly FallbackConnection[]>
   continuation(harness: string): AccountContinuation | undefined
@@ -69,6 +71,11 @@ export class FinMoves {
       hostWarn("agents", "a harness's accounts couldn't be read; it's taken as having room", { harness, error: errorMessage({ error }) })
       return []
     })
+  }
+
+  /** The limit `account` is out on ("5-hour limit"), or none where nothing names it or it can't be read. */
+  async window(harness: string, account: string, model?: string, until?: number): Promise<string | undefined> {
+    return this.deps.window?.(harness, account, model, until).catch(() => undefined)
   }
 
   /** The steps from `from`, at a Fin's start or mid-run, for a Fin at `tier` in `cwd`, past `visited` (`placeKey`). */
