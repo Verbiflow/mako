@@ -60,7 +60,7 @@ import type { PlaceLink } from "./agent-places.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
-import { captureFinSource, verifyFinSource } from "./fin-source.js"
+import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
 import type { AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
 import { Agents, type AgentsDeps, type CloudFins } from "./agents.js"
 import { continueOn as continuing, type ContinueOn } from "./continue-on.js"
@@ -651,6 +651,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       remoteOf: (cwd) => deps.git.output(cwd, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
       checkoutOf: (remote) => checkouts.find(remote),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),
+      instructionEdits: (folder) => instructionEdits(deps.git, folder),
       // Cloud Fins, through the account a device is signed in to (a proof host's own account first); a machine starts none.
       ...((deps.cloudFinProof || (deps.account && !deps.machineNotices)) && { cloudFins: accountCloudFins(deps.git, () => deps.cloudFinProof?.() ?? deps.account?.()) }),
     })
