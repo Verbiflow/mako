@@ -12,7 +12,7 @@ export function AutomationsView() {
   const routed = useWindowRoutes((state) => state.routes !== null)
   if (!open || routed) return null
   return (
-    <CodePiece code={automationsCode} what="Automations" fallback={<section aria-label="Automations" aria-busy className="absolute inset-0 z-30 bg-surface" />}>
+    <CodePiece code={automationsCode} what="Automations" fallback={<section data-automations="loading" aria-label="Automations" aria-busy className="absolute inset-0 z-30 bg-surface" />}>
       {({ AutomationsPane }) => <AutomationsPane />}
     </CodePiece>
   )
