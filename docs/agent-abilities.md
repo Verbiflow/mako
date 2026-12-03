@@ -137,12 +137,13 @@ ConfigProposal = {
 }
 ```
 
-Automations become the first kind; their proposals keep their ids and their file. One store (`ConfigProposals`,
-`<dataRoot>/proposals.json`, written record by record as `AutomationStore` writes them) holds every kind. Each kind
-supplies three functions: `current(target)` (value and fingerprint), `diff(before, after)`, `apply(after)`. The
-lifecycle is the automation one, moved, not copied: `propose` (id from conversation and client key, so a retry is the
-same proposal), the ask, the TTL tick, `decide` with the stale check, `#tell` through `noteFromMako`, and the cloud
-relay. The ask kind `automation-proposal` becomes `proposal {proposal, kind}`; an old ask still reads.
+Automations are the first kind (landed): their proposals keep their ids and their file (`AutomationStore`), and the
+kinds after them share `<dataRoot>/proposals.json`; a store is the kind's, the lifecycle is one (`ConfigProposals`,
+`workspaces/config-proposals.ts`). Each kind supplies `current` (its target's fingerprint now), `apply` and the note
+its agent hears; the card renders its diff. The lifecycle is the automation one, moved, not copied: the id from
+conversation and client key (a retry is the same proposal), the ask, the TTL tick, `decide` with the stale check,
+telling through `noteFromMako`, and the cloud relay. The ask kind `automation-proposal` became `proposal {proposal,
+of, change, target}`; an old ask still reads.
 `personOnlyAsk` covers every proposal. The Inbox's `ProposalAsk` renders any kind with its diff: the automation field
 diff as today, a text diff for skills and rules, the definition for a server.
 

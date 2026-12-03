@@ -1,0 +1,111 @@
+import assert from "node:assert/strict"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { rulesForProject, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
+import { applyPreferenceWrites } from "@mako/protocol/preferences"
+import { MemorySchema } from "@mako/host/contracts/apexes"
+import { RulesAccount, type PersonRules } from "@mako/host/tools/rules-account"
+
+/**
+ * The person's rules and lessons follow the account, a project named by its repository: what one Mac saves reaches
+ * another whose clone sits at another path, a later edit wins wherever it was made, a removal stays removed, a lesson
+ * two Macs saved apart on one topic settles on one, a folder with no remote keeps its rules, and an edit made while a
+ * look is out is sent by the next. Scratch folders, a stand-in for the account.
+ */
+const root = await mkdtemp(join(tmpdir(), "mako-rules-account-"))
+try {
+  let account: AccountRulesAnswer = { rules: {}, revision: 0 }
+  let clock = 1_000
+  const store = {
+    read: async () => account,
+    write: async (rules: AccountRules) => {
+      const { preferences, changed } = applyPreferenceWrites(account.rules, rules, clock)
+      if (Object.keys(changed).length) account = { rules: preferences, revision: account.revision + 1 }
+      return account
+    },
+  }
+  const PROJECT = "github.com/acme/app"
+  const device = (name: string, remotes: Record<string, string | undefined>) => {
+    const file: PersonRules = { folders: {}, memories: [] }
+    let during: (() => void) | undefined
+    const follow = new RulesAccount({
+      store: { read: async () => { during?.(); return store.read() }, write: async (rules) => { during?.(); return store.write(rules) } },
+      rules: {
+        read: () => structuredClone(file),
+        change: (change) => void change(file),
+        folders: () => Object.keys(remotes),
+      },
+      projectOf: async (folder) => remotes[folder],
+      file: join(root, name, "rules-account.json"),
+      now: () => clock,
+    })
+    return { file, follow, whileOut: (edit: () => void) => (during = () => { edit(); during = undefined }) }
+  }
+
+  const first = device("first", { "/Users/a/code/app": PROJECT, "/Users/a/scratch": undefined })
+  first.file.you = "Answer briefly."
+  first.file.youAt = 900
+  first.file.folders["/Users/a/code/app"] = { shared: "Run npm test before a PR.", sharedAt: 900 }
+  first.file.folders["/Users/a/scratch"] = { shared: "Scratch only.", sharedAt: 900 }
+  first.file.memories.push({ id: "m-first", scope: "folder", folder: "/Users/a/code/app", topic: "Releases", lesson: "Tag before publishing.", savedAt: 900, confirmedAt: 900 })
+  await first.follow.follow()
+  assert.deepEqual(rulesForProject(account.rules, PROJECT), {
+    you: "Answer briefly.",
+    shared: "Run npm test before a PR.",
+    memories: [{ scope: "folder", project: PROJECT, topic: "Releases", lesson: "Tag before publishing.", savedAt: 900, confirmedAt: 900 }],
+  })
+  assert.ok(!JSON.stringify(account.rules).includes("Scratch only"), "a folder with no GitHub remote keeps its rules here")
+  console.log("ok  a Mac's rules and lessons go up keyed by the project's repository; a folder with no remote's stay")
+
+  // Another Mac, its clone at another path, and a project it hasn't opened yet: it takes what it has a home for.
+  const second = device("second", { "/Volumes/work/app": PROJECT })
+  account = { rules: { ...account.rules, "shared:github.com/acme/other": { value: "Not here yet.", at: 950, op: "x" } }, revision: account.revision }
+  clock = 2_000
+  assert.equal(await second.follow.follow(), 3)
+  assert.equal(second.file.you, "Answer briefly.")
+  assert.equal(second.file.folders["/Volumes/work/app"]?.shared, "Run npm test before a PR.")
+  assert.deepEqual(second.file.memories.map((raw) => MemorySchema.parse(raw).folder), ["/Volumes/work/app"])
+  assert.equal(Object.keys(second.file.folders).length, 1, "a project with no folder here waits in the account")
+  console.log("ok  another Mac takes them into its own clone's folder; a project it hasn't opened waits")
+
+  // A later edit wins wherever it was made, and a removal stays removed.
+  second.file.you = "Answer in full."
+  second.file.youAt = 2_100
+  second.file.memories.splice(0)
+  clock = 2_200
+  await second.follow.follow()
+  await first.follow.follow()
+  assert.equal(first.file.you, "Answer in full.")
+  assert.equal(first.file.memories.length, 0, "a lesson forgotten on one Mac is forgotten on the other")
+  assert.equal(account.rules["memory:m-first"]?.value, null)
+  console.log("ok  a later edit wins on every Mac, and a forgotten lesson stays forgotten")
+
+  // The same topic saved apart on both Macs: one lesson stays, the one confirmed last.
+  first.file.memories.push({ id: "m-a", scope: "you", topic: "Tone", lesson: "Plain words.", savedAt: 2_300, confirmedAt: 2_300 })
+  second.file.memories.push({ id: "m-b", scope: "you", topic: "tone", lesson: "Plain words, short.", savedAt: 2_400, confirmedAt: 2_400 })
+  clock = 2_500
+  await first.follow.follow()
+  await second.follow.follow()
+  await first.follow.follow()
+  await second.follow.follow()
+  for (const mac of [first, second]) assert.deepEqual(mac.file.memories.map((raw) => MemorySchema.parse(raw).id), ["m-b"])
+  assert.equal(account.rules["memory:m-a"]?.value, null)
+  console.log("ok  one topic saved apart on two Macs settles on the lesson confirmed last")
+
+  // Edited while a look is out: left as the person wrote it, and sent by the next look.
+  account.rules.you = { value: "From elsewhere.", at: 3_000, op: "y" }
+  clock = 3_100
+  first.whileOut(() => {
+    first.file.you = "Mine, mid-look."
+    first.file.youAt = 3_050
+  })
+  await first.follow.follow()
+  assert.equal(first.file.you, "Mine, mid-look.", "an edit made while the look was out isn't written over")
+  clock = 3_200
+  await first.follow.follow()
+  assert.equal(account.rules.you?.value, "Mine, mid-look.", "the next look sends it, after what it last agreed")
+  console.log("ok  an edit made while a look is out stays, and the next look sends it")
+} finally {
+  await rm(root, { recursive: true, force: true })
+}

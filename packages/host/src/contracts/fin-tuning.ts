@@ -155,6 +155,8 @@ export interface FinCapacityReading {
 export interface CloudFinLimits {
   unavailable?: "no-cloud" | "policy" | "usage" | "price" | "unresolved" | "unavailable"
   atOnce?: number
+  /** The account's machines running now, every Thread's and Fin's, as its last reading said. */
+  running?: number
   dailySpendCents?: number
   spentTodayCents?: number
   reservedTodayCents?: number

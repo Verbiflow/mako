@@ -1,6 +1,33 @@
 import { conversationCalls } from "./conversation-calls.js"
 
 /**
+ * What a window asks of a cloud Thread's folder that only a cloud machine answers through the gateway: a shell there, its
+ * pull requests and a drafted commit message. A Mac's own windows open its shells and run its `gh`; another device of
+ * the account reaching a Mac through the gateway gets neither (`HostMethods.invoke` refuses them unless the host is a
+ * machine's), so allowing them here opens nothing on a person's computer.
+ */
+const CLOUD_MACHINE_CALL_LIST = [
+  "mako:terminal-list",
+  "mako:terminal-create",
+  "mako:terminal-read",
+  "mako:terminal-write",
+  "mako:terminal-resize",
+  "mako:terminal-kill",
+  "mako:github-status",
+  "mako:pull-request",
+  "mako:pull-requests",
+  "mako:pull-request-search",
+  "mako:pull-branches",
+  "mako:create-pull",
+  "mako:merge-pull",
+  "mako:rerun-checks",
+  "mako:git-generate-message",
+  "mako:git-cancel-generation",
+] as const
+
+export const CLOUD_MACHINE_CALLS: ReadonlySet<string> = new Set(CLOUD_MACHINE_CALL_LIST)
+
+/**
  * The host calls another device may make through the gateway, each because a client that reaches a host that way
  * sends it: everything else a host answers is for its own windows on its own socket, and is refused to a `gateway:`
  * caller (`fromHostOperation`). Any device on the account reaches a host through the gateway, so a call is added here
@@ -111,6 +138,8 @@ const ALLOWED: readonly string[] = [
   "mako:checkout-refresh",
   "mako:checkout-refresh-log",
   "mako:checkout-refresh-run",
+  // The same window's shells, pull requests and commit drafts, answered by a cloud machine alone (`CLOUD_MACHINE_CALLS`).
+  ...CLOUD_MACHINE_CALL_LIST,
   // A Fin placed on another device (`agent-places`), and its Apex's operations on it, with the Apex as the caller.
   "mako:agents-capabilities",
   "mako:agents-place",

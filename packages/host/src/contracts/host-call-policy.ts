@@ -309,6 +309,8 @@ const reads = [
   "mako:default-commit-prompt",
   "mako:native-requests",
   "mako:terminal-list",
+  /** Reads a shell's output after a sequence; a repeat reads the same or more. */
+  "mako:terminal-read",
   "mako:browser-control-status",
   /** Lists tabs; changes nothing. */
   "mako:element-pick-targets",

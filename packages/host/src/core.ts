@@ -8,6 +8,7 @@ import { machineUsagePath } from "@mako/protocol/account-usage"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
 import { decodeRuntimeValue, encodeRuntimeValue, type EncodedValue, type RuntimeEvent } from "./contracts/runtime-value.js"
+import { within } from "./base/path-style.js"
 import { sessionAccessTier } from "./contracts/access.js"
 import { closedFinished, listedUnderApex } from "./contracts/agents.js"
 import type { LiveStartOptions } from "./contracts/live-conversations.js"
@@ -48,7 +49,7 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
 import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
@@ -64,7 +65,7 @@ import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
-import { createHarnessHost, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
+import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
@@ -85,7 +86,7 @@ import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
 import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder } from "./conversations/index.js"
-import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, SkillAccount, type ConversationMcp } from "./tools/index.js"
+import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, SkillAccount, RulesAccount, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -114,6 +115,8 @@ const HEAD_ASK_AGAIN_MS = 60_000
  */
 const CATALOGUED_FRESH_MS = 10 * 60_000
 /** A Fin's notice on its way to the account, as a cloud machine's work lists it: nothing a person stops, and never a wait. */
+/** The path `mako:open-in-editor` and `mako:reveal` open, first of their arguments. */
+const OPENED_PATH = z.tuple([z.string()]).rest(z.unknown())
 const NOTICE_WORK: LifecycleWork = { id: "notice:post", token: "notice:post", title: "Sending a Fin's report to its Apex", provider: "", cwd: "", status: "finishing", stoppable: false }
 /** How often automations look at what's due: a schedule fires within this of its minute. */
 const AUTOMATIONS_TICK_MS = 30_000
@@ -1194,8 +1197,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const preferences = new PreferenceStore({
     file: join(environment.userRoot, "preferences.json"),
     account: async () => {
+      // A cloud machine reads its person's (the rules for every Fin and Apex among them) through its gateway link, never writing.
+      if (config.machineAgentFd !== undefined) return machinePreferences(() => machineLink)
       const cloud = late.cloud
-      if (config.machineAgentFd !== undefined || !cloud?.preferences || !cloud.writePreferences) return undefined
+      if (!cloud?.preferences || !cloud.writePreferences) return undefined
       const id = await cloud.id().catch(() => undefined)
       if (!id) return undefined
       const { preferences: read, writePreferences: write } = cloud
@@ -1254,6 +1259,28 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       file: join(environment.userRoot, "skill-account.json"),
     })
     shell.jobs.every("follow the account's skills", 10 * 60_000, async () => void (await skillAccount.follow(await tools.skills.discover(homedir()))), { firstAfterMs: 120_000 })
+    // The person's rules and the lessons agents saved follow it too, each project named by its repository.
+    const rulesAccount = new RulesAccount({
+      store: {
+        read: async () => late.cloud?.rules?.read(),
+        write: async (rules) => {
+          const store = late.cloud?.rules
+          if (!store) throw new Error("This device isn't signed in to Mako")
+          return store.write(rules)
+        },
+      },
+      rules: {
+        read: () => late.conversations?.apexes?.personRulesFile(),
+        change: (change) => late.conversations?.apexes?.changePersonRules(change),
+        folders: () => late.conversations?.apexes?.ruleFolders() ?? [],
+      },
+      projectOf: async (folder) => {
+        const url = githubRepositoryUrl(await git.output(folder, ["remote", "get-url", "origin"]).catch(() => ""))
+        return url ? projectKey(url, await git.output(folder, ["rev-parse", "--show-prefix"]).catch(() => "")) : undefined
+      },
+      file: join(environment.userRoot, "rules-account.json"),
+    })
+    shell.jobs.every("follow the account's rules", 10 * 60_000, async () => void (await rulesAccount.follow()), { firstAfterMs: 150_000 })
   }
   // What the person's Fins run on, by harness, and what they use there themselves: read by every window and the web
   // app. What follows the account comes from it; this device's own number of Fins and last-used models stay here.
@@ -1387,6 +1414,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // What this Mac chose while it wasn't heard goes to the account, and the account's choices come back.
   void accessChoices.sync()
   void preferences.sync()
+  // A machine hears no account stream: it reads the account's preferences again now and then, and as its link comes up.
+  if (config.machineAgentFd !== undefined) shell.jobs.every("read the account's preferences", 5 * 60_000, () => preferences.sync(), { firstAfterMs: 5 * 60_000 })
   // A project's carried files (its recipe's `carry`) kept in the account's secret store, with its person's word, for its
   // cloud Threads: brought up to date before one is made or a Thread moves there. Only a person's own Mac sends them.
   const carriedFiles = fixtureDesk || config.machineAgentFd !== undefined
@@ -1524,6 +1553,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     if (snapshot) emit({ type: "thread-archives", snapshot })
   }
   late.cloudConversations = cloudConversations
+  const remoteTerminals = cloudConversations && new RemoteTerminals({
+    folder: (conversation) => cloudConversations.folder(conversation),
+    emit: (event, owner) => void shell.terminals.load("a cloud shell's output").then((clients) => clients.emit(event, owner)),
+  })
   // Turning the cloud on, as one line every window shows: read again as what owns each step says it changed (above),
   // never by asking them on a timer. Only a base being made and a machine made ahead say nothing as they change: the
   // slow tick looks at those, while one is under way and a window is there to see it.
@@ -2118,11 +2151,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   // A proposal the person declines from its card is recorded as declined, and its agent hears so.
   late.agentAsks.declined = async (_id, want) => {
-    if (want.kind === "automation-proposal") await late.automationTool?.proposalDeclined(want)
+    if (want.kind === "proposal" && want.of === "automation") await late.automations?.decide(want.proposal, false, "ask")
   }
   late.agentAsks.runs = {
     automation: (id, want, ask) => late.automationTool?.allowed(id, want, ask),
-    "automation-proposal": async () => late.automationTool?.proposalAllowed(),
     harness: async (_id, want) => late.harnessTool?.allowed(want.action, want.harness),
     setting: async (_id, want) => void (await late.settingsTool?.run(want.setting)),
     move: (id, want) => late.threadMoves?.allowed(id, want),
@@ -2361,7 +2393,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       raise: (conversation, want) => {
         const gate = late.agentAsks
         if (!gate) throw new Error("This host can't ask the person yet.")
-        return gate.ask(conversation, want, (open) => open.kind === "automation-proposal" && want.kind === "automation-proposal" && open.proposal === want.proposal).id
+        return gate.ask(conversation, want, (open) => open.kind === "proposal" && want.kind === "proposal" && open.proposal === want.proposal).id
       },
       settle: (conversation, ask) => void live.asks.settle(conversation, ask),
     },
@@ -3246,11 +3278,25 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     route: async (channel, args) => {
       // A window whose folder is a conversation's on its machine reads and changes it there, and is told what only
       // this Mac can do.
+      // A cloud Thread's shells run on its machine, whichever window or Thread asks (`RemoteTerminals`).
+      if (channel.startsWith("mako:terminal-") && remoteTerminals) {
+        const remote = await remoteTerminals.call(channel, args, hostClient())
+        if (remote) return { handled: true, value: remote.value }
+        if (channel === "mako:terminal-list") {
+          const here = await (await shell.terminals.load("a window's shells")).forOwner(hostClient()).list()
+          return { handled: true, value: encodeRuntimeValue([...here, ...remoteTerminals.sessions()]) }
+        }
+      }
       const tab = workspaceClients.opened(hostClient())?.active
       const elsewhere = tab?.elsewhere
       if (tab && elsewhere) {
-        const refusal = elsewhereRefusal(channel, elsewhere.where)
-        if (refusal) throw new Error(refusal)
+        // Its folder opens in an editor or Finder only where this Mac keeps a copy: the worktree of a Thread moved from
+        // here, which follows each cloud turn.
+        const opened = channel === "mako:open-in-editor" || channel === "mako:reveal" ? OPENED_PATH.safeParse(args) : undefined
+        if (opened?.success && within(tab.workspace, opened.data[0])) {
+          const cloudThread = await cloudConversations?.cloudThreadOf({ conversationId: elsewhere.conversation })
+          if (cloudThread === undefined || !(await late.cloudFollow?.state(cloudThread))) throw new Error(openElsewhereWords(elsewhere.where))
+        }
         if (answeredElsewhere(channel, args, tab.workspace)) {
           const answered = await elsewhere.call(channel, args)
           // Its Thread came back: the folder is this Mac's again, and this host answers it.
@@ -3365,6 +3411,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     disconnected: (client) => {
       workspaceMovers.outputHints?.reconcile()
       shell.terminals.current()?.release(client)
+      remoteTerminals?.released(client)
       void workspaceClients.release(client)
     },
     // The desktop app attaching is a use of control, whose channel answers it: the request waits for the load.
@@ -3449,6 +3496,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       // Linked, or its credential renewed: the notices a Fin here kept for its Apex go now, not at their next retry.
       if (link) late.conversations?.agents?.accountLinked()
       if (link) machinePeers?.linked()
+      if (link) void preferences.sync()
       await catalog.syncRecords(machineRecords(link) ?? null)
     },
     restoreMachineSave: async (link, generation) => machineTracker?.restore(link, generation),

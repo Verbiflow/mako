@@ -1369,7 +1369,10 @@ Fins it starts after, or a start held for it to decide); the Fins that aren't
 idle or done named, at most `STATUS_LISTED`, each with its harness and model,
 where it runs, age, last report and open pull requests (`detail` names every
 one, with what each spent and its pull requests' links); its tree's running
-budget and this device's Fins at once; what the Shiver spent by model and
+budget and this device's Fins at once; once Fins may start in the cloud, the
+account's machines running of how many its plan and spend ceiling allow, as
+the account's last reading says (`room.machines`, `CloudFinLimits.running`);
+what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
 reset and how old the reading is; and its own context left. All of it is what
@@ -1532,7 +1535,12 @@ keeps when it was saved (`youAt`, `sharedAt` in `rule-layers.json`, which an old
 know); a file's time is its own, a role's its preference edit's (`FinChoicesReading.roleRulesAt`). What's forgotten
 leaves every agent's next note, and an agent that read a layer now empty is told it no longer applies. The harnesses'
 own memory files (CLAUDE.md, a harness's memories folder) stay the person's: Mako never edits them, so they aren't
-listed. `npm run test:remembered` covers the reading and each write; `node scripts/memory-ui-screenshots.mjs <out>`
+listed. The person's layers and lessons follow the account (`RulesAccount`, `tools/rules-account.ts`, on the
+ten-minute look with skills and MCP servers, never on a turn's path): a project is named by its repository
+(`@mako/protocol/account-rules`, `projectKey`), so a clone at another path or on another Mac reads the same; each
+entry the later edit wins, a removal stays one, and a folder with no GitHub remote keeps its own here
+(`rules-account.json` keeps what this Mac and the account last agreed on, and each folder's project). `npm run
+test:remembered` covers the reading and each write; `node scripts/memory-ui-screenshots.mjs <out>`
 checks the page on the mock bridge (`?mock&app=apex&memory`) and shoots it light and dark. A deliberate Apex reads its plan (`PLAN_SECTIONS`, at most `PLAN_TURN_CHARS`) and what needs the person at
 every turn's start (`Apexes.turnLines`, in `frontDoor`), with whether that changed since its last turn: it speaks to
 the person only when it did. The same note names its Fins the plan says nothing of, those at work and those that ended
@@ -4262,6 +4270,21 @@ the same core over `listFiles`. Highlighting runs in Pierre's worker pool (`lib/
 the old way in turns in the same run on this checkout and 100,000 generated files. `node scripts/files-ui.mjs` serves the real
 panel and viewer over a folder's index, and `scripts/files-ui-shots.mjs` draws them, `--phone` as the web app does.
 
+A cloud Thread's folder is its machine's, and the desk acts on it there (`workspaces/elsewhere.ts`): its files, Git,
+pull requests and drafted commit messages go to its machine through the conversation's route (`ELSEWHERE_CALLS`), and
+its Pull requests tab's board too when it asks of that folder alone. Its shells run on the machine
+(`workspaces/remote-terminals.ts`): a shell made for a cloud conversation (`TerminalCreateOptions.conversation`) is known here as
+`cloud~<conversation>~<id>`, so every later call finds its machine whichever Thread is in front, and a window attached
+to one is sent its output as a local shell's, read on the machine one held read at a time (`mako:terminal-read`,
+`terminals/reads.ts`). A read acknowledges what it passed, so a slow link pauses the shell through the daemon's own
+flow control; reads are passive and never wake a sleeping machine, typing and a resize do, and a shell typed in or
+writing within a minute is the machine's work, so it doesn't pause under the person. These calls reach a host through
+the gateway only on a cloud machine (`CLOUD_MACHINE_CALLS`, `HostMethods` `cloudMachine`): no device opens a shell on
+a person's Mac that way. A machine from before them says so in the Terminal panel beside Bring back to this Mac, never
+with one of this Mac's shells in its place. Open in editor opens this Mac's copy of a Thread moved from here (its
+followed worktree) and says so; with none it offers Bring back to edit. `scripts/test-terminal-remote.ts` runs a shell
+end to end on the real daemon, and `scripts/test-cloud-desk-ui.mjs` (`?mock&app=cloud-thread`) the desk.
+
 ## Git
 
 Every Git process Mako starts goes through `@mako/git` (`packages/git`, no Electron imports). Its `Git` class is the one spawner, and the package holds no state outside it: each host makes one in `createHost` (`hostGit`) and hands it to everything that runs Git, and a test makes its own. `run` strips repository variables (`REPOSITORY_VARIABLES`) and sets `GIT_TERMINAL_PROMPT=0` and `LC_MESSAGES=C`, and it applies timeouts, byte caps and allowed exit codes. A read (`read: true`) adds `--no-optional-locks` and takes one of the instance's six read slots; an idle one (`idle: true`) leaves two of them to reads someone waits on, and after `IDLE_READ_WAIT_MS` may take one of those two, one at a time and never ahead of a waiting read, so it can't starve. A `status` is always a read. `git diff` of the working tree rewrites the index whatever `--no-optional-locks` says, so one that only counts lines takes `NO_INDEX_REFRESH`. What sits in Git's own files (HEAD, a ref, the repository's `config`) is read from them (`files.ts`: `storedRef`, `parseGitConfig`), not asked of a process, and a folder Git said is in no repository isn't asked about again until a `.git` is above it (`Repositories`). `background: true` runs below agents through the `background` hook `hostGit` gives the instance. Stopping the host closes it (`git.close()`), which closes every repository it opened. A failure is a `GitError` whose `kind` (`not_repository`, `local_changes`, `conflicts`, `rejected`, `auth`, `moved`, …) is what callers branch on, never stderr text. Don't spawn `git` anywhere else; add the operation to the package. Worktree orchestration (`thread-worktrees.ts`, spares, `worktree-carry.ts` with APFS clonefile) is Mako's product logic in `packages/host/src/workspaces/`, on the package's runner. A Thread's checkout is of its project: started in a folder that holds several repositories without being one, it's a folder mirroring that project with a worktree of each repository inside, on one branch (`createProject`). Every new checkout also gets the project's instruction files Git doesn't check out, recipe or not, under the carry's grants (`INSTRUCTION_CARRY`): ignored ones at any depth (`CLAUDE.local.md`, `AGENTS.local.md`, an ignored `.cursor/rules`) and a project folder's own beside its repositories (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules`). A Fin started in a worktree is told in its brief which instruction files the checkout it's made from changed and didn't commit (`instructionEdits`, `instructionEditsLine`), to read there; they're never copied in, where it would commit them. The store keeps one `thread_worktrees` row per Thread and the repositories in `thread_worktree_repositories`; review, update, merge and the Git panels stay per repository, while removal and moving changes take the checkout whole. Which repositories a project folder holds is `projectRepositories` (folders with a `.git`, never one inside another repository, a second checkout of one already listed left out, at most 12); a Thread's start, its spares and the Changes panel all use that walk, so don't find repositories another way. A project's spare is one folder mirroring it with a locked worktree of each repository, claimed only when it holds exactly the repositories the folder has now, and placed by renaming the folder and `git worktree repair` in each repository. Settings › Worktrees lists checkouts (`worktreeCheckouts`), not repositories' worktrees.
@@ -5018,9 +5041,11 @@ conversation id is fixed by that key, so a repeat or a restart reaches the same 
 Thread's turn ends (`turnEnded`, read back on each tick). One run at a time, one catch-up within
 `AUTOMATION_CATCH_UP_GRACE_MS`, a pause after `AUTOMATION_PAUSE_AFTER_FAILURES` failures in a row, and a pause when
 the definition changes after the person turned it on (a pull can't change what runs). An agent's create, update,
-delete or enable through the `automation` tool is a proposal: saved pending, carried to the person by an
-`automation-proposal` ask (person-only: an Apex can't answer it), decided from the card or Automations, its agent
-told by Mako's note; stale and expired ones apply nothing. `runWhen` asks the person's utility model
+delete or enable through the `automation` tool is a config proposal, the first kind of `ConfigProposals`
+(`workspaces/config-proposals.ts`, `contracts/config-proposals.ts`), which keeps every kind's one lifecycle: saved
+pending, carried to the person by a `proposal` ask (person-only: an Apex can't answer it; an `automation-proposal` ask
+kept before reads as one), decided from the card or Automations, its agent told by Mako's note; stale and expired ones
+apply nothing. A kind supplies only `current` (its target's fingerprint now), `apply` and its note. `runWhen` asks the person's utility model
 (`UtilityRunWhen`). The cloud account's half is `AutomationCloud` (`workspaces/automation-cloud.ts`, wire in
 `@mako/protocol/automations-cloud`): each automation that's on with a trigger the account holds is registered under its
 project's stable key (`github.com/<owner>/<name>[/<folder>]`, never a path; `cloudRegistered`, or `cloudIssue` on a
@@ -5504,7 +5529,22 @@ doesn't trust, Grok also ignores the project's MCP servers, hooks, plugins,
 agents, instructions and skills. Mako sets `x.ai/folderTrust.interactive` at
 `initialize`, so Grok asks with `_x.ai/folder_trust/request` and its own list
 of what it skips; `grok/folder-trust.ts` shows that as a card, and Grok saves
-"Trust project" itself (`test-grok-folder-trust-live.ts`). OpenCode supports v2 only (2.x and known v2 prereleases); runtime
+"Trust project" itself (`test-grok-folder-trust-live.ts`). Grok reads a trust
+only as a session opens, so that card alone left a first conversation, and
+every Fin in a new project, without the project's AGENTS.md and CLAUDE.md.
+So Mako asks first (`AcpFolderTrust`, `GROK_FOLDER_TRUST`): before the session
+opens in a folder Grok doesn't trust that has something Grok would skip (its
+instruction files, `.grok`, `.claude`, `.cursor`, `.agents`, `.mcp.json`,
+`.envrc`; Grok asks about no other), with nothing running until the answer
+(`human-trust`; a Fin's harness waits on it, and its Apex hears it as what it
+waits on), and writes the grant to `trusted_folders.toml` as Grok does: a
+repository's main checkout, which covers its worktrees, or a Fin's folder of
+several repositories together with their project folder; a copy of a trusted
+project folder is granted unasked. Grok's own card then gets that answer. Only
+a new session is asked about: Grok keeps a session's instructions from when it
+was made, so a resumed or loaded one never reads them after a later trust, in
+its process or a new one. `npm run harness:grok-trust` proves each on the real
+build; `test-grok-folder-trust.ts` the reading. OpenCode supports v2 only (2.x and known v2 prereleases); runtime
 admission and update policy share `isOpenCodeV2`. Do not restore v1 execution,
 model discovery or update feeds. OpenCode Ask/Edit/Full presets use per-process native JSONC configuration on the Build agent;
 Plan and custom agents retain their native policies. Existing inline fields survive the merge.

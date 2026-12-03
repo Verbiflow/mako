@@ -781,6 +781,12 @@ const inputs = {
           ])
           .optional(),
         queue: z.boolean().optional(),
+        rules: z
+          .object({
+            forFins: z.string().optional(),
+            apexFins: z.string().optional(),
+          })
+          .optional(),
       }),
     ]),
   "mako:agents-read": () =>
@@ -1056,6 +1062,7 @@ const inputs = {
       z.object({
         action: z.union([
           z.literal("plan"),
+          z.literal("rules"),
           z.literal("list"),
           z.literal("update"),
           z.literal("create"),
@@ -1064,7 +1071,6 @@ const inputs = {
           z.literal("demote"),
           z.literal("gather"),
           z.literal("hand"),
-          z.literal("rules"),
           z.literal("plan_write"),
           z.literal("plan_edit"),
           z.literal("plan_check"),
@@ -2541,6 +2547,12 @@ const inputs = {
                 conversation: z.string().optional(),
                 heard: z.number().optional(),
                 account: z.literal(true).optional(),
+                rules: z
+                  .object({
+                    forFins: z.string().optional(),
+                    apexFins: z.string().optional(),
+                  })
+                  .optional(),
               })
               .optional(),
             source: z
@@ -3703,11 +3715,13 @@ const inputs = {
         title: z.string().optional(),
         cols: z.number(),
         rows: z.number(),
+        conversation: z.string().optional(),
       }),
     ]),
   "mako:terminal-detach": () => z.tuple([z.string()]),
   "mako:terminal-kill": () => z.tuple([z.string()]),
   "mako:terminal-list": () => z.tuple([]),
+  "mako:terminal-read": () => z.tuple([z.string(), z.number(), z.number()]),
   "mako:terminal-resize": () => z.tuple([z.string(), z.number(), z.number()]),
   "mako:terminal-write": () => z.tuple([z.string(), z.string()]),
   "mako:thread-abort-run": () => z.tuple([z.string()]),
@@ -4618,6 +4632,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:terminal-detach", "terminals"],
   ["mako:terminal-kill", "terminals"],
   ["mako:terminal-list", "terminals"],
+  ["mako:terminal-read", "terminals"],
   ["mako:terminal-resize", "terminals"],
   ["mako:terminal-write", "terminals"],
   ["mako:thread-abort-run", "conversations"],

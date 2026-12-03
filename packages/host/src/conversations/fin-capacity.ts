@@ -201,6 +201,7 @@ export function cloudFinLimits(status: CloudFinStatus | null | undefined, now = 
   const reserved = today ? status.reservedTodayCents : 0
   return {
     atOnce: cloudCapacity({ ...status, spentTodayCents: (spent ?? 0) + reserved }),
+    running: status.runningSandboxes,
     dailySpendCents: status.dailySpendCents,
     spentTodayCents: spent,
     reservedTodayCents: reserved,

@@ -303,6 +303,7 @@ assert.ok(trust && grokAcpSource.requests?.methods.has("_x.ai/folder_trust/reque
 assert.equal(trust.ask.request.title, "Trust this project in Grok?")
 assert.equal(trust.ask.request.detail, "Grok ignores the MCP servers, hooks, instructions and skills in ~/repo until you trust it. "
   + "A project's settings can run commands on this Mac, so trust only one you know. Instructions, skills and language servers apply from the next conversation.")
+assert.deepEqual(trust.trust, { folders: ["/home/me/repo"] }, "it's a trust request, for the folder Grok names, which the driver answers as the person did before the session opened")
 assert.deepEqual(acpAnswer(trust.ask, { kind: "choice", optionId: "trust" }), { outcome: "trust" })
 assert.deepEqual(acpAnswer(trust.ask, { kind: "choice", optionId: "reject" }), { outcome: "reject" })
 assert.deepEqual(acpAnswer(trust.ask, { kind: "choice", optionId: null }), { outcome: "reject" }, "a session that ends unanswered leaves the folder untrusted")

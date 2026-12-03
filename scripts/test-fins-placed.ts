@@ -3,11 +3,12 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { z } from "zod"
 import { PROTOCOL_VERSION, problem, serveRuntime, type Actor, type ClientSession, type Json, type ServedRuntime } from "@mako/protocol"
 import { createFakeGateway, type FakeGateway } from "@mako/protocol/fake-gateway"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import type { AccessTier } from "@mako/host/contracts/access"
-import { ORCHESTRATION_VERSION, type AgentCaller, type AgentRefused, type AgentsNoticed, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type ThreadParent } from "@mako/host/contracts/agents"
+import { ORCHESTRATION_VERSION, PlacedRulesSchema, type AgentCaller, type AgentRefused, type AgentsNoticed, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type ThreadParent } from "@mako/host/contracts/agents"
 import type { AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
@@ -41,6 +42,8 @@ import { listLive } from "../src/state/live-recovery.ts"
  */
 const root = mkdtempSync(join(tmpdir(), "mako-fins-placed-"))
 const REMOTE = "git@github.com:acme/app.git"
+/** What a placement carries of its rules, read from the call as it left. */
+const PlacementRulesSchema = z.object({ rules: PlacedRulesSchema })
 
 interface Device {
   id: string
@@ -235,6 +238,46 @@ async function startsOnAnotherDevice(): Promise<void> {
     console.log(`placed start: a Fin on Studio for an Apex on MacBook, its result heard there in ${wokenMs} ms, once; a repeat of its key and of its op answer the same Fin`)
   } finally {
     await mac.close()
+    await studio.close()
+  }
+}
+
+/**
+ * A placed Fin reads its rules where it runs: the person's rules for every Fin (Settings › Fins) and its Apex's
+ * FIN-RULES.md, sent with its start, so a place that keeps neither (a cloud machine) still says them; a place with its
+ * own Fin rules says its own.
+ */
+async function placedFinReadsItsRules(): Promise<void> {
+  const FOR_FINS = "Run the tests you touch before you report."
+  const APEX_FINS = "Keep each pull request under 400 lines."
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { policy: () => ({ rules: [], forFins: FOR_FINS }) })
+  const machine = await device(cloud, "Machine", (turn) => (isBrief(turn.text) ? "Done." : "ok"))
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "Done." : "ok"), { policy: () => ({ rules: [], forFins: "Studio's own rule." }) })
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    assert.ok(!("refused" in mac.world.apexes.promote(apex.conversation, { name: "Sidebar" }, "person")))
+    assert.ok(!("refused" in mac.world.apexes.rulesAct(apex.caller, { action: "write", layer: "fins", text: APEX_FINS, clientKey: "fins" })))
+    const answer = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar's rows." }, harness: "claude", name: "sidebar", place: "device:Machine", clientKey: "r1", cwd: mac.world.root }))
+    const sent = cloud.sent.find((call) => call.channel === "mako:agents-place")
+    const carried = PlacementRulesSchema.parse(sent?.args[0]).rules
+    assert.deepEqual(carried, { forFins: FOR_FINS, apexFins: APEX_FINS }, "the start carries the person's Fin rules and the Apex's FIN-RULES.md")
+    assert.deepEqual(machine.world.store.edges().of(answer.child!)?.remote?.rules, { forFins: FOR_FINS, apexFins: APEX_FINS }, "and the Fin's edge where it runs keeps them")
+    await until("the Fin's brief on Machine", () => machine.world.prompts.some((prompt) => isBrief(prompt.text)))
+    const brief = machine.world.prompts.find((prompt) => isBrief(prompt.text))!.text
+    assert.ok(brief.includes(FOR_FINS), "a place with no Fin rules of its own says the person's")
+    assert.ok(brief.includes(APEX_FINS), "and its Apex's FIN-RULES.md")
+
+    const other = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Check the header." }, harness: "claude", name: "header", place: "device:Studio", clientKey: "r2", cwd: mac.world.root }))
+    await until("the Fin's brief on Studio", () => studio.world.prompts.some((prompt) => isBrief(prompt.text)))
+    const there = studio.world.prompts.find((prompt) => isBrief(prompt.text))!.text
+    assert.ok(there.includes("Studio's own rule.") && !there.includes(FOR_FINS), "a place's own Fin rules win over the copy the start carried")
+    assert.ok(there.includes(APEX_FINS), "and the Apex's FIN-RULES.md reaches it all the same")
+    assert.ok(other.child)
+    console.log("placed rules: a placed Fin reads the person's Fin rules and its Apex's FIN-RULES.md where it runs; a place's own Fin rules win")
+  } finally {
+    await mac.close()
+    await machine.close()
     await studio.close()
   }
 }
@@ -1046,6 +1089,7 @@ const CASES = {
   "retained-questions": retainedQuestionCapability,
   remotes,
   starts: startsOnAnotherDevice,
+  "placed-rules": placedFinReadsItsRules,
   routed: operationsAreRouted,
   "apex-offline": apexOfflineThenBack,
   notices: dedupeAndStaleOwners,

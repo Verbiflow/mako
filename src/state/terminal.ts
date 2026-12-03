@@ -13,6 +13,7 @@ import {
 import { prefsStore, setPref } from "@/state/prefs"
 import { createStore } from "@/state/store"
 import { causeText } from "@/lib/mend"
+import { TERMINAL_NOT_ON_MACHINE } from "@mako/host/contracts/terminal"
 
 export interface TerminalOutput {
   sessionId: string
@@ -28,6 +29,8 @@ export interface TerminalState {
   faults: Record<string, string | undefined>
   closingId?: string
   fault?: string
+  /** A cloud conversation whose machine can't open a shell: its words, which its Terminal panel says beside Bring back. */
+  unplaced: Record<string, string | undefined>
   creating: boolean
 }
 export const terminalStore = createStore<TerminalState>({
@@ -36,6 +39,7 @@ export const terminalStore = createStore<TerminalState>({
   groups: prefsStore.get().terminalGroups,
   snapshots: {},
   faults: {},
+  unplaced: {},
   creating: false,
 })
 interface Stream {
@@ -50,7 +54,9 @@ let subscribers = 0
 let unsubscribe: (() => void) | undefined
 let connectionLost = false
 let loadGeneration = 0
-let desiredWorkspace: string | undefined
+/** The folder a window wants a shell in, and the cloud conversation whose machine has it, if it's one. */
+type Workspace = { cwd: string; conversation?: string }
+let desiredWorkspace: Workspace | undefined
 let creatingWorkspace = false
 const MAX_RECENT_OUTPUT_CHARACTERS = 512 * 1024
 
@@ -86,12 +92,17 @@ function visibleIds() {
   const state = terminalStore.get()
   return terminalGroupFor(state.groups, state.activeId)?.sessionIds ?? []
 }
+/** Whether a shell is the workspace's: at its folder, on the computer that has it (this one, or a cloud machine). */
+export function inWorkspace(session: TerminalSession, cwd: string, conversation?: string) {
+  return session.cwd === cwd && session.conversation === conversation
+}
 export function runningTerminalForWorkspace(
   sessions: TerminalSession[],
-  cwd: string
+  cwd: string,
+  conversation?: string
 ) {
   return sessions.find(
-    (session) => session.status === "running" && session.cwd === cwd
+    (session) => session.status === "running" && inWorkspace(session, cwd, conversation)
   )
 }
 function setSessions(sessions: TerminalSession[]) {
@@ -284,7 +295,7 @@ async function load() {
     const activeId =
       sessions.find((session) => session.id === current)?.id ??
       (desiredWorkspace
-        ? runningTerminalForWorkspace(sessions, desiredWorkspace)?.id
+        ? runningTerminalForWorkspace(sessions, desiredWorkspace.cwd, desiredWorkspace.conversation)?.id
         : undefined) ??
       sessions.find((session) => session.status === "running")?.id ??
       sessions[0]?.id
@@ -348,8 +359,9 @@ export const terminalActions = {
     terminalStore.set({ phase: "connecting", fault: undefined })
     return load()
   },
-  async ensureWorkspace(cwd: string) {
-    desiredWorkspace = cwd
+  /** A shell for the workspace in front, `conversation` naming the cloud conversation whose machine has the folder. */
+  async ensureWorkspace(cwd: string, conversation?: string) {
+    desiredWorkspace = { cwd, ...(conversation && { conversation }) }
     if (
       terminalStore.get().phase !== "ready" ||
       creatingWorkspace ||
@@ -363,14 +375,16 @@ export const terminalActions = {
         desiredWorkspace = undefined
         const state = terminalStore.get()
         const selected = state.sessions.find(
-          (session) => session.id === state.activeId && session.cwd === target
+          (session) => session.id === state.activeId && inWorkspace(session, target.cwd, target.conversation)
         )
         if (selected) continue
         const existing =
-          runningTerminalForWorkspace(state.sessions, target) ??
-          state.sessions.find((s) => s.cwd === target)
+          runningTerminalForWorkspace(state.sessions, target.cwd, target.conversation) ??
+          state.sessions.find((s) => inWorkspace(s, target.cwd, target.conversation))
         if (existing) terminalActions.activate(existing.id)
-        else await terminalActions.create(target)
+        // A machine that can't open a shell isn't asked again by itself: its panel offers what fixes it.
+        else if (!target.conversation || !state.unplaced[target.conversation])
+          await terminalActions.create(target.cwd, { conversation: target.conversation })
       }
     } finally {
       creatingWorkspace = false
@@ -381,11 +395,20 @@ export const terminalActions = {
     terminalStore.set({ activeId: sessionId })
     syncVisible()
   },
+  /** A new shell at `cwd`: on this computer, or on the machine of the cloud `conversation` whose folder it is. */
   async create(
     cwd: string,
-    cols = 80,
-    rows = 24,
-    split?: { sessionId: string; orientation: TerminalGroup["orientation"] }
+    {
+      cols = 80,
+      rows = 24,
+      split,
+      conversation,
+    }: {
+      cols?: number
+      rows?: number
+      split?: { sessionId: string; orientation: TerminalGroup["orientation"] }
+      conversation?: string
+    } = {}
   ) {
     if (terminalStore.get().creating) return
     if (
@@ -396,7 +419,7 @@ export const terminalActions = {
       return
     terminalStore.set({ creating: true })
     try {
-      const session = await getMako().terminalCreate({ cwd, cols, rows })
+      const session = await getMako().terminalCreate({ cwd, cols, rows, ...(conversation && { conversation }) })
       upsert(session)
       const group =
         split && terminalGroupFor(terminalStore.get().groups, split.sessionId)
@@ -420,13 +443,16 @@ export const terminalActions = {
       await streams.get(session.id)?.attachment
       return session.id
     } catch (error) {
-      terminalStore.set({
-        fault: worded("The terminal didn't start.", error),
-      })
+      if (conversation && error instanceof Error && error.message.includes(TERMINAL_NOT_ON_MACHINE))
+        terminalStore.set((state) => ({ unplaced: { ...state.unplaced, [conversation]: TERMINAL_NOT_ON_MACHINE } }))
+      else
+        terminalStore.set({
+          fault: worded(conversation ? "The shell didn't start on its cloud machine." : "The terminal didn't start.", error),
+        })
     } finally {
       terminalStore.set({ creating: false })
       if (desiredWorkspace)
-        void terminalActions.ensureWorkspace(desiredWorkspace)
+        void terminalActions.ensureWorkspace(desiredWorkspace.cwd, desiredWorkspace.conversation)
     }
   },
   split(
@@ -435,9 +461,11 @@ export const terminalActions = {
   ) {
     const session = terminalStore.get().sessions.find((s) => s.id === sessionId)
     if (session)
-      return terminalActions.create(session.cwd, session.cols, session.rows, {
-        sessionId: session.id,
-        orientation,
+      return terminalActions.create(session.cwd, {
+        cols: session.cols,
+        rows: session.rows,
+        split: { sessionId: session.id, orientation },
+        conversation: session.conversation,
       })
   },
   unsplit(sessionId: string) {

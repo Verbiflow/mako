@@ -34,6 +34,7 @@ import type { CloudAccount as CloudAccountView } from "../contracts/cloud-accoun
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudSignInHarnessSchema } from "../contracts/cloud-sign-ins.js"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
+import type { AccountRules, AccountRulesAnswer } from "@mako/protocol/account-rules"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import type { CloudAccountListing, CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState, CloudWantedAccount } from "../contracts/cloud-sign-ins.js"
 import type { DiagnosticEvents } from "../contracts/telemetry.js"
@@ -74,6 +75,8 @@ export interface SkillAccountStore {
 export interface CloudAccount {
   /** The skills that follow the account (`tools/skill-account.ts`), through this device's sign-in. */
   skills?: SkillAccountStore
+  /** The person's rules and lessons that follow the account (`tools/rules-account.ts`), through this device's sign-in. */
+  rules?: { read(): Promise<AccountRulesAnswer | undefined>; write(rules: AccountRules): Promise<AccountRulesAnswer> }
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
   githubTokenForDevice?(): Promise<{ token: string; login: string } | null>
   /** Internal control transport; no caller-selected URL or clone authority. */
@@ -611,6 +614,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       write: (skills, expected) => cloud.writeSkillList(skills, expected),
       put: (sha256, bytes) => cloud.putSkillFile(sha256, bytes),
       get: (sha256) => cloud.skillFile(sha256),
+    },
+    rules: {
+      read: () => cloud.accountRules(),
+      write: (rules) => cloud.writeAccountRules(rules),
     },
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     githubAuthorship: () => cloud.githubAuthorship(),

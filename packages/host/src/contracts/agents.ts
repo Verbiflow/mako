@@ -7,7 +7,7 @@ import { ACCESS_TIER_NAMES, accessModeId, type AccessTier } from "./access.js"
 import { ASK_OPTIONS, AskOptionSchema, CHILDREN_BINDING, WAITING_ON_LIMIT, WaitingOnSchema, type ChildStateReading, type FinAnswered, type FinAsk, type FinDecision, type NativeAgent, type WaitingOn } from "./native-agents.js"
 import type { LiveSessionMode, PromptAttachment } from "./providers-acp.js"
 import { ActorSchema, SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId } from "./thread-identity.js"
-import { FinTuningSourceSchema, type FinTuningWords } from "./fin-tuning.js"
+import { FinTuningSourceSchema, ROLE_RULES_CHARS, type FinTuningWords } from "./fin-tuning.js"
 import type { FallbackStep } from "./fin-fallback.js"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "./fin-source.js"
 
@@ -67,6 +67,19 @@ export function placeDevice(place: string | undefined): string | undefined {
 export const ORCHESTRATION_VERSION = 1
 
 /**
+ * The rules a Fin placed on another device or a cloud machine reads there, as its Apex's device read them when it
+ * placed it (`AgentsPlaceInput.rules`): the person's rules for every Fin (Settings › Fins) and its Apex's FIN-RULES.md.
+ * Where it runs, the place's own copy of either wins when it has one; these stand in where it has none (a cloud
+ * machine keeps neither). They're as they stood at the placement: the Apex's later edits reach the next Fin it places.
+ */
+export const PlacedRulesSchema = z.lazy(() => z.object({
+  forFins: z.string().max(ROLE_RULES_CHARS).optional(),
+  /** Its Apex's FIN-RULES.md, at most a rule layer's length (`RULE_LAYER_CHARS`, 8,000) and a little over. */
+  apexFins: z.string().max(8_192).optional(),
+}))
+export type PlacedRules = z.infer<typeof PlacedRulesSchema>
+
+/**
  * A Fin's Apex on another device, on the Fin's own edge: the device whose runtime its notices go to, the Apex's
  * conversation there, and the Apex's access as it started the Fin, which bounds what it answers for it.
  */
@@ -82,6 +95,8 @@ export const RemoteParentSchema = z.lazy(() => z.object({
    * device is off, and go to the device itself only when the account says it has no record of the Fin.
    */
   account: z.literal(true).optional(),
+  /** The rules its Apex's device sent with the start (`PlacedRules`), read where this device has none of its own. */
+  rules: PlacedRulesSchema.optional(),
 }))
 export type RemoteParent = z.infer<typeof RemoteParentSchema>
 
@@ -1329,6 +1344,11 @@ export interface AgentsPlaceInput {
   mode?: StartMode
   wake?: WakeOn
   queue?: boolean
+  /**
+   * The person's rules for every Fin and the Apex's FIN-RULES.md, as its device reads them (`PlacedRules`), so the Fin
+   * reads them where it runs. Optional: a device from before sends none, and a host from before ignores them.
+   */
+  rules?: { forFins?: string; apexFins?: string }
 }
 
 export interface AgentsPlaced {

@@ -3,6 +3,7 @@ import { CheckIcon, XIcon } from "lucide-react"
 import { FIN_WORD } from "@mako/host/contracts/agents"
 import { approvalWords, childGroup, childLine, childStateOf, childWord, DONE_NEEDS_YOU } from "@mako/host/contracts/children"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
+import type { AskReview } from "@mako/host/contracts/config-proposals"
 import { FinMark } from "@/components/stage/child-tabs"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { LiveMark } from "@/components/ui/live-mark"
@@ -20,9 +21,9 @@ import { AskCard, AskChoice } from "@/components/composer/ask-stepper"
 import { automationView, automationsStore } from "@/state/automations"
 import { openAutomations, showAutomation } from "@/state/automations-view"
 
-/** A proposal is reviewed where its change is shown: its page, or the list for one not yet in the file (a create). */
-function reviewProposal(project: string, id: string): void {
-  if (automationView(automationsStore.get(), project, id)) showAutomation(project, id)
+/** A proposal is reviewed where its change is shown: an automation's page, or the list for one not yet in the file (a create). */
+function reviewProposal({ project, target }: AskReview): void {
+  if (project && automationView(automationsStore.get(), project, target)) showAutomation(project, target)
   else openAutomations({ kind: "list" })
 }
 
@@ -198,13 +199,13 @@ function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
         {ask.ask.review ? (
-          // An automation proposal: approved where its change is shown, never from here. Its way there, or Decline.
+          // A proposal: approved where its change is shown, never from here. Its way there, or Decline.
           <>
             <AskChoice
               n={1}
               tone="primary"
               data-fin-answer="review"
-              onClick={() => reviewProposal(ask.ask.review!.project, ask.ask.review!.automation)}
+              onClick={() => reviewProposal(ask.ask.review!)}
             >
               Review the change
             </AskChoice>

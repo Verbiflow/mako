@@ -5,14 +5,14 @@ import { HarnessIcon } from "@/components/ui/provider-icon"
 import { runChoice, wantLine } from "@/lib/ask-card"
 import { useHarnessLabels } from "@/lib/harness-label"
 import { activeLiveAcp, useAcp } from "@/state/acp"
-import { agentAskCard } from "@/state/agent-asks"
+import { agentAskCard, type ProposalWant } from "@/state/agent-asks"
 import { openAutomations, showAutomation } from "@/state/automations-view"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 
 /** An agent's automation proposal, opened where its change is shown and decided: its page, or the list for a new one. */
-function reviewProposal(project: string, id: string, change: string): void {
-  if (change === "create") openAutomations({ kind: "list" })
-  else showAutomation(project, id)
+function reviewProposal({ cwd, target, change }: ProposalWant): void {
+  if (change === "create" || !cwd) openAutomations({ kind: "list" })
+  else showAutomation(cwd, target)
 }
 
 const NO_ASKS: readonly AgentAsk[] = []
