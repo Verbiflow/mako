@@ -70,6 +70,7 @@ import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.j
 import { LiveApprovals } from "./live-approvals.js"
 import { LiveAsks } from "./live-asks.js"
 import { LiveAssets, promptFingerprint } from "./live-assets.js"
+import { namedUuid } from "./cloud-moves.js"
 import { LiveAutoContinue } from "./live-auto-continue.js"
 import { stoppedWork } from "./interrupted-turn.js"
 import { LiveCheckpoints } from "./live-checkpoints.js"
@@ -352,6 +353,7 @@ export class LiveConversations {
       admit: (resident, request) => this.admit(resident, request),
       transfer: (id, input, actor, continues) => this.transfer(id, input, actor, continues),
       reconnectQueued: (id, first, stillDecided) => this.reconnectQueued(id, first, stillDecided),
+      continueWithHistory: (id, requestId, actor, note) => this.continueWithHistory(id, requestId, actor, note),
       drain: (resident) => this.dispatch.drain(resident),
       close: (id) => this.closing.close(id),
       launch: (...launch) => this.launches.launch(...launch),
@@ -1715,6 +1717,63 @@ export class LiveConversations {
   }
 
   /**
+   * A message its harness refused because the model API rejected the session's saved history (`transcript-rejected`)
+   * goes again in a new native session on the same harness and account, handed the whole conversation: the person's
+   * "Continue with history", or Mako's own once after a switch to another account resumed a session the provider
+   * won't take under it (`docs/multiple-accounts.md`, the switch rule). The message goes as a copy that continues the
+   * refused one, first in its queue; the transcript says it once. Asked again, nothing more: undefined when there's no
+   * such failure, or a switch is already pending.
+   */
+  continueWithHistory(id: string, requestId: string, actor?: Actor, note?: { label: string; detail: string }): LiveSnapshot | undefined {
+    this.admission.assert()
+    const resident = this.records.require(id)
+    if (resident.rewinding) return undefined
+    this.moves.assertStarts(resident)
+    const failed = resident.snapshot.requests.find((request) => request.id === requestId)
+    const copy = namedUuid(`with-history:${requestId}`)
+    if (resident.snapshot.requests.some((request) => request.id === copy)) return resident.snapshot
+    if (!failed || failed.status !== "failed" || failed.failure !== "transcript-rejected" || this.transfers.pending(resident)) return undefined
+    const binding = activeBinding(resident)
+    const provider = binding?.provider ?? resident.snapshot.session.harness
+    const request = LiveRequestSchema.parse({
+      actor: failed.actor,
+      id: copy,
+      createdAt: Date.now(),
+      text: failed.text,
+      ...(failed.displayText !== undefined && { displayText: failed.displayText }),
+      attachments: failed.attachments,
+      tuning: failed.tuning,
+      notification: failed.notification,
+      status: "queued",
+      continues: { requestId, reason: failed.interruption?.reason ?? "connection-lost", auto: false },
+    })
+    request.inputDigest = promptFingerprint(request.text, request.attachments, request.tuning)
+    const previous = resident.snapshot
+    resident.snapshot = { ...previous, requests: [...previous.requests, request] }
+    try {
+      this.flush(resident)
+    } catch (error) {
+      resident.snapshot = previous
+      throw error
+    }
+    const tuning = failed.tuning ?? resident.snapshot.session.settings ?? binding?.tuning
+    const modeId = resident.snapshot.session.currentMode ?? binding?.modeId
+    // A quiet switch to the harness it's on starts a session of its own, the conversation handed over (`anew`).
+    const moved = this.transfers.accept(id, {
+      id: namedUuid(`with-history-switch:${requestId}`),
+      provider,
+      text: "",
+      attachments: [],
+      ...(binding?.account && { account: binding.account }),
+      ...(tuning && { tuning }),
+      ...(modeId && { modeId }),
+    }, this.threads.actor(actor), undefined, { wanted: () => resident.snapshot.requests.some((each) => each.id === copy && each.status === "queued"), first: copy })
+    if (note) this.recordNote(id, note.label, note.detail)
+    hostLog("transfer", "a refused history goes on in a new session with the conversation", { conversation: id, harness: provider, request: requestId })
+    return moved
+  }
+
+  /**
    * The admission of `continueOn`'s move: the Thread goes to `to` with its queue as it stands, and every waiting message
    * stays a row and goes there once it lands (`arriving`). On another harness, or another account where the session
    * can't go, that's a quiet switch: nothing is sent, and the transcript goes with whichever row goes first. `stays`: the
@@ -1736,8 +1795,10 @@ export class LiveConversations {
     // A move that names a model on the harness it's on retunes the session: its binding and settings take it, so a
     // reopening launches on it, and the next message that names none carries it into the process running now.
     const retune = to.tuning
+    // A session re-pinned to another account remembers the one it ran on: if the provider refuses its history under the
+    // new one, its message goes on once in a new session with the conversation (`continueWithHistory`).
     const pinned = (binding: ProviderBinding): ProviderBinding => binding.id !== control.activeBindingId ? binding
-      : { ...binding, ...(to.account && { account: to.account }), ...(retune && { tuning: retune }) }
+      : { ...binding, ...(to.account && { account: to.account }), ...(to.account && binding.nativeId && to.account !== (binding.account ?? binding.accountFrom) && { accountFrom: binding.account ?? "default" }), ...(retune && { tuning: retune }) }
     resident.snapshot = {
       ...previous,
       requests: arriving(previous.requests, { harness: to.harness, account: to.account, tuning: to.tuning }, false, move.first),

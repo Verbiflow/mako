@@ -620,7 +620,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         }))
       },
       accountContinuation: (harness) => host.liveDrivers.get(harness)?.accountContinuation,
-      runOut: () => deps.finDefaults?.reading().onRunOut ?? "continue",
+      runOut: () => deps.finDefaults?.reading().onRunOut ?? "ask",
       harnessOrder: personHarnessOrder,
       ...(deps.lent && { lent: deps.lent }),
       ...(deps.finCapacity && {
@@ -1151,6 +1151,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
       (selected) => live.submit(id, requestId, text, attachments, selected, undefined, undefined, options?.actor))
       .finally(() => live.releaseAttachments(requestId))
   })
+  // A message whose history its provider refused goes on in a new session with the conversation ("Continue with history").
+  methods.handle("mako:live-continue-with-history", (id: string, requestId: string) => live.continueWithHistory(id, requestId) ?? null)
   // A failed message sent again at a time: a usage limit's reset.
   methods.handle("mako:live-hold-until", (id: string, requestId: string, input: { after: string; at: number }) =>
     live.holdUntil(id, requestId, input))
@@ -1311,6 +1313,14 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   /** Where a Thread a limit moved goes back to at the reset, when the person chose wait or ask (`Agents.backPlace`). */
   methods.handle("mako:agents-back-place", async (conversation: string) => await conversations.agents?.backPlace(conversation) ?? null)
   methods.handle("mako:agents-go-back", async (conversation: string) => await conversations.agents?.goBackNow(conversation) ?? false)
+  /** Every place the person can click to from a limit, for a Thread or a tree's notice (`Agents.limitPlaces`). */
+  methods.handle("mako:agents-limit-places", async (conversation: string, notice?: string) => await conversations.agents?.limitPlaces(conversation, notice) ?? null)
+  /** The person's click on a Thread held by a limit, to one of those places (`Agents.continueAt`). */
+  methods.handle("mako:agents-continue-at", async (conversation: string, id: string, place?: string) => await conversations.agents?.continueAt(conversation, id, place) ?? false)
+  /** The person moving a Thread to another of its harness's accounts, limit or not (`Agents.switchAccount`). */
+  methods.handle("mako:agents-switch-account", async (conversation: string, id: string, account: string) => await conversations.agents?.switchAccount(conversation, id, account) ?? false)
+  /** Before a message goes: whether its account is out, until when, and one with room (`Agents.accountRoom`). */
+  methods.handle("mako:agents-account-room", async (harness: string, account?: string) => await conversations.agents?.accountRoom(harness, account) ?? null)
   methods.handle("mako:agents-respond", (conversation: string, input: AgentsRespondInput) =>
     conversations.agents?.respond(conversation, input) ?? FINS_UNAVAILABLE)
   methods.handle("mako:native-routing", () => conversations.nativeRouting())

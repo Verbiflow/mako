@@ -1,9 +1,10 @@
 import type { CloudFinLimits } from "../contracts/fin-tuning.js"
 import { readFileSync, statSync } from "node:fs"
 import { publishFileSync } from "../base/published-files.js"
+import { hostLog } from "../base/host-log.js"
 import { z } from "zod"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
-import { FIN_CEILING, FinCeilingSchema, FinDefaultsSchema, FinLimitSchema, FinPolicySchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, RunOutSchema, runOutOf, type RunOut, type FinCapacityReading, type FinChoicesReading, type FinDefaults, type FinPolicy, type RoleRules } from "../contracts/fin-tuning.js"
+import { FIN_CEILING, FinCeilingSchema, FinDefaultsSchema, FinLimitSchema, FinPolicySchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, RunOutSchema, movesOnByItself, runOutOf, type RunOut, type FinCapacityReading, type FinChoicesReading, type FinDefaults, type FinPolicy, type RoleRules } from "../contracts/fin-tuning.js"
 import type { MethodTable } from "../base/methods.js"
 import type { JsonObject } from "../contracts/json.js"
 import type { PreferenceName, PreferenceValue } from "../contracts/preferences.js"
@@ -217,23 +218,44 @@ export class FinDefaultsStore {
 
   /**
    * When a plan runs out mid-work (`RunOut`): the Settings › Models row's, on the desk or the web. Kept as chosen even
-   * when it's the default, so an older build's question isn't asked again; `fins.moveOnLimit` is written
-   * beside it for older builds.
+   * when it's the default, so an older build's question isn't asked again; `fins.moveOnLimit: false` is written
+   * beside it, so a build before the choice holds work too. `continue`, which an older web client may still send, is
+   * ask: Mako never moves work by itself.
    */
   chooseRunOut(choice: RunOut): FinChoicesReading {
-    const parsed = RunOutSchema.parse(choice)
-    const legacy = parsed === "continue" ? undefined : false as const
+    const parsed: RunOut = RunOutSchema.parse(choice) === "wait" ? "wait" : "ask"
     if (this.#preferences) {
       const before = this.reading()
-      if (before.onRunOut !== parsed || !before.onRunOutChosen) {
-        this.#preferences.change("limits.onRunOut", parsed)
-        if (this.#synced().moveOnLimit !== legacy) this.#preferences.change("fins.moveOnLimit", legacy ?? null)
-      }
+      const synced = this.#synced()
+      if (before.onRunOut !== parsed || !before.onRunOutChosen || synced.onRunOut !== parsed) this.#preferences.change("limits.onRunOut", parsed)
+      if (synced.moveOnLimit !== false) this.#preferences.change("fins.moveOnLimit", false)
       return this.reading()
     }
     const { onRunOut, moveOnLimit, ...stored } = this.#read()
-    if (onRunOut !== parsed || moveOnLimit !== legacy) this.#write({ ...stored, onRunOut: parsed, ...(legacy === false && { moveOnLimit: legacy }) })
+    if (onRunOut !== parsed || moveOnLimit !== false) this.#write({ ...stored, onRunOut: parsed, moveOnLimit: false })
     return this.reading()
+  }
+
+  /**
+   * At the host's start and whenever the account's settings change: what they hold no longer lets a build before this
+   * one move work on by itself. `continue`, nothing, or an older build's switch turned back on becomes `ask` with
+   * `fins.moveOnLimit: false` (`movesOnByItself`), which every build reads as holding the work; wait stays wait. Written
+   * as an edit just after the one it replaces, never as the person's own of now: a choice the account hasn't brought
+   * here yet, made later on another Mac, still wins. A host that finds it done writes nothing.
+   */
+  retireContinue(): void {
+    const { onRunOut, moveOnLimit } = this.#synced()
+    if (!movesOnByItself(onRunOut, moveOnLimit)) return
+    const next: RunOut = onRunOut === "wait" ? "wait" : "ask"
+    const preferences = this.#preferences
+    if (preferences) {
+      const after = Math.max(preferences.editedAt?.("limits.onRunOut") ?? 0, preferences.editedAt?.("fins.moveOnLimit") ?? 0) + 1
+      if (onRunOut !== next) preferences.edit("limits.onRunOut", next, after)
+      if (moveOnLimit !== false) preferences.edit("fins.moveOnLimit", false, after)
+    } else {
+      this.#write({ ...this.#read(), onRunOut: next, moveOnLimit: false })
+    }
+    hostLog("fins", "work is held at a limit from now on: Mako no longer moves it by itself", { was: onRunOut ?? "unset", now: next })
   }
 
   /** Fins at once across every place (`FIN_CEILING`, the default, is kept as none chosen). */

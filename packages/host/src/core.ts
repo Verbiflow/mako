@@ -1245,7 +1245,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // app. What follows the account comes from it; this device's own number of Fins and last-used models stay here.
   const finDefaults = new FinDefaultsStore(join(environment.userRoot, "fin-defaults.json"), preferences)
   finDefaults.offerFromFile()
-  preferenceListeners.add(() => finDefaults.mirror())
+  // Mako never moves work on at a limit by itself: what an older build left saying it should reads ask, here and there.
+  finDefaults.retireContinue()
+  preferenceListeners.add(() => { finDefaults.retireContinue(); finDefaults.mirror() })
   finDefaults.mirror()
   // How many Fins this device runs at once: from its hardware and what a Fin costs here, unless the person sets a number.
   const finCapacity = new FinCapacity({

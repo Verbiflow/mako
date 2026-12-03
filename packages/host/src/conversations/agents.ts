@@ -14,7 +14,7 @@ import type { AgentToolRole, WaitSubscription } from "../contracts/agent-tools.j
 import type { Waiting } from "../contracts/notifications.js"
 import { finMovedText, finResumedText, worktreeRemadeText, worktreeRemadeWords } from "../contracts/resume-account.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
-import { episodeId, isLimitAsk, limitNoticeLine, limitNoticeWords, movedLine, movedWords, outOfAccountsLine, placeKey, sameReset, stepKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackStep, type FinMove } from "../contracts/fin-fallback.js"
+import { episodeId, isLimitAsk, limitNoticeLine, limitNoticeWords, movedWords, placeKey, sameReset, stepKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackStep, type FinMove, type MovedWords } from "../contracts/fin-fallback.js"
 import { errorMessage } from "../base/error-message.js"
 import { insideOf, under, within } from "../base/path-style.js"
 import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } from "../contracts/fin-overlap.js"
@@ -92,6 +92,8 @@ import {
   type FinBack,
   type LimitNotice,
   type LimitNoticeChoice,
+  type LimitPlaces,
+  type AccountRoom,
   queuedWords,
   quietProgress,
   awaitedAnew,
@@ -480,7 +482,7 @@ export interface AgentsDeps {
   connections?(harness: string): Promise<readonly FallbackConnection[]>
   /** Whether `harness`'s session goes on under another account (`ProviderLiveDriver.accountContinuation`). */
   accountContinuation?(harness: string): AccountContinuation | undefined
-  /** When a plan runs out mid-work (`RunOut`, Settings › Models); absent, continue. */
+  /** When a plan runs out mid-work (`RunOut`, Settings › Models); absent, ask. */
   runOut?(): RunOut
   budget?: Partial<TreeBudget>
   /** How many of the person's Fins run at once on this device, every tree's: its capacity or their own number (`FinCapacity`); `FIN_LIMIT` without it. */
@@ -674,9 +676,6 @@ interface Spent {
   /** Where this logical turn ran already (`FinTurn`): a move never goes back there. */
   visited: readonly string[]
 }
-
-/** Fins with nothing running on the account that ran out: they go with the tree, so their next message finds room. */
-const IDLE_MOVES: ReadonlySet<ChildState["kind"]> = new Set(["idle", "blocked"])
 
 /** What a spawn the running budget holds keeps, so the host that drains it starts what was asked. */
 interface QueuedStart {
@@ -1047,7 +1046,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly limits = new Map<string, LimitEpisode>()
   private readonly noticeEnds = new Map<string, NodeJS.Timeout>()
   /** Threads a limit moved, by Thread: the timer to their plan's reset, or "due" once it passed while a turn ran. */
-  private readonly backs = new Map<string, NodeJS.Timeout | "due">()
   /** Each stacked Fin's base tip it was last told of (`baseMoved`): told once a tip. */
   private readonly baseTold = new Map<string, string>()
   /** Fins held for their reset this episode (`holdLimit`): on its notice once, however often their snapshot moves. */
@@ -1088,7 +1086,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.generation = Math.max(1, Math.floor(this.now()))
     const accounts = deps.accounts
     this.moves = accounts && new FinMoves({
-      runOut: () => deps.runOut?.() ?? "continue",
+      runOut: () => deps.runOut?.() ?? "ask",
       accounts,
       ...(deps.connections && { connections: deps.connections }),
       continuation: (harness) => deps.accountContinuation?.(harness),
@@ -1389,8 +1387,6 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (conversation && !edge.placed && this.deps.live.atWork(conversation))
         this.quiet.activity(edge.child, this.deps.live.snapshot(conversation)?.activityAt ?? this.now())
     }
-    // A Thread a limit moved goes back at its reset, as the last host would have sent it.
-    for (const { thread, back } of store.finBacks()) this.armBack(thread, back.until)
     // A notice the last host was gathering goes on and is said, and one standing still ends at its reset.
     for (const { root, notice } of store.limitNotices()) {
       if (notice.gathering) this.gatherNotice(root, notice.id)
@@ -1886,7 +1882,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     if (edge) void this.baseMoved(edge)
     if (!edge) this.apexLimit(conversation, request)
-    this.backAtBoundary(conversation)
     this.shiverCheckIn(conversation, request)
     // What an Apex holds, owes and queues moves at a turn's end: its rail row counts it.
     this.apexes?.healthMoved()
@@ -1970,7 +1965,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     // A message its harness refused at its limit waits to go again: a Fin moves on instead. A continuation scheduled
     // for its cut turn that was dropped leaves it cut: looked at again.
-    if (edge.closedAt === undefined && !this.limitMove(edge, conversation)) this.watchCut(conversation)
+    if (edge.closedAt === undefined) {
+      this.limitMove(edge, conversation)
+      this.watchCut(conversation)
+    }
   }
 
   // ── AgentOperations ──
@@ -2212,25 +2210,20 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!allowed) return this.refuse(op, "access", `A ${FIN_WORD} runs at most at its ${APEX_WORD}'s access: this Thread is on ${own}, so ${input.access} is refused.`)
     const fit = await this.fitAccess(apex, asked, allowed, own, input, ruled)
     if ("refused" in fit) return this.refuse(op, "access", fit.refused)
-    // Without a limit reader there's nothing to wait for between these checks.
-    const placed: Awaited<ReturnType<Agents["placeFor"]>> = this.moves?.on() ? await this.placeFor(apex, fit.harness, allowed, input) : this.deps.limited ? await this.roomFor(apex, fit.harness, allowed, input) : { harness: fit.harness }
-    if ("refused" in placed) return this.refuse(op, "limited", placed.refused)
-    const { harness, rerouted, step } = placed
-    // A harness at its limit hands the Fin to one that offers what was asked, so a widened tier stays with its own harness.
-    const fitted = harness === fit.harness ? fit : { harness, tier: allowed }
+    // A Fin starts where it was asked, its account at its limit or not: Mako never moves work by itself. One on an
+    // account that's out waits for the reset in its tree's notice, where the person's click takes it elsewhere.
+    const harness = fit.harness
+    const fitted = fit
+    const held = await this.heldStart(harness)
     const mode = childMode(this.deps.modes(harness), fitted.tier)
     if (!mode) return this.refuse(op, "access", `${this.deps.harnessLabel(harness)} runs on ${offered(this.deps.modes(harness))}, each above ${fitted.tier}, the most this ${FIN_WORD} may have. Start it on another harness.`)
     const tier = mode.tier
-    // A connection's model is the step itself: its harness's account ran out for the model the Fin would have run on.
-    const decided: Tuned | { refused: string } = step?.why === "connection"
-      ? { settings: { model: step.model }, source: "connection" }
-      : await this.tuningOf(apex, harness, input, ruled)
+    const decided: Tuned | { refused: string } = await this.tuningOf(apex, harness, input, ruled)
     if ("refused" in decided) return this.refuse(op, "unknown-model", decided.refused)
-    const note = [fitted.note, rerouted?.note, decided.note].filter(Boolean).join(" ")
+    const note = [fitted.note, held, decided.note].filter(Boolean).join(" ")
     const tuned: Tuned = {
       ...decided,
       ...(note && { note }),
-      ...(rerouted && { rerouted: rerouted.on }),
       ...(ruled && { rule: ruled.rule }),
     }
     const attached = this.threadRefs(apex, input.context)
@@ -3956,7 +3949,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const first = held.map(({ wait }) => wait.retry!).sort((a, b) => (a.until ?? a.at) - (b.until ?? b.at))[0]
     // Shown only while work waits on it: what moved or stopped is the transcript's line, which asks nothing of anyone.
     if (!first) return undefined
-    return { id: notice.id, line: notice.line, harness: notice.harness,
+    // Under wait it holds quietly: its tree's row offers the click, and nothing asks for the person in Needs you.
+    return { id: notice.id, line: notice.line, harness: notice.harness, ...(this.moves?.runOut() === "wait" && { quiet: true as const }),
       waiting: { count: held.length, at: first.until ?? first.at, resets: first.until !== undefined,
         version: namedUuid(held.map(({ edge, wait }) => `${edge.parent}:${edge.child}:${edge.op}:${edge.asked.access}:${wait.id}`).sort().join("|")) } }
   }
@@ -3972,7 +3966,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       const heldIn = this.conversationOf(edge.child)
       if (!heldIn || !edge.asked.access || edge.closedAt !== undefined || (edge.run && !edge.run.ended) || this.inTurn(heldIn)) return []
       if (this.deps.live.session(heldIn)?.harness !== notice.harness) return []
-      const wait = this.deps.live.held(heldIn)?.requests.find(request => waitsOnLimit(request) && sameReset(request.retry?.until, notice.until))
+      // A wait whose words named no reset joins the episode its account's reading named one for.
+      const wait = this.deps.live.held(heldIn)?.requests.find(request => waitsOnLimit(request) && (request.retry?.until === undefined || sameReset(request.retry.until, notice.until)))
       return wait ? [{ edge, conversation: heldIn, wait, mark: this.deps.live.stopMark(heldIn) }] : []
     })
   }
@@ -4900,7 +4895,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     for (const episode of this.limits.values()) clearTimeout(episode.timer)
     this.limits.clear()
     for (const timer of this.noticeEnds.values()) clearTimeout(timer)
-    for (const timer of this.backs.values()) if (timer !== "due") clearTimeout(timer)
     this.noticeEnds.clear()
     this.stopped = true
     this.quiet.stop()
@@ -5375,68 +5369,19 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * Where a Fin can run when `asked`'s account is at its limit: a start that named no harness or model goes to the
-   * person's next harness (`harnessOrder`) that runs here at this access, is signed in and has room, and says so; one
-   * that named it, or with nowhere to go, is refused with when the limit resets and what the person can do instead.
-   * A limit that can't be read in `LIMIT_READ_MS` reads as room.
+   * What a Fin's start says when `harness`'s account in use is at its limit: it starts there anyway and waits for the
+   * reset, and its tree's notice offers the person the click to another account, model or harness. Mako never picks
+   * one by itself, at a start or mid-run (`docs/multiple-accounts.md`). Undefined with room, or a limit that can't be
+   * read in `LIMIT_READ_MS`.
    */
-  private async roomFor(apex: Apex, asked: string, tier: AccessTier, input: AgentsStartInput): Promise<{ harness: string; rerouted?: { note: string; on: NonNullable<Tuned["rerouted"]> } } | { refused: string }> {
-    const limit = await this.limitOf(asked)
-    if (!limit) return { harness: asked }
-    const label = this.deps.harnessLabel(asked)
+  private async heldStart(harness: string): Promise<string | undefined> {
+    const limit = await this.limitOf(harness)
+    if (!limit) return undefined
+    const label = this.deps.harnessLabel(harness)
     const until = limit.until ?? undefined
-    const spent = this.spentWords(asked, limit)
-    const switchTo = limit.instead ? `${limit.instead}, another ${label} account, has room: the person can switch to it in Settings › Agents & accounts.` : ""
-    const next = await this.nextHarness(asked, tier, input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined))
-    if (input.harness !== undefined || input.model !== undefined || !next) {
-      const elsewhere = next ? `Leave harness and model out to start it on ${this.deps.harnessLabel(next)}, the person's next harness, or name another.` : "No other harness here has room either."
-      return { refused: [`${spent}, so a ${FIN_WORD} there would stop at once.`, switchTo, elsewhere, until === undefined ? "" : "Or wait for the reset and start it then."].filter(Boolean).join(" ") }
-    }
-    hostLog("agents", "a Fin's harness is at its limit; it starts on the next", { from: asked, to: next, ...(until !== undefined && { until }) })
-    return {
-      harness: next,
-      rerouted: {
-        note: [`${spent}, so it runs on ${this.deps.harnessLabel(next)}, the person's next harness.`, switchTo].filter(Boolean).join(" "),
-        on: { from: asked, ...(until !== undefined && { until }), ...(limit.instead && { instead: limit.instead }) },
-      },
-    }
-  }
-
-  /**
-   * Where a Fin starts when `asked`'s account in use is at its limit and the person's switch is on: the first step of
-   * its fallback order with room (`FinMoves.order`): another account of `asked`, which keeps its harness and model; a
-   * connection's model on it; or the person's next harness. It applies whether or not the start named the harness; a
-   * start that named a model keeps the refusal, saying when the limit resets.
-   */
-  private async placeFor(apex: Apex, asked: string, tier: AccessTier, input: AgentsStartInput): Promise<{ harness: string; step?: FallbackStep; rerouted?: { note: string; on: FinRerouted } } | { refused: string }> {
-    const moves = this.moves!
-    const accounts = await moves.accounts(asked)
-    const from = accounts.find((account) => account.active) ?? (accounts.length === 1 ? accounts[0] : undefined)
-    // A harness Mako lists no accounts for is read as it was before.
-    const limit = from ? undefined : await this.limitOf(asked)
-    const spent = from?.spent ?? (limit && { until: limit.until })
-    if (!spent) return { harness: asked }
-    const account = from?.label ?? limit?.account
-    const label = this.deps.harnessLabel(asked)
-    const until = spent.until ?? undefined
-    const now = this.now()
-    const words = `${label} is at its limit${account ? ` on ${account}` : ""}${until === undefined ? "" : ` until ${resetWords(until, now)}`}`
-    const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
-    const { steps } = input.model === undefined
-      ? await moves.order({ from: { harness: asked, ...(from && { account: from.name }) }, when: "start", tier, ...(cwd && { cwd }), accounts })
-      : { steps: [] }
-    const step = steps[0]
-    if (!step) {
-      const reset = until === undefined ? "" : " Or wait for the reset and start it then."
-      return { refused: input.model !== undefined
-        ? `${words}, so a ${FIN_WORD} there would stop at once. Leave model out to start it on the person's next account or harness with room.${reset}`
-        : `${words}, so a ${FIN_WORD} there would stop at once, and none of the person's other accounts, connections or harnesses here has room.${reset}` }
-    }
-    const move: FinMove = { step, from: { harness: asked, ...(account && { account }) }, ...(until !== undefined && { until }) }
-    const line = movedLine(move, (harness) => this.deps.harnessLabel(harness), now)
-    hostLog("agents", "a Fin's account is at its limit; it starts on the next step", { from: asked, why: step.why, to: step.harness, ...(until !== undefined && { until }) })
-    // Its row and the start's answer say the move (`moved`), so its note doesn't say it twice.
-    return { harness: step.harness, step, rerouted: { note: "", on: { from: asked, ...(until !== undefined && { until }), ...(account && { account }), to: step, line } } }
+    hostLog("agents", "a Fin starts on an account at its limit; it waits for the reset or the person", { harness, ...(until !== undefined && { until }) })
+    const instead = limit.instead ? ` ${limit.instead}, another ${label} account, has room: the person can move it there with one click in its tree's notice.` : " The person can move it with one click in its tree's notice."
+    return `${this.spentWords(harness, limit)}, so this ${FIN_WORD} waits for ${until === undefined ? "room" : "the reset"} before it runs.${instead}`
   }
 
   /**
@@ -5801,7 +5746,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       return this.childMoved(edge, false)
     }
     if (ended.status === "interrupted" && ended.interruption?.reason !== "stopped") return this.watchCut(conversation)
-    if (this.limitMove(edge, conversation, ended, reply)) return
+    this.limitMove(edge, conversation, ended)
     if (this.deps.live.snapshot(conversation)?.requests.some(request => request.status === "held" && request.retry?.cause === "rate-limited" && request.continues?.auto && request.continues.requestId === ended.id)) {
       this.stopAwaiting(edge.child)
       return this.childMoved(edge, false)
@@ -6052,42 +5997,24 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /**
    * A Fin's request that waits out its account's usage limit (held with its `retry`: the continuation Mako made of a
-   * turn the limit cut, or a message its harness refused) goes on at the next step of its order instead (`FinMoves`).
-   * The limit is the harness's own word for it (`TurnReply.limit`), else the account's own reading. Once per wait,
-   * never back to a place its logical turn ran on, across a restart too (`FinTurn`, claimed by this host's
-   * generation). Only a Fin Mako drives moves, and never a turn the person sent in its Thread. True while a move for
-   * the turn `ended` is under way: its report is the turn the move goes on with.
+   * turn the limit cut, or a message its harness refused) waits: Mako never moves it by itself. Its tree's one notice
+   * says when the reset is and offers the person's click to another account, model or harness (`holdLimit`). Never a
+   * turn the person sent in its Thread, which is theirs.
    */
-  private limitMove(edge: ThreadParent, conversation: string, ended?: LiveRequest, reply?: TurnReply): boolean {
-    const moves = this.moves
-    if (!moves || !edge.asked.access || edge.closedAt !== undefined || (edge.run && !edge.run.ended)) return false
+  private limitMove(edge: ThreadParent, conversation: string, ended?: LiveRequest): void {
+    if (!this.moves || !edge.asked.access || edge.closedAt !== undefined || (edge.run && !edge.run.ended)) return
     const requests = this.deps.live.held(conversation)?.requests ?? []
     const wait = requests.find((request) => waitsOnLimit(request) && (ended ? request.continues?.requestId === ended.id : request.continues === undefined))
-    // Whether Fins move on is the person's setting, read from its file: asked only of a Fin that waits on a limit, not
-    // at every batch of every Fin. Under wait or ask it waits, and its tree's one notice says so with the reset.
-    if (!wait || this.moving.has(wait.id)) return false
+    if (!wait || this.moving.has(wait.id)) return
     const origin = wait.continues ? requests.find((request) => request.id === wait.continues!.requestId) : wait
-    if (!origin || origin.actor?.kind === "person") return false
-    if (!moves.on()) {
-      this.holdLimit(edge, conversation, wait)
-      return false
-    }
-    const harness = this.deps.live.session(conversation)?.harness
-    const turn = harness && this.store()!.claimFinMove(edge.child, wait.id, this.generation, this.now())
-    if (!turn) return false
-    this.moving.add(wait.id)
-    const limit = reply?.limit ?? (wait.continues ? this.deps.live.turnReply(conversation, wait.continues.requestId)?.limit : undefined)
-    // A move that gives up leaves the turn's end as it was: its report, as `turnEnded` would have written it.
-    const report = ended && reply ? () => this.turnReported(edge, conversation, ended.id, ended, reply) : () => {}
-    const apex: Apex = { session: edge.parentSession, thread: edge.parent, ...(this.conversationOf(edge.parent) && { conversation: this.conversationOf(edge.parent)! }) }
-    void this.moveOn({ thread: edge.child, edge, apex, tier: edge.asked.access }, conversation, harness, { limit, visited: turn.visited }, { wait, since: origin.createdAt }, report).finally(() => this.moving.delete(wait.id))
-    return true
+    if (!origin || origin.actor?.kind === "person") return
+    this.holdLimit(edge, conversation, wait)
   }
 
   /**
-   * A top-level Thread at a limit goes on as its Fins do when the person chose continue (`RunOut`), whatever waits: their
-   * message, its Fins' digest or its own cut turn. Each waiting row keeps its words, but for Mako's own continuation,
-   * which says the move. Under wait or ask it stays, and its composer offers the next place.
+   * A top-level Thread at a limit waits, whatever waits in it: the person's message, its Fins' digest or its own cut
+   * turn. Its composer says when it goes and offers the person's click elsewhere (`limitPlaces`); Mako never moves it.
+   * A finished turn clears what a move kept of the one before.
    */
   private apexLimit(conversation: string, ended?: string): void {
     const requests = this.deps.live.held(conversation)?.requests
@@ -6095,50 +6022,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!store || !requests) return
     const thread = store.journalPlacement(conversation)?.thread
     if (!thread || store.edges().of(thread)) return
-    const wait = requests.find(waitsOnLimit)
-    if (!wait) {
-      if (ended && requests.find((request) => request.id === ended)?.status === "completed" && store.finTurn(thread)) store.clearFinTurn(thread)
-      return
-    }
-    const session = this.deps.live.session(conversation)
-    if (!this.moves?.on() || !session || this.moving.has(wait.id)) return
-    const placed = store.journalPlacement(conversation)
-    const turn = placed && store.claimFinMove(thread, wait.id, this.generation, this.now())
-    if (!turn) return
-    this.moving.add(wait.id)
-    const limit = wait.continues ? this.deps.live.turnReply(conversation, wait.continues.requestId)?.limit : undefined
-    const tier = this.tierOfConversation(conversation) ?? "ask"
-    void this.moveOn({ thread, apex: { session: placed.session, thread, conversation }, tier }, conversation, session.harness, { limit, visited: turn.visited }, { wait, since: wait.createdAt }, () => {}).finally(() => this.moving.delete(wait.id))
-  }
-
-  /**
-   * What else of the tree stood on the account that ran out, with nothing running on it: it goes now, so the next message
-   * to it finds room rather than a limit. A Fin at work meets the limit itself; one stopped stays stopped; each move
-   * yields to a Stop and to a turn starting meanwhile. Once per Thread for an account's reset.
-   */
-  private moveIdle(root: string, harness: string, account: string | undefined, until: number | undefined): void {
-    const store = this.store()
-    if (!store || !this.moves?.on()) return
-    const claimed = `tree:${harness}:${account ?? ""}:${until ?? ""}`
-    const go = (mover: Mover, conversation: string) => {
-      if (this.deps.live.session(conversation)?.harness !== harness || this.inTurn(conversation) || this.moving.has(`${conversation}:${claimed}`)) return
-      const turn = store.claimFinMove(mover.thread, claimed, this.generation, this.now())
-      if (!turn) return
-      this.moving.add(`${conversation}:${claimed}`)
-      void this.moveOn(mover, conversation, harness, { limit: undefined, visited: turn.visited }, undefined, () => {}, account).finally(() => this.moving.delete(`${conversation}:${claimed}`))
-    }
-    const visit = (thread: string, depth: number) => {
-      for (const edge of store.edges().children(thread)) {
-        if (depth < 64) visit(edge.child, depth + 1)
-        const conversation = this.conversationOf(edge.child)
-        if (!conversation || !edge.asked.access || edge.closedAt !== undefined || (edge.run && !edge.run.ended) || !IDLE_MOVES.has(this.stateOf(edge).kind)) continue
-        go({ thread: edge.child, edge, tier: edge.asked.access, apex: { session: edge.parentSession, thread: edge.parent, ...(this.conversationOf(edge.parent) && { conversation: this.conversationOf(edge.parent)! }) } }, conversation)
-      }
-    }
-    visit(root, 0)
-    const conversation = this.conversationOf(root)
-    const session = conversation ? store.journalPlacement(conversation)?.session : undefined
-    if (conversation && session) go({ thread: root, tier: this.tierOfConversation(conversation) ?? "ask", apex: { session, thread: root, conversation } }, conversation)
+    if (requests.some(waitsOnLimit)) return
+    if (ended && requests.find((request) => request.id === ended)?.status === "completed" && store.finTurn(thread)) store.clearFinTurn(thread)
   }
 
   /**
@@ -6159,14 +6044,14 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * The move a limit decided, through `continueOn`: the step, the edge that says it, and the waiting request carried
-   * there first with the move's words. `waiting` is undefined for a Thread that goes with its tree, which `resting`
-   * names the account of. An Apex keeps the words of anything but its own continuation, and with nowhere to go it waits.
+   * The person's click at a limit, through `continueOn`: the place they chose (`chosen`), the edge that says it, and the
+   * waiting request carried there first with the move's words. Mako never decides one by itself. An Apex keeps the words
+   * of anything but its own continuation.
    */
-  private async moveOn(mover: Mover, conversation: string, harness: string, spent: Spent, waiting: { wait: LiveRequest; since: number | undefined } | undefined, report: () => void, resting?: string, chosen?: { place: string; valid(): boolean }): Promise<boolean | undefined> {
+  private async moveOn(mover: Mover, conversation: string, harness: string, spent: Spent, waiting: { wait: LiveRequest; since: number | undefined }, report: () => void, chosen: { place: string; valid(): boolean }): Promise<boolean | undefined> {
     const { thread, edge, apex, tier } = mover
     const { limit, visited } = spent
-    const wait = waiting?.wait
+    const wait = waiting.wait
     const moves = this.moves!
     const store = this.store()!
     const claimed = store.finTurn(thread)?.moving?.wait
@@ -6174,93 +6059,63 @@ export class Agents implements AgentOperations, ConversationChildren {
     const mark = this.deps.live.stopMark(conversation)
     const stoppedSince = () => this.deps.live.stopMark(conversation) !== mark
     let moved = false
-    let ended = false
     try {
       const pinned = this.deps.live.pinnedAccount(conversation, harness)
       const accounts = await moves.accounts(harness, pinned, true)
       const from = accounts.find((account) => account.name === pinned) ?? accounts.find((account) => account.active)
       // The harness's own word for the limit, the words it refused with, or the account's reading has to say it ran out.
-      if (!limit && wait?.retry?.cause !== "rate-limited" && !from?.spent) return
-      if (!wait && from?.name !== resting) return
+      if (!limit && wait.retry?.cause !== "rate-limited" && !from?.spent) return
       const session = this.deps.live.session(conversation)
       const model = this.settingsOf(conversation)?.model
       const place: FinPlace = { harness, ...(from && { account: from.name }), ...(model && { model }) }
-      const order = await moves.order({ from: place, when: "mid-run", tier, ...(session?.cwd && { cwd: session.cwd }), visited, accounts, ...(chosen && { personAsked: true }) })
+      const order = await moves.order({ from: place, when: "mid-run", tier, ...(session?.cwd && { cwd: session.cwd }), visited, accounts })
       const now = this.now()
-      const until = limit?.resetsAt ?? wait?.retry?.until ?? from?.spent?.until ?? undefined
+      const until = limit?.resetsAt ?? wait.retry?.until ?? from?.spent?.until ?? undefined
       const label = (name: string) => this.deps.harnessLabel(name)
-      const step = chosen ? order.steps.find(step => stepKey(step) === chosen.place) : order.steps[0]
-      if (chosen && (!step || !chosen.valid())) return
-      if (!step) {
-        // An Apex with nowhere to go stays and says so: what waits for it waits, and goes when something can run.
-        if (!edge && wait) this.noteMove(mover, { harness, ...(from && { account: from.label }), ...(until !== undefined && { until }) })
-        if (!edge || !wait) return
-        if (stoppedSince() || !this.stillDecided(conversation, thread, wait.id, wait.id)) return
-        if (wait.retry?.cause === "rate-limited") {
-          // No available fallback does not cancel the queue's already-owned reset recovery.
-          this.noteMove(mover, { harness, ...(from && { account: from.label }), ...(until !== undefined && { until }) })
-          moved = store.finishFinMove(thread, this.generation, "retired")
-          this.stopAwaiting(edge.child)
-          this.childMoved(edge, false)
-          hostLog("agents", "a Fin's fallback steps are exhausted; its usage-limit wait stays pending", { op: edge.op, harness })
-          return
-        }
-        // Without a timed retry, existing exhausted-turn reporting still applies.
-        if (!order.spent.length && visited.length === 0) return
-        const line = outOfAccountsLine({ harness, ...(from && { account: from.label }) }, order.spent, label, until, now)
-        store.rerouteEdge(edge.child, { ...(store.edges().of(edge.child)?.tuned?.rerouted ?? { from: harness }), line })
-        moved = store.finishFinMove(edge.child, this.generation, { visited: [placeKey(place)] })
-        this.noteLimit(edge.child, { harness, ...(from && { account: from.label }), ...(until !== undefined && { until }) })
-        hostLog("agents", "a Fin's account ran out and every other is at its limit; it stops", { op: edge.op, harness })
-        ended = true
-        // Its Apex hears it stopped, however long it can't run itself: what it asked for isn't coming. Said before the
-        // stop, which it reads as ending: a report after it would make this any failed Fin.
-        this.keepReport(edge, { id: `report:${edge.child}:limit:${wait.id}`, child: ThreadIdSchema.parse(edge.child), status: "failed", summary: `${edge.name} stopped with its work unfinished. ${line}.`, ownerGeneration: this.generation, at: this.now() })
-        await this.end(store.edges().of(edge.child) ?? edge, line)
-        return
-      }
+      const step = order.steps.find(step => stepKey(step) === chosen.place)
+      if (!step || !chosen.valid()) return
       const move: FinMove = { step, from: { harness, ...(from && { account: from.label }) }, ...(until !== undefined && { until }) }
-      const words = movedWords(move, label, now)
+      const where = movedWords(move, label, now).to.replace(/^Moved to /, "")
+      const words = switchedWords(move, label, now)
       const line = `${words.to}: ${words.why}`
-      const actor: Actor = { kind: "service", name: "auto-continue" }
+      // The person's click: theirs, as any move they make is.
+      const actor: Actor | undefined = undefined
       const target = await this.targetOf(step, apex, tier, session?.cwd)
       // What Mako says of the move goes on what's its to word: a Fin's waiting message, or a continuation of anyone's.
       // Never a digest, which is its Fins' reports, whatever failed under it.
       let said: string | undefined
-      if (wait && !wait.digest && (edge || wait.continues)) {
-        const checkout = session?.cwd ? await checkoutSince(session.cwd, waiting!.since ?? now) : []
+      if (!wait.digest && (edge || wait.continues)) {
+        const checkout = session?.cwd ? await checkoutSince(session.cwd, waiting.since ?? now) : []
         const text = finMovedText({ from: from ? `${label(harness)} (${from.label})` : label(harness), to: words.to, why: words.why, session: step.why === "harness" ? "handed-over" : "same", checkout })
         // A message the harness never took goes on with its own words beneath the move's.
         said = wait.continues ? text : `${text}\n\n${wait.text}`
       }
       // It goes as any Thread does, yielding to a Stop. Nothing says it moved until it has: a Stop or a person taking
       // the wait back leaves no trace of it.
-      const decided = () => claimed !== undefined && !stoppedSince() && (!chosen || chosen.valid()) && this.stillDecided(conversation, thread, claimed, wait?.id)
+      const decided = () => claimed !== undefined && !stoppedSince() && chosen.valid() && this.stillDecided(conversation, thread, claimed, wait.id)
       let worded = false
-      const retire = (why: string, landed = true): undefined => {
+      const retire = (why: string): undefined => {
         // Only what the move wrote is its to take back: words edited since stand.
-        if (wait && said !== undefined && worded) this.deps.live.rewordWaiting(conversation, wait.id, said, wait.text, wait.displayText)
+        if (said !== undefined && worded) this.deps.live.rewordWaiting(conversation, wait.id, said, wait.text, wait.displayText)
         moved = store.finishFinMove(thread, this.generation, "retired")
         hostLog("agents", "a move was retired", { thread, harness, why })
         report()
-        // A switch that didn't land leaves the Fin waiting for its reset: its tree's notice says so, with the next place
-        // a press away, rather than nothing until the reset. A Stop or a person's own turn decided otherwise: it's theirs.
-        if (!landed && edge && wait && !chosen && !this.stopped) this.holdLimit(edge, conversation, wait)
       }
-      if (decided() && wait && said !== undefined) worded = this.deps.live.rewordWaiting(conversation, wait.id, wait.text, said)
+      if (decided() && said !== undefined) worded = this.deps.live.rewordWaiting(conversation, wait.id, wait.text, said)
       if (!decided() || (said !== undefined && !worded)) return retire("what it was decided on no longer holds")
-      const id = namedUuid(chosen ? `moved:${claimed}:${stepKey(step)}` : `moved:${wait?.id ?? `${conversation}:${claimed}`}`)
-      const first = wait && (edge || wait.continues) ? wait.id : undefined
+      const id = namedUuid(`moved:${claimed}:${stepKey(step)}`)
+      const first = edge || wait.continues ? wait.id : undefined
       const snapshot = await this.deps.continueOn(conversation, { kind: "move", move: { id, to: target, ...(first && { first }), unlessStopped: true } }, actor, decided)
       if (this.stopped) return
       if (!snapshot) return retire("what it was decided on no longer holds")
       const switching = snapshot.control?.transfers.some((transfer) => transfer.input.id === id && unsettled(transfer))
       const settled = switching ? await this.deps.live.switchSettled(id) : undefined
       if (this.stopped) return
-      if (settled && settled.state.kind !== "accepted") return retire(settled.state.kind === "failed" ? settled.state.error : settled.state.kind, false)
+      if (settled && settled.state.kind !== "accepted") return retire(settled.state.kind === "failed" ? settled.state.error : settled.state.kind)
       const rerouted = edge && (store.rerouteEdge(edge.child, { from: harness, ...(until !== undefined && { until }), ...(from && { account: from.label }), to: step, at: now, line }) ?? edge)
       moved = store.finishFinMove(thread, this.generation, { visited: [placeKey(place), stepKey(step)] })
-      if (until !== undefined) this.keepBack(thread, { harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }), words: step.why === "harness" || !from ? label(harness) : `${label(harness)} (${from.label})`, to: stepKey(step), until })
+      // The way back, offered once the place it left has room: at its reset, or at the first reading with room.
+      this.keepBack(thread, { harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }), words: backWords(step, harness, from, label), to: stepKey(step), until: until ?? now })
       if (edge) this.movedNotes.set(edge.parent, [...(this.movedNotes.get(edge.parent) ?? []), `"${edge.name}" ${line.charAt(0).toLowerCase()}${line.slice(1)}.`])
       // Its Apex's transcript says it too, where the person reads the Shiver, as a line of its own.
       const apexConversation = edge && this.frontOf(edge.parent, edge.parentSession)
@@ -6269,21 +6124,20 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.deps.live.recordNote(apexConversation, said.label, said.detail)
       }
       // The tree's line says an Apex's move, and more: its own line only when that line has been said already.
-      if (!this.noteMove(mover, { harness, ...(from && { account: from.label }), ...(until !== undefined && { until }) }, words.to.replace(/^Moved to /, "")) || edge) this.deps.live.recordNote(conversation, words.to, words.why)
-      hostLog("agents", "a Thread's account ran out; it goes on at the next step", { thread, from: harness, why: step.why, to: step.harness })
+      if (!this.noteMove(mover, { harness, ...(from && { account: from.label }), ...(until !== undefined && { until }) }, where) || edge) this.deps.live.recordNote(conversation, words.to, words.why)
+      hostLog("agents", "a Thread at its limit goes on where the person chose", { thread, from: harness, why: step.why, to: step.harness })
       if (edge) {
         this.forget(edge.parent)
         this.childMoved(rerouted!, false)
       }
-      if (wait && !chosen) this.moveIdle(this.rootOf(thread), harness, from?.name, until)
       return moved || undefined
     } catch (error) {
       hostWarn("agents", "a Thread couldn't go on after its account ran out; it waits as before", { thread, error: errorMessage({ error }) })
     } finally {
       // A host closing leaves its claim: the next one's gives way to it.
-      if (!this.stopped) {
-        if (!moved) store.finishFinMove(thread, this.generation)
-        if (!moved && !ended) report()
+      if (!this.stopped && !moved) {
+        store.finishFinMove(thread, this.generation)
+        report()
       }
     }
   }
@@ -6413,51 +6267,79 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * Where a Thread held by a limit could go on, for its card: one Mako doesn't move by itself, as a Thread with no Fins
-   * is the person's to decide, and only with somewhere to go.
+   * Where a Thread held by a limit could go on, for its card: the first place the person could click to, as older
+   * windows ask for it. Mako moves nothing by itself; `limitPlaces` lists them all.
    */
   async nextPlace(conversation: string, notice?: string): Promise<{ label: string; harness: string; target: ThreadTarget; choice?: LimitNoticeChoice; back?: FinBack } | undefined> {
     if (notice !== undefined) {
       const held = this.noticeWaits(conversation, notice)
       for (const item of held) {
-        const next = await this.nextForWait(item.conversation, item.edge.asked.access!, this.store()!.finTurn(item.edge.child)?.visited ?? [])
-        if (next) return { ...next, choice: { notice, place: next.place,
+        const next = (await this.placesFor(item.conversation, item.edge.asked.access!, this.store()!.finTurn(item.edge.child)?.visited ?? []))?.places[0]
+        if (next) return { label: next.label, harness: next.step.harness, target: await next.target(), choice: { notice, place: stepKey(next.step),
           waits: [item, ...held.filter(other => other !== item)].slice(0, 64).map(({ edge, wait }) => ({ thread: edge.child, request: wait.id })) } }
       }
       return undefined
     }
+    const found = await this.threadPlaces(conversation)
+    const next = found?.places[0]
+    return next && found ? { label: next.label, harness: next.step.harness, target: await next.target(), back: next.back } : undefined
+  }
+
+  /**
+   * Every place the person could click to from a limit, best first (`fallbackOrder`): their other accounts of the
+   * harness, their model connections, their next harnesses. For a Thread's own wait, or, with `notice`, for a tree's
+   * notice, with each Fin waiting on it so one can go alone or all together (`LimitNoticeChoice`). Null when nothing
+   * waits on a limit there.
+   */
+  async limitPlaces(conversation: string, notice?: string): Promise<LimitPlaces | null> {
+    if (notice !== undefined) {
+      const held = this.noticeWaits(conversation, notice)
+      const first = held[0]
+      if (!first) return null
+      const found = await this.placesFor(first.conversation, first.edge.asked.access!, this.store()!.finTurn(first.edge.child)?.visited ?? [])
+      if (!found) return null
+      return { ...placesWords(found), waits: held.slice(0, 64).map(({ edge, wait }) => ({ thread: edge.child, request: wait.id, name: this.store()!.thread(edge.child)?.title ?? edge.name })) }
+    }
+    const found = await this.threadPlaces(conversation)
+    return found ? placesWords(found) : null
+  }
+
+  /** A top-level Thread's places from its own wait: none for a Fin, whose wait is its tree's notice's. */
+  private async threadPlaces(conversation: string): Promise<HeldPlaces | undefined> {
     const store = this.store()
     const placed = store?.journalPlacement(conversation)
     if (!store || !placed || store.edges().of(placed.thread)) return undefined
-    // Under continue Mako moves it by itself; only a move of its that didn't land leaves the press to the person.
-    if (this.moves?.on()) {
-      const wait = this.deps.live.held(conversation)?.requests.find(waitsOnLimit)
-      if (!wait || !store.finTurn(placed.thread)?.handled.includes(wait.id)) return undefined
-    }
-    return this.nextForWait(conversation, this.tierOfConversation(conversation) ?? "ask", [])
+    return this.placesFor(conversation, this.tierOfConversation(conversation) ?? "ask", [])
   }
 
-  private async nextForWait(conversation: string, tier: AccessTier, visited: readonly string[]) {
+  /** The places `conversation`'s wait on a limit could go on to, read now, each with its target and its way back. */
+  private async placesFor(conversation: string, tier: AccessTier, visited: readonly string[]): Promise<HeldPlaces | undefined> {
     const moves = this.moves
     const placed = this.store()?.journalPlacement(conversation)
     const session = this.deps.live.session(conversation)
-    if (!moves || !placed || !session || !this.deps.live.held(conversation)?.requests.some(waitsOnLimit)) return undefined
+    const wait = this.deps.live.held(conversation)?.requests.find(waitsOnLimit)
+    if (!moves || !placed || !session || !wait) return undefined
     const pinned = this.deps.live.pinnedAccount(conversation, session.harness)
     const accounts = await moves.accounts(session.harness, pinned, true)
     const from = accounts.find(account => account.name === pinned) ?? accounts.find(account => account.active)
     const model = this.settingsOf(conversation)?.model
     const place: FinPlace = { harness: session.harness, ...(from && { account: from.name }), ...(model && { model }) }
-    const order = await moves.order({ from: place, when: "mid-run", tier, ...(session.cwd && { cwd: session.cwd }), visited, accounts, personAsked: true })
-    const step = order.steps[0]
-    if (!step) return undefined
-    const move: FinMove = { step, from: { harness: session.harness, ...(from && { account: from.label }) } }
+    const order = await moves.order({ from: place, when: "mid-run", tier, ...(session.cwd && { cwd: session.cwd }), visited, accounts })
     const apex: Apex = { session: placed.session, thread: placed.thread, conversation }
     const label = (name: string) => this.deps.harnessLabel(name)
-    const until = this.deps.live.held(conversation)?.requests.find(waitsOnLimit)?.retry?.until ?? from?.spent?.until ?? undefined
-    const back: FinBack | undefined = until === undefined ? undefined : { harness: session.harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }),
-      words: step.why === "harness" || !from ? label(session.harness) : `${label(session.harness)} (${from.label})`, to: stepKey(step), until }
-    return { label: movedWords(move, label, this.now()).to.replace(/^Moved to /, ""),
-      harness: step.harness, place: stepKey(step), target: await this.targetOf(step, apex, tier, session.cwd), ...(back && { back }) }
+    const until = wait.retry?.until ?? from?.spent?.until ?? undefined
+    const now = this.now()
+    return {
+      harness: session.harness, label: label(session.harness), ...(from && { from }), ...(until !== undefined && { until }),
+      places: order.steps.map(step => {
+        const move: FinMove = { step, from: { harness: session.harness, ...(from && { account: from.label }) }, ...(until !== undefined && { until }) }
+        return {
+          step, label: movedWords(move, label, now).to.replace(/^Moved to /, ""), words: switchedWords(move, label, now),
+          back: { harness: session.harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }), words: backWords(step, session.harness, from, label), to: stepKey(step), until: until ?? now },
+          target: () => this.targetOf(step, apex, tier, session.cwd),
+        }
+      }),
+    }
   }
 
   /** An explicit press re-verifies the shown place and exact waits; it never adopts a newer request after a retry. */
@@ -6479,7 +6361,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         try {
           const result = await this.moveOn({ thread: item.edge.child, edge: item.edge, apex, tier: item.edge.asked.access! }, item.conversation,
             this.deps.live.session(item.conversation)!.harness, { limit: undefined, visited: turn.visited },
-            { wait: item.wait, since: item.wait.createdAt }, () => {}, undefined, { place: choice.place, valid })
+            { wait: item.wait, since: item.wait.createdAt }, () => {}, { place: choice.place, valid })
           moved = result === true || moved
         } finally { this.moving.delete(item.wait.id) }
       }
@@ -6490,70 +6372,98 @@ export class Agents implements AgentOperations, ConversationChildren {
       }
       return moved
     }
+    return this.continueAt(conversation, id)
+  }
+
+  /**
+   * The person's click on a Thread held by a limit: "Continue on work", or another of the places `limitPlaces` lists
+   * (`place`, a `stepKey`; none, the first). It goes there with its whole conversation and what waits goes with it; the
+   * transcript says so ("Switched to work: personal is out until 5:00 PM"), and once the place it left has room it's
+   * offered back (`backPlace`), never taken back by itself.
+   */
+  async continueAt(conversation: string, id: string, place?: string): Promise<boolean> {
     const mark = this.deps.live.stopMark(conversation)
-    const next = await this.nextPlace(conversation)
+    const found = await this.threadPlaces(conversation)
+    const next = found && (place === undefined ? found.places[0] : found.places.find(each => stepKey(each.step) === place))
     if (!next || this.deps.live.stopMark(conversation) !== mark) return false
-    const went = (await this.deps.continueOn(conversation, { kind: "move", move: { id, to: next.target } }, undefined, () => this.deps.live.stopMark(conversation) === mark)) !== undefined
-    // The person moved it for the limit: at the reset it's offered back, or goes back when they chose continue.
+    const went = (await this.deps.continueOn(conversation, { kind: "move", move: { id, to: await next.target() } }, undefined, () => this.deps.live.stopMark(conversation) === mark)) !== undefined
     const thread = this.store()?.journalPlacement(conversation)?.thread
-    if (went && thread && next.back) this.keepBack(thread, next.back)
-    return went
+    if (!went || !thread) return went
+    this.keepBack(thread, next.back)
+    this.deps.live.recordNote(conversation, next.words.to, next.words.why)
+    hostLog("agents", "a Thread at its limit goes on where the person chose", { thread, why: next.step.why, to: next.step.harness })
+    return true
+  }
+
+  /**
+   * The person moving a Thread to another of its harness's accounts, between turns, limit or not: from the model
+   * picker, the line before sending, or extra usage. It stays there (`docs/multiple-accounts.md`): its binding is pinned
+   * to `account`, and its session goes on natively where the harness can (`AccountContinuation`), else in a new one with
+   * the conversation handed over. The transcript says "Running on work".
+   */
+  async switchAccount(conversation: string, id: string, account: string): Promise<boolean> {
+    const session = this.deps.live.session(conversation)
+    const moves = this.moves
+    if (!session || !moves || this.inTurn(conversation)) return false
+    const accounts = await moves.accounts(session.harness, this.deps.live.pinnedAccount(conversation, session.harness))
+    const to = accounts.find(each => each.name === account)
+    if (!to || to.unusable) return false
+    const from = accounts.find(each => each.name === this.deps.live.pinnedAccount(conversation, session.harness)) ?? accounts.find(each => each.active)
+    if (from?.name === account) return false
+    const mark = this.deps.live.stopMark(conversation)
+    const went = (await this.deps.continueOn(conversation, { kind: "move", move: { id, to: { harness: session.harness, account } } }, undefined, () => this.deps.live.stopMark(conversation) === mark && !this.inTurn(conversation))) !== undefined
+    if (!went) return false
+    const label = this.deps.harnessLabel(session.harness)
+    this.deps.live.recordNote(conversation, `Running on ${to.label}`, from ? `${label} was on ${from.label}` : `${label}'s account`)
+    hostLog("agents", "the person moved a Thread to another account", { conversation, harness: session.harness })
+    return true
+  }
+
+  /**
+   * Before a message goes: whether `harness`'s account (`account`, else the one selected) is out of usage now, until
+   * when, and another of its accounts with room, as the composer's line says it ("personal is out until 5:00 PM · Start
+   * on work"). Null with room, or when its reading can't say.
+   */
+  async accountRoom(harness: string, account?: string): Promise<AccountRoom | null> {
+    const moves = this.moves
+    if (!moves) return null
+    const accounts = await moves.accounts(harness, account, true)
+    const from = (account !== undefined ? accounts.find(each => each.name === account) : undefined) ?? accounts.find(each => each.active)
+    if (!from?.spent) return null
+    const instead = accounts.find(each => each !== from && !each.spent && !each.unread && !each.unusable)
+    return { account: from.name, label: from.label, until: from.spent.until, ...(instead && { instead: { name: instead.name, label: instead.label } }) }
   }
 
   // ── Back at the reset ──
 
   /**
-   * A limit moved `thread`: where it goes back to at the reset. A second move keeps the first way back, the place it
-   * started on, with where it is now; its reset is that place's.
+   * The person moved `thread` off a place at its limit: where it may go back to once that place has room. A second move
+   * keeps the first way back, the place it started on, with where it is now. Nothing takes it back by itself
+   * (`docs/multiple-accounts.md`): its composer offers it ("Back to personal") between turns.
    */
   private keepBack(thread: string, back: FinBack): void {
     const store = this.store()
     if (!store) return
     const kept = store.finTurn(thread)?.back
-    const next = kept ? { ...kept, to: back.to } : back
-    store.setFinBack(thread, next)
-    this.armBack(thread, next.until)
-  }
-
-  private armBack(thread: string, until: number): void {
-    const before = this.backs.get(thread)
-    if (before !== undefined && before !== "due") clearTimeout(before)
-    const timer = setTimeout(() => {
-      this.backs.set(thread, "due")
-      void this.goBack(thread)
-    }, Math.min(Math.max(until - this.now(), 1), LONGEST_TIMER_MS))
-    timer.unref()
-    this.backs.set(thread, timer)
+    store.setFinBack(thread, kept ? { ...kept, to: back.to } : back)
   }
 
   private dropBack(thread: string, why: string): void {
-    const timer = this.backs.get(thread)
-    if (timer !== undefined && timer !== "due") clearTimeout(timer)
-    this.backs.delete(thread)
     this.store()?.setFinBack(thread, undefined)
     hostLog("agents", "a Thread stays where its limit sent it", { thread, why })
   }
 
-  /** A turn ended: a Thread whose reset passed while it ran goes back now, between turns. */
-  private backAtBoundary(conversation: string): void {
-    const thread = this.store()?.journalPlacement(conversation)?.thread
-    if (thread && this.backs.get(thread) === "due") void this.goBack(thread)
-  }
-
   /**
-   * Whether `thread` can go back where its limit moved it from, now: its reset passed, it's between turns, still where
-   * the limit sent it (anywhere else, the person moved it since), and that place has room. A finished Fin stays where
-   * it ended. Undefined while it can't yet; a reason the way back is gone is said by dropping it.
+   * Whether `thread` can go back where its limit moved it from, now: between turns, still where the limit sent it
+   * (anywhere else, the person moved it since), and that place has room: its reset passed and its reading isn't at its
+   * limit again, or, with no reset known, its reading shows room. A finished Fin stays where it ended. Undefined while
+   * it can't yet; a reason the way back is gone is said by dropping it.
    */
   private async backNow(thread: string): Promise<{ back: FinBack; conversation: string; edge?: ThreadParent } | undefined> {
     const store = this.store()
     const moves = this.moves
     const back = store?.finTurn(thread)?.back
     if (!store || !moves || !back || this.stopped) return undefined
-    if (back.until > this.now()) {
-      this.armBack(thread, back.until)
-      return undefined
-    }
     const edge = store.edges().of(thread)
     if (edge && (edge.closedAt !== undefined || closedFinished(edge))) return void this.dropBack(thread, "it finished")
     const conversation = this.conversationOf(thread)
@@ -6562,29 +6472,21 @@ export class Agents implements AgentOperations, ConversationChildren {
     const [harness, account] = back.to.split(/[:@]/)
     const pinned = this.deps.live.pinnedAccount(conversation, session.harness)
     if (session.harness !== harness || (back.to.includes(":") && pinned !== undefined && pinned !== account)) return void this.dropBack(thread, "the person moved it since")
-    if (this.inTurn(conversation)) return undefined
+    if (back.until > this.now() || this.inTurn(conversation)) return undefined
     const accounts = await moves.accounts(back.harness, back.account, true)
     const there = accounts.find((each) => each.name === back.account) ?? accounts.find((each) => each.active)
-    // A reading whose reset has passed is the reset; one at its limit again with a later reset waits for that one,
-    // and one naming no reset is looked at again at the next turn's end.
-    const spent = there?.spent ?? (back.account === undefined ? await this.limitOf(back.harness) : undefined)
+    // A reading at its limit again waits for its reset; one naming none, or one that can't be read, for a reading with room.
+    const spent = there ? there.spent : await this.limitOf(back.harness)
     if (spent && (spent.until === null || spent.until > this.now())) {
-      if (spent.until === null) return undefined
-      store.setFinBack(thread, { ...back, until: spent.until })
-      this.armBack(thread, spent.until)
+      if (spent.until !== null) store.setFinBack(thread, { ...back, until: spent.until })
       return undefined
     }
+    if (there?.unread) return undefined
     return { back, conversation, ...(edge && { edge }) }
   }
 
-  /** At the reset, at a turn boundary: back where the limit moved it from when the person chose continue; else it's offered (`backPlace`). */
-  private async goBack(thread: string): Promise<void> {
-    const ready = await this.backNow(thread)
-    if (!ready || this.moves?.runOut() !== "continue") return
-    await this.moveBack(thread, ready, { kind: "service", name: "auto-continue" })
-  }
-
-  private async moveBack(thread: string, { back, conversation, edge }: { back: FinBack; conversation: string; edge?: ThreadParent }, actor: Actor | undefined): Promise<boolean> {
+  /** The person's click back: the Thread goes where its limit moved it from, and its transcript says "Back on personal". */
+  private async moveBack(thread: string, { back, conversation, edge }: { back: FinBack; conversation: string; edge?: ThreadParent }): Promise<boolean> {
     const key = `back:${thread}`
     if (this.moving.has(key)) return false
     this.moving.add(key)
@@ -6595,24 +6497,22 @@ export class Agents implements AgentOperations, ConversationChildren {
       const to: ThreadTarget = { harness: back.harness, ...(back.account && { account: back.account }), ...(back.model && { tuning: { model: back.model } }), ...(mode && { modeId: mode.id }) }
       const mark = this.deps.live.stopMark(conversation)
       const id = namedUuid(`back:${thread}:${back.until}`)
-      const auto = actor?.kind === "service"
-      const decided = () => !this.inTurn(conversation) && (!auto || this.deps.live.stopMark(conversation) === mark)
-      const snapshot = await this.deps.continueOn(conversation, { kind: "move", move: { id, to, ...(auto && { unlessStopped: true as const }) } }, actor, decided)
+      const decided = () => !this.inTurn(conversation) && this.deps.live.stopMark(conversation) === mark
+      const snapshot = await this.deps.continueOn(conversation, { kind: "move", move: { id, to } }, undefined, decided)
       if (!snapshot || this.stopped) return false
       const switching = snapshot.control?.transfers.some((transfer) => transfer.input.id === id && unsettled(transfer))
       const settled = switching ? await this.deps.live.switchSettled(id) : undefined
       if (this.stopped || (settled && settled.state.kind !== "accepted")) return false
-      this.backs.delete(thread)
       const store = this.store()!
       store.setFinBack(thread, undefined)
-      this.deps.live.recordNote(conversation, `Back on ${back.words}`, "its limit reset", true)
+      this.deps.live.recordNote(conversation, `Back on ${back.words}`, "it has room again", true)
       if (edge) {
         const rerouted = store.rerouteEdge(edge.child, undefined) ?? edge
-        this.movedNotes.set(edge.parent, [...(this.movedNotes.get(edge.parent) ?? []), `"${edge.name}" is back on ${back.words}: its limit reset.`])
+        this.movedNotes.set(edge.parent, [...(this.movedNotes.get(edge.parent) ?? []), `"${edge.name}" is back on ${back.words}: it has room again.`])
         this.forget(edge.parent)
         this.childMoved(rerouted, false)
       }
-      hostLog("agents", "a Thread went back where its limit moved it from", { thread, to: back.harness, by: actor?.kind ?? "person" })
+      hostLog("agents", "a Thread went back where its limit moved it from", { thread, to: back.harness })
       return true
     } catch (error) {
       hostWarn("agents", "a Thread couldn't go back after its limit reset; it stays", { thread, error: errorMessage({ error }) })
@@ -6622,20 +6522,23 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
   }
 
-  /** Where a Thread under wait or ask can go back to now that its plan reset, for its composer's line; none under continue, which goes by itself. */
+  /**
+   * Where a Thread the person moved off a limit can go back to, for its composer's line ("Back to personal"): with the
+   * time it's due, which once passed means the place has room now. Under every setting: nothing goes back by itself.
+   */
   async backPlace(conversation: string): Promise<{ label: string; at: number } | undefined> {
     const thread = this.store()?.journalPlacement(conversation)?.thread
     const back = thread ? this.store()!.finTurn(thread)?.back : undefined
-    if (!thread || !back || this.moves?.runOut() === "continue") return undefined
+    if (!thread || !back) return undefined
     if (back.until > this.now()) return { label: back.words, at: back.until }
     return (await this.backNow(thread)) ? { label: back.words, at: back.until } : undefined
   }
 
-  /** The person's "Back to Claude": the same checks as Mako's own, made again now. */
+  /** The person's "Back to Claude": `backNow`'s checks, made again now. */
   async goBackNow(conversation: string): Promise<boolean> {
     const thread = this.store()?.journalPlacement(conversation)?.thread
     const ready = thread ? await this.backNow(thread) : undefined
-    return thread && ready ? this.moveBack(thread, ready, undefined) : false
+    return thread && ready ? this.moveBack(thread, ready) : false
   }
 
   /**
@@ -10446,6 +10349,40 @@ const CLOUD_CLOSED = {
 } as const
 
 /** A start as its caller asked it, without the reason only Mako fills in. */
+/** A Thread's places from a limit as `placesFor` reads them: each with its words, its target and its way back. */
+interface HeldPlaces {
+  harness: string
+  label: string
+  from?: FallbackAccount
+  until?: number
+  places: { step: FallbackStep; label: string; words: MovedWords; back: FinBack; target(): Promise<ThreadTarget> }[]
+}
+
+/** The places as the wire says them (`LimitPlaces`). */
+function placesWords(found: HeldPlaces): LimitPlaces {
+  return {
+    harness: found.harness, ...(found.from && { from: found.from.label }), ...(found.until !== undefined && { until: found.until }),
+    places: found.places.map(({ step, label }) => ({ place: stepKey(step), label, why: step.why, harness: step.harness, ...(step.why === "account" && { account: step.account }) })),
+  }
+}
+
+/**
+ * A click at a limit in the Thread's words: "Switched to work" and why, "personal is out until 5:00 PM", for another
+ * account of the same harness; a move elsewhere keeps its "Moved to Codex" words (`movedWords`).
+ */
+function switchedWords(move: FinMove, label: (harness: string) => string, now: number): MovedWords {
+  const words = movedWords(move, label, now)
+  if (move.step.why !== "account" || move.step.harness !== move.from.harness) return words
+  const out = move.until === undefined ? "is out of usage" : `is out until ${resetWords(move.until, now)}`
+  return { to: `Switched to ${move.step.label}`, why: `${move.from.account ?? `${label(move.from.harness)}'s account`} ${out}` }
+}
+
+/** What "Back to …" names: the account it left on its harness, or the harness it left. */
+function backWords(step: FallbackStep, harness: string, from: FallbackAccount | undefined, label: (harness: string) => string): string {
+  if (!from || step.why === "harness") return label(harness)
+  return step.why === "account" ? from.label : `${label(harness)} (${from.label})`
+}
+
 function withoutPlacedBecause(input: AgentsStartInput): AgentsStartInput {
   if (input.placedBecause === undefined) return input
   const asked = { ...input }

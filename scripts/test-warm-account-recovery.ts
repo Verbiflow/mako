@@ -106,6 +106,9 @@ try {
       await host.accounts.select(provider, "one")
       await owner.start(provider, root, { conversationId: id })
       await until(() => owner.snapshot(id)?.session.status === "ready")
+      // A Thread from before a new Thread's binding kept the account it started on follows the selection: this is
+      // about that Thread. One started now is pinned and stays put (`docs/multiple-accounts.md`).
+      for (const binding of owner.snapshot(id)!.control!.bindings) delete binding.account
       await input("seed")
       await host.accounts.select(provider, "two")
       const second = await input("after selection")

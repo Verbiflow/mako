@@ -487,6 +487,41 @@ export const LimitNoticeChoiceSchema = z.lazy(() => z.object({
 /** @wire z.object({ notice: z.string().min(1).max(600), place: z.string().min(1).max(1200), waits: z.array(z.object({ thread: z.string().uuid(), request: z.string().uuid() })).min(1).max(64) }) */
 export type LimitNoticeChoice = z.infer<typeof LimitNoticeChoiceSchema>
 
+/**
+ * A place the person can click to from a limit (`Agents.limitPlaces`): another account of the harness ("work"), a model
+ * connection's model on it, or their next harness. `place` is what a click names (`stepKey`): `LimitNoticeChoice.place`
+ * for a tree's notice, `agentsContinueAt`'s for a Thread.
+ */
+export interface LimitPlace {
+  place: string
+  /** As a button says it after "Continue on": "work", "Claude Code (work)", "Router on Claude Code", "Codex". */
+  label: string
+  why: "account" | "connection" | "harness"
+  harness: string
+  /** For `why: "account"`: the account's name in Settings. */
+  account?: string
+}
+
+/** What a limit holds and where the person can click to from it, best first (`fallbackOrder`); Mako moves nothing by itself. */
+export interface LimitPlaces {
+  harness: string
+  /** The account that's out, as the person reads it; absent where the harness lists none. */
+  from?: string
+  /** When it resets, where that's known. */
+  until?: number
+  places: LimitPlace[]
+  /** A tree's notice: each Fin waiting on it, for "Continue on work" one at a time (one `waits` entry) or "Switch all" (every one). */
+  waits?: { thread: string; request: string; name: string }[]
+}
+
+/** Before a message goes: `account` of a harness is out of usage, until when (`null`: no reset known), and one with room. */
+export interface AccountRoom {
+  account: string
+  label: string
+  until: number | null
+  instead?: { name: string; label: string }
+}
+
 
 /**
  * The edge: one row of `thread_parents`, keyed by the child Thread, written

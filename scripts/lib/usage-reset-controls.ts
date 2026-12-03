@@ -49,10 +49,8 @@ export async function usageResetControls(root: string): Promise<void> {
         assert.equal(continuation.status, "held")
         assert.equal(continuation.retry?.until, reset)
         assert.equal(continuation.retry.at, reset + RESET_MARGIN_MS)
-        if (moving !== "off") {
-          await until(() => world.store.finTurn(start.child!)?.handled.includes(continuation.id) === true, "the exhausted fallback decision settled")
-          assert.equal(world.store.edges().of(start.child!)?.closedAt, undefined, "exhausted fallback retains the reset wait, not a Stop")
-        }
+        // Nothing moves it by itself, whatever the setting (`docs/multiple-accounts.md`): the wait stands, not a Stop.
+        if (moving !== "off") assert.equal(world.store.edges().of(start.child!)?.closedAt, undefined, "a limit with nowhere to go retains the reset wait, not a Stop")
         world.live.observe({ type: "live-session", session: { ...snapshot().session, status: "ready" } })
         assert.equal(snapshot().requests.filter(request => request.continues?.requestId === cut.request).length, 1, "a duplicate terminal event cannot duplicate the continuation")
         const later = await world.agents.send(apex.caller, { to: "worker", text: "Queued during limit", clientKey: "later" })

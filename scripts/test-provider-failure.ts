@@ -130,7 +130,7 @@ for (const kind of PROVIDER_FAILURE_KINDS) {
   assert.ok(described.title.length > 0 && described.guidance.length > 0, kind)
   assert.ok(!/The provider/.test(described.title), `${kind} names the provider it was given`)
 }
-assert.match(describeProviderFailure("transcript-rejected", "OpenCode").guidance, /new OpenCode thread/)
+assert.match(describeProviderFailure("transcript-rejected", "OpenCode").guidance, /Continue with history goes on in a new OpenCode session handed this whole conversation/)
 
 // A start that failed for no classifiable reason while reopening is Mako's
 // failure to resume; a recognisable cause keeps its own kind either way.

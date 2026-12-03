@@ -75,7 +75,7 @@ async function shoot() {
   }
   const reading = () => evaluate("import('/src/state/fin-defaults.ts').then(({ finDefaultsStore }) => { const r = finDefaultsStore.get().reading; return r && { onRunOut: r.onRunOut, chosen: r.onRunOutChosen ?? false } })")
   // Nothing chosen yet, as on a first run after an upgrade: the mock's reading without the choice.
-  const unchosen = "import('/src/state/fin-defaults.ts').then(({ finDefaultsStore }) => { const r = finDefaultsStore.get().reading; const next = { ...r, onRunOut: 'continue' }; delete next.onRunOutChosen; finDefaultsStore.set({ reading: next }); return true })"
+  const unchosen = "import('/src/state/fin-defaults.ts').then(({ finDefaultsStore }) => { const r = finDefaultsStore.get().reading; const next = { ...r, onRunOut: 'ask' }; delete next.onRunOutChosen; finDefaultsStore.set({ reading: next }); return true })"
   const signedIn = "import('/src/state/providers.ts').then(({ providerStore }) => Object.values(providerStore.get().profiles).filter((p) => p.available && !p.signInRequired && !p.pending).length)"
 
   for (const theme of ["dark", "light"]) {
@@ -90,8 +90,8 @@ async function shoot() {
     await until("import('/src/state/fin-defaults.ts').then(({ finDefaultsStore }) => Boolean(finDefaultsStore.get().reading))", "the reading")
     await evaluate(unchosen)
     await pause(800)
-    assert.equal(await evaluate("Boolean(document.querySelector('[role=dialog]'))"), false, "unchosen: no question, continue applies")
-    assert.deepEqual(await reading(), { onRunOut: "continue", chosen: false }, "continue in effect until the person picks another in Settings")
+    assert.equal(await evaluate("Boolean(document.querySelector('[role=dialog]'))"), false, "unchosen: no question, ask applies")
+    assert.deepEqual(await reading(), { onRunOut: "ask", chosen: false }, "ask in effect until the person picks another in Settings")
     await page.reload()
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk again")
     await pause(800)
@@ -129,7 +129,7 @@ async function shoot() {
     await evaluate("window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'models' })); true")
     await until("Boolean(document.querySelector('[data-run-out]')) && document.querySelectorAll('[data-model-row]').length > 0", "Settings › Models")
     await evaluate("document.querySelector('[data-run-out]').scrollIntoView({ block: 'center' }); true")
-    assert.match(await text("[data-run-out]"), /When a model runs out.*Continue with the next Wait for the reset Ask me/)
+    assert.match(await text("[data-run-out]"), /When a model runs out.*Ask me Wait for the reset/)
     assert.equal(await evaluate("document.querySelectorAll('[data-fin-move-on-limit]').length"), 0, "the old switch is gone")
     await evaluate("[...document.querySelectorAll('[data-run-out] button')].find((b) => b.innerText === 'Ask me').click(); true")
     await until("document.querySelector('[data-run-out]').dataset.runOut === 'ask'", "ask chosen")

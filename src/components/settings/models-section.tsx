@@ -42,7 +42,7 @@ export function ModelsSection() {
         <div>
           <h3 id="your-models" className="text-ui font-medium">Your models</h3>
           <p className="mt-0.5 text-label text-muted-foreground">
-            The order Mako picks them in, and where work goes next when one runs out. Drag to reorder. The first five
+            The order Mako picks them in, and what a limit offers you next. Drag to reorder. The first five
             are ⌃⌘1–5 in the composer.
           </p>
         </div>
