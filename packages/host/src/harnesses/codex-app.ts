@@ -362,7 +362,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
       // open: that one lets go of the thread first, and takes it back if this one doesn't open it.
       const holder = options.resume && !options.fork ? holderOf(options.resume, id) : undefined
       const released = holder ? await trace.step("session-resume", () => releaseThread(holder, options.resume!)) : false
-      const response = await openThread(live, watch, trace, options.resume, options.fork).catch((error: unknown) => {
+      const response = await openThread(live, watch, trace, options.resume, options.fork).catch((error: Error) => {
         if (released && holder) void retakeThread(holder, options.resume!)
         throw error
       })
@@ -746,7 +746,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
       clearTimeout(timer)
       holder.threadClosed?.delete(threadId)
     }
-    await codexAppClose(holder.id).catch((error: unknown) => hostWarn("codex", "the process holding a thread didn't close for another account's", { thread: threadId, error: errorMessage({ error }) }))
+    await codexAppClose(holder.id).catch((error: Error) => hostWarn("codex", "the process holding a thread didn't close for another account's", { thread: threadId, error: errorMessage({ error }) }))
     return false
   }
 
@@ -759,7 +759,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
       codexMcpConfig(holder.mcpSnapshot, holder.makoServers),
       { ...codexRoutingConfig(holder.id, holder.nativeRouting), ...codexCallsConfig(holder.id, holder.callGate) }
     )
-    await rpcRequest(holder, "thread/resume", { threadId, cwd: holder.cwd, excludeTurns: true, ...tuning }).catch((error: unknown) => {
+    await rpcRequest(holder, "thread/resume", { threadId, cwd: holder.cwd, excludeTurns: true, ...tuning }).catch((error: Error) => {
       hostWarn("codex", "a thread let go for a switch that didn't happen couldn't be taken back; its next message reopens it", { thread: threadId, error: errorMessage({ error }) })
     })
   }

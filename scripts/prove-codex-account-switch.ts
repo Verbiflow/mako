@@ -75,6 +75,7 @@ function chatGptAuth(account: string, email: string): string {
 }
 
 const Thread = z.object({ thread: z.object({ id: z.string(), path: z.string().nullish() }).loose() }).loose()
+// SAFETY: capture and the launch environment start no discovery process; nothing here reads this.
 const NoDiscovery = {} as DiscoveryProcesses
 
 interface AppServer {
@@ -296,7 +297,7 @@ async function proveRefresh(processes: number): Promise<JsonObject> {
       for (let index = 0; index < processes; index++) servers.push(await appServer(env, sandbox.project))
       const threads = await Promise.all(servers.map(async (server) => Thread.parse(await server.peer.call("thread/start", { cwd: sandbox.project, model: "gpt-5.5", config: codexInteractiveConfig() })).thread.id))
       const turns = await Promise.all(servers.map((server, index) => turn(server, threads[index]!, `Turn ${index + 1}.`)))
-      const stored = JSON.parse(await readFile(join(env.CODEX_HOME!, "auth.json"), "utf8")) as { tokens?: { refresh_token?: string } }
+      const stored = z.object({ tokens: z.object({ refresh_token: z.string().optional() }).loose().optional() }).loose().parse(JSON.parse(await readFile(join(env.CODEX_HOME!, "auth.json"), "utf8")))
       // A later turn in each, past the refresh: whether the one that lost still runs.
       const after = await Promise.all(servers.map((server, index) => turn(server, threads[index]!, "Again.")))
       return {
@@ -326,7 +327,9 @@ if (args.includes("refresh")) {
 }
 
 const results: Finding[] = []
-for (const home of homes.length ? homes : ["fresh", "used"] as const)
-  for (const hold of holds.length ? holds : ["held", "released"] as const)
-    results.push(await prove(home as "fresh" | "used", hold as "held" | "released"))
+const Home = z.enum(["fresh", "used"])
+const Hold = z.enum(["held", "released"])
+for (const home of homes.length ? homes.map((home) => Home.parse(home)) : Home.options)
+  for (const hold of holds.length ? holds.map((hold) => Hold.parse(hold)) : Hold.options)
+    results.push(await prove(home, hold))
 for (const result of results) console.log(JSON.stringify(result, null, 2))

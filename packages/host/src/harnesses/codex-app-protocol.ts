@@ -57,6 +57,8 @@ const LoadedThreadsSchema = z.object({
   nextCursor: z.string().nullish(),
 })
 const UnsubscribeSchema = z.object({ status: z.enum(["notLoaded", "notSubscribed", "unsubscribed"]) })
+/** Codex unloaded a thread (`thread/closed`): one a process let go of for another account's waits on it (`releaseThread`). */
+const ThreadClosedSchema = z.object({ threadId: z.string() }).loose()
 
 export { CodexDecoder } from "./codex/decoder.js"
 
@@ -105,8 +107,8 @@ function processLine(context: ProtocolContext, line: string): void {
     return
   }
   if (message.method === "thread/closed" && context.threadClosed?.size) {
-    const thread = message.params.threadId
-    if (typeof thread === "string") context.threadClosed.get(thread)?.()
+    const closed = ThreadClosedSchema.safeParse(message.params)
+    if (closed.success) context.threadClosed.get(closed.data.threadId)?.()
   }
   if (context.sides?.route(message.method, message.params, message.kind === "request" ? message.id : undefined)) return
   if (message.kind === "request") {
