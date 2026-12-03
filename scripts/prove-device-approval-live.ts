@@ -9,15 +9,21 @@ import "./lib/scratch-git.mjs"
 // always. Each answer must reach the model as what it is. The device's own JS evaluation is the one stand-in: the
 // program runs in this process, with the real SDK, instead of the computer runtime.
 //
-//   npx tsgo -b packages/host && npm run device:approval-live -- [harness ...]
+//   npx tsgo -b packages/host && npm run device:approval-live -- [harness ...] [--evidence <file>]
 //
-// It runs the builds the host would find (`CODEX_EXECUTABLE`, `OPENCODE_BIN_PATH`, `DEVIN_CLI_PATH`, or first on
-// `PATH` for Grok and agy). Cursor's model sits behind Cursor's service, so Cursor is proven at its boundary: an MCP
-// client calls the servers its adapter hands Cursor's agent, as that agent does (`cursorBoundary`).
+// It runs Mako's pinned builds, never an install of the person's: each is downloaded as Settings installs it
+// (`PinnedBuilds`, held to the manifest's sha256) into a scratch home's `.mako/harness-builds`, named by
+// `MAKO_HARNESS_BUILDS` (`MAKO_APPROVAL_BUILDS` keeps that home between runs), with `PATH` holding only Node and the
+// system's folders and no `*_EXECUTABLE` override; every harness must resolve inside that folder (`isPinnedBuild`),
+// Claude to the SDK's own bundled build, as a host runs it. Cursor's model sits behind Cursor's service, so Cursor is
+// proven at its boundary: an MCP client calls the servers its adapter hands Cursor's agent, as that agent does
+// (`cursorBoundary`).
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdir, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import { controlClient } from "@mako/control/control"
@@ -28,6 +34,15 @@ import { DeviceTrustHost } from "@mako/host/control/device-trust"
 import { RemoteCallerSchema, RemoteControl, RemoteControlHost, type AccountDevice, type RemoteSessions } from "@mako/host/control/remote-control"
 import { registerThreadTools } from "@mako/host/conversations/thread-move-tool"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
+import { agyExecutable } from "@mako/host/harnesses/antigravity/executable"
+import { claudeRuntime } from "@mako/host/harnesses/claude/runtime"
+import { CLAUDE_VERSIONS } from "@mako/host/harnesses/claude/versions"
+import { codexExecutableCandidates } from "@mako/host/harnesses/codex/executable"
+import { devinExecutable } from "@mako/host/harnesses/devin/executable"
+import { grokExecutable } from "@mako/host/harnesses/grok/executable"
+import { HARNESS_BUILDS } from "@mako/host/harnesses/harness-builds"
+import { openCodeExecutable } from "@mako/host/harnesses/opencode/installation"
+import { HARNESS_BUILDS_VARIABLE, isPinnedBuild, PinnedBuilds } from "@mako/host/harnesses/pinned-builds"
 import { startConversationMcp, type ToolGrant } from "@mako/host/tools/conversation-mcp"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -69,6 +84,8 @@ type Step = { id: string; cmd: string; plan: Plan; expect: RegExp; asks: boolean
 
 interface Run {
   harness: string
+  /** The build that ran: Mako's pinned copy (or Claude's bundled one), its version and what it says of itself. */
+  build: string
   results: Record<string, boolean>
   /** What each card showed, by step: the command, folder and reason as the person saw them. */
   cards: string[]
@@ -77,9 +94,16 @@ interface Run {
 }
 
 const ANSWERED_WORDS = /the person on studio allowed it/
+/** The scripted model's program: the device, the command and its reason. */
+const ProgramSchema = z.tuple([z.string(), z.string(), z.string()])
+const CommandSchema = z.record(z.string(), z.json())
+/** The wait's input as the agent sends it: what this proof reads of it. */
+const WaitInputSchema = z.object({ on: z.array(z.object({ device: z.string(), ask: z.string() })).min(1) }).loose()
+/** A Cursor-boundary call's server and tool. */
+const BoundaryCallSchema = z.tuple([z.enum(["mako", "mako-computer"]), z.string()])
 
 async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandbox): Promise<Run> {
-  const run: Run = { harness, results: {}, cards: [], woke: false, failures: [] }
+  const run: Run = { harness, build: builds.get(harness) ?? "", results: {}, cards: [], woke: false, failures: [] }
   const marker = randomUUID().slice(0, 8)
   const folder = join(sandbox.root, "studio")
   const access = new DeviceAccess(folder)
@@ -105,30 +129,29 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
   const remote = new RemoteControl({
     devices: async () => ({ devices, current: "here-id" }),
     // The account's relay, in memory: the call arrives as the account's own for a cloud Thread.
-    call: async (_device, _channel, args, signal) => studio.run("cloud:t-proof", RemoteCallerSchema.parse(args[0]), z.record(z.string(), z.json()).parse(args[1]), signal),
+    call: async (_device, _channel, args, signal) => studio.run("cloud:t-proof", RemoteCallerSchema.parse(args[0]), CommandSchema.parse(args[1]), signal),
     caller: () => ({ thread: "t-proof", label: "Seed the shop", tier: "ask" }),
     dataDir: () => join(sandbox.root, "data"),
   })
   const id = randomUUID()
-  // The js tool's program, run with the real control SDK against the real caller; its answer or error is the tool's.
-  const control = async (_binding: string, operation: { method: string; code?: unknown }, signal: AbortSignal): Promise<JsonValue> => {
+  // The js tool's program, the one the scripted model writes (`d.run({cmd, reason})`), run with the real control SDK
+  // against the real caller; its answer or error is the tool's.
+  const control = async (_binding: string, operation: { method: string; code?: string }, signal: AbortSignal): Promise<JsonValue> => {
     const client = controlClient(async (action, args): Promise<JsonValue> => {
-      if (action === "device") return remote.call(id, String(args.device), z.record(z.string(), z.json()).parse(args.command), signal)
-      if (action === "devices") return remote.list().then((listed) => listed.map((each) => ({ ...each })))
+      if (action === "device") return remote.call(id, String(args.device), CommandSchema.parse(args.command), signal)
       throw new Error(`The proof's stand-in runs only device calls, not ${action}.`)
     })
-    // SAFETY: AsyncFunction's constructor makes an async function of a program's text: here the scripted model's own, below.
-    const program = new (Object.getPrototypeOf(async () => {}).constructor as new (...args: string[]) => (control: unknown) => Promise<unknown>)("control", String(operation.code))
-    const value = await program(client)
+    const program = ProgramSchema.parse(JSON.parse(`[${/control\.device\(("[^"]+")\)\.run\(\{ cmd: ("(?:[^"\\]|\\.)*"), reason: ("(?:[^"\\]|\\.)*") \}\)/.exec(operation.code ?? "")?.slice(1).join(",") ?? ""}]`))
+    const value = await client.device(program[0]).run({ cmd: program[1], reason: program[2] })
     return { content: [{ type: "text", text: JSON.stringify(value) }] }
   }
-  let waited: JsonObject | undefined
+  let armed = false
   const servers = await startConversationMcp({ authorizeAgent: () => {} }, (binding, operation, signal) => control(binding, operation, signal), [(server) => registerThreadTools(server, {
     caller: () => ({ kind: "agent", session: id }),
     invoke: async (channel, args) => {
       if (channel !== "mako:turn-wait") return { refused: "unavailable", why: "Only wait answers in this proof." }
-      const input = z.object({ on: z.array(z.object({ device: z.string(), ask: z.string() })).min(1) }).loose().parse(args[1])
-      waited = input
+      const input = WaitInputSchema.parse(args[1])
+      armed = true
       const item = input.on[0]!
       const watching = await remote.watchAsk(id, item.device, item.ask, (words) => {
         run.woke = ANSWERED_WORDS.test(words)
@@ -183,7 +206,7 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     }
     if (done && "wait" in done) {
       // Armed; the person answers now, and the wait hears it on its next read.
-      run.results.wait = waited !== undefined && /armed|End your turn/.test(body)
+      run.results.wait = armed && /armed|End your turn/.test(body)
       if (askId) await trust.act({ kind: "answer", ask: askId, answer: "once" })
       for (let tries = 0; tries < 150 && !run.woke; tries += 1) await delay(100)
     }
@@ -222,7 +245,8 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     await servers.close?.()
     return finish()
   }
-  const env: NodeJS.ProcessEnv = { ...sandbox.env }
+  // Mako's copies, named as a host names them; the sandbox keeps no MAKO_ variable of this shell's, so it's set again.
+  const env: NodeJS.ProcessEnv = { ...sandbox.env, [HARNESS_BUILDS_VARIABLE]: store }
   let close: () => Promise<void>
   if (harness === "antigravity") {
     const model = await scriptedModel({ reply })
@@ -285,13 +309,49 @@ async function cursorBoundary(grant: ToolGrant, reply: (body: string) => Promise
     for (;;) {
       const asked = await reply(body)
       if (!asked.call) return
-      const [server, tool] = asked.call.name.split("/") as ["mako" | "mako-computer", string]
-      const answer = await clients[server].callTool({ name: tool, arguments: z.record(z.string(), z.json()).parse(asked.call.arguments) })
+      const [server, tool] = BoundaryCallSchema.parse(asked.call.name.split("/"))
+      const answer = await clients[server].callTool({ name: tool, arguments: "arguments" in asked.call ? asked.call.arguments : {} })
       body = JSON.stringify(answer)
     }
   } finally {
     await Promise.all(Object.values(clients).map((client) => client.close()))
   }
+}
+
+// Mako's pinned builds only: PATH holds Node and the system's folders, no executable is named by hand, and every
+// harness resolves into the scratch home's store.
+const store = join(process.env.MAKO_APPROVAL_BUILDS ?? join(tmpdir(), "mako-approval-builds"), "home", ".mako", "harness-builds")
+await mkdir(store, { recursive: true })
+process.env.PATH = `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`
+for (const name of Object.keys(process.env)) if (name.endsWith("_EXECUTABLE") || name === "OPENCODE_BIN_PATH" || name === "DEVIN_CLI_PATH") delete process.env[name]
+const pinnedEnv = { ...process.env, [HARNESS_BUILDS_VARIABLE]: store }
+/** Where each harness's own resolver finds its executable, as its driver launches it. */
+const RESOLVERS = new Map([
+  ["codex", (env: NodeJS.ProcessEnv) => codexExecutableCandidates(env)[0]],
+  ["grok", (env: NodeJS.ProcessEnv) => grokExecutable(env)],
+  ["opencode", (env: NodeJS.ProcessEnv) => openCodeExecutable(env)],
+  ["antigravity", (env: NodeJS.ProcessEnv) => agyExecutable(env)],
+  ["devin", (env: NodeJS.ProcessEnv) => devinExecutable(env)],
+])
+/** Each harness's build as the table names it. */
+const builds = new Map<string, string>()
+const placing = new PinnedBuilds({ root: store, progress: () => {} })
+for (const harness of harnesses) {
+  if (harness === "cursor") {
+    builds.set(harness, "none: its agent's MCP client at the boundary")
+    continue
+  }
+  if (harness === "claude") {
+    const runtime = claudeRuntime(pinnedEnv)
+    assert.equal(runtime?.kind, "bundled", `Claude runs the SDK's bundled build, not ${runtime?.executable}`)
+    builds.set(harness, `SDK-bundled ${CLAUDE_VERSIONS.bundled?.version}`)
+    continue
+  }
+  const placed = await placing.install(harness)
+  const resolved = RESOLVERS.get(harness)?.(pinnedEnv)
+  assert.ok(resolved && isPinnedBuild(resolved, pinnedEnv) && resolved === placed.executable, `${harness} resolves to Mako's copy, not ${resolved}`)
+  const says = execFileSync(placed.executable, ["--version"], { encoding: "utf8", env: pinnedEnv, timeout: 30_000 }).trim().split("\n").at(-1)
+  builds.set(harness, `pinned ${HARNESS_BUILDS.builds[harness]?.version} (says "${says}")`)
 }
 
 const drivers = sealedDrivers()
@@ -307,7 +367,7 @@ try {
     }
     const run = await sandboxed("mako-approval", harness, (sandbox) => prove(harness, driver, sandbox))
     runs.push(run)
-    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness}: ${Object.entries(run.results).map(([step, ok]) => `${step} ${ok ? "ok" : "NO"}`).join(", ")}; woke ${run.woke}; ${run.cards.length} cards${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
+    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} [${run.build}]: ${Object.entries(run.results).map(([step, ok]) => `${step} ${ok ? "ok" : "NO"}`).join(", ")}; woke ${run.woke}; ${run.cards.length} cards${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
   }
 } finally {
   for (const driver of drivers.values()) await driver.stop?.()
