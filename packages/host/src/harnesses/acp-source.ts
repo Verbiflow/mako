@@ -34,6 +34,11 @@ export interface AcpLaunchOptions {
   appPath: string
   /** Mako's data folder, for a launch that keeps files of Mako's own there. */
   dataRoot?: string
+  /**
+   * The folder Mako stages a prompt's attachments in (`stagedAttachmentsFolder`), outside the project: a source whose
+   * agent asks before it reads outside its folders grants reads of this folder alone, its harness's own way.
+   */
+  attachments?: string
   execPath: string
   resume?: string
   nativePath?: string
@@ -61,6 +66,11 @@ export interface AcpLaunch {
   accountVariables?: readonly string[]
   /** Shown in the conversation once the session is ready, such as the provider's own permission rules. */
   notices?: TranscriptEvent[]
+  /**
+   * This launch has no hook to answer the agent's calls as they're made, though its source's `layer.interception` is
+   * native: its instructions carry the refused routes as rules (`UNCHECKED_CALLS`), as for a harness with no hook.
+   */
+  callsUnchecked?: true
   /** `holdsWrites`: what this launch's `holdsWrites` answered, for a config that installs its hook to match. */
   prepareMcp?(servers: readonly McpServer[], env: NodeJS.ProcessEnv, holdsWrites?: boolean): Promise<() => Promise<void>>
   /**
@@ -240,6 +250,12 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
    * prompt's words instead (`acpPromptBlocks`).
    */
   linksRead?: { reads: "text"; verified: string }
+  /**
+   * For an agent that asks before reading outside its folders and takes no rule for a folder at launch: Mako answers
+   * its read of a file it staged for the prompt (`stagedReadOption`), each of the call's locations in that folder, so
+   * the person isn't asked for a file they attached. `verified` is the run that showed the ask.
+   */
+  stagedReads?: { verified: string }
   /** Provider evidence of background commands, and how Stop ends them. Required when Stop ends background work. */
   observeBackground?(): AcpBackgroundObserver
   /**

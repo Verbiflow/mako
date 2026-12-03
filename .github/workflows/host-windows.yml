@@ -57,6 +57,11 @@ on:
       - packages/git/src/run.ts
       - scripts/test-runtime-response.ts
       - scripts/test-host-paths.ts
+      - packages/host/src/harnesses/antigravity/hooks.ts
+      - packages/host/src/harnesses/antigravity/acp.ts
+      - packages/host/src/harnesses/call-gate.ts
+      - scripts/test-antigravity-hooks.ts
+      - scripts/prove-antigravity-hooks-live.ts
       - package.json
       - package-lock.json
 
@@ -106,6 +111,12 @@ jobs:
       - name: A Thread's app run, started, found, named as its port's owner and stopped with its tree
         if: success() || failure()
         run: npx tsx scripts/windows-host/prove-thread-app.ts
+      - name: Mako's hooks for agy, its batch file run by cmd /c as agy runs it, against Mako's conversation server
+        if: success() || failure()
+        run: npx tsx --tsconfig tsconfig.scripts.json scripts/test-antigravity-hooks.ts
+      - name: Mako's hooks on Mako's pinned agy for Windows, against the scripted model
+        if: success() || failure()
+        run: npx tsx --tsconfig tsconfig.scripts.json scripts/prove-antigravity-hooks-live.ts
       - name: The host, its clients, a conversation and a terminal
         if: success() || failure()
         run: node scripts/windows-host/prove.mjs --evidence "${{ runner.temp }}/evidence"

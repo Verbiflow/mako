@@ -43,7 +43,7 @@ import { closeProviderProcess, endProviderProcess, providerProcessGone, spawnPro
 import { CommandGroups } from "../base/command-groups.js"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { acpPromptBlocks } from "./acp-prompt.js"
+import { acpPromptBlocks, stagedReadOption } from "./acp-prompt.js"
 import { acpReadable, acpWritable, inWireOrder, screenSessionUpdates, type LossySessionUpdate, type RefusedSessionUpdate } from "./acp-stream.js"
 import type {
   Client,
@@ -68,7 +68,7 @@ import { ProviderStartupWatch, stderrDetail } from "./provider-startup.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { acpLayer } from "./acp-layer.js"
 import { applyLayerEnvironment, layerOf } from "./mako-layer.js"
-import { instructionText } from "../contracts/mako-layer.js"
+import { instructionText, type LayerCapabilities } from "../contracts/mako-layer.js"
 import { carriedBlocks } from "../contracts/primer.js"
 import { bindProviderPid } from "../base/provider-children.js"
 import { errorMessage } from "../base/error-message.js"
@@ -83,7 +83,7 @@ import { AcpStallWatch } from "./acp-stall.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
 import { deliverDecoded } from "../contracts/native-decoding.js"
 import { normalizeAcpOptions } from "@mako/sessions/model-catalog"
-import type { AcpBackgroundObserver, AcpBackgroundReport, AcpNotificationDecoding, AcpProviderTurnCause, AcpSidePeer, AcpTuning, ProviderAcpSource } from "./acp-source.js"
+import type { AcpBackgroundObserver, AcpBackgroundReport, AcpLaunch, AcpNotificationDecoding, AcpProviderTurnCause, AcpSidePeer, AcpTuning, ProviderAcpSource } from "./acp-source.js"
 import type { DiscoveryProcesses } from "./discovery-process.js"
 import { historyOnly, SessionUsage, type UsageObservation } from "./session-usage.js"
 import { AcpModelWindow, acpNotificationUsage, acpUsageReading } from "./acp-usage.js"
@@ -277,6 +277,14 @@ function parseLoadedAcpSession(
 /** How long a cancelled request has to be answered before Mako sends the turn on regardless, or ends an agent that won't. */
 const STALL_CANCEL_WAIT_MS = 30_000
 
+/**
+ * What a launch can do of what its source declares: one with no hook to answer its calls (`AcpLaunch.callsUnchecked`)
+ * answers none of them as they're made, so its instructions carry the refused routes as rules (`carriedBlocks`).
+ */
+export function launchReach(layer: LayerCapabilities, launch: Pick<AcpLaunch, "callsUnchecked">): LayerCapabilities {
+  return launch.callsUnchecked ? { ...layer, interception: { kind: "fallback", via: "words", loses: "This launch has no hook: its calls run unchecked." } } : layer
+}
+
 /** Follows which of the session's calls are open: started, and neither completed nor failed. */
 function followCalls(live: Pick<Live, "openCalls">, update: SessionNotification["update"]): void {
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return
@@ -315,6 +323,8 @@ export interface AcpEngineDependencies {
   approvalRoot: string
   /** Mako's data folder (`HarnessContext.dataRoot`), for a launch that keeps files of Mako's own there. */
   dataRoot?: string
+  /** Where a prompt's attachments are staged (`stagedAttachmentsFolder`), for a launch that lets its agent read them unasked. */
+  attachments?: string
   /** Where streams go (`HarnessContext.streams`); without it none are written. */
   streams?: string
   /** Where calls that may write wait for their turn's checkpoint (`HarnessContext.writeHolds`). */
@@ -399,6 +409,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       cwd: workingDir,
       appPath: dependencies.appRoot,
       ...dependencies.dataRoot && { dataRoot: dependencies.dataRoot },
+      ...dependencies.attachments && { attachments: dependencies.attachments },
       execPath: process.execPath,
       resume: options.resume,
       nativePath: options.threadPath,
@@ -590,6 +601,12 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           native: await approvals?.identify(params).catch(() => undefined),
           sessionId: id,
           ...decoder.permission(params).request,
+        }
+        // A read of a file Mako staged for the prompt, where the agent's own rules can't allow its folder (`stagedReads`).
+        const staged = source.stagedReads ? stagedReadOption(dependencies.attachments, params.toolCall, params.options) : undefined
+        if (staged !== undefined) {
+          hostLog("acp", "allowed a read of a staged attachment", { harness, conversation: id })
+          return { outcome: { outcome: "selected" as const, optionId: staged } }
         }
         // A tier Mako makes true by answering (`AcpAccessPolicy.answered`) approves the call it covers without a card.
         const approved = acpAnsweredRequest(source.access, live.state.currentMode, request, params.toolCall.toolCallId)
@@ -841,9 +858,10 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.promptCapabilities = source.readsUnadvertised?.image ? { ...advertised, image: true } : advertised
       live.closesSession = Boolean(initialized.agentCapabilities?.sessionCapabilities?.close)
       // Mako's blocks go into the agent's own system prompt where it offers that, and Mako's note leaves them out: with
-      // them, what the agent's reach leaves Mako to say, as the note would carry it (`carriedBlocks`).
+      // them, what the agent's reach leaves Mako to say, as the note would carry it (`carriedBlocks`): on a launch with
+      // no hook to answer its calls (`callsUnchecked`), the refused routes as rules too.
       const layer = layerOf(options)
-      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? instructionText({ ...layer, instructions: [...layer.instructions, ...layer.instructions.length ? carriedBlocks(source.layer) : []] }) : undefined
+      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? instructionText({ ...layer, instructions: [...layer.instructions, ...layer.instructions.length ? carriedBlocks(launchReach(source.layer, spec)) : []] }) : undefined
       const systemPrompt = blocks === undefined ? undefined : source.systemPrompt!.meta(blocks)
       dependencies.instructionsHeld?.(id, systemPrompt !== undefined)
       const mcpCapabilities = initialized.agentCapabilities?.mcpCapabilities
