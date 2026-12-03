@@ -25,7 +25,7 @@ export function HostConnectionNotice() {
         title="Reconnecting to Mako…"
         description="Mako keeps trying by itself and catches this window up once it's back. You're seeing the last known state; your drafts are saved."
         actions={<NoticeAction onClick={tryNow} disabled={trying}>{trying ? "Trying…" : "Try now"}</NoticeAction>}
-        className="mx-3 my-2"
+        className="overlay-panel"
       />
     )
   if (stage === "restart")
@@ -36,7 +36,7 @@ export function HostConnectionNotice() {
         title="Mako isn't answering"
         description="Trying again hasn't brought it back. Restarting Mako saves your drafts and opens this window again."
         actions={<NoticeAction onClick={restartMako}>Restart Mako</NoticeAction>}
-        className="mx-3 my-2"
+        className="overlay-panel"
       />
     )
   return null
