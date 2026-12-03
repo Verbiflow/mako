@@ -121,6 +121,8 @@ function device(id: string, name: string) {
     platform: () => [platform.spki],
     mode: () => access.protection(),
     setMode: async (mode) => void await access.setProtection(mode),
+    actsAlways: () => access.actsAlways(),
+    setActAlways: async (on) => void await access.setActAlways(on),
     prompt: async (prompt) => {
       prompts.push(`${prompt.label}:${prompt.apex ?? ""}`)
       return promptAnswer
@@ -217,6 +219,32 @@ try {
     const entry = (await mac.access.recent(1))[0]
     assert.equal(entry?.trust, "issued")
     assert.equal(entry?.grant, account.grants[0]!.id, "the audit names the grant")
+  }
+
+  // ── Enforce, below full access: the person answers the call itself, with no grant asked for or made; a request
+  // that doesn't check out is refused before anyone is asked.
+  {
+    const below: RemoteCaller = { thread: "journal-below", label: "Seed the shop", tier: "ask" }
+    const belowUrl = await gateway("t-below")
+    const belowRunner = new MachineRunner(() => ({ gatewayUrl: belowUrl, machine: "m-below", credential: "mmc_test" }), fetch, now)
+    const command = { action: "exec", cmd: "true", reason: "Check the shop's tools are installed", waitMs: 0 }
+    const auth = await belowRunner.authorize(mac.id, { action: "exec", digest: await remoteCallDigest(below, command) })
+    const asked = prompts.length
+    const grants = account.grants.length
+    const running = mac.host.run("cloud:t-below", { ...below, ...(auth && { auth }) }, command, AbortSignal.timeout(10_000))
+    let ask: Awaited<ReturnType<typeof mac.trust.view>>["asks"][number] | undefined
+    while (!(ask = (await mac.trust.view()).asks.find((each) => each.call))) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.deepEqual(ask.call, { action: "exec", what: "true", reason: "Check the shop's tools are installed" })
+    await mac.trust.act({ kind: "answer", ask: ask.id, answer: "once" })
+    await running
+    assert.equal(prompts.length, asked, "no grant was asked for")
+    assert.equal(account.grants.length, grants, "and none was made")
+    const entry = (await mac.access.recent(1))[0]
+    assert.equal(entry?.trust, "per-call")
+    assert.equal(entry?.approval, "once")
+    // Signed for another call: refused for that, and nobody is asked.
+    await assert.rejects(mac.host.run("cloud:t-below", { ...below, ...(auth && { auth }) }, { ...command, cmd: "echo another call" }, AbortSignal.timeout(5_000)), /refused it \(request-/)
+    assert.equal((await mac.trust.view()).asks.filter((each) => each.call).length, 0)
   }
 
   // ── Allowed: the next call is served by the Mac's own record of the grant while the machine reads its grants again

@@ -74,7 +74,8 @@ A Thread here or in the cloud uses the person's other online devices through `co
 - **routes**: one line in `contracts/primer.ts` says when to use the device and when to stay put (below).
 - **tools**: `control-agent-docs.ts` says how: `d.run`/`d.start` for commands, `d.pull`/`d.push` for files and
   folders, `d.forward` for its network, and its browser through `d.openTab`.
-- **the host enforces**: acting needs full access, the device's own switch in Settings › Devices can turn every
+- **the host enforces**: acting below full access waits for the person on that device to allow each call (once,
+  for the Thread, or always), the device's own switch in Settings › Devices can turn every
   call from elsewhere off, and every call is written to that device's audit. Words never grant any of it.
 
 When to use the device rather than the cloud:

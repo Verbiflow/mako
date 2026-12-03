@@ -275,6 +275,8 @@ interface LateParts {
   movers?: WorkspaceMovers
   agentServers?: ConversationMcp
   controlService?: ControlService
+  /** Calls to the person's other devices from this host's Threads, once control opened. */
+  remoteControl?: RemoteControl
   cloud?: CloudAccount
   cloudConversations?: CloudConversations
   cloudReturns?: CloudReturns
@@ -1602,6 +1604,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     belongingThreads: () => belongingThreadsOf(late.sessions?.named() ?? withThreadNames(reportedRows()?.rows ?? [], (harness) => harnessLabel(providerHost, harness))),
     elsewhere: (id) => late.cloudConversations?.has(id) ?? false,
     watchCheck: (conversation, tier, onEnd) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd) ?? Promise.resolve(false),
+    watchDeviceAsk: (conversation, device, ask, onEnd) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd) ?? Promise.resolve(false),
     ...(owner.start && { start: owner.start }),
     stopping: () => shell.closing(),
     streams,
@@ -2763,6 +2766,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       dataDir: (conversationId) => workspaces.environments?.launchedWith(conversationId)?.threadDataDir,
       quietSince: (deviceId) => cloudConversations?.deviceQuietSince(deviceId),
     })
+    if (remoteControl) late.remoteControl = remoteControl
     late.controlService = await opened.startService((conversationId, bindingId) => live.authorizeAgent(conversationId, bindingId), remoteControl && {
       devices: () => remoteControl.list().then((devices) => devices.map((device) => ({ ...device }))),
       device: (conversationId, name, command, signal) => remoteControl.call(conversationId, name, command, signal),

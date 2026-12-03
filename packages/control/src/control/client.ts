@@ -1268,9 +1268,11 @@ export interface RunOptions {
   onOutput?: (text: string) => void
   /** How much of the output the result keeps, its end: 200,000 characters by default. */
   keep?: number
+  /** Why it runs, as the person's card on the device says it: needed when this Thread is below full access. */
+  reason?: string
 }
 export type RunResult = { exitCode: number | null; signal: string | null; output: string; skipped: number; ms: number }
-export type TransferOptions = { exclude?: string[]; replace?: boolean }
+export type TransferOptions = { exclude?: string[]; replace?: boolean; reason?: string }
 export type TransferResult = z.infer<typeof TransferResultSchema>
 /** A transfer still under way when its call answered: wait on it with `transfer(id)` in a later cell. */
 export type TransferRunning = z.infer<typeof TransferRunningSchema>
@@ -1287,7 +1289,7 @@ export interface DeviceJob {
   wait(options?: { onOutput?: (text: string) => void; keep?: number }): Promise<RunResult>
 }
 
-const transferArgs = (options: TransferOptions): JsonObject => ({ ...(options.exclude && { exclude: options.exclude }), ...(options.replace && { replace: true }) })
+const transferArgs = (options: TransferOptions): JsonObject => ({ ...(options.exclude && { exclude: options.exclude }), ...(options.replace && { replace: true }), ...(options.reason && { reason: options.reason }) })
 
 async function startJob(call: ControlCall, options: Omit<RunOptions, "onOutput" | "keep">): Promise<DeviceJob> {
   const first = JobReadSchema.parse(await call("exec", {
@@ -1296,6 +1298,7 @@ async function startJob(call: ControlCall, options: Omit<RunOptions, "onOutput" 
     ...(options.env && { env: options.env }),
     ...(options.stdin !== undefined && { stdin: options.stdin }),
     ...(options.timeoutMs && { timeoutMs: options.timeoutMs }),
+    ...(options.reason && { reason: options.reason }),
     waitMs: 2_000,
   }))
   let pending: JobRead | undefined = first
@@ -1470,8 +1473,8 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
      * A port on another device's network, here: connections to the answer's `local` (127.0.0.1 and a port) reach
      * `host:port` as that device would (its localhost by default, a LAN or VPN host by name).
      */
-    forward: async (options: { port: number; host?: string; listen?: number }): Promise<ForwardResult> =>
-      ForwardResultSchema.parse(await onlyDevice("forward")("forward", { port: options.port, ...(options.host && { host: options.host }), ...(options.listen && { listen: options.listen }) })),
+    forward: async (options: { port: number; host?: string; listen?: number; reason?: string }): Promise<ForwardResult> =>
+      ForwardResultSchema.parse(await onlyDevice("forward")("forward", { port: options.port, ...(options.host && { host: options.host }), ...(options.listen && { listen: options.listen }), ...(options.reason && { reason: options.reason }) })),
     /**
      * One site's cookies and local storage from the person's browser on that device, copied into this cloud machine's
      * memory for this Thread alone: the answer names files and counts, never a value. Deleted after `ttlMinutes`

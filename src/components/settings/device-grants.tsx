@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import type { DeviceGrantAskView, DeviceGrantView, DevicePairingView, DeviceTrustView } from "@mako/host/contracts/device-trust"
 import { Action, Eyebrow, ListCard, ListCardRow, Segmented } from "@/components/ui/kit"
 import { Spinner } from "@/components/ui/spinner"
-import { deviceTrust, useDeviceTrust } from "@/state/device-trust"
+import { deviceAskCard, deviceTrust, useDeviceTrust } from "@/state/device-trust"
 import { cn } from "@/lib/utils"
 
 type Mode = DeviceTrustView["mode"]
@@ -95,7 +95,25 @@ export function DeviceGrantsPanel({ label }: { label: string }) {
           )}
         </ListCardRow>
         {view.pairings.map((pairing) => (pairing.role === "joining" ? <Joining key={pairing.id} pairing={pairing} label={label} /> : <Approving key={pairing.id} pairing={pairing} busy={busy} />))}
-        {view.asks.map((ask) => <Ask key={ask.id} ask={ask} label={label} busy={busy} />)}
+        {view.asks.map((ask) => (ask.call ? <CallAsk key={ask.id} ask={{ ...ask, call: ask.call }} busy={busy} /> : <Ask key={ask.id} ask={ask} label={label} busy={busy} />))}
+        {view.actAlways ? (
+          <ListCardRow data-act-always className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-ui">Threads elsewhere act here without asking</p>
+              <p className="text-label text-pretty text-faint">Below full access, each call that acts on {label} goes ahead and is written down below.</p>
+            </div>
+            <Action size="xs" disabled={busy !== undefined} onClick={() => void deviceTrust.act({ kind: "act-always", on: false })}>Ask each time</Action>
+          </ListCardRow>
+        ) : null}
+        {view.allowed.map((allowed) => (
+          <ListCardRow key={allowed.key} data-act-allowed className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-ui">{allowed.label || "A Thread elsewhere"}</p>
+              <p className="text-label text-faint">Acts here without asking each call · {timeLeft(allowed.until, readAt)}</p>
+            </div>
+            <Action size="xs" disabled={busy !== undefined} onClick={() => void deviceTrust.act({ kind: "ask-again", key: allowed.key })}>Ask again</Action>
+          </ListCardRow>
+        ))}
         {view.refused.map((refused) => (
           <ListCardRow key={refused.key} data-grant-refused={refused.why} className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
@@ -194,6 +212,25 @@ function Approving({ pairing, busy }: { pairing: Extract<DevicePairingView, { ro
           </div>
         </form>
       ) : null}
+    </ListCardRow>
+  )
+}
+
+/** A call from a Thread elsewhere below full access, as it is, with the agent's reason: the Inbox's card, here too. */
+function CallAsk({ ask, busy }: { ask: DeviceGrantAskView & { call: NonNullable<DeviceGrantAskView["call"]> }; busy: string | undefined }) {
+  const card = deviceAskCard(ask)
+  return (
+    <ListCardRow data-call-ask={ask.call.action} className="flex flex-col gap-2">
+      <div className="min-w-0">
+        <p className="text-ui">{ask.label} {card.want}</p>
+        {card.description ? <p className="truncate font-mono text-label text-faint">{card.description}</p> : null}
+        <p className="text-label text-pretty text-faint">{card.detail}</p>
+      </div>
+      <div className="flex flex-wrap justify-end gap-1">
+        {card.choices.toReversed().map((choice) => (
+          <Action key={choice.answer} size="xs" tone={choice.primary ? "solid" : undefined} disabled={busy !== undefined} onClick={() => void choice.choose()}>{choice.label}</Action>
+        ))}
+      </div>
     </ListCardRow>
   )
 }

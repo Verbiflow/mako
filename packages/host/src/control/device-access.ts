@@ -74,6 +74,15 @@ export class DeviceAccess {
     return this.#write({ ...(await this.setting()), elsewhere })
   }
 
+  /** Whether a Thread elsewhere below full access acts here without asking each call: the person's Always. */
+  async actsAlways(): Promise<boolean> {
+    return (await this.setting()).actAlways === true
+  }
+
+  async setActAlways(actAlways: boolean): Promise<DeviceAccessSetting> {
+    return this.#write({ ...(await this.setting()), actAlways })
+  }
+
   async #write(next: DeviceAccessSetting): Promise<DeviceAccessSetting> {
     await mkdir(dirname(this.#settingPath), { recursive: true })
     const part = `${this.#settingPath}.part`
