@@ -1,4 +1,3 @@
-import { agyExecutable } from "./executable.js"
 import { z } from "zod"
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
@@ -6,6 +5,7 @@ import type { NewSessionResponse } from "@agentclientprotocol/sdk"
 import { normalizeAcpOptions, type HarnessModelCatalog } from "@mako/sessions/model-catalog"
 import { childInput } from "@mako/sessions/child-input"
 import { heavy } from "../../base/heavy-packages.js"
+import { resolveExecutable } from "../../base/executable.js"
 import { acpReadable, acpWritable } from "../acp-stream.js"
 import { credentialFingerprint, KeyTokens } from "../accounts-common.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
@@ -89,7 +89,7 @@ export function antigravityProfile(processes: DiscoveryProcesses, dataRoot: stri
     defaults: { work: [{ model: "gemini-4-neon", options: { effort: "high" } }, { model: "gemini-3.1-pro", options: { effort: "high" } }] },
     cacheKey: (env) => credentialFingerprint([env.GEMINI_HOME ?? null, keyTokens.of(env.GEMINI_API_KEY), env.PATH ?? null]),
     async load(env, _cwd, context) {
-      const command = agyExecutable(env)
+      const command = resolveExecutable("agy", env)
       if (!command) throw new Error("Install Antigravity CLI to use this harness.")
       const cwd = join(dataRoot, "antigravity-models")
       await mkdir(cwd, { recursive: true, mode: 0o700 })

@@ -1,4 +1,3 @@
-import { grokExecutable } from "./executable.js"
 import { HostFailureError } from "../../contracts/provider-failure.js"
 import { existsSync } from "node:fs"
 import { mkdir, readdir, readFile, rm } from "node:fs/promises"
@@ -26,6 +25,7 @@ import { childProcessEnv } from "../../base/child-environment.js"
 import { publishFile } from "../../base/published-files.js"
 import { acpReadable, acpWritable } from "../acp-stream.js"
 import type { JsonValue } from "../../contracts/json.js"
+import { resolveExecutable } from "../../base/executable.js"
 import type { AccountLoginLaunch, AccountLoginTarget, SelectableAccountCapability } from "../account-capability.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
 import { chainFingerprint, instant, objectValue, placeSecret, removeSecret, replaceFile, withFlock, without, type CloudSignInCapability, type CloudSignInMirror } from "../cloud-sign-in.js"
@@ -233,7 +233,7 @@ async function accountEnv(root: AccountRoot, selection: string | null, base: Nod
 /** Grok's own browser sign-in, written to the account's file; a new folder, or the file of an account whose login lapsed. */
 async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLoginTarget): Promise<AccountLoginLaunch> {
   const base = childProcessEnv(process.env)
-  const executable = grokExecutable(base)
+  const executable = resolveExecutable("grok", base)
   if (!executable) throw new Error("Grok isn't installed. Install it, then sign in.")
   const dir = root.dir("grok", renew ? name : cleanAccountName(name))
   if (renew) {
@@ -260,7 +260,7 @@ async function confirmAccountLogin(root: AccountRoot, { name }: AccountLoginTarg
 
 async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, name: string): Promise<AccountUsage> {
   const base = childProcessEnv(process.env)
-  if (!grokExecutable(base))
+  if (!resolveExecutable("grok", base))
     return { status: "unavailable", detail: "Install Grok to see its usage" }
   let env: NodeJS.ProcessEnv
   if (name === "default") {

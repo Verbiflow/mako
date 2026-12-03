@@ -1,4 +1,4 @@
-import { grokExecutable } from "./executable.js"
+import { resolveExecutable } from "../../base/executable.js"
 import {
   CLI_OWNED_CREDENTIALS,
   argumentAfter,
@@ -24,7 +24,7 @@ export const grokNativeRunner: NativeRunner = {
   provider: "grok",
   transport: "grok-cli-headless",
   launchCredentials: CLI_OWNED_CREDENTIALS,
-  available: () => grokExecutable() !== null,
+  available: () => resolveExecutable("grok") !== null,
   fastMode: "supported",
   carries: CARRIES,
   prepare: async (options) => dropUncarried(options, CARRIES),

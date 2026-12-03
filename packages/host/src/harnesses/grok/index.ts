@@ -1,5 +1,3 @@
-import { grokPinnedBuild } from "./pinned-build.js"
-import { grokExecutable } from "./executable.js"
 import { createAcpLiveDriver } from "../acp-live-driver.js"
 import { acpDecoderSource } from "../acp-decoder-source.js"
 import { installHarness, lacks } from "../harness-definition.js"
@@ -92,12 +90,11 @@ export const installGrok: ProviderModule = (host, context) => {
     // `grok` at the current one; the npm package is the other install.
     updates: {
       provider: "grok",
-      binary: (env) => grokExecutable(env),
+      binary: (env) => resolveExecutable("grok", env),
       npmPackage: "@xai-official/grok",
       updateEnvironment: grokUpdateEnvironment,
       versions: GROK_VERSIONS,
       runtimeKit: grokRuntimeKit,
-      pinned: grokPinnedBuild,
       native: {
         label: "Update Grok",
         args: ["update"],

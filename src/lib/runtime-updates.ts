@@ -33,20 +33,6 @@ export function runtimeRowView(
   info: HarnessUpdateInfo,
   now = Date.now()
 ): RuntimeRowView {
-  // The person's own install beside Mako's copy: its version, and quietly how it stands against the copy Mako runs.
-  if (info.theirs) {
-    const standing = info.versions?.standing
-    return {
-      ...(info.installed !== undefined && { version: info.installed }),
-      detail: info.error && !info.installed ? "Couldn’t read its version"
-        : standing === "tested" ? "Yours · the same version Mako runs"
-        : standing === "newer" ? "Yours · newer than Mako’s copy"
-        : standing === "supported" || standing === "below-oldest" ? "Yours · older than Mako’s copy"
-        : "Yours",
-      busy: info.phase === "checking" && !info.installed,
-      tone: "faint",
-    }
-  }
   const failed = info.result?.outcome === "failed" ? info.result : undefined
   const note = failed
     ? `Update failed: ${failed.message ?? "the updater did not finish"}`
@@ -173,8 +159,6 @@ export function runtimeRowView(
 }
 
 function ownerText(info: HarnessUpdateInfo): string | undefined {
-  // Mako's own copy, which moves only with Mako's own updates.
-  if (info.channel === "managed" && info.managedBy === "Mako") return "Mako’s own copy"
   if (info.channel === "managed" && info.managedBy)
     return `Update through ${info.managedBy.replace(/\.app$/, "")}`
   if (info.channel === "app" && info.managedBy)

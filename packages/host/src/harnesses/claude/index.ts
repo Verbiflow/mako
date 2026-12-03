@@ -1,4 +1,3 @@
-import { claudePinnedBuild } from "./pinned-build.js"
 import { installHarness, lacks } from "../harness-definition.js"
 import { byDefault, harnessLacks, implemented, makoLacks } from "../live-capabilities.js"
 import { makosOwn, native, shownAs, TOOL_ROWS } from "../../contracts/harness-features.js"
@@ -80,7 +79,6 @@ export const installClaude: ProviderModule = (host, context) => installHarness(h
     primary: true,
     versions: CLAUDE_VERSIONS,
     runtimeKit: claudeRuntimeKit,
-    pinned: claudePinnedBuild,
     binary: (env) => claudeRuntime(env)?.executable ?? null,
     ...claudeReleasePolicy,
     // Sessions run the Claude Code build the Agent SDK ships inside Mako; a host made without it installs that build.

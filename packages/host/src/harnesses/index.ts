@@ -37,7 +37,6 @@ export { ExecutionAccountChanged, ExecutionIdentityMismatch } from "./accounts.j
 export { CREDENTIAL_REFRESH_MS } from "./credential-revisions.js"
 export { HostWarmer, warmPieces } from "./host-warmup.js"
 export { prebakedRuntimes, RuntimePins } from "./runtime-pins.js"
-export { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, PinnedBuilds, pinnedBuildsRoot } from "./pinned-builds.js"
 export type { VerifiedSignIn } from "./account-sign-ins.js"
 export { HandoffRefused, TurnInProgressError } from "./prompt-dispatch.js"
 export type { AccountHold } from "./account-holds.js"

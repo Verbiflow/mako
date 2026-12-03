@@ -1,4 +1,4 @@
-import { codexExecutableCandidates } from "./executable.js"
+import { resolveExecutable } from "../../base/executable.js"
 import { codexServiceTier } from "@mako/sessions/model-catalog"
 import { codexWireSettings } from "./settings.js"
 import {
@@ -38,7 +38,7 @@ export const codexNativeRunner: NativeRunner = {
   provider: "codex",
   transport: "codex-cli-headless",
   launchCredentials: CLI_OWNED_CREDENTIALS,
-  available: () => codexExecutableCandidates().length > 0,
+  available: () => resolveExecutable("codex") !== null,
   fastMode: "supported",
   carries: CARRIES,
   // The legacy speed name becomes the request tier here, so what the command

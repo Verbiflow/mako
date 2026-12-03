@@ -1,10 +1,10 @@
-import { agyExecutable } from "./executable.js"
 import { homedir } from "node:os"
 import { z } from "zod"
 import { endChildInput } from "@mako/sessions/child-input"
 import type { AccountUsage, UsageWindow } from "../../contracts/accounts.js"
 import type { JsonValue } from "../../contracts/json.js"
 import { hostExecFile } from "../../base/host-command.js"
+import { resolveExecutable } from "../../base/executable.js"
 import { isBoolean, isNumber, isString, objectValue } from "../../base/json-values.js"
 import { parseUsageReset } from "../accounts-common.js"
 
@@ -158,7 +158,7 @@ export async function readAgyUsage(
   run: (executable: string, env: NodeJS.ProcessEnv) => Promise<AgyUsageRun> = runAgyUsage,
 ): Promise<AccountUsage> {
   if (env.GEMINI_API_KEY?.trim()) return { status: "unavailable", detail: "Usage is billed to your Gemini API key." }
-  const executable = agyExecutable(env)
+  const executable = resolveExecutable("agy", env)
   if (!executable) return { status: "unavailable", detail: "Install Antigravity to see its usage" }
   const ran = await run(executable, env)
   if ("failed" in ran) {

@@ -9,9 +9,6 @@ import { storeReader } from "./decode-compare.ts"
 import { assertSealed, type Sandbox } from "./harness-sandbox.ts"
 import { harnessNamed, nativePath, run, type Harness } from "./native-harnesses.ts"
 import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
-import { restoringResume } from "@mako/host/conversations/kept-resume"
-import { parseVersion } from "@mako/host/contracts/runtime-version"
-import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { scriptedModel } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 
@@ -29,9 +26,6 @@ import { scriptedWindsurf } from "./scripted-windsurf.ts"
  * nothing is written outside the run's folder, which is removed after (`KEEP=1` keeps it).
  *
  *   tsx --tsconfig tsconfig.app.json scripts/measure-cross-version.ts <harness> <writer's folder> <reader's folder>
- *
- * `PINNED=1` also says what Mako decides with the reader as its own copy (`restoringResume`): resume natively within the
- * harness's declared span, or go on from Mako's transcript outside it.
  *
  * Each folder holds the build's executable under the harness's command name (`codex`, `opencode`, `grok`, `claude`,
  * `devin`), as the npm package's platform binary or the vendor's archive lays it out.
@@ -126,27 +120,13 @@ const note = (ok: boolean | null, what: string) => {
 }
 try {
   const writer = await homeFor("writer", writerDir)
+  const reader = await homeFor("reader", readerDir)
   const { id } = await spec.start(project, `Remember this codeword for later: ${word}. Reply with just OK.`, writer.env)
   const records = await storeReader(harness, writer.home).records(await nativePath(harness, id, writer.home))
   if (!records) throw new Error(`${harness} keeps no records of ${id}`)
   await store.capture({ harness, nativeId: id, home: writer.home, records })
   const wrote = newestWriter(store.writers(harness, id))
   note(null, `the writer's session ${id}, written by ${wrote ? `${wrote.version} (${wrote.source})` : "a version its records don't name"}`)
-  const reader = await homeFor("reader", readerDir)
-  if (process.env.PINNED) {
-    // Mako's rule for a session another build wrote, the reader being Mako's own copy (`restoringResume`): within the
-    // declared span it resumes natively; outside it goes on from Mako's transcript (docs/pinned-harness-builds.md).
-    const readerVersion = parseVersion(await run(join(readerDir, harness), ["--version"], project, reader.env)) ?? ""
-    const declared = createHarnessHost(detachedHarnessContext(new NativeStores(false))).updateSources.get(harness)?.versions?.interchangeable
-    const installed = { version: readerVersion, sole: true, ...declared && { interchangeable: { from: declared.from, through: declared.through } }, offer: { kind: "owner" as const, owner: "Mako" } }
-    const path = await nativePath(harness, id, writer.home)
-    const ref = { harness, nativeId: id, path }
-    const verdict = await restoringResume({
-      assess: async () => ({ kind: "resumable", record: "same" }), ref: (at) => (at === path ? ref : undefined), heldElsewhere: () => null,
-      installed: () => installed, restore: async () => ({ kind: "refused", reason: "not asked" }), writers: () => store.writers(harness, id), label: () => harness,
-    })({ id, provider: harness, nativeId: id, path, coveredBlocks: 0, includesBase: false })
-    note(null, `Mako's own ${harness} ${readerVersion} (span ${declared ? `${declared.from}–${declared.through}` : "none"}) ${verdict.kind === "closed" ? `goes on from Mako's transcript: ${verdict.reason}` : `resumes it natively (${verdict.kind})`}`)
-  }
   await spec.start(project, "Reply with just OK.", reader.env)
   const fork = storeReader(harness, reader.home).fork
   const report = await store.restore({ harness, nativeId: id, home: reader.home, ...fork && { fork } })

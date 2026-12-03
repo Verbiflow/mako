@@ -12,7 +12,6 @@ import { nodePlatform, onMac } from "../../base/platform.js"
 import { z } from "zod"
 import type { JsonObject } from "@mako/sessions/store-format"
 import type { JsonValue } from "../../contracts/json.js"
-import { pinnedExecutable } from "../pinned-builds.js"
 
 const run = hostCommand
 
@@ -21,9 +20,6 @@ export function codexExecutableCandidates(env = process.env): string[] {
     const explicit = resolveExecutable(env.CODEX_EXECUTABLE, env)
     return explicit ? [explicit] : []
   }
-  // In a host, Mako's own copy, and only it (`docs/pinned-harness-builds.md`).
-  const pinned = pinnedExecutable("codex", env)
-  if (pinned !== undefined) return pinned ? [pinned] : []
   const commands = ["codex"]
   if (onMac()) {
     for (const root of ["/Applications", join(homedir(), "Applications")])
@@ -62,7 +58,7 @@ export async function codexStartFiles(env = process.env, remembered?: CodexExecu
 }
 
 /** npm's platform packages for Codex, and the Rust target each one's `vendor` folder is named for. */
-export const CODEX_BUILDS = new Map([
+const CODEX_BUILDS = new Map([
   ["darwin-arm64", { name: "codex-darwin-arm64", target: "aarch64-apple-darwin" }],
   ["darwin-x64", { name: "codex-darwin-x64", target: "x86_64-apple-darwin" }],
   ["linux-arm64", { name: "codex-linux-arm64", target: "aarch64-unknown-linux-musl" }],

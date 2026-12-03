@@ -30,7 +30,7 @@ export const DEVIN_VERSIONS: HarnessVersions = {
   // Its setup script's layout: the build under `_versions`, `current` and `~/.local/bin/devin` linked to it, and the
   // marker its updater reads for where it came from.
   kept: {
-    targets: ["x86_64-unknown-linux", "aarch64-unknown-linux", "aarch64-apple-darwin", "x86_64-apple-darwin"],
+    targets: ["x86_64-unknown-linux", "aarch64-unknown-linux"],
     unpack: ".local/share/devin/cli/_versions/{version}",
     links: {
       ".local/share/devin/cli/_versions/current": "{version}",

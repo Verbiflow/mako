@@ -621,8 +621,6 @@ return {observed: view.nodes.length, recording: {status: receipt.status, video: 
     MAKO_PROOF_GRANDCHILD_FILE: join(root, "grandchild.pid"),
     // A turn of the stand-in: two and a half seconds of words.
     MEASURE_STREAM_MS: "2500",
-    // The installed host runs the stand-in found on PATH, not Mako's own copy of the harness (docs/pinned-harness-builds.md).
-    MAKO_HARNESS_BUILDS: "none",
   }
   return { repo, root, project, fixture, fixtureRead, env, pathKey, path: env[pathKey] }
 }

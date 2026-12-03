@@ -66,10 +66,6 @@ ENV NPM_CONFIG_PREFIX=/home/node/.local PATH=/home/node/.local/bin:$PATH
 # has no switch Mako knows of, so a machine's copy can move past the tested
 # build. A person's own Mac keeps its vendors' updates.
 ENV DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1 GROK_DISABLE_AUTOUPDATER=1
-# Mako's own copies of the harnesses (docs/pinned-harness-builds.md), which
-# install-harnesses.mjs downloads here: every host this image runs reads them,
-# whatever data root it's given.
-ENV MAKO_HARNESS_BUILDS=/home/node/.mako/harness-builds
 WORKDIR /home/node
 ENTRYPOINT ["mako-host"]
 
@@ -82,15 +78,19 @@ RUN chmod 755 /opt/mako/packages/host/dist/mako-host.js && mako-host --help >/de
 USER node
 
 # The host above with every harness it can install, installed by the host as
-# Settings installs them (scripts/linux-host/install-harnesses.mjs): Mako's own
-# copies of the release's pinned builds, in ~/.mako/harness-builds, which is
-# what a cloud machine runs (docs/pinned-harness-builds.md). npm's download cache, as large as what it installs,
+# Settings installs them (scripts/linux-host/install-harnesses.mjs): what a
+# cloud machine runs. npm's download cache, as large as what it installs,
 # stays out of the image, as do the builds for other machines a harness's
 # npm package downloads and never runs, and what the installs leave in /tmp
 # (install-harnesses.mjs). Only the two scripts the install runs are copied
 # first, so a change to the proof doesn't install the harnesses again.
 FROM host AS harnesses
-COPY proof/host-process.mjs proof/install-harnesses.mjs /opt/mako/install/
+COPY proof/host-process.mjs proof/install-harnesses.mjs proof/seed-harnesses.mjs /opt/mako/install/
+# The builds Mako keeps of a harness whose vendor withdraws each one as it
+# ships the next (Devin): laid out from the archives in the context, checked
+# by their sha256, so the host finds the tested build instead of fetching it.
+# Mounted, so the archives themselves stay out of the image.
+RUN --mount=type=bind,source=harnesses,target=/opt/mako/harnesses node /opt/mako/install/seed-harnesses.mjs /opt/mako/harnesses
 RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 node /opt/mako/install/install-harnesses.mjs /home/node/harnesses.json
 # The other builds a cloud machine keeps beside the tested ones, for a Thread
 # from a device on one of them (vendor/harness-builds/prebaked.json): each in
@@ -124,7 +124,8 @@ ARG HARNESSES=opencode
 COPY --from=device-install /opt/mako /opt/mako
 RUN chmod 755 /opt/mako/packages/host/dist/mako-host.js && mako-host --help >/dev/null
 USER node
-COPY proof/host-process.mjs proof/install-harnesses.mjs /opt/mako/install/
+COPY proof/host-process.mjs proof/install-harnesses.mjs proof/seed-harnesses.mjs /opt/mako/install/
+RUN --mount=type=bind,source=harnesses,target=/opt/mako/harnesses node /opt/mako/install/seed-harnesses.mjs /opt/mako/harnesses ${HARNESSES}
 RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 node /opt/mako/install/install-harnesses.mjs /home/node/harnesses.json ${HARNESSES}
 USER root
 RUN install -d -o node -g node -m 700 /data

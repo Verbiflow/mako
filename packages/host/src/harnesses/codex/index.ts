@@ -1,4 +1,3 @@
-import { codexPinnedBuild } from "./pinned-build.js"
 import { createCodexLiveDriver } from "./live-driver.js"
 import { installHarness, lacks } from "../harness-definition.js"
 import { createCodexHooks, createCodexMcpEditing } from "./authoring.js"
@@ -86,7 +85,6 @@ export const installCodex: ProviderModule = (host, context) => {
       homebrew: { name: "codex" },
       versions: CODEX_VERSIONS,
       runtimeKit: codexRuntimeKit,
-      pinned: codexPinnedBuild,
       install: [
         npmInstall("@openai/codex", CODEX_VERSIONS.tested, codexPlatformPackages(CODEX_VERSIONS.tested)),
         { label: "Install with Homebrew", command: "brew", args: ["install", "codex"] },
