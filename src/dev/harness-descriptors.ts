@@ -1972,7 +1972,7 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
       },
       "nativeAgents": {
         "state": "implemented",
-        "via": "`invoke_subagent` calls, the subagent records agy keeps beside the conversation, their summaries and transcripts."
+        "via": "`invoke_subagent`, `swarm` and `run_workflow` calls, the subagent and workflow agent records agy keeps beside the conversation, their summaries and transcripts."
       },
       "backgroundStop": {
         "state": "implemented",

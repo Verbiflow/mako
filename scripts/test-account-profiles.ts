@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { sameLogin } from "@mako/host/contracts/accounts"
 import { createServer } from "node:http"
 import { mock } from "node:test"
 import { parse } from "smol-toml"
@@ -106,6 +107,10 @@ else process.exit(1);
     assert.equal(listed[0]?.route, "native")
     assert.equal(listed[0]?.active, true)
   }
+  assert.equal((await codex.listAccounts(null))[0]?.identity, "chatgpt:account-native", "a ChatGPT login is its workspace, not its email")
+  assert.equal(sameLogin({ email: "a@example.invalid", identity: "claude:org-1:u" }, { email: "a@example.invalid", identity: "claude:org-2:u" }), false, "two orgs under one email")
+  assert.equal(sameLogin({ email: "A@example.invalid" }, { email: "a@example.invalid", identity: "claude:org-1:u" }), true, "the email stands in where either names no org")
+  assert.equal(sameLogin({}, {}), false, "nothing known is no match")
 
   // A shell that exports another config home, an API key and another backend
   // changes nothing: Mako's default is the ordinary login a terminal signs in to.
@@ -136,7 +141,7 @@ const signIn=() => {
 if (program==='claude') {
 const raw=JSON.stringify({claudeAiOauth:{accessToken:'independent-native-login'}});
 fs.writeFileSync(credentials,raw);
-fs.writeFileSync(path.join(dir,'.claude.json'),JSON.stringify({oauthAccount:{emailAddress:email}}));
+fs.writeFileSync(path.join(dir,'.claude.json'),JSON.stringify({oauthAccount:{emailAddress:email,...(process.env.FIXTURE_LOGIN_ORG&&{organizationUuid:process.env.FIXTURE_LOGIN_ORG,accountUuid:'user-fixture'})}}));
 const file=${JSON.stringify(storePath)}, stores=JSON.parse(fs.readFileSync(file,'utf8'));
 stores['Claude Code-credentials-'+crypto.createHash('sha256').update(dir.normalize('NFC')).digest('hex').slice(0,8)]=raw;
 fs.writeFileSync(file,JSON.stringify(stores));
@@ -202,6 +207,21 @@ else signIn();
       loginEnv(undefined, "separate@example.invalid")
       const again = await logins.start("claude")
       assert.deepEqual(await logins.wait(again.id), { status: "duplicate", name, email: "separate@example.invalid" }, "signing the same account in twice keeps one")
+      assert.deepEqual(await managedDirs("claude"), [name])
+
+      // Two orgs under one email are two accounts, told apart by the org Claude names, never by the email.
+      await writeFile(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "separate@example.invalid", organizationUuid: "org-personal", accountUuid: "user-fixture" } }))
+      process.env.FIXTURE_LOGIN_ORG = "org-team"
+      const team = await logins.wait((await logins.start("claude")).id)
+      assert.equal(team.status, "added", "a Team org under the email of a personal one is another account, kept")
+      const teamName = team.status === "added" ? team.name : ""
+      assert.notEqual(teamName, name)
+      const both = (await claude.listAccounts(null)).filter((account) => account.source === "mako")
+      assert.deepEqual(both.map((account) => account.identity).sort(), ["claude:org-personal:user-fixture", "claude:org-team:user-fixture"], "each lists who it is at the provider")
+      process.env.FIXTURE_LOGIN_ORG = "org-personal"
+      assert.deepEqual(await logins.wait((await logins.start("claude")).id), { status: "duplicate", name, email: "separate@example.invalid" }, "the same org signed in again is the account Mako has")
+      delete process.env.FIXTURE_LOGIN_ORG
+      await claude.removeAccount(teamName)
       assert.deepEqual(await managedDirs("claude"), [name])
     }
 

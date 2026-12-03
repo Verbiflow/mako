@@ -57,7 +57,7 @@ export function createCodexLiveDriver(probe: ProviderProcessProbe, context: Pick
     nativeRouting: { kind: "at-launch", via: "`agents.enabled = false` in the config `thread/start`, `thread/resume` and `thread/fork` carry, which removes `spawn_agent` and the other multi-agent tools whatever the model declares.", verified: { version: "0.166.0", how: "harness:native-tools records every model as a lead without them (2026-11-01); test:native-routing-live: a lead, and that lead resumed in a new app-server, offered no `spawn_agent`, an ordinary Thread's child ran and was observed" } },
     layer: codexLayer.capabilities,
     modelRoutes: { kind: "planned", wires: ["openai-chat", "openai-responses"], via: "A provider in `config.model_providers` (its `base_url`, `wire_api` and `env_key`) and `modelProvider` on `thread/start`; no adapter uses it yet." },
-    accountContinuation: { kind: "new-session", reason: "A resumed thread sends back its encrypted reasoning items, which the API refuses from an account that didn't make them (\"was not issued to this caller\"), so another account starts a thread of its own." },
+    accountContinuation: { kind: "handoff", reason: "Every account's `CODEX_HOME` links the person's `sessions` and `state_5.sqlite`, so the thread is readable under another account, but a resumed thread sends back its encrypted reasoning, and that hasn't been shown accepted from another ChatGPT account." },
     attachments: {
       images: { kind: "inline", via: "A `localImage` input item naming the staged file, which Codex reads and sends to the model (`codexInput`)." },
       files: { kind: "text", via: "The staged file's name, type and path, appended to the prompt's words." },
