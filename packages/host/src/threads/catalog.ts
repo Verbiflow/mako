@@ -15,6 +15,7 @@ import { makoRuntimeReadings } from "@mako/sessions/record-observed"
 import { contextFreeTitle, makoViews, threadIdentity, VIEWER_PAGE, type KeptRestore } from "@mako/sessions"
 import { makoRecords } from "@mako/sessions/record-streams"
 import { recordWritersAt } from "@mako/sessions/record-store"
+import { throughLinks } from "@mako/sessions/linked-paths"
 import type { InstalledReading, SessionWriters } from "@mako/sessions/record-writers"
 import type { LinkForm, ReceivedRecords, ReceivingSession, RecordsLink, SentRecords, StagedRecords } from "@mako/sessions/record-sync"
 import type { CopyPage } from "@mako/sessions/reading-copies"
@@ -589,8 +590,16 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     return edges && (edges.all.length || edges.internalRuns.length) ? placed.map((ref) => withParent(ref, edges)) : placed
   }
 
+  /**
+   * The row listed at `path`, or at the path it names through a link: a session running under one of a harness's
+   * accounts names its file through that account's folder, whose store links the harness's own, where it's listed.
+   */
   function catalogued(path: string): ThreadRef | undefined {
-    return daemon ? mirror.get(path) : catalog?.list().find((candidate) => candidate.path === path)
+    const at = (each: string) => (daemon ? mirror.get(each) : catalog?.list().find((candidate) => candidate.path === each))
+    const listed = at(path)
+    if (listed) return listed
+    const linked = throughLinks(path)
+    return linked === path ? undefined : at(linked)
   }
 
   function rememberThreadMode(path: string, modeId: string): ThreadRef | null {
@@ -1482,9 +1491,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   }
 
   function catalogRef(path: string): ThreadRef | undefined {
-    return daemon
-      ? mirror.get(path)
-      : catalog?.list().find((ref) => ref.path === path)
+    return catalogued(path)
   }
 
   function nativePathForSession(
@@ -1659,7 +1666,9 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
 
   function recordWriters(path: string): SessionWriters | null {
     try {
-      return recordWritersAt(makoRecords(deps.userRoot), path)?.writers ?? null
+      const records = makoRecords(deps.userRoot)
+      const linked = throughLinks(path)
+      return (recordWritersAt(records, path) ?? (linked === path ? undefined : recordWritersAt(records, linked)))?.writers ?? null
     } catch (error) {
       // A store being made or replaced, or a newer Mako's: nothing is known of its writers.
       hostWarn("records", "a session's writers could not be read", { path, error: error instanceof Error ? error.message : String(error) })

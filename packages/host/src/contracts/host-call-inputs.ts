@@ -2924,6 +2924,7 @@ const inputs = {
                       .optional(),
                   })
                   .optional(),
+                account: z.string().optional(),
               })
               .optional(),
           })

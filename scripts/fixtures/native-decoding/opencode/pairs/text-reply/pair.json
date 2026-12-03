@@ -1,0 +1,14 @@
+{
+  "harness": "opencode",
+  "native": {
+    "version": "2.4.4"
+  },
+  "about": "Reply with the word amber. A reply of words alone: no reasoning and no tool.",
+  "stores": [
+    {
+      "reader": "opencode",
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc452a927ffeVWBN4KYXfEajLB",
+      "known": []
+    }
+  ]
+}
