@@ -9,8 +9,6 @@ interface StdoutPaceOptions<Source> {
    * nothing must. The chunk, and what its process says meanwhile, wait for it in their order.
    */
   before?(source: Source, chunk: Buffer): Promise<void> | undefined
-  /** The clock a chunk's handling is timed by: `performance.now` unless a test gives its own. */
-  now?(): number
 }
 
 interface Waiting {
@@ -82,12 +80,11 @@ export class StdoutPace<Source> {
   }
 
   private take(source: Source, chunk: Buffer): void {
-    const now = this.options.now ?? (() => performance.now())
-    const at = now()
+    const at = performance.now()
     try {
       this.options.take(source, chunk)
     } finally {
-      this.spentMs += now() - at
+      this.spentMs += performance.now() - at
       this.arm()
     }
   }

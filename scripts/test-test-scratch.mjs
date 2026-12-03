@@ -32,9 +32,7 @@ if (process.argv[2]) {
   if (how === "stay" || how === "stay-child") {
     if (how === "stay-child") {
       // A wrapper with a child of its own, as `.bin/electron` is: it passes SIGTERM on, and SIGKILL would orphan its child.
-      // It says its child's pid only once it passes SIGTERM on: said first, a SIGTERM that came before the next statement
-      // ended the wrapper by default and orphaned its child, which a loaded runner did (gate shard 18, 2026-12-03).
-      const wrapper = `const c=require("child_process").spawn("sleep",["60"],{stdio:"ignore"});process.on("SIGTERM",()=>{c.kill("SIGTERM");process.exit(0)});console.log(c.pid);setInterval(()=>{},1000)`
+      const wrapper = `const c=require("child_process").spawn("sleep",["60"],{stdio:"ignore"});console.log(c.pid);process.on("SIGTERM",()=>{c.kill("SIGTERM");process.exit(0)});setInterval(()=>{},1000)`
       const child = spawn(process.execPath, ["-e", wrapper], { stdio: ["ignore", "pipe", "inherit"] })
       child.stdout.once("data", (pid) => console.log(`CHILD ${String(pid).trim()}`))
     }
