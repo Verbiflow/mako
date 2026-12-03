@@ -364,7 +364,7 @@ export class MachineRuntime {
         return this.#unlink(message.reason)
       case "wake":
         hostLog("machine", "the agent says the machine woke; connecting again now")
-        return this.#woke()
+        return this.#cloud?.reconnect()
       case "inspect":
         return this.#publish()
       case "sign-ins":
@@ -560,23 +560,6 @@ export class MachineRuntime {
       }
     }
     this.#installing = next().finally(() => (this.#installing = undefined))
-  }
-
-  /**
-   * The agent says the machine woke: the link is asked whether its connection survived the pause, or replaced, and once
-   * it's back the state says so (`lastWake`), which is what the agent holds the wake's chores for.
-   */
-  #woke(): void {
-    const cloud = this.#cloud
-    if (!cloud) return
-    const at = this.#now()
-    void cloud.reconnect().then((how) => {
-      if (this.#cloud !== cloud) return
-      const ms = this.#now() - at
-      this.#state.lastWake = { at: new Date(at).toISOString(), how, ms }
-      hostLog("machine", "the link is back after the wake", { how, ms })
-      this.#publish()
-    })
   }
 
   #linkTo(link: Link): void {

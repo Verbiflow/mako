@@ -210,11 +210,6 @@ export type MachineRuntimeState = {
   /** Times the host found its clock had jumped, as after the machine was paused and resumed. */
   resumes: number
   lastResume?: { at: string; gapMs: number }
-  /**
-   * The agent's last word that the machine woke (`at`, when the host heard it) and how its link to the Thread came
-   * back (`WokenLink`), in `ms`: the agent holds the wake's chores until it reads this, at or after its wake.
-   */
-  lastWake?: { at: string; how: "kept" | "replaced" | "down"; ms: number }
   /** What became of the sign-ins the agent last gave, one per harness. */
   signIns: CloudSignInInstall[]
   /** The carried files the agent last placed in the checkout: paths and variable names, never values. */
