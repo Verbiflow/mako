@@ -1,15 +1,7 @@
-import { createContext, use } from "react"
+import { use } from "react"
 import { ArrowDownIcon } from "lucide-react"
-import { versionOf, type ShownVersions } from "@/lib/shown-versions"
-
-/** The transcript's versions of what `show` named (`shownVersions`), and the timeline's jump to a turn. */
-export interface ShownVersionsValue {
-  versions: ShownVersions
-  jump(exchangeId: string): void
-}
-
-const NONE: ShownVersionsValue = { versions: new Map(), jump: () => undefined }
-export const ShownVersionsContext = createContext<ShownVersionsValue>(NONE)
+import { versionOf } from "@/lib/shown-versions"
+import { ShownVersionsContext } from "./shown-versions-context"
 
 /**
  * Under what `show` showed by name: its name and version, and on an earlier version, the newest one's, which jumps to

@@ -23,7 +23,7 @@ const Input = z.object({
 }).strict()
 
 export interface ShowToolDeps {
-  media: TurnMedia
+  media: Pick<TurnMedia, "show" | "version">
   /** The folder the calling conversation works in, for relative paths. */
   cwd(conversationId: string): string | undefined
   /** The Thread a conversation is of, whose shows of one name are its versions; the conversation's own without one. */
