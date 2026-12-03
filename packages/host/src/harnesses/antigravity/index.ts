@@ -65,6 +65,15 @@ export const installAntigravity: ProviderModule = (host, context) => {
       imageGeneration: { mako: byDefault("The agent can report image generation as ACP tool calls.") },
       codeMode: { mako: makoLacks("Mako does not decode a separate code mode.") },
     },
+    severalAccounts: {
+      several: { kind: "supported", isolation: { kind: "separate-stores", via: "The terminal's Google sign-in, and Gemini API keys added in Mako, each key with an `--app-data-dir` of its own (`MAKO_AGY_DATA_DIRECTORY`)." } },
+      limits: {
+        refusal: "A 429, `RESOURCE_EXHAUSTED` or `QUOTA_EXHAUSTED` error, its reset from `quotaResetTimeStamp`.",
+        reading: "`agy usage --json` for the Google sign-in, per model group; a key has no plan to read.",
+        scopes: "Each model group's quota is its own.",
+        throttle: "A per-minute quota is named by its `quotaId`, but still read as a limit.",
+      },
+    },
     unique: [],
     acp, live: createAcpLiveDriver(acp, host, context), decoder: acpDecoderSource(acp),
     profile: antigravityProfile(host.discovery, context.dataRoot), accounts: antigravityAccounts(host.accounts.root, context.secrets.secrets),

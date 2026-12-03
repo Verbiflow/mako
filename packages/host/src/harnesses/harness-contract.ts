@@ -9,6 +9,7 @@ import {
   type LiveCapabilities,
 } from "../contracts/harness-capabilities.js"
 import type { HarnessFeatures } from "../contracts/harness-features.js"
+import type { AccountIsolation } from "../contracts/several-accounts.js"
 import type { HarnessUsage } from "../contracts/harness-usage.js"
 import type { LayerCapabilities, LayerSupport } from "../contracts/mako-layer.js"
 import type { HarnessDefinition } from "./harness-definition.js"
@@ -82,6 +83,13 @@ interface ContractEntry {
   proof: string
   read(input: ContractInput): Capability
 }
+
+/** An isolation's kind, as the contract's cell begins. */
+const ISOLATION = {
+  "login-only": "Only the login is per account; sessions are shared",
+  key: "A key per account over one session store",
+  "separate-stores": "Each account keeps sessions of its own",
+} as const satisfies Record<AccountIsolation["kind"], string>
 
 const driverAbsent = (value: DriverAbsent): Capability => value.kind === "unavailable" ? harnessLacks(value.reason) : makoLacks(value.reason)
 
@@ -298,12 +306,33 @@ export const HARNESS_CONTRACT = {
         : byDefault(absentFamily(definition.connection) ? definition.connection.reason : "")
     },
   },
+  severalAccounts: {
+    area: "accounts", label: "Several accounts",
+    asks: "More than one of the person's accounts of it, each login kept apart, and how.",
+    declared: "`severalAccounts.several`",
+    proof: "`scripts/prove-<harness>-account-switch.ts`; `scripts/test-account-profiles.ts`",
+    read: ({ definition: { severalAccounts: { several } } }) => several.kind === "supported"
+      ? implemented(`${ISOLATION[several.isolation.kind]}: ${several.isolation.via}`)
+      : harnessLacks(several.reason),
+  },
   accountContinuation: {
     area: "accounts", label: "Account continuation",
-    asks: "Its session going on under another of the person's accounts, as a Fin at its limit moves.",
+    asks: "Its session going on under another of the person's accounts, when they click to continue there: resumed natively, or handed the conversation.",
     declared: "`live.accountContinuation`",
-    proof: "`scripts/test-fin-fallback.ts`",
-    read: ({ definition: { live } }) => live.accountContinuation.kind === "resumes" ? implemented(live.accountContinuation.via) : byDefault(`Another account starts a session of its own: ${live.accountContinuation.reason}`),
+    proof: "`scripts/prove-<harness>-account-switch.ts`; `scripts/test-fin-fallback.ts`",
+    read: ({ definition: { live } }) => {
+      const continuation = live.accountContinuation
+      if (continuation.kind === "resumes") return implemented(`${continuation.via}${continuation.verified ? ` Verified: ${continuation.verified}` : ""} A transcript the provider still refuses there is handed to a new session with its history.`)
+      if (continuation.kind === "handoff") return byDefault(`Another account starts a session of its own, handed the conversation's history: ${continuation.reason}${continuation.verified ? ` Verified: ${continuation.verified}` : ""}`)
+      return harnessLacks(continuation.reason)
+    },
+  },
+  limitDetection: {
+    area: "accounts", label: "Limit detection",
+    asks: "A turn refused at a limit recognized with its reset, each account's windows read, an account's limit told from one model's, and a short throttle from a plan's limit.",
+    declared: "`severalAccounts.limits`",
+    proof: "`scripts/test-provider-failure.ts`; `scripts/test-delivery-retry.ts`; the harness's usage tests",
+    read: ({ definition: { severalAccounts: { limits } } }) => implemented(`Refused: ${limits.refusal} Read: ${limits.reading} Scope: ${limits.scopes} Throttle: ${limits.throttle}`),
   },
 
   // ── The Mako layer

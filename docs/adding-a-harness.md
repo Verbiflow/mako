@@ -128,7 +128,9 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Accounts | Which of the person's accounts a session runs as. | `accounts` | `scripts/test-account-threads.ts` | proven | proven | proven | default | proven | proven | proven |
 | Sign-in | Signing in from Mako: the harness's own login, a pasted key, or a connection Settings drives. | `accounts` (`prepareAccountLogin`, `addApiKey`), `connection` | `scripts/test-sign-in-pause.ts`; the harness's account tests | proven | proven | proven | default | proven | proven | proven |
-| Account continuation | Its session going on under another of the person's accounts, as a Fin at its limit moves. | `live.accountContinuation` | `scripts/test-fin-fallback.ts` | proven | default | default | default | default | default | default |
+| Several accounts | More than one of the person's accounts of it, each login kept apart, and how. | `severalAccounts.several` | `scripts/prove-<harness>-account-switch.ts`; `scripts/test-account-profiles.ts` | proven | proven | proven | none | proven | proven | proven |
+| Account continuation | Its session going on under another of the person's accounts, when they click to continue there: resumed natively, or handed the conversation. | `live.accountContinuation` | `scripts/prove-<harness>-account-switch.ts`; `scripts/test-fin-fallback.ts` | declared | default | default | none | default | default | default |
+| Limit detection | A turn refused at a limit recognized with its reset, each account's windows read, an account's limit told from one model's, and a short throttle from a plan's limit. | `severalAccounts.limits` | `scripts/test-provider-failure.ts`; `scripts/test-delivery-retry.ts`; the harness's usage tests | proven | proven | proven | proven | proven | proven | declared |
 
 ### The Mako layer
 
