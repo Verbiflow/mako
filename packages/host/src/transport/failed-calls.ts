@@ -1,9 +1,8 @@
 import { hostWarn } from "../base/host-log.js"
-import { LOG_FOLD_MS, LogFold } from "../base/log-fold.js"
 import { errorMessage, type FailureBoundary } from "../contracts/error-message.js"
 
 /** How long the same failure of the same channel is folded into one line, its repeats counted. */
-export const FAILED_CALL_FOLD_MS = LOG_FOLD_MS
+export const FAILED_CALL_FOLD_MS = 60_000
 
 /** What a failed call is said with in the host's log: what kind of error it threw, and its first line. */
 export interface FailedCallWords {
@@ -23,15 +22,25 @@ export function failedCallWords(failure: FailureBoundary): FailedCallWords {
  * with how many times it came meanwhile, so a window retrying a broken read doesn't fill the log.
  */
 export class FailedCalls {
-  readonly #fold: LogFold
+  readonly #seen = new Map<string, { at: number; repeats: number }>()
+  readonly #now: () => number
 
   constructor(now: () => number = Date.now) {
-    this.#fold = new LogFold(now, FAILED_CALL_FOLD_MS)
+    this.#now = now
   }
 
   note(channel: string, failure: FailureBoundary): void {
     const words = failedCallWords(failure)
-    const said = this.#fold.say(`${channel}\0${words.reason}`)
-    if (said) hostWarn("methods", "a call failed", { channel, ...words, ...(said.repeats && { repeats: said.repeats }) })
+    const key = `${channel}\0${words.reason}`
+    const now = this.#now()
+    const seen = this.#seen.get(key)
+    if (seen && now - seen.at < FAILED_CALL_FOLD_MS) {
+      seen.repeats += 1
+      return
+    }
+    // Bounded: a host up for weeks meets a few hundred distinct failures at most.
+    if (this.#seen.size > 500) this.#seen.clear()
+    this.#seen.set(key, { at: now, repeats: 0 })
+    hostWarn("methods", "a call failed", { channel, ...words, ...(seen?.repeats && { repeats: seen.repeats }) })
   }
 }
