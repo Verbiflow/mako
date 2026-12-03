@@ -1,3 +1,5 @@
+import { toast } from "sonner"
+import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
 import type { ProjectVariableRemove, ProjectVariablesView, ProjectVariableWrite } from "@mako/host/contracts/project-variables"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { acpStore } from "@/state/acp-state"
@@ -119,4 +121,25 @@ export function projectThreads(root: string): Array<{ id: string; title: string 
     seen.set(id, threadTitle(id) ?? conversation.threadTitle ?? conversation.title ?? "Untitled Thread")
   }
   return [...seen].map(([id, title]) => ({ id, title })).sort((left, right) => left.title.localeCompare(right.title))
+}
+
+/**
+ * Values an agent asked for (`variables` ask), typed on its card: each written as Settings writes one, then this Mac's
+ * Threads of the project turned on to them if they weren't, so the agent's next app has them. True once every one landed;
+ * the card answers the ask only then. A value isn't kept past its call.
+ */
+export async function provideVariables(provide: VariablesProvide, values: Readonly<Record<string, string>>): Promise<boolean> {
+  const folder = provide.cwd
+  for (const name of provide.names) {
+    const value = values[name]
+    if (!value) return false
+    if (!(await writeProjectVariable(folder, { name, scope: provide.scope, value, ...(provide.thread && { thread: provide.thread }) }))) return failedToast(folder)
+  }
+  if (projectVariablesStore.get().byFolder[folder]?.here === false && !(await setProjectVariablesHere(folder, true))) return failedToast(folder)
+  return true
+}
+
+function failedToast(folder: string): false {
+  toast.error("Mako couldn't save that", { description: projectVariablesStore.get().failed[folder] ?? "The account didn't take it. Try again." })
+  return false
 }

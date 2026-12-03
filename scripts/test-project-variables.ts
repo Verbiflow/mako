@@ -6,7 +6,7 @@ import "./lib/scratch-git.mjs"
  */
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -15,7 +15,9 @@ import { Git } from "@mako/git"
 import type { VariableListing, VariablePut, VariableScope } from "@mako/protocol/variables"
 import { hiddenValue } from "@mako/protocol/variables"
 import { heldPrintsWriter, VariableValues, placedVariableNames, redactHeld } from "@mako/host/base/variable-values"
-import { ProjectVariables, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "@mako/host/workspaces/project-variables"
+import { ProjectVariables, VariableAsks, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "@mako/host/workspaces/project-variables"
+import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
+import { agentAskWords, personOnlyAsk, type AgentAsk } from "@mako/host/contracts/agent-asks"
 import { applyThreadEnvironment } from "@mako/host/workspaces/thread-environment"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
@@ -231,7 +233,7 @@ test("the agents' environment_variables tool answers names and scopes, never a v
   await variables.write(root, { name: "MY_KEY", scope: "personal", value: VALUES.personal })
   await variables.write(root, { name: "SHOP_KEY", scope: "personal", value: VALUES.replaced })
   const server = new McpServer({ name: "mako-test", version: "1" })
-  registerVariableTools(server, { onMachine: false, cwd: () => root, variables }, () => "c-1")
+  registerVariableTools(server, { onMachine: false, cwd: () => root, thread: () => undefined, variables, asks: undefined }, () => "c-1")
   const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: "test", version: "1" })
   await Promise.all([server.connect(serverEnd), client.connect(clientEnd)])
@@ -242,4 +244,91 @@ test("the agents' environment_variables tool answers names and scopes, never a v
   assert.match(text, /SHOP_KEY \(this project's\)/)
   assert.match(text, /MY_KEY \(the person's own\)/)
   assert.ok(!/SHOP_KEY \(the person's own\)/.test(text), "a name the project overrides is listed once, as the project's")
+})
+
+/** An agent's tool on a Mac, with the person's asks kept as a conversation keeps them, and Mako's notes to the agent. */
+async function requestingAgent(variables: ProjectVariables, root: string, thread = LOCAL_THREAD) {
+  const kept: AgentAsk[] = []
+  const gate = new AgentAskGate({
+    open: () => kept,
+    raise: (_id, ask) => void kept.push(ask),
+    settle: (_id, ask) => {
+      const at = kept.findIndex((each) => each.id === ask)
+      return at < 0 ? undefined : kept.splice(at, 1)[0]
+    },
+  })
+  const told: Array<{ key: string; text: string }> = []
+  const asks = new VariableAsks({ variables, ask: (id, want, same) => gate.ask(id, want, same), tell: async (_id, key, text) => void told.push({ key, text }) })
+  gate.runs = { variables: (id, want, ask) => asks.provided(id, want, ask) }
+  gate.declined = async (id, want, ask) => { if (want.kind === "variables") await asks.declined(id, want, ask) }
+  const server = new McpServer({ name: "mako-test", version: "1" })
+  registerVariableTools(server, { onMachine: false, cwd: () => root, thread: () => thread, variables, asks }, () => "c-1")
+  const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair()
+  const client = new Client({ name: "test", version: "1" })
+  await Promise.all([server.connect(serverEnd), client.connect(clientEnd)])
+  after(() => client.close())
+  const call = async (args: { action?: "list" | "request"; names?: string[]; why?: string; scope?: "thread" | "project" }) => CallSchema.parse(await client.callTool({ name: "environment_variables", arguments: args })).content.map((part) => part.text).join("\n")
+  return { kept, gate, told, call }
+}
+
+test("an agent's request is one ask only the person answers; the card's values are hidden, and the agent hears only the names", async () => {
+  const account = memoryAccount()
+  const records = join(scratch, "records-request")
+  const values = new VariableValues(heldPrintsWriter(records, join(scratch, "data-root-request")))
+  const variables = variablesFor(account, () => Date.now(), values)
+  const root = await checkout()
+  await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.project })
+  const agent = await requestingAgent(variables, root)
+
+  assert.match(await agent.call({ action: "request", names: ["MAKO_TOKEN"], why: "x" }), /MAKO_TOKEN: .*Mako/)
+  assert.match(await agent.call({ action: "request", names: ["STRIPE_KEY"] }), /`why`/)
+  assert.equal(agent.kept.length, 0, "nothing is asked for a refused request")
+
+  const asked = await agent.call({ action: "request", names: ["STRIPE_KEY", "SHOP_KEY"], why: "Charges in the checkout tests" })
+  assert.match(asked, /SHOP_KEY is already set/)
+  assert.match(asked, /Asked the person for STRIPE_KEY\./)
+  await agent.call({ action: "request", names: ["STRIPE_KEY"], why: "Again" })
+  assert.equal(agent.kept.length, 1, "the same names again join the open ask")
+  const ask = agent.kept[0]!
+  assert.deepEqual(ask.want, { kind: "variables", names: ["STRIPE_KEY"], why: "Charges in the checkout tests", scope: "project", cwd: await realpath(root) })
+  assert.ok(personOnlyAsk(ask.want), "an Apex never answers it")
+  assert.equal(agentAskWords(ask.want, "Codex").allow, "Provide")
+
+  // An allow before the card wrote the value applies nothing and keeps the ask.
+  await assert.rejects(agent.gate.answer("c-1", ask.id, true), /STRIPE_KEY has no value yet/)
+  assert.equal(agent.kept.length, 1)
+
+  // The card: the value is written as Settings writes it, the project turned on here, then the ask allowed.
+  await variables.write(root, { name: "STRIPE_KEY", scope: "project", value: VALUES.thread })
+  await variables.setHere(root, true)
+  const answer = await agent.gate.answer("c-1", ask.id, true)
+  assert.equal(answer.outcome, "answered")
+  assert.equal(agent.kept.length, 0)
+  assert.equal(agent.told.length, 1)
+  assert.match(agent.told[0]!.text, /^Provided STRIPE_KEY\. Apps you start from now on have it/)
+  holdsNoValue(JSON.stringify([answer, agent.told, ask]), "the ask, its answer and the note")
+  // Hidden from the write on, and in the processes of the Thread's next app.
+  await values.settled()
+  assert.equal(redactHeld(`token ${VALUES.thread}`, values.redaction()), `token ${hiddenValue("STRIPE_KEY")}`)
+  const thread = ThreadIdSchema.parse(LOCAL_THREAD)
+  assert.equal((await variables.prepare(root, thread)).STRIPE_KEY, VALUES.thread)
+
+  // Not now: the agent hears so, and nothing is written.
+  await agent.call({ action: "request", names: ["SENTRY_DSN"], why: "Error reports", scope: "thread" })
+  const second = agent.kept[0]!
+  assert.equal(second.want.kind === "variables" && second.want.thread, LOCAL_THREAD, "a Thread's variable names its Thread")
+  await agent.gate.answer("c-1", second.id, false)
+  assert.match(agent.told[1]!.text, /didn't provide SENTRY_DSN/)
+  assert.ok(!account.puts.some((put) => put.name === "SENTRY_DSN"))
+})
+
+test("a cloud machine's agent is told what works instead of asking", async () => {
+  const server = new McpServer({ name: "mako-test", version: "1" })
+  registerVariableTools(server, { onMachine: true, cwd: () => undefined, thread: () => undefined, variables: undefined, asks: undefined }, () => "c-1")
+  const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair()
+  const client = new Client({ name: "test", version: "1" })
+  await Promise.all([server.connect(serverEnd), client.connect(clientEnd)])
+  after(() => client.close())
+  const text = CallSchema.parse(await client.callTool({ name: "environment_variables", arguments: { action: "request", names: ["STRIPE_KEY"], why: "x" } })).content[0]!.text
+  assert.match(text, /Settings › Projects › Environment/)
 })

@@ -1876,6 +1876,20 @@ keep what they held. `packages/sessions/test/held-redaction.mjs` and
 `scripts/prove-held-values.ts` runs an agent on the scripted model printing
 one in a scratch home.
 
+An agent that needs a value only the person has asks for it by name
+(`environment_variables` `request {names, why, scope}`, `VariableAsks`): one
+`variables` ask a set of names (`AgentAskGate`, a repeat joins it), the
+person's alone whatever the agent's access (`personOnlyAsk`, so an Apex never
+answers a Fin's). Its card, over the composer, in the Inbox and on a Fin's row
+(`FinAsk.provide`), has a secure field a name (`VariablesAsk`); Provide writes
+each as Settings does (`mako:project-variables-write`, printed at once), turns
+the project on here when it wasn't, and only then allows the ask, whose answer
+carries no value. The allow checks each name is set and tells the agent
+"Provided STRIPE_KEY" through Mako's note; Not now tells it so. The phone and a
+browser can't write a value and say where to; a cloud machine's agent is told
+the names go in Settings, since nothing carries a new value to a machine but
+the account (`test-project-variables.ts`, `test:agent-ask-ui`).
+
 The record store (`~/.mako/records`) holds every session in the rail, not
 only those written since Mako started. Each capture keeps the session's
 stamp (the catalog's bytes, mtime and revision of its records, plus its
