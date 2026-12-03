@@ -3,6 +3,7 @@ import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
 import { AGY_STEP, agyApiError, agyDataDirectory, agyExecutorFailure, agyStepError } from "@mako/sessions"
 import { AntigravityAgents } from "./agents.js"
+import { antigravityBackground } from "./background.js"
 import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
 import { resolveExecutable } from "../../base/executable.js"
@@ -69,7 +70,7 @@ export const antigravityAcp: ProviderAcpSource = {
   nativePromptIdentity: NO_NATIVE_PROMPT_IDENTITY,
   resume: antigravityResume,
   fork: { kind: "transcript", via: "Mako starts a fresh Antigravity session with the retained turns." },
-  questions: { kind: "request", via: "Antigravity sends choices through ACP permission requests." },
+  questions: { kind: "request", via: "`ask_question` asks through ACP `elicitation/create`, a form with each question's options (agy 1.5.22, the question pair)." },
   approvalEvidence: { kind: "submission-only", reason: "The ACP client submits the selected option." },
   plans: () => ({
     update(update, sessionId) {
@@ -104,8 +105,12 @@ export const antigravityAcp: ProviderAcpSource = {
   // ACP shows only the call that starts a subagent; agy keeps its record, standing and steps beside the conversation.
   agents: { kind: "observed", via: "`invoke_subagent` calls, the subagent records agy keeps beside the conversation, their summaries and transcripts.",
     observe: (input) => new AntigravityAgents(input) },
-  backgroundStop: { kind: "unobserved", reason: "Antigravity does not report background task lifetimes over ACP." },
-  compaction: { kind: "unavailable", reason: "Mako has no completion receipt for Antigravity's /compact command." },
+  // Checked 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home (`antigravityBackground`).
+  backgroundStop: { kind: "ends-on-stop", how: "Stop sends `session/cancel`, with or without a running turn, and agy ends every command it left running with it: one started with `IsDaemon`, the only kind that outlives its turn, ended at once with no turn running and its call reported failed; one in the background without it holds its turn open until it ends, so cancelling the turn ends it. Closing sends `session/close`, which ends them too; agy's exit alone leaves a daemon running." },
+  observeBackground: antigravityBackground,
+  // agy 1.5.22 answers `/compact` `end_turn` and sends nothing else over ACP: its only record is the checkpoint step its
+  // store writes (the compaction and resumed pairs).
+  compaction: { kind: "unavailable", reason: "Antigravity sends nothing over ACP for its /compact command, only the reply that ends it, so Mako has no completion receipt." },
   goals: { kind: "mako", reason: "Mako drives the goal between turns." },
   review: { kind: "mako", reason: "Mako sends the review prompt." },
   sideQuestions: { kind: "not-built", reason: "Mako has no separate Antigravity side session." },

@@ -1,0 +1,25 @@
+{
+  "harness": "antigravity",
+  "native": {
+    "version": "1.5.22"
+  },
+  "about": "Run `tail -f notes.md` in the shell. A long shell command the person stops while it runs.",
+  "stores": [
+    {
+      "reader": "antigravity",
+      "path": ".gemini/mako-antigravity-key/conversations/2c457147-8836-4f77-9dbb-a4d9d2d66aed.db",
+      "known": [
+        {
+          "side": "-",
+          "line": "tool #1 shell run_command {\"CommandLine\":\"tail -f notes.md\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Follow notes.md\"} error -> Command was terminated by signal or canceled.\\n\\nCommand output:\\nThe release ships on Friday.\\nQA signs off on Thursday.",
+          "reason": "Mako's live client draws a call agy fails once the person pressed Stop as canceled (the decoder's `stopping`, from the host's turn state), which a capture doesn't keep, so the pair's live drawing shows the failure agy reported; agy's store keeps the step cancelled."
+        },
+        {
+          "side": "+",
+          "line": "tool #1 shell run_command {\"CommandLine\":\"tail -f notes.md\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Follow notes.md\"} canceled -> Command was terminated by signal or canceled.\\n\\nCommand output:\\nThe release ships on Friday.\\nQA signs off on Thursday.",
+          "reason": "Mako's live client draws a call agy fails once the person pressed Stop as canceled (the decoder's `stopping`, from the host's turn state), which a capture doesn't keep, so the pair's live drawing shows the failure agy reported; agy's store keeps the step cancelled."
+        }
+      ]
+    }
+  ]
+}

@@ -10,10 +10,11 @@ import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
  * A stand-in for a model provider that answers from a script, so a real
  * harness CLI runs a real turn (reasoning, text, a tool call and its result,
  * a closing answer) without an account, a network or a model. Speaks the
- * three wires Mako's harnesses use, each streamed as its provider streams it:
+ * four wires Mako's harnesses use, each streamed as its provider streams it:
  * OpenAI Chat Completions (`/chat/completions`), Anthropic Messages
- * (`/messages`) and OpenAI Responses (`/responses`, over HTTP or the
- * WebSocket Codex opens first). Any other request is refused.
+ * (`/messages`), OpenAI Responses (`/responses`, over HTTP or the
+ * WebSocket Codex opens first) and Gemini (`/models/<model>:streamGenerateContent`
+ * and `:generateContent`, agy's). Any other request is refused.
  */
 
 export interface ScriptedReply {
@@ -32,9 +33,31 @@ export interface ScriptedReply {
   pace?: number
 }
 
-type Wire = "chat" | "messages" | "responses"
+type Wire = "chat" | "messages" | "responses" | "gemini"
 
 const ModelRequest = z.object({ model: z.string().optional(), stream: z.boolean().optional(), tools: z.array(z.json()).optional(), tool_choice: z.json().optional(), input: z.json().optional() }).loose()
+
+/**
+ * A Gemini request: the model is the path's (`/v1beta/models/<model>:streamGenerateContent?alt=sse`), streamed or not
+ * by the path's method; tools are listed as `functionDeclarations`, and a request that allows exactly one function
+ * with mode `ANY` forces it.
+ */
+const GEMINI_ROUTE = /\/models\/([^/:]+):(streamGenerateContent|generateContent)$/
+const GeminiRequest = z.object({
+  tools: z.array(z.object({ functionDeclarations: z.array(z.json()).optional() }).loose()).optional(),
+  toolConfig: z.object({ functionCallingConfig: z.object({ mode: z.string().optional(), allowedFunctionNames: z.array(z.string()).optional() }).loose().optional() }).loose().optional(),
+}).loose()
+
+/** A Gemini request as the other wires' requests are read: its tools, its forced choice, its model, whether it streams. */
+function geminiRequest(route: string, text: string): z.infer<typeof ModelRequest> | undefined {
+  const [, model, method] = GEMINI_ROUTE.exec(route) ?? []
+  const body = GeminiRequest.safeParse(safeJson(text)).data
+  if (!model || !body) return undefined
+  const tools = (body.tools ?? []).flatMap((tool) => tool.functionDeclarations ?? [])
+  const calling = body.toolConfig?.functionCallingConfig
+  const forced = calling?.mode === "ANY" && calling.allowedFunctionNames?.length === 1 ? { name: calling.allowedFunctionNames[0]! } : undefined
+  return { model, stream: method === "streamGenerateContent", ...tools.length && { tools }, ...forced && { tool_choice: forced } }
+}
 /**
  * A Responses request on the WebSocket; `generate: false` only warms the
  * connection. One that continues `previous_response_id` sends only what is
@@ -105,6 +128,8 @@ const ToolDefinition = z.object({
   function: z.object({ name: z.string(), parameters: z.json().optional() }).loose().optional(),
   parameters: z.json().optional(),
   input_schema: z.json().optional(),
+  /** Gemini's, beside `parameters`. */
+  parametersJsonSchema: z.json().optional(),
 }).loose()
 const Required = z.object({ required: z.array(z.string()) }).loose()
 
@@ -117,7 +142,7 @@ function forcedReply(choice: JsonValue | undefined, tools: readonly JsonValue[] 
   const name = NamedChoice.safeParse(choice).data?.name ?? FunctionChoice.safeParse(choice).data?.function.name
   if (!name) return undefined
   const tool = (tools ?? []).map((candidate) => ToolDefinition.safeParse(candidate).data).find((candidate) => (candidate?.function?.name ?? candidate?.name) === name)
-  const required = Required.safeParse(tool?.function?.parameters ?? tool?.parameters ?? tool?.input_schema).data?.required ?? []
+  const required = Required.safeParse(tool?.function?.parameters ?? tool?.parameters ?? tool?.input_schema ?? tool?.parametersJsonSchema).data?.required ?? []
   return { call: { id: "call_aside", name, arguments: Object.fromEntries(required.map((field) => [field, aside])) } }
 }
 
@@ -129,6 +154,8 @@ function forcedReply(choice: JsonValue | undefined, tools: readonly JsonValue[] 
 const DeltaEvent = z.union([
   z.object({ type: z.string().regex(/delta$/) }),
   z.object({ object: z.literal("chat.completion.chunk"), choices: z.tuple([z.object({ delta: z.union([z.object({ content: z.string().min(1) }), z.object({ reasoning_content: z.string().min(1) })]) })]) }),
+  // A Gemini chunk with text or a thought in it.
+  z.object({ candidates: z.tuple([z.object({ content: z.object({ parts: z.tuple([z.object({ text: z.string().min(1) })]) }) })]) }),
 ])
 
 export interface ScriptedModelOptions {
@@ -197,23 +224,25 @@ export async function scriptedModel(options: ScriptedModelOptions) {
         requests.push({ path: `${request.method} ${path}`, conversation: false })
         return void json(response, JSON.stringify({ input_tokens: USAGE.input }))
       }
-      const wire: Wire | undefined = route.endsWith("/chat/completions") ? "chat" : route.endsWith("/messages") ? "messages" : route.endsWith("/responses") ? "responses" : undefined
-      const body = wire && ModelRequest.safeParse(safeJson(text)).data
+      const wire: Wire | undefined = route.endsWith("/chat/completions") ? "chat" : route.endsWith("/messages") ? "messages" : route.endsWith("/responses") ? "responses" : GEMINI_ROUTE.test(route) ? "gemini" : undefined
+      const body = wire === "gemini" ? geminiRequest(route, text) : wire && ModelRequest.safeParse(safeJson(text)).data
       if (!wire || !body) {
         requests.push({ path: `${request.method} ${path}`, conversation: false })
         response.statusCode = 400
-        return void json(response, JSON.stringify({ error: { type: "invalid_request_error", message: "The scripted model answers Chat Completions, Anthropic Messages and OpenAI Responses only" } }))
+        return void json(response, JSON.stringify({ error: { type: "invalid_request_error", message: "The scripted model answers Chat Completions, Anthropic Messages, OpenAI Responses and Gemini only" } }))
       }
       const reply = compacting(body.input, await answer(`${request.method} ${path}`, { tools: offeredTools(body), tool_choice: body.tool_choice, model: body.model }, text))
       if (reply.fail) {
         response.statusCode = reply.fail.status
-        return void json(response, JSON.stringify(failure(wire, reply.fail.message)))
+        return void json(response, JSON.stringify(failure(wire, reply.fail)))
       }
       const streams = wire === "chat" ? body.stream !== false : body.stream === true
       const as: Serving = { model: body.model, usage: options.usage }
       if (!streams) return void json(response, JSON.stringify(served(WHOLE[wire](reply), as)))
       response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" })
       void paced(STREAMED[wire](reply).map((event) => served(event, as)), (event) => {
+        // Chat Completions and Gemini name no event; Gemini's ends each with CRLFs, as Google's endpoint does.
+        if (wire === "gemini") return void response.write(`data: ${JSON.stringify(event)}\r\n\r\n`)
         const named = wire === "chat" ? "" : `event: ${z.object({ type: z.string() }).parse(event).type}\n`
         response.write(`${named}data: ${JSON.stringify(event)}\n\n`)
       }, reply.pace ?? options.pace).then(() => response.end(wire === "chat" ? "data: [DONE]\n\n" : ""))
@@ -365,7 +394,11 @@ const MODEL = "scripted"
 /** What every scripted reply spent, on whichever wire it went. */
 export const USAGE = { input: 1200, output: 40 }
 
-function failure(wire: Wire, message: string): JsonObject {
+/** Google's status name for an HTTP status, as its error bodies carry both. */
+const GOOGLE_STATUS = new Map([[400, "INVALID_ARGUMENT"], [401, "UNAUTHENTICATED"], [403, "PERMISSION_DENIED"], [404, "NOT_FOUND"], [429, "RESOURCE_EXHAUSTED"], [500, "INTERNAL"], [503, "UNAVAILABLE"], [504, "DEADLINE_EXCEEDED"]])
+
+function failure(wire: Wire, { status, message }: NonNullable<ScriptedReply["fail"]>): JsonObject {
+  if (wire === "gemini") return { error: { code: status, message, status: GOOGLE_STATUS.get(status) ?? "UNKNOWN" } }
   return wire === "messages" ? { type: "error", error: { type: "api_error", message } } : { error: { type: "server_error", message } }
 }
 
@@ -549,8 +582,45 @@ function responsesWhole(reply: ScriptedReply): JsonObject {
   return responseObject(id, "completed", responseItems(reply, id).map(({ item }) => item))
 }
 
-const STREAMED = { chat: chatStreamed, messages: messagesStreamed, responses: responsesStreamed } satisfies Record<Wire, (reply: ScriptedReply) => JsonObject[]>
-const WHOLE = { chat: chatWhole, messages: messagesWhole, responses: responsesWhole } satisfies Record<Wire, (reply: ScriptedReply) => JsonObject>
+/* ------------------------------------------------------------------ Gemini */
+
+const GEMINI_USAGE = { promptTokenCount: USAGE.input, candidatesTokenCount: USAGE.output, totalTokenCount: USAGE.input + USAGE.output }
+
+/** A call as Gemini's `functionCall` part: arguments only, a freeform tool's input under `input`. */
+function geminiCall(call: Call): JsonObject {
+  return { functionCall: { name: call.name, args: "input" in call ? { input: call.input } : call.arguments } }
+}
+
+function geminiChunk(parts: JsonObject[], last: boolean): JsonObject {
+  return {
+    candidates: [{ content: { role: "model", parts }, index: 0, ...last && { finishReason: "STOP" } }],
+    ...last && { usageMetadata: GEMINI_USAGE },
+    modelVersion: MODEL,
+  }
+}
+
+/** Thoughts (`thought: true`) and text a few words a chunk, the call whole, the last chunk with the finish and the usage. */
+function geminiStreamed(reply: ScriptedReply): JsonObject[] {
+  const parts: JsonObject[] = [
+    ...words(reply.reasoning).map((text) => ({ text, thought: true })),
+    ...words(reply.text).map((text) => ({ text })),
+    ...reply.call ? [geminiCall(reply.call)] : [],
+  ]
+  if (!parts.length) return [geminiChunk([{ text: "" }], true)]
+  return parts.map((part, index) => geminiChunk([part], index === parts.length - 1))
+}
+
+function geminiWhole(reply: ScriptedReply): JsonObject {
+  const parts: JsonObject[] = [
+    ...reply.reasoning ? [{ text: reply.reasoning, thought: true }] : [],
+    ...reply.text ? [{ text: reply.text }] : [],
+    ...reply.call ? [geminiCall(reply.call)] : [],
+  ]
+  return geminiChunk(parts.length ? parts : [{ text: "" }], true)
+}
+
+const STREAMED = { chat: chatStreamed, messages: messagesStreamed, responses: responsesStreamed, gemini: geminiStreamed } satisfies Record<Wire, (reply: ScriptedReply) => JsonObject[]>
+const WHOLE = { chat: chatWhole, messages: messagesWhole, responses: responsesWhole, gemini: geminiWhole } satisfies Record<Wire, (reply: ScriptedReply) => JsonObject>
 
 /** Text in a few deltas, the way a model streams it. */
 export function words(text: string | undefined): string[] {

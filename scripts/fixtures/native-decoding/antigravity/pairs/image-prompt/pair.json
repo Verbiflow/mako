@@ -1,0 +1,25 @@
+{
+  "harness": "antigravity",
+  "native": {
+    "version": "1.5.22"
+  },
+  "about": "What colour is the attached image? Don't run commands. A prompt that carries an image, answered without a tool.",
+  "stores": [
+    {
+      "reader": "antigravity",
+      "path": ".gemini/mako-antigravity-key/conversations/d1c23051-d086-416d-803f-d578f2d36832.db",
+      "known": [
+        {
+          "side": "-",
+          "line": "user: What colour is the attached image? Don't run commands. [swatch.png image/png]",
+          "reason": "agy 1.5.22 keeps a prompt's image as its own copy (`brain/<conversation>/.user_uploaded/uploaded_media_<time>.png`) with its type and bytes, without the file name Mako sent, so the reader names it image."
+        },
+        {
+          "side": "+",
+          "line": "user: What colour is the attached image? Don't run commands. [image image/png]",
+          "reason": "agy 1.5.22 keeps a prompt's image as its own copy (`brain/<conversation>/.user_uploaded/uploaded_media_<time>.png`) with its type and bytes, without the file name Mako sent, so the reader names it image."
+        }
+      ]
+    }
+  ]
+}

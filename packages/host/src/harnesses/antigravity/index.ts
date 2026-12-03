@@ -30,14 +30,14 @@ export const installAntigravity: ProviderModule = (host, context) => {
     usage: {
       context: implemented("The used tokens in an ACP usage update."),
       window: implemented("The context size in the same update."),
-      compaction: makoLacks("Mako does not measure the context after /compact."),
+      compaction: harnessLacks("agy sends nothing over ACP for its /compact, no usage update included; the next reply's update reports the context (the compaction pair)."),
       tokens: implemented("Token usage on the ACP prompt response."),
       cost: harnessLacks("Antigravity reports token counts without a billed amount."),
-      missedCalls: makoLacks("Mako has no count of unreported calls."),
+      missedCalls: harnessLacks("agy's usage updates and prompt replies never say they left a call out."),
       resetCredits: makoLacks("Mako does not read Google reset credits."),
       balance: makoLacks("Mako does not read the Google billing balance."),
       limitSwitch: implemented("The Google sign-in's five-hour and weekly quota for each model group from `agy usage --json` (its shape read from agy 1.5.22's binary, not yet from a signed-in run), and a refused turn's quota or rate-limit error, with its window and reset where the error names them. A Gemini API key has no quota for agy to read."),
-      toolSpend: makoLacks("Mako does not attribute model tokens to individual tools."),
+      toolSpend: harnessLacks("agy reports tokens per model call (`usage_update`, the prompt reply's `usage`, each step's usage in its store); its tool calls carry no tokens."),
     },
     features: {
       goals: { mako: makosOwn() }, review: { mako: makosOwn() },

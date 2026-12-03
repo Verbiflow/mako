@@ -1,0 +1,25 @@
+{
+  "harness": "antigravity",
+  "native": {
+    "version": "1.5.22"
+  },
+  "about": "Start one subagent to read notes.md and docs/plan.md and report which day the release ships and when the branch freezes. Don't read the files yourself; answer with what it reports. A subagent that reads two files and reports back, whose own calls are its progress while it runs, then the answer from its report.",
+  "stores": [
+    {
+      "reader": "antigravity",
+      "path": ".gemini/mako-antigravity-key/conversations/7b75efd1-a713-40e0-b06b-b849513ffe07.db",
+      "known": [
+        {
+          "side": "-",
+          "line": "text: Started one subagent; its report comes back when it finishes.\\n\\nThe release ships on Friday, and the branch freezes on Friday.",
+          "reason": "agy 1.5.22 streams the answer it gives on its subagent's report as more of the turn's one message, opening with a blank line; its store keeps that answer as a reply of its own, which the window draws as a paragraph of its own and the pair's drawing joins to the reply before it without the blank line."
+        },
+        {
+          "side": "+",
+          "line": "text: Started one subagent; its report comes back when it finishes.The release ships on Friday, and the branch freezes on Friday.",
+          "reason": "agy 1.5.22 streams the answer it gives on its subagent's report as more of the turn's one message, opening with a blank line; its store keeps that answer as a reply of its own, which the window draws as a paragraph of its own and the pair's drawing joins to the reply before it without the blank line."
+        }
+      ]
+    }
+  ]
+}
