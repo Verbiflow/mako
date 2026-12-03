@@ -9,7 +9,6 @@ import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
 import { agyLastStep, agyStepFailure } from "./store-steps.js"
 import { agyHoldsWrites, prepareAgyHooks, routeAgyCalls } from "./hooks.js"
-import { onWindows } from "../../base/platform.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import type { ProviderAcpSource } from "../acp-source.js"
 import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
@@ -56,7 +55,7 @@ export const antigravityAcp: ProviderAcpSource = {
   resume: antigravityResume,
   fork: { kind: "transcript", via: "Mako starts a fresh Antigravity session with the retained turns." },
   hookWrites: {
-    via: "The PreToolUse command hook of Mako's `hooks.json` for every tool of agy's that may write (its shell, file writes, background tasks, timers, workflows, subagents) and every MCP tool, posting to the conversation server, which answers once the turn's checkpoint holds the workspace; agy runs no tool before its hooks exit. Only on a launch that routes calls, off Windows, and where no hook, plugin or process MCP server of the person's runs beside it.",
+    via: "The PreToolUse command hook of Mako's `hooks.json` for every tool of agy's that may write (its shell, file writes, background tasks, timers, workflows, subagents) and every MCP tool, posting to the conversation server, which answers once the turn's checkpoint holds the workspace; agy runs no tool before its hooks exit; on Windows a batch file beside it that agy's `cmd /c` runs, with Windows's own curl. Only on a launch that routes calls, and where no hook, plugin or process MCP server of the person's runs beside it.",
     // A slash command runs agy's own code as it's submitted (a workflow, `/compact`), which no hook shows: it waits for the checkpoint.
     submitRuns: (text) => /^\s*\//.test(text),
   },
@@ -132,10 +131,11 @@ export const antigravityAcp: ProviderAcpSource = {
   async launch({ env, routesCalls, dataRoot }) {
     const command = agyExecutable(env)
     if (!command) return null
-    // Mako's hooks, on a launch that routes calls (`agyHooks`). Not on Windows: agy runs a hook through `cmd /c`, and
-    // denies the call whose hook fails.
-    const hooks = routesCalls && dataRoot && !onWindows() ? await prepareAgyHooks(dataRoot) : undefined
+    // Mako's hooks, on a launch that routes calls (`agyHooks`; on Windows a batch file that agy's `cmd /c` runs). Without
+    // them nothing answers its calls as they're made, so its instructions carry the refused routes as rules.
+    const hooks = routesCalls && dataRoot ? await prepareAgyHooks(dataRoot) : undefined
     return { command, args: [...agyArgs(env), ...hooks ? ["--add-dir", hooks] : []], configureEnvironment() {}, accountVariables: AGY_ACCOUNT_VARIABLES,
+      ...!hooks && { callsUnchecked: true },
       ...env?.GEMINI_API_KEY && { authenticateWith: "gemini-api-key" },
       ...hooks && { holdsWrites: agyHoldsWrites, async prepareMcp(servers, launchEnv) { routeAgyCalls(servers, launchEnv); return async () => {} } } }
   },
