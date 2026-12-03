@@ -2818,16 +2818,33 @@ const inputs = {
   "mako:mcp-discover": () => z.tuple([]),
   "mako:mcp-list-change": () =>
     z.tuple([
-      z.discriminatedUnion("action", [
+      z.union([
         z.object({
           action: z.literal("put"),
           server: z.union([
-            z.object({ name: z.string(), enabled: z.boolean(), transport: z.literal("stdio"), command: z.string(), args: z.array(z.string()) }),
-            z.object({ name: z.string(), enabled: z.boolean(), transport: z.union([z.literal("http"), z.literal("sse")]), url: z.string() }),
+            z.intersection(
+              z.object({ name: z.string(), enabled: z.boolean() }),
+              z.object({
+                transport: z.literal("stdio"),
+                command: z.string(),
+                args: z.array(z.string()),
+              })
+            ),
+            z.intersection(
+              z.object({ name: z.string(), enabled: z.boolean() }),
+              z.object({
+                transport: z.union([z.literal("http"), z.literal("sse")]),
+                url: z.string(),
+              })
+            ),
           ]),
           replaces: z.string().optional(),
         }),
-        z.object({ action: z.literal("enable"), name: z.string(), enabled: z.boolean() }),
+        z.object({
+          action: z.literal("enable"),
+          name: z.string(),
+          enabled: z.boolean(),
+        }),
         z.object({ action: z.literal("remove"), name: z.string() }),
       ]),
     ]),
