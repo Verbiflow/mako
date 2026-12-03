@@ -57,14 +57,13 @@ export function itemMarker(item: SentItem): string | null {
  */
 export function attachmentsBesideItems(items: readonly SentItem[], media: readonly AttachmentContent[]): AttachmentContent[] {
   const files = items.flatMap((item) => (item.kind === "file" && item.file.path ? [item.file] : []))
-  const taken = new Set<FileItem>()
-  const take = (match: (file: FileItem) => boolean): boolean => {
-    const file = files.find((candidate) => !taken.has(candidate) && match(candidate))
-    if (file) taken.add(file)
-    return Boolean(file)
-  }
-  const byPath = media.filter((block) => !(block.source.kind === "file" && take((file) => file.path === (block.source.kind === "file" ? block.source.path : undefined))))
-  return byPath.filter((block) => !(block.source.kind === "file" && take((file) => file.name === block.name && (!file.mimeType || !block.mimeType || file.mimeType === block.mimeType))))
+  const pass = (blocks: AttachmentContent[], same: (file: FileItem, block: AttachmentContent, path: string) => boolean) => blocks.filter((block) => {
+    const path = block.source.kind === "file" ? block.source.path : undefined
+    const at = path === undefined ? -1 : files.findIndex((file) => same(file, block, path))
+    if (at >= 0) files.splice(at, 1)
+    return at < 0
+  })
+  return pass(pass([...media], (file, _, path) => file.path === path), (file, block) => file.name === block.name && (!file.mimeType || !block.mimeType || file.mimeType === block.mimeType))
 }
 
 export function readSent(text: string): SentMessage {
