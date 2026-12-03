@@ -174,7 +174,7 @@ refused with a notice.
 - **Until each piece is routed it says where it runs**: "Shell on this Mac" in the Terminal tab of a cloud Thread,
   and no Open in editor where it would fail. No surface acts on this Mac for a cloud Thread without saying so.
 
-**Built:** mako#1622. Shells, pull requests, the Pull requests tab's board and commit drafts run on the machine
+**Built:** mako#1622, mako#1674. Shells, pull requests, the Pull requests tab's board and commit drafts run on the machine
 (the board by folder, routed there, rather than by repository); Open in editor opens the followed copy or offers Bring
 back to edit; a machine from before them says so beside Bring back to this Mac. Machines answer them once their image
 runs this Mako. Then: a command running in a cloud shell, silent or not, keeps its machine awake and its tab says so; a
