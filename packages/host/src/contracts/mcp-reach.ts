@@ -48,11 +48,14 @@ export function mcpTransportsFor(
     : ALL_TRANSPORTS
 }
 
-export function isMakoManagedServer(server: McpServerRecord): boolean {
-  return server.origins.some((origin) => origin.provider === "mako")
+/** The origin of a server on Mako's own list (`tools/mcp-list.ts`), which reaches every harness. */
+export const MAKO_LIST_PROVIDER = "mako"
+
+export function onMakoList(server: McpServerRecord): boolean {
+  return server.origins.some((origin) => origin.provider === MAKO_LIST_PROVIDER)
 }
 
-const SCOPE_ORDER = { managed: 0, user: 1, workspace: 2, effective: 3 } as const
+const SCOPE_ORDER = { user: 0, workspace: 1, effective: 2 } as const
 
 /** The most specific native source decides; disabled definitions still reserve their name. */
 function ownServerEnabled(server: McpServerRecord, provider: McpProvider): boolean {
@@ -86,11 +89,11 @@ function ownServerNames(
  * Servers the host adds to a launch beyond the provider's own configuration.
  *
  * A provider loads its own configuration natively. On top of that the host
- * projects portable definitions from other providers into every launch
- * (`acpMcpServers`, `codexMcpConfig`, Claude's SDK options). The composer's
- * `/` and `$` menu lists the union, so both the launch and the menu read this
- * one predicate. Conflicts and servers observed unavailable are never
- * projected.
+ * projects portable definitions from other providers, and every server on
+ * Mako's own list, into every launch (`acpMcpServers`, `codexMcpConfig`,
+ * Claude's SDK options). The composer's `/` and `$` menu lists the union, so
+ * both the launch and the menu read this one predicate. Conflicts and servers
+ * observed unavailable are never projected.
  */
 export function projectedMcpServers(
   snapshot: McpRegistrySnapshot,
@@ -105,8 +108,7 @@ export function projectedMcpServers(
       server.availability !== "unavailable" &&
       enabledSomewhere(server) &&
       transports.includes(server.transport) &&
-      !own.has(server.name) &&
-      !isMakoManagedServer(server)
+      !own.has(server.name)
     )
   })
 }

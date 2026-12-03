@@ -49,7 +49,6 @@ import { PhoneFinCount } from "./apex-fins"
 import { transcriptChunk } from "./chunks"
 import { TranscriptLoading } from "./transcript-loading"
 import { CodeLine, CodeSlowLine } from "./code-unavailable"
-import { ApexMark } from "@/components/ui/apex-mark"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 
 export function ThreadScreen({ threadId, sessionId, onBack, onSession, wide }: { threadId: string; sessionId?: string; onBack: () => void; onSession: (session: string) => void; wide: boolean }) {
@@ -297,7 +296,6 @@ function ThreadBar({ onBack, backLabel, title, subtitle, place, headingRef, acti
       {onBack && backLabel ? (
         <button type="button" aria-label={`Back to ${backLabel}`} data-back-to-apex onClick={onBack} className="pressable flex h-11 max-w-[40%] shrink-0 items-center gap-0.5 pr-1.5 text-ui text-muted-foreground">
           <ChevronLeftIcon className="size-6 shrink-0" strokeWidth={2} />
-          <ApexMark className="size-3 shrink-0" />
           <span className="ml-1 truncate">{backLabel}</span>
         </button>
       ) : onBack ? (

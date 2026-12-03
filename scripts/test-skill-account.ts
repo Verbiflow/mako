@@ -38,6 +38,11 @@ try {
     id: `claude:${name}`, name, description: `${name} for tests`, hash: "h", bytes: 1, files: 2, portable: true,
     origins: [{ provider: "claude", account: "default", scope, provenance: join(folder, "SKILL.md"), hash: "h" }],
   })
+  /** A skill in ~/.agents/skills, as the registry lists it. */
+  const universalRecord = (name: string, folder: string, also: SkillRecord["origins"] = []): SkillRecord => ({
+    ...record(name, folder), id: `agents:${name}`,
+    origins: [{ provider: "agents", account: "default", scope: "user", provenance: join(folder, "SKILL.md"), hash: "h" }, ...also],
+  })
   const snapshot = (skills: SkillRecord[]): SkillRegistrySnapshot => ({
     cwd: root, generatedAt: 0, skills,
     providers: [
@@ -73,7 +78,7 @@ try {
 
   // A second Mac with none: written into ~/.agents/skills, then copied to the harness that doesn't read that folder.
   const written = join(root, "second", ".agents", "skills", "release-notes")
-  const second = device("second", () => snapshot([{ ...record("release-notes", written), id: "agents:release-notes" }]))
+  const second = device("second", () => snapshot([universalRecord("release-notes", written)]))
   assert.deepEqual(await second.follow(snapshot([])), ["release-notes"])
   assert.equal(await readFile(join(written, "scripts", "run.sh"), "utf8"), "echo run\n")
   assert.deepEqual(copied, ["claude:agents:release-notes"], "Codex reads ~/.agents/skills by itself")
@@ -86,6 +91,26 @@ try {
   await first.follow(snapshot([record("release-notes", notes)]))
   assert.deepEqual(list.skills, [], "a removal stands")
   console.log("ok  a skill removed on a device leaves the account's list, and isn't put back")
+
+  // Made on this device in ~/.agents/skills: copied once to the harness that doesn't read that folder, with or without
+  // an account; never over that harness's own copy, and not again once the person removed it there.
+  copied.length = 0
+  const made = await skillAt(join(root, "third", ".agents", "skills"), "made-here")
+  const madeHere = universalRecord("made-here", made)
+  const third = device("third", () => snapshot([madeHere]))
+  const away = { ...store, list: async () => undefined }
+  const offline = new SkillAccount({ store: away, sync: { preview: async (_snapshot, skillId, target) => ({ skillId, target, action: "add" as const, summary: "" }), apply: async (_snapshot, skillId, target) => void copied.push(`${target.provider}:${skillId}`) }, discover: async () => snapshot([madeHere]), agentsRoot: join(root, "third", ".agents", "skills"), file: join(root, "third", "skill-account.json") })
+  await offline.follow(snapshot([madeHere]))
+  assert.deepEqual(copied, ["claude:agents:made-here"], "a skill made here reaches Claude without an account")
+  await third.follow(snapshot([madeHere]))
+  assert.deepEqual(copied, ["claude:agents:made-here"], "copied once: removed from Claude, it isn't put back")
+  // Read through the store: the asserts above narrowed `list` itself.
+  assert.ok((await store.list())?.skills.some((skill) => skill.name === "made-here"), "it still goes up once an account is followed")
+  const own = await skillAt(join(root, "third", ".agents", "skills"), "own-copy")
+  const ownBoth = universalRecord("own-copy", own, [{ provider: "claude", account: "default", scope: "user", provenance: join(root, "claude-own", "SKILL.md"), hash: "other" }])
+  await third.follow(snapshot([madeHere, ownBoth]))
+  assert.deepEqual(copied, ["claude:agents:made-here"], "a harness's own copy of the name is never replaced")
+  console.log("ok  a skill made on this device reaches the harnesses that don't read ~/.agents/skills, once, never over their own")
 } finally {
   await rm(root, { recursive: true, force: true })
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Action, Check, Eyebrow, MendLine } from "@/components/ui/kit"
 import { cn } from "@/lib/utils"
+import { onMakoList } from "@mako/host/contracts/mcp-reach"
 import type { McpSyncTarget } from "@/lib/types"
 import { mcp, useMcp } from "@/state/mcp"
 import { AlertTriangleIcon, RefreshCwIcon } from "lucide-react"
@@ -8,6 +9,7 @@ import { DesktopPermissions } from "./desktop-permissions"
 import { Shimmer } from "@/components/ui/shimmer"
 import { authoring, useAuthoring } from "@/state/native-authoring"
 import { McpPlaces } from "./mcp-places"
+import { MakoServers } from "./mcp-list"
 
 /** Computer use on this Mac: the grants it needs, and the driver Mako verified. Part of Settings › Integrations. */
 export function ComputerUse() {
@@ -113,12 +115,6 @@ export function McpServers() {
   }, [applied])
 
   const snapshot = state.snapshot
-  const orderedServers = snapshot
-    ? [
-        ...snapshot.servers.filter((server) => !server.managed),
-        ...snapshot.servers.filter((server) => server.managed),
-      ]
-    : []
   const toggleTarget = (target: McpSyncTarget) => {
     setTargets((current) =>
       current.some((candidate) => sameTarget(candidate, target))
@@ -135,6 +131,7 @@ export function McpServers() {
 
       {snapshot ? (
         <>
+          <MakoServers servers={snapshot.servers.filter(onMakoList)} busy={state.status === "syncing"} />
           <div className="flex items-center justify-between pt-2 pb-1">
             <Eyebrow className="px-0">Sync to</Eyebrow>
             <span className="flex bg-raised p-0.5 text-label">
@@ -191,7 +188,7 @@ export function McpServers() {
 
           <Eyebrow className="px-0 pb-1">Definitions</Eyebrow>
           <div className="flex flex-col bg-raised">
-            {orderedServers.map((server) => {
+            {snapshot.servers.map((server) => {
               const previews = state.previews[server.id] ?? []
               const previewsCurrent =
                 previews.length === targets.length &&
@@ -205,7 +202,6 @@ export function McpServers() {
                   )
                 : []
               const disabled =
-                server.managed ||
                 !server.portable ||
                 server.availability === "unavailable" ||
                 Boolean(server.conflict)
@@ -222,11 +218,6 @@ export function McpServers() {
                       <span className="bg-raised px-1 py-0.5 text-label text-faint">
                         {server.transport}
                       </span>
-                      {server.managed ? (
-                        <span className="text-label text-faint">
-                          Mako sessions only
-                        </span>
-                      ) : null}
                       {server.conflict ? (
                         <span className="flex items-center gap-1 text-label text-caution">
                           <AlertTriangleIcon className="size-3" /> conflicting
@@ -243,7 +234,7 @@ export function McpServers() {
                           key={`${origin.provider}:${origin.account}:${origin.provenance}`}
                         >
                           {origin.provider === "mako"
-                            ? "Mako managed"
+                            ? "Every harness"
                             : origin.provider}
                         </span>
                       ))}
@@ -304,8 +295,7 @@ export function McpServers() {
             </Action>
             <span className="text-label text-faint">
               Preview is required before a write. Portable sync updates the
-              provider’s config and also affects that provider outside Mako;
-              Mako-managed browser and computer tools are never synced.
+              provider’s config and also affects that provider outside Mako.
             </span>
           </div>
         </>

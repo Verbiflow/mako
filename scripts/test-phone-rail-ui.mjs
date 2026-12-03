@@ -172,13 +172,16 @@ async function checkRail() {
       const corners = await evaluate("[...document.querySelectorAll('.web-row, .web-fin-row, .web-project-row, [data-project-avatar], [data-setup-card], [data-rail-top-row], .web-fab')].map((node) => getComputedStyle(node).borderRadius).filter((radius) => radius !== '0px')")
       assert.deepEqual(corners, [], `${where}: every corner square`)
 
-      // The Apex: its fin, its line, and folded only the Fins that need the person, each with its ask.
+      // The Thread that leads Fins (no Apex the person made): its status dot as its fold, no Apex avatar, its Fins
+      // counted, its line, and folded only the Fins that need the person, each with its ask.
       await until(`Boolean(document.querySelector('[data-hung-fins="${APEX_THREAD}"] [data-fin-row]'))`, `${where}: the Apex's Fins`)
-      const folded = await evaluate(`(() => { const fins = [...document.querySelectorAll('[data-hung-fins="${APEX_THREAD}"] [data-fin-row]')]; return { apex: document.querySelector('${row("apex")}').dataset.apexOpen, fin: Boolean(document.querySelector('${row("apex")} [data-apex-mark] .live-mark, ${row("apex")} [data-apex-mark] svg')), stem: Boolean(document.querySelector('${row("apex")} .web-apex-stem')), fins: fins.length, asking: fins.filter((fin) => fin.dataset.askingFin).length, lines: fins.map((fin) => fin.querySelector('[data-asking-line]')?.textContent ?? ''), branches: fins.map((fin) => fin.querySelector('.rail-branch')?.hasAttribute('data-last') ?? null), counts: document.querySelector('${row("apex")}').dataset.finCounts } })()`)
+      const folded = await evaluate(`(() => { const fins = [...document.querySelectorAll('[data-hung-fins="${APEX_THREAD}"] [data-fin-row]')]; return { apex: document.querySelector('${row("apex")}').dataset.apexOpen, fin: Boolean(document.querySelector('${row("apex")} [data-apex-mark] [data-status-dot]')), avatar: Boolean(document.querySelector('${row("apex")} [data-apex-avatar]')), made: document.querySelector('${row("apex")}').hasAttribute('data-made-apex'), count: document.querySelector('${row("apex")} [data-fin-count]')?.textContent ?? '', stem: Boolean(document.querySelector('${row("apex")} .web-apex-stem')), fins: fins.length, asking: fins.filter((fin) => fin.dataset.askingFin).length, lines: fins.map((fin) => fin.querySelector('[data-asking-line]')?.textContent ?? ''), branches: fins.map((fin) => fin.querySelector('.rail-branch')?.hasAttribute('data-last') ?? null), counts: document.querySelector('${row("apex")}').dataset.finCounts } })()`)
       assert.equal(folded.apex, "false", `${where}: the Apex starts folded`)
       const stepIn = await evaluate(`(() => { const left = (node) => Math.round(node.getBoundingClientRect().left); const group = document.querySelector('[data-project-group]'); return left(group.querySelector('.web-row .web-row-mark')) - left(group.querySelector('[data-project-row] [data-project-avatar]')) })()`)
       assert.ok(stepIn >= 10, `${where}: a project's Threads sit a step in from it: ${stepIn}`)
-      assert.ok(folded.fin && folded.stem, `${where}: the Apex wears a Thread's fin, its line running down from it`)
+      assert.ok(folded.fin && folded.stem, `${where}: the Thread's status dot folds its Fins, its line running down from it`)
+      assert.ok(!folded.avatar && !folded.made, `${where}: a Thread that leads Fins wears no Apex avatar: ${JSON.stringify(folded)}`)
+      assert.match(folded.count, /^\d+ Fins?$/, `${where}: its row counts its Fins`)
       assert.ok(folded.fins >= 1 && folded.asking === folded.fins, `${where}: folded, only the Fins that need you hang under it: ${JSON.stringify(folded)}`)
       assert.ok(folded.lines.every((line) => line.length > 0), `${where}: each asking Fin says its ask beside its name: ${folded.lines}`)
       assert.deepEqual(folded.branches, folded.branches.map((_, index) => index === folded.branches.length - 1), `${where}: each Fin hangs on the line, the last on its elbow`)
@@ -294,14 +297,16 @@ async function checkRail() {
       await press(`${row("apex")} [data-row-fold]`)
       console.log(`iPad, ${theme}: rows 44px, the open Apex lit, 4 groups, the setup card at the foot, no title`)
 
-      // In a list of every project an Apex names the project it was started in, by its tile and name; under its
-      // project's own row it doesn't say it again.
-      await load(`theme=${theme}`, PHONE)
-      assert.equal(await evaluate(`document.querySelector('${row("apex")} [data-apex-project]')`), null, `phone, ${theme}: under its project the Apex doesn't name it again`)
+      // In a list of every project a Thread with Fins leads with its project's tile, as any Thread there does, which
+      // folds its Fins; with Apexes first, it stays among the Threads and the Apexes offer New Apex.
       await window.loadURL(`${new URL("scripts/phone-rail.html", process.env.MAKO_RAIL_URL).href}?app=apex&theme=${theme}&view=recent`)
-      await until(`document.querySelector('${row("apex")} [data-apex-project]')?.textContent === 'mako'`, `phone, ${theme}: in Recent the Apex names its project`)
-      assert.equal(await evaluate(`Boolean(document.querySelector('${row("apex")} [data-apex-project] [data-project-avatar]'))`), true, `phone, ${theme}: with the project's own tile`)
-      console.log(`Phone, ${theme}: the Apex names its project in Recent and not under its project`)
+      await until(`Boolean(document.querySelector('${row("apex")} [data-apex-mark] [data-project-avatar]'))`, `phone, ${theme}: in Recent the Thread with Fins leads with its project's tile`)
+      assert.equal(await evaluate(`Boolean(document.querySelector('${row("apex")} [data-apex-avatar], ${row("apex")} [data-apex-project]'))`), false, `phone, ${theme}: and no Apex avatar`)
+      await window.loadURL(`${new URL("scripts/phone-rail.html", process.env.MAKO_RAIL_URL).href}?app=apex&theme=${theme}&view=apexes`)
+      await until(`Boolean(document.querySelector('[data-list-section="threads"] ${row("apex")}'))`, `phone, ${theme}: with Apexes first, the Thread with Fins is among the Threads`)
+      assert.equal(await evaluate(`Boolean(document.querySelector('[data-list-section="apexes"] [data-new-apex-row]')) && !document.querySelector('[data-list-section="apexes"] [data-thread]')`), true, `phone, ${theme}: no Apex made, so the Apexes offer New Apex`)
+      await capture(`24-phone-apexes-view-${theme}.png`)
+      console.log(`Phone, ${theme}: a Thread with Fins stays a Thread in Recent and with Apexes first`)
     }
   } finally {
     clearTimeout(watchdog)

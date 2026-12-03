@@ -3,6 +3,7 @@ import type {
   CuaDriverStatus,
   MakoComputerPermissions,
   BrowserControlStatus,
+  McpListChange,
   McpRegistrySnapshot,
   McpSyncPreview,
   McpSyncTarget,
@@ -161,6 +162,19 @@ export const mcp = {
       mcpStore.set({ failure: mend("The computer-use driver wasn't updated", error, "Try again", () => void mcp.updateComputerDriver()) })
     } finally {
       mcpStore.set({ updatingDriver: false })
+    }
+  },
+
+  /** A change to Mako's own list, which every harness gets; false when it didn't land, with why in `failure`. */
+  async changeList(change: McpListChange): Promise<boolean> {
+    if (!hasBridge()) return false
+    mcpStore.set({ status: "syncing", failure: undefined })
+    try {
+      mcpStore.set({ status: "ready", snapshot: await getMako().changeMcpList(change), previews: {} })
+      return true
+    } catch (error) {
+      mcpStore.set({ status: "error", failure: mend("Mako's servers weren't changed", error, "Try again", () => void mcp.changeList(change)) })
+      return false
     }
   },
 

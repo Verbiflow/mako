@@ -370,18 +370,19 @@ interface BenchApexes {
   refs: ThreadRef[]
 }
 
+/** The `n`th bench Apex's Thread, Session, conversation, folder and name (`benchApexes`, and its profile in `mock-apexes.ts`). */
+export function benchApex(apex: number) {
+  const id = (group: string) => `1ead1ead-${group}-4000-8000-${String(apex + 1).padStart(12, "0")}`
+  return { thread: id("9000"), session: id("a000"), conversation: id("b000"), cwd: `/Users/you/bench-${apex % 10}`, title: `Apex ${apex + 1}` }
+}
+
 export function benchApexes(count: number, children: number): BenchApexes {
   const snapshots: LiveSnapshot[] = []
   const summaries: LiveSummary[] = []
   const refs: ThreadRef[] = []
   const at = new Date().toISOString()
   for (let apex = 0; apex < count; apex++) {
-    const id = (group: string) => `1ead1ead-${group}-4000-8000-${String(apex + 1).padStart(12, "0")}`
-    const thread = id("9000")
-    const session = id("a000")
-    const conversation = id("b000")
-    const cwd = `/Users/you/bench-${apex % 10}`
-    const title = `Apex ${apex + 1}`
+    const { thread, session, conversation, cwd, title } = benchApex(apex)
     const agents = Array.from({ length: children }, (_, index): NativeAgent => {
       const base = apexFin(index % CHILDREN.length, CHURN[(apex + index) % CHURN.length]!)
       const child = `1ead1ead-c000-4000-8${apex.toString(16).padStart(3, "0")}-${String(index + 1).padStart(12, "0")}`
