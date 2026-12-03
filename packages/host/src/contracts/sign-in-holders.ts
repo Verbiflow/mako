@@ -19,6 +19,11 @@ export const SignInEventSchema = z.lazy(() => z.object({
   kind: z.string(),
   byDevice: z.string().nullable(),
   at: z.string(),
+  /** An account's own sign-in (`account-saved`, `account-removed`, `account-given`, `account-refused`): its name. */
+  account: z.string().nullable().optional(),
+  /** The machine an account's sign-in was given to or refused, and the Thread it runs. */
+  machine: z.string().nullable().optional(),
+  threadId: z.string().nullable().optional(),
 }))
 export type SignInEvent = z.infer<typeof SignInEventSchema>
 

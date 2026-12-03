@@ -1871,6 +1871,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       carried: (conversationId, requestIds, to) => live.carried(conversationId, requestIds, to),
       waitsDeparting: (conversationId, since) => late.conversations?.agents?.waitsDeparting(conversationId, since) ?? [],
       waitsStayed: (conversationId, since) => late.conversations?.agents?.waitsStayed(conversationId, since),
+      pinnedAccount: (conversationId, harness) => live.pinnedAccount(conversationId, harness),
     },
     step: (conversationId, move, step) => {
       // Every device's list says the move from its first step; its window and a device watching it hear each step.
@@ -2925,6 +2926,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await live.start(session.harness, session.folder, {
         conversationId: session.conversationId, resume: session.nativeId, threadPath: session.path,
         ...session.modeId !== undefined && { modeId: session.modeId },
+        ...session.account !== undefined && { account: session.account },
         ...tuning !== undefined && { tuning },
       })
       await live.opened(session.conversationId)
