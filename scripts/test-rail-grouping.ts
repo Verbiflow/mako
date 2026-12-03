@@ -4,7 +4,7 @@ import type { LinkedCheckout } from "@mako/host/contracts/checkout-heads"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { threadList, withListedRef } from "@mako/host/contracts/thread-list"
 import type { WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
-import { plainPath, projectEnd, projectFolder, projectFolderOf, worktreeAt as worktreeByPass, worktreeIn } from "@mako/host/contracts/worktree-paths"
+import { pathInside, plainPath, projectEnd, projectFolder, projectFolderOf, worktreeAt as worktreeByPass, worktreeIn } from "@mako/host/contracts/worktree-paths"
 import { workspaceName } from "../src/lib/format"
 import { coldBefore, folderIsCold, groupThreadFolders, listedThreadFolders, threadFolderKey, visibleThreadFolders, type FolderMap, type ThreadFolder, type ThreadFolderActivity } from "../src/lib/thread-folders"
 import type { ThreadRef } from "../src/lib/types"
@@ -230,9 +230,19 @@ test("an indexed worktree lookup answers as a pass over the list did", () => {
     appTree, `${appTree}-other`, `${appTree}/`, `/private${appTree}/web`, suiteCheckout, `${suiteCheckout}/api`, `${suiteCheckout}/apiary`, `${suiteCheckout}/notes/x`,
     claudeTree.path, `${claudeTree.path}/api/src`, codexTree.path, `${home}/.codex/worktrees`, home, "/", "", undefined, "relative/path", "/a", "/a/b", "/a/b/c/d", "/a/bc", "/a//b", "/tmp/t/x", "/private/tmp/t",
   ]
-  const lists: (readonly { path: string; repoRoot?: string; project?: string }[])[] = [worktrees, outside, overlapping, []]
+  // Windows folders end at `\` too (a Thread's folder there is `D:\a\project\pkg`); a POSIX name may hold a `\`.
+  const windows = [{ path: "D:\\a\\project-wt", repoRoot: "D:\\a\\project" }, { path: "/posix/a", repoRoot: "/r6" }]
+  paths.push("D:\\a\\project-wt", "D:\\a\\project-wt\\pkg", "D:\\a\\project-wt/pkg", "D:\\a\\project-wtx", "d:\\A\\Project-WT\\pkg", "/posix/a\\b", "/posix/a/b", "/POSIX/a/b")
+  const lists: (readonly { path: string; repoRoot?: string; project?: string }[])[] = [worktrees, outside, overlapping, windows, []]
   for (const list of lists)
     for (const path of paths) assert.deepEqual(worktreeIn(list, path), worktreeByPass(list, path), `the worktree at ${path}`)
+  assert.equal(pathInside("D:\\a\\project", "D:\\a\\project\\pkg"), true, "a Windows folder holds what's below it")
+  assert.equal(pathInside("D:\\a\\project", "D:\\a\\project-wt"), false, "and not a sibling that starts with its name")
+  assert.equal(pathInside("/posix/a", "/posix/a\\b"), false, "a POSIX name with a backslash in it is no folder of it")
+  assert.equal(pathInside("D:\\a\\Project", "d:\\A\\project\\pkg"), true, "a Windows folder is the same whatever its case, the drive's too")
+  assert.equal(pathInside("/posix/a", "/POSIX/a/b"), false, "a POSIX folder's case is its own")
+  assert.equal(worktreeIn(windows, "d:\\A\\PROJECT-WT\\pkg")?.worktree.repoRoot, "D:\\a\\project")
+  assert.equal(worktreeAt(windows, "D:\\a\\project-wt\\pkg")?.inside, "\\pkg")
   assert.equal(worktreeAt(worktrees, `${suiteCheckout}/notes`)?.worktree.repoRoot, `${suite}/api`, "a path in the checkout and outside its repositories finds its first worktree")
   assert.equal(worktreeAt(overlapping, "/a/b/c")?.worktree.repoRoot, "/r1", "of several that hold a path, the first listed")
   assert.equal(worktreeIn(undefined, appTree), undefined)
