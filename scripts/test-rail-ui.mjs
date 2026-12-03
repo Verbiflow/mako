@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { atSize, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The rail against the production components and the fixture catalogue:
@@ -25,11 +26,11 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { createServer } = await import("vite")
+  const { uiVite } = await import("./lib/ui-vite.mjs")
   const portAt = process.argv.indexOf("--port")
   const port = portAt === -1 ? 0 : Number(process.argv[portAt + 1])
   const root = testScratch("mako-rail-ui-")
-  const server = await createServer({
+  const server = await uiVite({
     cacheDir: join(root, "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
     plugins: [manualDevUpdates()],
@@ -55,8 +56,9 @@ async function checkWindow() {
   const root = process.env.MAKO_UI_TEST_ROOT
   const base = process.env.MAKO_UI_TEST_URL
   app.setPath("userData", join(root, "profile"))
+  withMotion(app)
   await app.whenReady()
-  const window = new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+  const window = atSize(new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } }), 1280, 900)
   const page = window.webContents
   page.debugger.attach("1.3")
   const guard = guardElectronCheck({ app, page, name: "The rail UI check", ms: 90_000 })
@@ -121,23 +123,26 @@ async function checkWindow() {
 
   // 1. Status changes the row's mark, never the place; the project says nothing of it while open (the calm rail).
   await evaluate(`import('/src/state/threads.ts').then(({setThreadRunning}) => setThreadRunning(${JSON.stringify(victim)}, true))`)
-  await until(`document.querySelector('.thread-jump-scope [data-thread-row][data-flip-key=${JSON.stringify(victim)}] [data-live-mark="working"]') !== null`, "the row's fin works")
+  await until(`document.querySelector('.thread-jump-scope [data-thread-row][data-flip-key=${JSON.stringify(victim)}] [data-live-mark="working"]') !== null`, "the row's mark works")
   assert.equal(await evaluate(`document.querySelectorAll('.thread-jump-scope [data-folder-activity]').length`), 0, "no project chip counts it")
   assert.deepEqual(await folderOrder(), before, "a thread starting work must not lift its folder")
   await evaluate(`import('/src/state/threads.ts').then(({applyThreadRun}) => applyThreadRun({path: ${JSON.stringify(victim)}, harness: ${JSON.stringify(victimRef.harness)}, status: 'done'}))`)
-  await until(`document.querySelector('.thread-jump-scope [data-thread-row][data-flip-key=${JSON.stringify(victim)}] [data-live-mark="unread"]') !== null`, "the row's fin wears the unread answer")
+  await until(`document.querySelector('.thread-jump-scope [data-thread-row][data-flip-key=${JSON.stringify(victim)}] [data-live-mark="unread"]') !== null`, "the row's mark wears the unread answer")
   assert.deepEqual(await folderOrder(), before, "a finished turn must not lift its folder")
-  console.log("PASS: working and finished-unread change the row's fin, not the folder's place")
+  console.log("PASS: working and finished-unread change the row's mark, not the folder's place")
 
   // 1b. The unread answer is one fresh mark on its row; a failure is an
   // outcome you acknowledge by opening the thread.
   const victimRow = `.thread-jump-scope [data-thread-row][data-flip-key=${JSON.stringify(victim)}]`
-  await until(`document.querySelector(${JSON.stringify(`${victimRow} .review-dot`)}) !== null`, "the finished row wears the unread mark")
-  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(`${victimRow} .review-dot`)}).hasAttribute('data-new')`), true, "an answer that just finished arrives; it is not painted still")
-  const dotStyle = await evaluate(`(() => { const s = getComputedStyle(document.querySelector(${JSON.stringify(`${victimRow} .review-dot`)})); return {width: s.width, gradient: s.backgroundImage.startsWith('radial-gradient'), blur: s.boxShadow} })()`)
-  assert.equal(dotStyle.width, "7px", `the mark is a 7px sphere, received ${JSON.stringify(dotStyle)}`)
-  assert.equal(dotStyle.gradient, true, "the mark is shaded, not flat")
-  assert.match(dotStyle.blur, /\b0px 0px 0px 1px\b/, `the mark's ring is spread only, received ${dotStyle.blur}`)
+  // Since the calm rows (#1415) the fin is gone from the row: the unread answer is the row's one status mark, a 6 px dot
+  // in the sea at its end before the time (`StatusDot`), where a settled row has none.
+  const unreadDot = `${victimRow} [data-row-end] [data-status-dot][data-live-mark="unread"] .status-dot-fill`
+  await until(`document.querySelector(${JSON.stringify(unreadDot)}) !== null`, "the finished row wears the unread mark")
+  const dotStyle = await evaluate(`(() => { const dot = document.querySelector(${JSON.stringify(unreadDot)}); const s = getComputedStyle(dot); const sea = document.createElement('span'); sea.style.color = 'var(--sea)'; document.body.append(sea); const seaColor = getComputedStyle(sea).color; sea.remove(); const time = dot.closest('[data-row-end]').querySelector('.tabular'); return {width: s.width, height: s.height, background: s.backgroundColor, sea: seaColor, beforeTime: dot.getBoundingClientRect().right <= time.getBoundingClientRect().left} })()`)
+  assert.equal(dotStyle.width, "6px", `the mark is a 6px dot, received ${JSON.stringify(dotStyle)}`)
+  assert.equal(dotStyle.height, "6px", `the mark is a 6px dot, received ${JSON.stringify(dotStyle)}`)
+  assert.equal(dotStyle.background, dotStyle.sea, `the unread dot is the sea, received ${JSON.stringify(dotStyle)}`)
+  assert.equal(dotStyle.beforeTime, true, `the dot stands before the row's time, received ${JSON.stringify(dotStyle)}`)
   await capture("rail-unread.png")
   const failFolder = before[0]
   const failing = (await rowsIn(failFolder))[1]
@@ -153,7 +158,7 @@ async function checkWindow() {
   await evaluate(`import('/src/state/threads.ts').then(({threads}) => threads.closeViewer())`)
   await move(900, 500)
   await frames()
-  console.log("PASS: the unread mark is fresh once; a failure is acknowledged by opening it")
+  console.log("PASS: the unread answer is a sea dot at the row's end; a failure is acknowledged by opening it")
 
   // 2. An agent's reply landing in a file does not lift its folder either; the row glides within it.
   const firstFolder = before[0]
@@ -319,20 +324,24 @@ async function checkWindow() {
   await until(`document.querySelector('[role="menu"] [data-rail-show="archived"]') !== null`)
   await click('[role="menu"] [data-rail-show="archived"]')
   await until(`document.querySelector('[data-rail-threads-heading]')?.textContent === 'Archived'`, "the heading names Archived")
+  // The menu has left before the heading opens it again: a click as it fades closes nothing and opens nothing.
+  await until(`document.querySelector('[role="menu"]') === null`, "the view menu closed")
   await click('[data-rail-threads-heading]')
   await until(`document.querySelector('[role="menu"] [data-rail-show="project"]') !== null`)
   await click('[role="menu"] [data-rail-show="project"]')
-  await until(`document.querySelector('[data-rail-threads-heading]')?.textContent === 'By project'`)
+  await until(`document.querySelector('[data-rail-threads-heading]')?.textContent === 'By project'`, "the heading names By project")
   console.log("PASS: Archived is reached from the view menu and the menu returns to the projects")
 
-  // 7. Reduced motion: rows still move, nothing glides.
+  // 7. Reduced motion: rows still move, nothing glides. The pointer leaves the rail first: the view menu's last click was
+  // on it, and a pointer there holds the order (3).
   await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
   await until(`window.matchMedia('(prefers-reduced-motion: reduce)').matches`)
+  await move(900, 500)
+  await frames()
   const quietRows = await rowsIn(firstFolder)
   const quietRiser = quietRows[quietRows.length - 1]
   await evaluate(`import('/src/state/threads.ts').then(({threadsStore, applyThreadRef}) => { const ref = threadsStore.get().threads.find(ref => ref.path === ${JSON.stringify(quietRiser)}); applyThreadRef({...ref, updatedAt: new Date(Date.now() + 240_000).toISOString(), bytes: (ref.bytes ?? 0) + 1}) })`)
-  await frames()
-  assert.equal((await rowsIn(firstFolder))[0], quietRiser)
+  await until(`[...document.querySelector('.thread-jump-scope [data-flip-key=${JSON.stringify(firstFolder)}]').closest('section').querySelectorAll('[data-thread-row]')][0]?.dataset.flipKey === ${JSON.stringify(quietRiser)}`, "the row rises under reduced motion")
   assert.equal(await flipping(quietRiser), false, "reduced motion moves rows without a glide")
   console.log("PASS: reduced motion is honoured")
   await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [] })

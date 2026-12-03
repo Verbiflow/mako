@@ -4913,8 +4913,9 @@ or a Mark as unread; 45% once Done), and a trailing slot (`RowEnd`): the status 
 The branch, worktree, Sessions, setup purpose, pin, app and the Thread's handle went to the tip. The top rows are quiet with one count,
 the Inbox's in the attention hue; Pull requests and Automations say theirs in their tips, and an automation whose
 last run failed since Automations was opened counts in the Inbox (`failedAutomationRuns`), as a proposal does
-through its agent's ask. Customize sidebar (`prefs.railNav`, Setup hidden at first) is in the Projects header's
-`⋯` and a right-click on the top rows. The Projects header's Filter, `+` and `⋯` show under the pointer.
+through its agent's ask. Customize sidebar (`prefs.railNav`, Setup hidden at first) is in the rail header's
+`⋯` and a right-click on the top rows. The header names the view in use ("Apexes & Threads", "By project", …), and its
+Filter, `+` and `⋯` show under the pointer.
 
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
