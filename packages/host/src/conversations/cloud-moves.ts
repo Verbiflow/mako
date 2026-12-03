@@ -177,6 +177,11 @@ const PlanSessionSchema = z.object({
   cwd: z.string().optional(),
   modeId: z.string().optional(),
   tuning: SessionSettingsSchema.optional(),
+  /**
+   * The account its binding is pinned to (`work`), which it runs on in the cloud too: its start there names it, so the
+   * machine asks for that account's sign-in and Mako Cloud keeps the pin the person's device sent.
+   */
+  account: z.string().optional(),
   /** What the last send pushed of its records, each unit at its head: what the machine must hold before it writes them. */
   holdings: RecordHoldingsSchema.optional(),
 })
@@ -376,6 +381,8 @@ export type CloudMovesOptions = {
     waitsDeparting?(conversationId: string, since: number): string[]
     /** The move didn't go: the waits it ended (`waitsDeparting`, since `since`) are armed again here. */
     waitsStayed?(conversationId: string, since: number): void
+    /** The account the conversation's binding on `harness` is pinned to, if it is (`LiveConversations.pinnedAccount`). */
+    pinnedAccount?(conversationId: string, harness: string): string | undefined
   }
   /** The settings and access a native session last ran with, as this Mac remembers them. */
   remembered(harness: string, nativeId: string): { modeId?: string; settings?: SessionSettings } | null | undefined
@@ -880,6 +887,8 @@ export class CloudMoves {
       const modeId = remembered?.modeId ?? session.currentMode ?? undefined
       if (modeId) planned.modeId = modeId
       if (remembered?.settings) planned.tuning = remembered.settings
+      const account = this.#options.live.pinnedAccount?.(conversation, harness)
+      if (account) planned.account = account
       sessions.push(planned)
     }
     if (!sessions.length) throw new Error("This Thread has no sessions to move.")
@@ -1131,6 +1140,7 @@ export class CloudMoves {
       const options: LiveStartOptions = { conversationId: session.conversationId, resume: session.nativeId }
       if (session.modeId) options.modeId = session.modeId
       if (session.tuning) options.tuning = session.tuning
+      if (session.account) options.account = session.account
       calls.push({ channel: "mako:live-start", args: [session.harness, session.cwd ?? plan.folder, options], key: `start\0${session.conversationId}` })
     }
     // A wait the Thread's agent armed ends here; its agent hears so there, to arm it again: named among what the

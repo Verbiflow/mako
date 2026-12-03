@@ -1040,12 +1040,14 @@ export class CloudAccounts {
   }
 
   /** The sign-ins the account's store holds, and those the cloud keeps by itself, without their values. */
-  async signIns(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[] }> {
+  async signIns(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[]; pinned?: CloudWantedAccount[] }> {
     // `revision`: from a cloud that says each change to them on the account's stream (`sign-ins-changed`). `accounts`
     // and `wanted`: from a cloud that keeps a device's other accounts for the machines whose Thread is pinned to one.
+    // `pinned`: the accounts the account's cloud Threads are pinned to, as the person's own devices started or moved them.
     const ListedSchema = z.object({
       signIns: z.array(CloudSignInListingSchema), kept: z.array(CloudKeptSignInSchema).default([]), revision: z.number().int().nonnegative().optional(),
       accounts: z.array(CloudAccountListingSchema).optional().catch(undefined), wanted: z.array(CloudWantedAccountSchema).optional().catch(undefined),
+      pinned: z.array(CloudWantedAccountSchema).optional().catch(undefined),
     })
     return ListedSchema.parse(await (await this.#call("sign-ins.list", "GET", `${this.#signInsPath()}`)).json())
   }
