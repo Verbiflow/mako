@@ -278,7 +278,7 @@ export class MakoStorage {
         else outcome.kept.push({ ...item, class: "keep", reason: result })
       }
     }
-    for (const path of [...outcome.removed.flatMap((item) => item.parts ?? [item.path])]) this.#sizes.delete(path)
+    for (const path of outcome.removed.flatMap((item) => item.parts ?? [item.path])) this.#sizes.delete(path)
     const after = root ? await this.#readDisk(root) : null
     if (after) this.#disk = after
     const counted = outcome.removed.reduce((sum, item) => sum + (item.bytes ?? 0), 0)
