@@ -75,16 +75,6 @@ export type DiffCommentWrite =
   | { op: "reply"; id: string; reply: { id: string; body: string } }
   | { op: "adopt"; comments: (DiffCommentAnchor & { id: string; body: string; at?: number })[] }
 
-/** The calls of a window: read an owner's comments; change them, answered with them all as they now are. */
-export const DIFF_COMMENTS_CALL = "mako:diff-comments"
-export const DIFF_COMMENT_WRITE_CALL = "mako:diff-comment-write"
-
-/** The conversation a diff comment call is about, which the host running it answers; none for a folder's. */
-export function diffCommentConversation(args: readonly unknown[]): string | undefined {
-  const owner = DiffCommentOwnerSchema.safeParse(args[0]).data
-  return owner && "conversation" in owner ? owner.conversation : undefined
-}
-
 /** Open first, then by file and line, as a reviewer reads them. */
 export function diffCommentOrder(a: DiffComment, b: DiffComment): number {
   return Number(a.resolved !== undefined) - Number(b.resolved !== undefined) || a.path.localeCompare(b.path) || a.line - b.line || a.at - b.at

@@ -115,7 +115,6 @@ import { toast } from "sonner"
 import { recoverThreadReader, rereadFailedOpening } from "@/state/thread-viewing"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { mcpStore } from "@/state/mcp"
-import { diffCommentsChanged } from "@/state/review"
 
 /** The preferences that follow the account, loaded beside the window rather than in its start: nothing draws on them first. */
 const accountPreferences = () => import("@/state/account-preferences")
@@ -337,7 +336,8 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "diff-comments-changed") {
-    diffCommentsChanged(event.owner)
+    // Read where comments are drawn: the review store loads with the Changes panel, never before the first paint.
+    void import("@/state/review").then(({ diffCommentsChanged }) => diffCommentsChanged(event.owner))
     return
   }
   if (event.type === "github-changed") {

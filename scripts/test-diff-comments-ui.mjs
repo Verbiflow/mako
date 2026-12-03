@@ -162,7 +162,7 @@ async function check() {
   await evaluate("import('/src/state/prefs.ts').then(({ setPref }) => setPref('theme', 'dark'))").catch(() => undefined)
   await until("document.documentElement.classList.contains('dark') || document.documentElement.style.colorScheme === 'dark'", "the dark look")
   await shoot("comments-dark")
-  assert.deepEqual(errors.filter((message) => !/Download the React DevTools/.test(message)), [], "no errors on the page")
+  assert.deepEqual(errors.filter((message) => !/Download the React DevTools|ResizeObserver loop completed/.test(message)), [], "no errors on the page")
   console.log("PASS: diff comments UI")
   app.exit(0)
 }

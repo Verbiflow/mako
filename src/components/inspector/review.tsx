@@ -73,7 +73,7 @@ const SavedComment = memo(function SavedComment({
   const agent = comment.by.kind === "agent" ? comment.by.harness : undefined
   const resolved = comment.resolved !== undefined
   return (
-    <div data-diff-comment={comment.id} data-resolved={resolved || undefined} className={cn("group py-0.5", resolved && "opacity-55")}>
+    <div data-diff-comment={comment.id} data-resolved={resolved || undefined} className={cn("group py-0.5 font-sans", resolved && "opacity-55")}>
       <div className="flex items-start gap-2">
         {agent ? (
           <HarnessIcon harness={agent} className="mt-[2px] size-3 shrink-0 text-muted-foreground" />

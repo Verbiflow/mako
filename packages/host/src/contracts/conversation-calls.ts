@@ -1,5 +1,4 @@
 import { z } from "zod"
-import { DIFF_COMMENT_WRITE_CALL, DIFF_COMMENTS_CALL, diffCommentConversation } from "./diff-comments.js"
 
 /**
  * The calls that go to the host running a conversation, wherever it runs: another host on this Mac, another device or a
@@ -7,7 +6,8 @@ import { DIFF_COMMENT_WRITE_CALL, DIFF_COMMENTS_CALL, diffCommentConversation } 
  * receiving host. One list for every client that routes them: a Mac's host and a browser alike.
  */
 const liveTarget = z.object({ kind: z.literal("live"), id: z.string() })
-const moveHoldTarget = z.object({ conversation: z.string().optional() })
+/** A call's first argument that may name its conversation: a move hold's target, a diff comments owner's. */
+const namedConversation = z.object({ conversation: z.string().optional() })
 
 export const conversationCalls: ReadonlySet<string> = new Set([
   "mako:live-read",
@@ -39,8 +39,8 @@ export function conversationCallId(channel: string, args: unknown[]): string | u
     return target.success ? target.data.id : undefined
   }
   // The host running the Session on screen is the one whose move it would be.
-  if (channel === "mako:workspace-move-hold") return moveHoldTarget.safeParse(args[0]).data?.conversation
+  if (channel === "mako:workspace-move-hold") return namedConversation.safeParse(args[0]).data?.conversation
   // A conversation's diff comments are kept where it runs; a folder's stay with the window's own host.
-  if (channel === DIFF_COMMENTS_CALL || channel === DIFF_COMMENT_WRITE_CALL) return diffCommentConversation(args)
+  if (channel === "mako:diff-comments" || channel === "mako:diff-comment-write") return namedConversation.safeParse(args[0]).data?.conversation
   return undefined
 }
