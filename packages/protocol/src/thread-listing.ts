@@ -363,6 +363,12 @@ export const ListedSessionSchema = ReportedSessionSchema.extend({
   listedAt: z.iso.datetime(),
   /** Its Thread continuing in the cloud while its owner is off, as the account carries it (`continues.ts`); never reported. */
   continued: ListedContinueSchema.optional(),
+  /**
+   * Its Thread's newest cloud checkpoint, as the account keeps it (`device-checkpoints.ts`): when its device took it
+   * (its clock) and when the account heard it (the account's); never reported. A continue goes on from it, so a Thread
+   * at work, in the project folder or on a branch the remote lacks may continue all the same (`continueRefusal`).
+   */
+  checkpoint: z.object({ at: z.iso.datetime(), heardAt: z.iso.datetime() }).strip().optional().catch(undefined),
   /** Read leniently: Fins a newer build says in a way this one can't read are passed over, never the row. */
   fins: z.array(ListedFinSchema).min(1).max(LISTED_FINS).optional().catch(undefined),
   /** Read leniently too: an Apex a newer build says in a way this one can't read is passed over, never the row. */
@@ -643,6 +649,7 @@ export function sameListed(left: ListedSession | undefined, right: ListedSession
     left.continued?.op === right.continued?.op &&
     left.continued?.phase === right.continued?.phase &&
     left.continued?.reason === right.continued?.reason &&
+    left.checkpoint?.at === right.checkpoint?.at &&
     sameRunsOn(left.runsOn, right.runsOn)
   )
 }
