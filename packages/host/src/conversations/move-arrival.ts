@@ -407,7 +407,7 @@ export async function openArrivedSessions(
     else if (restored.kind === "outdated") {
       // Never refused for its version: it goes on from Mako's transcript here, saying what moved without its detail.
       hostLog("moves", "an arriving session another build wrote goes on from Mako's transcript", { harness: each.harness, nativeId: each.nativeId, wrote: restored.wrote?.version ?? null, installed: restored.installed })
-      sessions.push({ harness: each.harness, nativeId: each.nativeId, restored: "transcript", path: "" })
+      sessions.push({ harness: each.harness, nativeId: each.nativeId, restored: "transcript", path: each.kept ?? "" })
     }
     else if (restored.kind === "forked") throw new Error(`${each.harness} here already held another copy of this session.`)
     else throw new Error(restored.reason)

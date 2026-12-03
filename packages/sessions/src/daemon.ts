@@ -525,7 +525,7 @@ function catalogService(
             reply({ id: frame.id, ok: true, result: await catalog.sendRecords(frame.link, frame.paths) })
             return
           case "receive-records":
-            reply({ id: frame.id, ok: true, result: await catalog.receiveRecords(frame.link, frame.sessions, frame.installed) })
+            reply({ id: frame.id, ok: true, result: await catalog.receiveRecords(frame.link, frame.sessions, frame.installed, { keepOutdated: frame.keepOutdated === true }) })
             return
           case "stage-records":
             reply({ id: frame.id, ok: true, result: await catalog.stageRecords(frame.link, frame.sessions) })
@@ -741,7 +741,7 @@ export interface DaemonClient {
   /** Sends sessions' records to a remote store now (`SessionCatalog.sendRecords`). */
   sendRecords(link: RecordsLink, paths: string[]): Promise<SentRecords[]>
   /** Takes sessions' records from a remote store into their harnesses' stores here (`SessionCatalog.receiveRecords`). */
-  receiveRecords(link: RecordsLink, sessions: ReceivingSession[], installed: Record<string, InstalledReading | null>): Promise<ReceivedRecords[]>
+  receiveRecords(link: RecordsLink, sessions: ReceivingSession[], installed: Record<string, InstalledReading | null>, options?: { keepOutdated?: boolean }): Promise<ReceivedRecords[]>
   /** Pulls sessions' records from a remote store into this one ahead of a move (`SessionCatalog.stageRecords`). */
   stageRecords(link: RecordsLink, sessions: ReceivingSession[]): Promise<StagedRecords[]>
   /** A page of the copy another device keeps of a Session (`SessionCatalog.copyPage`). */
@@ -1086,12 +1086,12 @@ async function connectDaemonLink(
       send({ id, op: "send-records", link, paths })
     })
 
-  const requestReceiveRecords = (link: RecordsLink, sessions: ReceivingSession[], installed: Record<string, InstalledReading | null>): Promise<ReceivedRecords[]> =>
+  const requestReceiveRecords = (link: RecordsLink, sessions: ReceivingSession[], installed: Record<string, InstalledReading | null>, options?: { keepOutdated?: boolean }): Promise<ReceivedRecords[]> =>
     new Promise((resolve, reject) => {
       const id = nextId++
       const timer = requestTimer(id, reject, Math.max(timeoutMs, HOLD_TIMEOUT_MS))
       pending.set(id, { kind: "receive-records", resolve, reject, timer })
-      send({ id, op: "receive-records", link, sessions, installed })
+      send({ id, op: "receive-records", link, sessions, installed, ...options?.keepOutdated && { keepOutdated: true } })
     })
 
   const requestStageRecords = (link: RecordsLink, sessions: ReceivingSession[]): Promise<StagedRecords[]> =>

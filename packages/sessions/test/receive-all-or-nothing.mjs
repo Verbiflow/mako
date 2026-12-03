@@ -57,7 +57,7 @@ const link = { id: base, base, authorization: "Bearer test" }
 
 const macHome = join(root, "mac-home")
 const macRecords = join(root, "mac-records")
-const mac = new SessionCatalog(["claude", "codex"].map((name) => fixtures.get(name).provider(macHome)), { recordsPath: macRecords, recordsHome: macHome, readBack: { readers: [], stores } })
+const mac = new SessionCatalog(["claude", "codex"].map((name) => fixtures.get(name).provider(macHome)), { recordsPath: macRecords, recordsHome: macHome, readBack: { readers: ["claude", "codex"].map((name) => (_stores, place) => fixtures.get(name).provider(place?.home ?? macHome)), stores } })
 const here = async (name, nativeId) => sessionIn(fixtures.get(name).provider(macHome), nativeId)
 try {
   // Codex here is older than what wrote its session: it refuses nothing. Its records stay kept here, unwritten into
@@ -72,6 +72,11 @@ try {
   assert.ok(await here("claude", sessions.find((each) => each.harness === "claude").nativeId), "claude: written into its store here")
   const codexSession = sessions.find((each) => each.harness === "codex")
   assert.equal(await here("codex", codexSession.nativeId), undefined, "codex: nothing written into its store here")
+  const kept = partly.find((each) => each.harness === "codex").kept
+  assert.ok(kept?.includes(codexSession.nativeId), `codex: the catalog's kept row of its records is named, for its conversation to bind to (${kept})`)
+  const page = await mac.page(kept)
+  assert.ok(page?.entries.length, "codex: its kept row reads back from the records, as a conversation's journal is made from")
+  assert.equal(page?.ref.archived, true, "codex: as a kept row")
   const records = new RecordStore(macRecords, stores)
   assert.notDeepEqual(records.holdings("codex", codexSession.nativeId), {}, "codex: its records are kept here, for the transcript")
   await records.close()

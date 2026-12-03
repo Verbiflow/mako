@@ -1108,6 +1108,30 @@ export class SessionCatalog {
   }
 
   /**
+   * The row of a session this store holds and no harness here lists, kept so the catalog lists it at the path it
+   * would have here (`keptRecordRows`): one whose records came from another machine's store and that the build here
+   * may not read (`receiveRecords`' `keepOutdated`), which a conversation binds to and goes on from Mako's transcript.
+   * Undefined when a harness here lists it (its own copy, however stale, is that path's row) or nothing reads it back.
+   */
+  private async keepPulled(harness: string, nativeId: string): Promise<string | undefined> {
+    const listed = [...this.keptRecordRows().values()].find((ref) => ref.harness === harness && ref.nativeId === nativeId)
+    if (listed) return listed.path
+    const store = this.recordStore
+    const reads = this.recordReads
+    if (!store || !reads || [...this.byPath.values()].some((entry) => entry.ref?.harness === harness && entry.ref.nativeId === nativeId)) return undefined
+    const found = await reads.find(harness, nativeId).catch((error: Error) => {
+      console.warn("A received session could not be read back from its records", harness, nativeId, error.message)
+      return null
+    })
+    if (!found) return undefined
+    const path = reads.original(found.path, found.home)
+    if (!(await store.keepListing(harness, nativeId, path, JSON.stringify(railRow({ ...found.ref, path }))))) return undefined
+    this.recordRows = null
+    this.orderedRefs = null
+    return path
+  }
+
+  /**
    * The rail's rows the record store keeps of sessions their harness
    * deleted (`RecordStore.listings`), by path: each read back from the
    * store when opened. Read once, and again after the catalog forgets a
@@ -2193,6 +2217,11 @@ export class SessionCatalog {
     this.recordRows = null
     this.orderedRefs = null
     for (const each of received) {
+      if (each.restored.kind === "outdated") {
+        const kept = await this.keepPulled(each.harness, each.nativeId)
+        if (kept) each.kept = kept
+        continue
+      }
       if (each.restored.kind !== "restored" && each.restored.kind !== "present") continue
       const listed = [...this.byPath.values()].find((entry) => entry.ref?.harness === each.harness && entry.ref.nativeId === each.nativeId)?.ref
       each.restored = listed

@@ -11,7 +11,7 @@ import { describeSync, withFreshLink, type ReceivedRecords, type ReceivingSessio
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { ReturnProjectMissingSchema, type ReturnLanded, type ReturnWaitsOn, type ThreadReturnOptions, type ThreadReturnOutcome, type ThreadReturnStep } from "../contracts/cloud-threads.js"
-import { OutdatedRestoreSchema, type OutdatedRestore, type RuntimeUpdateOffer } from "../contracts/restore-plan.js"
+import { OutdatedRestoreSchema } from "../contracts/restore-plan.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type SessionExecution } from "../contracts/thread-execution.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
@@ -65,6 +65,13 @@ const ReturnSessionSchema = z.object({
   /** Begun in the cloud (a `+` tab, a fork): no journal here until the return makes one from its records, at `path`. */
   begun: z.boolean().optional(),
   path: z.string().optional(),
+  /**
+   * The build here may not read what wrote its records in the cloud: they stay kept in Mako's record store, and it goes
+   * on from Mako's transcript at its next message (`restoringResume`), as an arrival does. One begun there is captured
+   * from the catalog's kept row of those records; one that moved there stays bound to its session, whose kept records
+   * name the newer writer, so the stale native copy this Mac's harness still holds is never resumed.
+   */
+  transcript: z.literal(true).optional(),
   /** The access mode it ran in there as the return began: it goes on in it here. */
   modeId: z.string().optional(),
 })
@@ -119,7 +126,7 @@ const ReturnPlanSchema = z.object({
   note: z.string().optional(),
   told: z.array(z.string()).optional(),
   reason: z.string().optional(),
-  /** Why it stayed, when a harness here was older than the one that wrote its sessions there: the update that lets it come. */
+  /** Why it stayed, as an earlier build refused a return a harness here was older than the one that wrote its sessions there. */
   outdated: OutdatedRestoreSchema.optional(),
   /** Why it stayed, when its project wasn't on this Mac: where its worktree is, and the project it was made from. */
   missing: ReturnProjectMissingSchema.optional(),
@@ -155,6 +162,7 @@ export type CloudReturnsOptions = {
   } | undefined
   /** The Thread store's claim, through the live conversations so their residents follow (`LiveMoves.claim`). */
   claim(input: { operationId: string; handoff: Handoff; actor: Actor }): ClaimReceipt
+  /** Each session's records into its harness's store here; one the build here may not read stays kept (`keepOutdated`). */
   receiveRecords(link: RecordsLink, sessions: ReceivingSession[]): Promise<ReceivedRecords[]>
   /**
    * Makes the Thread's worktree here ready to take it back, before the cloud is asked (`ThreadWorktreeService.
@@ -164,8 +172,6 @@ export type CloudReturnsOptions = {
   ready(input: { thread: ThreadId; folder: string; branch?: string; repository: string; project?: string }): Promise<void>
   /** Pulls each session's records into this Mac's record store, writing none into its harness (`SessionCatalog.stageRecords`). */
   stageRecords(link: RecordsLink, sessions: ReceivingSession[]): Promise<StagedRecords[]>
-  /** How a harness here gets to a newer version (`RuntimeUpdates.restoreRuntime`), for a return it's too old to take. */
-  updateOffer(harness: string): RuntimeUpdateOffer
   cloud: {
     callThread(threadId: string, channel: string, args: readonly unknown[], conversationId?: string): Promise<EncodedValue>
     releaseThread(threadId: string): Promise<string[]>
@@ -737,11 +743,16 @@ export class CloudReturns {
       })
       for (const each of received) {
         const restored = each.restored
-        if (restored.kind === "outdated")
-          throw new OutdatedReturnError(`${each.harness} here is older than the version that wrote this session in the cloud; update it, then bring the Thread back.`, {
-            harness: each.harness, installed: restored.installed, offer: this.#options.updateOffer(each.harness),
-            ...restored.wrote && { wrote: restored.wrote }, ...restored.upTo && { upTo: restored.upTo }, ...restored.lacks && { lacks: restored.lacks },
-          })
+        if (restored.kind === "outdated") {
+          // Never refused for its version, as an arrival isn't: its records stay kept, and it goes on from Mako's transcript.
+          hostLog("returns", "a returning session another build wrote goes on from Mako's transcript here", { move: plan.move, harness: each.harness, nativeId: each.nativeId, wrote: restored.wrote?.version ?? null, installed: restored.installed })
+          for (const session of plan.sessions) {
+            if (session.harness !== each.harness || session.nativeId !== each.nativeId) continue
+            session.transcript = true
+            if (session.begun && each.kept) session.path = each.kept
+          }
+          continue
+        }
         if (restored.kind === "forked") throw new Error(`${each.harness} here holds a copy of this session that went on without the cloud's turns.`)
         if (restored.kind === "refused") throw new Error(restored.reason)
         for (const session of plan.sessions) if (session.begun && session.harness === each.harness && session.nativeId === each.nativeId) session.path = restored.path
@@ -787,8 +798,7 @@ export class CloudReturns {
       // What the person reads is the reason; what lay beneath it (a store's own error, the versions and columns a
       // refusal weighed) is for the log alone.
       const cause = error instanceof Error && error.cause !== undefined ? errorMessage({ error: error.cause }) : undefined
-      const outdated = error instanceof OutdatedReturnError ? JSON.stringify(error.outdated) : undefined
-      hostWarn("returns", "a return couldn't be taken here; the worktree is put back and the Thread given back", { move: plan.move, reason, ...cause !== undefined && { cause }, ...outdated !== undefined && { outdated } })
+      hostWarn("returns", "a return couldn't be taken here; the worktree is put back and the Thread given back", { move: plan.move, reason, ...cause !== undefined && { cause } })
       const kept = plan.kept
       // Only what this return laid is put back: a worktree it never wrote holds the person's latest, not the copy.
       if (kept && laid.size) {
@@ -808,7 +818,6 @@ export class CloudReturns {
         else plan.laying = undefined
         await this.#write(plan)
       }
-      if (error instanceof OutdatedReturnError) plan.outdated = error.outdated
       if (error instanceof ProjectMissingError) plan.missing = error.missing
       // From the archive there's no machine to give it back to: it stays archived, as it was.
       if (plan.from === "archive") return this.#stayArchived(plan, reason)
@@ -1036,15 +1045,6 @@ function unsettledReason(waitsOn: ReturnWaitsOn, phase: ReturnPlan["phase"], mes
   return phase === "preparing"
     ? `Mako couldn't hear the cloud: ${message}. Until it does, it can't tell whether the cloud let the Thread go, so it runs nowhere. ${again}`
     : localWords(`Mako couldn't hear the cloud: ${message}. The cloud let the Thread go and this Mac hasn't taken it, so it runs nowhere until Mako hears. ${again}`)
-}
-
-/** A return refused because a harness here is older than the one that wrote its sessions in the cloud. */
-class OutdatedReturnError extends Error {
-  readonly outdated: OutdatedRestore
-  constructor(message: string, outdated: OutdatedRestore) {
-    super(message)
-    this.outdated = outdated
-  }
 }
 
 /** The Session ids a return's handoff names, for a test or a readout. */

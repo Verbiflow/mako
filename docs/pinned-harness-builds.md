@@ -46,7 +46,8 @@ The rule every native resume, restore and move already takes (`restoreGate`) now
 
 - Written by the same build, an older one, or one within the span: it resumes natively, as it is. That covers every Mako-run session when both ends run the same release.
 - Written by a newer build outside the span (the person's own newer CLI in a terminal, or a cloud machine on a newer release): Mako doesn't refuse it. The conversation goes on in a new native session of the pinned build, given Mako's transcript of everything before (the `handoff` transport, `ContextManifest`). The Thread says once, plainly, that the history moved without some of the harness's own detail. Nothing offers an update: the build is Mako's, and the next Mako release moves it.
-- The same holds for moves both ways: neither the move check nor the arrival refuses a Session for its version. The destination resumes natively where the span allows and continues from the transcript where it doesn't.
+- The same holds for moves both ways: neither the move check, the arrival nor a return refuses a Session for its version. The destination resumes natively where the span allows and continues from the transcript where it doesn't.
+- What it couldn't read stays in Mako's record store, unwritten into the harness's store (`receiveRecords`' `keepOutdated`). A Session that moved stays bound to its session: on a Mac, the harness still holds the copy from before the move, stale, and the kept records name the newer writer, so the next message goes on from the transcript instead of resuming that copy. A Session begun in the cloud has no copy here: the catalog reads its records back and keeps a row of them where it would be (`keepPulled`), and its conversation is made from that row and goes on from it the same way.
 
 ## Auth and updates
 
@@ -65,7 +66,17 @@ Mako's copy reads the same login as the person's install. HOME, the XDG folders 
 - The cloud sign-in export reads the Mac's sign-in from the host, not through the binary.
 - Every launch of Mako's copy sets its updater switch (`updates.pinned.environment`), so a copy never changes itself or anything the person installed.
 
-Mako's copies write to the same home folders as the person's own installs, and can be newer than them: Codex in `~/.codex`, Grok in `~/.grok`, Devin in `~/.local/share/devin/cli`. A newer copy that migrated shared state one way could leave the person's older CLI behind. Nothing seen does so today, and the measured spans cover the session stores.
+Mako's copies write to the same home folders as the person's own installs, and can be newer than them: Codex in `~/.codex`, Grok in `~/.grok`, Devin in `~/.local/share/devin`, OpenCode in its database. A newer copy migrates a shared store as it opens it, so whether the person's older build still reads that store is measured, not assumed: `scripts/measure-shared-home.ts <harness> <older> <newer>` runs the older build in a scratch home, then the newer in the same home, then has the older start a session, resume its own and the newer's, and list them. On 2026-12-02, each pinned build against the build this Mac's person runs:
+
+| Harness | Older, newer | What the newer changed | The older after it |
+| --- | --- | --- | --- |
+| Codex | 0.170.0, 0.173.0 | `state_5.sqlite`: migrations 62 to 64 (a `session_model_ids` table, thread listing indexes) | starts, resumes both: it passes over applied migrations it doesn't know |
+| OpenCode | 2.1.4, 2.4.3 | its database: tables and columns of later releases (`session_v2.time_busy` among them, nullable) | starts, resumes both, lists all three |
+| Grok | 1.0.88, 1.0.98 | no schema | starts, resumes both |
+| Devin | 3000.10.23 (Devin.app's CLI), 3000.16.11 | its database's schema | starts, resumes both, lists all three |
+| Claude Code | 2.1.327, 2.1.334 | no schema | starts, resumes both |
+
+agy keeps Mako's conversations apart from its terminal CLI's already: Mako's under `~/.gemini/antigravity-acp` (a Google sign-in) or `mako-antigravity-key` (a key), the CLI's under `antigravity-cli`; its conversations are a database each. A bump runs the measurement for the harness it moves, against the build it replaces (see the bump workflow), so a release that would break an older install is seen before it ships.
 
 ## Removing the per-device path
 

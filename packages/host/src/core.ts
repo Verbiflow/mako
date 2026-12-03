@@ -1952,7 +1952,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     receiveRecords: (link, sessions) => {
       const installed: Record<string, ReturnType<typeof installedReading>> = {}
       for (const { harness } of sessions) installed[harness] = installedReading(harnesses.updates.restoreRuntime(harness))
-      return catalog.receiveRecords(link, sessions, installed)
+      return catalog.receiveRecords(link, sessions, installed, { keepOutdated: true })
     },
     stageRecords: (link, sessions) => catalog.stageRecords(link, sessions),
     ready: async (input) => {
@@ -1960,7 +1960,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (!worktrees) throw new Error("Mako's worktrees didn't open, so a Thread can't come back into one.")
       await worktrees.readyForReturn(input)
     },
-    updateOffer: (harness) => harnesses.updates.restoreRuntime(harness).offer,
     cloud: cloudConversations,
     capture: async (conversationId, path, within) => void (await live.capture(conversationId, path, within)),
     step: (conversationId, move, step) => emit({ type: "thread-return-step", conversationId, move, step }),
