@@ -5477,7 +5477,20 @@ doesn't trust, Grok also ignores the project's MCP servers, hooks, plugins,
 agents, instructions and skills. Mako sets `x.ai/folderTrust.interactive` at
 `initialize`, so Grok asks with `_x.ai/folder_trust/request` and its own list
 of what it skips; `grok/folder-trust.ts` shows that as a card, and Grok saves
-"Trust project" itself (`test-grok-folder-trust-live.ts`). OpenCode supports v2 only (2.x and known v2 prereleases); runtime
+"Trust project" itself (`test-grok-folder-trust-live.ts`). Grok reads a trust
+only as a session opens, so that card alone left a first conversation, and
+every Fin in a new project, without the project's AGENTS.md and CLAUDE.md.
+So Mako asks first (`AcpFolderTrust`, `GROK_FOLDER_TRUST`): before the session
+opens in a folder Grok doesn't trust, with nothing running until the answer
+(`human-trust`; a Fin's harness waits on it, and its Apex hears it as what it
+waits on), and writes the grant to `trusted_folders.toml` as Grok does: a
+repository's main checkout, which covers its worktrees, or a Fin's folder of
+several repositories together with their project folder; a copy of a trusted
+project folder is granted unasked. Grok's own card then gets that answer. Only
+a new session is asked about: Grok keeps a session's instructions from when it
+was made, so a resumed or loaded one never reads them after a later trust, in
+its process or a new one. `npm run harness:grok-trust` proves each on the real
+build; `test-grok-folder-trust.ts` the reading. OpenCode supports v2 only (2.x and known v2 prereleases); runtime
 admission and update policy share `isOpenCodeV2`. Do not restore v1 execution,
 model discovery or update feeds. OpenCode Ask/Edit/Full presets use per-process native JSONC configuration on the Build agent;
 Plan and custom agents retain their native policies. Existing inline fields survive the merge.
