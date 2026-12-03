@@ -1,11 +1,13 @@
 import { join } from "node:path"
 import { inEveryAncestor, type ProviderMcpSource } from "../../tools/index.js"
 import { codexHome } from "./accounts.js"
+import { codexExecutableCandidates } from "./executable.js"
 
 export const codexMcpSource: ProviderMcpSource = {
   provider: "codex",
   readFormat: "named-map-or-list",
-  command: () => "codex",
+  // Mako's own copy, as a launch runs it (`docs/pinned-harness-builds.md`): never the person's install in a host.
+  command: (env) => codexExecutableCandidates(env)[0] ?? null,
   // Codex keeps a remote server's OAuth itself, and asks for it in these words ("Run `codex mcp login <server>`").
   login: (server) => ({ kind: "command", args: ["mcp", "login", "--", server] }),
   userFiles: () => [],
