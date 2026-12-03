@@ -111,7 +111,7 @@ export type AcpResume =
  * that queues it behind the turn declares it unavailable.
  */
 export type AcpSteering =
-  | { kind: "supported"; via: string; hears?: string; landing?: SteerLanding; wire: "concurrent-prompt" | "interrupting-prompt" | { extension: string; taken: z.ZodType } }
+  | { kind: "supported"; via: string; hears: string; landing?: SteerLanding; wire: "concurrent-prompt" | "interrupting-prompt" | { extension: string; taken: z.ZodType } }
   | DriverAbsent
 
 /** Subagents, observed by the provider's own child evidence; shared ACP owns only binding lifetime and delivery. */
@@ -203,7 +203,7 @@ export type AcpSideQuestions =
     }
   | DriverAbsent
 
-export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<AcpPlanDecoder>, Pick<ProviderLiveDriver, "nativeSource" | "approvalEvidence" | "planning" | "approvalAnswerDigest" | "backgroundStop" | "nativePromptIdentity" | "questions" | "goals" | "review"> {
+export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<AcpPlanDecoder>, Pick<ProviderLiveDriver, "nativeSource" | "approvalEvidence" | "planning" | "approvalAnswerDigest" | "backgroundStop" | "nativePromptIdentity" | "questions" | "goals" | "review" | "attachments"> {
   /** Reads spend on the prompt reply for agents that report it there. */
   promptUsage?(result: PromptResponse | JsonObject): UsageObservation[]
   /** Checks the native store for a terminal executor failure added by this prompt. */
@@ -276,7 +276,7 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
   /** Which of the person's model connections the agent runs on (`ProviderLiveDriver.modelRoutes`). */
   modelRoutes: ModelRouteAdapter
   /** Whether its session goes on under another account (`ProviderLiveDriver.accountContinuation`). */
-  accountContinuation?: AccountContinuation
+  accountContinuation: AccountContinuation
   resume: AcpResume
   steering: AcpSteering
   access?: AcpAccessPolicy

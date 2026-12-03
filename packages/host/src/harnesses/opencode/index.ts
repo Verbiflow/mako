@@ -1,7 +1,7 @@
 import { installHarness, lacks } from "../harness-definition.js"
 import { createOpenCodeCommands, createOpenCodeMcpEditing, createOpenCodePlugins } from "./authoring.js"
 import { approvalRoot, type ProviderModule } from "../host.js"
-import { byDefault, harnessLacks, implemented } from "../live-capabilities.js"
+import { byDefault, harnessLacks, implemented, makoLacks } from "../live-capabilities.js"
 import { makosOwn, native, shownAs, TOOL_ROWS } from "../../contracts/harness-features.js"
 import { openCodeAccountCapability } from "./accounts.js"
 import { openCodeDecoderSource } from "./decoder-source.js"
@@ -41,6 +41,16 @@ export const installOpenCode: ProviderModule = (host, context) => {
       balance: harnessLacks("OpenCode runs on the person's provider keys and reports no balance."),
       limitSwitch: harnessLacks("OpenCode keeps its logins in its own database, one per model provider; Mako reads them but never switches them, since a second login would split its session store."),
       toolSpend: harnessLacks("OpenCode reports tokens per step, one model call that reads every tool result before it; its tool parts carry no tokens."),
+    },
+    rendering: {
+      text: implemented("Text parts, updated as they stream."),
+      thinking: implemented("Reasoning parts, where the model returns them."),
+      tools: implemented("Tool parts, each with its state: pending, running, completed or error."),
+      toolOutput: makoLacks("OpenCode 2.x writes a running shell's output to its own file (the part's `file`), which Mako doesn't read yet; the output shows when the call returns."),
+    },
+    models: {
+      reasoning: implemented("A model's variants, read as its reasoning levels."),
+      fast: harnessLacks("Its models are the person's own providers', which list no faster tier as an option."),
     },
     features: {
       goals: { mako: makosOwn("OpenCode has no goal; each prompt runs until the agent stops.") },

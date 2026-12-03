@@ -1,3 +1,4 @@
+import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
 import type { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { DEVIN_ACP_HOOKS, devinUsageReading } from "@mako/sessions/harnesses"
 import { devinHoldsWrites, prepareDevinMcp } from "./session-mcp.js"
@@ -44,6 +45,7 @@ export function createDevinAcpSource(stores: NativeStores): ProviderAcpSource {
       open: devinFork,
     },
     questions: { kind: "request", via: "The `ask_user_question` tool's request." },
+    attachments: { images: acpInlineImages("its `initialize` advertises `promptCapabilities.image`, and the `image-prompt` pair shows it read."), files: ACP_FILE_LINKS },
     provider: "devin",
     approvalEvidence: { kind: "native-decisions", recovery: "retained-observer", nativeRequests: ["structured-question"], coverage: "Structured question selections from exact native tool events and the saved main branch. Tool permission choices remain submission-only." },
     planning: { via: "mode", mode: "plan", proposal: "write_plan's rendered plan file, built by answering exit_plan_mode's permission request",

@@ -40,6 +40,16 @@ export const installAntigravity: ProviderModule = (host, context) => {
       limitSwitch: implemented("The Google sign-in's five-hour and weekly quota for each model group from `agy usage --json` (its shape read from agy 1.5.22's binary, not yet from a signed-in run), and a refused turn's quota or rate-limit error, with its window and reset where the error names them. A Gemini API key has no quota for agy to read."),
       toolSpend: harnessLacks("agy reports tokens per model call (`usage_update`, the prompt reply's `usage`, each step's usage in its store); its tool calls carry no tokens."),
     },
+    rendering: {
+      text: implemented("ACP `agent_message_chunk`s, as they stream."),
+      thinking: implemented("ACP `agent_thought_chunk`s."),
+      tools: implemented("ACP `tool_call` and `tool_call_update`s, named from its vocabulary."),
+      toolOutput: implemented("A command it sent to the background, read from the task file agy writes as it runs (`AgyLiveFiles`), which no recording holds; a foreground command's output shows when it returns."),
+    },
+    models: {
+      reasoning: implemented("The `effort` option (Thinking Level), from the session's config options."),
+      fast: harnessLacks("A faster Gemini is a model of its own in the list (the Flash models), not an option."),
+    },
     features: {
       goals: { mako: makosOwn() }, review: { mako: makosOwn() },
       sideQuestions: { mako: makoLacks("Mako does not open a separate Antigravity session for side questions.") },

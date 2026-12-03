@@ -31,7 +31,7 @@ let answer: () => Promise<ProviderSteerResult> = async () => ({
 const driver: ProviderLiveDriver = {
   ...noCapabilities,
   resume: fixtureResume(),
-  steering: { kind: "supported", lands: "step", via: "Injected driver fixture", steer: async (id, input) => {
+  steering: { kind: "supported", hears: "at its next step", lands: "step", via: "Injected driver fixture", steer: async (id, input) => {
     steeringCalls++
     assert.equal(input.expectedRunId, states.get(id)?.nativeRunId)
     return answer()

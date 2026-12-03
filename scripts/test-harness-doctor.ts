@@ -122,8 +122,8 @@ try {
   assert.deepEqual(codex.decoder.unexercised, [])
   assert.ok(codex.families.some((family) => family.family === "live" && family.status === "capability"))
   assert.ok(codex.families.some((family) => family.family === "acp" && family.status === "lacks" && family.reason))
-  assert.equal(codex.live?.planning.state, "implemented", "the doctor reads the catalog the window shows")
-  assert.equal(codex.live?.contextBreakdown.state, "absent")
+  assert.equal(codex.contract?.planning.state, "implemented", "the doctor reads the contract the definition declares")
+  assert.equal(codex.contract?.contextBreakdown.state, "absent")
 
   const grok = harness("grok")
   assert.deepEqual(grok.logs.unknown?.map((group) => [group.kind, group.handledBy]), [["_x.ai/session/setup", "grok/pager-notices"]],

@@ -27,7 +27,7 @@ const UserChunk = z.object({ sessionUpdate: z.literal("user_message_chunk"), con
 export async function installStandIn({ load, providerHost, context, store }) {
   const { AcpSavedTurns } = await load("packages/sessions/dist/acp-saved-turns.js")
   const { installHarness, lacks } = await load("packages/host/dist/harnesses/harness-definition.js")
-  const { harnessLacks } = await load("packages/host/dist/harnesses/live-capabilities.js")
+  const { harnessLacks, implemented } = await load("packages/host/dist/harnesses/live-capabilities.js")
   const { HARNESS_FEATURE_KEYS, HARNESS_FEATURES, makosOwn, native, shownAs } = await load("packages/host/dist/contracts/harness-features.js")
   const { withEarlierExchanges } = await load("packages/host/dist/contracts/live-side-questions.js")
   const { createAcpLiveDriver } = await load("packages/host/dist/harnesses/acp-live-driver.js")
@@ -117,7 +117,12 @@ export async function installStandIn({ load, providerHost, context, store }) {
     backgroundStop: { kind: "ends-with-turn", evidence: "Its only tool runs in the foreground, and Stop's session/cancel ends it." },
     modelRoutes: { kind: "absent", reason: "The stand-in runs its one scripted model and no connection of the person's." },
     nativeRouting: { kind: "words", reason: "The stand-in starts no agents of its own to send to Mako." },
-    steering: { kind: "supported", via: "A prompt sent while a turn runs joins it.", wire: "concurrent-prompt" },
+    steering: { kind: "supported", via: "A prompt sent while a turn runs joins it.", hears: "when its turn ends, which answers it", wire: "concurrent-prompt" },
+    accountContinuation: { kind: "new-session", reason: "The stand-in has one account." },
+    attachments: {
+      images: { kind: "inline", via: "An ACP `image` block; its `initialize` advertises `promptCapabilities.image`, and it counts the flows' image." },
+      files: { kind: "link", via: "A `resource_link` to the staged file." },
+    },
     access: { native: { full: "full", plan: "plan" }, default: "full" },
     nativeModes: [{ id: "full", name: "Full access" }, { id: "plan", name: "Plan" }],
     plans: () => new StandInPlans(),
@@ -150,6 +155,13 @@ export async function installStandIn({ load, providerHost, context, store }) {
     presentation: { mark: { viewBox: "0 0 16 16", paths: [{ d: "M0 0h16v16H0zM4 4v8h8V4z", fillRule: "evenodd" }], tint: "#2F6F4E" } },
     diagnostics: { sdk: "@agentclientprotocol/sdk" },
     usage: { context: unreported, window: unreported, compaction: unreported, tokens: unreported, cost: unreported, missedCalls: unreported, resetCredits: unreported, balance: unreported, limitSwitch: unreported, toolSpend: unreported },
+    rendering: {
+      text: implemented("ACP `agent_message_chunk`s."),
+      thinking: harnessLacks("The stand-in agent doesn't think aloud."),
+      tools: implemented("ACP `tool_call` and `tool_call_update`s."),
+      toolOutput: harnessLacks("The stand-in agent reports a call's output when it ends."),
+    },
+    models: { reasoning: harnessLacks("The stand-in has one scripted model."), fast: harnessLacks("The stand-in has one scripted model.") },
     features: {
       ...Object.fromEntries(HARNESS_FEATURE_KEYS.map((key) => [key, { mako: HARNESS_FEATURES[key].mako ? makosOwn() : harnessLacks("The stand-in has only what the session flows drive.") }])),
       sideQuestions: { native: native("btw", "its `_stand-in/btw` extension"), mako: shownAs("The side panel asks the stand-in's own side question.") },

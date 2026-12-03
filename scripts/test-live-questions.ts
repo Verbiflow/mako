@@ -34,7 +34,7 @@ try {
     const driver: ProviderLiveDriver = {
       ...noCapabilities,
       resume: fixtureResume(),
-      steering: { kind: "supported", lands: "step", via: "Injected driver fixture", steer: async()=>{steers++;beforeRefusal?.();if(throwSteer)throw Error("Lost reply");return refuseSteer ? {kind:"not-accepted",reason:"Turn ended"} : {kind:"accepted"}} },
+      steering: { kind: "supported", hears: "at its next step", lands: "step", via: "Injected driver fixture", steer: async()=>{steers++;beforeRefusal?.();if(throwSteer)throw Error("Lost reply");return refuseSteer ? {kind:"not-accepted",reason:"Turn ended"} : {kind:"accepted"}} },
       questions: { kind: "session", via: "Injected driver fixture", encodeAnswer:codexQuestionAnswer },
       provider, approvalEvidence:{kind:"submission-only",reason:"Fixture"}, available:()=>true,
       launchEnvironment:{kind:"unavailable",reason:"Fixture"}, nativeIdentity:{kind:"unavailable",reason:"Fixture"},

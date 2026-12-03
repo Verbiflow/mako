@@ -78,7 +78,7 @@ const driver: ProviderLiveDriver = {
   ...noCapabilities,
   resume: fixtureResume(),
   // As Claude Code's: the person's steer stops the turn and goes as the next message.
-  steering: { kind: "supported", lands: "step", landing: "restart", via: "Claude-like fixture", steer: async () => ({ kind: "accepted" }) },
+  steering: { kind: "supported", hears: "at its next step", lands: "step", landing: "restart", via: "Claude-like fixture", steer: async () => ({ kind: "accepted" }) },
   approvalEvidence: { kind: "submission-only", reason: "Claude-like fixture" },
   launchEnvironment: { kind: "unavailable", reason: "Claude-like fixture" },
   nativeIdentity: { kind: "unavailable", reason: "Claude-like fixture" },

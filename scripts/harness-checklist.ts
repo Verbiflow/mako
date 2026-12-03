@@ -2,18 +2,20 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { readableHarnesses } from "@mako/sessions"
 import { VOCABULARIES } from "@mako/sessions/harnesses"
-import { LIVE_CAPABILITY_KEYS, LIVE_CAPABILITY_LABELS, type Capability, type LiveCapabilityKey } from "@mako/host/contracts/harness-capabilities"
-import { HARNESS_USAGE_ASKS, HARNESS_USAGE_KEYS, HARNESS_USAGE_LABELS } from "@mako/host/contracts/harness-usage"
+import { type Capability } from "@mako/host/contracts/harness-capabilities"
+import { HARNESS_USAGE_KEYS, HARNESS_USAGE_LABELS } from "@mako/host/contracts/harness-usage"
 import { DECLARATION_SHOWS, HARNESS_FEATURE_KEYS, HARNESS_FEATURES, type HarnessFeature, type UniqueCapability } from "@mako/host/contracts/harness-features"
 import { HARNESS_FAMILIES, type HarnessFamily } from "@mako/host/harnesses/harness-definition"
 import { AGENT_CLIS } from "@mako/host/contracts/native-calls"
 import { harnessLabel } from "@mako/host/harnesses/harness-descriptors"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
-import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
+import { CONTRACT_AREAS, CONTRACT_KEYS, HARNESS_CONTRACT, type ContractArea, type ContractKey } from "@mako/host/harnesses/harness-contract"
+import { contractCell, contractProofs } from "./harness-contract-proofs.ts"
 import { PAIRS_FOLDER } from "./decode-compare.ts"
 import { recordedCatalog } from "./model-catalogs.ts"
 import { FIXTURE_ROOT } from "./native-decoding.ts"
 import { NO_SOURCE, storedDefinitions } from "./native-tools.ts"
+import { HARNESS_BUILDS } from "@mako/host/harnesses/harness-builds"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
 const nativeStores = new NativeStores(false)
@@ -22,34 +24,17 @@ const providerHost = createHarnessHost(detachedHarnessContext(nativeStores))
 
 /**
  * Writes `docs/adding-a-harness.md`: what a new harness must implement, from
- * the code that requires it. The definition's families come from
- * `HARNESS_FAMILIES`, the live capabilities from the catalog, and what sits
- * beside the definition from `BESIDE_THE_DEFINITION` below, each step with
- * the test that enforces it and, where the repository shows it, a check of
- * every installed harness. `test-harness-definitions.ts` fails when the page
- * is stale or a harness misses a checked step. `--check` does the first.
+ * the code that requires it. The steps to build in order come from
+ * `BUILD_STEPS` below, the contract's entries from `HARNESS_CONTRACT` with
+ * the proofs `harness-contract-proofs.ts` finds, and the definition's
+ * families, usage and shared features from their catalogs.
+ * `test-harness-definitions.ts` fails when the page is stale or a harness
+ * misses a checked step. `--check` does the first.
  *
  *   npm run harness:checklist [-- --check]
  */
 
 export const GENERATED_PATH = join(import.meta.dirname, "..", "docs", "adding-a-harness.md")
-
-/** What each live capability asks of the driver, and the field that answers it. */
-const CAPABILITY_ASKS = {
-  resume: { field: "resume", asks: "Reopening a session in a new process: how, what the next message does after Mako closes the process, a checkpoint of the session's source, and who else holds it." },
-  residency: { field: "resume", asks: "Follows resume: Mako closes an idle conversation's process only when its session can be reopened." },
-  turnRecovery: { field: "turnRecovery", asks: "When a prompt counts as accepted and how a process death reaches the host, with the tests that kill the process mid-turn." },
-  fork: { field: "fork", asks: "A fork that is the harness's own copy of the session; a harness without one declares `transcript`, and the fork is a new session whose first turn reads the conversation's transcript." },
-  steering: { field: "steering", asks: "A message sent into a running turn, and whether it lands at the next step or interrupts." },
-  compaction: { field: "compaction", asks: "Compaction Mako starts, or the harness's own automatic compaction." },
-  planning: { field: "planning", asks: "How the harness plans (a mode or a setting), how the plan reaches the plan card, and how a reply to it reaches the harness." },
-  approvals: { field: "approvalEvidence", asks: "Whether the harness asks before acting, and whether it reports the decision it applied." },
-  questions: { field: "questions", asks: "How the agent asks the person a question: a blocking request or a session question." },
-  modes: { field: "modeSwitching", asks: "Switching the session's mode natively, with the modes it offers." },
-  nativeAgents: { field: "nativeAgents", asks: "Observing the subagents the harness starts." },
-  backgroundStop: { field: "backgroundStop", asks: "How Stop ends background work, or the evidence that none outlives its turn." },
-  contextBreakdown: { field: "contextBreakdown", asks: "An itemized account of what fills the context window." },
-} satisfies Record<LiveCapabilityKey, { field: keyof ProviderLiveDriver; asks: string }>
 
 interface Step {
   title: string
@@ -64,7 +49,29 @@ const missing = (what: string) => ({ done: false, missing: what }) as const
 const jsonIn = (folder: string) => existsSync(folder) && readdirSync(folder).some((name) => name.endsWith(".json"))
 const decoderBaselines = Object.keys(JSON.parse(readFileSync(join(import.meta.dirname, "perf-decoders-baseline.json"), "utf8")))
 
-export const BESIDE_THE_DEFINITION: readonly Step[] = [
+/**
+ * Everything a harness needs beyond the definition's own fields, in the order to build it: each step with what it
+ * asks, the test that enforces it, and where the repository shows it, a check of every installed harness.
+ */
+export const BUILD_STEPS: readonly Step[] = [
+  {
+    title: "Vocabulary",
+    what: "A module in `packages/sessions/src/harnesses/`, added to `VOCABULARIES`: every tool with its kind, keys, aliases and MCP names, its usage field map, its concepts (instructions, hooks, skills, commands, agents, MCP files, output, models), and its record storage. Tool rows, usage and history all read it, so it comes first.",
+    enforcedBy: "`test-harness-vocabulary.ts`, `test-tool-identity.ts`, `audit:tools -- --unresolved`",
+    check: (harness) => VOCABULARIES.some((vocabulary) => vocabulary.harness === harness) ? done : missing("no vocabulary module"),
+  },
+  {
+    title: "Saved history",
+    what: "A `SessionProvider` in `@mako/sessions`, added to `SAVED_HISTORY_READERS` (`readers.ts`), opening any SQLite store only through the host's `NativeStores`. A store that holds the live wire feeds the live decoder (`AcpSavedTurns` for ACP); otherwise it reads through the vocabulary. A JSONL store gets a follower.",
+    enforcedBy: "`test-harness-definitions.ts`, `test-follow-convergence.ts`, the session flows' `switch`",
+    check: (harness) => readableHarnesses().includes(harness) ? done : missing("no saved-history reader"),
+  },
+  {
+    title: "Record storage",
+    what: "The vocabulary's `storage`: each encoding a record's file is written in, and each way its history departs from the record's lines in order (`HistoryLayout`: continues, branches, rewinds, holds-undo, copies, generations), with the native field that marks it. The reader reads files through `record-files.ts`. Each declared answer is proved against a store built for it.",
+    enforcedBy: "`packages/sessions/test/record-storage.mjs`, which fails on a declared answer without a proof",
+    check: (harness) => VOCABULARIES.find((vocabulary) => vocabulary.harness === harness)?.storage ? done : missing("no storage declaration"),
+  },
   {
     title: "Decoder fixtures",
     what: "Real sessions recorded into `scripts/fixtures/native-decoding/<harness>`, until coverage lists no declared kind.",
@@ -72,56 +79,20 @@ export const BESIDE_THE_DEFINITION: readonly Step[] = [
     check: (harness) => jsonIn(join(FIXTURE_ROOT, harness)) ? done : missing("no decoding fixtures"),
   },
   {
-    title: "Saved history",
-    what: "A `SessionProvider` in `@mako/sessions`, added to `SAVED_HISTORY_READERS` (`readers.ts`), which the catalog, the detached daemon and its sharing identity all read. Each reader is made with the host's `NativeStores` and opens and writes a SQLite store only through it, so a fixture desk's strict stores keep it read-only. If the store holds the live wire, it locates records and feeds the live decoder (`AcpSavedTurns` for ACP); otherwise it reads through the vocabulary module. A JSONL store gets a follower. A reader built outside the package goes to `defaultCatalog({ readers })`, as the stand-in's does.",
-    enforcedBy: "`test-harness-definitions.ts`, `test-follow-convergence.ts`, the session flows' `switch`",
-    check: (harness) => readableHarnesses().includes(harness) ? done : missing("no saved-history reader"),
-  },
-  {
-    title: "Record storage",
-    what: "The vocabulary's `storage`: each encoding the harness writes a record's file in, and each way its history departs from the record's own lines in order (`HistoryLayout`: continues, branches, rewinds, holds-undo, copies, generations), with the native field that marks it. The saved-history reader reads files through `record-files.ts`, which reads every declared encoding with offsets in plain bytes, and reads each layout the one way its definition gives, `readLineage` for a record that continues another. Look for each in the harness's source or store: compression or rotation of old records, a record a revert or fork starts that points into an earlier one, a current-leaf pointer, an undo kept until the next prompt, a second generation of the store. Each declared answer is proved against a store built for it.",
-    enforcedBy: "`packages/sessions/test/record-storage.mjs`, which fails on a declared answer without a proof",
-    check: (harness) => VOCABULARIES.find((vocabulary) => vocabulary.harness === harness)?.storage ? done : missing("no storage declaration"),
-  },
-  {
-    title: "Decode pairs",
-    what: "A recorder in `scripts/harness-decode-pairs.ts` (a scripted model, or the harness's own with the person's sign-in linked in), and every scenario recorded with `--write`. Each difference between live and saved that stays has its reason in `pair.json`.",
-    enforcedBy: "`test-decode-pairs.ts`, `test-harness-usage.ts`",
-    check: (harness) => existsSync(join(FIXTURE_ROOT, harness, PAIRS_FOLDER)) && readdirSync(join(FIXTURE_ROOT, harness, PAIRS_FOLDER)).length ? done : missing("no recorded pairs"),
-  },
-  {
-    title: "Vocabulary",
-    what: "A module in `packages/sessions/src/harnesses/`, added to `VOCABULARIES`: every tool with its kind, keys, aliases and MCP names, its usage field map, its concepts (instructions, hooks, skills, commands, agents, MCP files, output, models), and its record storage.",
-    enforcedBy: "`test-harness-vocabulary.ts`, `test-tool-identity.ts`, `audit:tools -- --unresolved`",
-    check: (harness) => VOCABULARIES.some((vocabulary) => vocabulary.harness === harness) ? done : missing("no vocabulary module"),
-  },
-  {
-    title: "Concepts checked against the build",
-    what: "An entry in `scripts/harness-self-report.ts`, then `npm run harness:self-report -- <harness>` and `npm run harness:concepts`.",
-    enforcedBy: "`test-harness-concepts.ts`",
-    check: (harness) => existsSync(join(import.meta.dirname, "fixtures", "native-vocabulary", `${harness}-concepts.json`)) ? done : missing("no concepts fixture"),
+    title: "The definition",
+    what: "`packages/host/src/harnesses/<harness>/index.ts` calling `installHarness(host, definition)`, added to `harnessModules` in `harness-host.ts` (its place there is Mako's order). Fill every field the contract below names: the families (a capability, `lacks(reason)` where the harness has none, `notBuilt(reason)` where Mako hasn't built it), the live driver (an ACP agent is a `ProviderAcpSource` run by `createAcpLiveDriver`), `usage`, `rendering`, `models`, `features` and `unique`. Then `npm run harness:descriptors`.",
+    enforcedBy: "the types, `installHarness`, `test-harness-definitions.ts`, `test:seventh-harness`",
+    check: (harness) => providerHost.harnesses.get(harness) ? done : missing("not installed"),
   },
   {
     title: "Hooks, commands and MCP authoring",
-    what: "The `hooks`, `commands` and `mcpEditing` families, built on the shared editors in `packages/host/src/tools/authoring-*.ts` (hook files in matcher groups or flat, command folders and config keys, MCP servers in JSON or TOML with their switch: a key on the server or a list of names), each source in the harness's own order with its scope and trust; or `lacks`/`notBuilt` with the reason Settings shows. Its config shapes go in `scripts/fixtures/native-authoring/<harness>`, with no real credential, environment or header value. `npm run harness:doctor -- <harness>` lists what Mako reads, and `npm run harness:authoring -- <harness> <family>` previews any change as a diff.",
+    what: "The `hooks`, `commands` and `mcpEditing` families on the shared editors (`packages/host/src/tools/authoring-*.ts`), each source in the harness's order with its scope and trust, or `lacks`/`notBuilt`. Config shapes in `scripts/fixtures/native-authoring/<harness>`, with no real credential. `npm run harness:authoring -- <harness> <family>` previews a change.",
     enforcedBy: "`test-native-authoring.ts` (round trips, disabled entries, redaction, stale previews), `test-harness-concepts.ts` (every source is a place the harness reads), `test:native-authoring-live` (the harness reads back what Mako wrote)",
     check: (harness) => existsSync(join(import.meta.dirname, "fixtures", "native-authoring", harness)) ? done : missing("no authoring fixtures"),
   },
   {
-    title: "Native tool definitions",
-    what: "`npm run harness:native-tools -- <harness>` records the tools the harness defines, per version, or `NO_SOURCE` in `scripts/native-tools.ts` says why they can't be recorded.",
-    enforcedBy: "`test-native-tools.ts`",
-    check: (harness) => storedDefinitions(harness).length ? done
-      : NO_SOURCE.has(harness) ? { done: true, reason: `not recorded: ${NO_SOURCE.get(harness)}` } : missing("no recorded tool definitions"),
-  },
-  {
-    title: "Usage",
-    what: "One field map in the vocabulary module, built on `inclusiveTokens` or `exclusiveTokens` as the harness counts cache, called by the live decoder, the history reader and the `usageHistory` scanner. The scanner reads the store where the harness's own variable moved it (`UsageScan.env`), and a record the harness marks incomplete says so. An ACP harness whose window comes from its model list gives its source `modelWindow`, and its recorder captures the `session/new` and `session/load` replies as `{response, result}` lines.",
-    enforcedBy: "`test-session-usage.ts`, `test-harness-usage.ts`, `test-usage-declarations.ts`, `audit:capabilities`",
-  },
-  {
     title: "Models",
-    what: "A profile loader listing the harness's models through its own discovery, with `defaults.work` naming the model Mako starts on, or `defaults.none` saying why it names none. A model the harness lists but refuses to start carries `unavailable` with the reason the picker shows. Then `npm run harness:catalogs -- --harness <harness>` records the catalog the default is held to.",
+    what: "A profile loader listing its models through its own discovery, `defaults.work` (or `defaults.none` with why), and `unavailable` on a model it lists but refuses. `npm run harness:catalogs -- --harness <harness>` records the catalog `models.reasoning` and `models.fast` are held to.",
     enforcedBy: "`test-model-defaults.ts`, `audit:capabilities`",
     check: (harness) => {
       const defaults = providerHost.profiles.get(harness)?.defaults
@@ -131,8 +102,32 @@ export const BESIDE_THE_DEFINITION: readonly Step[] = [
     },
   },
   {
+    title: "Usage",
+    what: "One field map in the vocabulary, on `inclusiveTokens` or `exclusiveTokens`, used by the live decoder, the history reader and the `usageHistory` scanner (`UsageScan.env` where the harness moves its store). An ACP harness whose window comes from its model list gives `modelWindow`, and its recorder keeps the `session/new` and `session/load` replies.",
+    enforcedBy: "`test-session-usage.ts`, `test-harness-usage.ts`, `test-usage-declarations.ts`, `audit:capabilities`",
+  },
+  {
+    title: "Decode pairs",
+    what: "A recorder in `scripts/harness-decode-pairs.ts`, against the scripted model (`scripts/scripted-model.ts`) where the harness takes a base URL, else its own model on the person's sign-in; every scenario recorded with `--write`. Each live-vs-saved difference that stays has its reason in `pair.json`. The contract's `REQUIRED` entries read these.",
+    enforcedBy: "`test-decode-pairs.ts`, `test-harness-usage.ts`",
+    check: (harness) => existsSync(join(FIXTURE_ROOT, harness, PAIRS_FOLDER)) && readdirSync(join(FIXTURE_ROOT, harness, PAIRS_FOLDER)).length ? done : missing("no recorded pairs"),
+  },
+  {
+    title: "Concepts checked against the build",
+    what: "An entry in `scripts/harness-self-report.ts`, then `npm run harness:self-report -- <harness>` and `npm run harness:concepts`.",
+    enforcedBy: "`test-harness-concepts.ts`",
+    check: (harness) => existsSync(join(import.meta.dirname, "fixtures", "native-vocabulary", `${harness}-concepts.json`)) ? done : missing("no concepts fixture"),
+  },
+  {
+    title: "Native tool definitions",
+    what: "`npm run harness:native-tools -- <harness>` records the tools the harness defines, per version, or `NO_SOURCE` in `scripts/native-tools.ts` says why they can't be recorded.",
+    enforcedBy: "`test-native-tools.ts`",
+    check: (harness) => storedDefinitions(harness).length ? done
+      : NO_SOURCE.has(harness) ? { done: true, reason: `not recorded: ${NO_SOURCE.get(harness)}` } : missing("no recorded tool definitions"),
+  },
+  {
     title: "Versions",
-    what: "`versions` on the `updates` source, in `packages/host/src/harnesses/<harness>/versions.ts`: the newest version the session flows passed on (`tested`), the oldest proven by running them against that build (`oldest`, or none), the feed its vendor publishes to, the version each shared feature needs where a later release added it, and the span of versions proven to resume each other's sessions, newer into older included (`interchangeable`, measured with `scripts/measure-cross-version.ts` against the scripted model, each end of the span into the other): within it a restore takes records an older build didn't write, so a Thread moves between a device and a cloud machine on different builds. Installs and Update go to `tested`; a runtime Mako bundles names its package instead.",
+    what: "`versions` on the `updates` source, in `<harness>/versions.ts`: `tested` (the build the session flows passed on, in one literal line the machine image reads), `oldest` proven, the vendor's feed, feature floors, and `interchangeable`, the span of builds proven to resume each other's sessions (`scripts/measure-cross-version.ts`). Installs and Update go to `tested`; a bundled runtime names its package.",
     enforcedBy: "`test-harness-definitions.ts` (every version record agrees with `tested`), `test-runtime-updates.ts`, `harness:doctor`",
     check: (harness) => {
       const versions = providerHost.updateSources.get(harness)?.versions
@@ -141,10 +136,26 @@ export const BESIDE_THE_DEFINITION: readonly Step[] = [
     },
   },
   {
-    title: "Opening saved history",
-    what: "A baseline for its reader opening its largest kept pair to the first page, recorded by `npm run perf:decoders -- --update` with its decode, host and projection rows; `npm run perf:decoders -- --real` and `npm run harness:saved-open` time the largest sessions on the machine.",
-    enforcedBy: "`test:performance` (`perf:decoders`)",
-    check: (harness) => decoderBaselines.includes(`${harness}/saved open`) ? done : missing("no saved-history baseline"),
+    title: "Pinned build",
+    what: "`updates.pinned` names the vendor's per-target archive of each release, and the environment that keeps Mako's copy from updating itself; `npx tsx scripts/pin-harness-builds.ts <harness>` writes `harness-builds.ts`, and its `--check` in `test:providers` holds it to `tested`. A harness that runs on an SDK Mako bundles has none.",
+    enforcedBy: "`pin-harness-builds.ts --check`, `test-own-harness-builds.ts`",
+    check: (harness) => {
+      const updates = providerHost.updateSources.get(harness)
+      if (updates?.pinned) return HARNESS_BUILDS.builds[harness]?.version === updates.versions?.tested ? done : missing("`harness-builds.ts` doesn't pin its tested version")
+      return updates?.versions?.bundled ? { done: true, reason: `none: it runs on the bundled ${updates.versions.bundled.package}` } : missing("no `updates.pinned`")
+    },
+  },
+  {
+    title: "Cloud sign-in",
+    what: "`cloudSignIn` on the account capability (`cloud-sign-in.ts`): `export` reads this Mac's sign-in with the refresh token withheld, `install`/`remove` place it where the harness reads it on Linux, `chain` and `mirror` for a rotating one, `unshared` for what stays. Key-taking harnesses wrap their capability in `withApiKeyAccounts`. The machine image installs `tested`.",
+    enforcedBy: "`test-cloud-sign-ins.ts` (each adapter's round trip and the sync), `test-harness-definitions.ts` (this step), the machine image's build (every harness installed at `tested`)",
+    check: (harness) => {
+      if (!providerHost.accountCapabilities.get(harness)?.cloudSignIn) return missing("no cloudSignIn on its account capability")
+      const versions = join(import.meta.dirname, "..", "packages", "host", "src", "harnesses", harness, "versions.ts")
+      if (!existsSync(versions)) return missing(`no ${harness}/versions.ts for the machine image's record`)
+      if ([...readFileSync(versions, "utf8").matchAll(/^\s*tested:\s*"([^"]+)",?\s*$/gm)].length !== 1) return missing(`${harness}/versions.ts doesn't name tested in one literal line`)
+      return done
+    },
   },
   {
     title: "Headless CLI from a shell",
@@ -158,8 +169,13 @@ export const BESIDE_THE_DEFINITION: readonly Step[] = [
     enforcedBy: "`test:execution-ownership` (`test-native-failures.mjs` fails for a harness without one)",
   },
   {
+    title: "Development desk",
+    what: "Its modes and plan approval in `src/dev/mock-bridge.ts` (`MOCK_MODES`, `MOCK_PLAN_APPROVALS`), copied from the real wire, so `?mock` shows what the harness shows.",
+    enforcedBy: "review",
+  },
+  {
     title: "Session flows",
-    what: "`npm run test:session-flows -- <harness>` passes every flow its declarations call for on the real CLI, and `--record` then `--continue` passes. `test:seventh-harness` runs the same flows against a scripted ACP agent.",
+    what: "`npm run test:session-flows -- <harness>` passes every flow its declarations call for on the real CLI (a declared capability runs its flow), and `--record` then `--continue` passes.",
     enforcedBy: "`test:session-flows`, `test:seventh-harness`",
   },
   {
@@ -168,26 +184,15 @@ export const BESIDE_THE_DEFINITION: readonly Step[] = [
     enforcedBy: "review",
   },
   {
-    title: "Cloud sign-in",
-    what: "Every harness runs on Mako's cloud machines. Its account capability gives `cloudSignIn` (`packages/host/src/harnesses/cloud-sign-in.ts`): `export` reads the sign-in this Mac runs it under, refresh token withheld; `install` and `remove` write and take it back where the harness reads it on Linux; a sign-in that rotates also gives `chain` and `mirror`, so Mako Cloud refreshes it for both, and one that can't go says so in `unshared`. A harness that takes pasted API keys wraps its capability in `withApiKeyAccounts`, which sends a key account's key the one way every key-taking harness shares. Its `versions.ts` names `tested` in one literal line, which the machine image's record reads, and the image installs exactly that build. The cloud's own list of harnesses it keeps sign-ins for names it too.",
-    enforcedBy: "`test-cloud-sign-ins.ts` (each adapter's round trip and the sync), `test-harness-definitions.ts` (this step), the machine image's build (every harness installed at `tested`)",
-    check: (harness) => {
-      if (!providerHost.accountCapabilities.get(harness)?.cloudSignIn) return missing("no cloudSignIn on its account capability")
-      const versions = join(import.meta.dirname, "..", "packages", "host", "src", "harnesses", harness, "versions.ts")
-      if (!existsSync(versions)) return missing(`no ${harness}/versions.ts for the machine image's record`)
-      if ([...readFileSync(versions, "utf8").matchAll(/^\s*tested:\s*"([^"]+)",?\s*$/gm)].length !== 1) return missing(`${harness}/versions.ts doesn't name tested in one literal line`)
-      return done
-    },
-  },
-  {
     title: "Conformance",
-    what: "`npm run test:harness-conformance` passes: a silent peer names its stalled step, a whole-file write goes through the publisher, two conversations' process trees are charged apart, and, where the CLI is installed, cancel, the heap, and a steer behave as `docs/harness-conformance.md` says.",
+    what: "`npm run test:harness-conformance`: a silent peer names its stalled step, a whole-file write goes through the publisher, process trees are charged apart, and where the CLI is installed, cancel, the heap and a steer behave as `docs/harness-conformance.md` says.",
     enforcedBy: "`test:harness-conformance`",
   },
   {
-    title: "Development desk",
-    what: "Its modes and plan approval in `src/dev/mock-bridge.ts` (`MOCK_MODES`, `MOCK_PLAN_APPROVALS`), copied from the real wire, so `?mock` shows what the harness shows.",
-    enforcedBy: "review",
+    title: "Opening saved history",
+    what: "A baseline for its reader opening its largest kept pair (`npm run perf:decoders -- --update`).",
+    enforcedBy: "`test:performance` (`perf:decoders`)",
+    check: (harness) => decoderBaselines.includes(`${harness}/saved open`) ? done : missing("no saved-history baseline"),
   },
 ]
 
@@ -196,13 +201,13 @@ const cell = (text: string) => text.replaceAll("|", "\\|")
 
 function familyCell(harness: string, family: HarnessFamily): string {
   const absent = providerHost.harnesses.get(harness)?.absent[family]
-  return !absent ? "yes" : absent.absent === "mako" ? "gap" : "none"
+  return !absent ? "yes" : absent.absent === "mako" ? "**gap**" : "none"
 }
 
 function capabilityCell(capability: Capability | undefined): string {
   if (!capability) return "?"
-  if (capability.state === "absent") return capability.by === "mako" ? "Mako gap" : "harness has none"
-  return capability.state === "default" ? "by default" : capability.state
+  if (capability.state === "absent") return capability.by === "mako" ? "**gap**" : "none"
+  return capability.state === "default" ? "default" : capability.state === "no-op" ? "no-op" : "yes"
 }
 
 /** Where one of a harness's own features stands in Mako, in a table cell. */
@@ -231,85 +236,101 @@ function stepCell(step: Step, harness: string): string {
 
 /** Every checked step a harness misses. */
 export function missingSteps(harness: string): string[] {
-  return BESIDE_THE_DEFINITION.flatMap((step) => {
+  return BUILD_STEPS.flatMap((step) => {
     const result = step.check?.(harness)
     return result && !result.done ? [`${step.title}: ${result.missing}`] : []
   })
 }
 
-export function renderHarnessChecklist(): string {
+export async function renderHarnessChecklist(): Promise<string> {
   const harnesses = providerHost.harnesses.list().map(({ provider }) => provider)
   const header = (first: string[]) => [`| ${[...first, ...harnesses.map(label)].join(" | ")} |`, `|${[...first, ...harnesses].map(() => " --- |").join("")}`]
+  const proofs = new Map(await Promise.all(harnesses.map(async (harness) => [harness, await contractProofs(harness, providerHost)] as const)))
+  const contract = (key: ContractKey, harness: string) => {
+    const record = providerHost.harnesses.get(harness)
+    return record ? contractCell(record.contract[key], proofs.get(harness)?.[key]) : "?"
+  }
   // SAFETY: HARNESS_FAMILIES satisfies a record over exactly the HarnessFamily keys.
   const families = Object.keys(HARNESS_FAMILIES) as HarnessFamily[]
+  // SAFETY: CONTRACT_AREAS is the record ContractArea is the keys of.
+  const areas = Object.keys(CONTRACT_AREAS) as ContractArea[]
   return [
-    "<!-- Generated by `npm run harness:checklist` from the harness definition, the capability catalog and scripts/harness-checklist.ts. Do not edit. -->",
+    "<!-- Generated by `npm run harness:checklist` from the harness definition, the harness contract and scripts/harness-checklist.ts. Do not edit. -->",
     "",
     "# Adding a harness",
     "",
-    "What a new harness must implement, read from the code that requires it. Each step names the test that enforces it, and the tables show where the installed harnesses stand. `scripts/test-harness-definitions.ts` fails when this page is behind the code or an installed harness misses a step that has a check (a dash means only the enforcing test can tell).",
+    "A harness is one definition (`HarnessDefinition`, `packages/host/src/harnesses/harness-definition.ts`). Every capability Mako asks of a harness is an entry of the harness contract (`HARNESS_CONTRACT`, `packages/host/src/harnesses/harness-contract.ts`), declared in one place on the definition: implemented, with how, or absent, with why. `installHarness` refuses a definition that leaves an entry without words, and `scripts/test-harness-definitions.ts` fails when an installed harness declares what its own recordings and tests don't prove, or a lack its recordings contradict, or this page is behind the code.",
     "",
-    "## 1. The definition",
+    "## Build it in this order",
     "",
-    "Create `packages/host/src/harnesses/<harness>/index.ts` calling `installHarness(host, definition)` and add it to `packages/host/src/harnesses/harness-host.ts`; its place there is Mako's order. Give `presentation.mark` (viewBox, paths, tint), `diagnostics` (the SDK Mako drives it through, whether sessions run inside it, its sign-in's log scope), and each family below: the capability, `lacks(reason)` when the harness has no such thing, or `notBuilt(reason)` when Mako hasn't built it (a gap). Then run `npm run harness:descriptors`. Enforced by the types, `installHarness`, `test-harness-definitions.ts`, and `test:seventh-harness`, which installs a seventh harness and runs the session flows against it.",
+    ...BUILD_STEPS.map((step, index) => `${index + 1}. **${step.title}.** ${step.what} Enforced by ${step.enforcedBy}.`),
+    "",
+    "Where each installed harness stands on the steps a check can read (a dash: only the enforcing test can tell):",
+    "",
+    ...header(["Step"]),
+    ...BUILD_STEPS.filter((step) => step.check).map((step) => `| ${step.title} | ${harnesses.map((harness) => cell(stepCell(step, harness))).join(" | ")} |`),
+    "",
+    ...BUILD_STEPS.flatMap((step) => harnesses.flatMap((harness) => {
+      const result = step.check?.(harness)
+      return result?.done && result.reason ? [`- ${label(harness)}, ${step.title.toLowerCase()}: ${result.reason}`] : []
+    })),
+    "",
+    "## The contract",
+    "",
+    "Each entry: what it asks, the field that declares it, and what proves it on the real build. A cell is **proven** when the harness's own recordings, decode pairs or tests show it (`scripts/harness-contract-proofs.ts`), **declared** when only its declaration says so, **default** when Mako's fallback or the harness's own behaviour stands in (with what that loses, in the declaration), **none** when the harness has no such thing, and **gap** when it has one Mako doesn't drive yet. `npm run harness:doctor -- <harness>` prints every declaration's words.",
+    "",
+    ...areas.flatMap((area) => [
+      `### ${CONTRACT_AREAS[area]}`,
+      "",
+      ...header(["Entry", "Asks", "Declared in", "Proven by"]),
+      ...CONTRACT_KEYS.filter((key) => HARNESS_CONTRACT[key].area === area).map((key) => {
+        const entry = HARNESS_CONTRACT[key]
+        return `| ${entry.label} | ${cell(entry.asks)} | ${cell(entry.declared)} | ${cell(entry.proof)} | ${harnesses.map((harness) => contract(key, harness)).join(" | ")} |`
+      }),
+      "",
+    ]),
+    "## Families",
+    "",
+    "The definition's capability families, each registered with the host. `lacks(reason)`: the harness has none; `notBuilt(reason)`: a gap.",
     "",
     ...header(["Family", "What it is"]),
     ...families.map((family) => `| \`${family}\` | ${cell(HARNESS_FAMILIES[family])} | ${harnesses.map((harness) => familyCell(harness, family)).join(" | ")} |`),
     "",
-    "## 2. Live capabilities",
+    "## Usage",
     "",
-    "Each is a field of the live driver: implemented with what implements it, or absent as `unavailable` (the harness has none) or `not-built` (a Mako gap), with the reason the window shows. Enforced by the types and `validateLiveDriver`. `npm run harness:doctor -- <harness>` prints the reasons, and the session flows run each declared capability on the real CLI.",
+    "Every field of the definition's `usage`: `implemented(where)`, `harnessLacks(reason)` or `makoLacks(reason)`; after compaction, `byDefault(reason)` when the meter waits for the next reply. `test-usage-declarations.ts` replays every recording and fails on a reading a declaration rules out, or a declared one no recording shows.",
     "",
-    ...header(["Capability", "Driver field", "What it asks", "In the window"]),
-    ...LIVE_CAPABILITY_KEYS.map((key) => `| ${LIVE_CAPABILITY_LABELS[key]} | \`${CAPABILITY_ASKS[key].field}\` | ${cell(CAPABILITY_ASKS[key].asks)} | ${cell(DECLARATION_SHOWS[`capabilities.${key}`])} | ${harnesses.map((harness) => capabilityCell(providerHost.harnesses.get(harness)?.capabilities[key])).join(" | ")} |`),
+    ...header(["Reading"]),
+    ...HARNESS_USAGE_KEYS.map((key) => `| ${HARNESS_USAGE_LABELS[key]} | ${harnesses.map((harness) => capabilityCell(providerHost.harnesses.get(harness)?.usage[key])).join(" | ")} |`),
     "",
-    "## 3. Usage",
+    "## Shared features",
     "",
-    "Each is a field of the definition's `usage`: `implemented` with where the harness reports it, `harnessLacks(reason)` when it reports none, or `makoLacks(reason)` when Mako doesn't read it yet; after compaction, `byDefault(reason)` when the meter keeps its reading until the next reply. The composer's meter, Settings › Usage and the account rows read these, never whether data happened to arrive. Context breakdown and spend outside Mako come from the live driver and `usageHistory`. Enforced by `installHarness` and `test-usage-declarations.ts`, which replays every recording and fails on a reading a declaration rules out, or a declared one no recording shows.",
+    "Features more than one harness has, under Mako's one name (`HARNESS_FEATURES`, `packages/host/src/contracts/harness-features.ts`). Declare each in `features`: `native(name, where)` for the harness's own form; `shownAs(via)` shows it, `TOOL_ROWS` shows its tool rows, `makosOwn(note?)` runs Mako's own, `byDefault(reason)` leaves it to the harness, `makoLacks(reason)` is a gap, `harnessLacks(reason)` none. Bold is the harness's own, shown in Mako; \"Mako's\" runs Mako's own.",
     "",
-    ...header(["Reading", "What it asks", "In the window"]),
-    ...HARNESS_USAGE_KEYS.map((key) => `| ${HARNESS_USAGE_LABELS[key]} | ${cell(HARNESS_USAGE_ASKS[key])} | ${cell(DECLARATION_SHOWS[`usage.${key}`])} | ${harnesses.map((harness) => capabilityCell(providerHost.harnesses.get(harness)?.usage[key])).join(" | ")} |`),
-    "",
-    "## 4. Shared features",
-    "",
-    "Features more than one harness has, under Mako's one name (`HARNESS_FEATURES` in `packages/host/src/contracts/harness-features.ts`), whatever the harness calls them. Declare each in the definition's `features`: `native(name, where)` for the harness's own form, and where Mako stands. `shownAs(via)` shows the harness's own; `TOOL_ROWS` shows its tool rows, named from its vocabulary; `makosOwn(note?)` runs Mako's own, which a harness can't lack where Mako has one; `byDefault(reason)` leaves it to the harness; `makoLacks(reason)` is a gap, `harnessLacks(reason)` none. Settings › Agents & accounts lists them under Mako's names, each with what the harness calls it. A name in this table can't be listed as a harness's own. Enforced by `installHarness` and `test-harness-definitions.ts`; `npm run audit:capabilities` prints them.",
-    "",
-    "Bold is the harness's own, shown in Mako; \"Mako's\" runs Mako's own; \"none here\" means nothing Mako can drive, with the nearest thing the harness has in parentheses.",
-    "",
-    ...header(["Feature", "What it is", "Mako's own"]),
+    ...header(["Feature", "Mako's own"]),
     ...HARNESS_FEATURE_KEYS.map((key) => {
       const info: { name: string; is: string; mako?: string } = HARNESS_FEATURES[key]
       const cells = harnesses.map((harness) => {
         const feature = providerHost.harnesses.get(harness)?.features[key]
         return feature ? cell(featureCell(feature)) : "?"
       })
-      return `| ${info.name} | ${cell(info.is)} | ${cell(info.mako ?? "–")} | ${cells.join(" | ")} |`
+      return `| ${info.name} | ${cell(info.mako ?? "–")} | ${cells.join(" | ")} |`
     }),
     "",
-    "## 5. Only this harness",
+    "## Only this harness",
     "",
-    `List what no other harness has in the definition's \`unique\`: its name, what carries it natively, and where it stands in Mako: \`shownInTools(names)\`, its tool rows, each name in its vocabulary; \`byDefault(reason)\`, it works in Mako's sessions with nothing to show; \`noOp(reason)\`, there is nothing in it to show; \`makoLacks(reason)\`, a gap. A shared feature, capability or usage field isn't listed here, even where only one harness has it; Settings › Agents & accounts marks those as that harness's alone. An artifact preview names its files (\`artifactPreview\`: ${cell(DECLARATION_SHOWS.artifacts).toLowerCase()}). Enforced by \`installHarness\` and \`test-harness-definitions.ts\`.`,
+    `What no other harness has, in \`unique\`: its name, what carries it natively, and where it stands: \`shownInTools(names)\`, \`byDefault(reason)\`, \`noOp(reason)\` or \`makoLacks(reason)\`. A shared feature, contract entry or usage field isn't listed here. An artifact preview names its files (\`artifactPreview\`: ${cell(DECLARATION_SHOWS.artifacts).toLowerCase()}).`,
     "",
     "| Harness | Feature | Native | In Mako |",
     "| --- | --- | --- | --- |",
     ...harnesses.flatMap((harness) => (providerHost.harnesses.get(harness)?.unique ?? []).map((feature) =>
       `| ${label(harness)} | ${feature.name} | ${cell(feature.native)} | ${cell(uniqueCell(feature))} |`)),
     "",
-    "## 6. Beside the definition",
-    "",
-    ...header(["Step", "What to add", "Enforced by"]),
-    ...BESIDE_THE_DEFINITION.map((step) => `| ${step.title} | ${cell(step.what)} | ${step.enforcedBy} | ${harnesses.map((harness) => stepCell(step, harness)).join(" | ")} |`),
-    "",
-    ...BESIDE_THE_DEFINITION.flatMap((step) => harnesses.flatMap((harness) => {
-      const result = step.check?.(harness)
-      return result?.done && result.reason ? [`- ${label(harness)}, ${step.title.toLowerCase()}: ${result.reason}`] : []
-    })),
-    "",
   ].join("\n")
 }
 
 if (import.meta.filename === process.argv[1]) {
-  const rendered = renderHarnessChecklist()
+  const rendered = await renderHarnessChecklist()
   if (process.argv.includes("--check")) {
     if (!existsSync(GENERATED_PATH) || readFileSync(GENERATED_PATH, "utf8") !== rendered) {
       console.error("docs/adding-a-harness.md is behind the code. Run: npm run harness:checklist")
