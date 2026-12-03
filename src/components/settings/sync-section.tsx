@@ -233,18 +233,15 @@ function useSessionName(): (failure: SyncFailureView) => { title?: string; harne
   }
 }
 
-/** How often the rail reads the status: the host keeps it, so a read costs nothing but the call. */
-const RAIL_READ_EVERY_MS = 10_000
-
 /**
  * Above the rail's footer while Sessions aren't synced, as the sync daemon says (a failure that lasted, kept until the
  * Session goes): how many, and what kept the first out, opening Settings › Account, where each is said. Nothing at all
  * while sync is well, and nothing for a failure the next try heals: the rule is the daemon's, not read off a clock here.
+ * The rail reads the status and draws this only when there's something to say (`rail-cloud-lines.tsx`).
  */
 export function SyncRailLine() {
   const status = useSyncStatus((state) => state.status)
   const name = useSessionName()
-  useEffect(() => syncStatus.watch(RAIL_READ_EVERY_MS), [])
   if (!status || !("tiers" in status)) return null
   const [first] = status.failures
   if (!first && status.unreachableSince !== undefined) return <UnreachableRailLine since={status.unreachableSince} waiting={status.retrying ?? 0} />
