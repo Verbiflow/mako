@@ -278,6 +278,8 @@ export interface ProtocolContext {
    * completions that arrive while a terminal list is in flight.
    */
   background: { running: Set<string>; raced?: Set<string>; named?: Map<string, { processId: string; command?: string }> }
+  /** Waiters for Codex's `thread/closed`, by thread: a thread this process lets go of for another account's (`releaseThread`). */
+  threadClosed?: Map<string, () => void>
   /** Waiters for a subagent's turn to settle, by the subagent's thread. */
   subagentTurns?: Map<string, Array<() => void>>
   stdoutLines: LineAssembler

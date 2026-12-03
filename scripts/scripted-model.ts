@@ -19,6 +19,8 @@ import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 
 export interface ScriptedReply {
   reasoning?: string
+  /** The reasoning's `encrypted_content`, as a Responses provider seals it for a request that asked to include it (`store: false`). */
+  sealed?: string
   text?: string
   /**
    * A function tool takes `arguments`; a freeform one (Codex's `apply_patch`) takes `input` text.
@@ -205,6 +207,8 @@ export interface ScriptedModelOptions {
   pace?: number
   /** Each streamed event as it is written to the harness, so a caller can time it. */
   sent?: (event: JsonObject) => void
+  /** Each request's own text as it arrived (a POST's body, a WebSocket message), before any chain it continues is joined to it. */
+  received?: (text: string) => void
 }
 
 /** A request a stand-in model received: a conversation's takes a step of the script, and is unscripted when none was left. */
@@ -239,6 +243,7 @@ export async function scriptedModel(options: ScriptedModelOptions) {
       }
       const raw = Buffer.concat(chunks)
       const text = (request.headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw).toString("utf8")
+      options.received?.(text)
       if (route.endsWith("/messages/count_tokens")) {
         requests.push({ path: `${request.method} ${path}`, conversation: false })
         return void json(response, JSON.stringify({ input_tokens: USAGE.input }))
@@ -291,12 +296,15 @@ export async function scriptedModel(options: ScriptedModelOptions) {
   /** What each served response's conversation carried, for a request that continues it: a subagent's runs beside its parent's, on its own socket or the same one. */
   const chains = new Map<string, { tools?: JsonValue[]; heard: string; model?: string | undefined }>()
   server.on("upgrade", (request: IncomingMessage, socket: Duplex) => {
+    const bearer = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]
+    if (bearer) bearers.push(bearer)
     sockets.add(socket)
     socket.on("close", () => sockets.delete(socket))
     const path = request.url ?? "/"
     if (!new URL(path, "http://scripted").pathname.endsWith("/responses"))
       return void socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n")
     const send = webSocket(request, socket, (text) => {
+      options.received?.(text)
       const body = SocketRequest.safeParse(safeJson(text)).data
       if (!body) return void send(JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error", message: "The scripted model answers response.create only" } }))
       const continued = body.previous_response_id === undefined ? undefined : chains.get(body.previous_response_id)
@@ -502,14 +510,14 @@ interface ResponseItem {
 
 function responseItems(reply: ScriptedReply, id: string): ResponseItem[] {
   const items: ResponseItem[] = []
-  const { reasoning, text, call, compaction } = reply
+  const { reasoning, sealed, text, call, compaction } = reply
   if (compaction !== undefined) {
     const item = { type: "compaction", id: `cmp_${id}`, encrypted_content: compaction }
     items.push({ item, opened: item, deltas: () => [] })
   }
   if (reasoning) {
     const item_id = `rs_${id}`
-    const item = { type: "reasoning", id: item_id, summary: [{ type: "summary_text", text: reasoning }] }
+    const item = { type: "reasoning", id: item_id, summary: [{ type: "summary_text", text: reasoning }], ...sealed !== undefined && { encrypted_content: sealed } }
     items.push({ item, opened: { ...item, summary: [] }, deltas: (output_index): JsonObject[] => [
       { type: "response.reasoning_summary_part.added", item_id, output_index, summary_index: 0, part: { type: "summary_text", text: "" } },
       ...words(reasoning).map((delta) => ({ type: "response.reasoning_summary_text.delta", item_id, output_index, summary_index: 0, delta })),

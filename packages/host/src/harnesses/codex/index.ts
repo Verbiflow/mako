@@ -69,7 +69,7 @@ export const installCodex: ProviderModule = (host, context) => {
       codeMode: { mako: TOOL_ROWS },
     },
     severalAccounts: {
-      several: { kind: "supported", isolation: { kind: "login-only", via: "A `CODEX_HOME` per account holds its `auth.json` in the file store; every other entry of the person's `~/.codex` is linked, `sessions`, `state_5.sqlite` and the session index among them." } },
+      several: { kind: "supported", isolation: { kind: "login-only", via: "A `CODEX_HOME` per account holds only its `auth.json` (the file store), its config and scratch; every other entry is a link to the person's `~/.codex`: sessions and archives, the session index, the thread writer locks, and the state, goals, queue, history, memories and logs databases, each made there before an account's Codex could make one of its own. A sign-in runs in a throwaway `CODEX_HOME` and only its `auth.json` moves in." } },
       limits: {
         refusal: "`usageLimitExceeded` in the turn's error info, its reset from the account's windows.",
         reading: "`account/rateLimits/read` for each account (5-hour and weekly), amended live by `account/rateLimits/updated`, else ChatGPT's usage endpoint; an API key has no plan to read.",
