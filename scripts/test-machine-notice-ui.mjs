@@ -12,7 +12,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * the person's own work is affected:
  * - in the transcript, a step that was cut and picked up again, said without naming any machine;
  * - above the composer, changes that couldn't be kept (after a save, too large to save, or never saved), said as what's
- *   missing, with the save's age and the step that didn't finish, gone by itself once the Thread's next turn has run;
+ *   missing, put away with Got it;
  * - a Thread that couldn't start again, until a message tries again.
  * Each is checked, and captured dark and light, with its detail open, into `MAKO_UI_SHOTS` (or the printed directory)
  * as `machine-loss-*.png`.
@@ -25,9 +25,9 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { uiVite } = await import("./lib/ui-vite.mjs")
+  const { createServer } = await import("vite")
   const root = testScratch("mako-machine-notice-ui-")
-  const server = await uiVite({
+  const server = await createServer({
     cacheDir: join(root, "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
     plugins: [manualDevUpdates()],
@@ -168,33 +168,16 @@ async function checkWindow() {
   assert.doesNotMatch(await evaluate(`document.querySelector('[data-turn-continued="machine-lost"]').innerText`), /machine/i, "no machine is named")
   await both("continued", ['[data-turn-continued="machine-lost"]'])
 
-  // 2. Changes in the last seconds before the interruption couldn't be kept, and a step was cut: said with the save's age.
-  const conversationId = await notice({ type: "machine", at: now, state: "changes-lost", savedAt: now - 40_000, lostAt: now, running: "npm test" })
+  // 2. Changes after the last save couldn't be kept: they were too large to save.
+  const conversationId = await notice({ type: "machine", at: now, state: "changes-lost", savedAt: now - 120_000, reason: "too-large" })
   assert.ok(conversationId, "the Thread on screen")
-  await until(`document.querySelector('[data-cloud-machine="changes-lost"]') !== null`, "changes lost")
-  const line = await evaluate(`document.querySelector('${row}').innerText`)
-  assert.match(line, /Changes in its last 40 s weren't kept/)
-  assert.match(line, /npm test didn't finish/)
-  await both("changes-lost-age", [row, "[data-composer]"])
-  const aged = await detail("changes-lost-age-detail")
-  assert.match(aged, /came back from its save of .*, 40 s before/)
-  assert.match(aged, /npm test, which was running, didn't finish/)
-  assert.doesNotMatch(aged, /machine/i)
-  // The agent goes on from the save: once a turn after the notice has run and ended, the notice has said its piece.
-  await click(".composer-input")
-  await type("Run the tests again")
-  await enter()
-  await until(`!document.querySelector('${row}')`, "gone once the next turn ended")
-
-  // 2b. Changes after the last save couldn't be kept: they were too large to save. Put away by hand.
-  await notice({ type: "machine", at: now + 500, state: "changes-lost", savedAt: now - 120_000, reason: "too-large" })
   await until(`document.querySelector('[data-cloud-machine="changes-lost"]') !== null`, "changes lost")
   assert.match(await evaluate(`document.querySelector('${row}').innerText`), /Changes after .* weren't kept/)
   await both("changes-lost", [row, "[data-composer]"])
   const tooLarge = await detail("changes-lost-detail")
   assert.match(tooLarge, /too large to keep/)
   assert.doesNotMatch(tooLarge, /machine/i)
-  await click(`${row} [aria-label="Dismiss"]`)
+  await click(`${row} [aria-label="Got it"]`)
   await until(`!document.querySelector('${row}')`, "put away")
 
   // 3. A Thread whose work was never saved (its machine ran a Mako from before saves): what wasn't pushed.

@@ -13,7 +13,6 @@ import { decideCarriedFiles, readCarriedFiles, useCarriedFiles } from "@/state/c
 import { bringBack, checkHarnesses, CLOUD_WHERE, moveToCloud, treeKept, updateThen, useCloudMoves } from "@/state/cloud-moves"
 import { PlaceMark } from "@/components/ui/place-mark"
 import { runPlace } from "@mako/host/contracts/account-devices"
-import { CloudMachineSection } from "./cloud-machine-section"
 import { HarnessesBehind } from "./harnesses-behind"
 import { runPlaceStore, useRunPlace } from "@/state/run-place"
 import { shallowEqual } from "@/state/store"
@@ -145,7 +144,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
             </span>
           </button>
         </PopoverTrigger>
-        <PopoverContent side="top" align="start" sideOffset={8} className={cn("p-1", behind.length || !machine ? "w-96" : "w-80")}>
+        <PopoverContent side="top" align="start" sideOffset={8} className={cn("p-1", behind.length ? "w-96" : "w-80")}>
           <p className="px-2 py-1.5 text-label text-faint">Where this thread runs</p>
           <OfferRow data={{ "data-thread-return-offer": true }} icon={<CloudDownloadIcon className="mt-0.5 size-3 shrink-0" />} title={localWords("Bring back to this Mac")} detail={why} disabled={live.running} onClick={behind.length ? undefined : back} />
           {behind.length ? (
@@ -161,7 +160,6 @@ function ThreadRunPlace({ thread }: { thread: string }) {
               onCheckAgain={() => void checkHarnesses(live.key)}
             />
           ) : null}
-          {machine ? null : <CloudMachineSection conversation={live.key} folder={live.cwd} />}
         </PopoverContent>
       </Popover>
     )

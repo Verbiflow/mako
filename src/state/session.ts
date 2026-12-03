@@ -108,7 +108,7 @@ import { acp, acpStore, activeAcp, activeLiveAcp } from "@/state/acp"
 import { cloudStepped, worktreeMade, worktreeStepped } from "@/state/acp-start"
 import { awayHeld, checkoutStayed, followStopped, threadMoveStepped, threadReturnStepped } from "@/state/cloud-moves"
 import { threadContinueStepped } from "@/state/cloud-continues"
-import { machineHeard, machineNoticed } from "@/state/cloud-machines"
+import { machineNoticed } from "@/state/cloud-machines"
 import { cloudArchiveStepped } from "@/state/cloud-archive"
 import { noteOutcome, openSubjectId, retireSubject, subjectId } from "@/state/notifications"
 import { toast } from "sonner"
@@ -305,10 +305,6 @@ function apply(event: HostEvent) {
   }
   if (event.type === "cloud-machine-notice") {
     machineNoticed(event.conversationIds, event.notice)
-    return
-  }
-  if (event.type === "cloud-machine") {
-    machineHeard(event.conversations, event.machine)
     return
   }
   if (event.type === "thread-move-step") {

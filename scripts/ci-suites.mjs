@@ -56,7 +56,6 @@ const SUITES = [
   "test:appshot-ui",
   "test:carried-files-ui",
   "test:cloud-turn-on-ui",
-  "test:cloud-machine-ui",
   "test:shiver-card-ui",
   "test:fin-counts-ui",
   "test:fin-decision-ui",

@@ -195,11 +195,7 @@ The popover gains a machine section, in this order:
   finish" with **Show log** and **Run setup again** (the recipe's setup on that machine, routed like the app tab's
   calls).
 
-**Built:** the section, read as the popover opens from the cloud's word (`GET /v1/threads/<t>/machine`, which wakes
-nothing) and kept current by the host's `cloud-machine` event; Keep awake 1 h (`PUT …/machine/keep-awake`, one more
-signal in the Thread's idle rule, built like an open SSH stream); the size read-only from the service; the recipe's
-refresh on the machine (`mako:checkout-refresh*`, the same `CheckoutRefreshes` path the machine runs on open and wake)
-with its log and Run setup again, said only where the machine's Mako can say it. `test:cloud-machine-ui`.
+**Built:** not yet.
 
 ## 5. What it costs
 
@@ -212,11 +208,7 @@ account lists token spend by device and folds every machine into one row.
   is full", so the person sees it before they meet it.
 - One route answers both (`GET /v1/usage/machines`), read from the meters the service already writes.
 
-**Built:** the popover's "1 h 12 min this week", and Settings › Usage › Across your account's "Cloud machines this
-week" with its Threads by time and how many run now. The service keeps each machine's metered time by day and Thread in
-the account's workload ledger, with a running machine's time since its last hourly meter. No account has a running
-limit of its own yet, so no ceiling is shown; the answer's `limit` carries one once a plan sets it, and the line then
-says "2 of 8 running now; past 8, Mako Cloud is full until one finishes". `test:cloud-machine-ui`.
+**Built:** not yet.
 
 ## 6. One-tap environment setup
 
@@ -234,13 +226,12 @@ with no second press. The line then reads "Setting up · in *Thread*" and links 
 
 **Today.** A machine lost after a save says "Changes after 2:41 PM weren't kept".
 
-The notice names the save's age against the interruption and what didn't survive it, in the person's terms and never
-naming a machine (the person's rule of 2026-10-28): "Changes in its last 40 s weren't kept · Back from its save of
-2:41 PM · npm test didn't finish". `ThreadMachineNotice` gains `lostAt` (the account's last word from the machine) and
-`running` (the saved turn's call), both optional so older readers say what they said before.
+The notice names the save's age against the loss and what didn't survive it: "Back from its save 40 s before the
+machine was lost. Lost: changes after that, and `npm test`, which was running." `ThreadMachineNotice` gains `lostAt`
+(the account's last word from the machine) and `running` (the saved turn's call), both optional so older readers say
+what they said before.
 
-**Built:** the words, and the notice goes by itself once the Thread's next turn has run and ended (its agent went on
-from the save), so it never waits on a "Got it". `test:machine-notice-ui`.
+**Built:** not yet.
 
 ## 8. Private repositories, and the wake
 
