@@ -208,7 +208,7 @@ cases.push(["native instruction slots", async () => {
   // Only replace the native executable with a fixture. The production engine still
   // constructs turn/start and exchanges it over real child stdin/stdout.
   const spawn = mock.method(processRunner, "spawn", (_command: string, args: readonly string[], settings: SpawnOptions) => {
-    assert.deepEqual(args, ["app-server", "-c", "thread_unload_delay_secs=0"])
+    assert.deepEqual(args, ["app-server"])
     const child = originalSpawn(process.execPath, [resolve("scripts/fixtures/primer-app-server.mjs")], settings)
     child.stderr?.on("data", chunk => { fixtureStderr += String(chunk) })
     return child

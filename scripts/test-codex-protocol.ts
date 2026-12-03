@@ -413,15 +413,6 @@ assert.equal(state.nativeRunId, "turn-1")
 const compactResults: Array<{ actionId: string; result: unknown }> = []
 context.protocol.actionResult = (actionId, result) => compactResults.push({ actionId, result })
 const notify = (method: string, params: JsonObject) => consumeStdout(context, Buffer.from(`${JSON.stringify({ method, params })}\n`))
-{
-  // A thread let go for another account's process (`releaseThread`): Codex's `thread/closed` for it is what's waited on.
-  const closed: string[] = []
-  context.threadClosed = new Map([["thread-released", () => closed.push("thread-released")]])
-  notify("thread/closed", { threadId: "another-thread" })
-  notify("thread/closed", { threadId: "thread-released" })
-  assert.deepEqual(closed, ["thread-released"], "only the released thread's close settles its wait")
-  context.threadClosed = undefined
-}
 for (const confirmed of [false, true]) {
   context.compaction = { actionId: "compact-action", confirmed: false }
   notify("turn/started", { threadId: "thread-1", turn: { id: "compact-turn" } })

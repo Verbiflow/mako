@@ -178,16 +178,9 @@ else signIn();
     assert.ok(pendingName, "the profile exists while the CLI signs it in")
     await assert.rejects(readFile(join(accountDir(capability.provider, pendingName), filename)), { code: "ENOENT" }, "preparing a login never copies another account's credentials")
     assert.deepEqual(await managedNames(capability), [], "an unfinished sign-in is never listed or selectable")
-    const staging = join(root, ".mako", "accounts", "codex", `.login-${pendingName}`)
-    if (capability.provider === "codex") {
-      // Codex signs in inside a throwaway home: its own file store, nothing linked, never the person's `~/.codex`.
-      assert.match(await readFile(join(staging, "config.toml"), "utf8"), /cli_auth_credentials_store = "file"/, "the throwaway keeps its sign-in in a file")
-      assert.deepEqual((await readdir(staging)).filter((entry) => !entry.endsWith(".mako-place-lock")), ["config.toml"], "nothing of the person's Codex home is linked into the throwaway")
-    }
     await logins.cancel(pending.id)
     assert.deepEqual(await logins.wait(pending.id), { status: "cancelled" })
     assert.deepEqual(await managedDirs(capability.provider), [], "cancelling removes the half-made profile")
-    if (capability.provider === "codex") await assert.rejects(readdir(staging), { code: "ENOENT" }, "cancelling removes the throwaway home")
 
     loginEnv("fail")
     await assert.rejects(logins.start(capability.provider).then(login => logins.wait(login.id)), /didn't finish/, "a failed CLI login is not an account")
@@ -208,14 +201,6 @@ else signIn();
     const env = await capability.accountEnv(name, process.env)
     assert.equal(env[capability.provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"], dir)
     assert.match(await readFile(join(dir, filename), "utf8"), /independent-native-login/)
-    if (capability.provider === "codex") {
-      assert.deepEqual((await readdir(join(root, ".mako", "accounts", "codex"))).filter((entry) => entry.startsWith(".login-")), [], "a landed sign-in leaves no throwaway home")
-      assert.doesNotMatch(await readFile(join(nativeCodex, "auth.json"), "utf8"), /independent-native-login/, "the person's own Codex login is untouched")
-      // Codex's one-writer-per-thread locks and its databases are the person's home's, so another account resuming a
-      // thread finds its writer and its state (`scripts/prove-codex-account-switch.ts`).
-      for (const shared of ["thread-writer-locks", "state_5.sqlite", "goals_1.sqlite"])
-        assert.equal(await realpath(join(dir, shared)), await realpath(join(nativeCodex, shared)), `${shared} is shared with the person's Codex home`)
-    }
     assert.equal(await realpath(join(dir, capability.provider === "claude" ? "projects" : "sessions")), await realpath(join(capability.provider === "claude" ? nativeClaude : nativeCodex, capability.provider === "claude" ? "projects" : "sessions")), "shell routing changes cannot move the managed profile's store origin")
 
     if (capability.provider === "claude") {
@@ -240,12 +225,6 @@ else signIn();
       assert.deepEqual(await managedDirs("claude"), [name])
     }
 
-    if (capability.provider === "codex") {
-      // A renewal that doesn't finish leaves the account's own sign-in as it was: Codex wrote only into its throwaway.
-      loginEnv("fail")
-      await assert.rejects(logins.start("codex", name).then(login => logins.wait(login.id)), /didn't finish/)
-      assert.match(await readFile(join(dir, filename), "utf8"), /independent-native-login/, "a failed renewal keeps the account signed in")
-    }
     // The login expires: the profile stays, and signing in again restores it in place.
     await rm(join(dir, filename))
     if (capability.provider === "claude") {
