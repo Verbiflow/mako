@@ -111,7 +111,7 @@ export class AutomationTool {
       else {
         const reading = await automations.reading(project)
         const current = reading.automations.find((each) => each.definition.id === id)?.definition
-        await automations.save(project, json({ ...(current ?? {}), ...objectOf(input.definition), ...(id && { id }) }))
+        await automations.save(project, json({ ...current, ...objectOf(input.definition), ...(id && { id }) }))
       }
       return { outcome: "done", action: change, id: id ?? "" }
     }
