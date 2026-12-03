@@ -174,6 +174,8 @@ export interface Scenario {
   controls?: Control[]
   /** Set on the harness, as a harness's own knob for this scenario. */
   env?: Record<string, string>
+  /** Why the harness asks the person nothing in it: a recording that shows a permission request fails. */
+  unasked?: string
   /** Why its steps need the scripted model, for a scenario a harness's own model can't be steered through. */
   scripted?: string
   /** Why only a real session Mako's live driver ran records it, kept with `--capture` (`scripts/probe-provider-turn.mjs`). */
@@ -698,6 +700,22 @@ export const SCENARIOS: Scenario[] = [
       prompt: "What do the attached files say? Don't run commands.",
       attachments: Object.keys(ATTACHED),
       steps: [{ carries: carriesEachFile, text: "The notes ask for the green tent, the prices list a widget and a gadget, the report is quarterly, and greet says hello." }],
+    }],
+  },
+  {
+    name: "attached-read",
+    about: "A prompt that carries a text file, which the model reads with its own read tool from where Mako staged it, outside the project.",
+    scripted: "the model reads the staged file on cue",
+    unasked: "Mako staged the file for the model to read: reading it asks the person nothing at Ask",
+    files: {},
+    attached: { "notes.txt": ATTACHED["notes.txt"].body },
+    turns: [{
+      prompt: "Read the attached file with your file read tool, then say what it asks for. Don't run commands.",
+      attachments: ["notes.txt"],
+      steps: [
+        { call: (tools, project) => tools.read(join(stagedFolder(project), "notes.txt")) },
+        { text: "The notes ask for the green tent." },
+      ],
     }],
   },
   {
