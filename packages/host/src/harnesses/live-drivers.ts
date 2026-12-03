@@ -6,7 +6,7 @@ import { withExecutionAdmission, type AccountAdmission } from "./execution-admis
 import { ProviderRegistry } from "./registry.js"
 import type { RuntimeFloor } from "./runtime-floor.js"
 import { runPrefetch, type PrefetchOutcome } from "./start-prefetch.js"
-import { readingNone, type InstructionReach } from "../contracts/instruction-reach.js"
+import type { InstructionReach } from "../contracts/instruction-reach.js"
 import { InstructionFiles } from "../workspaces/index.js"
 
 /**
@@ -43,15 +43,10 @@ export class LiveDrivers {
     })
   }
 
-  /**
-   * The project's instruction files around `cwd` that `provider` doesn't load itself, as its layer declares it reads
-   * them; all of them for a conversation whose session opened without them (`projectFilesUnread`).
-   */
-  async projectFiles(provider: string, cwd: string, conversationId?: string): Promise<InstructionReach | undefined> {
-    const driver = this.drivers.get(provider)
-    const capability = driver?.layer.projectInstructions
-    if (!capability) return undefined
-    return this.instructions.reach(cwd, conversationId !== undefined && driver.projectFilesUnread?.(conversationId) ? readingNone(capability) : capability)
+  /** The project's instruction files around `cwd` that `provider` doesn't load itself, as its layer declares it reads them. */
+  async projectFiles(provider: string, cwd: string): Promise<InstructionReach | undefined> {
+    const capability = this.drivers.get(provider)?.layer.projectInstructions
+    return capability && this.instructions.reach(cwd, capability)
   }
 
   /**

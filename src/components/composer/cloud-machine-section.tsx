@@ -1,9 +1,11 @@
 import { useEffect } from "react"
 import { Action } from "@/components/ui/kit"
 import { Spinner } from "@/components/ui/spinner"
-import { copyAge, formatSpan, formatTime } from "@/lib/format"
+import { copyAge, formatTime } from "@/lib/format"
+import { formatSpan } from "@/lib/format-span"
 import { cn } from "@/lib/utils"
-import { keepAwake, readMachine, readMachineSetup, readMachineSetupLog, runMachineSetup, useCloudMachines, type MachineSetup } from "@/state/cloud-machines"
+import { useCloudMachines, type MachineSetup } from "@/state/cloud-machines"
+import { keepAwake, readMachine, readMachineSetup, readMachineSetupLog, runMachineSetup } from "@/state/cloud-machine-controls"
 
 /**
  * A cloud Thread's machine in its chip's popover, under where it runs: whether it's asleep, waking or awake, keeping it

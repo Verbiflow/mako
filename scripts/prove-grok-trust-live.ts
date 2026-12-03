@@ -6,9 +6,8 @@ import "./lib/scratch-git.mjs"
 // - `before`: a first start in an untrusted repository. Mako asks before the session opens, the person trusts it,
 //   and the first request already carries the project's files.
 // - `mid`: the folder is trusted only once a turn has run, on Grok's own card (the one a start where Mako didn't ask
-//   shows, `unattended`). Grok keeps a session's instructions from when it was made, so the driver says the session
-//   read none of them (`projectFilesUnread`), and the next prompt carries them all in Mako's note, as the host sends
-//   it (`LiveDrivers.projectFiles`). The case fails once a Grok build reads them itself, so Mako stops handing them over.
+//   shows, `unattended`). Grok keeps a session's instructions from when it was made, so the next request still lacks
+//   the files: the case holds that, and fails once a Grok build reads them, so Mako's words can change with it.
 // - `declined`: the person says Start without them; the session runs without the files and Grok's own request isn't
 //   asked again.
 // - `trusted`: a folder already trusted starts with no card at all.
@@ -26,9 +25,6 @@ import { setTimeout as delay } from "node:timers/promises"
 import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
 import type { LivePermissionRequest } from "@mako/host/contracts/providers-acp"
 import { GROK_TRUST_TITLE } from "@mako/host/harnesses/grok/folder-trust"
-import { controlNote } from "@mako/host/base/control-launch"
-import { readingNone } from "@mako/host/contracts/instruction-reach"
-import { InstructionFiles } from "@mako/host/workspaces/instruction-files"
 import { admitted } from "./fixtures/admitted-start.ts"
 import { sealedDrivers } from "./fixtures/sealed-drivers.ts"
 import { sandboxed, type Sandbox } from "./harness-sandbox.ts"
@@ -49,8 +45,6 @@ interface Outcome {
   requests: boolean[]
   /** The trust cards Mako showed, by when they came: before the first prompt was sent, or after. */
   cards: Array<"start" | "turn">
-  /** The driver said the session read none of the project's files though they're trusted now. */
-  unread?: boolean
   failures: string[]
 }
 
@@ -103,9 +97,9 @@ async function run(name: Case, sandbox: Sandbox): Promise<Outcome> {
       },
       mcpSnapshot: async () => ({ cwd: sandbox.project, generatedAt: Date.now(), servers: [], providers: [] }),
     }, { env }))
-    const turn = async (count: number, note?: string) => {
+    const turn = async (count: number) => {
       prompted = true
-      await driver.prompt(id, [note, "Say hello."].filter(Boolean).join("\n\n"), [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
+      await driver.prompt(id, "Say hello.", [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
       const deadline = Date.now() + 60_000
       while (Date.now() < deadline && bodies.length < count) await delay(100)
       await delay(1_000)
@@ -117,12 +111,8 @@ async function run(name: Case, sandbox: Sandbox): Promise<Outcome> {
       while (Date.now() < deadline && !deferred.length) await delay(100)
       for (const request of deferred.splice(0)) respond(request, "trust")
       await delay(1_000)
-      outcome.unread = driver.projectFilesUnread?.(id) === true
     }
-    // What Mako's note carries of the project's files on the next prompt, as the host reads them for this session.
-    const capability = outcome.unread ? readingNone(driver.layer.projectInstructions) : driver.layer.projectInstructions
-    const block = (await new InstructionFiles(sandbox.home).reach(sandbox.project, capability)).block
-    await turn(2, block && controlNote([block.text]))
+    await turn(2)
   } finally {
     await Promise.resolve(driver.close(id)).catch(() => {})
     await driver.stop?.()
@@ -141,10 +131,7 @@ async function run(name: Case, sandbox: Sandbox): Promise<Outcome> {
     case "mid":
       expect(outcome.cards.join() === "turn", `Grok's own card came ${outcome.cards.join() || "never"}, not once a turn was asked for`)
       expect(outcome.requests[0] === false, "the first request had the project's files before trust")
-      expect(outcome.unread === true, "the driver didn't say the session opened without the project's files")
-      // The folder's own instructions: AGENTS.md, which stands for CLAUDE.md beside it (`instructionReach`).
-      expect(bodies[1]?.includes(AGENTS) === true, "the project's files didn't reach the next request after a trust granted mid-conversation")
-      expect(bodies[1]?.split(AGENTS).length === 2, "Grok read the project's files itself after a trust granted mid-conversation, so Mako's note handed them over twice: drop `projectFilesUnread` for it")
+      expect(outcome.requests[1] === false, "Grok read the project's files after a trust granted mid-conversation: say so where Grok's card and folder-trust.ts say it doesn't")
       expect(trusted, "Grok didn't save the trust granted on its own card")
       break
     case "declined":
