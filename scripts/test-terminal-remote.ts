@@ -1,0 +1,133 @@
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { access, mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { GATEWAY_REFUSED } from "@mako/host/contracts/host-operations"
+import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { TERMINAL_NOT_ON_MACHINE, type TerminalEvent, type TerminalSession, type TerminalSnapshot } from "@mako/host/contracts/terminal"
+import { terminalEndpoint } from "@mako/host/terminals/client"
+import { TerminalClients } from "@mako/host/terminals/clients"
+import { declareTerminalMethods } from "@mako/host/terminals/index"
+import { TERMINAL_WORK } from "@mako/host/terminals/reads"
+import { RemoteTerminals, parseRemoteTerminalId } from "@mako/host/terminals/remote"
+import { HostMethods } from "@mako/host/transport/methods"
+import type { ElsewhereFolder } from "@mako/host/workspaces/elsewhere"
+
+/**
+ * A cloud Thread's shell, end to end on the real terminal daemon: a "machine" host answering through the gateway's
+ * door (a `gateway:` caller), and this Mac's `RemoteTerminals` reading it as a window's shell. Covers the shell's ID
+ * naming its conversation, output read and sent on to the window in order, a sleeping machine (reads stop without
+ * waking it; typing wakes it and the output made meanwhile arrives), a machine from before shells there, the work a
+ * shell in use is to a machine, and a Mac host refusing another device's shell.
+ */
+
+const root = await mkdtemp(join(tmpdir(), "mako-terminal-remote-"))
+const stateDir = join(root, "state")
+const entry = resolve("packages/host/dist/terminals/daemon.js")
+const endpoint = terminalEndpoint(stateDir)
+const daemon = spawn(process.execPath, [entry, "--endpoint", endpoint, "--state-dir", stateDir, "--build", "fixture-remote"], { stdio: "ignore" })
+for (let attempt = 0; ; attempt++) {
+  try {
+    await access(endpoint)
+    break
+  } catch {
+    if (attempt > 100 || daemon.exitCode !== null) throw new Error("The terminal daemon didn't start")
+    await new Promise((done) => setTimeout(done, 20))
+  }
+}
+
+const conversation = "3f6c2a1e-8b4d-4c7a-9e21-5d0b7f9a6c13"
+const caller = "gateway:desktop:device-1"
+const machineTerminals = new TerminalClients(entry, stateDir, () => {})
+const hostTable = (cloudMachine: boolean) => {
+  const table = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork, cloudMachine })
+  declareTerminalMethods(table, machineTerminals)
+  return table
+}
+const machine = hostTable(true)
+
+/** The machine as the conversation's route reaches it: asleep, a passive read is refused unrun; any other call wakes it. */
+let asleep = false
+let wakes = 0
+let older = false
+const folder: ElsewhereFolder = {
+  conversation,
+  where: "a cloud machine",
+  async call(channel, args, how) {
+    if (older) throw new Error("This host has no such call")
+    if (asleep) {
+      if (how?.passive) throw new Error("Its machine is asleep; a window's look doesn't wake it")
+      asleep = false
+      wakes++
+    }
+    return { value: await machine.invoke(channel, [...args], caller) }
+  },
+}
+
+const events: TerminalEvent[] = []
+const remote = new RemoteTerminals({ folder: async (asked) => (asked === conversation ? folder : undefined), emit: (event, owner) => owner === "window-1" && events.push(event) })
+const ask = async <Answer>(channel: string, ...args: unknown[]): Promise<Answer> => {
+  const answered = await remote.call(channel, args, "window-1")
+  assert.ok(answered, `${channel} is a cloud shell's`)
+  return decodeRuntimeValue(answered.value) as Answer
+}
+const shown = () => events.flatMap((event) => (event.type === "output" ? [event.data] : [])).join("")
+async function until(what: string, check: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 400; attempt++) {
+    if (check()) return
+    await new Promise((done) => setTimeout(done, 25))
+  }
+  throw new Error(`Timed out waiting for ${what}; the window saw: ${JSON.stringify(shown().slice(-400))}`)
+}
+
+try {
+  // 1. A shell made for a cloud conversation runs on its machine, known here by an ID naming the conversation; this
+  //    Mac's own calls aren't its to answer.
+  assert.equal(await remote.call("mako:terminal-create", [{ cwd: root, cols: 80, rows: 24 }], "window-1"), undefined, "a shell of this Mac's is the daemon's")
+  const session = await ask<TerminalSession>("mako:terminal-create", { cwd: root, cols: 80, rows: 24, conversation })
+  assert.equal(session.conversation, conversation)
+  assert.equal(parseRemoteTerminalId(session.id)?.conversation, conversation)
+  assert.equal(await remote.call("mako:terminal-attach", ["local-shell"], "window-1"), undefined)
+  assert.deepEqual(remote.sessions().map((each) => each.id), [session.id])
+
+  // 2. Attached, its output reaches the window in order, as a local shell's would.
+  const snapshot = await ask<TerminalSnapshot>("mako:terminal-attach", session.id)
+  assert.equal(snapshot.session.id, session.id)
+  await ask("mako:terminal-write", session.id, "echo remote-one-$((40+2))\r")
+  await until("the first command's output", () => shown().includes("remote-one-42"))
+  const sequences = events.flatMap((event) => (event.type === "output" ? [event.sequence] : []))
+  assert.deepEqual(sequences, [...sequences].sort((a, b) => a - b), "output arrives in order")
+  assert.ok(events.every((event) => event.type !== "output" || event.sessionId === session.id))
+  assert.equal(machineTerminals.reads.active(), true, "a shell in use is a machine's work")
+  assert.equal(TERMINAL_WORK.status, "running")
+
+  // 3. The machine sleeps: reads stop, none of them wakes it. Typing wakes it, and what the shell wrote meanwhile comes.
+  asleep = true
+  await new Promise((done) => setTimeout(done, 9_000))
+  assert.equal(wakes, 0, "a read never wakes a sleeping machine")
+  await ask("mako:terminal-write", session.id, "echo remote-two-$((50+1))\r")
+  assert.equal(wakes, 1, "typing wakes it")
+  await until("output after the wake", () => shown().includes("remote-two-51"))
+
+  // 4. A machine on a Mako from before shells there says so, in the words the Terminal panel shows beside Bring back.
+  older = true
+  await assert.rejects(ask("mako:terminal-create", { cwd: root, cols: 80, rows: 24, conversation }), (error: Error) => error.message === TERMINAL_NOT_ON_MACHINE)
+  older = false
+
+  // 5. Closed, it's gone from the list and from the machine.
+  await ask("mako:terminal-kill", session.id)
+  assert.deepEqual(remote.sessions(), [])
+
+  // 6. A Mac's host answers no other device's shell or pull request through the gateway; a machine's does.
+  const mac = hostTable(false)
+  await assert.rejects(mac.invoke("mako:terminal-list", [], caller), (error: Error) => error.message === GATEWAY_REFUSED)
+  await assert.rejects(mac.invoke("mako:create-pull", [{ title: "t", body: "" }], caller), (error: Error) => error.message === GATEWAY_REFUSED)
+  assert.ok(Array.isArray(decodeRuntimeValue(await machine.invoke("mako:terminal-list", [], caller))))
+  console.log("terminal remote: ok")
+} finally {
+  machineTerminals.dispose()
+  daemon.kill()
+  await rm(root, { recursive: true, force: true })
+}

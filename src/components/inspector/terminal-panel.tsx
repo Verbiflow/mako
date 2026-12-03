@@ -10,7 +10,8 @@ import { usePrefs } from "@/state/prefs"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { createHook } from "@/state/store"
 import { stage } from "@/state/stage"
-import { terminalActions, terminalStore } from "@/state/terminal"
+import { inWorkspace, terminalActions, terminalStore } from "@/state/terminal"
+import { bringBack } from "@/state/cloud-moves"
 import { TerminalTabs } from "./terminal/terminal-tabs"
 import { AppOutputTabs, AppOutputView } from "./app-output"
 import { outputsOf, useThreadApp } from "@/state/thread-app"
@@ -18,7 +19,9 @@ import { outputsOf, useThreadApp } from "@/state/thread-app"
 const useTerminal = createHook(terminalStore)
 
 export function TerminalPanel() {
-  const { cwd } = useWorkspaceFocus()
+  // A cloud conversation's folder (`elsewhere`) is its machine's: its shells run there.
+  const { cwd, elsewhere } = useWorkspaceFocus()
+  const unplaced = useTerminal((state) => (elsewhere ? state.unplaced[elsewhere] : undefined))
   const phase = useTerminal((state) => state.phase)
   const sessions = useTerminal((state) => state.sessions)
   const groups = useTerminal((state) => state.groups)
@@ -38,10 +41,12 @@ export function TerminalPanel() {
     return outputs.some((output) => output.key === key) ? key : outputs.find((output) => output.key.startsWith("process:"))?.key
   })
   const active = sessions.find((session) => session.id === activeId)
+  // A cloud Thread's panel never shows one of this Mac's shells in place of its own.
+  const shown = active && (!elsewhere || (cwd !== undefined && inWorkspace(active, cwd, elsewhere))) ? active : undefined
   const activeGroup = terminalGroupFor(groups, activeId)
   const workspaceGroups = groups.filter((group) =>
     sessions.some(
-      (session) => session.id === group.sessionIds[0] && session.cwd === cwd
+      (session) => session.id === group.sessionIds[0] && cwd !== undefined && inWorkspace(session, cwd, elsewhere)
     )
   )
   const closing = sessions.find((session) => session.id === closingId)
@@ -60,8 +65,8 @@ export function TerminalPanel() {
   if (activeGroup && recentIds[0] !== activeGroup.id) setRecentIds(retainedIds)
   useEffect(() => terminalActions.mount(), [])
   useEffect(() => {
-    if (cwd) void terminalActions.ensureWorkspace(cwd)
-  }, [cwd, phase])
+    if (cwd) void terminalActions.ensureWorkspace(cwd, elsewhere)
+  }, [cwd, elsewhere, phase])
 
   if (phase === "connecting" && sessions.length === 0) {
     return (
@@ -118,7 +123,7 @@ export function TerminalPanel() {
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {appOutput && cwd ? <AppOutputView cwd={cwd} outputKey={appOutput} /> : null}
-          {active ? (
+          {shown ? (
             groups
               .filter((group) => retainedIds.includes(group.id))
               .map((group) => (
@@ -130,16 +135,27 @@ export function TerminalPanel() {
                   activeId={activeId}
                 />
               ))
-          ) : appOutput ? null : (
+          ) : appOutput ? null : elsewhere && unplaced ? (
+            <Blank
+              icon={<TerminalSquareIcon />}
+              title="Its shell isn't on its machine yet"
+              body={`${unplaced} Bring it back to this Mac to use a shell here.`}
+              action={<Action label="Bring back to this Mac" onClick={() => void bringBack(elsewhere)} />}
+            />
+          ) : (
             <Blank
               icon={<TerminalSquareIcon />}
               title="No terminals"
-              body="Start a shell in the current workspace. It will keep running if this window closes."
+              body={
+                elsewhere
+                  ? "Start a shell on its cloud machine, in its folder there. It keeps running while the machine is awake."
+                  : "Start a shell in the current workspace. It will keep running if this window closes."
+              }
               action={
                 cwd ? (
                   <Action
                     label="New terminal"
-                    onClick={() => void terminalActions.create(cwd)}
+                    onClick={() => void terminalActions.create(cwd, { conversation: elsewhere })}
                   />
                 ) : undefined
               }
@@ -186,7 +202,7 @@ export function TerminalPanel() {
           </div>
         </DialogContent>
       </Dialog>
-      {phase === "connecting" && active ? (
+      {phase === "connecting" && shown ? (
         <div
           role="status"
           className="flex h-8 shrink-0 items-center bg-shell px-3 text-ui text-muted-foreground"
@@ -194,7 +210,7 @@ export function TerminalPanel() {
           Reconnecting to shell…
         </div>
       ) : null}
-      {(fault || phase === "error") && active ? (
+      {(fault || phase === "error") && shown ? (
         <div className="dock-alert flex h-10 shrink-0 items-center gap-3 bg-shell pr-1.5 pl-3 text-ui">
           <span className="min-w-0 flex-1 truncate text-muted-foreground">
             {fault ?? "Terminal connection lost. Reconnecting…"}

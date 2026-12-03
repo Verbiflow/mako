@@ -10,7 +10,7 @@ const useTerminal = createHook(terminalStore)
 
 /** Three cells: a new shell, everything else, and hide. Find is ⌘F; maximize is a double-click on the strip. */
 export function TerminalToolbar() {
-  const { cwd } = useWorkspaceFocus()
+  const { cwd, elsewhere } = useWorkspaceFocus()
   const phase = useTerminal((state) => state.phase)
   const creating = useTerminal((state) => state.creating)
   const activeId = useTerminal((state) => state.activeId)
@@ -30,7 +30,7 @@ export function TerminalToolbar() {
         title="New terminal"
         aria-label="New terminal"
         disabled={!cwd || creating || phase !== "ready"}
-        onClick={() => cwd && void terminalActions.create(cwd)}
+        onClick={() => cwd && void terminalActions.create(cwd, { conversation: elsewhere })}
         className={dockTool}
       >
         <PlusIcon />

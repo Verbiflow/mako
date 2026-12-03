@@ -313,7 +313,8 @@ const ForkAnswerSchema = z.object({ session: z.object({ id: z.string(), harness:
 export type ElsewhereFolderRoute = {
   conversation: string
   where: string
-  call(channel: string, args: readonly unknown[]): Promise<{ value: EncodedValue } | "here">
+  /** `passive`: a window's own look, which neither wakes a sleeping machine nor keeps it up (a shell's read). */
+  call(channel: string, args: readonly unknown[], how?: { passive?: boolean }): Promise<{ value: EncodedValue } | "here">
 }
 
 /** The calls whose answer is a file its owner read, with the URLs it signed: a conversation's, and its folder's. */
@@ -1374,14 +1375,14 @@ export class CloudConversations {
       where: CLOUD_FOLDER_WHERE,
       // Asked where it runs at each call, as a call naming the conversation is: a window keeps its folder across a move
       // or a return until it hears of it, and its calls go where the conversation runs meanwhile, never where it ran.
-      call: async (channel, args) => {
+      call: async (channel, args, how) => {
         const entry = await this.#current(conversationId)
         if (!entry) {
           // Back on this Mac, in the folder it moved from, which a moved Thread's machine had at the same path.
           if (this.#options.threads?.()?.journalPlacement(conversationId)) return "here"
           throw new Error("This conversation's folder isn't in the cloud any more.")
         }
-        return { value: await (channel === "mako:thread-app" ? this.#appView(entry, args) : this.#call(entry, channel, args)) }
+        return { value: await (channel === "mako:thread-app" ? this.#appView(entry, args) : this.#call(entry, channel, args, how?.passive)) }
       },
     }
   }
@@ -1522,8 +1523,8 @@ export class CloudConversations {
    * machine wakes: so a send after the machine slept arrives, without the window hearing of the wake. Past that, or for
    * a call only the person may repeat, the window hears it as a reconnect, in a cloud Thread's words.
    */
-  async #call(entry: Entry, channel: string, args: readonly unknown[]): Promise<EncodedValue> {
-    const value = await this.#callThread(entry.threadId, channel, args, { conversationId: entry.conversationId, runtime: entry.runtime })
+  async #call(entry: Entry, channel: string, args: readonly unknown[], passive?: boolean): Promise<EncodedValue> {
+    const value = await this.#callThread(entry.threadId, channel, args, { conversationId: entry.conversationId, runtime: entry.runtime, ...passive && { passive } })
     if (!FILE_READS.has(channel)) return value
     // A file read there is signed there: served by this host for its owner, so a window here can load it.
     const owner: FileOwner = entry.runtime ? { kind: "device", deviceId: entry.runtime.slice("d-".length) } : { kind: "thread", threadId: entry.threadId }

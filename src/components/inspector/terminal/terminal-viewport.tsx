@@ -251,11 +251,11 @@ export function TerminalViewport({
           <button
             type="button"
             onClick={() =>
-              void terminalActions.create(
-                session.cwd,
-                session.cols,
-                session.rows
-              )
+              void terminalActions.create(session.cwd, {
+                cols: session.cols,
+                rows: session.rows,
+                conversation: session.conversation,
+              })
             }
             className={dockButton("plain")}
           >

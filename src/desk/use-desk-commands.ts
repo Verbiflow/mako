@@ -606,7 +606,7 @@ const DESK_COMMANDS: DeskCommand[] = [
     run: () => {
       const state = terminalStore.get()
       const session = state.sessions.find((s) => s.id === state.activeId)
-      if (session) void terminalActions.create(session.cwd)
+      if (session) void terminalActions.create(session.cwd, { conversation: session.conversation })
     },
   },
   {

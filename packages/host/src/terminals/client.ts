@@ -96,8 +96,8 @@ export class TerminalDaemonClient {
     return result.sessions
   }
 
-  async create(options: TerminalCreateOptions): Promise<TerminalSession> {
-    const result = await this.#request({ id: this.#id(), type: "create", ...options })
+  async create({ cwd, title, cols, rows }: TerminalCreateOptions): Promise<TerminalSession> {
+    const result = await this.#request({ id: this.#id(), type: "create", cwd, ...title !== undefined && { title }, cols, rows })
     if (result.kind !== "session") throw new Error("Terminal daemon returned an invalid session")
     return result.session
   }
