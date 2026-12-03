@@ -42,6 +42,8 @@ import { listLive } from "../src/state/live-recovery.ts"
  */
 const root = mkdtempSync(join(tmpdir(), "mako-fins-placed-"))
 const REMOTE = "git@github.com:acme/app.git"
+/** What a placement carries of its rules, read from the call as it left. */
+const PlacementRulesSchema = z.object({ rules: PlacedRulesSchema })
 
 interface Device {
   id: string
@@ -258,7 +260,7 @@ async function placedFinReadsItsRules(): Promise<void> {
     assert.ok(!("refused" in mac.world.apexes.rulesAct(apex.caller, { action: "write", layer: "fins", text: APEX_FINS, clientKey: "fins" })))
     const answer = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar's rows." }, harness: "claude", name: "sidebar", place: "device:Machine", clientKey: "r1", cwd: mac.world.root }))
     const sent = cloud.sent.find((call) => call.channel === "mako:agents-place")
-    const carried = z.object({ rules: PlacedRulesSchema }).parse(sent?.args[0]).rules
+    const carried = PlacementRulesSchema.parse(sent?.args[0]).rules
     assert.deepEqual(carried, { forFins: FOR_FINS, apexFins: APEX_FINS }, "the start carries the person's Fin rules and the Apex's FIN-RULES.md")
     assert.deepEqual(machine.world.store.edges().of(answer.child!)?.remote?.rules, { forFins: FOR_FINS, apexFins: APEX_FINS }, "and the Fin's edge where it runs keeps them")
     await until("the Fin's brief on Machine", () => machine.world.prompts.some((prompt) => isBrief(prompt.text)))
