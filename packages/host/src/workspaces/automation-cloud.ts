@@ -12,9 +12,9 @@ import {
   type AutomationRun,
   type AutomationRunStatus,
   type AutomationTrigger,
-  type ForwardedOutcome,
 } from "../contracts/automations.js"
 import type { FinTarget } from "../contracts/fin-tuning.js"
+import type { ForwardedOutcome } from "../contracts/config-proposals.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { AutomationClaims, Automations } from "./automations.js"
 import type { AutomationStore } from "./automation-store.js"

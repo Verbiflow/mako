@@ -145,7 +145,7 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
       </div>
       {selected && item.kind === "fin" && item.ask.ask.action ? <p className="pl-7 text-label text-faint">{item.ask.ask.action}</p> : null}
       {selected ? (
-        item.kind === "agent-ask" && item.ask.want.kind === "automation-proposal" ? (
+        item.kind === "agent-ask" && item.ask.want.kind === "proposal" ? (
           <ProposalAsk item={item} sending={sending} setSending={setSending} />
         ) : (
           <div data-ask-answers className="flex min-w-0 flex-wrap items-center gap-1.5 pt-1 pl-7">
@@ -295,11 +295,11 @@ function QuestionAnswers({ questions, sending, send }: { questions: NonNullable<
 }
 
 /**
- * An agent's automation proposal: what it changes, read from the proposal Automations holds, and decided as there
+ * An agent's proposal: what it changes, read from the proposal where its kind keeps it (Automations), and decided as there
  * (`decide`, which settles its ask too). Until the proposal is read, the ask's own answers.
  */
 function ProposalAsk({ item, sending, setSending }: { item: AgentAskInboxItem; sending: boolean; setSending: (held: boolean) => void }) {
-  const want = item.ask.want.kind === "automation-proposal" ? item.ask.want : undefined
+  const want = item.ask.want.kind === "proposal" && item.ask.want.of === "automation" ? item.ask.want : undefined
   const proposal = useAutomations((state) => (want ? proposalById(state, want.proposal) : undefined))
   useEffect(() => {
     if (want && !proposal) void automations.load(true)

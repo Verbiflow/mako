@@ -7,9 +7,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
 import { AutomationTool } from "@mako/host/conversations/automation-tool"
-import { agentAskWords, personOnlyAsk, type AgentAsk } from "@mako/host/contracts/agent-asks"
+import { AgentAskWantSchema, agentAskWords, personOnlyAsk, type AgentAsk } from "@mako/host/contracts/agent-asks"
 import { instantOf, nextCron, parseCron } from "@mako/host/contracts/automation-cron"
-import { AUTOMATION_PROPOSAL_TTL_MS, AutomationDefinitionSchema, automationClientKey, automationDiff, automationFingerprint, branchFor, isApproved, scheduleOccurrence, type AutomationDefinitionInput, type AutomationRun } from "@mako/host/contracts/automations"
+import { PROPOSAL_TTL_MS } from "@mako/host/contracts/config-proposals"
+import { AutomationDefinitionSchema, automationClientKey, automationDiff, automationFingerprint, branchFor, isApproved, scheduleOccurrence, type AutomationDefinitionInput, type AutomationRun } from "@mako/host/contracts/automations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { parseAutomationFile } from "@mako/host/workspaces/automation-file"
 import { AutomationStore } from "@mako/host/workspaces/automation-store"
@@ -168,9 +169,9 @@ function makeWorld(state: string, open: string[], clock = { now: utc("2026-11-19
     ...(legacyLaunches && { legacyLaunches }),
   })
   const tool = new AutomationTool({ conversationOf: (session) => session, tier: () => "auto", folderOf: () => open[0], automations: () => automations, gate })
-  gate.runs = { automation: (id, want, ask) => tool.allowed(id, want, ask), "automation-proposal": async () => tool.proposalAllowed() }
+  gate.runs = { automation: (id, want, ask) => tool.allowed(id, want, ask) }
   gate.declined = async (_id, want) => {
-    if (want.kind === "automation-proposal") await tool.proposalDeclined(want)
+    if (want.kind === "proposal") await automations.decide(want.proposal, false, "ask")
   }
   return {
     automations, tool, starts, threads, stopped, told, events, asks, gate, heads, clock, open,
@@ -507,7 +508,8 @@ await test("a proposal: agent proposes, pending, the person approves, applied of
   assert.ok("outcome" in repeat && repeat.outcome === "proposed" && repeat.proposal === proposed.proposal, "a repeat is the same proposal")
   assert.equal((await world.automations.reading(folder)).automations.length, 1, "nothing changed yet")
   const [ask] = world.asks.get("conv-agent") ?? []
-  assert.ok(ask?.want.kind === "automation-proposal" && ask.want.proposal === proposed.proposal, "an ask carries it to the Inbox")
+  assert.ok(ask?.want.kind === "proposal" && ask.want.of === "automation" && ask.want.proposal === proposed.proposal, "an ask carries it to the Inbox")
+  assert.deepEqual(AgentAskWantSchema.parse({ kind: "automation-proposal", proposal: "p", change: "update", id: "weekly", name: "Weekly", cwd: folder }), { kind: "proposal", proposal: "p", of: "automation", change: "update", target: "weekly", name: "Weekly", cwd: folder }, "an ask kept before proposals had kinds reads as one")
   assert.equal(world.asks.get("conv-agent")?.length, 1)
   assert.equal(personOnlyAsk(ask.want), true, "only the person answers it")
   assert.equal(agentAskWords(ask.want, "Claude").title, "Claude wants to add the automation Weekly")
@@ -547,7 +549,7 @@ await test("a proposal: agent proposes, pending, the person approves, applied of
   // Expiry.
   const late = await world.tool.act(agent, { action: "delete", id: "weekly", clientKey: "p5" })
   assert.ok("outcome" in late && late.outcome === "proposed")
-  world.clock.now += AUTOMATION_PROPOSAL_TTL_MS + MINUTE
+  world.clock.now += PROPOSAL_TTL_MS + MINUTE
   await world.automations.tick(world.clock.now)
   assert.equal(world.automations.proposal(late.proposal)?.status, "expired")
   assert.equal(world.asks.get("conv-agent")?.length, 0)

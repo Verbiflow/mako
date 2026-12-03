@@ -5018,9 +5018,11 @@ conversation id is fixed by that key, so a repeat or a restart reaches the same 
 Thread's turn ends (`turnEnded`, read back on each tick). One run at a time, one catch-up within
 `AUTOMATION_CATCH_UP_GRACE_MS`, a pause after `AUTOMATION_PAUSE_AFTER_FAILURES` failures in a row, and a pause when
 the definition changes after the person turned it on (a pull can't change what runs). An agent's create, update,
-delete or enable through the `automation` tool is a proposal: saved pending, carried to the person by an
-`automation-proposal` ask (person-only: an Apex can't answer it), decided from the card or Automations, its agent
-told by Mako's note; stale and expired ones apply nothing. `runWhen` asks the person's utility model
+delete or enable through the `automation` tool is a config proposal, the first kind of `ConfigProposals`
+(`workspaces/config-proposals.ts`, `contracts/config-proposals.ts`), which keeps every kind's one lifecycle: saved
+pending, carried to the person by a `proposal` ask (person-only: an Apex can't answer it; an `automation-proposal` ask
+kept before reads as one), decided from the card or Automations, its agent told by Mako's note; stale and expired ones
+apply nothing. A kind supplies only `current` (its target's fingerprint now), `apply` and its note. `runWhen` asks the person's utility model
 (`UtilityRunWhen`). The cloud account's half is `AutomationCloud` (`workspaces/automation-cloud.ts`, wire in
 `@mako/protocol/automations-cloud`): each automation that's on with a trigger the account holds is registered under its
 project's stable key (`github.com/<owner>/<name>[/<folder>]`, never a path; `cloudRegistered`, or `cloudIssue` on a

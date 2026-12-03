@@ -586,7 +586,6 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
     remove: async () => reading(),
     propose: async (by, input) => (calls.push(["propose", input.change, input.id]), { id: `p-${input.clientKey}`, project: input.project, automation: input.id ?? "x", change: input.change, by, at: 1, expiresAt: 2, status: "pending" }),
     proposal: () => undefined,
-    decide: async () => { throw new Error("not here") },
     legacyLaunched: async () => false,
   }
   const tool = new AutomationTool({ conversationOf: (session) => (session === "s-mine" ? "mine" : undefined), tier: () => tier, folderOf: () => "/fixture/workspace", automations: () => api, gate })

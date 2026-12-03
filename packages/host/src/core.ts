@@ -2102,11 +2102,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   // A proposal the person declines from its card is recorded as declined, and its agent hears so.
   late.agentAsks.declined = async (_id, want) => {
-    if (want.kind === "automation-proposal") await late.automationTool?.proposalDeclined(want)
+    if (want.kind === "proposal" && want.of === "automation") await late.automations?.decide(want.proposal, false, "ask")
   }
   late.agentAsks.runs = {
     automation: (id, want, ask) => late.automationTool?.allowed(id, want, ask),
-    "automation-proposal": async () => late.automationTool?.proposalAllowed(),
     harness: async (_id, want) => late.harnessTool?.allowed(want.action, want.harness),
     setting: async (_id, want) => void (await late.settingsTool?.run(want.setting)),
     move: (id, want) => late.threadMoves?.allowed(id, want),
@@ -2315,7 +2314,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       raise: (conversation, want) => {
         const gate = late.agentAsks
         if (!gate) throw new Error("This host can't ask the person yet.")
-        return gate.ask(conversation, want, (open) => open.kind === "automation-proposal" && want.kind === "automation-proposal" && open.proposal === want.proposal).id
+        return gate.ask(conversation, want, (open) => open.kind === "proposal" && want.kind === "proposal" && open.proposal === want.proposal).id
       },
       settle: (conversation, ask) => void live.asks.settle(conversation, ask),
     },

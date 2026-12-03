@@ -19,7 +19,7 @@ export class AgentAskGate {
   readonly #allowing = new Map<string, Promise<AgentAskAnswer>>()
   /** Told once composition has every tool. */
   runs: Partial<AskRuns> = {}
-  /** What hears a refusal, for an ask whose tool keeps a record of its own (an automation proposal). */
+  /** What hears a refusal, for an ask whose tool keeps a record of its own (a config proposal). */
   declined: ((conversationId: string, want: AgentAskWant) => void | Promise<void>) | undefined
 
   constructor(asks: Pick<LiveAsks, "open" | "raise" | "settle">) {
@@ -50,8 +50,8 @@ export class AgentAskGate {
     }
     const ask = this.#asks.open(conversationId).find((ask) => ask.id === id)
     if (!ask) return { outcome: "missing", ask: id }
-    // Approved only where its change is shown (`Automations.decide`, from its card): through its ask, it only declines.
-    if (allow && ask.want.kind === "automation-proposal") throw new Error(PROPOSAL_ELSEWHERE)
+    // Approved only where its change is shown (`ConfigProposals.decide`, from its card): through its ask, it only declines.
+    if (allow && ask.want.kind === "proposal") throw new Error(PROPOSAL_ELSEWHERE)
     hostLog("agent-asks", allow ? "the person allowed what an agent asked" : "the person refused what an agent asked", { conversation: conversationId, want: ask.want.kind })
     if (!allow) {
       const settled = this.#asks.settle(conversationId, id)

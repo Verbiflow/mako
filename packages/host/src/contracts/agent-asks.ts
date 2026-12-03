@@ -2,6 +2,7 @@ import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 import { RunOutSchema } from "./fin-tuning.js"
 import { MODEL_ORDER_MAX } from "./model-order.js"
+import { ProposalChangeSchema, ProposalKindSchema, type ProposalKind } from "./config-proposals.js"
 
 /** The settings an agent may change for the person, each with its value. `commit-model`: the model that drafts commit messages (Settings › Utility models). */
 export const SettingSchema = z.lazy(() => z.discriminatedUnion("name", [
@@ -39,12 +40,16 @@ export function settingValue(name: string, value: boolean | string | string[] | 
   return SettingSchema.safeParse({ name, value }).data
 }
 
+/** An ask kept before proposals had kinds (2026-12-03), read as the automation proposal it is. */
+const LegacyProposalSchema = z.lazy(() => z.object({ kind: z.literal("automation-proposal"), proposal: z.string(), change: ProposalChangeSchema, id: z.string(), name: z.string().max(120).optional(), cwd: z.string().min(1) })
+  .transform(({ proposal, change, id, name, cwd }) => ({ kind: "proposal" as const, proposal, of: "automation" as const, change, target: id, ...(name && { name }), cwd })))
+
 /**
  * What an agent below full access asks the person to let it do through Mako's tools, kept in its conversation's control
  * (`ConversationControl.asks`), so a restart keeps it and the desk, the web app and the phone read one fact. The person
  * answers on any of them (`mako:agent-ask-answer`, on the conversation's owner).
  */
-export const AgentAskWantSchema = z.lazy(() => z.discriminatedUnion("kind", [
+export const AgentAskWantSchema = z.lazy(() => z.union([LegacyProposalSchema, z.discriminatedUnion("kind", [
   /** Move to the cloud. `handsOff`: its Thread works in its own worktree; otherwise it goes onto its own branch first, once its turns end. */
   z.object({ kind: z.literal("move"), move: z.string(), handsOff: z.boolean() }),
   /** Bring it back to this Mac, from inside a cloud Thread: its machine can't reach its Mac, so the person's allow presses it. */
@@ -63,11 +68,12 @@ export const AgentAskWantSchema = z.lazy(() => z.discriminatedUnion("kind", [
   /** Run now, or the switch, on an automation. */
   z.object({ kind: z.literal("automation"), action: z.enum(["run", "on", "off"]), id: z.string(), cwd: z.string().min(1).optional() }),
   /**
-   * An agent's proposal to create, change, delete or turn on an automation (`AutomationProposal`): the person's alone
-   * to answer, never an Apex's, and it doesn't hold the agent. `name` is the automation's, as the card says it.
+   * An agent's config proposal (`contracts/config-proposals.ts`): what it changes (`of`, `target`), the person's alone to
+   * answer, never an Apex's, and it doesn't hold the agent. `name` is the target's, as the card says it; `cwd` the
+   * project it applies in.
    */
-  z.object({ kind: z.literal("automation-proposal"), proposal: z.string(), change: z.enum(["create", "update", "delete", "enable"]), id: z.string(), name: z.string().max(120).optional(), cwd: z.string().min(1) }),
-]))
+  z.object({ kind: z.literal("proposal"), proposal: z.string(), of: ProposalKindSchema, change: ProposalChangeSchema, target: z.string(), name: z.string().max(120).optional(), cwd: z.string().min(1).optional() }),
+])]))
 export type AgentAskWant = z.infer<typeof AgentAskWantSchema>
 
 export const AgentAskSchema = z.lazy(() => z.object({ id: z.string(), at: z.number(), want: AgentAskWantSchema }))
@@ -109,16 +115,17 @@ export function agentAskLine(want: AgentAskWant): string {
       return `Wants to ${want.action} ${want.harness}`
     case "automation":
       return want.action === "run" ? `Wants to run the automation ${want.id}` : `Wants to turn ${want.action} the automation ${want.id}`
-    case "automation-proposal":
-      return `${PROPOSAL_VERBS[want.change]} the automation ${want.name ?? want.id}`
+    case "proposal":
+      return `${PROPOSAL_VERBS[want.change]} the ${PROPOSAL_NOUNS[want.of]} ${want.name ?? want.target}`
   }
 }
 
 const PROPOSAL_VERBS = { create: "Wants to add", update: "Wants to change", delete: "Wants to delete", enable: "Wants to turn on" } as const
+const PROPOSAL_NOUNS = { automation: "automation" } as const satisfies Record<ProposalKind, string>
 
 /** Whether only the person may answer an ask: an Apex on full access answers its Fins' other asks. */
 export function personOnlyAsk(want: AgentAskWant): boolean {
-  return want.kind === "automation-proposal"
+  return want.kind === "proposal"
 }
 
 const RUN_OUT_ASKS = { continue: "continue with the next", wait: "wait for the reset", ask: "ask you" } as const
@@ -190,7 +197,7 @@ export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
         allow: want.action === "run" ? "Run now" : want.action === "on" ? "Turn on" : "Turn off",
         keep: "Not now",
       }
-    case "automation-proposal":
+    case "proposal":
       return {
         title,
         description: "in Automations",
