@@ -105,7 +105,8 @@ export function listedContinueChoice(row: ListedSession, rows: readonly ListedSe
   const refusal = continueRefusal(row, rows, quiet)
   // With the tree a refusal is for (`open-fins`, `fin`), so its words can say how many Fins, or whose Fin.
   const tree = refusal === "open-fins" || refusal === "fin" ? continueTreeCut(row, rows) : undefined
-  const working = rows.some((each) => each.thread === row.thread && each.state === "working")
+  // Said beside an offer only: the words of a continue from a checkpoint older than the turn the list says ran.
+  const working = !refusal && rows.some((each) => each.thread === row.thread && each.state === "working")
   return { ...refusal && { refusal }, ...tree && { tree }, ...row.continued && { continued: row.continued }, ...working && { working: true as const } }
 }
 

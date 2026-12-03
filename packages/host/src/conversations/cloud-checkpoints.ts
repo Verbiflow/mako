@@ -272,7 +272,7 @@ export class CloudCheckpoints {
     // record, no bigger than a message.
     const network = await this.#options.network?.()
     if (network?.expensive || network?.constrained) {
-      this.#sayOnce(thread, network.expensive ? "this Mac's network is expensive" : "this Mac's network is in Low Data Mode")
+      this.#sayOnce(thread, network.expensive ? "the network is expensive (a hotspot or a cellular link)" : "the network is in Low Data Mode")
       return
     }
     let plan: ReadyPlan
@@ -340,9 +340,9 @@ export class CloudCheckpoints {
 
   /** The Thread's last record sent again with its Sessions and the turns running now: no capture, no bundle. */
   async #turnRuns(account: CheckpointAccount, thread: string, found: CheckpointThread, last: Kept): Promise<void> {
-    const { running: _was, ...rest } = DeviceCheckpointSchema.parse({ ...JSON.parse(last.record), at: 0 })
-    const record: DeviceCheckpoint = { ...rest, at: this.#now(), sessions: found.sessions }
+    const record: DeviceCheckpoint = { ...DeviceCheckpointSchema.parse({ ...JSON.parse(last.record), at: 0 }), at: this.#now(), sessions: found.sessions }
     if (found.running.length) record.running = found.running
+    else delete record.running
     const same = JSON.stringify({ ...record, at: undefined })
     if (same === last.record) return
     const answer = await account.keepCloudCheckpoint(record)

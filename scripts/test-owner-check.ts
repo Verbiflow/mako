@@ -155,9 +155,9 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
   owner = new LiveConversations(dependencies)
   const id = randomUUID()
   const seed = randomUUID()
-  await owner.start("codex", CWD, { conversationId: id, initialRequest: { id: seed, text: "seed", attachments: [] } })
-  await until(() => owner.snapshot(id)?.requests.find((request) => request.id === seed)?.status === "completed", "the first turn completes")
-  await until(() => Boolean(owner.snapshot(id)?.control?.bindings[0]?.path), "the binding learns its native path")
+  await self().start("codex", CWD, { conversationId: id, initialRequest: { id: seed, text: "seed", attachments: [] } })
+  await until(() => self().snapshot(id)?.requests.find((request) => request.id === seed)?.status === "completed", "the first turn completes")
+  await until(() => Boolean(self().snapshot(id)?.control?.bindings[0]?.path), "the binding learns its native path")
   const placed = threads.journalPlacement(id)
   assert.ok(placed)
   const generation = threads.execution(placed.session)!.generation
@@ -179,7 +179,7 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
   const cloudThread = await continueCloudThread(op)
   const state: ContinueState = {
     op, thread: placed.thread, from: mac, by: phone, cloudThread, folder: CWD, repository: { url: "https://github.com/ana/api", branch: "webhooks" },
-    sessions: [{ session: placed.session, conversation: id, harness: "codex", nativeId: owner.snapshot(id)!.session.nativeId!, generation, folder: CWD }],
+    sessions: [{ session: placed.session, conversation: id, harness: "codex", nativeId: self().snapshot(id)!.session.nativeId!, generation, folder: CWD }],
     phase: "continued", waiting: [], at: iso, changedAt: iso,
     start: { version: 1, sha256: "a".repeat(64), bytes: 10, head: "b".repeat(40), index: "c".repeat(40), work: "d".repeat(40), branch: "webhooks" },
   }
