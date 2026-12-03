@@ -937,7 +937,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust, (value) => redactHeld(value, deps.heldRedaction?.()))
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
-  declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
+  declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router, apexes: () => conversations.apexes })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))
   methods.handle("mako:conversation-settings", () => live.conversationSettings())
   methods.handle("mako:commit-attribution", () => conversations.commitAttribution.settings())

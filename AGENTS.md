@@ -1590,6 +1590,19 @@ Fins message each other directly (`sendToSibling`: queue or steer, at most three
 `fin_messages`); the Fins of a Thread that only leads hand work through it (`relayed`). A Fin isn't listed `apex`.
 `npm run test:apexes` covers the contract, the store and the service, and the engine's Shiver.
 
+How big an Apex is, said where one is made (`lib/apex-sizing.ts`): every New Apex form (the desk's, the phone's)
+says an Apex owns an ongoing area, with three examples, the person's own projects first, and that a one-off task is
+just a Thread; its description field asks "What area does this own?". Promote folder to Apex, a rail folder's menu,
+opens the same form named for the folder (editable): the new Apex is made, the folder's Threads move in as its Fins
+(`gather`, which says what stayed out), and the Apex stands where the folder stood (`promoteFolder`). The Inbox's
+Proposed suggests, never acts (`Apexes.suggestions`, `mako:apex-suggestions`, read from the edges here): "Make
+<Thread> an Apex?" for a top-level Thread, not an Apex, that started Fins on two or more days of the last two weeks,
+its card carrying the description the utility model drafts for it (the same one Make this an Apex fills in), else its
+newest Fins; and "An Apex for <project>?" when an Apex's Fins of the last two weeks worked in two or more projects,
+three or more in each, with New Apex for the second. × quiets either for good (`RoutingRecords.quiet`, kept with the
+clusters' mutes), and making the Apex does too. `test-apex-suggestions.ts` (in `test:apexes`) holds both, and `node scripts/test-apex-suggestions-ui.mjs <out>` draws the
+cards on the mock desk (`?mock&app=apex&suggest`), light and dark.
+
 Which Apex a new Thread's draft belongs to is judged by the person's utility model, never by waking an Apex
 (`contracts/routing.ts`, `conversations/routing.ts`, `mako:apex-route`): one short call on the connection Settings ›
 Git's commit messages use, its spend under "Mako: Routing" in Settings › Usage. Code keeps the guards: a draft under

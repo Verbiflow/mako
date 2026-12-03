@@ -129,6 +129,7 @@ const reads = [
   /** Routing records and clusters as they are, and a description drafted for one: they keep nothing. */
   "mako:routing-of",
   "mako:routing-clusters",
+  "mako:apex-suggestions",
   "mako:routing-cluster-draft",
   "mako:rule-layers",
   "mako:remembered",
@@ -555,6 +556,7 @@ const replays = [
   "mako:routing-sent",
   "mako:routing-move",
   "mako:routing-mute",
+  "mako:apex-suggestion-quiet",
   "mako:apex-demote",
   "mako:apex-gather",
   /** Remove from Apex twice finds no edge the second time and changes nothing. */

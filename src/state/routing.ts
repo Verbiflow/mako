@@ -1,3 +1,4 @@
+import type { ApexSuggestions } from "@mako/host/contracts/apexes"
 import { routedAt, type ClusterProposal, type RouteMove, type RoutedSend, type RoutingRecord } from "@mako/host/contracts/routing"
 import { useEffect } from "react"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -8,14 +9,16 @@ import { windowRoutesStore } from "@/state/window-routes"
 
 /**
  * Where routed tasks came from and went (`mako:routing-*`, design §7 and §27): each conversation's records, read once
- * its transcript shows and again after the person moves one, and the clusters of unowned work that propose a new Apex.
+ * its transcript shows and again after the person moves one, the clusters of unowned work that propose a new Apex,
+ * and the suggestions about Apexes (`ApexSuggestions`).
  */
 interface RoutingState {
   byConversation: Readonly<Record<string, readonly RoutingRecord[]>>
   clusters: readonly ClusterProposal[]
+  suggestions: ApexSuggestions
 }
 
-export const routingStore = createStore<RoutingState>({ byConversation: {}, clusters: [] })
+export const routingStore = createStore<RoutingState>({ byConversation: {}, clusters: [], suggestions: { leads: [], splits: [] } })
 export const useRouting = createHook(routingStore)
 
 const asked = new Set<string>()
@@ -59,6 +62,19 @@ export async function loadClusters(): Promise<void> {
   if (!hasBridge()) return
   const clusters = await getMako().routingClusters().catch(() => undefined)
   if (clusters) routingStore.set({ clusters })
+}
+
+/** Threads that keep starting Fins, offered as Apexes, and Apexes whose Fins work in several projects, as the host reads them now. */
+export async function loadApexSuggestions(): Promise<void> {
+  if (!hasBridge()) return
+  const suggestions = await getMako().apexSuggestions().catch(() => undefined)
+  if (suggestions) routingStore.set({ suggestions })
+}
+
+/** × on a suggestion's card, or its Apex made: quiet for good. */
+export function quietApexSuggestion(key: string): void {
+  routingStore.set(({ suggestions }) => ({ suggestions: { leads: suggestions.leads.filter((each) => each.key !== key), splits: suggestions.splits.filter((each) => each.key !== key) } }))
+  if (hasBridge()) void getMako().quietApexSuggestion(key).catch(() => undefined)
 }
 
 /** × on a cluster's card, or its Apex made: quiet for 30 days. */
