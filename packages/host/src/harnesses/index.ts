@@ -205,6 +205,7 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, appRoot
   methods.handle("mako:account-removal-plan", (harness: AccountHarness, name: string) => harnesses.accountRemoval.plan(harness, name))
   methods.handle("mako:account-keep", (harness: AccountHarness, name: string) => accounts.keep(harness, name))
   methods.handle("mako:account-usage", (harness: AccountProvider, name: string) => accounts.usage.read(harness, name))
+  methods.handle("mako:account-cooldowns", (harness: AccountProvider, name: string) => accounts.cooldowns.readings(harness, name))
   methods.handle("mako:account-reset", (harness: AccountProvider, name: string, attempt: string) => accounts.usage.useResetCredit(harness, name, attempt))
 
   /* Model connections: gateways, local servers and endpoints, served through OpenCode. */

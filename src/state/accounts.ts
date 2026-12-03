@@ -1,4 +1,5 @@
 import { createHook, createStore } from "@/state/store"
+import type { CooldownReading } from "@mako/host/contracts/limit-cooldown"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { quietly } from "@/lib/quiet-retry"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -78,6 +79,8 @@ interface AccountsState {
   providers: AccountProviderInfo[]
   accounts: ProviderAccount[]
   usage: Record<string, AccountUsage>
+  /** What each account's limits hold it to now, by `harness:name` (`accountCooldowns`): its own, and each model's. */
+  cooldowns: Record<string, readonly AccountCooldown[]>
   /** `harness:name` of the account a switch/remove is acting on. */
   busy?: string
   /** What `busy` is doing when it isn't switching: "Removing…". */
@@ -96,10 +99,19 @@ interface AccountsState {
 
 const STALE_MS = 60_000
 
+/** One limit an account is held to (`HarnessAccounts.cooldowns`): the whole account's, or one model's. */
+export interface AccountCooldown {
+  model?: string
+  reading: CooldownReading
+}
+
+const NO_COOLDOWNS: readonly AccountCooldown[] = []
+
 export const accountsStore = createStore<AccountsState>({
   providers: [],
   accounts: [],
   usage: {},
+  cooldowns: {},
   limitOffers: {},
 })
 export const useAccounts = createHook(accountsStore)
@@ -145,6 +157,11 @@ function readUsage(account: ProviderAccount) {
   void getMako()
     .accountUsage(account.harness, account.name)
     .then((value) => setUsage(account.harness, account.name, value))
+    .catch(() => {})
+  // An older host has no cooldowns to read: its accounts read as held to nothing.
+  void getMako()
+    .accountCooldowns(account.harness, account.name)
+    .then((readings) => accountsStore.set((state) => ({ cooldowns: { ...state.cooldowns, [usageKey(account.harness, account.name)]: readings.length ? readings : NO_COOLDOWNS } })))
     .catch(() => {})
 }
 

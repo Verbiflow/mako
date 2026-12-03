@@ -81,8 +81,10 @@ async function check() {
     for (const light of [false, true]) {
       await theme(light)
       await settle()
-      const rect = await evaluate(`(() => { const node = document.querySelector('${selector}'); node.scrollIntoView({ block: 'center' }); const r = node.getBoundingClientRect(); return { x: Math.max(0, Math.floor(r.x - 12)), y: Math.max(0, Math.floor(r.y - 12)), width: Math.ceil(r.width + 24), height: Math.ceil(r.height + 24) } })()`)
+      await evaluate(`(() => { document.querySelector('${selector}').scrollIntoView({ block: 'center' }); return true })()`)
       await settle()
+      // Measured once the scroll has settled: a list that lays out again as it scrolls moves what was measured first.
+      const rect = await evaluate(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: Math.max(0, Math.floor(r.x - 12)), y: Math.max(0, Math.floor(r.y - 12)), width: Math.ceil(r.width + 24), height: Math.ceil(r.height + 24) } })()`)
       const file = join(shots, `${name}-${light ? "light" : "dark"}.png`)
       await writeFile(file, (await page.capturePage(rect)).toPNG())
       files.push(file)
@@ -112,7 +114,7 @@ async function check() {
     await setTheme(false)
     console.log(`SHOTS ${files.join(" ")}`)
   }
-  const MOVED = "Moved to Claude Code"
+  const MOVED = "Continued on "
   const OUT = "Out of accounts until Sun 12:00 AM PST: Cursor and Claude Code (work)"
 
   await viewport(1440, 900)
@@ -187,16 +189,15 @@ async function check() {
   await until("Boolean(document.querySelector('[data-account-limit]'))", "the warning before the wall")
   const warned = await text("[data-account-limit]")
   console.log("WARNING", warned)
-  assert.match(warned, /When it runs out, Mako asks you/)
+  assert.match(warned, /When it runs out, you choose where work goes on/, "nothing moves by itself: the person chooses")
   await evaluate("import('/src/state/fin-defaults.ts').then(({ chooseRunOut }) => chooseRunOut('wait'))")
   await until("document.querySelector('[data-account-limit]')?.innerText.includes('work waits until it resets')", "the warning under wait")
-  assert.doesNotMatch(await text("[data-account-limit]"), /goes on/, "under wait, work doesn't go on")
-  await evaluate("import('/src/state/fin-defaults.ts').then(({ chooseRunOut }) => chooseRunOut('continue'))")
-  await until("document.querySelector('[data-account-limit]')?.innerText.includes('goes on')", "the warning under continue")
+  await evaluate("import('/src/state/fin-defaults.ts').then(({ chooseRunOut }) => chooseRunOut('ask'))")
+  await until("document.querySelector('[data-account-limit]')?.innerText.includes('you choose')", "the warning under ask")
   assert.doesNotMatch(warned, /Switch to/, "one account has nothing to switch to")
   await shoot("warning-before-the-limit", "[data-account-limit]")
   await evaluate(`import('/src/state/accounts.ts').then(({ accounts }) => accounts.declineOffer('claude'))`)
-  await evaluate(`(() => { const node = [...document.querySelectorAll('*')].find((each) => each.children.length <= 2 && each.innerText?.startsWith('Cursor ran out until') && each.innerText.includes('moved to Claude Code')); node?.setAttribute('data-limit-test', 'line'); node?.scrollIntoView({ block: 'center' }); return Boolean(node) })()`)
+  await evaluate(`(() => { const node = [...document.querySelectorAll('*')].find((each) => each.children.length <= 2 && each.innerText?.startsWith('Cursor ran out until') && each.innerText.includes('continued 3 Fins on Claude Code')); node?.setAttribute('data-limit-test', 'line'); node?.scrollIntoView({ block: 'center' }); return Boolean(node) })()`)
   await until("Boolean(document.querySelector('[data-limit-test=line]'))", "the transcript's line")
   for (const light of [false, true]) {
     await theme(light)
@@ -296,7 +297,7 @@ async function check() {
   console.log("PASS: under continue nothing of the limit needs the person, on the card, the banner or over the composer")
 
   // 7. Automatic sending at reset stays in place; one optional action moves this Thread sooner.
-  const visibleLimitAction = `(() => { const button = [...document.querySelectorAll('[data-limit-continue] button')].find(node => node.innerText === 'Use Codex now'); if (!button) return false; const r = button.getBoundingClientRect(); return r.width > 0 && r.height > 0 && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`
+  const visibleLimitAction = `(() => { const button = [...document.querySelectorAll('[data-limit-continue] button')].find(node => node.innerText === 'Continue on work'); if (!button) return false; const r = button.getBoundingClientRect(); return r.width > 0 && r.height > 0 && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`
   const revealLimitAction = async (where) => {
     await until("Boolean(document.querySelector('[data-limit-continue]'))", `${where}: its status`)
     // Higher-priority fixture notices remain intact; open the existing stack to reach the info row.
@@ -306,9 +307,9 @@ async function check() {
   const HOLD_AT_LIMIT = `import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => { const state = acpStore.get(); const current = activeAcp(state); const at = Date.now() + 3 * 60 * 60_000; acpStore.set({ conversations: { ...state.conversations, [current.key]: { ...current, requests: [...(current.requests ?? []), { id: 'held-at-limit', text: 'Keep going.', attachments: [], status: 'held', retry: { at, until: at, attempt: 1, since: Date.now(), cause: 'rate-limited', reason: "You've hit your usage limit" } }] } } }); return { key: current.key, at } })`
   const held = await evaluate(HOLD_AT_LIMIT)
   await revealLimitAction("the visible alternative action")
-  assert.match(await text("[data-limit-continue]"), /^Sends at .+Use Codex now$/, "automatic sending with one optional alternative")
-  assert.equal(await evaluate("document.querySelectorAll('[data-limit-continue] button').length"), 1, "one action")
-  assert.doesNotMatch(await text("[data-limit-continue]"), /Continue on|Not now|Resume|Send again/)
+  assert.match(await text("[data-limit-continue]"), /^Out until .+ · personal@example\.com is out of usage\s*Continue on work\s*Wait$/, "until when, whose account, the one click to the account with room, and Wait; what's out until when, the one click to the account with room, and Wait")
+  assert.equal(await evaluate("[...document.querySelectorAll('[data-limit-continue] button')].filter((each) => each.getAttribute('aria-label') !== 'More about this').length"), 3, "Continue on work, Wait and ⋯, beside the line's whole words where it's cut")
+  assert.doesNotMatch(await text("[data-limit-continue]"), /Not now|Resume|Send again|Use Codex/, "another harness waits under ⋯, never beside the account")
   assert.equal(await evaluate("Number(document.querySelector('[data-usage-limit-wait]').dataset.usageLimitWait)"), held.at, "the status names the retained reset wait")
   assert.equal(await evaluate("document.querySelectorAll('[data-limit-continue]').length"), 1, "one card")
   await shoot("continue-card", "[data-limit-continue]")
@@ -320,7 +321,7 @@ async function check() {
   await evaluate("import('/src/state/accounts.ts').then(({ accountsStore }) => accountsStore.set({ limitOffers: {} }))")
   await until("Boolean(document.querySelector('[data-limit-continue]'))", "the card back")
   await revealLimitAction("the alternative action after account offers change")
-  await evaluate("[...document.querySelectorAll('[data-limit-continue] button')].find((each) => each.innerText.includes('Use Codex now')).click(); true")
+  await evaluate("[...document.querySelectorAll('[data-limit-continue] button')].find((each) => each.innerText.includes('Continue on work')).click(); true")
   await until("window.apexScene.continues().length === 1", "the press to reach the host")
   assert.deepEqual(await evaluate("window.apexScene.continues()"), [await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => activeAcp(acpStore.get()).key)")], "for this Thread, once")
   // The laptop's browser and a phone's dock have it too: being away from the desk is when it's needed.
@@ -337,9 +338,9 @@ async function check() {
     for (const deadline = Date.now() + 30_000; !(await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => Boolean(activeAcp(acpStore.get())))")); await new Promise((done) => setTimeout(done, 100))) assert.ok(Date.now() < deadline, `${name}: its conversation`)
     const held = await evaluate(HOLD_AT_LIMIT)
     await revealLimitAction(`${name}: the visible alternative action`)
-    assert.match(await text("[data-limit-continue]"), /^Sends at .+Use Codex now$/, `${name}: the same automatic wait`)
-    assert.equal(await evaluate("document.querySelectorAll('[data-limit-continue] button').length"), 1, `${name}: one action`)
-    assert.doesNotMatch(await text("[data-limit-continue]"), /Continue on|Not now|Resume|Send again/)
+    assert.match(await text("[data-limit-continue]"), /^Out until .+personal@example\.com is out of usage.*Continue on work/, `${name}: the same line`)
+    assert.ok(await evaluate("[...document.querySelectorAll('[data-limit-continue] button')].some((each) => each.innerText === 'Continue on work')"), `${name}: the one click to the account with room`)
+    assert.doesNotMatch(await text("[data-limit-continue]"), /Not now|Resume|Send again/)
     assert.equal(await evaluate("Number(document.querySelector('[data-usage-limit-wait]').dataset.usageLimitWait)"), held.at)
     await shoot(name, "[data-limit-continue]")
     const retained = await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => activeAcp(acpStore.get()).requests.find(request => request.id === 'held-at-limit'))")
@@ -359,7 +360,8 @@ async function check() {
     }
     await until("Boolean(document.querySelector('[data-shiver] [data-limit-notice]'))", `${name}: its notice`)
     await until("Boolean(document.querySelector('[data-limit-use]'))", `${name}: with the next place`)
-    assert.match(await text("[data-limit-notice]"), /^2 Fins wait for Cursor\. ?They go on by themselves at \w{3},? .+Continue on Codex$/, `${name}: the reset, that they go on by themselves, and the next place`)
+    assert.equal(await evaluate("Number(document.querySelector('[data-limit-count]').dataset.limitCount)"), await evaluate("document.querySelectorAll('[data-shiver] [data-limit-notice] [data-limit-fin]').length"), `${name}: the count is the rows`)
+    assert.match(await text("[data-limit-notice]"), /^Cursor is out until \w{3},? .+ · 2 Fins wait\s*They go on by themselves at the reset\.\s*Wait, all\s*Switch all to Codex.*Continue on Codex\s*Wait.*Continue on Codex\s*Wait$/, `${name}: what ran out until when, that they go on by themselves, and the click that moves them`)
     // An account's reading landing asks for the place again; the one found stays on screen while it does. The readings
     // land one by one as the desk opens, and the button went with each until the answer came back.
     assert.equal(await evaluate(`import('/src/state/accounts.ts').then(async ({ accountsStore }) => {
@@ -383,7 +385,7 @@ async function check() {
       return at
     })()`)
     await until(`document.querySelector('[data-limit-auto]')?.dataset.limitAuto === '${at}'`, `${name}: exact reset`)
-    assert.match(await text("[data-limit-notice]"), /1 Fin waits for .*It goes on by itself at/)
+    assert.match(await text("[data-limit-notice]"), /1 Fin waits\s*It goes on by itself at the reset/)
     assert.doesNotMatch(await text("[data-limit-notice]"), /Got it|Wait until|Continue on|Resume/)
     assert.equal(await evaluate("document.querySelectorAll('[data-limit-notice] button').length"), 0, `${name}: no button with nowhere to go`)
     await evaluate("document.querySelector('[data-limit-auto]').scrollIntoView({ block: 'center' }); true")
@@ -407,10 +409,10 @@ async function check() {
     await evaluate("import('/src/state/accounts.ts').then(({ accountsStore }) => { window.apexScene.shiverLimitRoom(true); const state = accountsStore.get(); accountsStore.set({ usage: { ...state.usage, 'codex:shiver-fixture': { status: 'ok', windows: [] } } }); return true })")
     await until("Boolean(document.querySelector('[data-limit-use]'))", `${name}: real alternative`)
     assert.match(await text("[data-limit-notice]"), /Continue on Codex/)
-    assert.equal(await evaluate("document.querySelectorAll('[data-limit-notice] button').length"), 1, `${name}: one recovery action`)
-    await evaluate("document.querySelector('[data-limit-use]').scrollIntoView({ block: 'center' }); true")
+    assert.equal(await evaluate("document.querySelectorAll('[data-limit-notice] button:not([data-limit-wait])').length"), 1, `${name}: one place to go, beside its Wait`)
+    // In view once the card has laid out again around its Wait: a phone's card scrolls as its notice's rows land.
+    await until("(() => { const button = document.querySelector('[data-limit-use]'); button.scrollIntoView({ block: 'center' }); const r = button.getBoundingClientRect(); return r.width > 0 && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()", `${name}: the action is visible and clickable`)
     await settle()
-    assert.ok(await evaluate("(() => { const button = document.querySelector('[data-limit-use]'); const r = button.getBoundingClientRect(); return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()"), `${name}: the action is visible and clickable`)
     await shoot(`${name}-use-other`, "[data-limit-notice]")
     const before = await evaluate("window.apexScene.responds().length")
     await evaluate("document.querySelector('[data-limit-use]').click(); true")
@@ -424,7 +426,159 @@ async function check() {
   }
   console.log("PASS: pending Shiver limits have exact reset/retry status, no dismissal with no room, and one verified move on desk and phone")
 
-  assert.deepEqual(errors.filter((message) => !/Download the React DevTools/.test(message)), [])
+  // 9. Several accounts (`docs/multiple-accounts.md`): the person's clicks, on the desk. The Thread's line opens its Wait
+  // choices; a reset no one knows is a time Mako checks again; the line before sending moves this Thread to an account
+  // with room; extra usage offers another account; the tree's notice switches all its Fins, or one; the way back.
+  {
+    // Its pictures only when asked for (`MAKO_LIMIT_UI_SHOTS`): every assertion runs in CI either way, within its time.
+    const pictures = process.env.MAKO_LIMIT_UI_SHOTS !== undefined
+    const shotOf = (name, selector) => pictures ? shoot(name, selector) : Promise.resolve()
+    const screenOf = (name) => pictures ? screen(name) : Promise.resolve()
+    await viewport(1440, 900)
+    await load(`${base}?mock&app=apex&fins=limit&runout=ask`)
+    await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "accounts: the Apex's row")
+    await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
+    await until("Boolean(document.querySelector('[data-composer]'))", "accounts: the composer")
+    await evaluate("window.apexScene.setRunning(false); true")
+    await until("Boolean(document.querySelector('[data-shiver] [data-limit-notice]'))", "accounts: the tree's notice")
+    await evaluate("window.apexScene.treeOnAccount(true)")
+    await until("Boolean(document.querySelector('[data-limit-switch-all]'))", "accounts: Switch all")
+    assert.match(await text("[data-limit-notice]"), /^personal@example\.com is out until .+ · 3 Fins wait.+Switch all to work@example\.com/, "what's out, by its account, and the click that moves every waiting Fin")
+    assert.equal(await evaluate("Number(document.querySelector('[data-limit-count]').dataset.limitCount)"), await evaluate("document.querySelectorAll('[data-limit-fin]').length"), "the count is the rows: one list for both")
+    assert.deepEqual(await rows("[data-limit-fin]"), ["Sheet motion on iPad Continue on work@example.com Wait", "Docs pass Continue on work@example.com Wait", "Icon audit Continue on work@example.com Wait"], "each Fin on its own row, to move alone or leave waiting")
+    // The notice in the Apex's Overview, with Switch all and its per-Fin rows in frame, and the whole card around it.
+    // The Overview's own card: the inspector may hold the tree's card too, out of view.
+    await evaluate("(() => { const notice = [...document.querySelectorAll('[data-limit-notice]')].find((node) => node.querySelector('[data-limit-switch-all]') && node.getClientRects().length && !node.closest('[inert]')); notice.setAttribute('data-shot', 'tree-notice'); notice.scrollIntoView({ block: 'center' }); return true })()")
+    await settle()
+    assert.ok(await evaluate("(() => { const button = document.querySelector('[data-shot=tree-notice] [data-limit-switch-all]'); const r = button.getBoundingClientRect(); return r.width > 0 && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()"), "Switch all is in view and clickable in the Overview")
+    await shotOf("accounts-tree-switch-all", "[data-shot=tree-notice]")
+    await screenOf("accounts-tree-overview")
+    // Needs you: the same click on the tree's row.
+    await evaluate("import('/src/state/inbox-view.ts').then(({ inboxView }) => { inboxView.open(); return true })")
+    await until("Boolean(document.querySelector('[data-inbox-answer=switch-all]'))", "accounts: Switch all in Needs you")
+    assert.match(await evaluate("document.querySelector('[data-inbox-answer=switch-all]').innerText"), /Switch all to work@example\.com/)
+    await evaluate("(() => { const row = document.querySelector('[data-inbox-answer=switch-all]').closest('[data-inbox-item]'); row.scrollIntoView({ block: 'center' }); row.setAttribute('data-shot', 'inbox-limit'); return true })()")
+    await shotOf("accounts-needs-you-switch-all", "[data-shot=inbox-limit]")
+    await evaluate("import('/src/state/inbox-view.ts').then(({ inboxView }) => { inboxView.close(); return true })")
+    await until("Boolean(document.querySelector('[data-limit-notice]'))", "accounts: back on the Apex")
+    // A Fin's own Wait ▾, until the reset: the host holds it there, and its row folds away.
+    const waitsBefore = await evaluate("window.apexScene.waitChoices().length")
+    await evaluate("(() => { const trigger = [...document.querySelectorAll('[data-limit-fin] [data-limit-wait]')][0]; trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true })()")
+    await until("Boolean(document.querySelector('[data-limit-wait-choice=custom]'))", "accounts: a Fin's Wait choices")
+    assert.equal(await evaluate("document.querySelectorAll('[data-limit-wait-choice=hour], [data-limit-wait-choice=morning]').length"), 0, "a reset days off: no time before it is offered")
+    await screenOf("accounts-tree-wait-menu")
+    await evaluate("document.querySelector('[data-limit-wait-choice=reset]').click(); true")
+    await until(`window.apexScene.waitChoices().length === ${waitsBefore + 1}`, "accounts: the Fin's wait reaches the host")
+    const fin = (await evaluate("window.apexScene.waitChoices()")).at(-1)
+    assert.deepEqual([fin.until, fin.choice.waits.length], [{ kind: "reset" }, 1], "one Fin, at the reset")
+    await until("document.querySelectorAll('[data-limit-fin]').length === 2", "accounts: a Fin left to wait folds away")
+    const before = await evaluate("window.apexScene.shiverContinues().length")
+    await evaluate("document.querySelector('[data-limit-switch-all]').click(); true")
+    await until(`window.apexScene.shiverContinues().length === ${before + 1}`, "accounts: Switch all reaches the host")
+    const all = (await evaluate("window.apexScene.shiverContinues()")).at(-1)
+    assert.equal(all.choice.place, "claude:account-work")
+    assert.equal(all.choice.waits.length, 2, "Switch all takes every Fin still waiting, never the one left to wait")
+    await evaluate("window.apexScene.treeOnAccount(false)")
+
+    const key = await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => activeAcp(acpStore.get()).key)")
+    const heldAt = await evaluate(HOLD_AT_LIMIT)
+    // The account's own reading names the window it hit.
+    await evaluate(`import('/src/state/accounts.ts').then(({ accountsStore }) => { const state = accountsStore.get(); const usage = state.usage['claude:default']; accountsStore.set({ usage: { ...state.usage, 'claude:default': { ...(usage ?? { status: 'ok' }), status: 'ok', windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: ${heldAt.at} }, { usedPercent: 64, windowMinutes: 10080, resetsAt: ${heldAt.at} + 3 * 86400000 }] } } }); return true })`)
+    await until("Boolean(document.querySelector('[data-limit-line=out]'))", "accounts: the Thread's line")
+    await until("document.querySelector('[data-limit-line]')?.innerText.includes('hit its 5-hour limit')", "accounts: the line names its window")
+    assert.match(await text("[data-limit-line]"), /^Out until .+ · personal@example\.com hit its 5-hour limit\s*Continue on work\s*Wait$/, "when it's back first, then the account and the window it hit, and the one click")
+    await evaluate("[...document.querySelectorAll('[data-composer-notices] [data-notice-place=front] button')].find(button => button.innerText.trim().endsWith(' more'))?.click(); true")
+    await shotOf("accounts-thread-out", "[data-limit-line]")
+    // In the narrowest composer the desk draws (a 640-wide window with its panes closed leaves it about 440 wide), the
+    // time and the click stay whole; the account's words give way.
+    await evaluate("(() => { const stack = document.querySelector('[data-limit-line]').closest('[data-composer-notices]'); stack.dataset.narrowed = stack.style.width || ' '; stack.style.width = '440px'; return true })()")
+    await settle()
+    const narrow = await evaluate("(() => { const line = document.querySelector('[data-limit-line]'); const words = line.querySelector('p'); const time = words.firstElementChild; const button = [...line.querySelectorAll('button')].find((each) => each.innerText.startsWith('Continue on')); const r = button.getBoundingClientRect(); return { time: time.innerText, timeWhole: time.getBoundingClientRect().right <= words.getBoundingClientRect().right + 1, click: r.width > 0 && r.right <= line.getBoundingClientRect().right + 1 } })()")
+    assert.ok(narrow.time.startsWith("Out until") && narrow.timeWhole, `the time is never the part cut off: ${JSON.stringify(narrow)}`)
+    assert.ok(narrow.click, `the click stays in the line: ${JSON.stringify(narrow)}`)
+    await shotOf("accounts-thread-out-narrow", "[data-limit-line]")
+    await evaluate("(() => { const stack = document.querySelector('[data-composer-notices][data-narrowed]'); stack.style.width = stack.dataset.narrowed.trim(); delete stack.dataset.narrowed; return true })()")
+    await settle()
+    await evaluate("(() => { const trigger = document.querySelector('[data-limit-line] [data-notice-menu=Wait]'); trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true })()")
+    await until("Boolean(document.querySelector('[data-notice-choice]'))", "accounts: the Wait choices")
+    assert.ok((await rows("[data-notice-choice]")).some((row) => row.startsWith("Until the reset")) && (await rows("[data-notice-choice]")).some((row) => row.startsWith("At a time")), "until the reset, or a time of the person's own")
+    await screenOf("accounts-thread-wait-menu")
+    await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true")
+    await settle()
+    await evaluate("(() => { const trigger = document.querySelector('[data-limit-line] [data-notice-menu=\\'More ways to go on\\']'); trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true })()")
+    await until("Boolean(document.querySelector('[data-notice-choice=\\'Manage accounts\\']'))", "accounts: the line's ⋯")
+    assert.deepEqual(await rows("[data-notice-choice]"), ["Try now", "Use Codex", "Switch model or harness…", "Manage accounts"], "the rest of the ways on, none of them hidden from the line it has room for")
+    await screenOf("accounts-thread-more-menu")
+    await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true")
+    await evaluate(`import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => { const state = acpStore.get(); const current = activeAcp(state); acpStore.set({ conversations: { ...state.conversations, [current.key]: { ...current, requests: current.requests.map((request) => request.id === 'held-at-limit' ? { ...request, retry: { ...request.retry, until: undefined, at: Date.now() + 15 * 60_000 } } : request) } } }); return true })`)
+    await until("Boolean(document.querySelector('[data-limit-line=checking]'))", "accounts: no reset known")
+    assert.match(await text("[data-limit-line]"), /^Out · checking again at .+ · personal@example\.com hit its 5-hour limit/, "a reset no one knows is a time Mako looks again, never a promise")
+    await shotOf("accounts-thread-checking", "[data-limit-line]")
+    await evaluate(`import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => { const state = acpStore.get(); const current = activeAcp(state); acpStore.set({ conversations: { ...state.conversations, [current.key]: { ...current, requests: current.requests.filter((request) => request.id !== 'held-at-limit') } } }); return true })`)
+    await until("!document.querySelector('[data-limit-line]')", "accounts: the line goes with the wait")
+
+    const until2 = Date.now() + 2 * 60 * 60_000
+    await evaluate(`window.apexScene.accountRoom({ account: "default", label: "personal@example.com", until: ${until2}, instead: { name: "account-work", label: "work@example.com" } })`)
+    await evaluate("import('/src/state/accounts.ts').then(({ accountsStore }) => { const state = accountsStore.get(); accountsStore.set({ usage: { ...state.usage, ['claude:room-' + crypto.randomUUID()]: { status: 'unavailable' } } }); return true })")
+    await until("Boolean(document.querySelector('[data-account-room]'))", "accounts: the line before sending")
+    assert.match(await text("[data-account-room]"), /^Out until .+ · personal@example\.com is out of usage\s*Continue on work$/, "said before a message goes, with the one click")
+    await shotOf("accounts-before-send", "[data-account-room]")
+    await evaluate("[...document.querySelectorAll('[data-account-room] button')].find((each) => each.innerText === 'Continue on work').click(); true")
+    await until("window.apexScene.switches().length === 1", "accounts: the Thread moves")
+    assert.deepEqual(await evaluate("window.apexScene.switches()"), [{ conversation: key, account: "account-work" }], "this Thread, to work, once")
+    await evaluate("window.apexScene.accountRoom(null)")
+
+    // The offer is about the account this Thread runs on, as the store lists it.
+    await evaluate("Promise.all([import('/src/state/accounts.ts'), import('/src/state/acp.ts')]).then(([{ accountsStore }, { acpStore, activeAcp }]) => { const harness = activeAcp(acpStore.get()).harness; const state = accountsStore.get(); const active = state.accounts.find((account) => account.harness === harness && account.active); accountsStore.set({ accounts: active ? state.accounts : [...state.accounts, { harness, name: 'personal', dir: '', active: true }], limitOffers: { [harness]: { harness, because: 'overage', from: { name: active?.name ?? 'personal', ...(active?.email && { email: active.email }) }, to: { name: 'account-work', email: 'work@example.com' } } } }) })")
+    await until("Boolean(document.querySelector('[data-account-limit=overage]'))", "accounts: extra usage")
+    assert.match(await text("[data-account-limit=overage]"), / is on extra usage · work@example\.com has room.*Continue on work@example\.com/, "extra usage offers the account with room")
+    await shotOf("accounts-overage", "[data-account-limit=overage]")
+    await evaluate("import('/src/state/accounts.ts').then(({ accountsStore }) => accountsStore.set({ limitOffers: {} }))")
+
+    await evaluate(`window.apexScene.limitBack(${JSON.stringify(key)}, "personal", Date.now() - 1_000)`)
+    await evaluate("window.apexScene.setRunning(true); true")
+    await settle()
+    await evaluate("window.apexScene.setRunning(false); true")
+    await until("Boolean(document.querySelector('[data-limit-back]'))", "accounts: the way back")
+    assert.match(await text("[data-limit-back]"), /^personal has room again.*Back to personal$/)
+    await shotOf("accounts-back", "[data-limit-back]")
+
+    for (const [label, detail] of [["Continued on work@example.com", "you chose it when personal@example.com hit its 5-hour limit"], ["Running on work@example.com", "you moved it from personal@example.com"], ["Back on personal@example.com", "you moved it back: it has room again"], ["Started a new session on work@example.com with this conversation", "personal@example.com's history couldn't continue there"]])
+      await evaluate(`window.apexScene.note(${JSON.stringify(key)}, ${JSON.stringify(label)}, ${JSON.stringify(detail)})`)
+    await until("document.querySelectorAll('[data-event^=\"Back on\"], [data-event^=\"Continued on\"]').length >= 2", "accounts: the Thread's lines")
+    await evaluate(`(() => { ${BRING_UP} bringUp(document.querySelector('[data-event^="Continued on"]')); return true })()`)
+    await screenOf("accounts-transcript-lines")
+    // The model picker says the account in use, and its accounts table every account's room and health.
+    await evaluate("import('/src/state/accounts.ts').then(async ({ accounts }) => { await accounts.reload(); return true })")
+    await until("Boolean(document.querySelector('[data-picker-account]'))", "accounts: the picker's account")
+    await evaluate("(() => { const trigger = document.querySelector('[data-model-picker]'); trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true })()")
+    await until("Boolean(document.querySelector('[data-account-picker]'))", "accounts: the picker's Account row")
+    await evaluate("(() => { const row = document.querySelector('[data-account-picker]'); row.focus(); row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return true })()")
+    await until("document.querySelectorAll('[data-accounts-table] [data-account-row]').length >= 2", "accounts: the accounts table")
+    assert.ok(await evaluate("Boolean(document.querySelector('[data-accounts-table] [data-account-in-use]'))"), "the account in use is marked")
+    assert.ok(await evaluate("Boolean(document.querySelector('[data-accounts-table] [data-account-health=signed-out]'))"), "a signed-out account says so, with Sign in again")
+    const table = await rows("[data-accounts-table] [data-account-row]")
+    assert.ok(table.some((row) => /^work@example\.com · Team Sign in again/.test(row)), `each account as the person knows it, a signed-out one with its one action: ${JSON.stringify(table)}`)
+    assert.ok(table.some((row) => /^team@example\.com · Enterprise \d+% left · resets /.test(row)), `every row with its room and its reset: ${JSON.stringify(table)}`)
+    assert.ok(!table.some((row) => /account-(work|team)/.test(row)), "no random account id shows")
+    await screenOf("accounts-picker-table")
+    await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true")
+    await settle()
+    // The composer's meter says the account and its windows.
+    if (await evaluate("Boolean(document.querySelector('[data-context-meter]'))")) {
+      await evaluate("document.querySelector('[data-context-meter]').click(); true")
+      await until("Boolean(document.querySelector('[data-usage-details]'))", "accounts: the meter's popover")
+      await until("Boolean(document.querySelector('[data-account-windows]'))", "accounts: the account's windows in the meter")
+      assert.ok((await rows("[data-account-window]")).length >= 2, "its 5-hour and weekly windows")
+      await shotOf("accounts-meter", "[data-usage-details]")
+      await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true")
+    }
+    console.log("PASS: several accounts: the tree's Switch all and per-Fin rows, the Thread's line and its Wait choices, a reset no one knows, the line before sending, extra usage, the way back and the Thread's lines")
+  }
+
+  // A ResizeObserver whose loop the browser defers to the next frame is its notice, not the page's error.
+  const failures = errors.filter((message) => !/Download the React DevTools|ResizeObserver loop completed with undelivered notifications/.test(message))
+  assert.deepEqual(failures, [], JSON.stringify(failures))
   console.log("Limit notice UI: passed")
   app.exit(0)
 }

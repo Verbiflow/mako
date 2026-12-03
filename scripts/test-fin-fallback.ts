@@ -82,9 +82,10 @@ function harness(name: string, patch: Partial<Harness> = {}): Harness {
   const now = Date.UTC(2026, 10, 4, 20)
   const until = now + 2 * 3_600_000
   const at = resetWords(until, now)
-  assert.equal(movedLine({ step: { why: "account", harness: "claude", account: "work", label: "work" }, from: { harness: "claude", account: "personal" }, until }, label, now), `Moved to Claude (work): personal is at its limit until ${at}`)
-  assert.equal(movedLine({ step: { why: "connection", harness: "opencode", connection: "router", connectionName: "Router", model: "m" }, from: { harness: "opencode" } }, label, now), "Moved to Router on Opencode: Opencode's account is at its limit")
-  assert.equal(movedLine({ step: { why: "harness", harness: "codex" }, from: { harness: "claude", account: "work" }, until }, label, now), `Moved to Codex: Claude (work) is at its limit until ${at}`)
+  assert.equal(movedLine({ step: { why: "account", harness: "claude", account: "work", label: "work" }, from: { harness: "claude", account: "personal" }, until }, label, now), `Continued on work: you chose it when personal ran out, until ${at}`, "another account of the harness by the account alone, and who chose it")
+  assert.equal(movedLine({ step: { why: "account", harness: "claude", account: "work", label: "work" }, from: { harness: "claude", account: "personal" }, until, window: "5-hour limit" }, label, now), "Continued on work: you chose it when personal hit its 5-hour limit", "the window, where its reading named it")
+  assert.equal(movedLine({ step: { why: "connection", harness: "opencode", connection: "router", connectionName: "Router", model: "m" }, from: { harness: "opencode" } }, label, now), "Continued on Router on Opencode: you chose it when Opencode's account ran out")
+  assert.equal(movedLine({ step: { why: "harness", harness: "codex" }, from: { harness: "claude", account: "work" }, until }, label, now), `Continued on Codex: you chose it when Claude (work) ran out, until ${at}`)
   console.log("order: accounts, connections, harnesses, access, visits and the switch")
 }
 
@@ -258,23 +259,23 @@ try {
     const finLaunches = r.world.launches.filter((launch) => launch.conversation === r.fin() || launch.harness === "codex")
     assert.deepEqual(finLaunches.slice(0, 2).map((launch) => [launch.harness, launch.account, launch.resume]), [["claude", "personal", undefined], ["claude", "work", `native-${r.fin()}`]], "the same native session resumed on the next account")
     assert.deepEqual(finLaunches[2] && [finLaunches[2].harness, finLaunches[2].resume], ["codex", undefined], "a new Codex session for the hand-off")
-    const line = `Moved to Codex: Claude (work) is at its limit until ${resetWords(RESET, clock())}`
+    const line = `Continued on Codex: you chose it when Claude (work) ran out, until ${resetWords(RESET, clock())}`
     assert.deepEqual(edgeOf(r).tuned?.rerouted?.to, { why: "harness", harness: "codex" })
     assert.equal(r.world.agents.roster(r.apex.conversation)[0]!.child!.moved, line)
-    assert.ok(noted(r, "Switched to work") && noted(r, "Moved to Codex"), "each move is a line in its transcript")
+    assert.ok(noted(r, "Continued on work") && noted(r, "Continued on Codex"), "each move is a line in its transcript")
     // And in its Apex's, where the person reads the Shiver: the Fin's name, where it went, and why under it.
     const apexLines = (r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).flatMap((block) => (block.type === "event" ? [[block.label, block.detail]] : []))
     const title = r.world.store.thread(edgeOf(r).child)?.title ?? edgeOf(r).name
-    assert.deepEqual(apexLines.filter(([label]) => label?.startsWith(`${title} moved to`) || label?.startsWith(`${title} switched to`)), [
-      [`${title} switched to work`, `personal is out until ${resetWords(RESET, clock())}`],
-      [`${title} moved to Codex`, `Claude (work) is at its limit until ${resetWords(RESET, clock())}`],
+    assert.deepEqual(apexLines.filter(([label]) => label?.startsWith(`${title} continued on`)), [
+      [`${title} continued on work`, `you chose it when personal ran out, until ${resetWords(RESET, clock())}`],
+      [`${title} continued on Codex`, `you chose it when Claude (work) ran out, until ${resetWords(RESET, clock())}`],
     ], `each move is a line in its Apex's transcript too: ${JSON.stringify(apexLines)}`)
     const thread = edgeOf(r).child
     assert.deepEqual(r.world.store.reportsOf(thread, 0).map((report) => [report.status, report.summary]), [["done", "Labelled all 120."]], "one report, the turn that finished the work: no failure for a limit it moved past")
     await until("its Apex to hear", () => r.wakes.length === 1)
     assert.ok(r.wakes[0]!.includes('"labels" (Codex)'), `it's named for the harness it's on: ${r.wakes[0]!.slice(0, 200)}`)
-    assert.ok(r.wakes[0]!.includes(`"labels" switched to work: personal is out until`), r.wakes[0])
-    assert.ok(r.wakes[0]!.includes(`"labels" moved to Codex: Claude (work) is at its limit`), r.wakes[0])
+    assert.ok(r.wakes[0]!.includes(`"labels" continued on work: you chose it when personal ran out`), r.wakes[0])
+    assert.ok(r.wakes[0]!.includes(`"labels" continued on Codex: you chose it when Claude (work) ran out`), r.wakes[0])
     assert.equal(r.wakes.length, 1, "the moves never woke the Apex by themselves")
     await r.world.close()
   }
@@ -467,7 +468,7 @@ try {
     const tree = r.world.store.journalPlacement(apex)!.thread
     assert.equal(r.world.store.limitNotices().filter(({ root }) => root === tree).length, 1, "one notice for the tree")
     const events = (r.world.live.snapshot(apex)?.blocks ?? []).flatMap((block) => (block.type === "event" ? [block.label] : []))
-    assert.ok(events.includes("Moved to Codex"), `the Apex's move is its own line: ${JSON.stringify(events)}`)
+    assert.ok(events.includes("Continued on Codex"), `the Apex's move is its own line: ${JSON.stringify(events)}`)
     await r.world.close()
   }
   console.log("one episode, one notice: a reset read to the second and to the millisecond is the same reset")
@@ -582,7 +583,7 @@ try {
     const places = await r.world.agents.limitPlaces(r.apex.conversation, notice.id)
     assert.equal(places?.waits?.length, 2, "both Fins wait on it")
     assert.ok(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), { notice: notice.id, place: "codex", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }), "Switch all")
-    await until("both on Codex", () => r.world.agents.roster(r.apex.conversation).every((agent) => /^Moved to Codex/.test(agent.child?.moved ?? "")), 12_000)
+    await until("both on Codex", () => r.world.agents.roster(r.apex.conversation).every((agent) => /^Continued on Codex/.test(agent.child?.moved ?? "")), 12_000)
     for (const agent of r.world.agents.roster(r.apex.conversation))
       assert.notEqual(agent.child?.state?.kind === "ended" ? agent.child.state.outcome : undefined, "failed", "never failed")
     await until("the notice put away", () => r.world.agents.roster(r.apex.conversation).every((agent) => !agent.child?.limitNotice))
@@ -809,7 +810,7 @@ try {
     held.claude[0]!.spentUntil = RESET
     spent()
     const waiting = () => r.world.live.snapshot(apex)!.requests.find((request) => request.digest && (request.status === "queued" || request.status === "held"))
-    const MOVED_LINE = '"labels" moved to Codex'
+    const MOVED_LINE = '"labels" continued on Codex'
     await until("the digest", () => Boolean(waiting()?.text.includes(MOVED_LINE)))
     const first = waiting()!
     const second = await r.world.agents.start(r.caller, { brief: { objective: "A second result" }, harness: "codex", name: "second", clientKey: "second", cwd: r.world.root })
@@ -870,7 +871,7 @@ try {
     await until("the Apex at work", () => r.world.live.session(apex)?.status === "running")
     held.claude[0]!.spentUntil = RESET
     spent()
-    const MOVED_LINE = '"labels" moved to Codex'
+    const MOVED_LINE = '"labels" continued on Codex'
     const waiting = () => r.world.live.snapshot(apex)!.requests.find((request) => request.digest && (request.status === "queued" || request.status === "held"))
     await until("the digest", () => Boolean(waiting()?.text.includes(MOVED_LINE)))
     r.world.release(apex)
@@ -1084,7 +1085,7 @@ try {
     assert.equal(midRun.finTurns().length, 1, "no continuation")
     assert.deepEqual(midRun.world.launches.filter((launch) => launch.conversation === midRun.fin()).map((launch) => launch.account), ["personal"], "no other launch")
     assert.equal(edgeOf(midRun).tuned?.rerouted, undefined)
-    assert.equal(noted(midRun, "Switched to work"), false)
+    assert.equal(noted(midRun, "Continued on work"), false)
     await midRun.world.close()
   }
   console.log("wait: a start on an account at its limit holds where it was asked, and an established turn waits in place")

@@ -133,8 +133,8 @@ const CHILDREN: ChildFixture[] = ([
 ] satisfies ChildFixture[]).map((fixture): ChildFixture => (QUIET_APEX ? { ...fixture, state: { kind: "ended", outcome: "done", reason: "Finished, with its PR on your branch." } } : DECISIONS_SCENE && DECIDED.has(fixture.name) ? { ...fixture, state: DECIDED.get(fixture.name)! } : QUIET_SCENE && fixture.name === "outbox" ? { ...fixture, state: QUIET_STATE } : OVERVIEW_STATES.has(fixture.name) ? { ...fixture, state: OVERVIEW_STATES.get(fixture.name)! } : fixture)).concat(PLACED_SCENE ? [PLACED_FIXTURE] : [])
 
 /**
- * `&fins=limit`: the tree on 2026-11-05, as the host says it under continue. Cursor ran out: three of its Fins moved to
- * Claude Code, one had nowhere to go and stopped with its work unfinished. The Apex's transcript says it in one line,
+ * `&fins=limit`: the tree on 2026-11-05 once the person had clicked: Cursor ran out, they continued three of its Fins on
+ * Claude Code, and one had nowhere to go and stopped with its work unfinished. The Apex's transcript says it in one line,
  * and nothing asks the person. Its Apex moved a Fin itself too (`agents_move`): once refused, then moved.
  * `&runout=wait` (or ask): the same tree with the person's wait. Two Fins wait for Cursor's reset, and the first carries
  * the tree's one notice, with the reset and the next place.
@@ -149,10 +149,10 @@ const LIMIT_WAITS = LIMIT_SCENE && ["wait", "ask"].includes(new URLSearchParams(
 /** `&shiver=moves`: the Shiver changed outside the Apex's turns, said as lines in its transcript (`membershipLine`). */
 const MOVES_SCENE = new URLSearchParams(globalThis.location?.search).get("shiver") === "moves"
 const LIMIT_UNTIL = "Sun 12:00 AM PST"
-const LIMIT_MOVED = `Moved to Claude Code: Cursor is at its limit until ${LIMIT_UNTIL}`
+const LIMIT_MOVED = `Continued on Claude Code: you chose it when Cursor ran out, until ${LIMIT_UNTIL}`
 const LIMIT_OUT = `Out of accounts until ${LIMIT_UNTIL}: Cursor and Claude Code (work)`
 const LIMIT_RAN = `Cursor ran out until ${LIMIT_UNTIL}`
-const LIMIT_DID = LIMIT_WAITS ? "2 Fins wait for the reset." : "3 Fins moved to Claude Code. 1 Fin has nowhere to go. 7 reports are waiting for their Apex."
+const LIMIT_DID = LIMIT_WAITS ? "2 Fins wait for the reset." : "You continued 3 Fins on Claude Code. 1 Fin has nowhere to go. 7 reports are waiting for their Apex."
 /** Sunday's midnight, three days on: the reset the waiting Fins go on at by themselves. */
 const LIMIT_RESET = Date.now() + 3 * 24 * 60 * 60_000
 const LIMIT_NOTICE = { id: "limit:cursor::1793923200000", harness: "cursor", line: `${LIMIT_RAN}. ${LIMIT_DID}`, waiting: { count: 2, at: LIMIT_RESET, resets: true, version: "1ead1ead-7a00-4000-8000-000000000001" } }
@@ -248,12 +248,12 @@ const RULES = new Map<string, { n?: number; when: string }>([
   ["haptics", { when: "No rule fit" }],
 ])
 /** A Fin whose Claude account ran out mid-turn and went on in the same session on the person's next one. */
-const MOVED = new Map<string, FinRerouted>([["composer-chips", movedTo({ why: "account", harness: "claude", account: "work", label: "work" }, "personal")]])
+const MOVED = new Map<string, FinRerouted>([["composer-chips", movedTo({ why: "account", harness: "claude", account: "account-work", label: "work@example.com" }, "personal@example.com")]])
 function movedTo(step: FallbackStep, account: string): FinRerouted {
   const now = Date.now()
   const until = now + 40 * 60_000
   // As the host words a harness, before a window has read the harnesses' names.
-  const line = movedLine({ step, from: { harness: step.harness, account }, until }, (harness) => (harness === "claude" ? "Claude Code" : harnessLabel(harness)), now)
+  const line = movedLine({ step, from: { harness: step.harness, account }, until, window: "5-hour limit" }, (harness) => (harness === "claude" ? "Claude Code" : harnessLabel(harness)), now)
   return { from: step.harness, account, until, to: step, at: now - 4 * 60_000, line }
 }
 const PASSED_OVER = new Map([["token-refresh", "Your Fins default for Grok, grok-4.6-mini, isn't listed by Grok anymore: it runs on Grok 4.7 instead."]])
@@ -622,7 +622,7 @@ export function apexSnapshot(): LiveSnapshot {
       ...(LIMIT_SCENE ? [{ type: "event" as const, label: LIMIT_RAN, detail: LIMIT_DID }, ...(LIMIT_WAITS ? [] : APEX_MOVES)] : []),
       ...(MOVES_SCENE
         ? [
-            { type: "event" as const, ...membershipLine({ kind: "moved", fin: "Composer chips on iPad", to: "Moved to Claude Code (work)", why: "personal is at its limit until 12:31 AM" }) },
+            { type: "event" as const, ...membershipLine({ kind: "moved", fin: "Composer chips on iPad", to: "Continued on work@example.com", why: "you chose it when personal@example.com hit its 5-hour limit" }) },
             { type: "event" as const, ...membershipLine({ kind: "stopped", fin: "Haptics audit" }) },
           ]
         : []),

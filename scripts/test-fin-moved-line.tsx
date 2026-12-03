@@ -7,7 +7,7 @@ import { FinMovedLine } from "@/components/inspector/fin-moved-line"
 /** A Fin's moved line (`npm run test:fin-fallback`): whole on a phone, and only when it moved. */
 
 const OUT = "Out of accounts until 3:10 PM PST: personal and work"
-const MOVED = "Moved to Claude (work): personal is at its limit until 3:10 PM PST"
+const MOVED = "Continued on work@example.com: you chose it when personal@example.com hit its 5-hour limit"
 
 function fin(moved: string, state: NonNullable<NativeAgent["child"]>["state"]): NativeAgent {
   return { nativeId: "fin", title: "Labels", work: "agent", state: { kind: "working" }, bindingId: "children", provider: "claude", observedAt: 0, child: { thread: "11111111-1111-4111-8111-111111111111", name: "labels", origin: "started", moved, ...(state && { state }) } }
@@ -15,7 +15,7 @@ function fin(moved: string, state: NonNullable<NativeAgent["child"]>["state"]): 
 
 const shown = renderToStaticMarkup(<FinMovedLine agent={fin(MOVED, { kind: "working" })} />)
 assert.match(shown, /data-fin-moved/)
-assert.match(shown, /Moved to Claude \(work\): personal is at its limit until 3:10 PM PST/)
+assert.match(shown, /Continued on work@example\.com: you chose it when personal@example\.com hit its 5-hour limit/)
 assert.match(shown, /line-clamp-2/, "a phone reads its reason whole")
 assert.doesNotMatch(shown, /truncate/, "and it isn't cut to a line")
 // The host says a Fin's stop in its reason and in `moved`: it didn't move, so the row says it once.

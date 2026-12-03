@@ -45,6 +45,7 @@ export type EventGlyph =
   | "hook"
   | "key"
   | "limit"
+  | "account"
   | "retry"
   | "notice"
   | "warning"
@@ -146,11 +147,19 @@ const LABEL_GLYPHS: ReadonlyMap<string, EventGlyph> = new Map([
   ["Sign-in required", "key"],
 ])
 
+/**
+ * The lines a Thread keeps of where it runs (`docs/multiple-accounts.md`): "Switched to work" at a limit, "Running on
+ * work" when the person moved it, "Back on personal", a harness's "Moved to Codex", and "Started a new session on work
+ * with this conversation" when another account's history was refused and handed over instead.
+ */
+const ACCOUNT_LINES = ["Continued on ", "Switched to ", "Running on ", "Back on ", "Moved to ", "Started a new session on "] as const
+
 function glyphOf(note: TranscriptEvent): EventGlyph {
   const known = LABEL_GLYPHS.get(note.label)
   if (known) return known
   if (note.label.endsWith(" plugin didn't load")) return "plugin"
   if (note.label.startsWith(WAITED_UNTIL)) return "limit"
+  if (ACCOUNT_LINES.some((start) => note.label.startsWith(start))) return "account"
   return note.tone ?? "notice"
 }
 
@@ -167,7 +176,7 @@ export function limitFailure(note: Pick<TranscriptEvent, "label" | "detail">): b
  * wait for its reset ended.
  */
 function saysMove(note: Pick<TranscriptEvent, "label">): boolean {
-  return note.label.startsWith("Moved to ") || note.label.startsWith(WAITED_UNTIL) || / ran out( until |$)/.test(note.label)
+  return note.label.startsWith("Moved to ") || note.label.startsWith("Continued on ") || note.label.startsWith("Switched to ") || note.label.startsWith(WAITED_UNTIL) || / ran out( until |$)/.test(note.label)
 }
 
 /** The notes of an exchange that stand, given the notes of the one after it: a limit's gives way to a line saying what came of it. */

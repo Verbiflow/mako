@@ -1,4 +1,4 @@
-import { bindingWindow, windowsAt } from "@mako/host/contracts/account-usage"
+import { bindingWindow, resetWords, windowsAt } from "@mako/host/contracts/account-usage"
 import { LIST_PRICE_TABLE, listPrice, priceTier, type PriceTier } from "@mako/host/contracts/model-prices"
 import { formatUsd } from "@mako/sessions/amounts"
 import type { AccountUsage, UsageWindow } from "@/lib/types"
@@ -43,11 +43,9 @@ export function accountQuota(usage: AccountUsage | undefined, now: number): Mode
   return { kind: "left", percent: Math.max(0, Math.round(100 - window.usedPercent)), window }
 }
 
-/** "3:10 PM", or "Wed 3:10 PM" past today: when a spent window gives its room back, short enough for a row. */
+/** "3:10 PM PST", or "Wed 3:10 PM PST" past today: when a spent window gives its room back, as every surface says it. */
 function untilWords(until: number, now: number): string {
-  const time = new Date(until).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-  if (new Date(until).toDateString() === new Date(now).toDateString()) return time
-  return `${new Date(until).toLocaleDateString(undefined, { weekday: "short" })} ${time}`
+  return resetWords(until, now)
 }
 
 /** A quota as a row says it, and its tip. */

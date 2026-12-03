@@ -1,7 +1,8 @@
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
 import { mockBoard, mockPullDetail } from "@/dev/mock-board"
-import type { LimitNoticeChoice, LimitWaitChoice, LimitWaitUntil } from "@mako/host/contracts/agents"
+import type { AccountRoom, LimitNoticeChoice, LimitWaitChoice, LimitWaitUntil } from "@mako/host/contracts/agents"
+import type { CooldownReading } from "@mako/host/contracts/limit-cooldown"
 import { fixtureHarnesses } from "./harness-fixtures"
 import type { ToolStep } from "@mako/host/contracts/tool-steps"
 import type { HarnessUpdateInfo, HarnessUpdates } from "@mako/host/contracts/harness-updates"
@@ -516,6 +517,12 @@ export function installMockBridge() {
   const shiverContinueCalls: { conversation: string; request: string; choice: LimitNoticeChoice }[] = []
   const waitUntilCalls: { conversation: string; request: string; until: LimitWaitUntil; choice: LimitWaitChoice }[] = []
   let shiverLimitRoom = true
+  /** Multiple accounts' scenes (`docs/multiple-accounts.md`): the line before sending, the tree's accounts, the clicks. */
+  let mockRoom: AccountRoom | null = null
+  /** What each account's limits hold it to, as a scene sets it (`accountCooldowns`). */
+  const mockCooldowns = new Map<string, { model?: string; reading: CooldownReading }[]>()
+  let treeOnAccount = false
+  const switchCalls: { conversation: string; account: string }[] = []
   /** A Thread a limit moved, offered back at its reset (`agentsBackPlace`), as a test sets it. */
   const mockBacks = new Map<string, { label: string; at: number }>()
   const backCalls: string[] = []
@@ -714,6 +721,24 @@ export function installMockBridge() {
         emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: APEX_CONVERSATION, revision: next.revision, updates: [], control })) })
       },
       continues: () => [...continueCalls],
+      /** What the line before sending reads: an account out until `until`, and one with room. */
+      accountRoom(room: AccountRoom | null) {
+        mockRoom = room
+        return true
+      },
+      /** A tree's limit offers another account of its harness ("work") before the next harness, with three Fins waiting. */
+      treeOnAccount(value: boolean) {
+        treeOnAccount = value
+        // The notice's count is the host's list of waits, the three the places name (`noticeWaits`).
+        setChildren((liveSnapshots.get(APEX_CONVERSATION)?.nativeAgents?.agents ?? []).map(agent => ({ ...agent, ...(agent.child && { child: { ...agent.child, ...(agent.child.limitNotice?.waiting && { limitNotice: { ...agent.child.limitNotice, waiting: { ...agent.child.limitNotice.waiting, count: value ? 3 : 2 } } }) } }) })))
+        return true
+      },
+      switches: () => [...switchCalls],
+      /** An account held by its limits, as the host's cooldown reads it; empty readings let it go. */
+      cooldown(harness: string, name: string, readings: { model?: string; reading: CooldownReading }[]) {
+        mockCooldowns.set(`${harness}:${name}`, readings)
+        return true
+      },
       /** A limit moved `conversation`; its plan resets at `at`, and the person chose wait or ask. */
       limitBack(conversation: string, label: string, at: number) {
         mockBacks.set(conversation, { label, at })
@@ -2282,6 +2307,7 @@ export function installMockBridge() {
           harness: "claude",
           name: "account-work",
           email: "work@example.com",
+          plan: "team",
           dir: "~/.mako/accounts/claude/account-work",
           active: false,
           source: "mako",
@@ -2479,6 +2505,7 @@ export function installMockBridge() {
       return "reset"
     },
     accountUsagePlaces: async () => mockAccountUsage(Date.now()),
+    accountCooldowns: async (harness: string, name: string) => mockCooldowns.get(`${harness}:${name}`) ?? [],
     accountUsage: async (harness: string, name: string): Promise<AccountUsage> => {
       // Each provider answers at its own pace; Grok starts a process to ask.
       await new Promise((resolve) => setTimeout(resolve, harness === "grok" ? 1_400 : 350))
@@ -2496,6 +2523,14 @@ export function installMockBridge() {
             { usedPercent: 81, windowMinutes: 10_080, resetsAt: now + 3 * day, scope: "Opus" },
           ],
           balances: [{ label: "Extra usage", remaining: 37.6, total: 50, unit: "usd" }],
+        },
+        "claude:account-team": {
+          status: "ok",
+          plan: "enterprise",
+          windows: [
+            { usedPercent: 12, windowMinutes: 300, resetsAt: now + 3 * hour + 40 * 60_000 },
+            { usedPercent: 44, windowMinutes: 10_080, resetsAt: now + 2 * day },
+          ],
         },
         "claude:account-work": mockRenewed.has("claude:account-work")
           ? {
@@ -3055,6 +3090,8 @@ export function installMockBridge() {
               return { ...request, status: request.signIn ? "held" : "queued", wake: undefined }
             case "remove":
               return { ...request, status: "canceled", signIn: undefined }
+            case "at":
+              return request.retry ? { ...request, retry: { ...request.retry, at: Math.max(input.change.at, request.retry.until ?? 0) } } : request.wake ? { ...request, wake: { ...request.wake, at: input.change.at } } : request
           }
         }),
       }
@@ -4017,14 +4054,30 @@ export function installMockBridge() {
       const agent = liveSnapshots.get(conversation)?.nativeAgents?.agents.find(agent => agent.child?.limitNotice?.id === notice && agent.child.limitNotice.waiting)
       return shiverLimitRoom && agent?.child ? { label: "Codex", harness: "codex", choice: { notice, place: "codex", waits: [{ thread: agent.child.thread, request: agent.child.limitNotice!.waiting!.version ?? shiverWait }] } } : null
     },
-    // The host's places from a limit, as the mock's one alternative (Codex) says them; the desk's limit work fills these in.
+    // The host's places from a limit: a Thread's own account "personal" is out, "work" has room, then Codex; a tree's
+    // the one place its notice finds (Codex), or "work" first and three Fins waiting in the accounts scene.
     agentsLimitPlaces: async (conversation: string, notice?: string) => {
+      const harness = liveSnapshots.get(conversation)?.session.harness ?? "claude"
+      const work = { place: `${harness}:account-work`, label: "work@example.com", why: "account" as const, harness, account: "account-work" }
+      const codex = { place: "codex", label: "Codex", why: "harness" as const, harness: "codex" }
+      if (!notice) return { harness, from: "personal@example.com", places: [work, codex] }
       const next = await window.mako!.agentsNextPlace(conversation, notice)
-      return next ? { harness: "claude", places: [{ place: next.harness, label: next.label, why: "harness" as const, harness: next.harness }], ...(next.choice && { waits: next.choice.waits.map(wait => ({ ...wait, name: "Fin" })) }) } : null
+      if (!next?.choice) return null
+      // As the host lists them (`noticeWaits`): every Fin its notice counts, the first the one it's on.
+      const agents = liveSnapshots.get(conversation)?.nativeAgents?.agents ?? []
+      const carrier = agents.find(agent => agent.child?.limitNotice?.id === notice)
+      const others = agents.filter(agent => agent !== carrier && agent.child && agent.provider === carrier?.provider && agent.child.state?.kind === "idle")
+      const count = carrier?.child?.limitNotice?.waiting?.count ?? 1
+      const waits = [
+        ...next.choice.waits.map(wait => ({ ...wait, name: carrier?.title ?? "Sheet motion" })),
+        ...others.slice(0, Math.max(0, count - 1)).map((agent, index) => ({ thread: agent.child!.thread, request: `1ead1ead-0000-4000-8000-0000000000d${index}`, name: agent.title })),
+      ]
+      if (!treeOnAccount) return { harness, places: [{ place: next.harness, label: next.label, why: "harness" as const, harness: next.harness }], waits }
+      return { harness, from: "personal@example.com", places: [work, codex], waits: [...waits.slice(0, 1), { thread: "1ead1ead-0000-4000-8000-0000000000f2", request: "1ead1ead-0000-4000-8000-0000000000e2", name: "Docs pass" }, { thread: "1ead1ead-0000-4000-8000-0000000000f3", request: "1ead1ead-0000-4000-8000-0000000000e3", name: "Icon audit" }] }
     },
     agentsContinueAt: async (conversation: string) => { continueCalls.push(conversation); return true },
-    agentsSwitchAccount: async () => true,
-    agentsAccountRoom: async () => null,
+    agentsSwitchAccount: async (conversation: string, _id: string, account: string) => { switchCalls.push({ conversation, account }); return true },
+    agentsAccountRoom: async () => mockRoom,
     agentsBackPlace: async (conversation: string) => mockBacks.get(conversation) ?? null,
     agentsGoBack: async (conversation: string) => {
       const back = mockBacks.get(conversation)

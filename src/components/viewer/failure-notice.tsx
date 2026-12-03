@@ -1,13 +1,13 @@
 import { recoveryGlyph } from "@/components/transcript/recovery-glyph"
 import type { ComposerNotice, ComposerNoticeAction } from "@/extend/notices"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
-import { activeLiveAcp, useAcp } from "@/state/acp"
+import { acp, activeLiveAcp, useAcp } from "@/state/acp"
 import { holdUntil } from "@/state/acp-queue"
 import { failureKey, revealFailure, useFailureVisibility } from "@/state/failure-visibility"
 import { useLimitReset } from "@/state/limit-reset"
 import { prefsStore, setPref, usePrefs } from "@/state/prefs"
 import { endsOnFailureRow, turnWords } from "@/state/prompt-delivery"
-import { requestRecovery } from "@/state/request-recovery"
+import { recoveryLabel, requestRecovery } from "@/state/request-recovery"
 import { usageLimitSources } from "@/state/usage-limit-wait"
 import { shallowEqual } from "@/state/store"
 
@@ -50,6 +50,8 @@ export function useFailureNotice(): ComposerNotice | null {
     const at = recovery.primary.at
     actions.push({ label: recovery.primary.label, primary: true, onClick: () => void holdUntil(live.key, latest.id, at) })
   }
+  if (recovery.primary?.kind === "history")
+    actions.push({ label: recoveryLabel(recovery.primary), primary: true, title: "A new session of this harness takes the conversation, here in this Thread", onClick: () => void acp.continueWithHistory(live.key, latest.id) })
   const glyph = recoveryGlyph(recovery)
   const Glyph = glyph.icon
   // Which message: its words, since an earlier one may say the same thing on screen.

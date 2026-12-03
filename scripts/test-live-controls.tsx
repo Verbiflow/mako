@@ -670,7 +670,7 @@ conversation.requests = [...conversation.requests, {id:"quit-unsent",text:"Cut s
 publish()
 const classified = renderToStaticMarkup(<FailureRow conversationId={id} request={conversation.requests.find((request) => request.id === "rejected")!} />)
 assert.match(classified, /Session history was rejected/)
-assert.match(classified, /data-recovery-primary="fresh"[^>]*>Use in new thread</, "a history the model refuses is escaped only by a new thread")
+assert.match(classified, /data-recovery-primary="history"[^>]*>Continue with history</, "a history the model refuses goes on in a new session with the conversation, here in this Thread")
 assert.doesNotMatch(classified, /Send again/)
 assert.doesNotMatch(classified, /encrypted_content was not issued/, "the provider's words wait behind Details, mounted when opened")
 assert.deepEqual(recoverableRequests(conversation).map(request => request.id), ["unsent", "failed", "rejected", "quit-unsent"])

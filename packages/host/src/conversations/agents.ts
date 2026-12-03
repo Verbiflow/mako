@@ -14,7 +14,7 @@ import type { AgentToolRole, WaitSubscription } from "../contracts/agent-tools.j
 import type { Waiting } from "../contracts/notifications.js"
 import { finMovedText, finResumedText, worktreeRemadeText, worktreeRemadeWords } from "../contracts/resume-account.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
-import { episodeId, isLimitAsk, limitNoticeLine, limitNoticeWords, movedWords, placeKey, sameReset, stepKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackStep, type FinMove, type MovedWords } from "../contracts/fin-fallback.js"
+import { CONTINUED_ON, episodeId, isLimitAsk, limitNoticeLine, limitNoticeWords, movedWords, placeKey, sameReset, stepKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackStep, type FinMove, type MovedWords } from "../contracts/fin-fallback.js"
 import { errorMessage } from "../base/error-message.js"
 import { insideOf, under, within } from "../base/path-style.js"
 import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } from "../contracts/fin-overlap.js"
@@ -6079,7 +6079,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const step = order.steps.find(step => stepKey(step) === chosen.place)
       if (!step || !chosen.valid()) return
       const move: FinMove = { step, from: { harness, ...(from && { account: from.label }) }, ...(until !== undefined && { until }) }
-      const where = movedWords(move, label, now).to.replace(/^Moved to /, "")
+      const where = movedWords(move, label, now).to.slice(CONTINUED_ON.length)
       const words = switchedWords(move, label, now)
       const line = `${words.to}: ${words.why}`
       // The person's click: theirs, as any move they make is.
@@ -6338,7 +6338,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       places: order.steps.map(step => {
         const move: FinMove = { step, from: { harness: session.harness, ...(from && { account: from.label }) }, ...(until !== undefined && { until }) }
         return {
-          step, label: movedWords(move, label, now).to.replace(/^Moved to /, ""), words: switchedWords(move, label, now),
+          step, label: movedWords(move, label, now).to.slice(CONTINUED_ON.length), words: switchedWords(move, label, now),
           back: { harness: session.harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }), words: backWords(step, session.harness, from, label), to: stepKey(step), until: until ?? now },
           target: () => this.targetOf(step, apex, tier, session.cwd),
         }
@@ -6405,7 +6405,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   /**
    * The person's click on a Thread held by a limit: "Continue on work", or another of the places `limitPlaces` lists
    * (`place`, a `stepKey`; none, the first). It goes there with its whole conversation and what waits goes with it; the
-   * transcript says so ("Switched to work: personal is out until 5:00 PM"), and once the place it left has room it's
+   * transcript says so ("Continued on work@example.com: you chose it when personal@example.com ran out"), and once the place it left has room it's
    * offered back (`backPlace`), never taken back by itself.
    */
   async continueAt(conversation: string, id: string, place?: string): Promise<boolean> {
@@ -6441,7 +6441,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const went = (await this.deps.continueOn(conversation, { kind: "move", move: { id, to: { harness: session.harness, account } } }, undefined, () => this.deps.live.stopMark(conversation) === mark && !this.inTurn(conversation))) !== undefined
     if (!went) return false
     const label = this.deps.harnessLabel(session.harness)
-    this.deps.live.recordNote(conversation, `Running on ${to.label}`, from ? `${label} was on ${from.label}` : `${label}'s account`)
+    this.deps.live.recordNote(conversation, `Running on ${to.label}`, from ? `you moved it from ${from.label}` : `you moved it from ${label}'s account`)
     hostLog("agents", "the person moved a Thread to another account", { conversation, harness: session.harness })
     return true
   }
@@ -6532,7 +6532,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (this.stopped || (settled && settled.state.kind !== "accepted")) return false
       const store = this.store()!
       store.setFinBack(thread, undefined)
-      this.deps.live.recordNote(conversation, `Back on ${back.words}`, "it has room again", true)
+      this.deps.live.recordNote(conversation, `Back on ${back.words}`, "you moved it back: it has room again", true)
       if (edge) {
         const rerouted = store.rerouteEdge(edge.child, undefined) ?? edge
         this.movedNotes.set(edge.parent, [...(this.movedNotes.get(edge.parent) ?? []), `"${edge.name}" is back on ${back.words}: it has room again.`])
@@ -10393,15 +10393,9 @@ function placesWords(found: HeldPlaces): LimitPlaces {
   }
 }
 
-/**
- * A click at a limit in the Thread's words: "Switched to work" and why, "personal is out until 5:00 PM", for another
- * account of the same harness; a move elsewhere keeps its "Moved to Codex" words (`movedWords`).
- */
+/** A click at a limit in the Thread's words: "Continued on work@example.com" and who chose it, and why (`movedWords`). */
 function switchedWords(move: FinMove, label: (harness: string) => string, now: number): MovedWords {
-  const words = movedWords(move, label, now)
-  if (move.step.why !== "account" || move.step.harness !== move.from.harness) return words
-  const out = move.until === undefined ? "is out of usage" : `is out until ${resetWords(move.until, now)}`
-  return { to: `Switched to ${move.step.label}`, why: `${move.from.account ?? `${label(move.from.harness)}'s account`} ${out}` }
+  return movedWords(move, label, now)
 }
 
 /** What "Back to …" names: the account it left on its harness, or the harness it left. */

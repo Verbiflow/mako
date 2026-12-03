@@ -145,6 +145,8 @@ export interface Prefs {
   titleOverrides: PreferenceStringMap
   /** Dismissed saved-message occurrences; presentation only, never delivery state. */
   dismissedRecoveryRequests: PreferenceStringMap
+  /** "Warn me at N% left", by `harness:account`; an account not named warns at a tenth left (`WARN_AT_PERCENT_LEFT`). */
+  accountWarnAt: SurfaceWidthMap
   /** Your names for persistent terminal sessions, by daemon id. */
   terminalTitles: PreferenceStringMap
   /** Overrides the host's default commit-drafting prompt. */
@@ -244,6 +246,7 @@ const defaults: Prefs = {
   titleOverrides: {},
   terminalTitles: {},
   dismissedRecoveryRequests: {},
+  accountWarnAt: {},
   notifyDesktop: true,
   notifyReady: true,
   notifyAsk: true,
@@ -522,6 +525,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     titleOverrides: readStringRecord(value.titleOverrides),
     terminalTitles: readStringRecord(value.terminalTitles),
     dismissedRecoveryRequests: readStringRecord(value.dismissedRecoveryRequests),
+    accountWarnAt: readNumberRecord(value.accountWarnAt),
     commitPrompt: readOptionalString(value.commitPrompt),
     commitModel: readOptionalString(value.commitModel),
     externalEditor: readOptionalString(value.externalEditor),
