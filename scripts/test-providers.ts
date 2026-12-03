@@ -778,7 +778,7 @@ assert.deepEqual(
     "unread Antigravity step 77 unknown",
   ], "a reply's thinking and words, each call once by its own step, the agent's system message as nothing")
   const read = entries.find((entry) => entry.type === "tool" && entry.id === "call_1")
-  assert.deepEqual(read, { type: "tool", id: "call_1", name: "read_file", status: "completed", input: JSON.stringify({ Path: "/work/app/worker.yaml" }), output: "timeout: 30s\n", details: [{ type: "location", path: "/work/app/worker.yaml" }], at: 1795785656500, endedAt: 1795785657500 }, "a call by the id the live stream gave it, with its result and the file it read, as its live call names it")
+  assert.deepEqual(read, { type: "tool", id: "call_1", name: "read_file", status: "completed", input: JSON.stringify({ Path: "/work/app/worker.yaml" }), output: "timeout: 30s\n", at: 1795785656500, endedAt: 1795785657500 }, "a call by the id the live stream gave it, with its result")
   const queued = entries.find((entry) => entry.type === "tool" && entry.id === "call_3")
   assert.equal(queued?.type === "tool" ? queued.endedAt : "missing", undefined, "a call that never ran has no end")
   assert.deepEqual(agyStepEntries(9, 15, new Uint8Array([0xff, 0xff])), [{ type: "unread", id: "agy-step-9", kind: "Antigravity step 15", reason: "unreadable" }], "a payload a newer build changed stays where it stood")

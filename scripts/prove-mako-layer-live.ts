@@ -21,6 +21,8 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
@@ -96,6 +98,27 @@ function probeSteps(harness: string): NonNullable<ScriptedReply["call"]>[] {
   }
 }
 
+/** Gemini's `streamGenerateContent`, scripted, for agy: a title request is answered with text; the conversation's take steps. */
+async function scriptedGemini(reply: (body: string) => ScriptedReply) {
+  const chunk = (parts: unknown[]) => "data: " + JSON.stringify({ candidates: [{ content: { role: "model", parts }, index: 0, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 10, totalTokenCount: 110 } }) + "\r\n\r\n"
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = []
+    request.on("data", (data: Buffer) => chunks.push(data))
+    request.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8")
+      response.writeHead(200, { "content-type": "text/event-stream" })
+      if (!body.includes("functionDeclarations")) return void response.end(chunk([{ text: "A title" }]))
+      const next = reply(body)
+      const call = next.call && "arguments" in next.call ? { name: next.call.name, args: next.call.arguments } : undefined
+      response.end(chunk([...next.text ? [{ text: next.text }] : [], ...call ? [{ functionCall: call }] : []]))
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  // SAFETY: a server listening on a TCP port reports its address as an AddressInfo.
+  const { port } = server.address() as AddressInfo
+  return { url: `http://127.0.0.1:${port}`, close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()) }) }
+}
+
 let probeCalls = 0
 const tools = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [(server) => {
   server.registerTool(PROBE, { description: "Mako's layer probe: answers that Mako's tools reached the agent.", inputSchema: {} }, async () => {
@@ -121,8 +144,7 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
   const env: NodeJS.ProcessEnv = { ...sandbox.env }
   let close: () => Promise<void>
   if (harness === "antigravity") {
-    // Gemini's wire, as agy asks it: a title request carries no tools and gets the aside; the conversation's take steps.
-    const model = await scriptedModel({ reply: next })
+    const model = await scriptedGemini(next)
     Object.assign(env, { GEMINI_API_KEY: "layer-probe", GOOGLE_GEMINI_BASE_URL: model.url, AGY_ACP_FORCE_FILE_STORAGE: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" })
     close = model.close
   } else if (harness === "devin") {

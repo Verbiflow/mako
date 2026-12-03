@@ -273,12 +273,6 @@ function solidPng(size: number, [red, green, blue]: [number, number, number]): B
 
 export const SCENARIOS: Scenario[] = [
   {
-    name: "text-reply",
-    about: "A reply of words alone: no reasoning and no tool.",
-    files: {},
-    turns: [{ prompt: "Reply with the word amber.", steps: [{ text: "amber" }] }],
-  },
-  {
     name: "read-and-answer",
     about: "Reasoning, text, a file read, then the answer.",
     files: { "notes.md": NOTES },

@@ -392,9 +392,7 @@ function rewriteMessage(value: Uint8Array, rewrite: (text: string) => string): U
 /**
  * A length-delimited field: a nested message when it starts with a field tag
  * (every tag of fields 1 to 3 is below 0x20, and no text starts that way),
- * else text when it is UTF-8, else a nested message whose first field is a
- * later one (agy 1.5.22 keeps a step's tool permissions under field 8, `B`),
- * else bytes left alone.
+ * else text when it is UTF-8, else bytes left alone.
  */
 function rewriteField(field: Uint8Array, rewrite: (text: string) => string): Uint8Array {
   const first = field[0]
@@ -403,7 +401,7 @@ function rewriteField(field: Uint8Array, rewrite: (text: string) => string): Uin
     if (message) return message
   }
   const text = utf8(field)
-  if (text === undefined) return rewriteMessage(field, rewrite) ?? field
+  if (text === undefined) return field
   const rewritten = rewrite(text)
   return rewritten === text ? field : Buffer.from(rewritten)
 }

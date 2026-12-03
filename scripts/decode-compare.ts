@@ -94,11 +94,8 @@ export function liveUpdates(harness: string, recording: Recording, until = recor
   })
   let decoder = source.open(recording.session)
   let sink = launch()
+  const prompts = (recording.prompts ?? []).filter((prompted) => until === recording.messages.length || prompted.at < until)
   const openings = recording.openings ?? []
-  // A prompt the agent answered with no message (agy's `/compact`) stands where the next launch opens, and was sent before
-  // it; one after an opening that replayed nothing stands there too, and was sent after it.
-  const sentBefore = (prompted: Prompt) => prompted.at < until || (prompted.at === until && !openings.some((opening) => opening.at === until && opening.opened === until))
-  const prompts = (recording.prompts ?? []).filter((prompted) => until === recording.messages.length || sentBefore(prompted))
   let next = 0
   const frame = (place: Frame | undefined): RecordRef | undefined => stream && place ? { file: stream, ranges: [[place[0], place[1]]] } : undefined
   const prompt = (prompted: Prompt) => {

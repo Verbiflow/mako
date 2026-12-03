@@ -47,8 +47,6 @@ import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
 import { configureOpenCodePermissions } from "@mako/host/harnesses/opencode/permissions"
 import { createDevinAcpSource } from "@mako/host/harnesses/devin/acp"
 import { createGrokAcpSource } from "@mako/host/harnesses/grok/acp"
-import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
-import { AGY_KEY_DATA } from "@mako/sessions"
 import { acpClientCapabilities, midTurnMarker, TURN_CONTENT, type AcpProviderTurnObserver, type ProviderAcpSource } from "@mako/host/harnesses/acp-source"
 import { describeLeaks, literally, machineIdentity, rewriteDatabase, scrubJsonLines, scrubTree, treeLeaks, type Substitution } from "./fixture-privacy.ts"
 import { DEVIN_APP_USER, differences, liveDrawing, PairSchema, PAIRS_FOLDER, replayDrawings, storeDrawing, storeReader, drawing, type Difference, type Known, type Pair } from "./decode-compare.ts"
@@ -125,11 +123,6 @@ interface Recorder {
   controls: Record<Control, "driven" | { absent: string }>
   /** The store files kept beside a pair: the session's own, not the harness's indexes or prompts. */
   keeps: (file: string) => boolean
-  /**
-   * Drops what a kept store database holds that no reader reads and that is most of its size (agy's whole request
-   * for every model call), before it is scrubbed.
-   */
-  trims?: (database: DatabaseSync) => void
   /** The folder `keeps` looks through, when the session needs more than its store's own folder. */
   storeFolder?: (store: string) => string
   /** Why this machine can't record any of the harness's pairs (a program it needs isn't installed), or undefined when it can. */
@@ -1022,118 +1015,6 @@ const devin: Recorder = {
   },
 }
 
-/** The folder agy keeps a Gemini API key's conversations in, under the home's `.gemini` (`agyDataDirectory`). */
-const AGY_DATA = join(".gemini", AGY_KEY_DATA)
-
-/** Steps a checklist (`update_steps`) names as agy does: `done` where the scenarios say `completed`. */
-const AGY_STEP_STATUS = { pending: "pending", in_progress: "in_progress", completed: "done" } as const
-
-const ANTIGRAVITY_TOOLS: ToolVocabulary = {
-  // agy 1.5.22 runs every subagent in the background ("it sends you a message when done"); `self` is the type that
-  // inherits the parent's tools and model.
-  subagent: { always: "background", start: ({ description, prompt }) => ({ name: "invoke_subagent", arguments: { TypeName: "self", Role: description, Prompt: prompt } }) },
-  monitor: { absent: "agy 1.5.22 defines no tool that reports a command's lines as they come; a command left in the background tells its model only when it ends or runs past `NotificationTimeoutSeconds` (native-tools/antigravity-1.5.22.json)" },
-  read: (path, lines) => ({ name: "read_file", arguments: { Path: path, ...lines && { StartLine: lines.offset, EndLine: lines.offset + lines.limit - 1 } } }),
-  shell: (command, description) => ({ name: "run_command", arguments: { CommandLine: command, toolSummary: description, WaitMsBeforeAsync: 5000 } }),
-  edit: (path, from, to) => ({ name: "edit_file", arguments: { Path: path, Target: from, Replacement: to } }),
-  viewImage: (path) => ({ name: "read_file", arguments: { Path: path } }),
-  todos: (items) => ({ name: "update_steps", arguments: { steps: items.map(({ content, status }) => ({ title: content, status: AGY_STEP_STATUS[status] })) } }),
-  search: { absent: "agy 1.5.22 defines no file search tool: its model searches through run_command (ANTIGRAVITY_VOCABULARY.lacks)" },
-  codeMode: { absent: "agy 1.5.22's run_workflow runs a Python workflow of agents, not code calling its own tools (native-tools/antigravity-1.5.22.json)" },
-  ask: (question) => ({ name: "ask_question", arguments: { questions: [{ question: question.question, options: question.options.map((option) => option.label) }] } }),
-  // Plan mode proposes a plan as an artifact that asks for feedback: `implementation_plan.md` in the conversation's
-  // artifact folder, which the request names (`Artifact Directory Path:`).
-  plan: (plan) => [
-    { call: (_tools, _project, heard) => ({ name: "write_file", arguments: { Path: join(agyArtifacts(heard), "implementation_plan.md"), Content: plan, ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary: "The steps, in order." } } }) },
-    { text: "The plan is ready for your review." },
-  ],
-}
-
-/**
- * Waits, up to five seconds, for agy to list the conversation with every step it took: it writes the summary row a
- * reader opens a conversation by after the turn's last step, and a failed turn's prompt can be answered before it.
- */
-async function agyWritten(home: string, sessionId: string): Promise<void> {
-  const reader = storeReader("antigravity", home)
-  const path = join(home, AGY_DATA, "conversations", `${sessionId}.db`)
-  try {
-    for (const deadline = Date.now() + 5_000; Date.now() < deadline; await delay(100)) {
-      const file = await reader.stat?.(path)
-      if (file && await reader.peek(file)) return
-    }
-  } finally {
-    reader.close?.()
-  }
-}
-
-const AcpOpened = z.object({ response: z.literal("session/new"), result: z.object({ sessionId: z.string() }).loose() })
-
-/** The artifact folder agy's request names for the conversation. */
-function agyArtifacts(heard: string): string {
-  const path = /Artifact Directory Path: (\/[^\s"\\]+)/.exec(heard)?.[1]
-  if (!path) throw new Error("agy's request names no artifact folder")
-  return path
-}
-
-/**
- * agy over ACP, as Mako's ACP source launches it with a Gemini API key: `agy acp --process-per-session --app-data-dir
- * mako-antigravity-key`, signed in with `gemini-api-key`, its model the scripted one through `GOOGLE_GEMINI_BASE_URL`,
- * its conversations in files rather than the keychain (`AGY_ACP_FORCE_FILE_STORAGE`) and its updater off.
- */
-const antigravity: Recorder = {
-  model: { kind: "scripted", tools: ANTIGRAVITY_TOOLS },
-  controls: {
-    steer: "driven",
-    rewind: { absent: "agy 1.5.22's ACP server offers no rewind: its `initialize` lists resume, close, load and list only" },
-    compact: "driven",
-    resume: "driven",
-    "still-running": { absent: NO_OTHER_CLIENT },
-  },
-  // The conversation's database, the summaries that list it and its subagents, and agy's record of each subagent.
-  keeps: (file) => new RegExp(`/${AGY_KEY_DATA}/(conversations/[^/]+\\.db|conversation_summaries\\.db|brain/[^/]+/\\.system_generated/subagents/[^/]+\\.json)$`).test(file),
-  storeFolder: (store) => dirname(dirname(store)),
-  // Each model call's whole request (its system prompt, tools and context) and the executor's settings: no reader
-  // reads them, and the call's usage is also on its step.
-  trims: (database) => {
-    for (const table of ["gen_metadata", "executor_metadata"])
-      if (database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) database.exec(`DELETE FROM "${table}"`)
-  },
-  takesBuild: true,
-  async record(sandbox, scenario, build) {
-    const steps = script(scenario, ANTIGRAVITY_TOOLS, sandbox.project)
-    const model = await scriptedModel({ reply: steps.reply })
-    const env: NodeJS.ProcessEnv = {
-      ...sandbox.env, ...scenario.env, GEMINI_API_KEY: "mako-decode-pair", GOOGLE_GEMINI_BASE_URL: model.url,
-      AGY_ACP_FORCE_FILE_STORAGE: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-    }
-    if (build) {
-      // Mako's ACP source runs the first `agy` on PATH.
-      const bin = join(sandbox.home, ".mako-build")
-      await mkdir(bin, { recursive: true })
-      await symlink(build, join(bin, "agy"))
-      env.PATH = [bin, env.PATH].filter(Boolean).join(":")
-    }
-    try {
-      const launch = await antigravityAcp.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: antigravityAcp.access?.default })
-      if (!launch) throw new Error("Antigravity's ACP source declined to launch")
-      launch.configureEnvironment?.(env)
-      const version = await versionOf(launch.command)
-      const { loads: _, ...wire } = await acpSession({
-        command: launch.command, args: launch.args, env, cwd: sandbox.project, source: antigravityAcp, scriptDone: steps.done, authenticate: launch.authenticateWith,
-        written: (sessionId) => agyWritten(sandbox.home, sessionId),
-      }, scenario.turns)
-      scripted("agy", scenario, model.requests, steps)
-      // The session Mako opened: a subagent's conversation is a database beside it.
-      const opened = wire.messages.map((message) => AcpOpened.safeParse(message).data?.result.sessionId).find(Boolean)
-      const store = opened && join(sandbox.home, AGY_DATA, "conversations", `${opened}.db`)
-      if (!store || !existsSync(store)) throw new Error("agy wrote no conversation to its store")
-      return { version, recording: { harness: "antigravity", session: { settings: { model: null } }, native: { version, origin: "captured" }, ...wire }, store }
-    } finally {
-      await model.close()
-    }
-  },
-}
-
 /** Devin.app's own installation, whose message store writes a pair's journal. */
 const DEVIN_APP = "/Applications/Devin.app"
 
@@ -1359,7 +1240,7 @@ const AcpToolStarted = z.object({ update: z.object({ sessionUpdate: z.literal("t
 const AcpNotified = z.object({ sessionId: z.string() }).loose()
 const AcpUpdateKind = z.object({ update: z.object({ sessionUpdate: z.string() }).loose() }).loose()
 
-const RECORDERS = new Map<string, Recorder>([["antigravity", antigravity], ["claude", claude], ["codex", codex], ["cursor", cursor], ["devin", devin], ["grok", grok], ["opencode", opencode]])
+const RECORDERS = new Map<string, Recorder>([["claude", claude], ["codex", codex], ["cursor", cursor], ["devin", devin], ["grok", grok], ["opencode", opencode]])
 
 async function versionOf(command: string): Promise<string> {
   const executable = resolveExecutable(command, process.env)
@@ -1370,8 +1251,6 @@ async function versionOf(command: string): Promise<string> {
 }
 
 const Permission = z.object({ options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
-/** A prompt's reply as Mako's client records it. */
-const PromptResult = z.record(z.string(), z.json())
 const PromptReply = z.object({ stopReason: z.enum(["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"]) })
 const AcpInitialized = z.object({
   agentCapabilities: z.object({
@@ -1460,10 +1339,6 @@ async function acpSession(
     promptMeta?: () => JsonObject
     /** The scripted model has answered every step, the agent's own turn's included: its own work after the prompts is over once that turn ends. */
     scriptDone?: () => boolean
-    /** The sign-in method the source names for the launch (`authenticateWith`), sent after each `initialize` as Mako sends it. */
-    authenticate?: string
-    /** Resolves once the agent has written what its last turn did, before it is stopped: one that writes its store as it goes may not have yet. */
-    written?: (sessionId: string) => Promise<void>
   },
   turns: readonly Turn[],
 ): Promise<AcpWire> {
@@ -1589,7 +1464,6 @@ async function acpSession(
     const initialize = async () => {
       const initialized = AcpInitialized.parse(await peer.call("initialize", { protocolVersion: 1, clientCapabilities: capabilities }))
       closes = Boolean(initialized.agentCapabilities?.sessionCapabilities?.close)
-      if (input.authenticate) await peer.call("authenticate", { methodId: input.authenticate })
       // As Mako's ACP client reads them (`acp.ts`), with what a source declares its agent reads unadvertised.
       const advertised = initialized.agentCapabilities?.promptCapabilities ?? {}
       return input.source.readsUnadvertised?.image ? { ...advertised, image: true } : advertised
@@ -1634,8 +1508,6 @@ async function acpSession(
     const prompt = (text: string, attachments: readonly PromptAttachment[] = []) => {
       const meta = input.promptMeta?.()
       const reply = peer.call("session/prompt", { sessionId: session.sessionId, prompt: z.array(z.json()).parse(acpPromptBlocks(text, attachments, reads)), ...meta && { _meta: meta } })
-      // As Mako's client records the reply where the source reads usage from it (`promptUsage`).
-      if (input.source.promptUsage) void reply.then((result) => { messages.push({ response: "session/prompt", result: PromptResult.parse(result ?? {}) }) }, () => undefined)
       inFlight.add(reply)
       void reply.finally(() => inFlight.delete(reply)).catch(() => undefined)
       return reply
@@ -1679,15 +1551,14 @@ async function acpSession(
       const wanted = turn.plan ? "plan" : own
       if (wanted && wanted !== mode) await peer.call("session/set_mode", { sessionId: session.sessionId, modeId: (mode = wanted) })
       const attachments = await staged(input.cwd, turn)
-      const spec = input.source.compaction
-      // Mako asks for a compaction only where the source can confirm one; elsewhere the person's `/compact` is a prompt like any other.
-      sent.push(turn.compact && spec.kind === "supported" ? { at: messages.length } : prompted(messages.length, turn.prompt, attachments))
+      sent.push(turn.compact ? { at: messages.length } : prompted(messages.length, turn.prompt, attachments))
       if (turn.stop) stopTurn = () => peer.notify("session/cancel", { sessionId: session.sessionId })
       const text = turn.steer
       if (text) stopTurn = () => {
         steered = steer(text)
         steered.catch(() => undefined)
       }
+      const spec = input.source.compaction
       if (turn.compact && spec.kind === "supported") {
         // Devin 3000.10.23 answers /compact before compacting; a prompt sent before it settles cancels it.
         const settled = await new Promise<LiveActionResult>((resolve) => {
@@ -1708,10 +1579,7 @@ async function acpSession(
       await steered
       steered = undefined
     }
-    // A steer sent as a prompt of its own carries the turn on: the turn ends when that prompt is answered.
-    await Promise.allSettled(inFlight)
     await ownWork()
-    await input.written?.(session.sessionId)
     return { messages, prompts: sent, openings, loads, ...drawn.length && { drawn } }
   } finally {
     peer.close()
@@ -1818,7 +1686,7 @@ async function keep(harness: string, recorder: Recorder, scenario: Scenario, san
   for (const store of stores) {
     const own = recorder.storeFolder?.(store.path) ?? dirname(store.path)
     for (const kept of [own, ...await childFolders(store.reader, sandbox.home, store.path, own)])
-      await copyScrubbed(kept, join(folder, "home"), sandbox.home, replacements, recorder)
+      await copyScrubbed(kept, join(folder, "home"), sandbox.home, replacements, recorder.keeps)
   }
   const explained = (differences: readonly Difference[], known: Known | undefined): Known => {
     const kept = reasons(known)
@@ -1849,25 +1717,7 @@ async function keep(harness: string, recorder: Recorder, scenario: Scenario, san
     await rm(folder, { recursive: true, force: true })
     throw new Error(`The ${harness} ${scenario.name} pair still identified someone after scrubbing, so it wasn't kept (values not printed):\n${describeLeaks(leaks)}`)
   }
-  // A path the scrub missed, inside a binary value it couldn't read, names this machine's temporary folder.
-  const unscrubbed = await filesHolding(folder, replacements.map(([from]) => from).filter((from) => from.startsWith("/")))
-  if (unscrubbed.length) {
-    await rm(folder, { recursive: true, force: true })
-    throw new Error(`The ${harness} ${scenario.name} pair still named the sandbox after scrubbing, so it wasn't kept: ${unscrubbed.map((file) => relative(folder, file)).join(", ")}`)
-  }
   return folder
-}
-
-/** The files under `folder` whose bytes hold any of `texts`. */
-async function filesHolding(folder: string, texts: readonly string[]): Promise<string[]> {
-  const found: string[] = []
-  for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue
-    const path = join(entry.parentPath, entry.name)
-    const bytes = await readFile(path)
-    if (texts.some((text) => bytes.includes(text))) found.push(path)
-  }
-  return found
 }
 
 /**
@@ -1906,20 +1756,20 @@ async function childFolders(reader: string, home: string, store: string, folder:
   }
 }
 
-async function copyScrubbed(from: string, into: string, home: string, replacements: readonly Replacement[], recorder: Pick<Recorder, "keeps" | "trims">): Promise<void> {
+async function copyScrubbed(from: string, into: string, home: string, replacements: readonly Replacement[], keeps: (file: string) => boolean): Promise<void> {
   const info = await stat(from).catch(() => null)
   if (!info) return
   if (info.isDirectory()) {
-    for (const entry of await readdir(from)) await copyScrubbed(join(from, entry), into, home, replacements, recorder)
+    for (const entry of await readdir(from)) await copyScrubbed(join(from, entry), into, home, replacements, keeps)
     return
   }
-  if (!recorder.keeps(from)) return
+  if (!keeps(from)) return
   const scrub = rootedAt(replacements)
   const target = join(into, scrub(relative(home, from)))
   await mkdir(dirname(target), { recursive: true })
   if (from.endsWith(".jsonl")) await writeFile(target, linesRootedAt(replacements)(await readFile(from, "utf8")))
   else if (/\.(json|md|txt)$/.test(from)) await writeFile(target, scrub(await readFile(from, "utf8")))
-  else if (from.endsWith(".db")) await copyDatabase(from, target, replacements, recorder.trims)
+  else if (from.endsWith(".db")) await copyDatabase(from, target, replacements)
   else await cp(from, target)
 }
 
@@ -1929,16 +1779,13 @@ async function copyScrubbed(from: string, into: string, home: string, replacemen
  * kept in rollback-journal mode: a reader opening
  * a WAL database grows `-wal` and `-shm` files beside it, inside the fixtures.
  */
-async function copyDatabase(from: string, target: string, replacements: readonly Replacement[], trims?: (database: DatabaseSync) => void): Promise<void> {
+async function copyDatabase(from: string, target: string, replacements: readonly Replacement[]): Promise<void> {
   await cp(from, target)
   await cp(`${from}-wal`, `${target}-wal`).catch(() => undefined)
   const database = new DatabaseSync(target)
   try {
-    trims?.(database)
     rewriteDatabase(database, rootedAt(replacements), rootSubstitutions(replacements))
     database.exec("PRAGMA journal_mode = DELETE")
-    // A harness's own page size (agy's 64 KiB) would keep each table a page of mostly nothing.
-    database.exec("PRAGMA page_size = 4096")
     database.exec("VACUUM")
   } finally {
     database.close()

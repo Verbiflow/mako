@@ -182,5 +182,5 @@ Projected from each live driver (`packages/host/src/harnesses/live-capabilities.
 | Questions | implemented | implemented | harness has none | implemented | implemented | implemented | implemented |
 | Modes | implemented | implemented | no-op | implemented | implemented | implemented | implemented |
 | Subagents | implemented | implemented | implemented | implemented | implemented | implemented | implemented |
-| Background work on Stop | implemented | implemented | default | implemented | implemented | implemented | implemented |
+| Background work on Stop | implemented | implemented | default | implemented | implemented | implemented | Mako gap |
 | Context breakdown | implemented | harness has none | implemented | harness has none | harness has none | harness has none | harness has none |

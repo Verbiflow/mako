@@ -103,8 +103,6 @@ export type AcpToolContent = z.infer<typeof AcpToolContentSchema>
 
 /** A `tool_call` or `tool_call_update` as ACP carries it, live or in a store that kept the wire. */
 export const AcpToolUpdateSchema = z.lazy(() => z.object({
-  /** The tool's own name, which ACP has no field for and agy sends on every update of a call (1.5.19); a reading reads it. */
-  name: z.string().nullish().catch(undefined),
   title: z.string().nullish().catch(undefined),
   kind: z.string().nullish().catch(undefined),
   status: z.string().nullish().catch(undefined),

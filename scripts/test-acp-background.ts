@@ -3,7 +3,6 @@ import type { SessionNotification, ToolCallStatus } from "@agentclientprotocol/s
 import type { JsonObject } from "@mako/host/contracts/json"
 import { createGrokAcpSource } from "@mako/host/harnesses/grok/acp"
 import { createDevinAcpSource } from "@mako/host/harnesses/devin/acp"
-import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
 const nativeStores = new NativeStores(false)
@@ -131,22 +130,3 @@ const grokIdle = control(0)
 await grok.stop(grokIdle.control)
 assert.deepEqual(grokIdle.calls, [], "with nothing running, Grok's session is left alone")
 console.log("PASS: Stop asks Devin to kill each running shell, and reopens a Grok session only while tasks run")
-
-// agy 1.5.22's run_command updates (a scratch home, a scripted Gemini endpoint, 2026-12-02): a command started with
-// `IsDaemon` outlives its turn `in_progress`, and Stop's session/cancel, with no turn running, fails it.
-const agy = antigravityAcp.observeBackground?.()
-assert.ok(agy?.sessionUpdate)
-const agyCall = (status: ToolCallStatus, rawInput: JsonObject, rawOutput?: JsonObject): SessionNotification => {
-  // agy's update as it sent it, with its own `name` and `args` beside ACP's fields.
-  const update = { sessionUpdate: "tool_call_update" as const, toolCallId: "agy-call", name: "run_command", args: rawInput, status, kind: "execute" as const, title: String(rawInput.CommandLine), rawInput, ...rawOutput && { rawOutput } }
-  return { sessionId: "agy-session", update }
-}
-const daemon = { CommandLine: "sleep 20", IsDaemon: true, WaitMsBeforeAsync: 500, toolSummary: "Long wait" }
-const agyCount = (report: ReturnType<NonNullable<typeof agy.sessionUpdate>>) => report && { sessionId: report.sessionId, running: report.running }
-assert.equal(agy.sessionUpdate(agyCall("pending", daemon)), undefined, "a call waiting on permission runs nothing yet")
-assert.deepEqual(agyCount(agy.sessionUpdate(agyCall("in_progress", daemon))), { sessionId: "agy-session", running: 1 })
-assert.equal(agy.sessionUpdate(agyCall("in_progress", daemon)), undefined, "a daemon is counted once")
-assert.deepEqual(agyCount(agy.sessionUpdate(agyCall("failed", daemon, { output: "Command was terminated by signal or canceled.\n\nNo output from the command.", exit_code: -1 }))), { sessionId: "agy-session", running: 0 })
-assert.equal(agy.sessionUpdate(agyCall("in_progress", { CommandLine: "sleep 20", WaitMsBeforeAsync: 500, toolSummary: "Long wait" })), undefined,
-  "a command without IsDaemon holds its turn open, so it is the turn's work")
-console.log("PASS: agy's daemon commands count until Stop's cancel fails their call")

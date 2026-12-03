@@ -1504,7 +1504,7 @@
             "title": "python3 hello.py && ls",
             "status": "completed",
             "input": "{\n  \"CommandLine\": \"python3 hello.py && ls\",\n  \"WaitMsBeforeAsync\": 5000,\n  \"toolSummary\": \"Run the module\"\n}",
-            "output": "hello, world!\nhello.py\n",
+            "output": "Created At: 2026-12-02T02:44:59-08:00\nCompleted At: 2026-12-02T02:45:00-08:00\nCommand exited with code 0.\n\nCommand output:\nhello, world!\r\nhello.py\r\n",
             "details": "(undefined)",
             "attachments": "(undefined)"
           }
@@ -3389,7 +3389,7 @@
             "title": "for i in 1 2 3; do echo tick $i; sleep 1; done",
             "status": "completed",
             "input": "{\n  \"CommandLine\": \"for i in 1 2 3; do echo tick $i; sleep 1; done\",\n  \"NotificationTimeoutSeconds\": 60,\n  \"WaitMsBeforeAsync\": 1000,\n  \"toolSummary\": \"Background ticks\"\n}",
-            "output": "tick 1\ntick 2\ntick 3\n",
+            "output": "Command exited with code 0.\n\nCommand output:\ntick 1\r\ntick 2\r\ntick 3\r\n",
             "details": "(undefined)",
             "attachments": "(undefined)"
           }
