@@ -114,9 +114,16 @@ const SHARED_LINKS = [
   "todos",
 ]
 
-function parseClaudeConfig(contents: string): string | undefined {
+/** Who signed in, from the state file: the email, and the organization and account that tell two orgs under it apart. */
+function parseClaudeLogin(contents: string): Pick<HarnessAccount, "email" | "identity"> {
   const account = valueFields(jsonFields(contents).get("oauthAccount"))
-  return stringValue(account?.get("emailAddress"))
+  const email = stringValue(account?.get("emailAddress"))
+  const organization = stringValue(account?.get("organizationUuid"))
+  const user = stringValue(account?.get("accountUuid"))
+  return {
+    ...(email !== undefined && { email }),
+    ...((organization ?? user) !== undefined && { identity: `claude:${organization ?? ""}:${user ?? ""}` }),
+  }
 }
 
 interface ClaudeCredential {
@@ -252,11 +259,11 @@ function identityDir(dir: string): string {
   return join(dir, "..")
 }
 
-async function accountEmail(dir: string): Promise<string | undefined> {
+async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity">> {
   try {
-    return parseClaudeConfig(await readFile(join(dir, ".claude.json"), "utf8"))
+    return parseClaudeLogin(await readFile(join(dir, ".claude.json"), "utf8"))
   } catch {
-    return undefined
+    return {}
   }
 }
 
@@ -269,7 +276,7 @@ async function listAccounts(
   accounts.push({
     harness: "claude",
     name: "default",
-    email: await accountEmail(identityDir(home)),
+    ...await accountLogin(identityDir(home)),
     dir: home,
     active: !selection,
     source: "cli",
@@ -283,7 +290,7 @@ async function listAccounts(
       accounts.push({
         harness: "claude",
         name,
-        email: await accountEmail(dir),
+        ...await accountLogin(dir),
         dir,
         active: selection === name,
         source: "mako",

@@ -409,6 +409,10 @@ function rotatingView(row: CloudSignInRow, name: string): RowView {
   if (row.status === "offered") return { detail: kept?.label ? localWords(`Signed in as ${kept.label} on another device`) : localWords("Signed in on another device"), take: true }
   if (!kept) return { chip: { tone: "neutral", label: "Syncing" }, detail: row.label ?? undefined }
   const refreshed = `Refreshed ${ago(kept.refreshedAt ?? kept.connectedAt)}${REFRESHED_BECAUSE[kept.refreshedBecause ?? "schedule"]}`
+  // Held after a refresh whose answer was lost: its token may be spent, so the cloud never sends it again. This Mac's
+  // own next refresh brings it back by itself; signing in again does now.
+  if (kept.state === "retrying" && kept.problem?.reason === "interrupted")
+    return { chip: { tone: "neutral", label: localWords("Held") }, detail: [kept.label, localWords(`A refresh's answer was lost, so Mako Cloud won't send that token again. ${name} on this Mac brings it back at its next refresh, or sign in again now.`)].filter(Boolean).join(" · "), signIn: true }
   if (kept.state === "retrying")
     return { chip: { tone: "neutral", label: "Retrying" }, detail: [kept.label, `${name} didn't answer; Mako Cloud tries again shortly`].filter(Boolean).join(" · ") }
   if (!kept.mine) return { chip: { tone: "neutral", label: localWords("From another Mac") }, detail: [kept.label, refreshed].filter(Boolean).join(" · ") }

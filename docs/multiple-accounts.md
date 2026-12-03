@@ -188,6 +188,25 @@ doesn't hold `work`'s sign-in, it asks the Mac for it over the existing sign-in 
 installed. If the Mac is offline, the line says "work's sign-in is on your Mac, which is offline" and offers "Wait
 until the reset" and "Use *other harness*". Refresh tokens follow [Refresh ownership](#refresh-ownership).
 
+**Today, and the way there.** Mako Cloud keeps one sign-in per harness for an account's machines (`sign-in:<harness>`,
+and `cloud-sign-in:<harness>` for the pair it refreshes). A machine runs one Thread and installs that set into the
+harness's own default store. A machine has no account by a Mac's name, so a binding pinned to `work` launches there
+on an empty account folder and fails signed out. Pinning every new Thread at its start must therefore wait for the
+machine side: a machine resolves a pin to the sign-in it was given for that account, and refuses with the actions
+above when it wasn't given one. Never quietly run it on another account. The cloud side, all of it additive so older
+Macs and machines keep reading one sign-in per harness:
+
+1. A device sends each named account it has cloud Threads on as its own slot: `sign-in:<harness>@<slot>`, where the
+   slot is a digest of the identity, sealed bound to `<harness>@<slot>`. It sends the account's Mac name and identity
+   beside the payload, only to a cloud whose list says it takes slots. Extra slots go as access only. The Mac keeps
+   them fresh as it keeps any access-only sign-in (`#sync` asks the harness to refresh before it lapses), so the one
+   chain the cloud refreshes stays the selected account's.
+2. The machine route answers `signIns` as today (one per harness, for older agents) and `accounts` beside it. The
+   agent hands both to the host.
+3. The machine's host installs each extra account as a named account (`accounts/<harness>/<name>`) through each
+   adapter's `install` with an account place, so a pin finds its own sign-in. A pin whose account isn't there asks for
+   it, as the click does.
+
 ## Cooldowns
 
 One record per account and scope, held by `HarnessAccounts` and persisted under the account root, so every Thread on
@@ -248,11 +267,22 @@ same login can be in use on the Mac, on a cloud machine, and in the person's own
   the old token may already be spent. Mako re-reads the store. If no newer pair is there, the account reads Login
   expiring with "Sign in again". Mako never resends the old token.
 
-Today Claude and Grok refresh under their own lock, which the mirror takes. Codex and OpenCode have none (no
-`hold`), so the claim file is what keeps Mako's own processes from refreshing a Codex grant twice. The cloud's slot is
-keyed by harness alone, and `mirror.principal` is never called. Switching the selected account on the Mac therefore
-reads as "signed in again" and replaces the machines' sign-in. The slot becomes keyed by harness and identity, and a
-Thread's machine gets the slot of the account it is pinned to.
+What's true now:
+
+- **Claiming is already done by the cloud.** Before it calls the provider, Mako Cloud records the refresh as
+  `refreshing` and waits for that write to land. It also runs one refresh at a time per harness and account. The Mac's
+  host never sends a refresh itself. The refreshes on the Mac are the harness's own, under the harness's lock where it
+  has one (Claude, Grok; the mirror takes it). Codex and OpenCode have no lock. Two Codex processes on one
+  `CODEX_HOME` refreshing at once is the harness's own race, and the Codex work answers it.
+- **Ambiguous refreshes are no longer resent.** This is enforced in the cloud. Three cases count as ambiguous: an
+  answer that timed out, a 200 without the new pair, and a refresh the object found cut off (`refreshing` at start).
+  Each holds the sign-in (`retrying`, reason `interrupted`, no retry scheduled). Machines keep the access they have,
+  and the old token is never sent again by anyone who asks. A newer pair from the Mac (`share`) or a new sign-in
+  brings it back. Settings shows the sign-in as Held, with "Sign in again". Before this change, the same token was
+  retried on the back-off steps, and a cut-off refresh was sent again.
+- **The cloud already weighs principals.** `share` begins a new history when the account differs. The Mac doesn't
+  call `mirror.principal`. Because the slot is one per harness, switching the selected account replaces the sign-in
+  of every machine, including machines whose Threads ran on the old account. The slots above end that.
 
 ## Account identity
 
@@ -264,12 +294,14 @@ An account is the provider's account or organization id, not its email:
 - Devin and Cursor: the identity their status call returns;
 - a key: the key's own fingerprint.
 
-Two organizations under one email are two accounts, and the email is only a label. Today a second sign-in with the
-same email is deleted as a duplicate (`accounts.ts:399-406`), so Claude personal vs a Team org, or a ChatGPT personal
-vs a Team workspace, can't both be added. The wrong-account guard (`accounts.principal`, `execution-admission.ts`)
-compares emails too. Dedupe, the wrong-account guard, the cooldown key and the cloud sign-in's slot all compare
-identities (`HarnessAccount.identity`, filled by each adapter's `listAccounts` from what `credentialRevision` already
-reads). An account whose provider gives no id falls back to the email.
+Two organizations under one email are two accounts, and the email is only a label. `HarnessAccount.identity` holds
+the provider's ids. Claude, Codex, Grok and OpenCode list it; Devin and Cursor fall back to the email. A new sign-in is
+a duplicate only when `sameLogin` says so: by identity where both accounts name one, and by email only where either
+doesn't. Before this, a Team org signed in under the email of a personal one was deleted as a duplicate.
+
+The wrong-account guard (`confirmAccount`) still compares emails. That is all a native process reports about who it
+runs as, so the guard catches another person but not another org of the same person. The cooldown key and the
+cloud slot use `identity`.
 
 ## Migrations
 
