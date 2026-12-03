@@ -608,7 +608,7 @@ export class LiveConversations {
     const held = this.pausedAll?.held ?? new Map<string, Set<string>>()
     this.pausedAll = { at: this.pausedAll?.at ?? Date.now(), held }
     let touched = 0
-    for (const resident of [...this.records.values()]) {
+    for (const resident of Array.from(this.records.values())) {
       const id = resident.snapshot.session.id
       const before = new Set(resident.snapshot.requests.filter((request) => request.pause === "stop").map((request) => request.id))
       const working = this.atWork(id)
