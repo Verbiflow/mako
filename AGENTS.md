@@ -1369,7 +1369,10 @@ Fins it starts after, or a start held for it to decide); the Fins that aren't
 idle or done named, at most `STATUS_LISTED`, each with its harness and model,
 where it runs, age, last report and open pull requests (`detail` names every
 one, with what each spent and its pull requests' links); its tree's running
-budget and this device's Fins at once; what the Shiver spent by model and
+budget and this device's Fins at once; once Fins may start in the cloud, the
+account's machines running of how many its plan and spend ceiling allow, as
+the account's last reading says (`room.machines`, `CloudFinLimits.running`);
+what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
 reset and how old the reading is; and its own context left. All of it is what

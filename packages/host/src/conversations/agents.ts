@@ -3164,12 +3164,15 @@ export class Agents implements AgentOperations, ConversationChildren {
 
     const tree = this.treeCounts(this.rootOf(apex.thread))
     const limit = this.placeLimit(HERE)
+    // The cloud's machines as the account's last reading says them: no read of its own.
+    const cloud = this.deps.cloudFins ? this.deps.cloudLimits?.() : undefined
+    const machines = cloud && !cloud.unavailable && cloud.atOnce !== undefined ? { running: cloud.running ?? 0, of: cloud.atOnce } : undefined
     const atWork = fins.some((fin) => fin.state.kind === "working" || fin.state.kind === "starting" || fin.state.kind === "queued")
     // What its Apex must answer: reading on is then what it should do, not ending its turn.
     const asks = fins.some((fin) => (fin.state.kind === "blocked" && fin.state.on !== "person") || (fin.state.kind === "ended" && fin.state.decision?.on === "lead"))
     return statusAnswer({
       fins,
-      room: { tree: { running: tree.running, of: this.budget.running }, ...(limit.place === "device" && { here: { working: this.working(HERE), of: limit.atOnce } }) },
+      room: { tree: { running: tree.running, of: this.budget.running }, ...(limit.place === "device" && { here: { working: this.working(HERE), of: limit.atOnce } }), ...(machines && { machines }) },
       spend: { models: spendOf(spent), threads: counted, unread },
       harnesses,
       ...(apex.conversation && !apex.away && { context: live.session(apex.conversation)?.usage }),
