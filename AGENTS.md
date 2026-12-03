@@ -2552,6 +2552,13 @@ writes both, and `thread_history` reads the caller's referenced threads and
 its own tree (`thread-tree.ts`): its Fins, its Apex and the Fins beside it, each
 by Thread ID or a Fin's name. `thread: "tree"` searches all of them, and `export`
 writes a Thread out through the bundle a switch and a chip hand over.
+`thread: "project"` searches every Thread of the caller's project on this
+device, newest worked first: a Thread with a conversation here, not archived
+nor run elsewhere, whose folder's project (`projectFolder` over the store's
+worktrees) is the caller's or inside it, read from the listing alone. Each hit
+names its Thread's title and ID, which `read` then opens; another project's
+Thread stays unreadable. One `SEARCH_CHARS` covers them all, and the Threads
+past it aren't opened, only counted (`test-thread-history.ts`).
 `agents_read`'s transcript is a quick tail, and says where the whole is. Its
 `view: "outcome"` is the Fin's latest result (done, failed, blocked or
 needs-input) and how it stands, without the progress after it, and its `search`

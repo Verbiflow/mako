@@ -5,6 +5,7 @@ import { attachmentDescription, describeToolDetails } from "@mako/sessions/conte
 import type { Entry } from "@mako/sessions/entries"
 import type { LiveSnapshot, LiveSummary } from "../contracts/live-conversations.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
+import { pathInside, projectFolder } from "../contracts/worktree-paths.js"
 import type { ThreadCatalog, ThreadStore } from "../threads/index.js"
 import { resumed } from "./resumed-history.js"
 import { heldReferences, treeEdges, type HeldReference } from "./thread-tree.js"
@@ -63,6 +64,8 @@ const OPENED_RECORD_CHARS = 64 * 1024 * 1024
 const ACTIONS = ["turns", "read", "search", "payload", "export"] as const
 /** `thread` for a search of the caller's whole tree. */
 const WHOLE_TREE = "tree"
+/** `thread` for a search of every Thread of the caller's project on this device. */
+const WHOLE_PROJECT = "project"
 /** A call's arguments, as most harnesses record them: one JSON object. */
 const CallArgumentsSchema = z.record(z.string(), z.json())
 type Action = (typeof ACTIONS)[number]
@@ -80,7 +83,9 @@ export interface ThreadHistoryDeps {
    */
   cold?(id: string): Promise<ColdRead | ColdRefused>
   /** The Thread store; null where it didn't open, and then a conversation is its own history. */
-  store(): Pick<ThreadStore, "thread" | "sessionContents" | "edges"> | null
+  store(): Pick<ThreadStore, "thread" | "sessionContents" | "edges" | "worktrees"> | null
+  /** Whether the person archived a conversation's Thread: a project's search passes it over. */
+  archived?(id: string): boolean
   /** Native sessions as the catalog reads them. */
   catalog: Pick<ThreadCatalog, "list" | "nativePath" | "ref" | "open" | "entry"> & Partial<Pick<ThreadCatalog, "page">>
   /** A Session's whole transcript as a file, the bundle a switch and an `@` chip hand over: a conversation's, or a native session's. */
@@ -601,6 +606,36 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     return { top: edges[0]?.parent ?? scope.thread, edges }
   }
 
+  /**
+   * The person's Threads in the caller's project on this device, newest worked first: each Thread with a conversation
+   * here (not archived, not run elsewhere) whose folder is in the same project as the caller's, read from the listing
+   * and the store's worktrees, nothing of a journal. The caller's own Thread is one of them.
+   */
+  function project(conversationId: string): { thread: string; title?: string }[] {
+    const store = deps.store()
+    const listed = deps.conversations()
+    const own = listed.find((summary) => summary.session.id === conversationId)
+    if (!store || !own) return []
+    const worktrees = store.worktrees()
+    const home = projectFolder(worktrees, own.session.cwd) ?? own.session.cwd
+    const found = new Map<string, { worked: number; title?: string }>()
+    for (const summary of listed) {
+      const thread = summary.threadId
+      if (!thread || summary.elsewhere !== undefined || deps.archived?.(summary.session.id)) continue
+      const folder = projectFolder(worktrees, summary.session.cwd) ?? summary.session.cwd
+      if (folder !== home && !pathInside(home, folder) && !pathInside(folder, home)) continue
+      const worked = Math.max(summary.promptedAt ?? 0, summary.createdAt)
+      const held = found.get(thread)
+      if (!held || worked > held.worked) found.set(thread, { worked, ...(summary.session.title && { title: summary.session.title }) })
+    }
+    return [...found].sort(([, left], [, right]) => right.worked - left.worked).flatMap(([thread, { title: said }]) => {
+      const record = ThreadIdSchema.safeParse(thread).success ? store.thread(ThreadIdSchema.parse(thread)) : undefined
+      if (!record) return []
+      const title = record.title ?? said
+      return [{ thread, ...(title && { title }) }]
+    })
+  }
+
   async function scoped(conversationId: string, thread: string | undefined, search?: SearchRead): Promise<View> {
     // Another Thread's search reads the caller's own only for what it references: none of its history is searched.
     const own = await view(ownScope(conversationId), conversationId, search && thread ? { budget: { left: 0 } } : search)
@@ -610,12 +645,14 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     const tree = kin(conversationId)
     const name = ref.replace(/^fin:/, "")
     const member = tree?.edges.find((edge) => edge.child === ref || edge.name === name)?.child ?? (tree?.top === ref ? ref : undefined)
-    const scope = member ? placed(member, undefined) : referenced(ref)
+    // A Thread of this project, by the ID `search` with thread: project names it by, is readable too.
+    const inProject = !member && !known && project(conversationId).some((each) => each.thread === ref)
+    const scope = member || inProject ? placed(member ?? ref, undefined) : referenced(ref)
     const ownTree = scope?.kind === "thread" && (scope.thread === tree?.top || tree?.edges.some((edge) => edge.child === scope.thread))
-    if (!known && !ownTree) {
+    if (!known && !ownTree && !inProject) {
       const readable = own.references.length ? own.references.map((reference) => reference.ref).join(", ") : "none"
       const family = tree?.edges.length ? ` this tree's: ${tree.edges.map((edge) => edge.name).join(", ")};` : ""
-      throw new Error(`${ref} isn't in this Thread's tree or one its messages referenced, so it isn't readable here. Omit thread for this Thread;${family} referenced threads: ${readable}.`)
+      throw new Error(`${ref} isn't in this Thread's tree, its project or one its messages referenced, so it isn't readable here. Omit thread for this Thread;${family} referenced threads: ${readable}.`)
     }
     if (!scope) throw new Error(`${ref} (${known?.title ?? "untitled"}) isn't on this device any more.`)
     const read = await view(scope, undefined, search)
@@ -628,16 +665,34 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
   async function searchTree(conversationId: string, input: ThreadHistoryInput): Promise<string> {
     const tree = kin(conversationId)
     if (!tree) throw new Error("This Thread has no tree: omit thread for its own history.")
-    const pattern = searchPattern(input)
     const members = [{ thread: tree.top, name: "the top Apex" }, ...tree.edges.map((edge) => ({ thread: edge.child, name: `fin:${edge.name}` }))]
+    return searchThreads(members, input)
+  }
+
+  /** `search` over every Thread of the caller's project here, newest worked first, each hit under its Thread's title and ID. */
+  async function searchProject(conversationId: string, input: ThreadHistoryInput): Promise<string> {
+    const members = project(conversationId).map((member) => ({ thread: member.thread, name: JSON.stringify(member.title ?? "Untitled") }))
+    if (!members.length) throw new Error("This Thread has no project on this device: omit thread for its own history.")
+    return searchThreads(members, input)
+  }
+
+  /**
+   * One search over several Threads in order, within one `SEARCH_CHARS` of what they read cold: once that's spent, the
+   * Threads after it aren't opened at all, and are counted as not searched.
+   */
+  async function searchThreads(members: readonly { thread: string; name: string }[], input: ThreadHistoryInput): Promise<string> {
+    const pattern = searchPattern(input)
     const skip = input.offset ?? 0
     const lines: string[] = []
     let total = 0
     let turns = 0
+    let searched = 0
     const unread: string[] = []
     const budget = { left: SEARCH_CHARS }
     const older: string[] = []
     for (const { thread, name } of members) {
+      if (budget.left <= 0) break
+      searched += 1
       const scope = placed(thread, undefined)
       const read = scope && await view(scope, undefined, { budget }).catch(() => undefined)
       if (!read) {
@@ -649,13 +704,16 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
         if (total > skip && lines.length < SEARCH_HITS) lines.push(`${name} (${thread}) ${hit()}`)
       })
       for (const part of read.parts) if (part.turnOffset) older.push(`${name} session ${part.session}, turns 1–${part.turnOffset}`)
-      // A tree is many histories: what else this host has to do goes between them.
+      // Many histories: what else this host has to do goes between them.
       await new Promise((next) => setImmediate(next))
     }
-    const missed = (unread.length ? ` Not read: ${unread.join(", ")}.` : "") + (older.length ? ` Older history not searched: ${older.join("; ")}; search one Thread with turns to reach it.` : "")
-    if (!total) return `No match for ${JSON.stringify(input.query)} across ${plural(turns, "turn")} of ${plural(members.length, "Thread")}.${missed}`
+    const left = members.length - searched
+    const missed = (unread.length ? ` Not read: ${unread.join(", ")}.` : "")
+      + (older.length ? ` Older history not searched: ${older.join("; ")}; search one Thread with turns to reach it.` : "")
+      + (left ? ` ${plural(left, "older Thread")} not searched: search one by its ID to reach it.` : "")
+    if (!total) return `No match for ${JSON.stringify(input.query)} across ${plural(turns, "turn")} of ${plural(searched, "Thread")}.${missed}`
     const more = skip + lines.length < total ? ` More: offset=${skip + lines.length}.` : ""
-    return [`${plural(total, "hit")} for ${JSON.stringify(input.query)} across ${plural(members.length, "Thread")}; ${skip + 1}–${skip + lines.length} shown.${more}${missed}`, ...lines].join("\n")
+    return [`${plural(total, "hit")} for ${JSON.stringify(input.query)} across ${plural(searched, "Thread")}; ${skip + 1}–${skip + lines.length} shown.${more}${missed}`, ...lines].join("\n")
   }
 
   /** Every Session of a view as a file, each the bundle a switch or a chip hands over. */
@@ -671,9 +729,10 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
 
   return {
     async answer(conversationId, input) {
-      if (input.thread?.trim() === WHOLE_TREE) {
-        if (input.action !== "search") throw new Error(`thread: "${WHOLE_TREE}" is for search; read one Thread by its ID or a Fin's name.`)
-        return searchTree(conversationId, input)
+      const whole = input.thread?.trim()
+      if (whole === WHOLE_TREE || whole === WHOLE_PROJECT) {
+        if (input.action !== "search") throw new Error(`thread: "${whole}" is for search; read one Thread by its ID${whole === WHOLE_TREE ? " or a Fin's name" : ""}.`)
+        return whole === WHOLE_TREE ? searchTree(conversationId, input) : searchProject(conversationId, input)
       }
       // A search reads what no host holds in memory cold, at most `SEARCH_CHARS` of it, newest first.
       const read = await scoped(conversationId, input.thread, input.action === "search" ? { budget: { left: SEARCH_CHARS }, ...searchedTurns(input.turns) } : undefined)
@@ -1340,7 +1399,7 @@ export function registerThreadHistoryTools(server: McpServer, tools: ThreadHisto
       description: DESCRIPTION,
       inputSchema: z.object({
         action: z.enum(ACTIONS),
-        thread: z.string().max(1024).optional().describe("A referenced thread, as its item's ref names it (thread:<harness>:<id>), or a Thread of this one's tree: its Fins, its Apex and the Fins beside it, by Thread ID or a Fin's name; for search, tree searches all of them. Omit for this Thread."),
+        thread: z.string().max(1024).optional().describe("A referenced thread, as its item's ref names it (thread:<harness>:<id>), or a Thread of this one's tree: its Fins, its Apex and the Fins beside it, by Thread ID or a Fin's name; for search, tree searches all of them and project every Thread of this project here, newest first, each hit with its Thread's ID to read. Omit for this Thread."),
         turns: z.string().max(64).optional().describe("A turn or range: 12, 40-60, 12.7-14, 2:5-9."),
         query: z.string().min(1).max(1024).optional().describe("search: text, or a JavaScript regex with regex: true."),
         regex: z.boolean().optional(),
