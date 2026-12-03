@@ -118,13 +118,20 @@ async function check() {
   console.log("PASS: an agent's comment with its mark, and a resolved one quieter with its reply")
 
   // The person writes a note from the gutter, by trusted input: it goes to the conversation's list on the host.
-  await press("[aria-label='Comment on this line']").catch(async () => {
-    // The gutter control shows on a hovered line: hover the first changed line first.
-    const line = await box("[data-line-type='change-addition'], [data-line]")
-    assert.ok(line, "a line of the diff")
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: line.x, y: line.y })
-    await press("[aria-label='Comment on this line']")
-  })
+  // Hover the new side of status-bar.tsx's first line, then press the gutter's control on that line.
+  const row = await evaluate(`(() => {
+    const roots = [...document.querySelectorAll('diffs-container')].map((node) => node.shadowRoot).filter(Boolean)
+    const rows = roots.flatMap((root) => [...root.querySelectorAll('[data-line-type="change-addition"][data-column-number="1"]')])
+    const node = rows.at(-2)
+    node.scrollIntoView({ block: 'center' })
+    const r = node.getBoundingClientRect()
+    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
+  })()`)
+  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: row.x, y: row.y })
+  await until(`(() => { const b = document.querySelector('button[aria-label="Comment on this line"]'); if (!b) return false; const r = b.getBoundingClientRect(); return Math.abs(r.y + r.height / 2 - ${row.y}) < 8 })()`, "the gutter's control on the hovered line")
+  const gutter = await evaluate("(() => { const r = document.querySelector('button[aria-label=\"Comment on this line\"]').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()")
+  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: gutter.x, y: gutter.y })
+  for (const type of ["mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type, x: gutter.x, y: gutter.y, button: "left", clickCount: 1 })
   await until("Boolean(document.querySelector('textarea[placeholder=\"What is wrong with this line?\"]'))", "the note's field")
   await evaluate("document.querySelector('textarea[placeholder=\"What is wrong with this line?\"]').focus(); true")
   await page.debugger.sendCommand("Input.insertText", { text: "Keep the old selector for the badge count." })

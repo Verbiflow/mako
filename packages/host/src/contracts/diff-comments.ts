@@ -11,10 +11,10 @@ import { z } from "zod"
 /** Whose comments: a conversation's, which its agent reads with `diff_comments`, or a folder's, the person's alone. */
 export type DiffCommentOwner = { conversation: string } | { folder: string }
 
-export const DiffCommentOwnerSchema = z.union([
+export const DiffCommentOwnerSchema = z.lazy(() => z.union([
   z.object({ conversation: z.string().min(1).max(200) }).strict(),
   z.object({ folder: z.string().min(1).max(4096) }).strict(),
-])
+]))
 
 /** Who wrote a comment or a reply: the person, or an agent, by its harness. */
 export type DiffCommentAuthor = { kind: "person" } | { kind: "agent"; harness: string }
@@ -33,7 +33,7 @@ export const DIFF_COMMENTS_KEPT = 500
 const IdSchema = z.string().min(1).max(64)
 const BodySchema = z.string().trim().min(1).max(DIFF_COMMENT_CHARS)
 
-export const DiffCommentReplySchema = z.object({ id: IdSchema, body: BodySchema, by: AuthorSchema, at: z.number() })
+export const DiffCommentReplySchema = z.lazy(() => z.object({ id: IdSchema, body: BodySchema, by: AuthorSchema, at: z.number() }))
 export type DiffCommentReply = z.infer<typeof DiffCommentReplySchema>
 
 /** Where a comment is: the same anchor a line comment in the Changes pane has always had. */
