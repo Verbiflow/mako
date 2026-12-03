@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.3"
+    "version": "2.4.4"
   },
   "about": "What do the attached files say? Don't run commands. A prompt that carries a text file, a CSV, a PDF and a source file, answered without a tool.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dc66c49dfffediWcgOHoLDqrPT",
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc536c1cdffeMS1j5tnSwsiHWX",
       "known": [
         {
           "side": "-",

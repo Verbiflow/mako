@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.3"
+    "version": "2.4.4"
   },
   "about": "Start one subagent to read notes.md and docs/plan.md and report which day the release ships and when the branch freezes. Don't read the files yourself; answer with what it reports. A subagent that reads two files and reports back, whose own calls are its progress while it runs, then the answer from its report.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e3396effepqQ6WKnS32C0lu",
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc536aac9ffe4KspTvym5z2iIr",
       "known": []
     }
   ]

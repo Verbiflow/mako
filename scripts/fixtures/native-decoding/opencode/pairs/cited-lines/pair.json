@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.3"
+    "version": "2.4.4"
   },
   "about": "Read notes.md, then tell me in one sentence what its second line says, citing the file and that line. An answer that cites a file and a line of it, which Devin 3000.10.23's model marks up for its client to link.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dc8e54b21ffe9112n9S1874OH1",
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc5383329ffeCOoU6YzAfy9Uju",
       "known": []
     }
   ]
