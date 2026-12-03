@@ -77,6 +77,15 @@ export const installGrok: ProviderModule = (host, context) => {
       imageGeneration: { native: native("image_gen, image_edit", "the `image_gen` and `image_edit` tools; `/imagine`"), mako: shownAs("Its tool rows in the transcript.") },
       codeMode: { mako: harnessLacks("Grok has no code mode; each tool is its own call.") },
     },
+    severalAccounts: {
+      several: { kind: "supported", isolation: { kind: "login-only", via: "`GROK_AUTH_PATH` per account names its `auth.json`; sessions, configuration and skills stay in the person's `~/.grok`." } },
+      limits: {
+        refusal: "A `rate_limited` error and a refused turn's words.",
+        reading: "`_x.ai/billing` under each account's login: its credit use for the billing period.",
+        scopes: "One credit window per account.",
+        throttle: "Not told apart yet: a rate-limit error reads as the plan's limit.",
+      },
+    },
     unique: [
       { name: "X search", native: "`x_search`, a server-side xAI search of X, reported by its title", mako: shownInTools(["x_search"]) },
       { name: "Video generation", native: "the `image_to_video` and `reference_to_video` tools; `/imagine-video`", mako: shownInTools(["image_to_video", "reference_to_video"]) },

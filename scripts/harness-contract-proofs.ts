@@ -32,6 +32,11 @@ const script = (harness: string, ...whats: string[]) => {
     if (exists(name)) return `\`scripts/${name}\``
   return undefined
 }
+/** A proof run on the real build in a scratch home, kept out of CI: `scripts/prove-<harness>-<what>.ts`. */
+const proof = (harness: string, what: string) => {
+  const name = `prove-${harness}-${what}.ts`
+  return exists(name) ? `\`scripts/${name}\`` : undefined
+}
 /** The first of `files` that names the harness, as a string or an identifier (`claudeCloudSignIn`): a test that covers its case. */
 const mentions = (files: readonly string[], harness: string) => {
   const named = new RegExp(`(?<![A-Za-z])${harness}(?![a-z])`, "i")
@@ -150,7 +155,9 @@ export const CONTRACT_PROOFS = {
   outsideMako: (harness) => mentions(["test-usage.ts"], harness),
   accounts: (harness) => script(harness, "accounts") ?? mentions(["test-account-threads.ts", "test-account-profiles.ts"], harness),
   signIn: (harness) => script(harness, "connection", "sign-in", "login", "auth") ?? mentions(["test-sign-in-pause.ts", "test-acp-authentication.ts", "test-account-login.ts", "test-account-profiles.ts"], harness),
-  accountContinuation: (harness) => mentions(["test-fin-fallback.ts"], harness),
+  severalAccounts: (harness) => proof(harness, "account-switch") ?? mentions(["test-account-profiles.ts"], harness),
+  accountContinuation: (harness) => proof(harness, "account-switch"),
+  limitDetection: (harness) => mentions(["test-provider-failure.ts", "test-delivery-retry.ts", "test-account-usage.ts"], harness),
   mcp: layerVerified("toolServing"),
   instructions: layerVerified("instructions"),
   environment: layerVerified("environment"),

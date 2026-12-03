@@ -95,7 +95,7 @@ export const antigravityAcp: ProviderAcpSource = {
     serverInstructions: { kind: "unread", reason: "agy lists each MCP server's tools in its system prompt and writes the server's instructions to `<appDataDir>/mcp/<server>/instructions.md`, which its model reads only if it chooses: none of them were in the model's request on 1.5.19 and 1.5.22 (`npm run harness:layer -- antigravity`, 2026-12-02)" },
   },
   modelRoutes: { kind: "absent", reason: "The agent lists the models for its Google sign-in or Gemini API key." },
-  accountContinuation: { kind: "new-session", reason: "Changing credentials starts a session under the new account." },
+  accountContinuation: { kind: "handoff", reason: "Each saved key keeps its conversations in an `--app-data-dir` of its own (`MAKO_AGY_DATA_DIRECTORY`), so another account can't open the session." },
   // ACP shows only the call that starts a subagent; agy keeps its record, standing and steps beside the conversation.
   agents: { kind: "observed", via: "`invoke_subagent` calls, the subagent records agy keeps beside the conversation, their summaries and transcripts.",
     spend: "Each subagent's and workflow agent's model calls, from the steps of its own conversation in agy's store: agy's prompt reply counts the parent's only.",

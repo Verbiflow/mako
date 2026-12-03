@@ -66,6 +66,15 @@ export const installClaude: ProviderModule = (host, context) => installHarness(h
     imageGeneration: { mako: harnessLacks("Claude Code has no image generation tool.") },
     codeMode: { mako: harnessLacks("Claude Code has no code mode; each tool is its own call.") },
   },
+  severalAccounts: {
+    several: { kind: "supported", isolation: { kind: "login-only", via: "A config folder per account (`CLAUDE_CONFIG_DIR`) holds its login; its `projects` and the other shared entries link the person's `~/.claude`, so every account reads one session store. A pasted key runs on a folder of its own linked the same way." } },
+    limits: {
+      refusal: "The rate-limit error a refused turn ends with, its reset from the stream's `rate_limit_event` or the error's words.",
+      reading: "Anthropic's usage endpoint for each account: its 5-hour, weekly and per-model windows and its extra usage, amended live by `rate_limit_event`; read every five minutes while a window is open, since the person's own Claude spends it too.",
+      scopes: "The 5-hour and weekly windows are the account's; the weekly Opus and Sonnet windows are one model family's.",
+      throttle: "Not told apart yet: a 429 reads as the plan's limit.",
+    },
+  },
   unique: [],
   hooks: createClaudeHooks(),
   commands: createClaudeCommands(),

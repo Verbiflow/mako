@@ -949,9 +949,10 @@ and is offered back ("Back to Claude", `useLimitBack`) under wait or ask. It
 stays if the person moved it since, if the plan it left is at its limit again
 (it waits for that reset), or if the Fin finished (`test-limit-back.ts`). It goes
 on in the same session on another account where its driver declares
-`accountContinuation` `resumes` (Claude; `test-harness-definitions.ts`
-requires every harness to declare it), on a connection's model, or by a
-hand-off to the next harness, each told where it stopped and what moved in
+`accountContinuation` `resumes`, on another account handed the conversation
+where it declares `handoff` (never where `unsupported`;
+`contracts/several-accounts.ts`, `docs/multiple-accounts.md`), on a
+connection's model, or by a hand-off to the next harness, each told where it stopped and what moved in
 its checkout since (`finMovedText`). The logical turn's places, the waits it
 moved for and the host generation taking a move are the store's (`fin_moves`,
 `FinTurn`, cleared when a turn ends without a limit), so a restart never sends

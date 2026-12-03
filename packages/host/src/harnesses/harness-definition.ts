@@ -4,6 +4,7 @@ import { HARNESS_USAGE_KEYS, HARNESS_USAGE_LABELS, type HarnessUsage, type Usage
 import type { ProviderAuthoringCapability, ProviderEditingCapability, ProviderMcpEditing, ProviderMcpSource, ProviderSkillSource } from "../tools/index.js"
 import type { ProviderAccountCapability } from "./account-capability.js"
 import type { ProviderAcpSource } from "./acp-source.js"
+import type { SeveralAccountsDeclaration } from "../contracts/several-accounts.js"
 import type { ProviderArtifactPreview } from "../workspaces/index.js"
 import { VOCABULARIES } from "@mako/sessions/harnesses"
 import {
@@ -71,6 +72,8 @@ export interface HarnessDefinition {
   rendering: RenderingDeclaration
   /** What its model catalog offers beside the models: reasoning levels and a fast tier. */
   models: ModelCatalogDeclaration
+  /** Whether the person can keep several accounts of it and how they're kept apart, and how its limits are seen. */
+  severalAccounts: SeveralAccountsDeclaration
   /** What it calls each of Mako's shared features (`HARNESS_FEATURES`), and where Mako stands on each. */
   features: FeatureDeclarations
   /** What only this harness has, with its tool rows or why nothing shows it. */
@@ -95,7 +98,7 @@ export interface HarnessDefinition {
   artifactPreview: ProviderArtifactPreview | Absent
 }
 
-export type HarnessFamily = Exclude<keyof HarnessDefinition, "provider" | "presentation" | "diagnostics" | "usage" | "rendering" | "models" | "features" | "unique">
+export type HarnessFamily = Exclude<keyof HarnessDefinition, "provider" | "presentation" | "diagnostics" | "usage" | "rendering" | "models" | "severalAccounts" | "features" | "unique">
 
 /** What each family is, in the words the new-harness checklist (`npm run harness:checklist`) shows. */
 export const HARNESS_FAMILIES = {
@@ -265,6 +268,21 @@ function usageProblem(harness: HarnessDefinition): string | undefined {
   return undefined
 }
 
+/** Why a declaration of several accounts can't be installed: left unexplained, or contradicted by its accounts or driver. */
+function severalAccountsProblem(severalAccounts: SeveralAccountsDeclaration | undefined, { accounts, live }: Pick<HarnessDefinition, "accounts" | "live">): string | undefined {
+  if (!severalAccounts) return "doesn't say whether the person can keep several accounts of it"
+  const { several, limits } = severalAccounts
+  const words = several.kind === "supported" ? several.isolation.via : several.reason
+  if (!words.trim()) return "must explain how several accounts of it are kept apart, or why it has none"
+  for (const [key, text] of Object.entries(limits)) if (!text.trim()) return `must explain how its limits are seen: ${key}`
+  const selectable = !isAbsent(accounts) && accounts.mode === "selectable"
+  if (several.kind === "supported" && !selectable) return "keeps several accounts, but its accounts can't be chosen"
+  const continuation = live.accountContinuation
+  if ((several.kind === "unsupported") !== (continuation.kind === "unsupported"))
+    return several.kind === "unsupported" ? "has no other account, but says how a session goes on under one" : "keeps several accounts, but says a session can't go on under another"
+  return undefined
+}
+
 export function isAbsent<T extends ProviderCapability>(value: T | Absent): value is Absent {
   return "absent" in value && "reason" in value
 }
@@ -276,7 +294,9 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   // Validate every family before registering anything: an incomplete adapter
   // must not leave half of its capabilities installed.
   if (harness.diagnostics.runsInSdk && !harness.diagnostics.sdk) throw new Error(`${harness.provider} runs in an SDK it does not name`)
-  const { provider, presentation, diagnostics, usage, rendering, models, features: declaredFeatures, unique, ...declarations } = harness
+  const { provider, presentation, diagnostics, usage, rendering, models, severalAccounts, features: declaredFeatures, unique, ...declarations } = harness
+  const several = severalAccountsProblem(severalAccounts, harness)
+  if (several) throw new Error(`${provider} ${several}`)
   if (!usage) throw new Error(`${provider} has no usage declaration`)
   if (!rendering) throw new Error(`${provider} doesn't say what its sessions show as a turn streams`)
   if (!models) throw new Error(`${provider} doesn't say what its model catalog offers beside the models`)
