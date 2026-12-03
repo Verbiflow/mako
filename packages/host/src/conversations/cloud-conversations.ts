@@ -3,6 +3,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
 import { MACHINE_NOTICE_PREFIX, ThreadMachineNoticeSchema } from "@mako/protocol/saves"
+import type { ThreadMachine } from "@mako/protocol/machine-time"
+import type { CloudMachineTimeView, CloudThreadMachineView } from "../contracts/cloud-machines.js"
 import { ControlActivitySchema } from "@mako/control-runtime/preview-contracts"
 import { z } from "zod"
 import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
@@ -1436,6 +1438,52 @@ export class CloudConversations {
       view.last = port === undefined ? last : { ...last, address: await this.#previews.address(entry.threadId, port) }
     }
     return view
+  }
+
+  /**
+   * A cloud Thread's machine as the cloud knows it now, read as a window opens its controls, and its person keeping it
+   * awake for a while, or no longer (`until` null). Each answer is what windows hear of it too. Undefined for a
+   * conversation that isn't a cloud Thread's, or a cloud that doesn't say.
+   */
+  async threadMachine(conversationId: string): Promise<CloudThreadMachineView | undefined> {
+    const threadId = await this.cloudThreadOf({ conversationId })
+    if (!threadId) return undefined
+    const account = this.#account()
+    const [machine, time] = await Promise.all([account.threadMachine?.(threadId), account.machineTime?.().catch(() => null)])
+    if (!this.#heardMachine(threadId, machine ?? undefined)) return undefined
+    const mine = time?.threads.find((each) => each.thread === threadId)
+    return { ...machine!, ...time && { week: { ms: mine?.ms ?? 0, since: time.since }, size: time.size } }
+  }
+
+  /** The account's machine time by Thread, each named as the account's list names it, and opened here when it can be. */
+  async machineTime(): Promise<CloudMachineTimeView | null> {
+    const time = await this.#options.account()?.machineTime?.()
+    if (!time) return null
+    const rows = new Map<string, ListedSession>()
+    for (const row of this.#list.sessions().values()) if (row.runsOn.kind === "cloud" && !rows.has(row.runsOn.threadId)) rows.set(row.runsOn.threadId, row)
+    return {
+      ...time,
+      threads: time.threads.map((each) => {
+        const row = rows.get(each.thread)
+        const title = row?.threadTitle ?? row?.title
+        return { ...each, ...title && { title }, ...row && { conversationId: row.conversation } }
+      }),
+    }
+  }
+
+  async keepAwake(conversationId: string, until: number | null): Promise<CloudThreadMachineView | undefined> {
+    const threadId = await this.cloudThreadOf({ conversationId })
+    if (!threadId) return undefined
+    const account = this.#account()
+    if (!account.keepAwake) throw new Error("This Mako's cloud doesn't keep machines awake.")
+    return this.#heardMachine(threadId, await account.keepAwake(threadId, until))
+  }
+
+  /** The cloud's word on a Thread's machine, which this Mac's own reading follows: awake or asleep (waking passes). */
+  #heardMachine(threadId: string, machine: ThreadMachine | undefined): ThreadMachine | undefined {
+    if (machine?.state === "awake") this.#heardAwake(threadId)
+    else if (machine?.state === "asleep") this.#fellAsleep(threadId)
+    return machine
   }
 
   /** A look the cloud didn't apply: the Thread's machine sleeps. Windows hear so once, as it falls asleep. */

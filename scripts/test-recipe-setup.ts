@@ -14,6 +14,7 @@ import { portListening } from "@mako/host/workspaces/thread-environment"
 import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
 import { TraceRefresh } from "@mako/host/workspaces/app-probe"
 import { RecipeRefresh, runBaseSetup, runSetupSteps, logTail, SETUP_LOG_MAX } from "@mako/host/workspaces/setup-runs"
+import { CheckoutRefreshes } from "@mako/host/workspaces/checkout-refresh"
 import { publishDraft, publishedVersion, recipePath, RecipeSchema, saveDraft, writtenRecipe, type Recipe } from "@mako/host/workspaces/thread-recipe"
 import type { SetupStatus } from "@mako/protocol/setup-builds"
 import { freeThreadBlock } from "./lib/thread-ports.ts"
@@ -88,6 +89,31 @@ try {
     assert.equal(first, second, "asked twice while it runs, one run answers both")
     assert.equal(readFileSync(join(checkout, "count"), "utf8"), "x\n")
     assert.equal((await refresh.last(checkout))?.ok, true)
+  }
+
+  // A machine's controls: the refresh as it last ran, running while it runs, its log, and a run again that ends it well.
+  {
+    const checkout = join(root, "controls")
+    mkdirSync(checkout)
+    let recipe = RecipeSchema.parse({ processes: { web }, refresh: [{ name: "install", command: "echo cannot resolve react; exit 1" }] })
+    const refreshes = new CheckoutRefreshes({ recipe: async () => recipe, refresh: new RecipeRefresh({ root: join(root, "controls-runs") }) })
+    assert.deepEqual(await refreshes.view(checkout), { recipe: true, running: false }, "before any run: none to say")
+    const opened = refreshes.run(checkout, "the workspace opened")
+    assert.equal((await refreshes.view(checkout)).running, true)
+    assert.equal((await opened)?.ok, false)
+    const failed = await refreshes.view(checkout)
+    assert.equal(failed.last?.ok, false)
+    assert.equal(failed.last?.failed, "install exited with 1")
+    assert.equal(failed.last?.why, "the workspace opened")
+    assert.match(await refreshes.log(checkout), /\$ install: echo cannot resolve react[\s\S]*Exited with 1\./)
+    recipe = RecipeSchema.parse({ processes: { web }, refresh: [{ name: "install", command: "echo resolved" }] })
+    await refreshes.run(checkout, "its person ran it again")
+    const fixed = await refreshes.view(checkout)
+    assert.equal(fixed.last?.ok, true)
+    assert.equal(fixed.last?.failed, undefined)
+    recipe = RecipeSchema.parse({ processes: { web } })
+    assert.equal(await refreshes.run(checkout, "woke"), undefined, "a recipe without a refresh runs nothing")
+    assert.equal((await refreshes.view(checkout)).recipe, false)
   }
 
   // A snapshot's builder: the version given, else the committed recipe, its base steps run and kept done.
