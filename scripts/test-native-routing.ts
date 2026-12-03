@@ -7,10 +7,13 @@ import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod"
 import type { JsonObject } from "@mako/host/contracts/json"
 import { AFTER_START } from "@mako/host/contracts/agent-tools"
-import { nativeSpawnsOff, routeNativeSpawn, routedMessage, type RoutedThread } from "@mako/host/contracts/native-routing"
+import { nativeSpawn, nativeSpawnsOff, routeNativeSpawn, routedMessage, type RoutedThread } from "@mako/host/contracts/native-routing"
 import { CallBounds } from "@mako/host/harnesses/call-bounds"
 import { claudeCallHooks } from "@mako/host/harnesses/claude/call-hooks"
-import { CLAUDE_START_TOOL, ClaudeAgentInput, claudeRoutedCall, claudeSpawn } from "@mako/host/harnesses/claude/routing"
+import { CLAUDE_SPAWNS, CLAUDE_START_TOOL, claudeRoutedCall, claudeSpawn } from "@mako/host/harnesses/claude/routing"
+import { AGY_SPAWNS } from "@mako/host/harnesses/antigravity/routing"
+import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { codexRoutingConfig } from "@mako/host/harnesses/codex/routing"
 import { nativeRoutingReadings, type NativeRoutingSources } from "@mako/host/harnesses/native-routing"
 import { layerOf, spawnsRemoved } from "@mako/host/harnesses/mako-layer"
@@ -41,7 +44,7 @@ const CLAUDE_CASES: { name: string; tool: string; input: JsonObject; teams?: boo
 ]
 
 for (const entry of CLAUDE_CASES) {
-  const spawn = claudeSpawn(entry.tool, ClaudeAgentInput.parse(entry.input), entry.teams ?? false)
+  const spawn = claudeSpawn(entry.tool, entry.input, entry.teams ?? false)
   assert.ok(spawn, `${entry.name}: a spawn`)
   assert.equal(routeNativeSpawn(apex, spawn).kind, entry.apex, `${entry.name}, in an Apex`)
   assert.equal(routeNativeSpawn(thread, spawn).kind, entry.thread, `${entry.name}, in an ordinary Thread`)
@@ -49,6 +52,59 @@ for (const entry of CLAUDE_CASES) {
 
 for (const tool of ["Bash", "Read", "SendMessage", "TaskStop", "mcp__mako__agents_start"])
   assert.equal(claudeSpawn(tool, {}, true), undefined, `${tool} starts no native subagent`)
+
+// agy's tools that start agents (`AGY_SPAWNS`), each call as its hook sends the arguments: every spawn an Apex's is
+// refused, with the same work as Mako's calls; an ordinary Thread's goes; a swarm action that starts no agent is no spawn.
+const AGY_CASES: { name: string; tool: string; input: JsonObject; spawn: boolean; instead?: RegExp }[] = [
+  { name: "a subagent", tool: "invoke_subagent", input: { TypeName: "self", Role: "Reviewer", Prompt: "p" }, spawn: true },
+  { name: "a subagent in a branch", tool: "invoke_subagent", input: { TypeName: "self", Role: "Reviewer", Prompt: "p", Workspace: "branch" }, spawn: true },
+  { name: "a swarm worker", tool: "swarm", input: { action: "add", name: "helper", brief: "b" }, spawn: true, instead: /^A swarm of 1 is one agents_start call: brief\.objective/ },
+  { name: "a swarm of two", tool: "swarm", input: { action: "add", name: "helper", n: 2, brief: "b" }, spawn: true, instead: /^A swarm of 2 is 2 agents_start calls in this one turn, one per worker: .*touches the files it will edit/ },
+  { name: "a swarm of three, its count as words", tool: "swarm", input: { action: "add", name: "helper", n: "3", brief: "b" }, spawn: true, instead: /^A swarm of 3 is 3 agents_start calls/ },
+  { name: "a sharded swarm", tool: "swarm", input: { action: "add", name: "shard", tasks: ["a", "b", "c", "d"], brief: "b", workspace: "share" }, spawn: true, instead: /^A swarm of 4 is 4 agents_start calls/ },
+  { name: "a swarm worker forked from the coordinator", tool: "swarm", input: { action: "add", name: "fork", fork: "coordinator", brief: "b" }, spawn: true },
+  { name: "a swarm action a later build adds", tool: "swarm", input: { action: "spawn", name: "x" }, spawn: true },
+  { name: "a swarm call with no action", tool: "swarm", input: {}, spawn: true },
+  ...["status", "models", "model", "kill", "title"].map((action) => ({ name: `the swarm's ${action}`, tool: "swarm", input: { action, name: "helper" }, spawn: false })),
+  { name: "a workflow", tool: "run_workflow", input: { Description: "d", Script: "await parallel(xs, lambda x: agent(x, schema={'type': 'string'}))" }, spawn: true, instead: /^A workflow's agents are agents_start calls: .*with after; .*run_command \(python3\)\.$/ },
+  { name: "a saved workflow", tool: "run_workflow", input: { ScriptPath: "/w/flow.py", Args: { n: 2 } }, spawn: true },
+  { name: "a workflow that starts no agent", tool: "run_workflow", input: { Script: "print(1)" }, spawn: true },
+]
+for (const entry of AGY_CASES) {
+  const spawn = nativeSpawn(AGY_SPAWNS, entry.tool, entry.input)
+  if (!entry.spawn) {
+    assert.equal(spawn, undefined, `${entry.name} starts no agent`)
+    continue
+  }
+  assert.ok(spawn, `${entry.name}: a spawn`)
+  assert.deepEqual(routeNativeSpawn(thread, spawn), { kind: "allow" }, `${entry.name}, in an ordinary Thread`)
+  const route = routeNativeSpawn(apex, spawn)
+  assert.equal(route.kind, "deny", `${entry.name}, in an Apex`)
+  if (route.kind !== "deny") continue
+  assert.ok(route.message.startsWith(routedMessage("mcp_mako_agents_start")), `${entry.name}: the deny names agents_start as agy does`)
+  assert.doesNotMatch(route.message, /\n/, `${entry.name}: one line`)
+  if (entry.instead) assert.match(route.message.slice(routedMessage("mcp_mako_agents_start").length + 1), entry.instead, `${entry.name}: the same work as Mako's calls`)
+}
+for (const tool of ["run_command", "send_message", "define_subagent", "manage_subagents", "manage_task", "mcp_mako_agents_start", "post_message"])
+  assert.equal(nativeSpawn(AGY_SPAWNS, tool, {}), undefined, `${tool} starts no agent`)
+assert.equal(nativeSpawn(AGY_SPAWNS, "toString", {}), undefined, "only the table's own names")
+
+// Each harness that decides each call declares its spawn tools once, in its `nativeRouting`: every tool its vocabulary
+// draws as starting an agent is among them, and each of agy's is offered by its newest recorded build.
+{
+  const declared = createHarnessHost(detachedHarnessContext(new NativeStores(false))).liveDrivers.list().flatMap(({ provider, nativeRouting }) => nativeRouting.kind === "per-call" ? [[provider, nativeRouting.spawns] as const] : [])
+  assert.deepEqual(declared.map(([provider]) => provider).sort(), ["antigravity", "claude"])
+  assert.equal(declared.find(([provider]) => provider === "claude")![1], CLAUDE_SPAWNS)
+  assert.equal(declared.find(([provider]) => provider === "antigravity")![1], AGY_SPAWNS)
+  for (const [harness, spawns] of declared) {
+    const vocabulary = VOCABULARIES.find((each) => each.harness === harness)!
+    const agents = Object.entries(vocabulary.tools).filter(([, tool]) => tool.kind === "agent").flatMap(([name, tool]) => [name, ...tool.aliases ?? []])
+    assert.deepEqual(agents.filter((name) => !Object.hasOwn(spawns.tools, name)), [], `${harness}: a tool that starts an agent isn't in its nativeRouting.spawns`)
+  }
+  const agy = storedDefinitions("antigravity").at(-1)!
+  for (const tool of Object.keys(AGY_SPAWNS.tools))
+    assert.ok(agy.configurations.every((configuration) => tool in configuration.tools), `agy ${agy.version} offers ${tool}`)
+}
 
 // The flags, for any harness: in an Apex only an exploration in the turn stays; elsewhere isolation, teammates, a
 // background run and a workflow go to Mako.

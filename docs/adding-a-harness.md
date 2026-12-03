@@ -146,7 +146,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Skills | The person's skills loaded as the harness loads them, imported and removed in its folders, and handed over in the prompt where it can't load one. | `skills`, `skillEditing` | session flows `universal-skill` | proven | proven | proven | proven | proven | proven | proven |
-| Subagents | The subagents the harness starts, observed with their progress, and a lead's spawns routed to Mako's Fins. | `live.nativeAgents`, `live.nativeRouting`, `live.layer.subagents` | session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing-live` | proven | proven | proven | proven | proven | proven | proven |
+| Subagents | The subagents the harness starts, observed with their progress, and a lead's spawns routed to Mako's Fins: a harness that decides each call declares every tool of its that can start an agent (`spawns`). | `live.nativeAgents`, `live.nativeRouting`, `live.layer.subagents` | session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing`; `test:native-routing-live` | proven | proven | proven | proven | proven | proven | proven |
 
 ### Fork, rewind and attachments
 

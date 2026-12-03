@@ -3592,7 +3592,18 @@ On Claude a background `Agent` (its default: anything but
 `run_in_background: false`) and a `Workflow` are refused on every Thread, not
 only an Apex's, naming `agents_start` and, for an agent, the in-turn form
 (`NativeSpawn.inTurn`); an agent the turn waits for keeps its speed on a
-Thread that isn't an Apex. `npm run test:native-calls` and
+Thread that isn't an Apex. A harness that decides each call declares every
+tool of its that can start an agent once, in its `nativeRouting.spawns`
+(`NativeSpawnTools`: how each call reads, or none for one that starts no
+agent), and its hook reads that table; a tool its vocabulary draws as an agent
+must be in it. agy's are `invoke_subagent`, `swarm` (its `add`; `status`,
+`models`, `model`, `kill` and `title` start none) and `run_workflow` (a Python
+script whose `agent`, `parallel` and `pipeline` start agents; it has no
+`call_tool` on Mako's launch, and the commands it runs reach no hook): an
+Apex's, its subagents', workers' and workflow agents' included, are refused
+with the same work as `agents_start` calls (`NativeSpawn.instead`: a swarm of
+N is N calls in one turn with `touches`), and an ordinary Thread's go, their
+agents in the roster. `npm run test:native-calls` and
 `test:native-routing` hold each rule and each case that must go ahead.
 
 ## Browser and computer control

@@ -338,11 +338,11 @@ export const HARNESS_CONTRACT = {
   },
   subagents: {
     area: "agents", label: "Subagents",
-    asks: "The subagents the harness starts, observed with their progress, and a lead's spawns routed to Mako's Fins.",
+    asks: "The subagents the harness starts, observed with their progress, and a lead's spawns routed to Mako's Fins: a harness that decides each call declares every tool of its that can start an agent (`spawns`).",
     declared: "`live.nativeAgents`, `live.nativeRouting`, `live.layer.subagents`",
-    proof: "session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing-live`",
+    proof: "session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing`; `test:native-routing-live`",
     read: ({ capabilities, definition: { live } }) => capabilities.nativeAgents.state !== "implemented" ? capabilities.nativeAgents
-      : implemented(`${capabilities.nativeAgents.via} A lead's spawns: ${live.nativeRouting.kind === "words" ? `Mako's words only (${live.nativeRouting.reason})` : live.nativeRouting.via}`),
+      : implemented(`${capabilities.nativeAgents.via} A lead's spawns: ${live.nativeRouting.kind === "words" ? `Mako's words only (${live.nativeRouting.reason})` : live.nativeRouting.via}${live.nativeRouting.kind === "per-call" ? ` Routed per call: ${Object.keys(live.nativeRouting.spawns.tools).map((tool) => `\`${tool}\``).join(", ")}.` : ""}`),
   },
 
   // ── Fork, rewind and attachments

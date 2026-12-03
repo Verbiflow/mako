@@ -10,6 +10,7 @@ import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
 import { agyLastStep, agyStepFailure } from "./store-steps.js"
 import { agyHoldsWrites, prepareAgyHooks, routeAgyCalls } from "./hooks.js"
+import { AGY_SPAWNS } from "./routing.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import type { ProviderAcpSource } from "../acp-source.js"
 import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
@@ -77,7 +78,7 @@ export const antigravityAcp: ProviderAcpSource = {
   }),
   planning: { via: "mode", mode: "plan", proposal: "A completed implementation_plan.md artifact that requests feedback.",
     feedback: { kind: "next-message", reason: "An ACP permission answer carries the selected option." } },
-  nativeRouting: { kind: "per-call", via: "The PreToolUse command hook of Mako's `hooks.json` refuses an Apex's `invoke_subagent` (its subagents' too) with a message naming `agents_start`, read by the model as the call's error; an ordinary Thread's, which holds its turn until the subagent reports, goes. On a launch with Mako's hooks (one routing calls).", verified: { version: "1.5.22", how: "test:native-routing-live (2026-12-02), against a scripted Gemini endpoint in a scratch home: as an Apex the call was refused by the hook and the model read the agents_start message next, no subagent observed; as an ordinary Thread the subagent ran and was observed" } },
+  nativeRouting: { kind: "per-call", via: "The PreToolUse command hook of Mako's `hooks.json` refuses an Apex's `invoke_subagent`, `swarm` `add` and `run_workflow` (its subagents', workers' and workflow agents' too) with a message naming `agents_start` and the same work as its calls, read by the model as the call's error; an ordinary Thread's go. On a launch with Mako's hooks (one routing calls).", verified: { version: "1.5.22", how: "test:native-routing-live (2026-12-02), against a scripted Gemini endpoint in a scratch home: as an Apex each of `invoke_subagent`, a `swarm` `add` of two and a `run_workflow` of two agents was refused by the hook and the model read the agents_start message next, no child agent asked the model or was observed; as an ordinary Thread each ran and its children were observed" }, spawns: AGY_SPAWNS },
   systemPrompt: {
     via: "`_meta.antigravity.systemPrompt.append` on `session/new` and `session/load`, where `initialize` offers it (`agentCapabilities._meta.antigravity.systemPrompt.append`, Antigravity 1.5.16); else Mako's note.",
     offered: (capabilities) => SystemPromptOffer.safeParse(capabilities).success,
@@ -89,7 +90,7 @@ export const antigravityAcp: ProviderAcpSource = {
     environment: { kind: "native", via: "process-env", how: "the `agy acp` process's environment, which its per-session workers and their commands inherit", inUse: true },
     removal: { kind: "fallback", via: "words", loses: "Native tools stay available." },
     interception: { kind: "native", via: "pre-tool-hook", how: "the PreToolUse command hook of Mako's `hooks.json`, posting each shell, MCP and other writing call to Mako: a refusal is the call's error; a note goes to the model's next request through PostInvocation", inUse: true, verified: AGY_HOOKS_VERIFIED },
-    subagents: { kind: "fallback", via: "words", loses: "Mako declares no agy subagent of its own: its Fins are named in its instructions, and an Apex's `invoke_subagent` is refused by Mako's hook pointing at them (`nativeRouting`)." },
+    subagents: { kind: "fallback", via: "words", loses: "Mako declares no agy subagent of its own: its Fins are named in its instructions, and an Apex's `invoke_subagent`, `swarm` `add` and `run_workflow` are refused by Mako's hook pointing at them (`nativeRouting`)." },
     hooks: { kind: "native", via: "config-hooks", how: "`.agents/hooks.json` in a folder of Mako's that each launch routing calls adds as a workspace (`--add-dir`), beside the person's own hooks, posting to Mako where the launch's environment says: calls before and after they run, each model request, and the end of the agent's loop (a Fin's ask to report)", inUse: true, verified: AGY_HOOKS_VERIFIED },
     personSetup: "kept",
     serverInstructions: { kind: "unread", reason: "agy lists each MCP server's tools in its system prompt and writes the server's instructions to `<appDataDir>/mcp/<server>/instructions.md`, which its model reads only if it chooses: none of them were in the model's request on 1.5.19 and 1.5.22 (`npm run harness:layer -- antigravity`, 2026-12-02)" },
@@ -97,7 +98,7 @@ export const antigravityAcp: ProviderAcpSource = {
   modelRoutes: { kind: "absent", reason: "The agent lists the models for its Google sign-in or Gemini API key." },
   accountContinuation: { kind: "new-session", reason: "Changing credentials starts a session under the new account." },
   // ACP shows only the call that starts a subagent; agy keeps its record, standing and steps beside the conversation.
-  agents: { kind: "observed", via: "`invoke_subagent` calls, the subagent records agy keeps beside the conversation, their summaries and transcripts.",
+  agents: { kind: "observed", via: "`invoke_subagent`, `swarm` and `run_workflow` calls, the subagent and workflow agent records agy keeps beside the conversation, their summaries and transcripts.",
     spend: "Each subagent's and workflow agent's model calls, from the steps of its own conversation in agy's store: agy's prompt reply counts the parent's only.",
     observe: (input) => new AntigravityAgents(input) },
   // Checked 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home (`antigravityBackground`).
