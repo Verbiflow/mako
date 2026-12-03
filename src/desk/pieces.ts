@@ -25,6 +25,8 @@ export const applicationDialogCode = chunk(() => import("@/components/settings/a
 export const reviewPickerCode = chunk(() => import("@/components/composer/review-picker"))
 /** An automation run's line and its calendar words (`automation-run-line.tsx`). */
 export const runWordsCode = chunk(() => import("@/components/automations/automation-run-words"))
+/** What a new Thread's cloud start starts from and leaves here, beside its Local/Cloud choice (`run-place-choice.tsx`). */
+export const cloudStartCode = chunk(() => import("@/components/composer/cloud-start-line"))
 
 /** A cloud Thread's machine notice above the composer, read when a Thread has one (`machine-notice.tsx`). */
 export const machineNoticeCode = chunk(() => import("@/components/composer/machine-notice-words"))
@@ -36,6 +38,6 @@ export const variablesAskCode = chunk(() => import("@/components/composer/variab
 
 /** Reads every piece; each one already here or on its way is handed back, not read again. */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode]
+  const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, cloudStartCode]
   for (const code of pieces) void code.read().catch(() => undefined)
 }

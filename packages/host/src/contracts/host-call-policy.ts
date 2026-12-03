@@ -270,6 +270,8 @@ const reads = [
   "mako:github-authorship",
   /** Whether a cloud machine could clone a repository, read from the cloud; never a token. */
   "mako:github-access",
+  /** What a cloud start of a folder starts from and leaves here: Git read locally, access read from the cloud. */
+  "mako:cloud-start-plan",
   /** Waits on a sign-in the host finishes by itself, whoever is waiting. */
   "mako:account-login-wait",
   "mako:native-authoring-catalog",

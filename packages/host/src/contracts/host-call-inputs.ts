@@ -1567,6 +1567,7 @@ const inputs = {
   "mako:cloud-sign-ins-share": () => z.tuple([z.boolean()]),
   "mako:cloud-sign-ins-take": () => z.tuple([z.string()]),
   "mako:cloud-sign-out": () => z.tuple([]),
+  "mako:cloud-start-plan": () => z.tuple([z.string()]),
   "mako:cloud-thread-machine": () =>
     z.tuple([z.string(), z.union([z.null(), z.number()]).optional()]),
   "mako:cloud-turn-on": () => z.tuple([]),
@@ -2451,6 +2452,7 @@ const inputs = {
             repository: z
               .object({ url: z.string(), branch: z.string().optional() })
               .optional(),
+            bring: z.literal(true).optional(),
           })
           .optional(),
         parent: z
@@ -4298,6 +4300,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-sign-ins-share", "usage"],
   ["mako:cloud-sign-ins-take", "usage"],
   ["mako:cloud-sign-out", "usage"],
+  ["mako:cloud-start-plan", "conversations"],
   ["mako:cloud-thread-machine", "conversations"],
   ["mako:cloud-turn-on", "conversations"],
   ["mako:cloud-turn-on-check", "conversations"],

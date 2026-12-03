@@ -41,6 +41,8 @@ import type { ConversationRoutingResult } from "./shared-conversations.js"
 import { COPY_PAGE, CopyHistory, copySnapshot, copyThreadPage, type CopyCall, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { localWords } from "@mako/protocol/computer-words"
+import type { MoveCheckpoint } from "@mako/protocol/moves"
+import type { CloudStartPlan } from "../contracts/cloud-start.js"
 
 /** The newest this many are kept, and followed while they're open. */
 const KEPT = 50
@@ -150,6 +152,11 @@ const EntrySchema = z.object({
   nativeId: z.string().optional(),
   /** Its folder's app as this Mac last saw its machine awake: what a window is shown while the machine sleeps. */
   app: KeptAppSchema.optional(),
+  /**
+   * A start that brought its folder's changes: the checkpoint laid on its machine's clone, by hash, once it was. A
+   * start repeated after that never lays it again over what its agent did since.
+   */
+  brought: z.string().optional(),
 })
 
 type Entry = z.infer<typeof EntrySchema>
@@ -222,6 +229,13 @@ export type CloudConversationsOptions = {
   emit(event: RuntimeEvent): void
   /** The GitHub repository a folder of this Mac's works in, for a start that names none. */
   repositoryOf(cwd: string): Promise<CloudRepository>
+  /** What a cloud start of a folder starts from and leaves here (`CloudStartPlans`), as Cloud is chosen. */
+  startPlan?(folder: string): Promise<CloudStartPlan>
+  /**
+   * The folder's checkout as a move carries it (`captureMoveCheckpoint`): its commits the remote lacks, its index and
+   * its files, written to a file the caller removes with `done`. What a start that brings them lays on its machine's clone.
+   */
+  capture?(folder: string): Promise<{ checkpoint: MoveCheckpoint; file: string; done(): Promise<void> }>
   /**
    * Brings the account's copy of the folder's project's carried files (its recipe's `carry`) up to date, if the person
    * allowed it, before a cloud Thread of it is made: its machine places them as it starts (`CloudCarriedFiles.sync`).
@@ -506,6 +520,12 @@ export class CloudConversations {
       // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-prepare`'s schema before routing it.
       const [folder, composingMs, launch] = args as [string, number, CloudPrepareLaunch | undefined]
       return { handled: true, value: encodeRuntimeValue(await this.prepare(folder, composingMs, launch)) }
+    }
+    if (channel === "mako:cloud-start-plan") {
+      // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-start-plan`'s schema before routing it.
+      const [folder] = args as [string]
+      if (!this.#options.startPlan) return { handled: false }
+      return { handled: true, value: encodeRuntimeValue(await this.#options.startPlan(folder)) }
     }
     if (channel === "mako:cloud-offer-projects") {
       // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-offer-projects`'s schema before routing it.
@@ -1191,6 +1211,7 @@ export class CloudConversations {
     this.#options.turnOnChanged?.()
     this.#follow(entry)
     const cwd = ahead?.cwd ?? bootFolder(await this.#call(entry, "mako:boot", []))
+    if (options.cloud?.bring && !entry.brought) await this.#bring(entry, folder, cwd, options.conversationId, repository)
     if (step !== "starting") this.#step(options.conversationId, "starting", repository)
     // The machine's own start: in its clone, with nothing of this Mac's folders or Thread store. Repeated for a
     // conversation started ahead, it brings the first message (`LiveConversations.firstMessage` on the machine).
@@ -1202,6 +1223,28 @@ export class CloudConversations {
     this.#saveSoon()
     // The machine's answer, saying its folder is elsewhere: the window reads its files and Git there from the start.
     return encodeRuntimeValue({ ...started, elsewhere: CLOUD_FOLDER_WHERE })
+  }
+
+  /**
+   * A start that brings its folder's changes: the folder's checkout, as a move carries it, sent to the cloud Thread
+   * and laid over its machine's clone before the harness runs there (`mako:move-stage` with no sessions), so the clone
+   * reads as this folder does: its branch, its unpushed commits, what's staged, every file Git doesn't ignore. The
+   * folder keeps its own; nothing here changes. Remembered by its hash, so a start repeated after it never lays it again.
+   */
+  async #bring(entry: Entry, folder: string, cwd: string, conversationId: string, repository: CloudRepository): Promise<void> {
+    const capture = this.#options.capture
+    if (!capture) throw new Error(localWords("This Mac can't bring a folder's changes to the cloud."))
+    this.#step(conversationId, "bringing", repository)
+    const captured = await capture(folder)
+    try {
+      await this.#account().sendCheckpoint(entry.threadId, captured.checkpoint, captured.file)
+    } finally {
+      await captured.done()
+    }
+    await this.#call(entry, "mako:move-stage", [{ move: randomUUID(), folder: cwd, checkpoint: captured.checkpoint, sessions: [] }])
+    entry.brought = captured.checkpoint.sha256
+    await this.#save()
+    hostLog("cloud-conversations", "brought a folder's changes to its cloud Thread", { threadId: entry.threadId, bytes: captured.checkpoint.bytes, branch: captured.checkpoint.branch })
   }
 
   /**

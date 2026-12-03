@@ -23,8 +23,8 @@ export const CloudRepositorySchema = z.lazy(() => z
 
 export type CloudRepository = z.infer<typeof CloudRepositorySchema>
 
-/** A new cloud conversation's start, as its window shows it: its machine coming up, then its harness. */
-export type CloudStartStep = "preparing" | "starting"
+/** A new cloud conversation's start, as its window shows it: its machine coming up, the folder's changes laid on its clone when brought, then its harness. */
+export type CloudStartStep = "preparing" | "bringing" | "starting"
 
 /**
  * What a `mako:cloud-prepare` did while the person writes a new cloud conversation's first message: its Thread is
@@ -49,6 +49,11 @@ export interface CloudPrepareLaunch {
  */
 export interface CloudPlacement {
   repository?: CloudRepository
+  /**
+   * Bring the folder's changes: its machine's clone is laid over with the folder's checkout (its branch, unpushed
+   * commits, index and every file Git doesn't ignore) before the harness runs there. Without it, the clone is as pushed.
+   */
+  bring?: true
 }
 
 const SSH_REMOTE = /^(?:ssh:\/\/)?git@github\.com[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/

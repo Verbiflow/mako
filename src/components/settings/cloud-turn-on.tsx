@@ -178,8 +178,8 @@ function useSummary(turnOn: CloudTurnOn): Summary {
  * The one thing that needs the person now, if any, worded as what to do. An agent signed out on this Mac comes
  * first (cloud Threads use this Mac's sign-in, so signing in here is all it takes); then the project's files Git
  * leaves out, asked once; then a private project the cloud can't read yet: with a button to give Mako's GitHub App
- * access to it when that's what's missing, otherwise said plainly with nothing to press. What Mako retries by itself
- * is only in Details.
+ * access to it when that's what's missing, otherwise one to the repository on GitHub, where the person's own access is
+ * what's missing; either way it's read again as the person comes back. What Mako retries by itself is only in Details.
  */
 function whatNeedsYou(
   turnOn: CloudTurnOn,
@@ -234,10 +234,23 @@ function whatNeedsYou(
           />
         ),
       }
+    // Mako's App reads it already, or there's no App to give it: what's missing is the person's own GitHub access.
     return {
-      acts: false,
-      short: `${name} is private`,
-      node: <NeedRow data="private" icon={<LockIcon />} title={`${name} is a private repository`} detail={localWords(`Cloud Threads work with public GitHub repositories for now, so ${name} stays on this Mac.${instead}`)} />,
+      acts: true,
+      short: `${name} needs your GitHub access`,
+      node: (
+        <NeedRow
+          data="private"
+          icon={<LockIcon />}
+          title={`${name} is private`}
+          detail={`A cloud machine reads it as your GitHub account, which can't read ${name} yet. Once it can, cloud Threads clone it.${instead}`}
+          action={
+            <Action tone="solid" size="sm" onClick={() => cloudTurnOn.giveAccess(latest.repository)} data-turn-on-fix="open-on-github">
+              Open on GitHub
+            </Action>
+          }
+        />
+      ),
     }
   }
   if (startFolder && carried && carried.decision === "unasked" && carried.repository && carried.files.length)
@@ -400,7 +413,8 @@ function projectStatus(base: BaseStanding, took: string | undefined, retrying: b
     case "none":
       return "Clones as it starts"
     case "unknown":
-      return "Asked for"
+      // Only the newest project's base is made ahead; every other's at its first cloud Thread.
+      return "At its first cloud Thread"
   }
 }
 

@@ -5000,6 +5000,20 @@ writes `.mako/*` from Settings. What every project shares goes above the list (`
 file (Settings' footer, the palette) opens `<user root>/preferences.json` (`mako:preferences-file`) in the person's
 editor. `scripts/test-project-settings.ts` and `test-project-settings-ui.mjs` cover them.
 
+A new Thread's Cloud choice says before the send what its start starts from and what stays here
+(`mako:cloud-start-plan`, `CloudStartPlans`, `cloud-start-line.tsx`): "From origin/main · 3 uncommitted files and 2
+commits stay here" with Bring them, read as Cloud is chosen and again as the folder's Git moves. Bring them is asked
+per start (`runPlaceStore.bring`, `CloudPlacement.bring`): the folder's checkout, captured as a move captures it,
+goes to the cloud Thread and is laid on its machine's clone by `mako:move-stage` with no sessions, before the harness
+starts there; the folder keeps its own, and the entry remembers the hash (`brought`), so a start asked again never
+lays it over the agent's work. A repository no machine can read says so first with its one fix (Give access to Mako's
+GitHub App, or Run on this Mac where the person's own GitHub account can't read it), its access kept ten minutes once
+open and a few seconds once refused; a folder whose remote isn't on GitHub keeps the choice on this Mac and says why
+on the chip. A project with no recipe, one that doesn't read, or a last cloud build that failed offers Let an agent
+set it up (`startProjectSetup`); the account builds the snapshot again as soon as a version is published, so no second
+press follows, and a snapshot behind its published version offers Build. `test-cloud-start.ts` (real repositories,
+captured and laid through the router) and `test-cloud-start-ui.mjs` cover it.
+
 Settings finds one setting, not only its section. Each section lists its settings in the order drawn
 (`SettingsSection.rows`: the name, other words for it, and an anchor where the name isn't one), and each is reached
 as `section#anchor`, the same deep link a group always had (`git#commit-messages`): the palette lists every setting

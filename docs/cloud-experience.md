@@ -154,7 +154,13 @@ and fails on send.
   checkout as a bundle on top of a clone, so it needs no clone of its own once the cloud takes whole-history
   bundles; until then, the action is hidden and the sentence alone stands, with no button).
 
-**Built:** not yet.
+**Built:** the line beside the Cloud choice, read from the host (`mako:cloud-start-plan`, `CloudStartPlans`):
+"From origin/main · 3 uncommitted files and 2 commits stay here" with Bring them, or "From origin/main" alone. Bring
+them is better than a local start and a move: the cloud start captures the folder's checkout as a move does and its
+machine lays it on the clone (`mako:move-stage` with no sessions) before the harness starts, so nothing runs on this
+Mac first and nothing waits on a hand-over; the folder keeps its own. A folder whose remote isn't on GitHub keeps the
+choice on this Mac with the reason on the chip; there is no Move it after starting here until the cloud takes
+whole-history bundles. A machine image with this Mako is needed before Bring them works in a cloud.
 
 ## 3. A cloud Thread on the desk does what a local one does
 
@@ -228,7 +234,11 @@ build failed, the line under the chip says so with **Let an agent set it up**. O
 (`startProjectSetup`) and, once it publishes, runs Test setup and rebuilds the snapshot (`environmentSetupRebuild`),
 with no second press. The line then reads "Setting up · in *Thread*" and links to it.
 
-**Built:** not yet.
+**Built:** Let an agent set it up beside the Cloud choice for no recipe, one that doesn't read, or a last build
+that failed (its reason in the tooltip); one press starts the setup Thread. The account builds the snapshot again as
+soon as a version is published, which is the Test setup and the rebuild in one, so no second press follows. A snapshot
+behind its published version offers Build setup v*N*. Snapshots are one per repository, made only where cloud Threads
+start, at most 25 an account.
 
 ## 7. Honest loss words
 
@@ -249,6 +259,12 @@ install link when the service has one, and otherwise **Use your GitHub sign-in**
 to the account as one device sign-in (the borrowing that exists for one GitHub token), so cloud Threads clone and push
 as the person. The turn-on card never says only that it stays on this Mac. The composer checks access when Cloud is
 chosen (`githubAccess`), not after the send.
+
+**Built (private repositories):** checked as Cloud is chosen: Give access where Mako's GitHub App is what's missing,
+Run on this Mac where the person's own GitHub account can't read it, and on the turn-on card Open on GitHub (read again
+on coming back). Not built: Use your GitHub sign-in. Machines clone only with the App's token on purpose (reads go
+through the one gate of what a Thread may read); cloning with the person's own token is a change of that rule for the
+person to decide.
 
 **The wake.** A send to a paused machine was answered in 1.3 to 4.7 s against a 3 s target. Measured on the service's
 staging: the Thread hears the prompt in about 20 ms, the machine resumes in 0.3 to 0.6 s, and the machine's runtime
