@@ -1,4 +1,5 @@
 import { cloudFinLimits } from "./fin-capacity.js"
+import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import { redactHeld } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
@@ -278,6 +279,8 @@ export interface ConversationsDeps {
   invoke: HostMethods["invoke"]
   /** The person's model choices for Fins (Settings › Fins) and what they use on each harness. */
   finDefaults?: Pick<FinDefaultsStore, "reading">
+  /** On a cloud machine: the person's rules and lessons for a folder's project, from their account (`ApexesDeps.accountRules`). */
+  accountRules?(folder: string): ProjectRules | undefined
   /** The person's utility model for routing, and where its spend goes; none on a host with no utility models. */
   routing?: Pick<ApexRouterDeps, "model" | "record">
   /** This host's Threads as its list says them, named (`withThreadNames`): what a Thread's Apex is judged from. */
@@ -680,6 +683,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         const path = live.session(conversation)?.nativePath
         return path ? catalog.ref(path)?.title : undefined
       },
+      ...(deps.accountRules && { accountRules: deps.accountRules }),
       roleRules: (as) => {
         const policy = deps.finDefaults?.reading().policy
         return (as === "apex" ? policy?.forApexes : policy?.forFins) || undefined
