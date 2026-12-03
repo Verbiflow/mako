@@ -57,6 +57,7 @@
     "test:placed-fin-ui": "node scripts/test-placed-fin-ui.mjs",
     "test:follow-ui": "node scripts/test-follow-ui.mjs",
     "test:page-fit-ui": "node scripts/test-page-fit-ui.mjs",
+    "test:show-versions-ui": "node scripts/test-show-versions-ui.mjs",
     "test:phone-scroll-ui": "node scripts/test-phone-scroll-ui.mjs",
     "test:phone-rail-ui": "node scripts/test-phone-rail-ui.mjs",
     "test:side-rail-ui": "node scripts/test-side-rail-ui.mjs",

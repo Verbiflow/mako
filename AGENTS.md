@@ -3341,6 +3341,17 @@ the captions the program's own source wrote as plain literals
 (`callCaptions`), its last beside the row's words. `packages/control/test/say.mjs`,
 `test-control-hibernation.ts` (a real locator click with one) and
 `test-action-captions.ts` hold it.
+`show` with a `name` versions what it shows: the host counts that name's
+shows by the Thread (`TurnMedia.version`, its own `versions` table in
+`media.db`, since an older build sharing the file writes `shown` three
+values a row), the same files again (a retried call) being the same
+version, and states `name` and `version` in `MEDIA_META`; a harness that
+drops `_meta` keeps the name from the call's arguments and the transcript
+counts its place among the name's shows. Each named card says its name and
+version, and an earlier one "v3 is newer", which jumps to the turn that
+showed it (`shownVersions`, `ShownVersion`, read only by a named card, each
+turn once). `test-turn-media.ts` and `test-show-versions-ui.mjs` (scene
+`versions` of the media shelf fixture) hold it.
 
 Every word Mako gives an agent belongs to one layer of OIR, its instruction
 layering (`docs/oir.md`, `packages/host/src/contracts/oir.ts`): read that map

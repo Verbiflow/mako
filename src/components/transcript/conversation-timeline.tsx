@@ -49,6 +49,8 @@ import { loadReleasedLiveTurn } from "@/state/live-history"
 import { loadReleasedThreadTurn } from "@/state/thread-viewing"
 import { TranscriptPaneContext } from "@/state/conversation-scope"
 import { SCROLL_WRITE_EVENT, TRANSCRIPT_END_EVENT, TranscriptEndContext } from "./transcript-end"
+import { ShownVersionsContext } from "./shown-versions-context"
+import { shownVersions } from "@/lib/shown-versions"
 import { READER_SCROLL_EVENT } from "@/lib/reader-scroll"
 import { CompactPresentationContext } from "./compact-presentation"
 import { rowChecker } from "./row-check"
@@ -2307,6 +2309,8 @@ export function ConversationTimeline({
   // The navigator's jump, the same function for the transcript's life: `jump` changes with every streamed batch, and the
   // navigator, memoized on its props, would otherwise draw again for each.
   const jumpTo = useCallback((id: string) => moving.current.jump(id), [])
+  // What `show` versioned by name: each turn is read once (`shownVersions`), and only a named show reads this.
+  const versions = useMemo(() => ({ versions: shownVersions(exchanges), jump: jumpTo }), [exchanges, jumpTo])
   useEffect(() => {
     const move = (offset: number) => {
       const { activeTurn, exchanges, jump } = moving.current
@@ -2369,6 +2373,7 @@ export function ConversationTimeline({
 
   return (
     <TranscriptSourceContext value={sourceValue}>
+    <ShownVersionsContext value={versions}>
       <div
         ref={pane}
         className="scroll-fade-scope relative flex min-h-0 flex-1 flex-col"
@@ -2540,6 +2545,7 @@ export function ConversationTimeline({
           </div>
         )}
       </div>
+    </ShownVersionsContext>
     </TranscriptSourceContext>
   )
 }
