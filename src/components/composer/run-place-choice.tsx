@@ -13,7 +13,8 @@ import { decideCarriedFiles, readCarriedFiles, useCarriedFiles } from "@/state/c
 import { bringBack, checkHarnesses, CLOUD_WHERE, moveToCloud, treeKept, updateThen, useCloudMoves } from "@/state/cloud-moves"
 import { PlaceMark } from "@/components/ui/place-mark"
 import { runPlace } from "@mako/host/contracts/account-devices"
-import { CloudMachineSection } from "./cloud-machine-section"
+import { CodePiece } from "@/components/ui/code-piece"
+import { cloudMachineCode } from "@/desk/pieces"
 import { HarnessesBehind } from "./harnesses-behind"
 import { runPlaceStore, useRunPlace } from "@/state/run-place"
 import { shallowEqual } from "@/state/store"
@@ -161,7 +162,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
               onCheckAgain={() => void checkHarnesses(live.key)}
             />
           ) : null}
-          {machine ? null : <CloudMachineSection conversation={live.key} folder={live.cwd} />}
+          {machine ? null : <CodePiece code={cloudMachineCode} what="Its machine">{({ CloudMachineSection }) => <CloudMachineSection conversation={live.key} folder={live.cwd} />}</CodePiece>}
         </PopoverContent>
       </Popover>
     )

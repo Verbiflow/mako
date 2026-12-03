@@ -3,9 +3,11 @@ import { latestLimits, placeTotals, usageWindowSince, type AccountUsageAnswer } 
 import { Eyebrow } from "@/components/ui/kit"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { loadAccountUsage } from "@/state/usage"
-import { readMachineTime, useCloudMachines } from "@/state/cloud-machines"
+import { useCloudMachines } from "@/state/cloud-machines"
+import { readMachineTime } from "@/state/cloud-machine-controls"
 import type { CloudMachineTimeView } from "@mako/host/contracts/cloud-machines"
-import { formatSpan, formatTokens, formatUsd } from "@/lib/format"
+import { formatTokens, formatUsd } from "@/lib/format"
+import { formatSpan } from "@/lib/format-span"
 import { usePrefs } from "@/state/prefs"
 import { accountLimitWords, ACCOUNT_SINCE } from "@/lib/account-usage-words"
 
