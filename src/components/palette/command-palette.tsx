@@ -50,15 +50,7 @@ import {
   useSettingsItems,
 } from "@/components/palette/palette-sources"
 import type { SettingsEntry } from "@/components/palette/settings-items"
-
-/**
- * While the palette is open, every key pressed is the palette's: this listener is on the window's capture phase and
- * added as this module loads, before any component's, so a listener the page underneath holds (Settings' Escape and
- * focus trap, the composer's @ list, an editor's ⌘↩, a view's Escape) never hears a key typed into the palette. A
- * chord another desk command owns still runs it, and closes the palette.
- */
-let paletteKeys: ((event: KeyboardEvent) => void) | null = null
-globalThis.addEventListener?.("keydown", (event) => paletteKeys?.(event), true)
+import { holdPaletteKeys } from "@/components/palette/palette-keys"
 
 const PALETTE_COMMAND = "view.command-palette"
 const QUICK_OPEN_COMMAND = "view.quick-open"
@@ -298,11 +290,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
   })
   useEffect(() => {
     if (!open) return
-    const handle = (event: KeyboardEvent) => onKeyRef.current(event)
-    paletteKeys = handle
-    return () => {
-      if (paletteKeys === handle) paletteKeys = null
-    }
+    return holdPaletteKeys((event) => onKeyRef.current(event))
   }, [open])
 
   const placeholder = scope?.kind === "project" ? `Search in ${scope.name}…` : scope?.kind === "models" ? "Switch to a model…" : (CATEGORIES.find((entry) => entry.id === category)?.placeholder ?? "")
