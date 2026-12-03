@@ -1,8 +1,8 @@
+import { grokExecutable } from "./executable.js"
 import { homedir } from "node:os"
 import { z } from "zod"
 import type { InitializeResponse } from "@agentclientprotocol/sdk"
 import { acpReadable, acpWritable } from "../acp-stream.js"
-import { resolveExecutable } from "../../base/executable.js"
 import type { ProviderConnectionState } from "../../contracts/provider-connection.js"
 import type { ProviderConnectionCapability } from "../connection-capability.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
@@ -37,7 +37,7 @@ export async function readGrokConnection(
   processes: DiscoveryProcesses,
   env: NodeJS.ProcessEnv
 ): Promise<ProviderConnectionState> {
-  if (!resolveExecutable("grok", env))
+  if (!grokExecutable(env))
     return {
       status: "unavailable",
       message: "Install Grok to connect it to Mako.",

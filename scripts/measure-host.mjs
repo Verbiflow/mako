@@ -120,6 +120,8 @@ const env = {
   MAKO_PROFILE: "measure",
   MAKO_RUNTIME_TRACE: "1",
   MAKO_TELEMETRY: "off",
+  // The measured harnesses are stand-ins on PATH, never Mako's own copies (docs/pinned-harness-builds.md).
+  MAKO_HARNESS_BUILDS: "none",
 }
 for (const key of ["ELECTRON_RUN_AS_NODE", "MAKO_PROD", "VITE_DEV_SERVER_URL", "CLAUDE_CONFIG_DIR", "NODE_OPTIONS"]) delete env[key]
 if (!options.dev) env.MAKO_PROD = "1"

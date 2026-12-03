@@ -31,6 +31,7 @@ import {
   type RuntimeUpdateSource,
 } from "./update-source.js"
 import type { HostJobs } from "../base/host-jobs.js"
+import { isPinnedBuild, HARNESS_BUILDS_VARIABLE, type PinnedBuilds, type PinnedProgress } from "./pinned-builds.js"
 import { endChildInput } from "@mako/sessions/child-input"
 
 /**
@@ -76,6 +77,7 @@ const persistedInfoSchema = z.object({
   error: z.string().optional(),
   latestError: z.string().optional(),
   result: HarnessUpdateResultSchema.optional(),
+  theirs: z.literal(true).optional(),
 })
 const signatureSchema = z.object({
   binary: z.string(),
@@ -207,6 +209,8 @@ export class RuntimeUpdates {
   private readonly checking = new Map<string, Promise<HarnessUpdateInfo>>()
   /** On a cloud machine, the version each pinned harness runs there (`RuntimePins.version`). */
   private pinned: ((harness: string) => string | undefined) | undefined
+  /** Mako's own copies, on a host that runs them (`useBuilds`). */
+  private builds: PinnedBuilds | undefined
   /** The npm prefix each npm global install was last read under: where its update installs (`npmUpdate`). */
   private readonly npmRoots = new Map<string, NpmRoot>()
   private readonly updating = new Map<string, "updating" | "installing">()
@@ -221,7 +225,7 @@ export class RuntimeUpdates {
   }
 
   private sources() {
-    return this.options.sources().flatMap((source) =>
+    return this.options.sources().map((source) => this.ownCopy(source)).flatMap((source) =>
       [source, ...(source.installations ?? [])].map((installation) => pinnedPolicy({
         ...installation,
         // Another installation of the same harness runs the same sessions.
@@ -229,12 +233,70 @@ export class RuntimeUpdates {
         belowOldest: installation.belowOldest ?? source.belowOldest,
         newest: installation.newest ?? source.newest,
         install: installation === source ? source.install : [],
+        theirs: installation === source ? undefined : installation.theirs,
         provider: source.provider,
         key: installation.id
           ? `${source.provider}:${installation.id}`
           : source.provider,
       }))
     )
+  }
+
+  /**
+   * Where Mako runs its own copy of a harness (`docs/pinned-harness-builds.md`): its row is Mako's copy, installed by
+   * downloading the release's pinned build and never updated (it moves with Mako), and every other install is the
+   * person's, read for its version beside Mako's and never updated or installed by Mako. A harness with no other
+   * installation declared gets one row for the install it finds on its own (`own`).
+   */
+  private ownCopy(source: ProviderUpdateSource): ProviderUpdateSource {
+    const builds = this.builds
+    const offer = builds?.offer(source.provider)
+    if (!builds || !source.pinned || !offer) return source
+    const label = source.label ?? this.options.label?.(source.provider) ?? source.provider
+    const megabytes = Math.max(1, Math.round(offer.size / 1e6))
+    const install: HarnessUpdateCommand = {
+      label: "Install",
+      command: PINNED_INSTALL,
+      args: [source.provider, offer.version],
+      summary: `Downloads Mako's own copy of ${label} ${offer.version} (${megabytes} MB) and checks it. Installs of your own stay as they are.`,
+    }
+    // Each read where the harness looks when Mako runs no copy of it: the person's own installs.
+    const theirs = (binary: RuntimeUpdateSource["binary"]) => (env: NodeJS.ProcessEnv) => binary({ ...env, [HARNESS_BUILDS_VARIABLE]: "none" })
+    const installations: RuntimeUpdateSource[] = [
+      { id: "own", label: `Your ${label}`, binary: theirs(source.binary), theirs: true, npmPackage: source.npmPackage, native: source.native, homebrew: source.homebrew, managedBy: source.managedBy },
+      ...(source.installations ?? []).map((installation) => ({ ...installation, binary: theirs(installation.binary), theirs: true as const })),
+    ]
+    return {
+      provider: source.provider,
+      ...source.id !== undefined && { id: source.id },
+      ...source.label !== undefined && { label: source.label },
+      ...source.description !== undefined && { description: source.description },
+      primary: source.primary,
+      ...source.versions && { versions: source.versions },
+      ...source.belowOldest && { belowOldest: source.belowOldest },
+      ...source.supportsVersion && { supportsVersion: source.supportsVersion },
+      ...source.versionArgs && { versionArgs: source.versionArgs },
+      ...source.remembered && { remembered: source.remembered },
+      // The SDK's build Mako bundles (Claude Code's) is Mako's too.
+      ...source.managedBy && { managedBy: source.managedBy },
+      pinned: source.pinned,
+      binary: source.binary,
+      install: [install],
+      installations,
+    }
+  }
+
+  /** Mako's own copies of the harnesses, on a host that runs them. */
+  useBuilds(builds: PinnedBuilds): void {
+    this.builds = builds
+  }
+
+  /** A download of Mako's copy moved: its row says how far it got. */
+  progressed({ harness, version, received, size }: PinnedProgress): void {
+    if (this.builds?.version(harness) !== version) return
+    const info = this.updates[harness]
+    if (!info) return
+    this.publish(harness, { ...info, phase: "installing", progress: Math.min(99, Math.floor((received / size) * 100)) })
   }
 
   /** Reads the last host's readings so the first snapshot is never empty. */
@@ -338,6 +400,11 @@ export class RuntimeUpdates {
     // A cloud machine's Thread runs the build chosen for it (`RuntimePins`), whatever else is installed: the only one its sessions see.
     const pinned = this.pinned?.(harness)
     if (pinned !== undefined) return { harness, version: pinned, sole: true, offer: { kind: "owner", owner: "Mako" }, ...span(runtime.versions) }
+    // Mako's own copy runs its sessions (or will, once its download lands): the only build they see, which Mako's next release moves.
+    const copy = this.builds?.version(harness)
+    const running = this.updates[runtime.key]?.binary
+    if (copy !== undefined && !runtime.versions?.bundled && (running === undefined || isPinnedBuild(running, this.options.env?.() ?? process.env)))
+      return { harness, version: copy, sole: true, offer: { kind: "owner", owner: "Mako" }, ...span(runtime.versions) }
     const installed = sources.filter((source) => this.updates[source.key]?.installed && this.updates[source.key]?.binary)
     // When the binary a version was read off was put there (its mtime, as the reading's signature holds it while unchanged), and whether it's the only install.
     const reading = (key: string): InstalledReading | null => {
@@ -518,6 +585,12 @@ export class RuntimeUpdates {
         }
         const { npmRoot, ...placement } = resolveRuntimeChannel(policy, binary, real, env)
         Object.assign(next, placement)
+        // Mako's own copy moves only with Mako: nothing updates it here.
+        if (isPinnedBuild(binary, env)) {
+          next.channel = "managed"
+          next.managedBy = "Mako"
+          delete next.update
+        }
         if (npmRoot) this.npmRoots.set(provider, npmRoot)
         else this.npmRoots.delete(provider)
         // Never offer an update when its executable could not identify itself.
@@ -527,7 +600,7 @@ export class RuntimeUpdates {
         this.signatures.delete(provider)
         this.npmRoots.delete(provider)
         next.install = source.install.find(
-          (plan) => resolveExecutable(plan.command, env) !== null
+          (plan) => plan.command === PINNED_INSTALL || resolveExecutable(plan.command, env) !== null
         )
         const installs = pinnedInstall(next.install, source.versions)
         if (installs) next.installs = installs
@@ -569,6 +642,17 @@ export class RuntimeUpdates {
     const versions = runtimeVersions(next.installed, policy.versions, policy.belowOldest)
     if (versions) next.versions = versions
     this.pinUpdate(next, policy, this.npmRoots.get(provider))
+    if (source.theirs) {
+      // The person's own install: read for its version, never updated by Mako; shown only where it isn't Mako's copy.
+      next.theirs = true
+      delete next.update
+      delete next.install
+      const mine = this.updates[source.provider]?.binary
+      if (next.binary && mine && (await (this.options.realpath ?? realpath)(mine).catch(() => mine)) === (await (this.options.realpath ?? realpath)(next.binary).catch(() => next.binary))) {
+        delete next.binary
+        delete next.installed
+      }
+    }
     next.checkedAt = this.options.now?.() ?? Date.now()
     const working = this.updating.get(provider)
     this.publish(provider, working ? { ...next, phase: working } : next)
@@ -591,6 +675,7 @@ export class RuntimeUpdates {
     await this.persist()
     if (
       !options.installedOnly &&
+      !source.theirs &&
       next.installed &&
       next.releaseSource &&
       this.latestDue(next, options.latest === true)
@@ -916,7 +1001,14 @@ export class RuntimeUpdates {
     this.publish(provider, { ...current, phase: "installing" })
     const startedAt = this.options.now?.() ?? Date.now()
     try {
-      const failure = await this.runUpdate(
+      const builds = this.builds
+      const failure = plan.command === PINNED_INSTALL && builds
+        ? await builds.install(provider).then(() => null, (error: Error) => {
+            // The person reads why in a sentence where one fits; the log has the download's own words.
+            const words = updateFailureWords(error.message)
+            throw new Error(words === updateFailureWords("") ? error.message : words)
+          })
+        : await this.runUpdate(
         "install",
         provider,
         current,
@@ -1125,6 +1217,9 @@ export class RuntimeUpdates {
  * root comes before package managers because its installer may symlink into
  * a directory a manager also uses; among managers the real path decides.
  */
+/** The command of an install that downloads Mako's own copy (`PinnedBuilds.install`), run in the host rather than spawned. */
+export const PINNED_INSTALL = "mako-harness-build"
+
 /** A declaration's interchangeable span, as an install's reading carries it to the restore gate. */
 function span(versions: HarnessVersions | undefined): Pick<RestoreRuntime, "interchangeable"> {
   const declared = versions?.interchangeable
@@ -1283,6 +1378,7 @@ function missedWords(label: string, plan: HarnessUpdateCommand, npmRoot: NpmRoot
 function withoutPhase(info: HarnessUpdateInfo): HarnessUpdateInfo {
   const copy = { ...info }
   delete copy.phase
+  delete copy.progress
   return copy
 }
 

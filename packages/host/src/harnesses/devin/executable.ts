@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { resolveExecutable } from "../../base/executable.js"
 import { onMac } from "../../base/platform.js"
+import { pinnedExecutable } from "../pinned-builds.js"
 
 /**
  * The Devin CLI Mako launches. The standalone install comes first because it
@@ -13,6 +14,9 @@ import { onMac } from "../../base/platform.js"
 export function devinExecutable(env: NodeJS.ProcessEnv = process.env): string | null {
   const configured = env.DEVIN_CLI_PATH
   if (configured && existsSync(configured)) return configured
+  // In a host, Mako's own copy, and only it (`docs/pinned-harness-builds.md`).
+  const pinned = pinnedExecutable("devin", env)
+  if (pinned !== undefined) return pinned
   const standalone = resolveExecutable("devin", env)
   if (standalone) return standalone
   if (!onMac()) return null

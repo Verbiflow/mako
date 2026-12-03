@@ -1,5 +1,6 @@
 import type { HarnessUpdateCommand } from "../contracts/harness-updates.js"
 import type { RuntimeKit } from "./runtime-pins.js"
+import type { PinnedBuildSource } from "./pinned-builds.js"
 import type { HarnessVersions } from "../contracts/harness-versions.js"
 import type { ProviderCapability } from "./registry.js"
 import type { JsonObject } from "@mako/sessions/store-format"
@@ -18,6 +19,11 @@ import type { JsonObject } from "@mako/sessions/store-format"
 export interface RuntimeUpdateSource {
   /** Stable installation key within this provider. */
   id?: string
+  /**
+   * The person's own install beside Mako's copy (`RuntimeUpdates.ownCopy`): read for its version, never updated or
+   * installed by Mako.
+   */
+  theirs?: true
   label?: string
   description?: string
   primary?: boolean
@@ -147,6 +153,12 @@ export interface ProviderUpdateSource
    * can't be named by version.
    */
   runtimeKit?: RuntimeKit
+  /**
+   * Where each Mako release's own build of the harness is published (`harness-builds.ts`, `docs/pinned-harness-builds.md`),
+   * which Mako downloads and runs in place of the person's install, and what a launch of it sets so it never updates
+   * itself. Absent for a harness Mako runs through an SDK it bundles (Cursor).
+   */
+  pinned?: PinnedBuildSource
 }
 
 /**

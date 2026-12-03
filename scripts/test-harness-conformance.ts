@@ -321,6 +321,7 @@ const WRITERS_BESIDE_THE_PUBLISHER = new Map<string, Allowance>([
   ["cursor/sdk/fork.ts", { count: 3, why: "clones a store into a new path, `cp -c -n` or `COPYFILE_EXCL`: never over a file that exists" }],
   ["grok/runtime-kit.ts", { count: 2, why: "unpacks a build into a folder of its own that isn't in place yet, which RuntimePins renames into place whole" }],
   ["devin/runtime-kit.ts", { count: 2, why: "keeps a downloaded archive in a folder of its own that isn't in place yet, which RuntimePins renames into place whole" }],
+  ["pinned-builds.ts", { count: 7, why: "downloads, unpacks and records a harness build in a folder of its own that isn't in place yet (`.partial-*`), which it renames into place whole; and touches an empty `used` mark" }],
 ])
 
 /** How often each file under `root` names a whole-file writer, outside comments. */

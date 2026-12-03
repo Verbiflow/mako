@@ -77,6 +77,13 @@ export const HarnessUpdateInfoSchema = z.lazy(() => z.object({
   installs: z.string().optional(),
   /** What the host is doing with this runtime right now. Never persisted. */
   phase: z.enum(["checking", "updating", "installing"]).optional(),
+  /** How far a download of Mako's own copy has got, in percent, while `phase` is `installing`. Never persisted. */
+  progress: z.number().int().min(0).max(100).optional(),
+  /**
+   * The person's own install, shown beside Mako's copy of the harness, which is what Mako runs
+   * (`docs/pinned-harness-builds.md`): read for its version, never updated or installed by Mako.
+   */
+  theirs: z.literal(true).optional(),
   /** When the installed reading was taken. */
   checkedAt: z.number().optional(),
   /** When the public version was last read. */

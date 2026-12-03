@@ -1,3 +1,4 @@
+import { localWords } from "@mako/protocol/computer-words"
 import { useEffect, useState } from "react"
 import { ChevronDownIcon, RefreshCwIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
@@ -112,7 +113,9 @@ function ProviderRow({
     .sort(
       ([, a], [, b]) => Number(Boolean(b.primary)) - Number(Boolean(a.primary))
     )
-  const primary = runtimes[0]
+  // Mako's copy, or the install it runs, comes first; the person's own installs beside it are never the row's.
+  const primary = runtimes.find(([, info]) => !info.theirs)
+  const others = runtimes.filter((runtime) => runtime !== primary)
   const missing = updates?.[agent.id]
   const installable =
     !primary && missing && !missing.binary && missing.checkedAt !== undefined
@@ -294,13 +297,15 @@ function ProviderRow({
                 {agent.name} uses the sign-in of its own CLI.
               </p>
             ) : null}
-            {runtimes.length > 1 ? (
+            {others.length ? (
               // Two copies is when a path helps: it says which one new conversations run.
               <div className="space-y-2">
                 <p className="text-label text-muted-foreground">
-                  Also installed. New conversations use the version above; older ones may use these.
+                  {others.every(([, info]) => info.theirs)
+                    ? localWords("Also on this Mac, yours. Mako runs its own copy above and leaves these as they are.")
+                    : "Also installed. New conversations use the version above; older ones may use these."}
                 </p>
-                {runtimes.slice(1).map(([id, info]) => (
+                {others.map(([id, info]) => (
                   <div key={id} className="space-y-1">
                     <RuntimeRow runtimeId={id} provider={agent.id} info={info} />
                     {info.binary ? (

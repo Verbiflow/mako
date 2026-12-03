@@ -9,9 +9,10 @@ import { othersRunning, startHost, until } from "./host-process.mjs"
 /**
  * The image's harnesses, installed as Mako's Settings installs them: a host
  * reads each harness's runtime, and every one it can't find but has an
- * install plan for goes through `mako:harness-install`, the vendor's own
- * installer or npm into this user's home, at the version the harness declares
- * tested. Nothing here names a harness or a command; a definition that can't
+ * install plan for goes through `mako:harness-install`, which downloads Mako's
+ * own copy of the release's pinned build (`harness-builds.ts`) into
+ * `~/.mako/harness-builds`, this machine's platform and architecture only,
+ * checked by its sha256: the version the harness declares tested. Nothing here names a harness or a command; a definition that can't
  * install on Linux, or installs another version, fails the image's build.
  * `only`: the providers to install, as the image that runs on a person's own
  * machine is given them; every one the host has without it.
@@ -33,7 +34,8 @@ const tmpBefore = new Set(await readdir(tmpdir()))
 const scratch = await mkdtemp(join(tmpdir(), "mako-install-"))
 /** Each harness as installed, or found present: its binary, its version and how. */
 const installed = {}
-const host = await startHost({ dataRoot: join(scratch, "data"), output: join(scratch, "host-output.log") })
+// The host is isolated in its scratch folder, but the copies it downloads go where a machine's host looks for them.
+const host = await startHost({ dataRoot: join(scratch, "data"), output: join(scratch, "host-output.log"), env: { ...process.env, MAKO_HARNESS_BUILDS: join(makoHome, "harness-builds") } })
 try {
   const known = (await host.call("mako:harness-descriptors")).map((harness) => harness.provider)
   for (const provider of only) assert.ok(known.includes(provider), `The host has no harness ${provider}; it has ${known.join(", ")}`)
@@ -67,7 +69,9 @@ try {
 }
 // Its shared daemons leave on their own, and must before their state goes.
 await until(othersRunning, (rows) => rows.length === 0, "the host's daemons leaving", 30_000)
-await rm(makoHome, { recursive: true, force: true })
+// Mako's own copies of the harnesses (`~/.mako/harness-builds`, docs/pinned-harness-builds.md) are what a machine
+// runs: they stay, and the rest of the Mako state installing them left goes.
+for (const name of await readdir(makoHome).catch(() => [])) if (name !== "harness-builds") await rm(join(makoHome, name), { recursive: true, force: true })
 for (const [provider, { binary, version }] of Object.entries(installed)) await dropUnusedBuilds(provider, binary, version)
 // Last, after every harness has run here: what they left in the temporary folder goes.
 for (const name of await readdir(tmpdir())) if (!tmpBefore.has(name)) await rm(join(tmpdir(), name), { recursive: true, force: true })

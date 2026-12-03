@@ -1,9 +1,10 @@
+import { antigravityPinnedBuild } from "./pinned-build.js"
+import { agyExecutable } from "./executable.js"
 import { antigravityMcp, antigravityMcpEditing } from "./mcp.js"
 import { antigravityProbe } from "./resume.js"
 import { onWindows } from "../../base/platform.js"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { resolveExecutable } from "../../base/executable.js"
 import { makosOwn, TOOL_ROWS } from "../../contracts/harness-features.js"
 import { createAcpLiveDriver } from "../acp-live-driver.js"
 import { acpDecoderSource } from "../acp-decoder-source.js"
@@ -57,7 +58,7 @@ export const installAntigravity: ProviderModule = (host, context) => {
     unique: [],
     acp, live: createAcpLiveDriver(acp, host, context), decoder: acpDecoderSource(acp),
     profile: antigravityProfile(host.discovery, context.dataRoot), accounts: antigravityAccounts(host.accounts.root, context.secrets.secrets),
-    skills: { provider: acp.provider, command: () => resolveExecutable("agy"), userRoots: () => [skillRoot("config"), skillRoot("antigravity-cli")],
+    skills: { provider: acp.provider, command: () => agyExecutable(), userRoots: () => [skillRoot("config"), skillRoot("antigravity-cli")],
       workspaceFolder: ".gemini", targetUserRoot: () => skillRoot("config"), readsUniversalRoot: false },
     skillEditing: { provider: acp.provider, route: "skill-registry", operations: ["import", "remove"] },
     hooks: notBuilt("Mako does not edit Antigravity hooks."),
@@ -70,7 +71,7 @@ export const installAntigravity: ProviderModule = (host, context) => {
     usageHistory: antigravityUsageHistory(context.stores),
     artifactPreview: notBuilt("Mako does not collect the agent's brain directory."),
     connection: lacks("Sign-in uses the agent's own ACP authentication."),
-    updates: { provider: acp.provider, binary: (env) => resolveExecutable("agy", env),
+    updates: { provider: acp.provider, binary: (env) => agyExecutable(env), pinned: antigravityPinnedBuild,
       // Tested is the build `builds` holds the files and digests of: the install and Update put exactly it in place.
       versions: ANTIGRAVITY_VERSIONS,
       install: install ? [install] : [],

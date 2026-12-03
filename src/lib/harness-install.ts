@@ -16,6 +16,8 @@ export interface MissingHarness {
   /** The version the install puts in place, when it is pinned to the one Mako tested. */
   installs?: string
   installing: boolean
+  /** How far a download of Mako's own copy has got, in percent, while it's installing. */
+  progress?: number
   /** The last install's failure, in Mako's sentence. */
   failure?: string
 }
@@ -36,6 +38,7 @@ export function missingHarness(
     ...(info.install && { install: info.install }),
     ...(info.installs && { installs: info.installs }),
     installing: info.phase === "installing",
+    ...(info.phase === "installing" && info.progress !== undefined && { progress: info.progress }),
     ...(info.result?.outcome === "failed" && { failure: info.result.message ?? "The installer didn't finish." }),
   }
 }

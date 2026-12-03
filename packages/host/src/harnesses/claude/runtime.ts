@@ -8,6 +8,7 @@ import { claudeExecutablePath } from "./sdk-process.js"
 import { onLinux, onWindows } from "../../base/platform.js"
 import type { HarnessUpdateCommand } from "../../contracts/harness-updates.js"
 import { CLAUDE_VERSIONS } from "./versions.js"
+import { pinnedExecutable } from "../pinned-builds.js"
 
 export type ClaudeRuntime =
   | { kind: "configured"; executable: string }
@@ -34,6 +35,9 @@ export function claudeRuntime(
   }
   const executable = bundledClaudeExecutable()
   if (executable) return { kind: "bundled", executable }
+  // A host made without the SDK's build runs Mako's own copy of the same version (`docs/pinned-harness-builds.md`).
+  const pinned = pinnedExecutable("claude", env)
+  if (pinned !== undefined) return pinned ? { kind: "installed", executable: pinned } : null
   const installed = installedClaudeExecutable()
   return installed ? { kind: "installed", executable: installed } : null
 }

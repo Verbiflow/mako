@@ -10,6 +10,9 @@ import { packagedDistribution } from "./distribution.js"
 import type { HostEnvironment } from "../base/host-environment.js"
 import { hostWarn } from "../base/host-log.js"
 import { onMac } from "../base/platform.js"
+import { readFile } from "node:fs/promises"
+import { harnessBuildsFromSource, type HarnessBuilds } from "../contracts/harness-builds.js"
+import { errorMessage } from "../base/error-message.js"
 
 /**
  * Updates, as the host shows them to every window and installs them once its
@@ -43,7 +46,17 @@ export interface UpdatesOptions {
   desktop: DesktopUpdater
   /** Who changed each uncommitted file of the source checkout, from the change journal. */
   writers?: Writers
+  /**
+   * Puts the next release's harness builds in place beside this one's (`PinnedBuilds.prefetch`), so an update
+   * installs with them ready: the app and its harnesses switch together (`docs/pinned-harness-builds.md`).
+   */
+  prefetch?(next: HarnessBuilds): Promise<void>
 }
+
+/** Where a release's harness builds are named, at its tag: a downloaded update's are read from there. */
+const RELEASE_BUILDS = "https://raw.githubusercontent.com/Verbiflow/mako/v{version}/packages/host/src/harnesses/harness-builds.ts"
+/** How long an install waits for the next release's harness builds still downloading, before it goes without them. */
+const PREFETCH_WAIT_MS = 5 * 60_000
 
 export class Updates {
   private readonly environment: HostEnvironment
@@ -54,13 +67,44 @@ export class Updates {
   private local: LocalUpdates | null = null
 
   private readonly writers: Writers | undefined
+  private readonly prefetch: UpdatesOptions["prefetch"]
+  /** The ready update the next release's harness builds were fetched for, and that fetch. */
+  private prefetched: { key: string; done: Promise<void> } | null = null
 
-  constructor({ environment, git, emit, desktop, writers }: UpdatesOptions) {
+  constructor({ environment, git, emit, desktop, writers, prefetch }: UpdatesOptions) {
     this.environment = environment
     this.git = git
     this.emit = emit
     this.desktop = desktop
     this.writers = writers
+    this.prefetch = prefetch
+  }
+
+  /**
+   * Once an update is ready, its release's harness builds are fetched (once per update): a local build's from the
+   * checkout it was built from, a downloaded one's from its release's tag. A release that names none (one before
+   * Mako kept its own builds) has nothing to fetch. Nothing here fails the update: a build not fetched now is
+   * downloaded at the new release's first start.
+   */
+  private fetchNextBuilds(): void {
+    if (!this.prefetch) return
+    const local = this.local?.builtFrom()
+    const desktop = this.desktop.state()
+    const available = desktop?.status === "ready" ? desktop.available : undefined
+    const key = local ? `local ${local.build}` : available ? `release ${available}` : null
+    if (!key || this.prefetched?.key === key) return
+    const read = async (): Promise<HarnessBuilds | null> => {
+      if (local) return harnessBuildsFromSource(await readFile(join(local.folder, "packages/host/src/harnesses/harness-builds.ts"), "utf8"))
+      const response = await fetch(RELEASE_BUILDS.replace("{version}", encodeURIComponent(available ?? "")), { signal: AbortSignal.timeout(60_000) })
+      if (response.status === 404) return null
+      if (!response.ok) throw new Error(`its release's harness builds answered ${response.status}`)
+      return harnessBuildsFromSource(await response.text())
+    }
+    const prefetch = this.prefetch
+    const done = read().then((next) => next ? prefetch(next) : undefined).catch((error: Error) => {
+      hostWarn("updates", "the next release's harness builds weren't fetched; it downloads them at its first start", { update: key, error: errorMessage({ error }) })
+    })
+    this.prefetched = { key, done }
   }
 
   /** A locally signed install reads where its last build got to and is ready to build the next. */
@@ -132,6 +176,10 @@ export class Updates {
 
   async prepareInstall() {
     this.assertReady()
+    // The next release's harness builds land before the app does, unless they take too long.
+    this.fetchNextBuilds()
+    const waiting = this.prefetched?.done
+    if (waiting) await Promise.race([waiting, new Promise((resolve) => setTimeout(resolve, PREFETCH_WAIT_MS).unref())])
     if (this.local) return prepareLocalInstall(await this.local.prepared(), join(this.environment.dataRoot, "updates/install-result.json"))
     if (this.state().status !== "ready") throw new Error("The downloaded update is no longer available.")
     const desktop = this.desktop
@@ -145,6 +193,7 @@ export class Updates {
 
   /** The desktop's updater moved, or the desktop that had one left. */
   desktopChanged(): void {
+    this.fetchNextBuilds()
     this.emit({ type: "update", update: this.state() })
   }
 
@@ -154,6 +203,7 @@ export class Updates {
   }
 
   private installationChanged(): void {
+    this.fetchNextBuilds()
     this.emit({ type: "installation", installation: this.installation() })
   }
 }

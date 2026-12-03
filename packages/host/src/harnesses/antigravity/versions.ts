@@ -20,5 +20,5 @@ export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
     targets: ["darwin_arm64", "darwin_amd64", "linux_amd64", "linux_arm64", "linux_amd64_musl", "linux_arm64_musl", "windows_amd64", "windows_arm64"],
     file: "builds.ts",
   },
-  checked: { on: "2026-12-02", how: "agy 1.5.22: its Gemini function declarations through harness:native-tools, harness:self-report, and the text-reply decode pair, a complete turn against a scripted Gemini endpoint. Oldest stays 1.5.15, the build the handshake, model discovery and HTTP MCP were first checked on." },
+  checked: { on: "2026-12-02", how: "agy 1.5.22: its Gemini function declarations through harness:native-tools, harness:self-report, and its 23 decode pairs (`harness-decode-pairs.ts`), each a session against a scripted Gemini endpoint in a sealed home. Oldest stays 1.5.15, the build the handshake, model discovery and HTTP MCP were first checked on." },
 }

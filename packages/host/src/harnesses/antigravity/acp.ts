@@ -1,3 +1,4 @@
+import { agyExecutable } from "./executable.js"
 import { agyArtifact, ANTIGRAVITY_ACP_HOOKS, inclusiveTokens } from "@mako/sessions/harnesses"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
@@ -6,7 +7,6 @@ import { AntigravityAgents } from "./agents.js"
 import { antigravityBackground } from "./background.js"
 import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
-import { resolveExecutable } from "../../base/executable.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import type { ProviderAcpSource } from "../acp-source.js"
 
@@ -137,9 +137,9 @@ export const antigravityAcp: ProviderAcpSource = {
   // agy repeats each call's `rawInput` as `args`, which the SDK drops.
   mirroredUpdateFields: ["args"],
   nativeModes: [{ id: "default", name: "Default" }, { id: "accept-edits", name: "Accept edits" }, { id: "plan", name: "Plan" }],
-  available: () => Boolean(resolveExecutable("agy")),
+  available: () => Boolean(agyExecutable()),
   async launch({ env }) {
-    const command = resolveExecutable("agy", env)
+    const command = agyExecutable(env)
     return command ? { command, args: agyArgs(env), configureEnvironment() {}, accountVariables: AGY_ACCOUNT_VARIABLES,
       ...env?.GEMINI_API_KEY && { authenticateWith: "gemini-api-key" } } : null
   },
