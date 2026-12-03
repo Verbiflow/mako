@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -16,7 +16,6 @@ import { registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryInput
 import { primerText } from "@mako/host/contracts/primer"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { ThreadStore } from "@mako/host/threads/store"
-import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
@@ -141,9 +140,8 @@ function host(threads: ThreadStore): LiveConversations {
     driver: (provider) => drivers.get(provider),
     emit: (event) => { if (event.type === "notice") console.error("notice", event) },
     history: async (at) => {
-      if (at !== pathD) return null
       if (gate) await gate.promise
-      return pageD
+      return at === pathD ? pageD : null
     },
     holdHistory: async () => true,
     historyAsOf: async () => null,
@@ -233,28 +231,6 @@ async function main() {
     },
   })
 
-  // The project's other Threads: one in a folder inside it, one in a worktree of it, one archived; and another project's.
-  const [idC, idW, idQ, idZ] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()]
-  const worktree = `${root}-wt`
-  const other = realpathSync(mkdtempSync(join(tmpdir(), "mako-thread-history-other-")))
-  const said = (id: string, cwd: string, title: string, minute: number, words: string) => {
-    const asked = randomUUID()
-    const binding = randomUUID()
-    journalled({
-      session: { id, harness: ALPHA, nativeId: `native-${id}`, cwd, connection: "disconnected", status: "ready", modes: [], currentMode: null, configOptions: [], title, executionContext: context },
-      revision: 1, createdAt: at(minute), base: null, permissions: [],
-      requests: [request(asked, "What did we decide?")],
-      blocks: [{ type: "user", requestId: asked, provider: ALPHA, text: "What did we decide?", at: at(minute) }, { type: "text", id: `${id}-1`, text: words, at: at(minute + 1) }],
-      control: { activeBindingId: binding, transfers: [], actions: [], merges: [], bindings: [{ id: binding, provider: ALPHA, nativeId: `native-${id}`, coveredBlocks: 2, includesBase: true }] },
-    })
-  }
-  mkdirSync(join(root, "pkg"))
-  mkdirSync(worktree)
-  said(idC, join(root, "pkg"), "Release notes", 40, "ZEPHYR: we ship on Friday.")
-  said(idW, worktree, "Worktree fix", 50, "ZEPHYR came up in the worktree too.")
-  said(idQ, other, "Another project", 60, "ZEPHYR in another project.")
-  said(idZ, CWD, "Archived work", 70, "ZEPHYR in an archived Thread.")
-
   gate = (() => {
     let open!: () => void
     const promise = new Promise<void>((resolve) => { open = resolve })
@@ -262,8 +238,7 @@ async function main() {
   })()
   const live = host(threads)
   const placed = (id: string) => live.summaries().find((summary) => summary.session.id === id)
-  await waitFor(() => [idA, idB, idC, idW, idQ, idZ].every((id) => placed(id)?.threadId), `every journal is placed: ${[idA, idB, idC, idW, idQ, idZ].map((id) => placed(id)?.threadId ? "y" : "n").join("")} of ${live.summaries().length}`)
-  threads.attachWorktree({ path: worktree, thread: ThreadIdSchema.parse(placed(idW)!.threadId), repoRoot: root, project: root, branch: "fix", base: "0".repeat(40) })
+  await waitFor(() => Boolean(placed(idA)?.threadId && placed(idB)?.threadId), "both journals are placed")
   assert.equal(placed(idB)!.threadId, placed(idA)!.threadId, "the fork is a tab of A's Thread")
 
   // A's agent is running a turn: that's when it calls the tool.
@@ -275,7 +250,6 @@ async function main() {
     conversations: () => live.summaries(),
     snapshot: (id) => live.historySnapshot(id),
     store: () => threads,
-    archived: (id) => id === idZ,
     catalog,
   })
   const servers = await startConversationMcp(live, async () => ({ content: [] }), [(server, conversationId) => registerThreadHistoryTools(server, tools, conversationId)])
@@ -397,9 +371,8 @@ async function main() {
     // Scoping: a thread nobody referenced is refused, with what is readable.
     const refused = await call({ action: "turns", thread: "thread:test-alpha:native-x" })
     assert.ok(refused.isError, "an unreferenced thread is refused")
-    assert.match(refused.content[0]!.text, /thread:test-alpha:native-x isn't in this Thread's tree, its project or one its messages referenced.*thread:test-alpha:native-d, thread:test-alpha:native-e/)
+    assert.match(refused.content[0]!.text, /thread:test-alpha:native-x isn't in this Thread's tree or one its messages referenced.*thread:test-alpha:native-d, thread:test-alpha:native-e/)
     assert.ok(!opened.includes(pathX), "nothing of it is read")
-
 
     // A referenced conversation whose history isn't read yet: the answer waits for it.
     let answered = false
@@ -411,25 +384,6 @@ async function main() {
     assert.equal(answered, false, "it waits for the history to be read")
     gate.open()
     assert.match(await pending, /\[1\.1\] reply\nD decided on SQLite with WAL\./)
-
-    // The project's Threads: this one, D's, one in a folder inside it and one in a worktree of it, newest first; never another
-    // project's, nor an archived one's.
-    const project = await text({ action: "search", thread: "project", query: "zephyr" })
-    console.log(project)
-    assert.match(project, /^2 hits for "zephyr" across 4 Threads; 1–2 shown\.$/m)
-    const threadOf = (id: string) => placed(id)!.threadId!
-    assert.match(project, new RegExp(`^"Worktree fix" \\(${threadOf(idW)}\\) \\[1\\.1/text\\] reply`, "m"))
-    assert.match(project, new RegExp(`^"Release notes" \\(${threadOf(idC)}\\) \\[1\\.1/text\\] reply`, "m"))
-    assert.ok(project.indexOf("Worktree fix") < project.indexOf("Release notes"), "newest worked first")
-    assert.doesNotMatch(project, /another project|archived/i)
-    // Its refs read: a Thread of the project by its ID; another project's is refused.
-    assert.match(await text({ action: "read", thread: threadOf(idC), turns: "1" }), /\[1\.1\] reply\nZEPHYR: we ship on Friday\./)
-    const elsewhere = await call({ action: "read", thread: threadOf(idQ) })
-    assert.ok(elsewhere.isError && /isn't in this Thread's tree, its project/.test(elsewhere.content[0]!.text), "another project's Thread isn't readable")
-    const archived = await call({ action: "read", thread: threadOf(idZ) })
-    assert.ok(archived.isError, "an archived Thread isn't readable by the project's door")
-    const readAll = await call({ action: "read", thread: "project" })
-    assert.ok(readAll.isError && /thread: "project" is for search/.test(readAll.content[0]!.text))
 
     // A grant whose binding isn't running a turn reads nothing.
     const stale = await connect(bB, idB)
@@ -451,8 +405,6 @@ async function main() {
     await live.stop()
     threads.close()
     removeScratch(root)
-    removeScratch(other)
-    removeScratch(worktree)
   }
 }
 

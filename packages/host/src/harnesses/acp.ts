@@ -341,8 +341,6 @@ export interface AcpEngineDependencies {
   commandGroups?: CommandGroupLedger
   /** Hears, once a session's agent answered `initialize`, whether its system prompt holds Mako's blocks (`ProviderAcpSource.systemPrompt`). */
   instructionsHeld?(conversationId: string, held: boolean): void
-  /** Hears that the agent's own trust card trusted a session's folder once it had opened without its files (`AcpFolderTrust`). */
-  trustedLate?(conversationId: string): void
 }
 
 export type AcpEngine = ReturnType<typeof createAcpEngine>
@@ -657,10 +655,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           sessionId: id,
           ...vendor.ask.request,
         })
-        const answer = acpAnswer(vendor.ask, response)
-        // Trusted on the agent's own card, its session goes on without the files it read only as it opened.
-        if (vendor.trust && source.folderTrust?.granted(answer)) dependencies.trustedLate?.(id)
-        return answer
+        return acpAnswer(vendor.ask, response)
       },
       async unstable_createElicitation(params: CreateElicitationRequest) {
         return requestElicitation(live, params, approvals?.identifyElicitation?.(params))
