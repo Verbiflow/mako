@@ -43,6 +43,8 @@ const PINNED = ["claude", "codex", "opencode", "grok", "devin", "antigravity"] a
   }
   let served = 0
   let vendor: "up" | "down" = "up"
+  /** Its resolver finds a build Mako ships first, as Claude Code's finds the Agent SDK's. */
+  let bundled = false
   /** Held open while set: a download under way. */
   let gate: Promise<void> | undefined
   // SAFETY: the stand-in answers only the one call PinnedBuilds makes, a GET of a URL.
@@ -59,7 +61,7 @@ const PINNED = ["claude", "codex", "opencode", "grok", "devin", "antigravity"] a
   const binary = join(root, "fake", "1.2.3", "package", "bin", "fake")
   const fake: ProviderUpdateSource = {
     provider: "fake",
-    binary: (env) => env.MAKO_HARNESS_BUILDS === "none" ? own : existsSync(join(root, "fake", "1.2.3", "build.json")) ? binary : null,
+    binary: (env) => env.MAKO_HARNESS_BUILDS === "none" || bundled ? own : existsSync(join(root, "fake", "1.2.3", "build.json")) ? binary : null,
     versions: { tested: "1.2.3", oldest: "1.0.0", interchangeable: { from: "1.2.3", through: "1.2.3", how: "test" }, feed: { npm: "fake-cli" }, checked: { on: "2026-12-03", how: "test" } },
     pinned: { artifact: async () => null },
     install: [],
@@ -104,8 +106,15 @@ const PINNED = ["claude", "codex", "opencode", "grok", "devin", "antigravity"] a
   assert.equal(served, 2, "one download for the background fetch and both starts")
   assert.ok(builds.placed("fake"))
 
-  // A copy that can't come fails the start with why, never a start that finds nothing.
+  // A harness whose launch finds a build already (Claude Code on the Agent SDK's) has nothing fetched for a start.
   await rm(join(root, "fake"), { recursive: true, force: true })
+  bundled = true
+  await updates.ready("fake")
+  assert.equal(served, 2, "nothing downloaded for a harness that runs a bundled build")
+  assert.equal(builds.placed("fake"), undefined)
+  bundled = false
+
+  // A copy that can't come fails the start with why, never a start that finds nothing.
   await updates.refresh()
   vendor = "down"
   await assert.rejects(updates.ready("fake"), /Mako couldn't get fake ready/)

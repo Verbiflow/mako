@@ -305,6 +305,9 @@ export class RuntimeUpdates {
   async ready(provider: string): Promise<void> {
     const builds = this.builds
     if (!builds?.version(provider) || builds.placed(provider)) return
+    // What the harness launches is found already: one Mako ships that comes first (Claude Code on the Agent SDK's
+    // bundled build), or an explicit path. Nothing is fetched for it.
+    if (await this.launchable(provider)) return
     // A download `fetchOwnCopies` began outside an install (a prefetch) is waited out first.
     await builds.settled(provider)
     if (builds.placed(provider)) return
@@ -314,6 +317,13 @@ export class RuntimeUpdates {
     throw new Error(after.result?.outcome === "failed" && after.result.message
       ? `Mako couldn't get ${label} ready: ${after.result.message}`
       : `Mako couldn't get ${label} ready. Install it in Settings › Agents & accounts, then send again.`)
+  }
+
+  /** Whether `provider`'s own resolver finds the binary its launch runs, as the host's environment names it. */
+  private async launchable(provider: string): Promise<boolean> {
+    const source = this.options.sources().find((entry) => entry.provider === provider)
+    if (!source) return false
+    return Boolean(await Promise.resolve(source.binary(this.options.env?.() ?? process.env)).catch(() => null))
   }
 
   /** A download of Mako's copy moved: its row says how far it got. */
