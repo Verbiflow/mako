@@ -14,7 +14,6 @@ import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
 import { restoringResume } from "@mako/host/conversations/kept-resume"
 import { parseVersion } from "@mako/host/contracts/runtime-version"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
-import { scriptedGemini } from "./scripted-gemini.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 
@@ -127,7 +126,8 @@ const reply = (heard: string): ScriptedReply => {
     }
     return { reasoning: "Noting the codeword.", text: `OK, noted. ${answer}` }
 }
-const model = harness === "antigravity" ? await scriptedGemini(reply) : await (harness === "devin" ? scriptedWindsurf : scriptedModel)({ answers: SCRIPTED_GETS, aside: "Title", reply })
+// The scripted model speaks Gemini's wire too, for agy.
+const model = await (harness === "devin" ? scriptedWindsurf : scriptedModel)({ answers: SCRIPTED_GETS, aside: "Title", reply })
 
 /** Credentials, endpoints and homes a harness would otherwise take from this shell. */
 const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_|npm_)/
