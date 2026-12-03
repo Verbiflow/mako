@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { mock } from "node:test"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { SnapshotBudget } from "@mako/host/workspaces/snapshot-budget"
 import { SnapshotCatalog } from "@mako/host/workspaces/snapshot-catalog"
@@ -14,7 +15,13 @@ import type { SnapshotRecord } from "@mako/host/workspaces/snapshot-retention"
  * nothing captured, and the log says what went. A pass removes at most 64 checkpoints and the next came a minute
  * later, only after a turn settled: on 2026-12-01 one Mac's 11,194 checkpoints over the budget, about a megabyte each,
  * went at 64 a minute while work went on, none while it didn't, and no line said so.
+ *
+ * The budget's own timers run on a mocked clock, ticked by the drain's five seconds: a pass follows the last on that
+ * timer alone, never the minute after a settled turn. Measured on the wall clock, the test timed its fixture's disk:
+ * each removal deletes a row of an on-disk SQLite catalog with a sync, and a loaded CI runner took 27.5 s for the
+ * 128 of the passes after the first (gate shard 45, 2026-12-03).
  */
+const DRAIN_PASS_MS = 5_000
 const MIB = 1024 ** 2
 const root = await realpath(await mkdtemp(join(tmpdir(), "mako-rewind-drain-")))
 const storage = join(root, "workspace-snapshots")
@@ -34,9 +41,11 @@ for (let index = 0; index < count; index++) {
   catalog.insert(record)
   await mkdir(join(storage, id))
 }
+/** How many times the budget read the catalog: a pass reads it as it starts. */
+let asked = 0
 const budget = new SnapshotBudget({
   root: storage,
-  records: () => catalog.records(),
+  records: () => { asked++; return catalog.records() },
   record: (id) => catalog.record(id),
   protectedIds: () => new Set(),
   settlement: () => ({ valid: true, settledIds: catalog.records().map((row) => row.id), blockedScopes: [] }),
@@ -50,26 +59,43 @@ const budget = new SnapshotBudget({
 })
 const lines: HostLogLine[] = []
 const stop = followHostLog((line) => { if (line.scope === "checkpoints") lines.push(line) })
+/** Lets the budget's file work and promises run until `done` holds; a bound on a hang, never a measure of speed. */
+async function until(done: () => boolean, what: string): Promise<void> {
+  const started = Date.now()
+  while (!done()) {
+    assert.ok(Date.now() - started < 120_000, `still waiting for ${what}`)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
+mock.timers.enable({ apis: ["setTimeout"] })
 try {
   await budget.configure({ mode: "evict", maxBytes: 8 * MIB })
   const first = await budget.run()
   assert.equal(first.entries.filter((row) => row.removed).length, 64, "one pass removes at most 64")
   assert.equal(catalog.records().length, count - 64)
-  const started = Date.now()
-  // Nothing settles and nothing is captured from here: the passes follow each other on their own.
-  while (catalog.records().length > 8 && Date.now() - started < 30_000) await new Promise((resolve) => setTimeout(resolve, 250))
-  const seconds = (Date.now() - started) / 1000
+  // Nothing settles and nothing is captured from here: the passes follow each other on their own, each on the drain's
+  // timer, so the clock moves on by five seconds a pass and never reaches the minute a settled turn would wait.
+  for (const left of [count - 128, 8]) {
+    const before = asked
+    mock.timers.tick(DRAIN_PASS_MS - 1)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(asked, before, "no pass before the drain's five seconds")
+    mock.timers.tick(1)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.ok(asked > before, "the passes follow each other within seconds, not a minute apart")
+    await until(() => catalog.records().length === left, `the pass that leaves ${left}`)
+  }
   assert.equal(catalog.records().length, 8, "the store is brought down to its budget, the newest kept")
-  assert.ok(seconds < 20, `the passes follow each other within seconds, not a minute apart (${seconds.toFixed(1)} s)`)
   const kept = catalog.records().map((row) => row.createdAt).sort((a, b) => a - b)
   assert.ok(kept[0]! >= Date.now() - 9 * 60_000, "oldest first")
-  await new Promise((resolve) => setTimeout(resolve, 100))
+  await until(() => lines.some((line) => line.message === "rewind checkpoints evicted"), "the log line")
   const done = lines.find((line) => line.message === "rewind checkpoints evicted")
   assert.ok(done, `a line says what went: ${JSON.stringify(lines)}`)
   assert.deepEqual([done.fields?.["removed"], done.fields?.["freed"], done.fields?.["passes"], done.fields?.["left"]], [count - 8, (count - 8) * MIB, 3, 8 * MIB])
   assert.equal(lines.filter((line) => line.message === "rewind checkpoints evicted").length, 1, "one line for the passes that brought it under")
-  console.log(`Rewind budget: ${count - 8} checkpoints over the budget went in 3 passes over ${seconds.toFixed(1)} s on their own, in one log line`)
+  console.log(`Rewind budget: ${count - 8} checkpoints over the budget went in 3 passes, ${DRAIN_PASS_MS / 1000} s apart on the budget's own timers, in one log line`)
 } finally {
+  mock.timers.reset()
   stop()
   budget.close()
   db.close()
