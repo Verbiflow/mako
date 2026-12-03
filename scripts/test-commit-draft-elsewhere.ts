@@ -18,6 +18,9 @@ import { MockLanguageModelV4 } from "ai/test"
  * what the message describes; changes that moved meanwhile refuse the draft; a machine from before this says so.
  */
 
+// The machine's Commit commits as whoever Git names: a runner has no identity of its own.
+Object.assign(process.env, { GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.test", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.test" })
+
 const run = promisify(execFile)
 const root = await mkdtemp(join(tmpdir(), "mako-commit-elsewhere-"))
 const git = (...args: string[]) => run("git", args, { cwd: root })
