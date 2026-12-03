@@ -25,8 +25,8 @@ import type { WatchReadings } from "./watch-readings.js"
  * shared by every watch in it. An overflow needs 16,384 queued events, and whoever's they were, their watch hears
  * them all once the queue is read: so a delivery of `BURST_EVENTS` or more to any watch in the child (`over`), a
  * drop, a silence or a restart counts as lost for every root. The same burst on a watched root's own folder
- * (an install, a large checkout) also has it watched again with the ignored folders read afresh, so the watches an
- * install's folders took are given back.
+ * (an install, a large checkout) also has Git asked again, at most once a minute, which folders it ignores; when
+ * those changed, the root is watched again without them, so the watches an install's folders took are given back.
  *
  * A read waits until everything that happened before it has been heard: it writes a sentinel into a scratch folder of
  * its own, watched in the same child, and waits to hear it, twice, so the second is in a later delivery than any
@@ -43,7 +43,7 @@ const ROOTS_KEPT = 16
 const IGNORED_KEPT = 256
 /** How long a read waits to hear each sentinel: within the checkpoint's own wait for history. */
 const SENTINEL_MS = 400
-/** A root that couldn't be watched is tried again no sooner than this. */
+/** A root that couldn't be watched is tried again no sooner than this, and its ignored folders read again no sooner. */
 const RETRY_MS = 60_000
 
 interface Root {
@@ -61,6 +61,9 @@ interface Root {
   trimmedThrough: number
   askedAt: number
   failedAt?: number
+  /** The Git-ignored folders its watch leaves out, and when Git was last asked for them after a burst. */
+  ignored: string[]
+  ignoredReadAt: number
 }
 
 export class LiveHistory implements FileHistory {
@@ -125,7 +128,7 @@ export class LiveHistory implements FileHistory {
       } catch {
         continue
       }
-      const entry: Root = { real, brokenAt: 0, muted: false, changed: new Map(), trimmedThrough: 0, askedAt: this.now() }
+      const entry: Root = { real, brokenAt: 0, muted: false, changed: new Map(), trimmedThrough: 0, askedAt: this.now(), ignored: [], ignoredReadAt: 0 }
       this.roots.set(root, entry)
       this.watch(root, entry)
       this.forgetOldest()
@@ -179,34 +182,37 @@ export class LiveHistory implements FileHistory {
     this.brokenAt = ++this.position
   }
 
-  /** Watches `root` with its Git-ignored folders left out; a burst on it watches it again with them read afresh. */
-  private watch(root: string, entry: Root): void {
+  /** Watches `root` with its Git-ignored folders left out (`ignored`, read now when not given). */
+  private watch(root: string, entry: Root, ignored?: string[]): void {
     const backend = this.backend
     if (!backend || this.closed) return
     const previous = entry.subscription
-    const subscribing: Promise<WatchSubscription | undefined> = this.ignoredFolders(entry.real).then((ignored) => backend(entry.real, [join(entry.real, ".git"), ...ignored], {
-      events: (events) => {
-        if (entry.subscription !== subscribing) return
-        if (events.length >= BURST_EVENTS) {
+    const subscribing: Promise<WatchSubscription | undefined> = (ignored ? Promise.resolve(ignored) : this.ignoredFolders(entry.real)).then((folders) => {
+      entry.ignored = folders
+      return backend(entry.real, [join(entry.real, ".git"), ...folders], {
+        events: (events) => {
+          if (entry.subscription !== subscribing) return
+          if (events.length < BURST_EVENTS) {
+            for (const event of events) this.heard(entry, event.path)
+            return
+          }
           entry.brokenAt = ++this.position
-          this.watch(root, entry)
-          return
-        }
-        for (const event of events) this.heard(entry, event.path)
-      },
-      dropped: () => {
-        entry.brokenAt = ++this.position
-      },
-      gone: () => {
-        if (this.roots.get(root) !== entry) return
-        this.roots.delete(root)
-        void subscribing.then((held) => held?.unsubscribe()).catch(() => {})
-      },
-      muted: (muted) => {
-        entry.muted = muted
-        entry.brokenAt = ++this.position
-      },
-    })).then((subscription) => {
+          this.ignoredChanged(root, entry)
+        },
+        dropped: () => {
+          entry.brokenAt = ++this.position
+        },
+        gone: () => {
+          if (this.roots.get(root) !== entry) return
+          this.roots.delete(root)
+          void subscribing.then((held) => held?.unsubscribe()).catch(() => {})
+        },
+        muted: (muted) => {
+          entry.muted = muted
+          entry.brokenAt = ++this.position
+        },
+      })
+    }).then((subscription) => {
       if (entry.subscription !== subscribing || this.closed) {
         void subscription.unsubscribe().catch(() => {})
         return undefined
@@ -228,6 +234,19 @@ export class LiveHistory implements FileHistory {
     entry.subscription = subscribing
     // Until it's live, nothing it would hear is trusted.
     entry.liveSince = undefined
+  }
+
+  /**
+   * After a burst on `root`: whether Git ignores other folders now (an install made one), asked at most once in
+   * `RETRY_MS`; if so, it's watched again without them. A burst that changed nothing Git ignores keeps its watch.
+   */
+  private ignoredChanged(root: string, entry: Root): void {
+    if (this.now() - entry.ignoredReadAt < RETRY_MS) return
+    entry.ignoredReadAt = this.now()
+    void this.ignoredFolders(entry.real).then((folders) => {
+      if (this.roots.get(root) !== entry || folders.join("\0") === entry.ignored.join("\0")) return
+      this.watch(root, entry, folders)
+    })
   }
 
   private heard(entry: Root, path: string): void {

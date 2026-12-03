@@ -179,6 +179,34 @@ async function ownBurstWatchesAgain(): Promise<void> {
   await history.close()
 }
 
+/** A burst that changes nothing Git ignores keeps its watch, and Git is asked again at most once a minute. */
+async function burstKeepsItsWatch(): Promise<void> {
+  const cwd = repository("steady", "node_modules")
+  const { backend, of, watches } = scripted()
+  const runner = new Git()
+  let listings = 0
+  const run = runner.run.bind(runner)
+  runner.run = (options: RunOptions) => {
+    if (options.args.includes("--ignored")) listings += 1
+    return run(options)
+  }
+  const history = new LiveHistory(runner)
+  history.over(backend)
+  history.follow([cwd])
+  await until(() => of(cwd).length === 1, "the root is watched")
+  const burst = () => of(cwd)[0]!.listener.events(Array.from({ length: BURST_EVENTS }, (_, at) => event(join(cwd, `log-${at}`))))
+  // A program writing hundreds of files at once, over and over, as a host's own data folder would.
+  for (let round = 0; round < 20; round++) burst()
+  await until(() => listings === 2, "Git is asked once after the bursts")
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(listings, 2, "once at the watch, once after the bursts: not once a burst")
+  assert.equal(watches.filter((each) => each.root === cwd).length, 1, "nothing Git ignores changed, so the watch stands")
+  const mark = await history.mark()
+  of(cwd)[0]!.listener.events([event(join(cwd, "a.txt"))])
+  assert.deepEqual((await history.since(mark, [cwd])).paths, [join(cwd, "a.txt")], "and still hears")
+  await history.close()
+}
+
 /** More paths than it keeps makes an older mark lost, never a shorter list. */
 async function tooManyPathsIsLost(): Promise<void> {
   const cwd = repository("many")
@@ -262,6 +290,6 @@ async function turnsFollowOn(): Promise<void> {
   }
 }
 
-await runCases([namesWhatChanged, lateRootIsLost, dropsAreLost, burstAnywhereIsLost, ownBurstWatchesAgain, tooManyPathsIsLost, unheardReadFails, turnsFollowOn])
+await runCases([namesWhatChanged, lateRootIsLost, dropsAreLost, burstAnywhereIsLost, ownBurstWatchesAgain, burstKeepsItsWatch, tooManyPathsIsLost, unheardReadFails, turnsFollowOn])
 
 rmSync(scratch, { recursive: true, force: true })
