@@ -4812,6 +4812,18 @@ to is a word (`/tmp` stays a path), and a slash inside a word starts
 nothing. Sentence punctuation after a token stays prose.
 `scripts/test-composer-capabilities.ts` covers the tokens, reach and
 ranking.
+The + menu's "What this agent loads" (`AgentLoadPanel`, `agentLoad` in
+`src/lib/agent-load.ts`) says, for the composer's harness, what the next
+message's agent takes in: Mako's primer and its server's instructions
+(`primerText`, `MAKO_SERVER_INSTRUCTIONS`), the person's rule layers for the
+folder as the note carries them, cut to its budget (`ruleParts` over
+`mako:rule-layers`), the skills it loads itself (its name and description)
+or that are handed over only when used (`skillDelivery`), and the MCP servers
+it reaches (`reachableMcpServers`, the predicate the launch and the `/` menu
+read), each with its size in rough tokens where Mako knows it before the
+launch; a server's tools it can't. It reads the snapshots the composer
+already holds and the host's rule layers on open, nothing on a launch's
+path. `test:agent-load-ui` draws it on the mock desk, light and dark.
 
 A `/skill` reaches whichever provider answers. `packages/host/src/contracts/skill-reach.ts`
 is the one rule: a skill under the provider's own roots is `native` (the

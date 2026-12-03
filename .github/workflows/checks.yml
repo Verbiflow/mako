@@ -360,6 +360,9 @@ jobs:
       # What `show` showed again under one name: each card says its version, and the earlier ones jump to the newest.
       - run: npm run test:show-versions-ui
         timeout-minutes: 4
+      # The + menu's "What this agent loads": Mako's words, the person's rules, skills and servers, each with its size.
+      - run: npm run test:agent-load-ui
+        timeout-minutes: 4
       # The job's Vite servers end with it, whatever the checks did.
       - if: always()
         run: if [ -f "$RUNNER_TEMP/ui-vite.pids" ]; then kill $(cat "$RUNNER_TEMP/ui-vite.pids") 2>/dev/null || true; fi
