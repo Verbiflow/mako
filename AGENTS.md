@@ -4805,11 +4805,15 @@ is under way or went wrong (`src/desk/notices.ts`), and an idle provider
 closes itself after ten minutes. A notice that no longer stands is not kept
 anywhere to be found later. The
 composer's one control row holds what a person touches every message: plus,
-the harness and model with its reasoning, Plan while it's on, send. Where and
-how the work runs (this Mac or the cloud, the project folder or its branch,
-the access level in words, coloured only for full access, the Thread's Fins
-and relations) is a quiet status line under the box, each still the control
-it was, with the context reading at its end under the send. The status line
+the harness and model with its reasoning, Plan while it's on, and at its end
+the context reading (a running Session's ring, its popover the account's
+windows and the context) beside the send it prices. The ring and the send are
+the row's fixed end: short of room, the model chip scrolls behind its fade
+first. Where and how the work runs (this Mac or the cloud, the project folder
+or its branch, the access level in words, coloured only for full access, the
+Thread's Fins and relations) is a quiet status line under the box, each still
+the control it was. The ring once stood at that line's end, under the box it
+measures, which read as stray. The status line
 gives way in a fixed order as the pane narrows (the centre can be 450px),
 found by measuring rather than a width breakpoint (`use-compact-row.ts`):
 where it runs and the access level drop to their glyphs first, the branch
