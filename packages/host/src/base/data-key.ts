@@ -1,11 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
-import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from "node:crypto"
+import type { BigIntStats } from "node:fs"
+import { mkdir, open, readFile, stat } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
+import { writeFileAtomically } from "./atomic-file.js"
 import { withFileLock } from "./file-lock.js"
 import { hostLog, hostWarn } from "./host-log.js"
-import { keyId, rotateSecretRecords, SecretLocked, SecretUnavailable, type SecretKey } from "./secrets.js"
+import { keyId, rotateSecretRecords, RotationNotStaged, SecretLocked, SecretUnavailable, type SecretKey } from "./secrets.js"
 import { KeychainUnavailable, type LegacySafeStorage } from "./secure-storage.js"
 import type { WrappingKeys } from "./wrapping-keys.js"
 
@@ -93,12 +95,80 @@ async function readKeyFile(path: string): Promise<KeyFile | null> {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
     throw new SecretLocked("unreadable")
   }
+  return parseKeyFile(text)
+}
+
+function parseKeyFile(text: string): KeyFile {
   try {
     return KeyFileSchema.parse(JSON.parse(text))
   } catch {
     throw new SecretLocked("unreadable")
   }
 }
+
+/** Where a file stands in the one-time move: format 1 and an unrotated format 2 are yet to move. */
+const rotationState = (file: KeyFile) => file.format === 1 ? "legacy" : file.rotation?.state ?? "unrotated"
+const pending = (file: KeyFile) => rotationState(file) === "pending"
+
+/**
+ * The key file as last read, kept while the file on disk is that same file: every secret operation checks it, and a
+ * stat costs far less than a read and a parse. Every change, here or in another process, replaces the file by rename
+ * (`atomic-file.ts`), so a changed file is a new inode with new times; this process's own writes drop it at once.
+ */
+function keyFileReader(path: string) {
+  let cached: { identity: string; file: KeyFile; checked: number } | undefined
+  const identity = (stats: BigIntStats) => `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`
+  const read = async (): Promise<KeyFile | null> => {
+      let now: string
+      try {
+        now = identity(await stat(path, { bigint: true }))
+      } catch (error) {
+        cached = undefined
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
+        throw new SecretLocked("unreadable")
+      }
+      if (cached?.identity === now) {
+        cached.checked = performance.now()
+        return cached.file
+      }
+      let handle
+      try {
+        handle = await open(path, "r")
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
+        throw new SecretLocked("unreadable")
+      }
+      try {
+        // The identity and the text of one open file, so a replacement between them can't pair one file's name with another's text.
+        const opened = identity(await handle.stat({ bigint: true }))
+        const file = parseKeyFile(await handle.readFile("utf8"))
+        cached = { identity: opened, file, checked: performance.now() }
+        return file
+      } catch (error) {
+        if (error instanceof SecretLocked) throw error
+        throw new SecretLocked("unreadable")
+      } finally {
+        await handle.close()
+      }
+  }
+  return {
+    /** The file as it is now: a stat, and a read only when it changed. What a change to the store is checked against. */
+    read,
+    /**
+     * The file as checked within the last {@link RECHECK_MS}, without a stat: what a read opens a record with. A record
+     * that doesn't open under it checks again at once (`forget`), so a key changed since is found the moment it matters.
+     */
+    recent: (): Promise<KeyFile | null> => cached && performance.now() - cached.checked < RECHECK_MS ? Promise.resolve(cached.file) : read(),
+    /** Which file the last `read` found: changed by every replacement. */
+    identity: (): string | undefined => cached?.identity,
+    forget(): void {
+      cached = undefined
+    },
+  }
+}
+
+/** How long a checked key file is taken as it was, for reads. Writes check it under the lock every time. */
+const RECHECK_MS = 500
 
 function withWrap(file: CurrentKeyFile, entry: Wrap): CurrentKeyFile {
   const others = file.wraps.filter((other) => other.holder !== entry.holder)
@@ -121,8 +191,17 @@ export interface WrappedKeyInput {
   checkpoint?(step: string): Promise<void>
 }
 
+/** What a guarded change came to: done, or not run because the key it was given isn't the store's now. */
+export type Guarded<T> = { done: true; value: T } | { done: false }
+
 export interface WrappedKey extends SecretKey {
-  withLock<T>(work: () => Promise<T>): Promise<T>
+  withLock<T>(work: () => Promise<T>, needsKey?: boolean): Promise<T>
+  /**
+   * Runs a record change sealed under `expected` (any key, when `null`) so no rotation or key change can cross it.
+   * Optimistically first, with no lock: the key file is checked before and after, and only if it changed in between
+   * is the change made again under the store's lock. Not run when `expected` isn't the store's key.
+   */
+  guarded<T>(work: () => Promise<T>, expected: Buffer | null): Promise<Guarded<T>>
   /**
    * Adds this binary's wrap of `key`, handed over by another process, when the
    * file has none, so this binary opens the store from its own item next time,
@@ -133,61 +212,82 @@ export interface WrappedKey extends SecretKey {
   matches(key: Buffer): Promise<boolean>
 }
 
+/** How long a desktop that couldn't move an older store hands over the key it opened before trying the move again. */
+const MIGRATION_RETRY_MS = 10 * 60_000
+
+/** The key file another process changed while this one asked the keychain: start again from what it holds now. */
+const CHANGED = Symbol("changed")
+
 /**
  * A random data key, kept in the file at `path` wrapped by each binary's
  * wrapping key. It is unwrapped once per process, so every secret after the
- * first costs no keychain call. A keychain that can't answer leaves the key
- * unavailable rather than unreadable. Two hosts sharing the user's store race
- * to make it safely: the loser reads the winner's. Every change to an
- * existing file (the move from format 1, a binary's wrap) is made under the
- * file's own lock (`<path>.lock`) from what the file holds then. Record operations
- * take that lock too. The desktop rotates a legacy or unrotated format-2 store
- * once: publish both generations, re-seal each record by rename, then retire
- * the previous generation. A killed process leaves both keys reachable until
- * the next desktop open finishes the sweep. Fresh stores start complete.
+ * first costs no keychain call, and the file is checked by a stat, not read.
+ * A keychain that can't answer leaves the key unavailable rather than
+ * unreadable. Two hosts sharing the user's store race to make it safely: the
+ * loser reads the winner's.
+ *
+ * Every change to an existing file (the move from format 1, a binary's wrap)
+ * is made under the file's own lock (`<path>.lock`) from what the file holds
+ * then, and record writes take that lock too. The keychain is never asked
+ * while it is held, since macOS may be asking the person: everything the
+ * keychain gives is fetched first, then the lock is taken briefly to check the
+ * file hasn't moved on and to apply the change.
+ *
+ * The desktop rotates a legacy or unrotated format-2 store once: re-seal each
+ * record beside it, publish both generations, put the records in place by
+ * rename, then retire the previous generation. A record that can't be opened
+ * is quarantined rather than holding up the rest. If the move can't be made
+ * (no keychain item can be kept, or a record can't be staged), nothing has
+ * changed: the desktop hands over the key it opened and tries again later. A
+ * process killed after publishing leaves both keys reachable until the next
+ * desktop open finishes the sweep. Fresh stores start complete.
  */
 export function wrappedKey(path: string, { wrapping, safeStorage, migrate, checkpoint = async () => {} }: WrappedKeyInput): WrappedKey {
   const lock = `${path}.lock`
+  const keyFile = keyFileReader(path)
   let known: Buffer | undefined
+  let knownId: string | undefined
+  const keep = (key: Buffer) => {
+    known = key
+    knownId = keyId(key)
+    return key
+  }
+  /** Until when an older store that couldn't be moved is used as it is. */
+  let movingAfter = 0
   const heldLock = new AsyncLocalStorage<boolean>()
+  let directoryMade = false
   const locked = async <T>(work: () => Promise<T>): Promise<T> => {
     if (heldLock.getStore()) return work()
     // The lock creates its parent too; make a new secret directory private before it does.
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    if (!directoryMade) await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    directoryMade = true
     return withFileLock(lock, () => heldLock.run(true, work))
   }
 
-  const save = async (file: CurrentKeyFile) => {
-    const temporary = `${path}.rotation.tmp`
+  const save = async (file: CurrentKeyFile, { durable = false }: { durable?: boolean } = {}) => {
     try {
-      await writeFile(temporary, JSON.stringify(file), { mode: 0o600 })
-      await rename(temporary, path)
-    } finally { await rm(temporary, { force: true }) }
+      await writeFileAtomically(path, JSON.stringify(file), { durable })
+    } finally {
+      keyFile.forget()
+    }
   }
 
-  /** Rewrites the file under its lock with what `change` makes of it then; nothing when it returns `null`. */
-  const edit = (change: (file: KeyFile | null) => CurrentKeyFile | null) => locked(async () => {
-    const next = change(await readKeyFile(path))
-    if (!next) return false
-    const temporary = `${path}.${randomUUID()}.tmp`
-    try {
-      await writeFile(temporary, JSON.stringify(next), { mode: 0o600, flag: "wx" })
-      await rename(temporary, path)
-      return true
-    } finally {
-      await rm(temporary, { force: true })
-    }
-  })
-
-  /** This binary's wrap of `key` added to the file, replacing one it had; never to a file naming another key. */
+  /** This binary's wrap of `key` added to the file, replacing one it had; never to a file naming another key. Best effort: the key opened either way. */
   const addOwn = async (key: Buffer, from: "handover" | "another binary") => {
-    const entry = wrap(key, await wrapping.own(), wrapping.holder)
-    const id = keyId(key)
-    const added = await edit((file) => {
-      if (file?.format !== 2 || file.id !== id) return null
-      return withWrap(file, entry)
-    })
-    if (added) hostLog("secrets", "data key wrapped for this binary", { from })
+    try {
+      // Outside the lock: making this binary's item may be slow.
+      const entry = wrap(key, await wrapping.own(), wrapping.holder)
+      const id = keyId(key)
+      const added = await locked(async () => {
+        const file = await keyFile.read()
+        if (file?.format !== 2 || file.id !== id || pending(file)) return false
+        await save(withWrap(file, entry))
+        return true
+      })
+      if (added) hostLog("secrets", "data key wrapped for this binary", { from })
+    } catch (error) {
+      hostWarn("secrets", "the data key couldn't be wrapped for this binary; it opens as it did", { from, reason: error instanceof Error ? error.message : String(error) })
+    }
   }
 
   /** LEGACY: format 1's key, through `safeStorage`. */
@@ -223,52 +323,78 @@ export function wrappedKey(path: string, { wrapping, safeStorage, migrate, check
     throw new SecretLocked("unreadable")
   }
 
-  /** The lock excludes all record readers and writers through this entire resumable sweep. */
-  const rotate = async (file: KeyFile, old: Buffer): Promise<Buffer> => {
+  /**
+   * Rotates the store under its lock: file work only, with everything the keychain gives already in hand. A fresh
+   * rotation stages every record before publishing, so a failure there changes nothing ({@link RotationNotStaged}).
+   */
+  const rotate = async (file: KeyFile, opened: Buffer, previousKey: Buffer | undefined, wrappingKey: Buffer | undefined): Promise<Buffer> => {
     let current: CurrentKeyFile
     let next: Buffer
     let previous: Buffer
+    let publish = async () => {}
     if (file.format === 2 && file.rotation?.state === "pending") {
+      if (!previousKey) throw new Error("A pending rotation resumes with its previous key")
       current = file
-      next = old
-      previous = (await openCurrent(file.rotation.previous)).key
+      next = opened
+      previous = previousKey
     } else {
-      const wrappingKey = await wrapping.own()
+      if (!wrappingKey) throw new Error("A rotation wraps its new key under this binary's key")
       next = randomBytes(32)
-      previous = old
-      current = {
+      previous = opened
+      const pendingFile: CurrentKeyFile = {
         format: 2, id: keyId(next), wraps: [wrap(next, wrappingKey, wrapping.holder)],
-        rotation: { state: "pending", previous: { id: keyId(old), wraps: [wrap(old, wrappingKey, wrapping.holder)] } },
+        rotation: { state: "pending", previous: { id: keyId(previous), wraps: [wrap(previous, wrappingKey, wrapping.holder)] } },
       }
+      current = pendingFile
       await checkpoint("before-key-switch")
       // Publish both keys before changing a record. Never wrap the new key with safeStorage.
-      await save(current)
-      await checkpoint("keys-published")
+      publish = async () => {
+        await save(pendingFile, { durable: true })
+        await checkpoint("keys-published")
+      }
     }
-    await rotateSecretRecords(dirname(path), previous, next, checkpoint)
+    const report = await rotateSecretRecords(dirname(path), previous, next, { checkpoint, publish })
     await checkpoint("records-complete")
-    await save({ ...current, rotation: { state: "complete" } })
+    await save({ ...current, rotation: { state: "complete" } }, { durable: true })
     await checkpoint("old-key-retired")
-    hostLog("secrets", "data key rotated to AES-256-GCM")
+    hostLog("secrets", "data key rotated to AES-256-GCM", { records: report.moved, quarantined: report.quarantined.length })
     return next
   }
 
-  const open = async (): Promise<Buffer | null> => {
-    const file = await readKeyFile(path)
-    if (!file) return null
-    if (file.format === 1) {
-      const key = known && keyId(known) === file.id ? known : await openLegacy(file)
-      return migrate && (await wrapping.available()) ? rotate(file, key) : key
+  /**
+   * The desktop's move of `file` to a rotated format 2, `opened` being its key. The keychain is asked first, outside
+   * the lock; a move that can't start leaves the store as it was, and its key is handed over as it is.
+   */
+  const move = async (file: KeyFile, opened: Buffer): Promise<Buffer | typeof CHANGED> => {
+    const resuming = pending(file)
+    let previousKey: Buffer | undefined
+    let wrappingKey: Buffer | undefined
+    if (file.format === 2 && file.rotation?.state === "pending") previousKey = (await openCurrent(file.rotation.previous)).key
+    else {
+      try {
+        wrappingKey = await wrapping.own()
+      } catch (error) {
+        movingAfter = Date.now() + MIGRATION_RETRY_MS
+        hostWarn("secrets", "the data key couldn't be moved to AES-256-GCM yet; it's used as it is and moved later", { reason: error instanceof Error ? error.message : String(error) })
+        return opened
+      }
     }
-    const opened = known && keyId(known) === file.id ? { key: known, own: true } : await openCurrent(file)
-    if (file.rotation?.state !== "complete" && migrate) return rotate(file, opened.key)
-    // A killed desktop must resume before any host writes using the new generation.
-    if (file.rotation?.state === "pending") throw new SecretLocked("unavailable")
-    if (!opened.own) await addOwn(opened.key, "another binary")
-    return opened.key
+    return locked(async () => {
+      const now = await keyFile.read()
+      if (!now || now.id !== file.id || rotationState(now) !== rotationState(file)) return CHANGED
+      try {
+        return await rotate(now, opened, previousKey, wrappingKey)
+      } catch (error) {
+        if (resuming || !(error instanceof RotationNotStaged)) throw error
+        movingAfter = Date.now() + MIGRATION_RETRY_MS
+        hostWarn("secrets", "the data key couldn't be moved to AES-256-GCM yet; it's used as it is and moved later", { reason: error.message })
+        return opened
+      }
+    })
   }
 
-  const make = async (): Promise<Buffer> => {
+  /** A new store's key, wrapped for this binary; `null` when another process made one first. The keychain is asked outside any lock. */
+  const make = async (): Promise<Buffer | null> => {
     let wrappingKey: Buffer
     try {
       wrappingKey = await wrapping.own()
@@ -279,85 +405,160 @@ export function wrappedKey(path: string, { wrapping, safeStorage, migrate, check
     const key = randomBytes(32)
     const file: CurrentKeyFile = { format: 2, id: keyId(key), wraps: [wrap(key, wrappingKey, wrapping.holder)], rotation: { state: "complete" } }
     await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-    // Written whole, then linked into place: a host that loses the race never reads half a key.
-    const temporary = `${path}.${randomUUID()}.tmp`
     try {
-      await writeFile(temporary, JSON.stringify(file), { mode: 0o600, flag: "wx" })
-      await link(temporary, path)
+      // Written whole, then linked into place: a host that loses the race never reads half a key.
+      await writeFileAtomically(path, JSON.stringify(file), { exclusive: true, durable: true })
       return key
     } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "EEXIST") {
-        const theirs = await open()
-        if (theirs) return theirs
-      }
+      if (error instanceof Error && "code" in error && error.code === "EEXIST") return null
       throw error
     } finally {
-      await rm(temporary, { force: true })
+      keyFile.forget()
     }
+  }
+
+  const resolve = async (create: boolean, fresh = false): Promise<Buffer | null> => {
+    let waitedForRotation = false
+    for (let first = true; ; first = false) {
+      const file = await (first && !fresh && known ? keyFile.recent() : keyFile.read())
+      if (!file) {
+        if (!create) return null
+        if (!(await wrapping.available())) throw new SecretUnavailable()
+        const made = await make()
+        if (made) return keep(made)
+        continue
+      }
+      const unmoved = rotationState(file) === "legacy" || rotationState(file) === "unrotated"
+      const moving = migrate && (pending(file) || (unmoved && Date.now() >= movingAfter))
+      const knownNow = known && knownId === file.id ? known : undefined
+      if (knownNow && !moving && !pending(file)) return knownNow
+      if (pending(file) && !migrate) {
+        // A desktop is rotating and holds the lock until it's done; one killed mid-way leaves the store for the next desktop.
+        if (waitedForRotation) throw new SecretLocked("unavailable")
+        waitedForRotation = true
+        await locked(async () => {}).catch(() => undefined)
+        continue
+      }
+      // Outside the lock: the keychain may be asking the person.
+      const opened = knownNow
+        ? { key: knownNow, own: true }
+        : file.format === 1 ? { key: await openLegacy(file), own: true } : await openCurrent(file)
+      if (moving) {
+        if (pending(file) || (await wrapping.available())) {
+          const moved = await move(file, opened.key)
+          if (moved === CHANGED) continue
+          return keep(moved)
+        }
+        // No keychain item can be kept here yet: the store is used as it is.
+        movingAfter = Date.now() + MIGRATION_RETRY_MS
+      }
+      if (!opened.own) await addOwn(opened.key, "another binary")
+      return keep(opened.key)
+    }
+  }
+
+  const matches = async (key: Buffer) => {
+    const file = await keyFile.read()
+    return file?.id === keyId(key) && !pending(file)
+  }
+
+  const guarded = async <T>(work: () => Promise<T>, expected: Buffer | null): Promise<Guarded<T>> => {
+    const usable = (file: KeyFile | null) => file !== null && !pending(file) && (expected === null || file.id === keyId(expected))
+    if (!heldLock.getStore()) {
+      const before = await keyFile.read()
+      if (!usable(before)) return { done: false }
+      const identity = keyFile.identity()
+      const value = await work()
+      // Unchanged throughout: no rotation began, so nothing it moved can have crossed this change.
+      if ((await keyFile.read()) !== null && keyFile.identity() === identity) return { done: true, value }
+    }
+    // The key file changed while it ran (a rotation, a wrap added): made again under the lock, from what's there now.
+    return locked(async () => usable(await keyFile.read()) ? { done: true, value: await work() } : { done: false })
   }
 
   return {
     available: () => wrapping.available(),
-    withLock: locked,
-    async matches(key) {
-      const file = await readKeyFile(path)
-      return file?.id === keyId(key) && !(file.format === 2 && file.rotation?.state === "pending")
-    },
-    key: (create, id) => locked(async () => {
-      const found = await open()
-      if (found) {
-        known = found
-        if (id !== undefined && id !== keyId(found)) throw new SecretLocked("unreadable")
-        return found
+    async withLock(work, needsKey = true) {
+      for (;;) {
+        // The key is opened, or made, before anything else; then only checked to be the file's still.
+        const result = await guarded(work, needsKey ? await resolve(true) : null)
+        if (result.done) return result.value
       }
-      if (!create) return null
-      if (!(await wrapping.available())) throw new SecretUnavailable()
-      return (known = await make())
-    }),
-    adopt: (key) => locked(async () => {
+    },
+    guarded,
+    matches,
+    refresh: () => keyFile.forget(),
+    async key(create, id) {
+      const found = await resolve(create, id !== undefined && id !== knownId)
+      if (found && id !== undefined && id !== keyId(found)) throw new SecretLocked("unreadable")
+      return found
+    },
+    async adopt(key) {
       if (!(await wrapping.available())) return
-      const file = await readKeyFile(path)
-      if (file?.format !== 2 || file.rotation?.state === "pending" || file.id !== keyId(key) || file.wraps.some((entry) => entry.holder === wrapping.holder)) return
+      const file = await keyFile.read()
+      if (file?.format !== 2 || pending(file) || file.id !== keyId(key) || file.wraps.some((entry) => entry.holder === wrapping.holder)) return
       await addOwn(key, "handover")
-    }),
+    },
   }
 }
 
 export interface HandedKey extends SecretKey {
+  /** The key held now, checked against the key file; `undefined` when none is held or the held one went stale. */
+  current(options?: { fresh?: boolean; id?: string | undefined }): Promise<Buffer | undefined>
   held(): Promise<boolean>
+  /** Whether a key is held, without checking it against the key file: what `available` needs, not what a seal does. */
+  holds(): boolean
+  /** When the held key last went stale (epoch ms), or `undefined` if it never has. */
+  staleSince(): number | undefined
   /** Whether the key is held, waiting up to `ms` for it to be handed over. */
   arrival(ms: number): Promise<boolean>
   /** Take the key; refused unless the key file at `path` names it. */
   offer(key: Buffer): Promise<void>
+  /** Calls `listener` each time a held key goes stale, so whoever hands it over is asked again at once. Returns its removal. */
+  onStale(listener: () => void): () => void
 }
 
 /**
  * The data key handed over by the desktop app, whose keychain access asks
  * nothing, to a host in Node mode, which would. It is kept in this process's
  * memory only, and never made here: the process that hands it over makes it
- * if the store has none.
+ * if the store has none. Each use checks it is still the file's key (a stat);
+ * when another process has changed the store, it is dropped and those
+ * listening (`onStale`) hear at once.
  */
 export function handedKey(path: string): HandedKey {
+  const keyFile = keyFileReader(path)
   let held: Buffer | undefined
+  let heldId: string | undefined
+  let stale: number | undefined
   const waiting = new Set<() => void>()
-  const current = async () => {
+  const staleListeners = new Set<() => void>()
+  /** The held key; checked against the file by a stat when `fresh`, or when a record names a key other than it (`id`). */
+  const current = async ({ fresh = false, id }: { fresh?: boolean; id?: string | undefined } = {}) => {
     const offered = held
-    if (!offered) return false
-    const file = await readKeyFile(path)
-    if (held === offered && (!file || file.id !== keyId(offered) || (file.format === 2 && file.rotation?.state === "pending"))) {
+    if (!offered) return undefined
+    const file = await (fresh || (id !== undefined && id !== heldId) ? keyFile.read() : keyFile.recent())
+    if (held === offered && (!file || file.id !== heldId || pending(file))) {
       offered.fill(0)
       held = undefined
+      stale = Date.now()
+      for (const listener of staleListeners) listener()
     }
-    return held !== undefined
+    return held
   }
   return {
-    available: current,
-    async key(create) {
-      if (await current()) return held ?? null
+    available: async () => (await current()) !== undefined,
+    refresh: () => keyFile.forget(),
+    async key(create, id) {
+      const key = await current({ id })
+      if (key) return key
       if (create) throw new SecretUnavailable()
       return null
     },
-    held: current,
+    current,
+    held: async () => (await current({ fresh: true })) !== undefined,
+    holds: () => held !== undefined,
+    staleSince: () => stale,
     arrival(ms) {
       if (held || ms <= 0) return Promise.resolve(held !== undefined)
       return new Promise((resolve) => {
@@ -378,11 +579,16 @@ export function handedKey(path: string): HandedKey {
         throw new Error("This store's data key file can't be read")
       })
       if (!file) throw new Error("This store has no data key yet")
-      if (file.format === 2 && file.rotation?.state === "pending") throw new Error("This store is rotating its data key")
+      if (pending(file)) throw new Error("This store is rotating its data key")
       if (!timingSafeEqual(Buffer.from(keyId(key)), Buffer.from(file.id))) throw new Error("That isn't this store's data key")
       held = Buffer.from(key)
+      heldId = file.id
       for (const arrived of waiting) arrived()
       waiting.clear()
+    },
+    onStale(listener) {
+      staleListeners.add(listener)
+      return () => staleListeners.delete(listener)
     },
   }
 }

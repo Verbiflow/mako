@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import { createServer, request } from "node:http"
 import { randomBytes } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
@@ -12,6 +13,7 @@ import { aesSealer, fileSecrets, SecretUnavailable } from "@mako/host/base/secre
 import { NO_SAFE_STORAGE } from "@mako/host/base/secure-storage"
 import { NO_WRAPPING_KEYS } from "@mako/host/base/wrapping-keys"
 import { startWebHost } from "@mako/host/transport/server"
+import { rotationWrapping } from "./lib/data-key-rotation-child.ts"
 import { standInHolder, standInKeychain, standInSafeStorage, standInWrapping, type StandInKeychain } from "./lib/stand-in-keychain.ts"
 
 /**
@@ -166,6 +168,65 @@ try {
   assert.equal(moved.format, 2, "the desktop moved the store as it opened it")
   assert.notEqual(moved.id, keyId(olderKey), "the desktop rotated the data key")
   assert.equal("wrapped" in moved, false, "no safeStorage copy is left")
+
+  // Another process rotates the store under a host it was handed to: the host is stale, says so at once, and the
+  // desktop waiting on the socket hands the new key over within moments. No secret waits out the grace, one after another.
+  {
+    const staleRoot = join(root, "stale")
+    const staleKey = randomBytes(32)
+    const staleSafeStorage = standInSafeStorage()
+    await mkdir(join(staleRoot, "secrets"), { recursive: true })
+    await writeFile(dataKeyPath(staleRoot), JSON.stringify({ format: 1, id: keyId(staleKey), wrapped: staleSafeStorage.seal(staleKey.toString("base64")).toString("base64") }))
+    const older = fileSecrets(join(staleRoot, "secrets"), aesSealer({ available: async () => true, key: async () => staleKey }))
+    for (const name of ["one", "two", "three"]) await older.write("saved-key", name, `${name}-value`)
+    const staleSocket = socketAt("stale")
+    const staleHost = openHostSecrets({ userRoot: staleRoot, ...nodeMode, legacy: [] })
+    await serve(staleSocket, staleHost.handover)
+    // Handed the key as it is (a desktop that couldn't move it yet), and a desktop then waiting to be asked again.
+    assert.equal((await call(staleSocket, "POST", "/secret-key", JSON.stringify({ key: staleKey.toString("base64") }))).status, 204)
+    const chain = join(root, "stale-keychain")
+    const watcher = new SecretKeyLink(() => staleSocket, dataKeyPath(staleRoot), { wrapping: rotationWrapping(chain), safeStorage: staleSafeStorage })
+    links.push(watcher)
+    assert.equal(await watcher.attached(), "not-wanted")
+    assert.equal((await staleHost.secrets.read("saved-key", "one"))?.value, "one-value")
+    await delay(100)
+    // Another desktop process moves the store.
+    const rotated = await new Promise<string>((resolve, reject) => {
+      const rotator = spawn(process.execPath, ["--import", "tsx", "scripts/lib/data-key-rotation-child.ts", dataKeyPath(staleRoot), chain], { stdio: ["ignore", "pipe", "inherit"] })
+      let output = ""
+      rotator.stdout.on("data", (chunk: Buffer) => { output += chunk.toString() })
+      rotator.on("error", reject)
+      rotator.on("exit", (code) => code === 0 ? resolve(output.trim().split("\n").at(-1) ?? "") : reject(new Error(`the rotation exited ${code}`)))
+    })
+    assert.notEqual(rotated, keyId(staleKey))
+    const started = performance.now()
+    for (const name of ["one", "two", "three"]) assert.equal((await staleHost.secrets.read("saved-key", name))?.value, `${name}-value`)
+    const took = performance.now() - started
+    assert.ok(took < 1_500, `the host was handed the new key within moments, not after the grace (${Math.round(took)} ms)`)
+    assert.equal(JSON.parse(await readFile(dataKeyPath(staleRoot), "utf8")).id, rotated)
+    await staleHost.secrets.write("saved-key", "four", "after-the-rotation")
+    assert.equal((await staleHost.secrets.read("saved-key", "four"))?.value, "after-the-rotation")
+    console.log(`Stale handover: rotated by another process; the waiting desktop was asked again and every read answered in ${Math.round(took)} ms`)
+  }
+
+  // A desktop whose keychain can't keep an item of its own (a Linux desktop without a Secret Service) still hands over a
+  // store an older build wrapped with safeStorage, as it is.
+  {
+    const linuxRoot = join(root, "linux")
+    const linuxKey = randomBytes(32)
+    const linuxSafeStorage = standInSafeStorage()
+    await mkdir(join(linuxRoot, "secrets"), { recursive: true })
+    await writeFile(dataKeyPath(linuxRoot), JSON.stringify({ format: 1, id: keyId(linuxKey), wrapped: linuxSafeStorage.seal(linuxKey.toString("base64")).toString("base64") }))
+    await fileSecrets(join(linuxRoot, "secrets"), aesSealer({ available: async () => true, key: async () => linuxKey })).write("saved-key", "cursor", "linux-value")
+    const linuxSocket = socketAt("linux")
+    const linuxHost = openHostSecrets({ userRoot: linuxRoot, ...nodeMode, legacy: [] })
+    await serve(linuxSocket, linuxHost.handover)
+    const noItem = standInKeychain()
+    noItem.open = false
+    assert.equal(await handOverSecretKey(linuxSocket, dataKeyPath(linuxRoot), { wrapping: standInWrapping(noItem, "desktop"), safeStorage: linuxSafeStorage }), "handed")
+    assert.equal((await linuxHost.secrets.read("saved-key", "cursor"))?.value, "linux-value")
+    assert.equal(JSON.parse(await readFile(dataKeyPath(linuxRoot), "utf8")).format, 1, "left to move once a keychain can keep its item")
+  }
 
   console.log("Secret key handover: a Node-mode host is locked until the desktop hands its key over the private socket; a fresh store's key made by the desktop; an older store moved by the desktop as it hands the key over; wrong or malformed offers refused; successors handed the key with no window; keychain hosts never offered it; one keychain ask per window after a refusal; an unanswered prompt doesn't hold the window; older hosts left alone")
 } finally {

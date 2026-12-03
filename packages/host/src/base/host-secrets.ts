@@ -50,6 +50,11 @@ export interface SecretKeyHandover {
   wanted(): Promise<boolean>
   /** Refused unless it is this store's key. */
   offer(key: Buffer): Promise<void>
+  /**
+   * Calls `listener` when a key this host was handed goes stale (another process changed the store), so a desktop
+   * waiting to be asked is asked at once. Returns its removal.
+   */
+  onWanted(listener: () => void): () => void
 }
 
 export interface HostSecrets {
@@ -91,30 +96,42 @@ export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, hando
   const handed = handedKey(path)
   const own = keyFile === undefined ? undefined : fileKey(keyFile)
   let received = false
+  const resolve = async (create: boolean, id?: string): Promise<Buffer | null> => {
+    const held = await handed.current({ id })
+    if (held) return held
+    if (received) {
+      // Handed a key that went stale: the desktop was asked again the moment it did (`onWanted`). Wait for it once,
+      // from then, not once per secret: past the grace every operation answers at once.
+      await handed.arrival((handed.staleSince() ?? 0) + HANDOVER_GRACE_MS - Date.now())
+      const again = await handed.current({ fresh: true })
+      if (again) return again
+      throw new SecretLocked("unavailable")
+    }
+    if (!(await wrapping.available())) return handed.key(create, id)
+    await handed.arrival(handoverUntil - Date.now())
+    return (await handed.current({ fresh: true })) ?? wrapped.key(create, id)
+  }
   const key: SecretKey = own
     ? {
         available: async () => true,
         key: async (create, id) => ((await wrapping.available()) ? wrapped.key(create, id) : own.key(create, id)),
       }
     : {
-        available: async () => received || (await handed.held()) || (await wrapping.available()),
-        async key(create, id) {
-          if (!(await handed.held()) && (received || (await wrapping.available()))) await handed.arrival(received ? HANDOVER_GRACE_MS : handoverUntil - Date.now())
-          if (received && !(await handed.held())) throw new SecretLocked("unavailable")
-          if ((await handed.held()) || !(await wrapping.available())) return handed.key(create, id)
-          return wrapped.key(create, id)
+        // Checked against the key file when it's used (`resolve`), not here too: every read asks both.
+        available: async () => received || handed.holds() || (await wrapping.available()),
+        key: resolve,
+        refresh: () => {
+          handed.refresh?.()
+          wrapped.refresh?.()
         },
       }
   key.withLock = async <T>(work: () => Promise<T>, needsKey = true): Promise<T> => {
-    if (!needsKey) return wrapped.withLock(work)
+    if (!needsKey) return wrapped.withLock(work, false)
     if (own && !(await wrapping.available())) return work()
     for (;;) {
-      // Never wait for a desktop handover holding the lock the desktop needs to open/rotate its key.
-      const expected = await key.key(false)
-      const result = await wrapped.withLock(async () => (expected === null || (await wrapped.matches(expected)))
-        ? { state: "done" as const, value: await work() }
-        : { state: "retry" as const })
-      if (result.state === "done") return result.value
+      // Never wait for a desktop handover, or the keychain, holding the lock the desktop needs to open/rotate its key.
+      const result = await wrapped.guarded(work, await key.key(true))
+      if (result.done) return result.value
     }
   }
   return {
@@ -131,6 +148,7 @@ export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, hando
         // clears its buffer once the offer is taken.
         if (!own) void wrapped.adopt(Buffer.from(value)).catch((error: Error) => hostWarn("secrets", "the handed data key couldn't be wrapped for this host", { reason: error.message }))
       },
+      onWanted: (listener) => handed.onStale(listener),
     },
   }
 }
@@ -179,6 +197,7 @@ export function hostSecretStore({ userRoot, appName }: Pick<HostEnvironment, "us
     handover: {
       wanted: () => host().handover.wanted(),
       offer: (key) => host().handover.offer(key),
+      onWanted: (listener) => host().handover.onWanted(listener),
     },
     borrowing: async () => {
       const { secrets } = host()

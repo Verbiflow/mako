@@ -4229,20 +4229,32 @@ Format 1, and each domain's older files, are LEGACY: Electron's `safeStorage` (`
 PBKDF2-SHA1 key from a keychain password, fixed IV, no MAC), read only to move them (`chromiumSafeStorage`,
 `electronSafeStorage`, which seal nothing). The desktop moves a format 1 store on first open and rotates its data
 key once, including a format 2 store an earlier version moved without rotating. Under the data-key file lock it
-publishes a fresh 32-byte key and the previous key, each wrapped with AES-256-GCM, re-seals every record by atomic
-rename with a key-id prefix, then retires the previous key and marks rotation complete. A killed sweep resumes on
-the next desktop open; fresh stores start complete. Record reads, writes and deletes take the same lock. Listing
-still asks no keychain. Versions, save times and expiry stay unchanged, so grants and borrowing leases survive.
-A host detects a stale handed key by its id and asks the desktop again; it waits outside the lock, then checks the
-id again under it before reading or writing. No AES-128 copy of the new key is ever written, and a v10 copy from a
+stages every record re-sealed under a fresh 32-byte key with a key-id prefix, publishes that key and the previous
+one, each wrapped with AES-256-GCM, puts the records in place by atomic rename, then retires the previous key and
+marks rotation complete. A record that can't be opened (sealed under a key the store doesn't have, cut short, not a
+record, too large, sealed some other way) moves to `secrets/quarantine/` and is logged by kind and name; the rest
+rotate, and the domain finds no record and asks for it again. A move that can't start (no keychain item can be kept,
+or a record can't be staged) changes nothing: the desktop hands over the key it opened and moves the store later. A
+sweep killed after publishing resumes on the next desktop open; fresh stores start complete. The keychain is never
+asked while the lock is held: whatever it gives is fetched first, then the lock is taken briefly to check the file
+and apply the change. Writes and deletes check the key file by a stat before and after, and run again under the
+lock only if it changed in between (a rotation publishes its keys before it moves a record, so none can cross
+them); reads and listings take no lock (a record is replaced by rename and names its key), and listing needs no key.
+The key file is re-read only when its stat changes; a read trusts a check from the last half second, and checks
+again at once when a record doesn't open. Versions, save times and expiry stay unchanged, so grants and borrowing leases survive. A host detects a
+stale handed key by the key file and says so at once: the desktop's waiting `/secret-key?wait=1` is answered, and it
+hands the new key over; until it does, operations wait once from the moment the key went stale, not each in turn.
+Off macOS a keychain counts as reachable only where one can be: Linux needs a session bus for its Secret Service,
+and a read the Secret Service fails ends keychain use for the run. No AES-128 copy of the new key is ever written, and a v10 copy from a
 backup opens none of the re-sealed records. A host never moves the store: the desktop's
 `safeStorage` reads the old wrap without asking, and a host that moved it would leave the desktop asking for the
 host's item. A build older than format 2 finds the moved store locked: it can't open or replace the key, and every
 record waits for a newer build. Off macOS a host keeps its key in a file of its own (`secretKeyFile`), and the
 desktop's item is the platform's (Credential Manager; the Secret Service on Linux, never the kernel keyring, which a
 reboot clears). `test-data-key.ts`, `test-secrets.ts`, `test-keychain-safe-storage.ts` and
-`test-secret-key-handover.ts` hold this with stand-in keychains. `test-data-key-rotation.ts` kills real processes
-with SIGKILL at each persistence boundary, resumes, races two rotators, and checks a live host, grants and rollback;
+`test-secret-key-handover.ts` hold this with stand-in keychains, the last with a real second process rotating under
+a handed host, and `test-data-key.ts` with one stuck on a keychain prompt. `test-data-key-rotation.ts` kills real processes
+with SIGKILL at each persistence boundary, resumes, races two rotators, quarantines unopenable records, and checks a live host, grants and rollback;
 `npm run test:secrets-keychain` uses the real one, in a scratch home's own keychain, with two binaries: it fails on any prompt.
 
 ## Files

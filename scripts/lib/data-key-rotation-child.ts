@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { keyId, wrappedKey } from "@mako/host/base/data-key"
+import { followHostLog } from "@mako/host/base/host-log"
 import type { Keychain } from "@mako/host/base/keychain"
 import { keychainWrappingKeys } from "@mako/host/base/wrapping-keys"
 import { standInHolder, standInSafeStorage } from "./stand-in-keychain.ts"
@@ -31,6 +32,8 @@ export function rotationWrapping(directory: string) {
 
 // Importing the test keychain doesn't run the child entry.
 if (process.argv[1]?.endsWith("data-key-rotation-child.ts")) {
+  // What the host would log, one JSON line each, before the key's id on the last line.
+  followHostLog((line) => { if (line.level !== "info") console.log(JSON.stringify(line)) })
   const [path, directory, stopAt] = process.argv.slice(2)
   if (!path || !directory) throw new Error("usage: <data-key> <scratch keychain directory> [stop-at]")
   const key = await wrappedKey(path, {

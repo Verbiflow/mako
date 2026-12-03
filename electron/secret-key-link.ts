@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import { hostLog, hostWarn } from "@mako/host/base/host-log"
 import { wrappedKey } from "@mako/host/base/data-key"
+import { SecretLocked, SecretUnavailable } from "@mako/host/base/secrets"
 import type { LegacySafeStorage } from "@mako/host/base/secure-storage"
 import type { WrappingKeys } from "@mako/host/base/wrapping-keys"
 
@@ -49,9 +50,17 @@ async function wanted(socket: string, wait: boolean, signal?: AbortSignal): Prom
 }
 
 async function offer(socket: string, keyPath: string, keys: DesktopKeys): Promise<SecretKeyHandoverResult> {
-  if (!(await keys.wrapping.available())) return "unavailable"
+  // Without a keychain item of its own, the desktop still opens a store an older build wrapped with `safeStorage`.
+  const keeps = await keys.wrapping.available()
+  if (!keeps && !(await keys.safeStorage.available())) return "unavailable"
   // A new unwrap each time, so the key stays in this process only as long as the handover.
-  const key = await wrappedKey(keyPath, { ...keys, migrate: true }).key(true)
+  let key: Buffer | null
+  try {
+    key = await wrappedKey(keyPath, { ...keys, migrate: true }).key(keeps)
+  } catch (error) {
+    if ((error instanceof SecretLocked && error.reason === "unavailable") || error instanceof SecretUnavailable) return "unavailable"
+    throw error
+  }
   if (!key) return "unavailable"
   const body = JSON.stringify({ key: key.toString("base64") })
   key.fill(0)

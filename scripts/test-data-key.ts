@@ -1,17 +1,21 @@
 import assert from "node:assert/strict"
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { createRequire, syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { handedKey, keyId, wrappedKey } from "@mako/host/base/data-key"
+import { withFileLock } from "@mako/host/base/file-lock"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { openHostSecrets } from "@mako/host/base/host-secrets"
 import { aesSealer, fileSecrets, type SecretKey } from "@mako/host/base/secrets"
-import { NO_SAFE_STORAGE, type LegacySafeStorage } from "@mako/host/base/secure-storage"
+import { keychainReachable, NO_SAFE_STORAGE, type LegacySafeStorage } from "@mako/host/base/secure-storage"
 import { NO_WRAPPING_KEYS, wrappingKeyItem } from "@mako/host/base/wrapping-keys"
+import { rotationWrapping } from "./lib/data-key-rotation-child.ts"
 import { standInHolder, standInKeychain, standInSafeStorage, standInWrapping, type StandInKeychain } from "./lib/stand-in-keychain.ts"
 
 /**
@@ -35,6 +39,12 @@ function opened(path: string, chain: StandInKeychain, binary: string, { safeStor
 }
 const store = (directory: string, key: SecretKey) => fileSecrets(directory, aesSealer(key))
 const fixed = (key: Buffer): SecretKey => ({ available: async () => true, key: async () => key })
+/** A host handed `key` over the socket, as the desktop does: refused unless it is the store's. */
+function handedFor(path: string, key: Buffer): SecretKey {
+  const handed = handedKey(path)
+  const taken = handed.offer(key)
+  return { available: async () => { await taken; return handed.available() }, key: async (create, id) => { await taken; return handed.key(create, id) } }
+}
 const itemOf = (binary: string) => `${wrappingKeyItem("mako", standInHolder(binary)).service}/${standInHolder(binary)}`
 
 /** A store an older build left: records sealed under `key`, and the key in format 1, wrapped by `safeStorage`. */
@@ -117,6 +127,50 @@ try {
     const withoutDesktop = standInKeychain(Object.fromEntries([...chain.items].filter(([item]) => item !== itemOf("desktop"))))
     await readsEverything(directory, opened(path, withoutDesktop, "helper"))
     assert.equal(withoutDesktop.reads, 1, "one read: its own item")
+  }
+
+  // A move that can't be made yet never locks the store: the desktop hands over the key it opened and moves it later.
+  {
+    // No keychain item can be kept (a Linux desktop whose Secret Service doesn't answer): format 1 stays, and opens.
+    const directory = join(root, "unmovable")
+    const path = join(directory, "data-key")
+    const safeStorage = standInSafeStorage()
+    const original = await olderStore(directory, safeStorage)
+    const shut = standInKeychain()
+    shut.refuse = true
+    const desktop = opened(path, shut, "desktop", { safeStorage })
+    assert.ok((await desktop.key(false))?.equals(original), "the key it opened, handed over as it is")
+    assert.ok((await desktop.key(false))?.equals(original), "and again, without asking the keychain again")
+    assert.equal(shut.reads, 1, "one ask, then the keychain is left alone for the run")
+    assert.equal(JSON.parse(await readFile(path, "utf8")).format, 1, "nothing changed")
+    await readsEverything(directory, handedFor(path, original))
+
+    // A record can't be staged (its folder can't be written): nothing is published, the key still opens, no temporary file stays.
+    // Windows keeps no write bit on a folder, and root writes regardless.
+    const chain = standInKeychain()
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      await chmod(join(directory, "saved-key"), 0o500)
+      try {
+        const staged = opened(path, chain, "desktop", { safeStorage })
+        assert.ok((await staged.key(false))?.equals(original), "a sweep that can't stage leaves the store as it was")
+        assert.equal(JSON.parse(await readFile(path, "utf8")).format, 1)
+        assert.deepEqual((await readdir(directory, { recursive: true })).filter((file) => file.endsWith(".tmp")), [])
+      } finally { await chmod(join(directory, "saved-key"), 0o700) }
+    }
+
+    // Later, with a keychain that keeps the item and a store that can be written, the move is made.
+    const moved = await opened(path, chain, "desktop", { safeStorage }).key(false)
+    assert.ok(moved && !moved.equals(original))
+    assert.equal((await readFile2(path)).id, keyId(moved))
+    await readsEverything(directory, opened(path, chain, "desktop"))
+  }
+
+  // Whether a keychain can be asked is answered honestly on each platform, before anything is asked.
+  {
+    assert.equal(keychainReachable(root, { platform: "linux", env: {} }), false, "Linux with no session bus has no Secret Service")
+    assert.equal(keychainReachable(root, { platform: "linux", env: { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" } }), true)
+    assert.equal(keychainReachable(root, { platform: "darwin", env: {} }), false, "a home with no login keychain")
+    assert.equal(keychainReachable(root, { platform: "win32", env: {} }), true, "Windows always has its Credential Manager")
   }
 
   // A binary with no wrap reads another's (where a prompt would be), wraps the key for itself, and from then asks only its own.
@@ -247,6 +301,78 @@ try {
     assert.equal(new Set(makers.map((maker) => maker.id)).size, 1, "one data key between them")
     const after = await Promise.all(["desktop", "helper"].map((binary) => child(join(fresh, "data-key"), binary, "open")))
     assert.deepEqual(new Set(after.map((opener) => opener.id)), new Set([makers[0]?.id]), "and each binary opens it after, from its own item")
+  }
+
+  // Another process waiting on a keychain prompt holds up no secret here: the lock is never held across the keychain.
+  {
+    const directory = join(root, "prompt")
+    const path = join(directory, "data-key")
+    const keychainDirectory = join(root, "prompt-keychain")
+    const gate = join(root, "prompt-answered")
+    const desktop = wrappedKey(path, { wrapping: rotationWrapping(keychainDirectory), safeStorage: NO_SAFE_STORAGE, migrate: true })
+    const secrets = store(directory, desktop)
+    await secrets.write("saved-key", "cursor", "before-the-prompt")
+    const prompting = spawn(process.execPath, ["--import", "tsx", "scripts/lib/data-key-prompt-child.ts", path, keychainDirectory, gate], { stdio: ["ignore", "pipe", "inherit", "ipc"] })
+    let printed = ""
+    prompting.stdout?.on("data", (chunk: Buffer) => { printed += chunk.toString() })
+    const exited = new Promise<number | null>((resolve) => prompting.on("exit", resolve))
+    try {
+      await new Promise<void>((resolve, reject) => {
+        prompting.once("message", () => resolve())
+        prompting.once("exit", () => reject(new Error("the prompting process ended before it asked")))
+      })
+      const started = performance.now()
+      const work = (async () => {
+        assert.deepEqual((await secrets.list("saved-key")).map((entry) => entry.name), ["cursor"])
+        await secrets.write("saved-key", "during", "while-another-process-is-asked")
+        assert.equal((await secrets.read("saved-key", "during"))?.value, "while-another-process-is-asked")
+        await secrets.delete("saved-key", "during")
+        assert.equal((await secrets.read("saved-key", "cursor"))?.value, "before-the-prompt")
+      })()
+      await Promise.race([work, delay(5_000).then(() => { throw new Error("a secret waited on another process's keychain prompt") })])
+      assert.ok(performance.now() - started < 2_000, "every secret answered while the prompt was up")
+      await writeFile(gate, "")
+      assert.equal(await exited, 0, "the prompting process opens the store once answered")
+      assert.equal(printed.trim(), keyId((await desktop.key(false)) ?? Buffer.alloc(0)))
+    } finally {
+      prompting.kill()
+    }
+  }
+
+  // A host's secret operations read the key file once, then check it by a stat; reads and listings run side by side,
+  // not one after another, and take no lock.
+  {
+    const userRoot = join(root, "cached")
+    const path = join(userRoot, "secrets", "data-key")
+    const chain = standInKeychain()
+    const key = await opened(path, chain, "desktop").key(true)
+    assert.ok(key)
+    const host = openHostSecrets({ userRoot, wrapping: NO_WRAPPING_KEYS, safeStorage: NO_SAFE_STORAGE, legacy: [] })
+    await host.handover.offer(key)
+    for (let index = 0; index < 8; index++) await host.secrets.write("saved-key", `key-${index}`, `value-${index}`)
+    const opens = { file: 0 }
+    const promises = createRequire(import.meta.url)("node:fs/promises")
+    const { open: realOpen, readFile: realRead } = promises
+    const counted = (target: string) => { if (target === path) opens.file++ }
+    promises.open = (target: string, ...rest: unknown[]) => { counted(target); return realOpen(target, ...rest) }
+    promises.readFile = (target: string, ...rest: unknown[]) => { counted(target); return realRead(target, ...rest) }
+    syncBuiltinESMExports()
+    try {
+      // Another process holding the store's lock (a write, a rotation) holds up no read or listing.
+      await withFileLock(`${path}.lock`, async () => {
+        const reads = (async () => {
+          await Promise.all(Array.from({ length: 64 }, (_, index) => host.secrets.read("saved-key", `key-${index % 8}`)))
+          for (let index = 0; index < 64; index++) assert.equal((await host.secrets.read("saved-key", `key-${index % 8}`))?.value, `value-${index % 8}`)
+          for (let index = 0; index < 16; index++) assert.equal((await host.secrets.list("saved-key")).length, 8)
+        })()
+        await Promise.race([reads, delay(3_000).then(() => { throw new Error("a read or listing waited for the store's lock") })])
+      })
+    } finally {
+      promises.open = realOpen
+      promises.readFile = realRead
+      syncBuiltinESMExports()
+    }
+    assert.ok(opens.file <= 1, `the key file is read once, then checked by stat (${opens.file} reads for 144 operations)`)
   }
 
   // No keychain at all: a machine's own key file (`keyFile`) keeps the store, and no data key file is made.

@@ -5,19 +5,20 @@ import {
   randomBytes,
   randomUUID,
 } from "node:crypto"
+import type { BigIntStats } from "node:fs"
 import {
-  link,
   mkdir,
   readdir,
   readFile,
   rename,
   rm,
   stat,
-  writeFile,
 } from "node:fs/promises"
-import { dirname, join, sep } from "node:path"
+import { basename, dirname, join, sep } from "node:path"
 import { z } from "zod"
 import { borrowSealContext } from "@mako/protocol/borrow"
+import { stagedLeftover, stageFile, writeFileAtomically, type StagedFile } from "./atomic-file.js"
+import { hostWarn } from "./host-log.js"
 import { KeychainUnavailable, type LegacySafeStorage } from "./secure-storage.js"
 
 /**
@@ -217,7 +218,13 @@ export interface SecretKey {
   available(): Promise<boolean>
   /** The 32-byte key; with `create`, made on first use. `null` when none exists and `create` is false. */
   key(create: boolean, id?: string): Promise<Buffer | null>
-  /** Serialize the whole record operation with data-key changes, including rotation. */
+  /** Check where the key is kept again before the next `key`: a record didn't open under the one it gave. */
+  refresh?(): void
+  /**
+   * Runs a record write or delete under the store's lock, serialized with data-key changes, rotation included. With
+   * `needsKey` (the default) the key is opened, or made, before the lock is taken, and only checked under it: the
+   * keychain is never asked while the lock is held.
+   */
   withLock?<T>(work: () => Promise<T>, needsKey?: boolean): Promise<T>
 }
 
@@ -231,11 +238,7 @@ export function aesSealer(source: SecretKey, { identify = false }: { identify?: 
   return {
     format: "aes-256-gcm",
     available: () => source.available(),
-    ...(withLock && { withLock: <T>(work: () => Promise<T>, needsKey = true) => withLock(async () => {
-      // A desktop may rotate while resolving the key. Do so before loading a record.
-      if (needsKey) await source.key(false)
-      return work()
-    }, needsKey) }),
+    ...(withLock && { withLock: <T>(work: () => Promise<T>, needsKey = true) => withLock(work, needsKey) }),
     async seal(value, context) {
       const key = await source.key(true)
       if (!key) throw new SecretUnavailable()
@@ -253,31 +256,45 @@ export function aesSealer(source: SecretKey, { identify = false }: { identify?: 
       const id = separator < 0 ? undefined : sealed.slice(0, separator)
       if (id !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(id)) throw new SecretLocked("unreadable")
       const key = await source.key(false, id)
-      if (!key || (id !== undefined && keyId(key) !== id)) throw new SecretLocked("unreadable")
-      const [iv, tag, data, ...extra] = (separator < 0 ? sealed : sealed.slice(separator + 1))
-        .split(".")
-        .map((part) => Buffer.from(part, "base64url"))
-      if (
-        !iv ||
-        !tag ||
-        !data ||
-        extra.length ||
-        iv.length !== 12 ||
-        tag.length !== 16
-      )
-        throw new SecretLocked("unreadable")
       try {
-        const decipher = createDecipheriv("aes-256-gcm", key, iv)
-        decipher.setAAD(Buffer.from(context))
-        decipher.setAuthTag(tag)
-        return Buffer.concat([
-          decipher.update(data),
-          decipher.final(),
-        ]).toString("utf8")
-      } catch {
-        throw new SecretLocked("unreadable")
+        return decrypt(key, id, sealed, separator, context)
+      } catch (error) {
+        // A key taken from a recent check may have changed since: check again, and open with the key that's there now.
+        if (!source.refresh) throw error
+        source.refresh()
+        const again = await source.key(false, id)
+        if (!again || (key && again.equals(key))) throw error
+        return decrypt(again, id, sealed, separator, context)
       }
     },
+  }
+}
+
+/** The value `sealed` holds under `key`, `id` being the key it names; {@link SecretLocked} when it doesn't open. */
+function decrypt(key: Buffer | null, id: string | undefined, sealed: string, separator: number, context: string): string {
+  if (!key || (id !== undefined && keyId(key) !== id)) throw new SecretLocked("unreadable")
+  const [iv, tag, data, ...extra] = (separator < 0 ? sealed : sealed.slice(separator + 1))
+    .split(".")
+    .map((part) => Buffer.from(part, "base64url"))
+  if (
+    !iv ||
+    !tag ||
+    !data ||
+    extra.length ||
+    iv.length !== 12 ||
+    tag.length !== 16
+  )
+    throw new SecretLocked("unreadable")
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, iv)
+    decipher.setAAD(Buffer.from(context))
+    decipher.setAuthTag(tag)
+    return Buffer.concat([
+      decipher.update(data),
+      decipher.final(),
+    ]).toString("utf8")
+  } catch {
+    throw new SecretLocked("unreadable")
   }
 }
 
@@ -316,10 +333,8 @@ export function fileKey(path: string): SecretKey {
   const make = async (): Promise<Buffer> => {
     const key = randomBytes(32)
     await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-    const temporary = `${path}.${randomUUID()}.tmp`
     try {
-      await writeFile(temporary, `${key.toString("base64")}\n`, { mode: 0o600, flag: "wx" })
-      await link(temporary, path)
+      await writeFileAtomically(path, `${key.toString("base64")}\n`, { exclusive: true, durable: true })
       return key
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "EEXIST") {
@@ -327,8 +342,6 @@ export function fileKey(path: string): SecretKey {
         if (theirs) return theirs
       }
       throw error
-    } finally {
-      await rm(temporary, { force: true })
     }
   }
   return {
@@ -399,15 +412,19 @@ export function fileSecrets(root: string, sealer: SecretSealer): Secrets {
     return next
   }
 
-  const load = async (
+  /** The record, and which file it was read from (`statIdentity`), so a reader can tell it was replaced since. */
+  const loadFile = async (
     kind: SecretKind,
     name: string
-  ): Promise<FileRecord | null> => {
+  ): Promise<{ stored: FileRecord; identity: string } | null> => {
     const path = pathOf(kind, name)
     let text: string
+    let identity: string
     try {
-      if ((await stat(path)).size > MAX_FILE_BYTES)
+      const stats = await stat(path, { bigint: true })
+      if (stats.size > BigInt(MAX_FILE_BYTES))
         throw new SecretLocked("unreadable")
+      identity = statIdentity(stats)
       text = await readFile(path, "utf8")
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT")
@@ -423,37 +440,41 @@ export function fileSecrets(root: string, sealer: SecretSealer): Secrets {
       parsed.data.name !== name
     )
       throw new SecretLocked("unreadable")
-    return parsed.data
+    return { stored: parsed.data, identity }
   }
+  const load = async (kind: SecretKind, name: string): Promise<FileRecord | null> => (await loadFile(kind, name))?.stored ?? null
 
   /** The record as one file, in the format this build writes, replacing what was there by rename. */
   const put = async (record: SecretRecord): Promise<void> => {
     const file: FileRecord = { format: SECRET_WRITE_FORMAT, sealer: sealer.format, ...listing(record), sealed: await sealer.seal(record.value, sealContext(record, SECRET_WRITE_FORMAT)) }
     const path = pathOf(record.kind, record.name)
     await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-    const temporary = `${path}.${randomUUID()}.tmp`
-    try {
-      await writeFile(temporary, JSON.stringify(file), { mode: 0o600, flag: "wx" })
-      await rename(temporary, path)
-    } finally {
-      await rm(temporary, { force: true })
-    }
+    await writeFileAtomically(path, JSON.stringify(file))
   }
   const secrets: Secrets = {
     durable: () => sealer.available(),
     async read(kind, name) {
       checked(kind, name)
-      let stored: FileRecord | null
-      try {
-        stored = await load(kind, name)
-      } catch (error) {
-        throw error instanceof SecretLocked
-          ? error
-          : new SecretLocked("unreadable")
+      for (let attempt = 1; ; attempt++) {
+        let loaded: Awaited<ReturnType<typeof loadFile>>
+        try {
+          loaded = await loadFile(kind, name)
+        } catch (error) {
+          throw error instanceof SecretLocked
+            ? error
+            : new SecretLocked("unreadable")
+        }
+        if (!loaded) return null
+        const { stored, identity } = loaded
+        if (stored.sealer !== sealer.format) throw new SecretLocked("unreadable")
+        try {
+          return { ...listing(stored), value: await sealer.open(stored.sealed, sealContext(stored, stored.format)) }
+        } catch (error) {
+          // Replaced while its key was opened, as a rotation re-seals it under the key handed over after: read it again.
+          const replaced = error instanceof SecretLocked && error.reason === "unreadable" && attempt < 3 && (await fileIdentity(pathOf(kind, name)).catch(() => null)) !== identity
+          if (!replaced) throw error
+        }
       }
-      if (!stored) return null
-      if (stored.sealer !== sealer.format) throw new SecretLocked("unreadable")
-      return { ...listing(stored), value: await sealer.open(stored.sealed, sealContext(stored, stored.format)) }
     },
     async write(kind, name, value, options = {}) {
       const record = written(kind, name, value, options)
@@ -484,60 +505,176 @@ export function fileSecrets(root: string, sealer: SecretSealer): Secrets {
     },
   }
   const locked = <T>(work: () => Promise<T>, needsKey = true) => sealer.withLock ? sealer.withLock(work, needsKey) : work()
+  // Changes go one at a time, each under the store's lock. Reads and listings wait only for the changes queued before
+  // them, and run side by side: a record is replaced by rename, so a reader sees it whole, and a record names the key
+  // that sealed it. An absent record needs no key, and a listing never does.
   return {
     durable: secrets.durable,
-    read: (kind, name) => queued(async () => {
+    read: async (kind, name) => {
       checked(kind, name)
-      // An absent record needs no keychain. Check only existence here; its contents are loaded under the lock.
-      try { await stat(pathOf(kind, name)) }
-      catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
-        throw new SecretLocked("unreadable")
-      }
-      return locked(() => secrets.read(kind, name))
-    }),
+      await writes
+      return secrets.read(kind, name)
+    },
     write: (kind, name, value, options) => queued(() => locked(() => secrets.write(kind, name, value, options))),
     delete: (kind, name) => queued(() => locked(() => secrets.delete(kind, name), false)),
-    list: (kind) => queued(() => locked(() => secrets.list(kind), false)),
+    list: async (kind) => {
+      await writes
+      return secrets.list(kind)
+    },
+  }
+}
+
+/** A record the rotation couldn't open, moved out of the store to quarantine: what it was, never its value. */
+export interface QuarantinedRecord {
+  readonly kind: SecretKind
+  readonly name: string
+  readonly reason: string
+}
+
+export interface RotationReport {
+  /** Records re-sealed under the new key. */
+  moved: number
+  /** Records that couldn't be opened, each moved to `<root>/quarantine`. */
+  quarantined: QuarantinedRecord[]
+}
+
+/** A rotation's records couldn't be staged: nothing was published and no record changed. */
+export class RotationNotStaged extends Error {
+  constructor(cause: unknown) {
+    super(`The store's records couldn't be staged for rotation: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
+    this.name = "RotationNotStaged"
+  }
+}
+
+/** Why a record can't be opened: it is quarantined, and never holds up the others. */
+class Unopenable extends Error {}
+
+const ROTATION_TAG = "rotation"
+
+const statIdentity = (stats: BigIntStats) => `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}`
+
+async function fileIdentity(path: string): Promise<string | null> {
+  try {
+    return statIdentity(await stat(path, { bigint: true }))
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
+    throw error
   }
 }
 
 /**
- * Re-seal a store under its data-key lock. Both keys must already be durable.
- * An atomic rename advances one record; its key id makes a repeated sweep safe.
- * Keep every listing field, particularly the version grants and leases name.
+ * Re-seal a store under its data-key lock, keeping every listing field, particularly the version grants and leases
+ * name. Every record is first staged, re-sealed, beside itself; only then is `publish` called (a fresh rotation
+ * publishes both keys there) and each staged record put in place by rename. A failure while staging leaves the store
+ * as it was ({@link RotationNotStaged}). A record that can't be opened (sealed under a key the store no longer has,
+ * cut short, not a record, too large, or sealed some other way) is moved to `<root>/quarantine/<kind>/` and named in
+ * the report; the rest rotate. Moved seals carry the new key's id, so a sweep run again after a kill skips them.
  */
-export async function rotateSecretRecords(root: string, previous: Buffer, next: Buffer, checkpoint: (step: string) => Promise<void>): Promise<void> {
+export async function rotateSecretRecords(root: string, previous: Buffer, next: Buffer, { checkpoint, publish }: { checkpoint: (step: string) => Promise<void>; publish: () => Promise<void> }): Promise<RotationReport> {
   const id = keyId(next)
-  const sealer = aesSealer({ available: async () => true, key: async (_create, wanted) => wanted === id ? next : previous })
+  const opener = aesSealer({ available: async () => true, key: async (_create, wanted) => wanted === id ? next : previous })
   const writer = aesSealer({ available: async () => true, key: async () => next }, { identify: true })
-  for (const kind of SECRET_KINDS) {
-    const directory = join(root, kind)
-    let files: string[]
-    try { files = await readdir(directory, { recursive: true }) }
-    catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") continue
-      throw error
-    }
-    for (const file of files.sort()) {
-      if (!file.endsWith(".json")) continue
-      const path = join(directory, file)
-      if ((await stat(path)).size > MAX_FILE_BYTES) throw new SecretLocked("unreadable")
-      const record = FileRecordSchema.parse(JSON.parse(await readFile(path, "utf8")))
-      if (record.kind !== kind || `${record.name}.json` !== file.split(sep).join("/") || record.sealer !== "aes-256-gcm") throw new SecretLocked("unreadable")
-      const context = sealContext(record, record.format)
-      // Authenticate even an already-moved record before retiring the previous key.
-      const value = await sealer.open(record.sealed, context)
-      if (record.sealed.startsWith(`${id}:`)) continue
-      const temporary = `${path}.rotation.tmp`
-      try {
-        await writeFile(temporary, JSON.stringify({ ...record, sealed: await writer.seal(value, context) }), { mode: 0o600 })
-        await checkpoint(`record-ready:${kind}/${record.name}`)
-        await rename(temporary, path)
-        await checkpoint(`record-moved:${kind}/${record.name}`)
-      } finally { await rm(temporary, { force: true }) }
-    }
+  const report: RotationReport = { moved: 0, quarantined: [] }
+
+  const quarantine = async (kind: SecretKind, relative: string, reason: string) => {
+    const name = relative.slice(0, -".json".length).split(sep).join("/")
+    const target = join(root, "quarantine", kind, `${relative.slice(0, -".json".length)}.${Date.now()}.json`)
+    await mkdir(dirname(target), { recursive: true, mode: 0o700 })
+    await rename(join(root, kind, relative), target)
+    report.quarantined.push({ kind, name, reason })
+    // Logged as it moves, so a rotation killed after it still says so; what the record is for, never its value.
+    hostWarn("secrets", "a saved secret couldn't be opened; it was moved to quarantine and will be asked for again", { kind, name, reason })
   }
+
+  /** The record at `relative` re-sealed and staged beside it; `null` when it needs nothing, or isn't there now. */
+  const stage = async (kind: SecretKind, relative: string): Promise<{ staged: StagedFile; identity: string } | null> => {
+    const path = join(root, kind, relative)
+    let text: string
+    let identity: string
+    try {
+      const stats = await stat(path, { bigint: true })
+      identity = statIdentity(stats)
+      if (stats.size > BigInt(MAX_FILE_BYTES)) throw new Unopenable("too large")
+      text = await readFile(path, "utf8")
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
+      if (error instanceof Unopenable) throw error
+      throw new Unopenable(`can't be read: ${error instanceof Error && "code" in error ? String(error.code) : "unknown"}`)
+    }
+    let record: FileRecord
+    try {
+      record = FileRecordSchema.parse(JSON.parse(text))
+    } catch {
+      throw new Unopenable("not a record")
+    }
+    if (record.kind !== kind || `${record.name}.json` !== relative.split(sep).join("/")) throw new Unopenable("filed under another name")
+    if (record.sealer !== "aes-256-gcm") throw new Unopenable("sealed some other way")
+    const context = sealContext(record, record.format)
+    let value: string
+    try {
+      // Authenticate even an already-moved record before retiring the previous key.
+      value = await opener.open(record.sealed, context)
+    } catch {
+      throw new Unopenable("sealed under a key this store doesn't have, or changed")
+    }
+    if (record.sealed.startsWith(`${id}:`)) return null
+    const staged = await stageFile(path, JSON.stringify({ ...record, sealed: await writer.seal(value, context) }), { durable: true, tag: ROTATION_TAG })
+    return { staged, identity }
+  }
+
+  const ready: { kind: SecretKind; relative: string; staged: StagedFile; identity: string }[] = []
+  try {
+    for (const kind of SECRET_KINDS) {
+      const directory = join(root, kind)
+      let files: string[]
+      try { files = await readdir(directory, { recursive: true }) }
+      catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") continue
+        throw error
+      }
+      // What a killed run staged and never put in place.
+      for (const file of files) if (stagedLeftover(basename(file), ROTATION_TAG)) await rm(join(directory, file), { force: true })
+      for (const relative of files.sort()) {
+        if (!relative.endsWith(".json")) continue
+        let staged: Awaited<ReturnType<typeof stage>>
+        try {
+          staged = await stage(kind, relative)
+        } catch (error) {
+          if (!(error instanceof Unopenable)) throw error
+          await quarantine(kind, relative, error.message)
+          continue
+        }
+        if (!staged) continue
+        ready.push({ kind, relative, ...staged })
+        await checkpoint(`record-ready:${kind}/${relative.slice(0, -".json".length).split(sep).join("/")}`)
+      }
+    }
+  } catch (error) {
+    await Promise.all(ready.map(({ staged }) => staged.discard()))
+    throw new RotationNotStaged(error)
+  }
+
+  await publish()
+  for (const { kind, relative, staged, identity } of ready) {
+    const name = relative.slice(0, -".json".length).split(sep).join("/")
+    if ((await fileIdentity(join(root, kind, relative))) !== identity) {
+      // Changed since it was staged, by a build that writes without the lock: stage it again from what it holds now.
+      await staged.discard()
+      let again: Awaited<ReturnType<typeof stage>>
+      try {
+        again = await stage(kind, relative)
+      } catch (error) {
+        if (!(error instanceof Unopenable)) throw error
+        await quarantine(kind, relative, error.message)
+        continue
+      }
+      if (!again) continue
+      await again.staged.commit()
+    } else await staged.commit()
+    report.moved++
+    await checkpoint(`record-moved:${kind}/${name}`)
+  }
+  return report
 }
 
 /**

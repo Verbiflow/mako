@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 import { hostWarn } from "./host-log.js"
 import type { Keychain, KeychainItem } from "./keychain.js"
-import { nodePlatform, onMac } from "./platform.js"
+import { nodePlatform } from "./platform.js"
 
 /**
  * LEGACY, read only. Electron's `safeStorage` as older builds used it to wrap
@@ -28,13 +28,20 @@ export interface LegacySafeStorage {
 export class KeychainUnavailable extends Error {}
 
 /**
- * Whether macOS has a login keychain to hold Mako's keys. A host started with
- * a temporary `HOME`, like a review profile, has none. Asking for a key there
- * makes macOS show "A keychain cannot be found to store …" on every attempt,
- * and the commit box asks each time its window gains focus.
+ * Whether this machine has a keychain that could hold Mako's keys, without asking it anything.
+ *
+ * - macOS: a login keychain. A host started with a temporary `HOME`, like a review profile, has none. Asking for a key
+ *   there makes macOS show "A keychain cannot be found to store …" on every attempt, and the commit box asks each time
+ *   its window gains focus.
+ * - Linux: a Secret Service, reached over the session's D-Bus. With no session bus (a server, a container, SSH without
+ *   a desktop) there is none; with one, the first read finds out whether a Secret Service answers on it
+ *   (`keychainWrappingKeys` treats a failed read as no keychain for the rest of the run).
+ * - Windows: the Credential Manager, always there.
  */
-export function keychainReachable(home = homedir()): boolean {
-  return !onMac() || existsSync(join(home, "Library", "Keychains"))
+export function keychainReachable(home = homedir(), { platform = nodePlatform(), env = process.env }: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv } = {}): boolean {
+  if (platform === "darwin") return existsSync(join(home, "Library", "Keychains"))
+  if (platform === "linux") return Boolean(env.DBUS_SESSION_BUS_ADDRESS) || (env.XDG_RUNTIME_DIR !== undefined && existsSync(join(env.XDG_RUNTIME_DIR, "bus")))
+  return true
 }
 
 /** Where Electron's `safeStorage` keeps its password on macOS, named after the app (`HostEnvironment.appName`). */
