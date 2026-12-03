@@ -3,7 +3,7 @@
 // conversation invoked a `research` subagent that read a file and answered.
 import assert from "node:assert/strict"
 import { z } from "zod"
-import { cp, mkdtemp, rm } from "node:fs/promises"
+import { cp, mkdtemp, rename, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -60,7 +60,10 @@ const CHILD = "cc31372c-7c10-44d1-b2cb-5f52efa2c59b"
 const CALL = "2cd4dc04-7bf6-4470-a03d-1c46394899ec"
 const home = await mkdtemp(join(tmpdir(), "mako-agy-subagents-"))
 await cp(join(import.meta.dirname, "fixtures/native-decoding/antigravity/subagents/home"), home, { recursive: true })
-const data = join(home, ".gemini", "antigravity-acp")
+// Recorded where an older agy kept a Google sign-in's conversations; agy 1.5.19 and later keep them in `antigravity-cli`,
+// where Mako's launch names it (`agyDataDirectory`).
+await rename(join(home, ".gemini", "antigravity-acp"), join(home, ".gemini", "antigravity-cli"))
+const data = join(home, ".gemini", "antigravity-cli")
 const summaries = join(data, "conversation_summaries.db")
 const status = (value: string, killed = 0) => {
   const db = new DatabaseSync(summaries)
@@ -183,7 +186,8 @@ try {
     const scratch = await mkdtemp(join(tmpdir(), `mako-agy-${fixture}-`))
     try {
       await cp(join(import.meta.dirname, `fixtures/native-decoding/antigravity/${fixture}/home`), scratch, { recursive: true })
-      await check(new AntigravityProvider(new NativeStores(false), join(scratch, ".gemini")), join(scratch, ".gemini", "antigravity-acp", "conversations"))
+      await rename(join(scratch, ".gemini", "antigravity-acp"), join(scratch, ".gemini", "antigravity-cli"))
+      await check(new AntigravityProvider(new NativeStores(false), join(scratch, ".gemini")), join(scratch, ".gemini", "antigravity-cli", "conversations"))
     } finally { await rm(scratch, { recursive: true, force: true }) }
   }
 

@@ -2023,7 +2023,7 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
       },
       "limitSwitch": {
         "state": "implemented",
-        "via": "The Google sign-in's five-hour and weekly quota for each model group from `agy usage --json` (its shape read from agy 1.5.22's binary, not yet from a signed-in run), and a refused turn's quota or rate-limit error, with its window and reset where the error names them. A Gemini API key has no quota for agy to read."
+        "via": "Each Google sign-in's five-hour and weekly quota for each model group from `agy usage --json` (its shape read from agy 1.5.22's binary, not yet from a signed-in run), a sign-in Mako keeps read in a home of its own that links its sign-in; and a refused turn's quota or rate-limit error, with its window and reset where the error names them. A Gemini API key has no quota for agy to read."
       },
       "toolSpend": {
         "state": "absent",

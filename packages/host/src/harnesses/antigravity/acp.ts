@@ -16,13 +16,18 @@ import type { ProviderAcpSource } from "../acp-source.js"
 import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
 
 /** What picks Antigravity's account and its store: decided with the launch, never by a Thread's Setup values. */
-export const AGY_ACCOUNT_VARIABLES = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_HOME", "MAKO_AGY_DATA_DIRECTORY"] as const
+export const AGY_ACCOUNT_VARIABLES = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_HOME", "MAKO_AGY_DATA_DIRECTORY", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] as const
 
 /** How Mako's hooks for agy were proven (`agyHooks`). */
 const AGY_HOOKS_VERIFIED = { version: "1.5.22", how: "`npm run harness:layer -- antigravity` on 1.5.22 and 1.5.15, 2026-12-02: a routed shell call was refused with Mako's words, its routing note reached the next request, a writing call waited for the turn's checkpoint and ran once it let go, and a Fin's turn with no report was sent back once; its hook events probed in a scratch home; on Windows, the Host on Windows job, 2026-12-03: Mako's batch file run by `cmd /c` as agy runs it, and Mako's pinned agy 1.5.22 for Windows refusing a routed shell call with Mako's words against a scripted Gemini endpoint (`scripts/prove-antigravity-hooks-live.ts`)" }
 
-export function agyArgs(env?: NodeJS.ProcessEnv): string[] {
-  return ["acp", "--process-per-session", ...(env?.GEMINI_API_KEY ? ["--app-data-dir", agyDataDirectory(env)] : [])]
+/**
+ * The app data dir is always named (`agyDataDirectory`), so which store a launch reads never rests on a build's own
+ * default: agy 1.5.19 and later keep a Google sign-in's conversations in `antigravity-cli` without it, where Mako read
+ * `antigravity-acp`, so a Google sign-in's conversation wasn't found to reopen.
+ */
+export function agyArgs(env: NodeJS.ProcessEnv = {}): string[] {
+  return ["acp", "--process-per-session", "--app-data-dir", agyDataDirectory(env)]
 }
 const promptReply = z.object({ usage: z.object({
   inputTokens: z.number().nonnegative(), outputTokens: z.number().nonnegative(),
@@ -96,7 +101,9 @@ export const antigravityAcp: ProviderAcpSource = {
     serverInstructions: { kind: "unread", reason: "agy lists each MCP server's tools in its system prompt and writes the server's instructions to `<appDataDir>/mcp/<server>/instructions.md`, which its model reads only if it chooses: none of them were in the model's request on 1.5.19 and 1.5.22 (`npm run harness:layer -- antigravity`, 2026-12-02)" },
   },
   modelRoutes: { kind: "absent", reason: "The agent lists the models for its Google sign-in or Gemini API key." },
-  accountContinuation: { kind: "handoff", reason: "Each saved key keeps its conversations in an `--app-data-dir` of its own (`MAKO_AGY_DATA_DIRECTORY`), so another account can't open the session." },
+  accountContinuation: { kind: "resumes",
+    via: "Every account Mako keeps runs in an app data dir of its own whose conversations link the one store (`ensureAgyAccountDirectory`), so `session/load` under another account (a saved key, a Google sign-in, the default) opens the same conversation, and its next request sends it with that account's credentials.",
+    verified: "agy 1.5.22 against a scripted Gemini endpoint, `scripts/prove-antigravity-account-switch.ts`, 2026-12-03: a conversation started on saved key A went on under saved key B and under the default account's key, each model request carrying A's turn and only its own key; with each key its own store, as before, `session/load` under B said \"Session not found\"" },
   // ACP shows only the call that starts a subagent; agy keeps its record, standing and steps beside the conversation.
   agents: { kind: "observed", via: "`invoke_subagent`, `swarm` and `run_workflow` calls, the subagent and workflow agent records agy keeps beside the conversation, their summaries and transcripts.",
     spend: "Each subagent's and workflow agent's model calls, from the steps of its own conversation in agy's store: agy's prompt reply counts the parent's only.",
