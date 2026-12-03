@@ -4,12 +4,13 @@ import "./lib/scratch-git.mjs"
 // Thread's environment (its `MAKO_*` values and the attribution hooks Git reads from `GIT_CONFIG_*`). Each harness
 // runs in a sealed home against a scripted model (no account; nothing leaves this machine) for one turn: the model's
 // first request is read for Mako's tools and words, then the model calls Mako's probe tool and runs `env` in the
-// shell, and the probe and the file the shell wrote say what arrived.
+// shell, and the probe and the file the shell wrote say what arrived. The probe answers past what a reply holds, so
+// the model must read its start and the path of the file in the Thread's scratch folder that keeps it whole.
 //
 //   npx tsgo -b packages/host && npm run harness:layer -- [harness ...] [--evidence <file>]
 //
-// It runs the builds the host would find; a scratch build is chosen as Mako's own selectors choose one
-// (`CODEX_EXECUTABLE`, `OPENCODE_BIN_PATH`, `DEVIN_CLI_PATH`, or first on `PATH` for Grok and agy).
+// It runs Mako's own pinned build of each harness (`scripts/lib/pinned-proof.ts`), downloaded into a scratch home and
+// sha256-checked, or kept from an earlier run in the folder `MAKO_PROOF_BUILDS` names, and never this Mac's installs.
 // `MAKO_LAYER_KEEP=<dir>` keeps each model request and the driver's events there.
 //
 // What reaches the model is checked against what each harness declares (`LayerCapabilities`): Mako's blocks must be
@@ -40,6 +41,7 @@ import { sandboxed, type Sandbox } from "./harness-sandbox.ts"
 import { pointAt, SCRIPTED_GETS, shellCall } from "./scripted-harness-env.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
+import { pinnedProof } from "./lib/pinned-proof.ts"
 
 const args = process.argv.slice(2)
 const evidenceAt = args.indexOf("--evidence")
@@ -47,6 +49,8 @@ const evidence = evidenceAt === -1 ? undefined : args[evidenceAt + 1]
 const named = args.filter((arg, index) => !arg.startsWith("--") && (evidenceAt === -1 || index !== evidenceAt + 1))
 const HARNESSES = ["claude", "codex", "grok", "opencode", "antigravity", "devin"] as const
 const harnesses = named.length ? named : [...HARNESSES]
+// Mako's own builds of each, never this Mac's installs.
+const pinned = await pinnedProof(harnesses)
 
 /** Harnesses whose hooks post to the conversation server, and the calls that show each hook: a refusal, a note, a held write. */
 const HOOKED = new Map<string, { denied: NonNullable<ScriptedReply["call"]>; noted: NonNullable<ScriptedReply["call"]> }>([
@@ -64,6 +68,10 @@ const HELD_FOR_MS = 2_000
 
 const PROBE = "layer_probe"
 const PROBE_REPLY = "Mako's probe answered."
+/** The probe's answer is past what a reply holds (`RETAINED`), so it reaches the model as its start and a file's path. */
+const PROBE_TAIL = "Mako's probe ends here."
+const PROBE_TEXT = [PROBE_REPLY, ...Array.from({ length: 1_200 }, (_, index) => `Line ${index} of the probe's long answer, kept in the Thread's scratch folder.`), PROBE_TAIL].join("\n")
+const RETAINED_AT = /All of it is in (\S+?tool-output\S+?\.txt)/
 const ENV_FILE = "layer-env.txt"
 const VARIABLE = "MAKO_LAYER_PROBE_VARIABLE"
 
@@ -91,10 +99,14 @@ interface Hooked {
 
 interface Run {
   harness: string
+  /** Mako's build it ran, from the proof's own folder. */
+  build?: string
   hooks?: Hooked
   /** The model's first conversation request, whole, as text. */
   first?: string
   probeCalled: number
+  /** The probe's long answer reached the model as its start and the path of the file holding all of it. */
+  retained?: { path: string; whole: boolean; tailInRequest: boolean }
   env: Record<string, string>
   failures: string[]
 }
@@ -118,6 +130,8 @@ function probeSteps(harness: string): NonNullable<ScriptedReply["call"]>[] {
 }
 
 let probeCalls = 0
+/** Each run's scratch folder, by its conversation, where the probe's long answer is kept. */
+const scratchOf = new Map<string, string>()
 /** What the gate logs of a hook's run: its event, and its tool and command. */
 const HookHeard = z.object({ hookEventName: z.string(), toolCall: z.object({ name: z.string(), args: z.object({ CommandLine: z.string().optional() }).loose().optional() }).optional() })
 // The host's gate (`core.ts`): a hook's call routed for the Thread, a write held for its turn's checkpoint, a Fin's stop ask.
@@ -130,14 +144,14 @@ let finStop: () => string | undefined = () => undefined
 const tools = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [(server) => {
   server.registerTool(PROBE, { description: "Mako's layer probe: answers that Mako's tools reached the agent.", inputSchema: {} }, async () => {
     probeCalls += 1
-    return { content: [{ type: "text", text: PROBE_REPLY }] }
+    return { content: [{ type: "text", text: PROBE_TEXT }] }
   })
 }], async (conversation, event, body, binding) => {
   if (event !== "hook") return {}
   const run = HookHeard.safeParse(body).data
   gateHeard.push(`${run?.hookEventName}${run?.toolCall ? `:${run.toolCall.name}${run.toolCall.args?.CommandLine ? ` ${run.toolCall.args.CommandLine}` : ""}` : ""}`)
   return namedHookAnswer(body, { thread: gateThread, conversation, binding, notes: callNotes, pending: pendingNotes, holds, finStop })
-})
+}, undefined, (conversation) => scratchOf.get(conversation))
 
 const drivers = sealedDrivers()
 // Hooked harnesses' drivers as the host gives them write holds.
@@ -145,7 +159,7 @@ const hookedDrivers = sealedDrivers([installAntigravity], { writeHolds: holds })
 const runs: Run[] = []
 
 async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandbox): Promise<Run> {
-  const run: Run = { harness, probeCalled: 0, env: {}, failures: [] }
+  const run: Run = { harness, ...pinned.builds[harness] && { build: pinned.builds[harness].version }, probeCalled: 0, env: {}, failures: [] }
   const shellCommand = `env > ${ENV_FILE}`
   const hooked = HOOKED.get(harness)
   // A hooked harness's writing shell comes first, so the probe after it isn't the call its checkpoint holds.
@@ -162,7 +176,7 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     if (call) return { call }
     return { text: hooked && body.includes(FIN_ASK) ? "Reported." : "Done." }
   }
-  const env: NodeJS.ProcessEnv = { ...sandbox.env }
+  const env: NodeJS.ProcessEnv = { ...sandbox.env, ...pinned.env }
   let close: () => Promise<void>
   if (harness === "antigravity") {
     // Gemini's wire, as agy asks it: a title request carries no tools and gets the aside; the conversation's take steps.
@@ -180,6 +194,7 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     close = model.close
   }
   const id = randomUUID()
+  scratchOf.set(id, join(sandbox.root, "scratch"))
   const grant = tools.mint(id, id)
   const hooks = join(sandbox.root, "hooks")
   await mkdir(hooks, { recursive: true })
@@ -239,6 +254,8 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     while (Date.now() < deadline && !(steps.length === 0 && existsSync(file))) await delay(100)
     await delay(500)
     run.probeCalled = probeCalls - before
+    const kept = bodies.map((body) => RETAINED_AT.exec(body)?.[1]).find(Boolean)
+    if (kept) run.retained = { path: kept, whole: existsSync(kept) && readFileSync(kept, "utf8") === PROBE_TEXT, tailInRequest: bodies.some((body) => body.includes(PROBE_TAIL)) }
     if (existsSync(file)) {
       // Names and Mako's own values only: the file is the agent's whole environment.
       for (const line of readFileSync(file, "utf8").split("\n")) {
@@ -262,6 +279,12 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
   // its model asks (`mcp_list_servers`).
   if (harness !== "devin" && !/js_reset|mako-computer/.test(run.first ?? "")) run.failures.push("the model's first request names no mako-computer tool")
   if (run.probeCalled < 1) run.failures.push(`${PROBE} was never called on Mako's server`)
+  else if (!run.retained) run.failures.push("the probe's long answer never reached the model as its start and a file's path")
+  else {
+    if (!run.retained.path.startsWith(join(sandbox.root, "scratch", "tool-output"))) run.failures.push(`the probe's answer was kept outside the Thread's scratch folder: ${run.retained.path}`)
+    if (!run.retained.whole) run.failures.push("the kept file doesn't hold the probe's whole answer")
+    if (run.retained.tailInRequest) run.failures.push("the probe's whole answer reached the model")
+  }
   const native = layer.instructions.kind === "native"
   if (native) for (const block of launchBlocks(options))
     if (!(run.first ?? "").includes(plainRun(block.text))) run.failures.push(`the ${block.id} block isn't in the model's request (declared ${layer.instructions.kind})`)
@@ -296,10 +319,11 @@ try {
     const run = await sandboxed("mako-layer", harness, (sandbox) => prove(harness, driver, sandbox))
     runs.push(run)
     const hooks = run.hooks && `; hooks: refused ${run.hooks.denied}, noted ${run.hooks.noted}, write held ${run.hooks.heldMs} ms then ran ${run.hooks.ranAfter}, Fin asked ${run.hooks.asked}x (${run.hooks.heard.join(", ")})`
-    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness}: probe called ${run.probeCalled}x${hooks ?? ""}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
+    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} ${run.build ?? "(no pinned build)"}: probe called ${run.probeCalled}x, its long answer kept ${run.retained ? "in scratch" : "nowhere"}${hooks ?? ""}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
   }
 } finally {
   await tools.close?.()
+  await pinned.remove()
   for (const driver of [...drivers.values(), ...hookedDrivers.values()]) await driver.stop?.()
 }
 if (evidence) await writeFile(evidence, JSON.stringify(runs.map(({ first, ...run }) => ({ ...run, firstBytes: first?.length })), null, 1))

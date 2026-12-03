@@ -13,6 +13,7 @@ import { MAKO_SERVER_INSTRUCTIONS } from "../contracts/primer.js"
 import { INSTRUCTIONS_PARAM } from "../contracts/mcp-reach.js"
 import { hostLog } from "../base/host-log.js"
 import { compactToolLists } from "./compact-schema.js"
+import { fitsReply, retainText } from "../base/retained-output.js"
 
 /** Whose agents call: it throws unless `bindingId` is the conversation's binding that is running now. */
 export interface AgentOwner {
@@ -130,7 +131,9 @@ export async function startConversationMcp(
   makoTools: readonly MakoTools[] = [],
   gate?: CallGate,
   /** Hears a conversation's running js call's steps as they change, and `null` once it answered. */
-  stepsOf?: (conversationId: string, steps: ToolSteps | null) => void
+  stepsOf?: (conversationId: string, steps: ToolSteps | null) => void,
+  /** Where a conversation's oversized answers are kept (`retainText`): its Thread's scratch folder, as it launched. */
+  outputs?: (conversationId: string) => string | undefined
 ) {
   const scopes = new Map<string, Scope>()
   const retire = (token: string, scope: Scope, reason: "revoked" | "server-closed") => {
@@ -143,6 +146,7 @@ export async function startConversationMcp(
   /** The `mako` server's tools for a grant's conversation, each schema listed compact (`compactToolLists`). */
   const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined) => {
     compactToolLists(mako)
+    retainToolResults(mako, () => conversation === undefined ? undefined : outputs?.(conversation))
     for (const register of makoTools) register(mako, conversationId, conversation)
   }
   const server = createServer((request, response) => {
@@ -205,8 +209,9 @@ export async function startConversationMcp(
             authorized()
             const stepped = stepsOf && operation.method === "js" ? stepsOf : undefined
             try {
-              return await control(scope.bindingId, operation, AbortSignal.any([signal, disconnected.signal]),
+              const answer = await control(scope.bindingId, operation, AbortSignal.any([signal, disconnected.signal]),
                 stepped && ((steps) => stepped(scope.conversationId, steps)))
+              return await retainedAnswer(answer, outputs?.(scope.conversationId), operation.method)
             } finally {
               stepped?.(scope.conversationId, null)
             }
@@ -295,6 +300,50 @@ export async function startConversationMcp(
       server.close()
     },
   }
+}
+
+/** A tools/call result's content as JSON, and one text in it. */
+const CallContent = z.object({ content: z.array(z.json()) })
+const CallAnswer = CallContent.catchall(z.json())
+const TextContent = z.object({ type: z.literal("text"), text: z.string() }).catchall(z.json())
+const ToolCall = z.object({ method: z.literal("tools/call"), params: z.object({ name: z.string() }) })
+
+/**
+ * A tools/call result's content with each text past `RETAINED` (32,000 characters) kept whole in `folder` and replaced
+ * by its start and the file's path (`retainText`), so no answer of Mako's floods an agent's context or meets a
+ * harness's own cap on a tool result, which cuts blindly. Undefined when every text fits.
+ */
+async function retainedContent(content: readonly JsonValue[], folder: string | undefined, tool: string): Promise<JsonValue[] | undefined> {
+  const texts = content.map((block) => TextContent.safeParse(block).data)
+  if (texts.every((text) => text === undefined || fitsReply(text.text))) return undefined
+  return Promise.all(content.map(async (block, index) => {
+    const text = texts[index]
+    return text && !fitsReply(text.text) ? { ...text, text: await retainText(text.text, folder, tool) } : block
+  }))
+}
+
+/** A computer call's answer with its long texts kept (`retainedContent`). */
+export async function retainedAnswer(answer: JsonValue, folder: string | undefined, tool: string): Promise<JsonValue> {
+  const parsed = CallAnswer.safeParse(answer)
+  const content = parsed.success ? await retainedContent(parsed.data.content, folder, tool) : undefined
+  return parsed.success && content ? { ...parsed.data, content } : answer
+}
+
+/**
+ * Has every tool `server` answers keep a text past `RETAINED` in `folder()` (`retainedContent`). Call before
+ * registering any tool, as `compactToolLists`: the server installs its tools/call handler with its first tool.
+ */
+function retainToolResults(server: McpServer, folder: () => string | undefined): void {
+  const inner = server.server
+  const set = inner.setRequestHandler.bind(inner)
+  inner.setRequestHandler = (schema, handler) =>
+    set(schema, async (request, extra) => {
+      const result = await handler(request, extra)
+      const call = ToolCall.safeParse(request)
+      const answer = call.success ? CallContent.safeParse(result) : undefined
+      const content = answer?.success && call.success ? await retainedContent(answer.data.content, folder(), call.data.params.name) : undefined
+      return content ? Object.assign(result, { content }) : result
+    })
 }
 
 /**

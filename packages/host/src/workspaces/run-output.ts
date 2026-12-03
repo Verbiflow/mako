@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util"
+import { retainedReply, type Excerpter, type RetainBudget } from "../base/retained-output.js"
 
 /**
  * A run's output as an agent reads it: everything the run wrote, less what
@@ -13,7 +14,7 @@ import { stripVTControlCharacters } from "node:util"
  * the last lines of the run; it says how much it left out and where the whole
  * log is, which the agent can read with its own file tools.
  */
-export const OUTPUT_BUDGET = { lines: 400, chars: 24_000 }
+export const OUTPUT_BUDGET: Required<RetainBudget> = { lines: 400, chars: 24_000 }
 const TAIL_LINES = 80
 const AROUND = 2
 
@@ -51,22 +52,20 @@ function printable(line: string): string {
   }).join("")
 }
 
-function fits(lines: string[], budget: typeof OUTPUT_BUDGET): boolean {
-  return lines.length <= budget.lines && lines.reduce((sum, line) => sum + line.length + 1, 0) <= budget.chars
+/**
+ * A run's output for a tool reply (`retainedReply`): all of it when it fits, otherwise every error line with its
+ * surroundings and the run's last lines (`runExcerpt`), and the path of the whole log. Several outputs in one reply
+ * share it by each taking a smaller `budget`.
+ */
+export function presentOutput(raw: string, log: string, budget: Required<RetainBudget> = OUTPUT_BUDGET): string {
+  const text = cleanOutput(raw)
+  return text ? retainedReply(text, log, { budget, excerpt: runExcerpt }) : "(no output)"
 }
 
-/**
- * The output for a tool reply: all of it when it fits, otherwise every
- * error line with its surroundings and the run's last lines, each gap marked
- * with what it left out, and the path of the whole log. Several outputs in
- * one reply share it by each taking a smaller `budget`.
- */
-export function presentOutput(raw: string, log: string, budget = OUTPUT_BUDGET): string {
-  const text = cleanOutput(raw)
-  if (!text) return "(no output)"
-  const lines = text.split("\n")
-  if (fits(lines, budget)) return text
-  const tail = Math.min(TAIL_LINES, Math.floor(budget.lines / 2))
+/** Every line naming an error or a file location, with the lines around it, and the run's last lines, each gap marked. */
+const runExcerpt: Excerpter = (lines, budget) => {
+  const most = budget.lines ?? OUTPUT_BUDGET.lines
+  const tail = Math.min(TAIL_LINES, Math.floor(most / 2))
   const shown = new Set<number>()
   lines.forEach((line, index) => {
     if (!ERROR_LINE.test(line)) return
@@ -83,7 +82,7 @@ export function presentOutput(raw: string, log: string, budget = OUTPUT_BUDGET):
       continue
     }
     const line = lines[index]!
-    if (out.length >= budget.lines || chars + line.length + 1 > budget.chars) {
+    if (out.length >= most || chars + line.length + 1 > budget.chars) {
       unshown = [...shown].filter((at) => at >= index).length
       break
     }
@@ -92,8 +91,10 @@ export function presentOutput(raw: string, log: string, budget = OUTPUT_BUDGET):
     out.push(line)
     chars += line.length + 1
   }
-  const note = unshown
-    ? `${lines.length} lines of output, more errors than fit in a reply: these are the first; ${unshown} more lines naming errors or the run's end are in ${log}.`
-    : `${lines.length} lines of output; shown are every line naming an error or a file location, with ${AROUND} lines around each, and the last ${tail}. All of it is in ${log}.`
-  return [note, ...out].join("\n")
+  return {
+    text: out.join("\n"),
+    shows: unshown
+      ? `more errors than fit in a reply: these are the first, and ${unshown} more lines naming errors or the run's end are left out`
+      : `shown are every line naming an error or a file location, with ${AROUND} lines around each, and the last ${tail}`,
+  }
 }
