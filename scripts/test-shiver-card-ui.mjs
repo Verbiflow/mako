@@ -972,7 +972,11 @@ async function checkPage({ window, page, shots, base }) {
   window.setContentSize(390, 844)
   await navigate(window, `${base}scripts/phone-apex.html?app=apex&wake=afternoon&open=1ead1ead-0000-4000-8000-000000001ead`)
   await until("Boolean(document.querySelector('[data-report-run]'))", "the phone's run of reports")
-  const phoneRun = await evaluate(`(() => { const run = ${RUN}; run.scrollIntoView({ block: 'center' }); return { line: run.querySelector('[data-fold-title]').innerText, kept: run.querySelectorAll('[data-report-line]').length, wide: run.scrollWidth > run.clientWidth + 1 } })()`)
+  // Scrolled to and drawn before it's read: a turn off screen is skipped (`content-visibility: auto`), and its words
+  // read as nothing until it's on screen again.
+  await evaluate(`${RUN}.scrollIntoView({ block: 'center' }); true`)
+  await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+  const phoneRun = await evaluate(`(() => { const run = ${RUN}; return { line: run.querySelector('[data-fold-title]').innerText, kept: run.querySelectorAll('[data-report-line]').length, wide: run.scrollWidth > run.clientWidth + 1 } })()`)
   assert.match(phoneRun.line, /1 failed · 5 finished$/, `the phone's row says the same: ${phoneRun.line}`)
   assert.ok(phoneRun.kept >= 1 && !phoneRun.wide, `its named reports fit the phone's width: ${JSON.stringify(phoneRun)}`)
   await both("afternoon-run-phone")
@@ -1023,7 +1027,9 @@ async function checkPage({ window, page, shots, base }) {
   window.setContentSize(390, 844)
   await navigate(window, `${base}scripts/phone-apex.html?app=apex&wake=afternoon&last=wake&open=1ead1ead-0000-4000-8000-000000001ead`)
   await until("Boolean(document.querySelector('[data-report-run]'))", "the phone's run above the newest wake")
-  const phoneNewest = await evaluate(`(() => { const last = [...document.querySelectorAll('[data-exchange]')].at(-1); last.scrollIntoView({ block: 'end' }); return { turns: Number(${RUN}.dataset.reportRun), lastIsRun: last.hasAttribute('data-report-run'), last: last.innerText.replace(/\\s+/g, ' ') } })()`)
+  await evaluate("[...document.querySelectorAll('[data-exchange]')].at(-1).scrollIntoView({ block: 'end' }); true")
+  await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+  const phoneNewest = await evaluate(`(() => { const last = [...document.querySelectorAll('[data-exchange]')].at(-1); return { turns: Number(${RUN}.dataset.reportRun), lastIsRun: last.hasAttribute('data-report-run'), last: last.innerText.replace(/\\s+/g, ' ') } })()`)
   assert.equal(phoneNewest.turns, 4, "the phone folds the same four")
   assert.ok(!phoneNewest.lastIsRun && phoneNewest.last.includes("Push wording's tone is yours to pick"), `and reads the Apex's last words as a turn: ${JSON.stringify(phoneNewest).slice(0, 200)}`)
   await both("afternoon-newest-stands-phone")
@@ -1106,9 +1112,16 @@ async function checkPage({ window, page, shots, base }) {
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the Apex's row, moves")
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await evaluate("window.apexScene.setRunning(false); true")
-  const membership = "[...document.querySelectorAll('[data-event-line]')].filter((node) => /continued on work@example\.com|stopped by you/.test(node.innerText))"
+  // Found by their text, drawn or not: a line in a turn off screen is skipped, and `innerText` reads nothing there.
+  const membership = "[...document.querySelectorAll('[data-event-line]')].filter((node) => /continued on work@example\.com|stopped by you/.test(node.textContent))"
   await until(`${membership}.length === 2`, "the Shiver's membership lines")
-  const lines = await evaluate(`${membership}.map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`)
+  // Each read as it's drawn, on screen.
+  const lines = []
+  for (const index of [0, 1]) {
+    await evaluate(`${membership}[${index}].scrollIntoView({ block: 'center' }); true`)
+    await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+    lines.push(await evaluate(`${membership}[${index}].innerText.replace(/\\s+/g, ' ').trim()`))
+  }
   assert.match(lines[0], /^Composer chips on iPad continued on work@example\.com/, `a move names the Fin and where: ${lines[0]}`)
   assert.match(lines[1], /^Haptics audit stopped by you/, `the person's stop names the Fin: ${lines[1]}`)
   await capture("membership-lines")

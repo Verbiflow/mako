@@ -4297,7 +4297,10 @@ says it again. A restart answers its episode the same way. A sample every 15 min
 state or daemon, keeps memory, lag and what Mako did since (watches and
 streams, watcher starts, history reads, turns running, wakes) in
 `<data root>/file-events/fseventsd.jsonl` for a week. Degraded, the desk says
-so above the panes (`FileEventsNotice`) with the numbers, and Settings ›
+so in a card floating under the title bar (`FileEventsNotice`, with the host's
+link and update notices in `app-shell.tsx`'s `data-window-notices`: in the
+column, arriving after the first paint, it pushed the whole desk down) with the
+numbers, and Settings ›
 Diagnostics shows the readings and the day's samples (`FileEventsReadout`).
 "Restart it" (`mako:file-events-restart`) runs one privileged step through
 macOS's administrator password dialog (`osascript … with administrator

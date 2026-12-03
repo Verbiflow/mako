@@ -13,7 +13,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * the Shiver card's own list doesn't release it, nor does a tap or a click; a reader back at the end follows again;
  * a browser with no `scrollend` keeps its input from going stale. A reader who's truly up stays exactly where they are
  * through the burst, with what's mounted bounded, and a button they clicked doesn't hold the conversation's memory.
- * Screenshots land in the printed directory.
+ * First, the desk opening on a conversation shifts its layout by under 0.1 in all. Screenshots land in the printed
+ * directory.
  */
 
 if (process.versions.electron) {
@@ -155,6 +156,24 @@ async function check() {
     }
   }
   const centre = (selector) => evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return box ? { x: box.left + box.width / 2, y: box.top + Math.min(box.height / 2, 200) } : null })()`)
+
+  // Opening a conversation moves nothing: its layout shifts add up to under 0.1, what counts as good (Chromium's own
+  // `layout-shift` entries, as a person's metrics read them). The turns that fill the pane stay laid out while they're
+  // on screen (`layOutEnd`): handed back to `content-visibility: auto` there, Chromium counted the whole visible answer
+  // as shifted, 0.24 of a packaged desk's 0.33 as it loaded, though nothing moved.
+  await load("/?mock&app=apex&turns=12", 1440, 900)
+  await until("Boolean(document.querySelector('.thread-jump-scope [data-apex-row]'))", "the desk's rail")
+  await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
+  await until(`document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 0`, "the desk's conversation")
+  await wait(1500)
+  // Chromium keeps a page's layout shifts from its start for an observer that asks for them (`buffered`).
+  // None at all never calls it back: the half second says so.
+  const shifts = await evaluate(`new Promise((done) => { setTimeout(() => done([]), 500); new PerformanceObserver((list, observer) => { observer.disconnect(); done(list.getEntries().filter((entry) => !entry.hadRecentInput).map((entry) => ({ value: entry.value, sources: entry.sources.map((source) => source.node?.nodeName + '.' + String(source.node?.className ?? '').split(' ')[0]) }))) }).observe({ type: 'layout-shift', buffered: true }) })`)
+  const newest = await evaluate(`(() => { const turn = [...document.querySelectorAll('[data-transcript-viewport] [data-exchange]')].at(-1); return { visibility: getComputedStyle(turn).contentVisibility, settling: turn.hasAttribute('data-settling') } })()`)
+  assert.equal(newest.visibility, "visible", `the newest turn, on screen, stays laid out: ${JSON.stringify(newest)}`)
+  const shifted = shifts.reduce((sum, shift) => sum + shift.value, 0)
+  console.log("LOAD SHIFT", JSON.stringify({ cls: Number(shifted.toFixed(4)), shifts }))
+  assert.ok(shifted < 0.1, `the desk's load moves nothing: cumulative layout shift ${shifted.toFixed(3)} from ${JSON.stringify(shifts)}`)
 
   for (const [form, path, width, height, mobile] of [
     ["desk", "/?mock&app=apex&turns=260", 1440, 900, false],
