@@ -15,8 +15,9 @@ import { KEPT, testScratch } from "./lib/test-scratch.mjs"
 /**
  * The real host, as `ensureRuntime` runs it under Electron's Helper in Node
  * mode, opening a saved key the desktop's keychain guards. A test app of its
- * own name plays the desktop: its `safeStorage` makes its own keychain item and wraps
- * the data key, so no real secret is read, and the item is deleted at the end.
+ * own name plays the desktop, in a scratch home with a keychain of its own: it
+ * makes its own wrapping key there and wraps the data key, so the person's
+ * keychain is never read or changed, and the scratch keychain goes at the end.
  * The host runs with a throwaway HOME, so it can't reach the keychain itself:
  * the saved model connection reads as unavailable until the test app hands the
  * data key over the host's private socket, and then the host opens it. The key
@@ -32,6 +33,9 @@ const root = testScratch("mako-node-host-secrets-")
 const app = join(root, "app")
 const dataRoot = join(root, "data")
 const home = join(root, "home")
+const deskHome = join(root, "desk-home")
+const deskKeychain = join(deskHome, "Library", "Keychains", "scratch.keychain-db")
+const deskSecurity = (...args) => run("security", args, { env: { ...process.env, HOME: deskHome } })
 const electron = resolve("node_modules/.bin/electron")
 const apiKey = `sk-proof-${randomBytes(24).toString("base64url")}`
 const connection = { provider: "openai", model: "proof-model", contextTokens: 128_000 }
@@ -40,7 +44,7 @@ function step(name, env) {
   const base = { ...process.env }
   delete base.ELECTRON_RUN_AS_NODE
   const child = spawn(electron, [app], {
-    env: { ...base, PROOF_ROOT: dataRoot, PROOF_APP: NAME, PROOF_STEP: name, ...env },
+    env: { ...base, HOME: deskHome, PROOF_ROOT: dataRoot, PROOF_APP: NAME, PROOF_STEP: name, ...env },
     stdio: ["ignore", "pipe", "inherit"],
   })
   let out = ""
@@ -56,12 +60,19 @@ let host
 try {
   await mkdir(app)
   await mkdir(home)
+  // The desktop's keychain: the scratch home's own, unlocked, and the only one it searches.
+  await mkdir(join(deskHome, "Library", "Preferences"), { recursive: true })
+  await mkdir(join(deskHome, "Library", "Keychains"), { recursive: true, mode: 0o700 })
+  await deskSecurity("create-keychain", "-p", "", deskKeychain)
+  await deskSecurity("set-keychain-settings", deskKeychain)
+  await deskSecurity("list-keychains", "-d", "user", "-s", deskKeychain)
+  await deskSecurity("default-keychain", "-d", "user", "-s", deskKeychain)
   await writeFile(join(app, "package.json"), JSON.stringify({ name: NAME, version: "0.0.1", type: "module", main: "check.mjs" }))
   await symlink(resolve("node_modules"), join(app, "node_modules"))
   await build({ entryPoints: ["scripts/secrets-keychain-check.ts"], bundle: true, platform: "node", format: "esm", packages: "external", outfile: join(app, "check.mjs"), logLevel: "warning" })
 
-  const wrote = await step("write", { PROOF_SAVED_KEY: "utility/openai", PROOF_VALUE: JSON.stringify({ ...connection, apiKey }) })
-  assert.deepEqual(wrote, { runtime: "electron", available: true, wrote: true }, "the desktop's safeStorage keeps a model connection")
+  const wrote = await step("fresh", { PROOF_SAVED_KEY: "utility/openai", PROOF_VALUE: JSON.stringify({ ...connection, apiKey }) })
+  assert.deepEqual([wrote.runtime, wrote.wrote, wrote.format], ["electron", true, 2], "the desktop keeps a model connection under a data key its own wrapping key wraps")
 
   const started = Date.now()
   host = await ensureRuntime({
@@ -80,7 +91,7 @@ try {
   assert.deepEqual(locked.issues.map((issue) => issue.provider), ["openai"], "and says it's unavailable rather than absent")
 
   const hand = await step("hand", { PROOF_SOCKET: host.socket })
-  assert.deepEqual(hand, { runtime: "electron", available: true, handed: "handed" }, "the desktop unwraps the data key through the keychain and hands it over")
+  assert.deepEqual([hand.runtime, hand.handed], ["electron", "handed"], "the desktop unwraps the data key through the keychain and hands it over")
 
   const opened = await settings()
   assert.deepEqual(opened.issues, [], "after the handover nothing is unavailable")
@@ -114,7 +125,7 @@ try {
     keep: () => keepHostLogs(host.info.pid),
     kill: () => process.kill(host.info.pid, "SIGKILL"),
     cleanup: [
-      ["deleting the keychain item", () => run("security", ["delete-generic-password", "-s", `${NAME} Safe Storage`]).catch(() => undefined)],
+      ["deleting the scratch keychain", () => deskSecurity("delete-keychain", deskKeychain).catch(() => undefined)],
       ["removing the scratch folder", () => rm(root, { recursive: true, force: true })],
     ],
   })

@@ -1,42 +1,57 @@
-import { readFile, rm, writeFile } from "node:fs/promises"
+import { randomBytes } from "node:crypto"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { dataKeyPath, openHostSecrets } from "@mako/host/base/host-secrets"
+import { z } from "zod"
+import { keyId, wrappedKey } from "@mako/host/base/data-key"
+import { dataKeyPath, hostWrappingKeys, openHostSecrets } from "@mako/host/base/host-secrets"
+import { followHostLog } from "@mako/host/base/host-log"
 import { processKeychain } from "@mako/host/base/keychain"
-import { handOverSecretKey } from "../electron/secret-key-link.js"
-import { aesSealer, fileSecrets, SecretLocked, wrappedKey, type Secrets } from "@mako/host/base/secrets"
-import { chromiumSafeStorage, NO_ENCRYPTION } from "@mako/host/base/secure-storage"
-import { electronSecretEncryption } from "../electron/secure-storage-electron.js"
+import { aesSealer, fileSecrets, SecretLocked, type SecretKey, type Secrets } from "@mako/host/base/secrets"
+import { chromiumSafeStorage, NO_SAFE_STORAGE } from "@mako/host/base/secure-storage"
 import { startWebHost } from "@mako/host/transport/server"
+import { handOverSecretKey } from "../electron/secret-key-link.js"
+import { desktopWrappingKeys, electronSafeStorage } from "../electron/secure-storage-electron.js"
 
 /**
- * One step of `test-secrets-keychain.mjs` or `test-node-host-secrets.mjs`, in a process of its own: write or
- * read a synthetic secret through the host's real store and Electron's real
- * `safeStorage`, serve the store as a Node-mode host does, hand that host
- * the data key as the desktop does, or read the keychain item in Node mode
- * as a host without a desktop does. Prints what happened, never the value.
- * Nothing is awaited at the top level: Electron is ready only once its main
- * module has loaded.
+ * One step of `test-secrets-keychain.mjs` or `test-node-host-secrets.mjs`, in
+ * a process of its own, against the real keychain of the `HOME` it runs with:
+ * leave a store as an older build did (Electron's `safeStorage`), open it as
+ * the desktop does (moving it to AES-256-GCM), serve it as a Node-mode host
+ * does, hand that host the data key, or read it as a host on its own. Prints
+ * what happened, never a value. Nothing is awaited at the top level: Electron
+ * is ready only once its main module has loaded.
  */
 interface Report {
   runtime: "electron" | "node"
-  available: boolean
-  keychain?: boolean
+  holder: string
   wrote?: boolean
   matched?: boolean
   wanted?: boolean
   handed?: string
   adopted?: boolean
-  opened?: boolean
+  format?: number
+  holders?: string[]
   failed?: string
 }
 
-async function readBack(secrets: Secrets, expected: string, report: Report, name = "proof"): Promise<void> {
+const NAMES = ["proof", "proof-2"] as const
+
+async function readBack(secrets: Secrets, expected: string, report: Report, names: readonly string[] = NAMES): Promise<void> {
   try {
-    report.matched = (await secrets.read("saved-key", name))?.value === expected
+    const values = await Promise.all(names.map((name) => secrets.read("saved-key", name)))
+    report.matched = values.every((record) => record?.value === expected)
   } catch (error) {
-    report.failed = error instanceof SecretLocked ? `locked:${error.reason}` : error instanceof Error ? error.name : "unknown"
+    report.failed = error instanceof SecretLocked ? `locked:${error.reason}` : error instanceof Error ? error.message : "unknown"
   }
+}
+
+const KeyFileSchema = z.object({ format: z.number(), wraps: z.array(z.object({ holder: z.string() })).optional() })
+
+/** The data key file's format and whose wraps it holds; never the key. */
+async function keyFile(root: string): Promise<{ format: number; holders: string[] }> {
+  const file = KeyFileSchema.parse(JSON.parse(await readFile(dataKeyPath(root), "utf8")))
+  return { format: file.format, holders: (file.wraps ?? []).map((entry) => entry.holder) }
 }
 
 async function check(): Promise<void> {
@@ -44,57 +59,72 @@ async function check(): Promise<void> {
   const expected = process.env.PROOF_VALUE ?? ""
   const socket = process.env.PROOF_SOCKET ?? ""
   const appName = process.env.PROOF_APP ?? ""
+  const step = process.env.PROOF_STEP
+  // What the store logs (never a value) goes to stderr, so a failed step says why.
+  followHostLog((line) => console.error(`[${step}] ${line.level} ${line.scope}: ${line.message} ${JSON.stringify(line.fields ?? {})}`))
   // Electron's main process is "browser"; its Helper in Node mode has no type and no `app`.
   const app = process.type === "browser" ? (await import("electron")).app : undefined
   await app?.whenReady()
-  const encryption = electronSecretEncryption()
-  const keychain = chromiumSafeStorage({ appName, keychain: processKeychain(() => import("@napi-rs/keyring")) })
+  const keychain = processKeychain(() => import("@napi-rs/keyring"))
+  const desktop = { wrapping: desktopWrappingKeys(appName), safeStorage: electronSafeStorage() }
+  const host = { wrapping: hostWrappingKeys(appName), safeStorage: chromiumSafeStorage({ appName, keychain }) }
+  const report: Report = { runtime: app ? "electron" : "node", holder: (app ? desktop : host).wrapping.holder }
   const legacyFile = join(root, "legacy", "proof-legacy.bin")
-  const sealedByNode = join(root, "sealed-by-node.bin")
-  const report: Report = { runtime: app ? "electron" : "node", available: await encryption.available() }
-  const step = process.env.PROOF_STEP
-  if (step === "serve") {
-    const { secrets, handover } = openHostSecrets({ userRoot: root, keychain: NO_ENCRYPTION, legacy: [] })
-    const host = await startWebHost(socket, async () => JSON.stringify(null), async () => new Response(""), undefined, undefined, undefined, handover)
+
+  if (step === "older") {
+    // An older build's store: the data key in format 1, wrapped by safeStorage (`v10`), and records sealed under it.
+    const { safeStorage } = await import("electron")
+    const key = randomBytes(32)
+    await mkdir(join(root, "secrets"), { recursive: true, mode: 0o700 })
+    const wrapped = await safeStorage.encryptStringAsync(key.toString("base64"))
+    await writeFile(dataKeyPath(root), JSON.stringify({ format: 1, id: keyId(key), wrapped: wrapped.toString("base64") }), { mode: 0o600 })
+    const fixed: SecretKey = { available: async () => true, key: async () => key }
+    const secrets = fileSecrets(join(root, "secrets"), aesSealer(fixed))
+    for (const name of NAMES) await secrets.write("saved-key", name, expected)
+    await mkdir(join(root, "legacy"), { recursive: true })
+    await writeFile(legacyFile, await safeStorage.encryptStringAsync(expected))
+    report.wrote = true
+  } else if (step === "serve") {
+    // A host started by the desktop: it waits for the handover rather than asking the keychain as another binary.
+    const { secrets, handover } = openHostSecrets({ userRoot: root, ...host, legacy: [], handoverUntil: Date.now() + 60_000 })
+    const server = await startWebHost(socket, async () => JSON.stringify(null), async () => new Response(""), undefined, undefined, undefined, handover)
     report.wanted = await handover.wanted()
     console.log("PROOF_READY")
-    const end = Date.now() + 30_000
-    while ((await handover.wanted()) && Date.now() < end) await delay(50)
+    for (const end = Date.now() + 30_000; (await handover.wanted()) && Date.now() < end; ) await delay(50)
     await readBack(secrets, expected, report)
-    host.close()
+    // Behind the handover the host wraps the key for itself.
+    for (const end = Date.now() + 10_000; !report.adopted && Date.now() < end; await delay(50))
+      report.adopted = await keyFile(root).then(({ holders }) => holders.includes(host.wrapping.holder), () => false)
+    server.close()
   } else if (step === "hand") {
     try {
-      report.handed = await handOverSecretKey(socket, dataKeyPath(root), encryption)
+      report.handed = await handOverSecretKey(socket, dataKeyPath(root), desktop)
     } catch (error) {
       report.failed = error instanceof Error ? error.message : "unknown"
     }
-  } else if (step === "keychain-read") {
-    report.keychain = await keychain.available()
-    await readBack(openHostSecrets({ userRoot: root, keychain, legacy: [] }).secrets, expected, report)
-  } else if (step === "legacy-write") {
-    await writeFile(legacyFile, await encryption.encrypt(expected))
-    report.wrote = true
+  } else if (step === "desktop-read") {
+    // No safeStorage at all: after the move, the desktop's own wrapping key is all it reads.
+    const key = wrappedKey(dataKeyPath(root), { wrapping: desktop.wrapping, safeStorage: NO_SAFE_STORAGE, migrate: true })
+    await readBack(fileSecrets(join(root, "secrets"), aesSealer(key)), expected, report)
+  } else if (step === "host-alone") {
+    // A host with no desktop: no handover to wait for, and no safeStorage either.
+    await readBack(openHostSecrets({ userRoot: root, wrapping: host.wrapping, safeStorage: NO_SAFE_STORAGE, legacy: [] }).secrets, expected, report)
   } else if (step === "legacy-read") {
-    report.keychain = await keychain.available()
     const legacy = [{
       path: (kind: string, name: string) => kind === "saved-key" && name === "proof-legacy" ? legacyFile : null,
       names: async () => ["proof-legacy"],
     }]
-    await readBack(openHostSecrets({ userRoot: root, keychain, legacy }).secrets, expected, report, "proof-legacy")
+    await readBack(openHostSecrets({ userRoot: root, ...host, legacy }).secrets, expected, report, ["proof-legacy"])
     report.adopted = !(await readFile(legacyFile).then(() => true, () => false))
-  } else if (step === "node-seal") {
-    report.keychain = await keychain.available()
-    await writeFile(sealedByNode, await keychain.encrypt(expected))
+  } else if (step === "fresh") {
+    const secrets = fileSecrets(join(root, "secrets"), aesSealer(wrappedKey(dataKeyPath(root), { ...desktop, migrate: true })))
+    for (const name of process.env.PROOF_SAVED_KEY ? [process.env.PROOF_SAVED_KEY] : NAMES) await secrets.write("saved-key", name, expected)
     report.wrote = true
-  } else if (step === "electron-open") {
-    report.opened = (await encryption.decrypt(await readFile(sealedByNode))) === expected
-    await rm(sealedByNode, { force: true })
   } else {
-    const secrets = fileSecrets(join(root, "secrets"), aesSealer(wrappedKey(dataKeyPath(root), encryption)))
-    const name = process.env.PROOF_SAVED_KEY ?? "proof"
-    if (step === "write") report.wrote = Boolean(await secrets.write("saved-key", name, expected).catch(() => null))
-    else await readBack(secrets, expected, report, name)
+    report.failed = `unknown step ${step}`
   }
+  const file = await keyFile(root).catch(() => undefined)
+  if (file) Object.assign(report, file)
   console.log(`PROOF ${JSON.stringify(report)}`)
   if (app) app.exit(0)
   else process.exit(0)

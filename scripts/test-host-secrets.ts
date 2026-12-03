@@ -7,7 +7,7 @@ import { cursorSdkStateRoot } from "@mako/sessions/cursor-sdk-paths"
 import { cloudLegacyFiles, cloudSignInName } from "@mako/host/usage/cloud-account"
 import { openHostSecrets } from "@mako/host/base/host-secrets"
 import { CursorAccountKeys, CursorCredentialStore, cursorLegacyFiles } from "@mako/host/harnesses/cursor/sdk/credentials"
-import type { SecretEncryption } from "@mako/host/base/secure-storage"
+import { standInKeychain, standInSafeStorage, standInWrapping } from "./lib/stand-in-keychain.ts"
 import { utilityModelDirectory } from "@mako/host/git/utility-model-location"
 import { UtilityModelStore, utilityLegacyFiles } from "@mako/host/git/utility-model-store"
 
@@ -17,14 +17,12 @@ import { UtilityModelStore, utilityLegacyFiles } from "@mako/host/git/utility-mo
  * at their real paths, is read through `Secrets` and the files retire.
  */
 const root = await mkdtemp(join(tmpdir(), "mako-host-secrets-"))
-const keychain: SecretEncryption = {
-  available: async () => true,
-  encrypt: async (value) => Buffer.from(`sealed:${Buffer.from(value).toString("base64")}`),
-  decrypt: async (value) => Buffer.from(value.toString().slice("sealed:".length), "base64").toString(),
-}
+/** LEGACY: what older builds sealed each domain's file with; and the host's own wrapping key, in a stand-in keychain. */
+const safeStorage = standInSafeStorage()
+const keychain = { wrapping: standInWrapping(standInKeychain(), "helper"), safeStorage }
 const seal = async (path: string, value: Record<string, string | number>) => {
   await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, await keychain.encrypt(JSON.stringify(value)))
+  await writeFile(path, safeStorage.seal(JSON.stringify(value)))
 }
 
 try {
@@ -47,7 +45,7 @@ try {
   await seal(join(dataRoot, "cloud-account"), { version: 1, cloud: "https://cloud.example", credential: "mako_dc_x" })
 
   const domains = [cursorLegacyFiles(cursorRoot), utilityLegacyFiles(utilityModelDirectory({ dataRoot, appData, home })), cloudLegacyFiles(dataRoot)]
-  const secrets = openHostSecrets({ userRoot, keychain, legacy: domains }).secrets
+  const secrets = openHostSecrets({ userRoot, ...keychain, legacy: domains }).secrets
   assert.equal((await new CursorCredentialStore(secrets).load())?.apiKey, cursorKey.apiKey, "Cursor's key reads from its older file")
   const accounts = new CursorAccountKeys(secrets)
   assert.deepEqual(await accounts.names(), ["work"], "an added account's older file is listed")
@@ -69,12 +67,12 @@ try {
     for (const value of [cursorKey.apiKey, workKey.apiKey, utility.apiKey, "mako_dc_x"])
       assert.equal((await readFile(join(userRoot, "secrets", entry), "utf8")).includes(value), false, "no value in the clear")
 
-  const again = openHostSecrets({ userRoot, keychain, legacy: domains }).secrets
+  const again = openHostSecrets({ userRoot, ...keychain, legacy: domains }).secrets
   assert.equal((await new CursorCredentialStore(again).load())?.apiKey, cursorKey.apiKey, "the next start reads the record")
 
   const isolated = join(root, "isolated")
   assert.equal(userRootFor({ dataRoot: isolated, appData, home }), isolated, "a test's host keeps its own")
-  const apart = openHostSecrets({ userRoot: isolated, keychain, legacy: [cursorLegacyFiles(join(isolated, "cursor"))] }).secrets
+  const apart = openHostSecrets({ userRoot: isolated, ...keychain, legacy: [cursorLegacyFiles(join(isolated, "cursor"))] }).secrets
   assert.equal(await new CursorCredentialStore(apart).load(), null, "and never sees the user's keys")
 
   console.log("Host secrets: one store per user, older Cursor, account, utility and cloud files taken over at their real paths, nothing in the clear, isolated hosts apart")

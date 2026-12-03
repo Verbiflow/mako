@@ -4,7 +4,6 @@ import {
   createHash,
   randomBytes,
   randomUUID,
-  timingSafeEqual,
 } from "node:crypto"
 import {
   link,
@@ -19,15 +18,16 @@ import {
 import { dirname, join, sep } from "node:path"
 import { z } from "zod"
 import { borrowSealContext } from "@mako/protocol/borrow"
-import { KeychainUnavailable, type SecretEncryption } from "./secure-storage.js"
+import { KeychainUnavailable, type LegacySafeStorage } from "./secure-storage.js"
 
 /**
  * Every secret the host keeps, of every kind, in one store with one record
  * and one set of rules (Wayfinder: one secret system). No domain reaches the
  * keychain or a credential file itself; each is handed a `Secrets`.
  *
- * On the Mac the values are sealed with AES-256-GCM under one data key the
- * keychain wraps. In the cloud the machine agent delivers the same records to
+ * On the Mac the values are sealed with AES-256-GCM under one data key,
+ * itself wrapped with AES-256-GCM under a 256-bit key the keychain keeps
+ * (`data-key.ts`). In the cloud the machine agent delivers the same records to
  * tmpfs. A test uses the in-memory store. One contract test holds all three
  * to the same behaviour (`scripts/test-secrets.ts`).
  */
@@ -275,130 +275,6 @@ export function plainSealer(): SecretSealer {
 }
 
 /**
- * The data key's file: the key wrapped by the keychain, and a hash that
- * names it, so a key handed over by another process can be checked without
- * the keychain. The hash of a random 256-bit key gives nothing away.
- */
-const KeyFileSchema = z.object({
-  format: z.literal(1),
-  id: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-  wrapped: z.string().min(1),
-})
-type KeyFile = z.infer<typeof KeyFileSchema>
-
-function keyId(key: Buffer): string {
-  return createHash("sha256")
-    .update("mako-data-key\0")
-    .update(key)
-    .digest("base64url")
-}
-
-async function readKeyFile(path: string): Promise<KeyFile | null> {
-  let text: string
-  try {
-    text = await readFile(path, "utf8")
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return null
-    throw new SecretLocked("unreadable")
-  }
-  try {
-    return KeyFileSchema.parse(JSON.parse(text))
-  } catch {
-    throw new SecretLocked("unreadable")
-  }
-}
-
-/**
- * A random data key, kept wrapped by the keychain through `encryption`
- * (Electron's `safeStorage`, or its keychain item read in this process: see
- * `chromiumSafeStorage`). A keychain that can't answer leaves the key
- * unavailable rather than unreadable. It is unwrapped
- * once per process, so every secret after the first costs no keychain call.
- * Two hosts sharing the user's store race to make it safely: the loser
- * reads the winner's.
- */
-export function wrappedKey(
-  path: string,
-  encryption: SecretEncryption
-): SecretKey {
-  let known: Buffer | undefined
-  let loading: Promise<Buffer | null> | undefined
-  let creating: Promise<Buffer> | undefined
-  const unwrap = async (): Promise<Buffer | null> => {
-    const file = await readKeyFile(path)
-    if (!file) return null
-    let key: Buffer
-    try {
-      key = Buffer.from(
-        await encryption.decrypt(Buffer.from(file.wrapped, "base64")),
-        "base64"
-      )
-    } catch (error) {
-      throw new SecretLocked(error instanceof KeychainUnavailable ? "unavailable" : "unreadable")
-    }
-    if (key.length !== 32 || keyId(key) !== file.id)
-      throw new SecretLocked("unreadable")
-    return key
-  }
-  const make = async (): Promise<Buffer> => {
-    const key = randomBytes(32)
-    let wrapped: Buffer
-    try {
-      wrapped = await encryption.encrypt(key.toString("base64"))
-    } catch (error) {
-      if (error instanceof KeychainUnavailable) throw new SecretUnavailable()
-      throw error
-    }
-    const file: KeyFile = {
-      format: 1,
-      id: keyId(key),
-      wrapped: wrapped.toString("base64"),
-    }
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-    // Written whole, then linked into place: a host that loses the race never reads half a key.
-    const temporary = `${path}.${randomUUID()}.tmp`
-    try {
-      await writeFile(temporary, JSON.stringify(file), {
-        mode: 0o600,
-        flag: "wx",
-      })
-      await link(temporary, path)
-      return key
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "EEXIST"
-      ) {
-        const theirs = await unwrap()
-        if (theirs) return theirs
-      }
-      throw error
-    } finally {
-      await rm(temporary, { force: true })
-    }
-  }
-  return {
-    available: () => encryption.available(),
-    async key(create) {
-      if (known) return known
-      loading ??= unwrap().finally(() => {
-        loading = undefined
-      })
-      const found = await loading
-      if (found) return (known = found)
-      if (!create) return null
-      if (!(await encryption.available())) throw new SecretUnavailable()
-      creating ??= make().finally(() => {
-        creating = undefined
-      })
-      return (known = await creating)
-    },
-  }
-}
-
-/**
  * A data key kept in a file of its own, mode 0600, for a machine with no
  * keychain and no desktop to hand one over, such as a Linux server: the file
  * is the key, as an SSH host key is, so whoever can read it can open the
@@ -446,65 +322,6 @@ export function fileKey(path: string): SecretKey {
       if (found) return (known = found)
       if (!create) return null
       return (known = await make())
-    },
-  }
-}
-
-export interface HandedKey extends SecretKey {
-  held(): boolean
-  /** Whether the key is held, waiting up to `ms` for it to be handed over. */
-  arrival(ms: number): Promise<boolean>
-  /** Take the key; refused unless the key file at `path` names it. */
-  offer(key: Buffer): Promise<void>
-}
-
-/**
- * The data key handed over by the desktop app, whose `safeStorage` reaches
- * the keychain without asking, to a host in Node mode, which has none. It is
- * kept in this process's memory only, and never made here: the process that
- * hands it over makes it if the store has none.
- */
-export function handedKey(path: string): HandedKey {
-  let held: Buffer | undefined
-  const waiting = new Set<() => void>()
-  return {
-    available: async () => held !== undefined,
-    async key(create) {
-      if (held) return held
-      if (create) throw new SecretUnavailable()
-      return null
-    },
-    held: () => held !== undefined,
-    arrival(ms) {
-      if (held || ms <= 0) return Promise.resolve(held !== undefined)
-      return new Promise((resolve) => {
-        const arrived = () => {
-          clearTimeout(timer)
-          resolve(true)
-        }
-        const timer = setTimeout(() => {
-          waiting.delete(arrived)
-          resolve(held !== undefined)
-        }, ms)
-        waiting.add(arrived)
-      })
-    },
-    async offer(key) {
-      if (key.length !== 32) throw new Error("A data key is 32 bytes")
-      const file = await readKeyFile(path).catch(() => {
-        throw new Error("This store's data key file can't be read")
-      })
-      if (!file) throw new Error("This store has no data key yet")
-      if (
-        !timingSafeEqual(
-          Buffer.from(keyId(key)),
-          Buffer.from(file.id)
-        )
-      )
-        throw new Error("That isn't this store's data key")
-      held = Buffer.from(key)
-      for (const arrived of waiting) arrived()
-      waiting.clear()
     },
   }
 }
@@ -664,8 +481,8 @@ export interface LegacyFiles {
 }
 
 export interface LegacySecretFiles extends LegacyFiles {
-  /** The keychain that opened them. */
-  encryption: SecretEncryption
+  /** LEGACY: the `safeStorage` that sealed them, read only to move them into the store. */
+  encryption: LegacySafeStorage
 }
 
 /** Every domain's older files, as one. */
