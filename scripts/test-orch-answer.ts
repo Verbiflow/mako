@@ -5,7 +5,7 @@ import { join } from "node:path"
 import type { AccessTier } from "@mako/host/contracts/access"
 import type { AgentsAnswerInput, AgentsAnswerResult } from "@mako/host/contracts/agent-tools"
 import type { AgentCaller, ChildState } from "@mako/host/contracts/agents"
-import { YOUR_APEX } from "@mako/host/contracts/children"
+import { YOUR_LEAD } from "@mako/host/contracts/children"
 import type { LivePermissionResponse } from "@mako/host/contracts/providers-acp"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { FROM_AGENTS, fromAgent } from "@mako/host/conversations/agent-wakes"
@@ -226,17 +226,17 @@ try {
     const { world, apex, thread, state, heard, wakes } = await fixture("ask", { access: "ask", finHarness: "codex", asks: approve, onDecision: async () => void (woken += 1) })
     await until("the approval", () => state()?.kind === "blocked")
     await until("the Apex to be told", () => wakes.length === 1)
-    assert.match(wakes[0]!, /1 waits on the person:\n  • "tests" \(Codex\): Approve: npm test\. Only the person can answer this approval: you're on ask, and only an Apex on full access answers its Fins' approvals\. Mako asked them in their Inbox and on their devices\./)
+    assert.match(wakes[0]!, /1 waits on the person:\n  • "tests" \(Codex\): Approve: npm test\. Only the person can answer this approval: you're on ask, and only a Thread on full access answers its Fins' approvals\. Mako asked them in their Inbox and on their devices\./)
     assert.doesNotMatch(wakes[0]!, DECISION, "told, not asked to decide")
     const blocked = state()
     assert.ok(blocked?.kind === "blocked")
     assert.equal(blocked.on, "approval", "the person's approval")
-    assert.match(blocked.question, /^Approve: npm test \(yours to answer: its Apex isn't on full access\)$/)
+    assert.match(blocked.question, /^Approve: npm test \(yours to answer: the Thread that started it isn't on full access\)$/)
     assert.equal(blocked.ask?.kind, "approval")
     assert.deepEqual(blocked.ask?.options?.map((option) => option.label), ["Allow once", "Always allow", "Reject"], "the ask carries what answers it")
     const refused = await world.agents.answer(apex.caller, { to: "tests", allow: true, clientKey: "try" })
     assert.ok("refused" in refused && refused.refused === "access")
-    assert.match(refused.why, /this Thread is on ask, and only an Apex on full access answers its Fins' approvals/)
+    assert.match(refused.why, /this Thread is on ask, and only a Thread on full access answers its Fins' approvals/)
     assert.equal(world.answers.length, 0, "nothing reached the harness")
     const asking = world.agents.personAsk(apex.conversation)
     assert.deepEqual(asking && { fin: asking.fin, kind: asking.ask.kind, line: asking.line, more: asking.more }, { fin: thread(), kind: "approval", line: "Approve: npm test", more: 0 }, "the Apex's row says the Fin's ask in its harness's words")
@@ -311,7 +311,7 @@ try {
     await until("the person to be asked", () => { const now = state(); return now?.kind === "blocked" && now.on === "approval" })
     const blocked = state()
     assert.ok(blocked?.kind === "blocked")
-    assert.equal(blocked.question, "Approve: npm test (yours to answer: its Apex is mid-turn and didn't answer within a second)")
+    assert.equal(blocked.question, "Approve: npm test (yours to answer: the Thread that started it is mid-turn and didn't answer within a second)")
     const asking = world.agents.personAsk(apex.conversation)
     assert.deepEqual(asking && { fin: asking.fin, kind: asking.ask.kind, line: asking.line }, { fin: thread(), kind: "approval", line: "Approve: npm test" }, "the Apex's row carries it, so the Inbox, a notification and the phone say it")
     assert.deepEqual(finAsking(asking)?.waiting, { for: "approval", line: "tests: Approve: npm test" })
@@ -443,7 +443,7 @@ try {
     assert.ok(reported.delivery === "turn" || reported.delivery === "queued")
     await until("the answer to reach the Fin", () => world.prompts.some((prompt) => prompt.conversation === fin && prompt.text.includes("Answer: release-6")))
     const prompt = world.prompts.find((each) => each.conversation === fin && each.text.includes("Answer: release-6"))!
-    assert.ok(prompt.text.startsWith(`${fromAgent(YOUR_APEX)}\nYour question: Which branch does the release go from?\nAnswer: release-6`), "as its Apex's words, beneath the question it answers")
+    assert.ok(prompt.text.startsWith(`${fromAgent(YOUR_LEAD)}\nYour question: Which branch does the release go from?\nAnswer: release-6`), "as its Apex's words, beneath the question it answers")
     await until("the Fin to go on", () => state()?.kind === "ended")
     await world.close()
   }
@@ -503,7 +503,7 @@ try {
     assert.equal(answered(await world.agents.respond(apex.conversation, { fin: thread(), ask: asking!.ask.id, option: 1, request: "r-no" })).answered, "report")
     await until("the person's answer to reach the Fin", () => world.prompts.some((prompt) => prompt.conversation === fin && prompt.text.includes("Answer: No")))
     const prompt = world.prompts.find((each) => each.conversation === fin && each.text.includes("Answer: No"))!
-    assert.ok(!prompt.text.startsWith(fromAgent(YOUR_APEX)), "as the person's words, not its Apex's")
+    assert.ok(!prompt.text.startsWith(fromAgent(YOUR_LEAD)), "as the person's words, not its Apex's")
     await until("the Fin to go on", () => state()?.kind === "ended")
     assert.equal(world.agents.personAsk(apex.conversation), undefined)
     assert.deepEqual(world.agents.diagnostics().answers, { apex: 0, passed: 1, refused: 0, person: 1 })
@@ -543,7 +543,7 @@ try {
     assert.equal(answered(answers[0]!).answered, "report")
     await until("the answer to reach the Fin as its next message", () => world.prompts.some((prompt) => prompt.conversation === fin && prompt.text.includes("Answer: Merge")))
     const prompt = world.prompts.find((each) => each.conversation === fin && each.text.includes("Answer: Merge"))!
-    assert.ok(prompt.text.startsWith(`${fromAgent(YOUR_APEX)}\nYour question: Merge #371?\nAnswer: Merge`), "as its Apex's words, beneath the question")
+    assert.ok(prompt.text.startsWith(`${fromAgent(YOUR_LEAD)}\nYour question: Merge #371?\nAnswer: Merge`), "as its Apex's words, beneath the question")
     await until("the Fin at work on it", () => state()?.kind === "working")
     const going = state()
     assert.ok(going?.kind === "working")
@@ -585,7 +585,7 @@ try {
     assert.ok(decided?.kind === "ended" && decided.decision)
     assert.equal(answered(await world.agents.respond(apex.conversation, { fin: thread(), ask: decided.decision.ask!.id, option: 0, request: "r-merge" })).answered, "report")
     await until("the person's answer to reach the Fin", () => world.prompts.some((prompt) => prompt.conversation === fin && prompt.text.includes("Answer: Merge")))
-    assert.ok(!world.prompts.find((prompt) => prompt.conversation === fin && prompt.text.includes("Answer: Merge"))!.text.startsWith(fromAgent(YOUR_APEX)), "as the person's words")
+    assert.ok(!world.prompts.find((prompt) => prompt.conversation === fin && prompt.text.includes("Answer: Merge"))!.text.startsWith(fromAgent(YOUR_LEAD)), "as the person's words")
     await until("the Fin at work on it", () => state()?.kind === "working")
     const going = state()
     assert.ok(going?.kind === "working")
@@ -726,7 +726,7 @@ try {
     const session = apex.caller.kind === "agent" ? apex.caller.session : ""
     world.store.claimAnswer({
       ask: decided.decision.ask!.id, child: ThreadIdSchema.parse(thread()), op: `answer:${session}:merge`, by: "lead", answer: "Merge",
-      request: "0c1a1ec7-0000-4000-8000-00000000c1a1", text: `${fromAgent(YOUR_APEX)}\nYour question: Merge #371?\nAnswer: Merge`,
+      request: "0c1a1ec7-0000-4000-8000-00000000c1a1", text: `${fromAgent(YOUR_LEAD)}\nYour question: Merge #371?\nAnswer: Merge`,
       actor: { kind: "agent", session: SessionIdSchema.parse(session) }, at: Date.now(),
     })
     await world.restart()

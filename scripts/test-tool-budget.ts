@@ -41,19 +41,19 @@ const measured = Object.fromEntries(await Promise.all(AGENT_TOOL_ROLES.map(async
 
 // Each role is offered every agents_* tool but those it hides, and every other tool alike.
 const everyAgentTool = AGENT_TOOLS.map((tool) => tool.mcp.name)
-const others = Object.keys(measured["fin-apex"].tools).filter((name) => !name.startsWith("agents_"))
+const others = Object.keys(measured["fin-lead"].tools).filter((name) => !name.startsWith("agents_"))
 for (const role of AGENT_TOOL_ROLES) {
   const hidden = new Set(ROLE_HIDES[role].map((verb) => `agents_${verb}`))
   // Every role is listed apex: a Fin's role is read once, and a Fin that starts Fins later keeps notes it writes with it.
   const theirs = others
   assert.deepEqual(Object.keys(measured[role].tools).sort(), [...theirs, ...everyAgentTool.filter((name) => !hidden.has(name))].sort(), `${role}'s tools`)
 }
-assert.deepEqual(ROLE_HIDES.thread, ["report"], "a top-level Thread never has an Apex to report to")
-assert.deepEqual(ROLE_HIDES.apex, ["report"], "nor does one with Fins")
+assert.deepEqual(ROLE_HIDES.thread, ["report"], "a top-level Thread has nobody above it to report to")
+assert.deepEqual(ROLE_HIDES.lead, ["report"], "nor does one with Fins")
 // A harness lists a launch's tools once: a Thread that starts its first Fin mid-launch settles with what it was listed,
 // and a Fin that does answers, links, moves and settles with it, so neither loses those verbs before it has Fins.
 assert.deepEqual(ROLE_HIDES.fin, [], "a Fin keeps every verb: it may start or link Fins of its own mid-launch")
-assert.deepEqual(ROLE_HIDES["fin-apex"], [], "a Fin that is an Apex of its own reports and keeps every Apex tool")
+assert.deepEqual(ROLE_HIDES["fin-lead"], [], "a Fin that is an Apex of its own reports and keeps every Apex tool")
 
 if (process.argv.includes("--table")) {
   for (const role of AGENT_TOOL_ROLES) {

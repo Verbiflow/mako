@@ -4,7 +4,7 @@ import { childEntry, type ChildJournal, type ChildState, type ChildThread, type 
 import { movedLine, type FallbackStep } from "@mako/host/contracts/fin-fallback"
 import { harnessLabel } from "@/lib/harness-label"
 import type { FinTuningWords } from "@mako/host/contracts/fin-tuning"
-import { BRIEF_CLOSE, briefIntro, fromAgent, FROM_AGENTS, membershipLine, PASSED_ON_NOTE, passedOn, rollup, rosterChildren, YOUR_APEX } from "@mako/host/contracts/children"
+import { BRIEF_CLOSE, briefIntro, fromAgent, FROM_AGENTS, membershipLine, PASSED_ON_NOTE, passedOn, rollup, rosterChildren, YOUR_LEAD } from "@mako/host/contracts/children"
 import { appendFinReports } from "@mako/host/contracts/fin-reports"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
@@ -113,7 +113,7 @@ const FIN_ASKS = new URLSearchParams(globalThis.location?.search).get("ask") ===
 const FIN_MOVE_ASK: ChildState = {
   kind: "blocked",
   on: "approval",
-  question: "Wants to move this Thread to the cloud (yours to answer: its Apex isn't on full access)",
+  question: "Wants to move this Thread to the cloud (yours to answer: the Thread that started it isn't on full access)",
   ask: { kind: "approval", id: "1ead1ead-7000-4000-8000-0000000000b5", options: [{ label: "Move to the cloud" }, { label: "Keep here" }], named: true },
 }
 
@@ -412,7 +412,7 @@ export function benchApexes(count: number, children: number): BenchApexes {
 }
 
 function brief(fixture: ChildFixture): string {
-  return [fromAgent(YOUR_APEX), briefIntro(fixture.name), "", fixture.objective, "", BRIEF_CLOSE].join("\n")
+  return [fromAgent(YOUR_LEAD), briefIntro(fixture.name), "", fixture.objective, "", BRIEF_CLOSE].join("\n")
 }
 
 /** What the person wrote to the Apex that its Sheet motion Fin was for, and the Apex passed on. */
@@ -709,7 +709,7 @@ export function finSnapshot(index: number): LiveSnapshot {
       { type: "tool", id: `apex-fin-read-${index}`, toolKind: "read", title: "Read src/web-client/sheet.tsx", input: "{\"path\":\"src/web-client/sheet.tsx\"}", output: "export function Sheet() {}", status: "completed" },
       ...(index === SHEET_MOTION
         ? [
-          { type: "user" as const, text: `${passedOn(YOUR_APEX)}\n${ROUTED_WORDS}\n\n${PASSED_ON_NOTE}\nIt shows on the 11-inch iPad in landscape, after your last change.`, steeringFor: request.id, at: ROUTED_AT },
+          { type: "user" as const, text: `${passedOn(YOUR_LEAD)}\n${ROUTED_WORDS}\n\n${PASSED_ON_NOTE}\nIt shows on the 11-inch iPad in landscape, after your last change.`, steeringFor: request.id, at: ROUTED_AT },
           { type: "text" as const, text: "The keyboard's inset moves the container too, so I'll measure after the inset settles, then rerun the iPad case." },
         ]
         : []),

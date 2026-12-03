@@ -201,8 +201,7 @@ try {
     },
     agents: () => ({
       roster: () => fins,
-      // A Thread that leads Fins without a profile is an Apex by them (`Agents.isApex`).
-      isApex: (conversation: string) => [...conversationOf].some(([thread, each]) => each === conversation && store.edges().children(thread).length > 0),
+      leadsFins: (conversation: string) => [...conversationOf].some(([thread, each]) => each === conversation && store.edges().children(thread).length > 0),
       conversationFor: (thread: string) => conversationOf.get(thread),
       membersChanged: () => {},
     }),
@@ -257,7 +256,7 @@ try {
   assert.match(standing["apex-role"]!, /write it once, in the same turn, as one dated line under "## Learned" in RULES\.md, never also as a rule above it/, "a correction is written into its rules once, not memory_save")
   assert.ok(!standing["apex-role"]!.includes("memory_save"))
   assert.match(standing["apex-role"]!, /never permission/)
-  assert.match(standing["apex-system"]!, /You're the person's only Apex here\.\nProve significant work works/, "alone, its briefing says so and when to prove work")
+  assert.match(standing["apex-system"]!, /The person has no other Apexes yet\.\nProve significant work works/, "alone, its briefing says so and when to prove work")
   assert.match(standing["apex-role"]!, /You're Mobile, an Apex the person keeps\. What you handle, in the person's words:\nThe iOS and Android apps\nCovers: apps\/mobile\.\nNot: the API \(Backend\)\.\nYou own this area/)
 
   // Its plan and rules, through the tools.
@@ -392,7 +391,7 @@ try {
   assert.equal(listed.description, "The iOS and Android apps\nCovers: apps/mobile.\nNot: the API (Backend).", "the whole description, for every device")
   assert.equal(listed.plan, readFileSync(join(root, "user", "apexes", mobile.thread, "PLAN.md"), "utf8"))
   assert.equal(service.listed(mobile.thread, randomUUID()), undefined, "another Session of its Thread carries none of it")
-  assert.equal(service.listed(plain.thread, plain.conversation), undefined, "nor does a Thread that isn't a deliberate Apex")
+  assert.equal(service.listed(plain.thread, plain.conversation), undefined, "nor does a Thread that isn't an Apex")
   const replanned = "## Now\n- [ ] Ship the onboarding fix\n\n## Waiting on you\n- [ ] Approve the release notes\n"
   accepted(service.savePlan(mobile.thread, replanned))
   assert.ok(events.some((event) => event.type === "apex-plan" && event.thread === mobile.thread), "a plan saved is said, which reports its row")
@@ -429,7 +428,7 @@ try {
   assert.equal(store.apex(mobile.thread), undefined)
   assert.ok(existsSync(join(root, "user", "apexes", mobile.thread, "PLAN.md")), "its files stay")
   assert.equal(service.turnLines(mobile.conversation).length, 0, "a Thread again, it reads no plan")
-  assert.match(service.standing(mobile.conversation, new Set(["apex-role"]))["apex-role"]!, /no longer a deliberate Apex/)
+  assert.match(service.standing(mobile.conversation, new Set(["apex-role"]))["apex-role"]!, /no longer an Apex/)
 
   // A row a build before descriptions wrote (its line alone, and the Fins' defaults) reads and is migrated once; one it
   // wrote over a newer row (its line changed, the description kept from before) reads with its line.

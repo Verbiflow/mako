@@ -162,7 +162,7 @@ test("the digest names the pair, a few files and a count, and what the Apex can 
   assert.match(text, /Neither was told\. Keep them apart \(a new Fin's workspace, or agents_send one to worktree_move\) or have one wait for the other/)
   assert.match(digest([notice({ mate: "apex", files: ["src/a.ts"], more: 0 })], "1 working."), /• "tests" \(Codex\) and you both changed src\/a\.ts\./)
   assert.equal(sharingWords({ with: "docs", files: ["/r/src/a.ts"], more: 0 }), "Also editing a.ts with docs")
-  assert.equal(sharingWords({ files: ["/r/src/a.ts"], more: 3 }), "Also editing a.ts and 3 more with its Apex")
+  assert.equal(sharingWords({ files: ["/r/src/a.ts"], more: 3 }), "Also editing a.ts and 3 more with the Thread that started it")
 })
 
 const edit = (id: string, ...paths: string[]): ToolEffects => ({ callId: id, status: "completed", effects: paths.map((path) => ({ kind: "modify" as const, path })) })
@@ -256,7 +256,7 @@ test("through the engine: an Apex that writes a file its Fin wrote is told it is
     world.agents.wrote(apex.conversation, edit("2", path))
     await until(() => wakes.length === 1, "the Apex is told")
     assert.match(wakes[0]!, /• "tests" \(Codex\) and you both changed src\/a\.ts\./)
-    assert.equal(world.agents.roster(apex.conversation).find((entry) => entry.child?.name === "tests")?.child?.sharing, "Also editing a.ts with its Apex")
+    assert.equal(world.agents.roster(apex.conversation).find((entry) => entry.child?.name === "tests")?.child?.sharing, "Also editing a.ts with the Thread that started it")
     world.release(fin)
   } finally {
     await world.close()

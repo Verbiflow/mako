@@ -17,7 +17,7 @@ for (const rule of ["only when the person asks", "Never put a token", "Say what 
 assert.match(policy.text, /Link files with ordinary Markdown links to their absolute path, optionally followed by :line, so the person can open them\./)
 
 // An Apex reads agents_send and agents_answer in the server's instructions (`ORCHESTRATION_INSTRUCTIONS`), not twice.
-const apex = primerText({ ...thread, role: "apex" })
+const apex = primerText({ ...thread, role: "lead" })
 assert.equal(apex, primerText(thread))
 for (const line of ["moves only this Thread's own changes", "never copy the checkout", "never a server started by hand", "app_check runs the recipe's checks", "recipe_save, then recipe_publish"])
   assert.ok(routes.text.includes(line), line)

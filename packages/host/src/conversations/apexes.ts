@@ -9,6 +9,7 @@ import { publishFileSync, publisherFile } from "../base/published-files.js"
 import { sameFolder } from "../base/real-folders.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import { ACCESS_LADDER, APEX_WORD, FIN_WORD, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
+import type { RoleRules } from "../contracts/fin-tuning.js"
 import {
   APEX_LINE_CHARS,
   descriptionText,
@@ -105,7 +106,7 @@ const APEX_ACTOR: Actor = { kind: "service", name: "apex" }
 /** What the Apexes read of the agents engine: rosters, and how to tell windows a Shiver changed. */
 export interface ApexAgents {
   roster(conversation: string): readonly NativeAgent[]
-  isApex(conversation: string): boolean
+  leadsFins(conversation: string): boolean
   conversationFor(thread: string): string | undefined
   /** A Thread came under an Apex or left one: each named Apex's roster reads it again. */
   membersChanged(...parents: string[]): void
@@ -130,8 +131,6 @@ export interface ApexesDeps {
   /** The harness an Apex starts on when nobody named one: the first signed in for `cwd` in the person's order (`defaultHarness`). */
   defaultHarness?(cwd: string): Promise<string | undefined>
   archived?(conversation: string): boolean
-  /** Whether a Thread that leads Fins keeps notes files from its first Fin (`keeperOf`). On unless false: a test of other things turns it off. */
-  ledNotes?: boolean
   /** The person's data: each Apex's files are in `apexes/<thread>`, the layered rules in `rule-layers.json`. */
   userRoot: string
   emit(event: HostEvent): void
@@ -143,7 +142,7 @@ export interface ApexesDeps {
    */
   accountRules?(folder: string): ProjectRules | undefined
   /** The person's rules for every Apex or every Fin (Settings › Fins), which the preview shows as their own line. */
-  roleRules?(as: "apex" | "fin"): string | undefined
+  roleRules?(role: RoleRules): string | undefined
   /** The account's devices but this one, where an Apex can start Fins; none when it isn't signed in. */
   devices?(): Promise<readonly PlaceDevice[]>
   /** Whether `cwd` is a Git checkout (or a project folder of several) a Thread's own worktree can be made of. */
@@ -197,7 +196,7 @@ type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
 const RULES_FILE = "RULES.md"
 const FIN_RULES_FILE = "FIN-RULES.md"
 /** A notes-file call from a Thread that keeps none. */
-const NO_NOTES = `This Thread keeps no plan or rules: a deliberate ${APEX_WORD} keeps them, and so does a Thread from its first ${FIN_WORD}. apex promote makes this one an ${APEX_WORD}.`
+const NO_NOTES = `This Thread keeps no plan or rules: an ${APEX_WORD} keeps them. apex promote makes this one an ${APEX_WORD}, when the person asks.`
 
 /**
  * Deliberate Apexes (`contracts/apexes.ts`): making one, a Thread made one and back, Threads gathered under one or
@@ -212,9 +211,11 @@ export class Apexes {
   private readonly deps: ApexesDeps
   /** When each Apex's last turn started, here: its plan's gaps count Fins that ended since. */
   private readonly turnsAt = new Map<string, number>()
-  /** The account's other devices as last read, for the briefing; read again at most every few minutes. */
   /** Each Apex's plan as its transcript last read or wrote it (`planLines`); a host restart forgets it, and the plan goes whole once. */
   private readonly planSeen = new Map<string, string>()
+  /** The Threads with a notes folder, read once from the person's data and added to as one is written (`keeperOf`). */
+  private noted?: Set<string>
+  /** The account's other devices as last read, for the briefing; read again at most every few minutes. */
   private devices: KnownDevices = { at: 0, list: [] }
   /** The health every Apex was last listed with, so a turn's end lists them again only when a count moved. */
   private healthSaid = ""
@@ -261,10 +262,10 @@ export class Apexes {
   }
 
   /**
-   * Who keeps notes files (PLAN.md, RULES.md, FIN-RULES.md) for a Thread: a deliberate Apex, and any Thread that has
-   * led a Fin (`led`), from its first one, a Fin that leads Fins of its own included. The person's coordinating Threads
-   * were mostly never made Apexes, and two of the four busiest were Fins themselves (139 and 16 Fins), so without this
-   * they kept no plan or rules between sessions. Undefined for any other Thread.
+   * Who keeps notes files (PLAN.md, RULES.md, FIN-RULES.md) for a Thread: an Apex, which they belong to; and a Thread
+   * that leads Fins and already has some (`led`), since builds before Apexes were only the made ones kept them for any
+   * Thread from its first Fin. What it wrote stays its own, read and kept up, and Make this an Apex adopts them where
+   * they are. A Thread that starts leading now keeps none. Undefined for any other Thread.
    */
   keeperOf(thread: string): { name: string; led: boolean; profile?: ApexProfile } | undefined {
     this.adoptArriving()
@@ -273,7 +274,7 @@ export class Apexes {
     if (!store || !id) return undefined
     const profile = store.apex(id)
     if (profile) return { name: profile.name, led: false, profile }
-    if (this.deps.ledNotes === false || !store.edges().children(id).length) return undefined
+    if (!this.notedThreads().has(id) || !store.edges().children(id).length) return undefined
     const conversation = this.deps.agents()?.conversationFor(id)
     const title = store.thread(id)?.title?.trim() || (conversation ? this.deps.live.session(conversation)?.title?.trim() : undefined)
     const edge = store.edges().of(id)
@@ -604,7 +605,7 @@ export class Apexes {
     const store = this.store()
     const thread = this.threadOf(conversation)
     if (!store || !thread) return { refused: "no-thread", why: "That conversation has no Thread yet." }
-    if (store.edges().of(thread)) return { refused: "not-top-level", why: `This Thread is a ${FIN_WORD}: its ${APEX_WORD} speaks for it. Make that one the ${APEX_WORD}, or move this one out first.` }
+    if (store.edges().of(thread)) return { refused: "not-top-level", why: `This Thread is a ${FIN_WORD}: the Thread that started it speaks for it. Make that one the ${APEX_WORD}, or move this one out first.` }
     const before = store.apex(thread)
     const record = store.thread(ThreadIdSchema.parse(thread))
     const name = (change.name?.trim() || before?.name || record?.title || this.deps.live.session(conversation)?.title || APEX_WORD).slice(0, APEX_NAME_CHARS)
@@ -637,7 +638,7 @@ export class Apexes {
   propose(thread: string, text: string | undefined, why: string | undefined): Extract<ApexActResult, { outcome: "proposed" }> | ApexRefused {
     const store = this.store()
     const profile = store?.apex(thread)
-    if (!store || !profile) return { refused: "not-apex", why: `Only a deliberate ${APEX_WORD} proposes its description.` }
+    if (!store || !profile) return { refused: "not-apex", why: `Only an ${APEX_WORD} proposes its description.` }
     const parts = descriptionParts(text)
     if (!parts) return { refused: "invalid", why: `describe needs description: the whole new text, a first line of at most ${APEX_LINE_CHARS} characters, then Covers: and Not: lines.` }
     const proposed = descriptionText(parts)
@@ -663,7 +664,7 @@ export class Apexes {
   dismissProposal(thread: string): ApexProfileResult {
     const store = this.store()
     const profile = store?.apex(thread)
-    if (!store || !profile) return { refused: "not-apex", why: `This Thread isn't a deliberate ${APEX_WORD}.` }
+    if (!store || !profile) return { refused: "not-apex", why: `This Thread isn't an ${APEX_WORD}.` }
     if (!profile.proposed) return { apex: this.entryOf(profile)! }
     const kept: ApexProfile = { ...profile }
     delete kept.proposed
@@ -678,7 +679,7 @@ export class Apexes {
   demote(thread: string): { released: string[] } | ApexRefused {
     const store = this.store()
     if (!store) return { refused: "unavailable", why: "Apexes need the Thread store, which didn't open on this host." }
-    if (!store.apex(thread)) return { refused: "not-apex", why: `This Thread isn't a deliberate ${APEX_WORD}.` }
+    if (!store.apex(thread)) return { refused: "not-apex", why: `This Thread isn't an ${APEX_WORD}.` }
     const released = store.edges().children(thread).filter((edge) => edge.origin === "attached").flatMap((edge) => (store.releaseEdge(edge.child) ? [edge.child] : []))
     store.dropApex(thread)
     this.deps.agents()?.membersChanged(thread)
@@ -689,7 +690,7 @@ export class Apexes {
 
   update(thread: string, change: ApexChange): ApexProfileResult {
     const conversation = this.deps.agents()?.conversationFor(thread)
-    if (!conversation || !this.store()?.apex(thread)) return { refused: "not-apex", why: `This Thread isn't a deliberate ${APEX_WORD}.` }
+    if (!conversation || !this.store()?.apex(thread)) return { refused: "not-apex", why: `This Thread isn't an ${APEX_WORD}.` }
     return this.promote(conversation, change, "person")
   }
 
@@ -717,7 +718,7 @@ export class Apexes {
     if (!store || !agents) return { refused: "unavailable", why: "Apexes need the Thread store, which didn't open on this host." }
     const apexConversation = agents.conversationFor(apexThread)
     const profile = store.apex(apexThread)
-    const apex = profile ?? (apexConversation && agents.isApex(apexConversation) && !store.edges().of(apexThread) ? (led ?? { name: this.ledName(apexThread, apexConversation) }) : undefined)
+    const apex = profile ?? (apexConversation && agents.leadsFins(apexConversation) && !store.edges().of(apexThread) ? (led ?? { name: this.ledName(apexThread, apexConversation) }) : undefined)
     const apexPlacement = apexConversation ? store.journalPlacement(apexConversation) : undefined
     if (!apex || !apexConversation || !apexPlacement) return { refused: "not-apex", why: `That Thread isn't an ${APEX_WORD} on this device.` }
     const apexFolder = this.folderOf(apexConversation)
@@ -801,9 +802,9 @@ export class Apexes {
     const found = this.findThread(ref)
     const edge = found ? store.edges().of(found.thread) : undefined
     const title = found?.title ?? ref
-    if (!found || !edge) return { refused: "not-fin", why: `“${title}” isn't one of an ${APEX_WORD}'s ${FIN_WORD}s here.` }
-    if (edge.origin === "discovered") return { refused: "in-process", why: `“${title}” runs inside its ${APEX_WORD}'s own session and ends with it; it can't become a Thread of its own.` }
-    if (edge.remote || edge.placed) return { refused: "elsewhere", why: `“${title}” ${edge.remote ? `works for an ${APEX_WORD} on another device` : "runs on another device"}: take it out there.` }
+    if (!found || !edge) return { refused: "not-fin", why: `“${title}” isn't a ${FIN_WORD} here.` }
+    if (edge.origin === "discovered") return { refused: "in-process", why: `“${title}” runs inside the session of the Thread that started it and ends with it; it can't become a Thread of its own.` }
+    if (edge.remote || edge.placed) return { refused: "elsewhere", why: `“${title}” ${edge.remote ? "works for a Thread on another device" : "runs on another device"}: take it out there.` }
     const released = store.releaseEdge(edge.child, ["started", "linked"])
     if (!released) return { refused: "failed", why: `Mako couldn't take “${title}” out. Try again in a moment.` }
     agents.membersChanged(released.parent)
@@ -940,6 +941,16 @@ export class Apexes {
 
   // ── Files ──
 
+  private notedThreads(): Set<string> {
+    if (this.noted) return this.noted
+    try {
+      this.noted = new Set(readdirSync(join(this.deps.userRoot, "apexes")))
+    } catch {
+      this.noted = new Set()
+    }
+    return this.noted
+  }
+
   private folder(thread: string): string {
     return join(this.deps.userRoot, "apexes", ThreadIdSchema.parse(thread))
   }
@@ -964,6 +975,7 @@ export class Apexes {
       return
     }
     mkdirSync(this.folder(thread), { recursive: true })
+    this.noted?.add(thread)
     publishFileSync(path, text, { foreignFolder: true })
   }
 
@@ -1182,7 +1194,7 @@ export class Apexes {
       if (parent && this.profileOf(parent)) lines["apex-fin-role"] = finRole(reading.apex.name)
     }
     else if (read.has("apex-role")) {
-      lines["apex-role"] = `This Thread is no longer a deliberate ${APEX_WORD}: what you were told of being one no longer applies.`
+      lines["apex-role"] = `This Thread is no longer an ${APEX_WORD}: what you were told of being one no longer applies.`
       if (read.has("apex-system")) lines["apex-system"] = `What you were told of the other ${APEX_WORD}es no longer applies.`
     }
     return lines
@@ -1221,19 +1233,14 @@ export class Apexes {
   }
 
   /**
-   * What a Thread that leads Fins reads at a turn's start: its plan (capped), and its plan's gaps; on its first turn with
-   * nothing kept, to write its plan from its Fins before the task. No digest of the person's needs: that's an Apex's.
+   * What a Thread that leads Fins and kept notes reads at a turn's start (`keeperOf`): its plan (capped), and its plan's
+   * gaps. No digest of the person's needs: that's an Apex's.
    */
   private ledTurnLines(conversation: string, thread: string, name: string): string[] {
     const plan = this.plan(thread).text
-    const fresh = planIsEmpty(plan) && !this.apexRules(thread).rules
-    const gaps = fresh ? undefined : planGaps(this.deps.agents()?.roster(conversation) ?? [], plan, this.turnsAt.get(thread))
+    const gaps = planIsEmpty(plan) ? undefined : planGaps(this.deps.agents()?.roster(conversation) ?? [], plan, this.turnsAt.get(thread))
     this.turnsAt.set(thread, this.now())
-    return [
-      ...(fresh ? [LED_FRESH] : []),
-      ...this.planLines(thread, name, plan),
-      ...(gaps ? [gaps] : []),
-    ]
+    return [...this.planLines(thread, name, plan), ...(gaps ? [gaps] : [])]
   }
 
   /**
@@ -1263,9 +1270,13 @@ export class Apexes {
 
   /** What the Overview's context preview shows: every layer as this Apex reads it, or as one of its Fins does. */
   rules(thread: string, as: "apex" | "fin"): ApexRulesReading | ApexRefused {
-    const role = this.deps.roleRules?.(as)
     const store = this.store()
     const profile = this.keeperOf(thread)
+    const takes: RoleRules[] = as === "fin" ? ["forFins"] : profile?.profile ? ["forLeads", "forApexes"] : ["forLeads"]
+    const roles = takes.flatMap((role) => {
+      const text = this.deps.roleRules?.(role)
+      return text ? [{ role, text }] : []
+    })
     const conversation = this.deps.agents()?.conversationFor(thread)
     if (!store || !profile || !conversation) return { refused: "not-apex", why: `This Thread keeps no plan or rules on this device.` }
     const { reading: whole, folder } = this.reading(conversation)
@@ -1281,7 +1292,7 @@ export class Apexes {
       apex: own.rules ?? "",
       "apex-fins": own.finRules ?? "",
     } satisfies ApexRulesReading["texts"]
-    return { as, parts: ruleParts(read), budget: RULES_BUDGET_CHARS, texts, ...(folder && { folder, folderName: basename(folder) }), memories: [...reading.memories], ...(role && { role }) }
+    return { as, parts: ruleParts(read), budget: RULES_BUDGET_CHARS, texts, ...(folder && { folder, folderName: basename(folder) }), memories: [...reading.memories], ...(roles.length && { roles }) }
   }
 
   /** One layer's words, from the Overview or Settings: the person's own layers by folder, an Apex's two by its Thread. */
@@ -1448,7 +1459,7 @@ export class Apexes {
     const store = this.store()!
     switch (input.action) {
       case "create": {
-        if (by === "agent" && store.edges().of(own.thread)) return { refused: "not-top-level", why: `A ${FIN_WORD} works for its ${APEX_WORD}: tell it the person wants a new ${APEX_WORD}, and it makes one.` }
+        if (by === "agent" && store.edges().of(own.thread)) return { refused: "not-top-level", why: `A ${FIN_WORD} works for its lead: tell it the person wants a new ${APEX_WORD}, and it makes one.` }
         const session = this.deps.live.session(own.conversation)
         const cwd = input.folder ?? session?.cwd
         if (!cwd || !input.name) return { refused: "invalid", why: `create needs a name${cwd ? "" : " and a folder"}.` }
@@ -1514,7 +1525,7 @@ export class Apexes {
         return got
       }
       case "gather": {
-        if (!store.apex(own.thread)) return { refused: "not-apex", why: `Only a deliberate ${APEX_WORD} gathers Threads: promote this one first, or the person moves them from a Thread's menu.` }
+        if (!store.apex(own.thread)) return { refused: "not-apex", why: `Only an ${APEX_WORD} gathers Threads: promote this one first, or the person moves them from a Thread's menu.` }
         const gathered = await this.gather(own.thread, input.threads ?? [], input.confirm === true, by)
         if ("refused" in gathered) return gathered
         return { outcome: "gathered", moved: gathered.moved, stayed: gathered.stayed, next: AFTER_APEX.gathered }
@@ -1675,17 +1686,14 @@ function accessWords(tier: AccessTier): string {
 }
 
 /**
- * How the notes files are kept, for a deliberate Apex and a Thread that leads Fins alike. A correction lands in one
- * place: on a real model, "add it under Learned" alone left the same rule written both above and under it.
+ * How the notes files are kept, for an Apex and a Thread that kept notes before only Apexes did alike. A correction
+ * lands in one place: on a real model, "add it under Learned" alone left the same rule written both above and under it.
  */
 const NOTES_FILES = `Your files are your memory across turns and sessions; keep them true in the turn things change. PLAN.md is what you're doing, waiting on and decided: update it before ending any turn where that changed, and keep it short (drop finished Now items; move Decided items older than two weeks into RULES.md if they still apply, else delete them). RULES.md is how you work this area: the person's lasting instructions (apex rules_write, layer apex). FIN-RULES.md is what your ${FIN_WORD}s follow: write it when a ${FIN_WORD}'s mistake would repeat (layer fins). When the person corrects you, write it once, in the same turn, as one dated line under "## Learned" in RULES.md, never also as a rule above it; when it repeats or overlaps a rule already there, rewrite that rule with apex rules_edit instead of adding another.`
 
-/** A Thread that leads Fins, at the start of each turn until it has written its plan or rules. */
-export const LED_FRESH = `You lead ${FIN_WORD}s now, so Mako keeps a plan and rules for this Thread; both are empty. Before the task, write your plan (apex plan_write): Now with each ${FIN_WORD} at work as "- [ ] fin:<name> what it does" (agents_list has them), what waits on the person under Waiting on you, and what's decided; and the person's lasting instructions into your rules (apex rules_write, layer apex). Then do the task.`
-
-/** What a Thread that leads Fins, not a deliberate Apex, is told of its notes files, once and again only if it changes. */
+/** What a Thread that leads Fins and kept notes, not an Apex, is told of them (`keeperOf`), once and again only if it changes. */
 export function ledRole(name: string): string {
-  return `You lead ${FIN_WORD}s, so Mako keeps notes files for ${name} as it does for an ${APEX_WORD}: read them with apex plan and apex rules, write them with plan_write, plan_edit, plan_check, rules_write and rules_edit. ${NOTES_FILES}`
+  return `You lead ${FIN_WORD}s, and ${name} kept notes files from before: read them with apex plan and apex rules, write them with plan_write, plan_edit, plan_check, rules_write and rules_edit. If the person makes this Thread an ${APEX_WORD}, they become its own. ${NOTES_FILES}`
 }
 
 /** What a deliberate Apex is to itself, said once and again only if it changes: how it works, what it remembers, when it speaks. */
@@ -1722,7 +1730,7 @@ export function apexSystem(peers: readonly Peer[], devices: readonly PlaceDevice
   return [
     peers.length
       ? `The person's other ${APEX_WORD}es (agents_list scope apexes has what each covers and doesn't): ${named.join("; ")}${more}. Work that's theirs goes to them with agents_send kind handoff, everything they need in one message; a question only they can answer, kind ask; news that changes their work, kind fyi, which wakes nobody.`
-      : `You're the person's only ${APEX_WORD} here.`,
+      : `The person has no other ${APEX_WORD}es yet.`,
     devices.length
       ? `Their other devices: ${devices.map((device) => (device.platform ? `${device.name} (${device.platform})` : device.name)).join(", ")}. To look at one, record or briefly drive something there, run a command, move files or folders, or reach a service on its network, call js on mako-computer with control.device("<name>") yourself (control.devices() lists them; looking needs no more access, acting needs full access). Its error says whether anything ran: when it says that isn't known, look (observe, status) before repeating it. Start a ${FIN_WORD} there with agents_start place: device:<name> only for work that runs on its own, such as a build or a suite.`
       : undefined,

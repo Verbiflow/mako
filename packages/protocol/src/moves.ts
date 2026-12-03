@@ -56,11 +56,11 @@ export function treeCut(place: TreePlace, carries = false): TreeCut | undefined 
  * `device`, its name.
  */
 export function treeCutWords(cut: TreeCut, device?: string): string {
-  // A device's name and an Apex's title are the person's own words: only Mako's sentence takes the computer's.
+  // A device's name and a Thread's title are the person's own words: only Mako's sentence takes the computer's.
   const here = device ?? localWords("this Mac")
   if (cut.kind === "fin") {
-    if (cut.away) return `This Thread is a Fin of an Apex on another device. Its reports reach its Apex from ${here}, so it stays ${device ? "there" : "here"}.`
-    return `This Thread is ${cut.apex ? `one of "${cut.apex}"'s Fins` : "a Fin"}. It reports to its Apex on ${here}, so it stays where its Apex is.`
+    if (cut.away) return `This Thread is a Fin of a Thread on another device. Its reports reach that Thread from ${here}, so it stays ${device ? "there" : "here"}.`
+    return `This Thread is ${cut.apex ? `one of "${cut.apex}"'s Fins` : "a Fin"}. It reports to the Thread that started it on ${here}, so it stays where that Thread is.`
   }
   // Fins that work elsewhere go with it; only those whose reports reach it here keep it.
   const others = cut.elsewhere ? ` Its ${cut.elsewhere === 1 ? "Fin" : `${cut.elsewhere} Fins`} elsewhere would go with it.` : ""

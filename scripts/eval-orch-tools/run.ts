@@ -200,7 +200,7 @@ try {
         assert.ok(text.includes("agents_list with scope shiver"), `${harness} ${orchCase.id}: the request carries the Fin's brief`)
       else if (orchCase.setup.children?.length) {
         assert.ok(text.includes("agents_send"), `${harness} ${orchCase.id}: the request names agents_send`)
-        assert.ok(text.includes("You're this Thread's Apex") && orchCase.setup.children.every((child) => text.includes(`fin:${child.name}`)), `${harness} ${orchCase.id}: the request carries the front-door note`)
+        assert.ok(text.includes("You lead these Fins") && orchCase.setup.children.every((child) => text.includes(`fin:${child.name}`)), `${harness} ${orchCase.id}: the request carries the front-door note`)
       }
       bodies++
       bytes += text.length

@@ -1,5 +1,5 @@
 import { use, useState } from "react"
-import { finsWord } from "@mako/host/contracts/agents"
+import { finsWord, STARTED_IT } from "@mako/host/contracts/agents"
 import { XIcon } from "lucide-react"
 import { LiveMark } from "@/components/ui/live-mark"
 import { ApexMark } from "@/components/ui/apex-mark"
@@ -24,12 +24,12 @@ export function FinOfApexNote({ conversation }: { conversation: string }) {
   if (addressee)
     return (
       <div data-child-note="direct" data-addressee={addressee.name} className="mx-auto flex w-full max-w-content min-w-0 items-center gap-1.5 px-4 pt-2 text-label text-faint">
-        <span title={`Straight to ${addressee.title}; ${title ?? "the Thread that started it"} sees what you said`} className="flex h-7 min-w-0 shrink items-center gap-1.5 bg-raised pr-0.5 pl-2.5 text-label text-foreground">
+        <span title={`Straight to ${addressee.title}; ${title ?? STARTED_IT} sees what you said`} className="flex h-7 min-w-0 shrink items-center gap-1.5 bg-raised pr-0.5 pl-2.5 text-label text-foreground">
           <LiveMark kind="fin" state="idle" size={16} cut="var(--raised)" className="live-mark-still">
             <WebHarnessIcon harness={addressee.provider} />
           </LiveMark>
           <span className="min-w-0 truncate">To {addressee.title}</span>
-          <button type="button" aria-label={`Write to ${title ?? "the Thread that started it"} instead`} onClick={() => unaddress(conversation)} className="pressable flex size-6 shrink-0 items-center justify-center text-faint">
+          <button type="button" aria-label={`Write to ${title ?? STARTED_IT} instead`} onClick={() => unaddress(conversation)} className="pressable flex size-6 shrink-0 items-center justify-center text-faint">
             <XIcon className="size-3" />
           </button>
         </span>

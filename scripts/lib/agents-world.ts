@@ -47,6 +47,8 @@ class WithoutRoomWatch extends HostJobs {
 
 /** The six harnesses, as an Apex or a child runs on them here: each a scripted driver, two of them steering at the next step as Claude's and OpenCode's do. */
 export const HARNESSES = ["claude", "codex", "cursor", "grok", "opencode", "devin"] as const
+/** Every harness a Thread here can start a Fin on: the six, and Antigravity, which per-harness cases don't run on. */
+const STARTABLE = [...HARNESSES, "antigravity"] as const
 /**
  * The harnesses a test's per-harness cases run on: all six, or those `MAKO_TEST_HARNESSES` names (comma-separated), so
  * CI can spread one test's harnesses over several shards. A test still pairs harnesses from all six.
@@ -119,8 +121,6 @@ export interface WorldOptions {
    * so a script written for one turn per Fin keeps its subject.
    */
   reportAsks?: boolean
-  /** Whether a Thread that leads Fins keeps notes files (`ApexesDeps.ledNotes`). Off unless true, so a turn's words are what each test reads. */
-  ledNotes?: boolean
   /** Scripted native facts, never a provider/model call. Ordinary fixtures represent a killed, unfinished run. */
   nativeTurn?: NativeTurnReader | false
   nativeInspection?: Extract<ProviderLiveDriver["resume"], { kind: "native" }>["inspect"]
@@ -364,7 +364,7 @@ export class AgentsWorld {
     this.store = new ThreadStore(join(this.root, "threads.sqlite"), { now: () => Date.now() })
     this.jobs = this.options.noRoomWatch ? new WithoutRoomWatch() : new HostJobs()
     const admission = this.options.accounts ? this.admission() : undefined
-    const drivers = new Map<string, AdmittedLiveDriver>(HARNESSES.map((harness) => {
+    const drivers = new Map<string, AdmittedLiveDriver>(STARTABLE.map((harness) => {
       const driver = this.options.real?.[harness] ?? this.driver(harness)
       return [harness, admission ? withExecutionAdmission(driver, admission) : driver]
     }))
@@ -429,12 +429,12 @@ export class AgentsWorld {
         // As `mako:live-start` does: a Fin's worktree and profile are prepared, then a stopped one writes no edge. Each
         // host starts on its own conversations: a start the last one left preparing never reaches the next host's.
         await this.options.preparing?.(options)
-        if (options.parent && !options.resume && !agents.startWanted(options.parent.op)) throw new Error("Its Apex stopped it before it started.")
+        if (options.parent && !options.resume && !agents.startWanted(options.parent.op)) throw new Error("The Thread that started it stopped it before it started.")
         // Parsed as the host parses it, so what a schema drops never reaches the start here either.
         await live.start(...this.inputs.of("mako:live-start").parse([harness, cwd, options]))
         await this.options.replying?.(options)
       },
-      harnesses: () => HARNESSES,
+      harnesses: () => STARTABLE,
       runs: () => this.options.catalog !== undefined,
       harnessLabel: (harness) => harness[0]!.toUpperCase() + harness.slice(1),
       modes: (harness) => drivers.get(harness)?.modes,
@@ -516,7 +516,6 @@ export class AgentsWorld {
         await live.start(harness, cwd, options)
       },
       archived: (conversation) => this.archived.has(conversation),
-      ledNotes: this.options.ledNotes === true,
       userRoot: join(this.root, "user"),
       emit: (event) => this.events.push(event),
     })

@@ -67,7 +67,7 @@ function prompt(orchCase: OrchCase, primer: boolean, note: boolean): string {
   const asked = turnText(orchCase)
   const body = prior.length ? `Earlier in this Thread:\n${prior.join("\n")}\n\n${asked}` : asked
   if (!primer || !note) return body
-  const blocks = primerText({ role: orchCase.setup.role === "apex" ? "apex" : "thread", noRecipe: orchCase.setup.thread?.recipe === "none", computer: true })
+  const blocks = primerText({ role: orchCase.setup.role === "apex" ? "lead" : "thread", noRecipe: orchCase.setup.thread?.recipe === "none", computer: true })
   return `${blocks}\n\n${body}`
 }
 
@@ -112,7 +112,7 @@ export async function liveSample(input: {
       conversationId: id, emit, ...mode && { modeId: mode }, ...input.model && { tuning: { model: input.model } },
       conversationTools: grant, primer, ...input.inProcessMako === false && { inProcessMako: false },
       mcpSnapshot: async () => ({ cwd: project, generatedAt: Date.now(), servers: [], providers: [] }),
-      ...routing === "on" && { nativeRouting: () => ({ role: orchCase.setup.role === "apex" ? "apex" as const : "thread" as const }), nativeCalls: () => caseCallThread(orchCase, project) },
+      ...routing === "on" && { nativeRouting: () => ({ role: orchCase.setup.role === "apex" ? "lead" as const : "thread" as const }), nativeCalls: () => caseCallThread(orchCase, project) },
     }, { env }))
     await driver.prompt(id, prompt(orchCase, primer, !driver.makoInstructions), [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
     const seconds = input.turnSeconds ?? 180

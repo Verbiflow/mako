@@ -23,7 +23,7 @@ async function until(what: string, done: () => boolean, timeoutMs = 20_000): Pro
   }
 }
 
-const REMINDER = "You haven't answered your Apex's message"
+const REMINDER = "You haven't answered your lead's message"
 const ASK = "What's the status of #12?"
 const waiting = { kind: "pull-request" as const, ref: "acme/app#12", until: "checks" as const }
 

@@ -57,10 +57,10 @@ export function FinRules({ order, profiles }: { order: readonly string[]; profil
   return (
     <section className="flex flex-col gap-3" aria-label="Your rules for Fins">
       <div>
-        <h3 className="text-ui font-medium">How your Apex picks</h3>
+        <h3 className="text-ui font-medium">How Fins are picked</h3>
         <p className="mt-0.5 text-label text-muted-foreground">
-          Rules in your own words, top first. When an Apex starts a Fin, it follows the first one that fits and names it on
-          the Fin. A harness or model you name in chat still wins.
+          Rules in your own words, top first. When a Thread starts a Fin, it follows the first one that fits and names it
+          on the Fin. A harness or model you name in chat still wins.
         </p>
       </div>
       <div role="list" className="flex flex-col gap-px">
@@ -137,7 +137,7 @@ export function FinRules({ order, profiles }: { order: readonly string[]; profil
             onClick={() => setPreview((open) => !open)}
             className="pressable ml-auto flex h-7 items-center gap-1 px-2 text-label text-faint transition-colors duration-150 hover:text-muted-foreground"
           >
-            What your Apex reads
+            What a Thread reads
             <ChevronDownIcon className={cn("size-3 transition-transform duration-150", preview && "rotate-180")} />
           </button>
         ) : null}
@@ -278,7 +278,7 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUs
       <MenuTrigger asChild>
         <button
           type="button"
-          aria-label={target ? `Goes to ${harnessLabel(target.harness)}${words ? `, ${finTuningLine(words)}` : ""}` : "Goes to the Apex's own harness"}
+          aria-label={target ? `Goes to ${harnessLabel(target.harness)}${words ? `, ${finTuningLine(words)}` : ""}` : "Goes to the harness of the Thread that starts it"}
           className={cn(
             "pressable flex h-7 max-w-[18rem] min-w-0 items-center gap-1.5 px-2 text-ui font-medium text-foreground/85",
             "[transition:transform_var(--duration-press)_var(--ease-out),background-color_120ms_ease]",

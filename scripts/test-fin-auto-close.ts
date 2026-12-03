@@ -293,7 +293,7 @@ try {
     await until("the late Fin's result to be held in its Apex's queue", () => waits()?.wake?.since !== undefined)
     assert.equal(waits()!.status, "held")
     await staysOpen("a result held for the Fins still at work", f, "late")
-    assert.equal(f.world.agents.keptOpenBy(late.child), "its Apex hasn't taken its result")
+    assert.equal(f.world.agents.keptOpenBy(late.child), "its lead hasn't taken its result")
     assert.deepEqual(f.state("late"), { kind: "ended", outcome: "done" }, "it reads as done meanwhile")
     release()
     await f.world.settle(400)

@@ -110,7 +110,7 @@ async function check() {
   await settle()
   await until("[...document.querySelectorAll('[data-shiver] [data-shiver-row]')].some((node) => node.innerText.includes('Pull to refresh'))", "the Apex's decision's row")
   const lead = await evaluate("(() => { const node = [...document.querySelectorAll('[data-shiver] [data-shiver-row]')].find((each) => each.innerText.includes('Pull to refresh')); return { group: node.dataset.childGroup, text: node.innerText.replace(/\\s+/g, ' ') } })()")
-  assert.ok(lead.text.includes("Asking its Apex: Ship the cached list or the fresh read on pull?"), `the Apex's decision reads as asking it: ${lead.text}`)
+  assert.ok(lead.text.includes("Asks the Thread that started it: Ship the cached list or the fresh read on pull?"), `the Apex's decision reads as asking it: ${lead.text}`)
   assert.equal(lead.group, "done", "and stands under done")
   const fold = await evaluate("(() => { const node = document.querySelector('[data-shiver-settled]'); return node ? { state: node.dataset.shiverSettled, text: node.innerText.replace(/\\s+/g, ' ').trim() } : null })()")
   console.log("FOLD", JSON.stringify(fold))

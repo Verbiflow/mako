@@ -10,7 +10,7 @@ import { runPlace } from "@mako/host/contracts/account-devices"
 import { CLOUD_WHERE } from "@/state/cloud-moves"
 import { acp, acpStore, activeAcp, useAcp } from "@/state/acp"
 import { followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
-import { FIN_WORD } from "@mako/host/contracts/agents"
+import { FIN_WORD, STARTED_IT } from "@mako/host/contracts/agents"
 import { backToApex, childConversation, apexConversation, threadChildren, unaddress, useAddressee, useApexView, useThreadChildren, type FinInApex } from "@/state/apex-fins"
 import { useOnScreen } from "@/state/thread-sessions"
 import { localWords } from "@mako/protocol/computer-words"
@@ -96,13 +96,13 @@ export function ChildComposerNote() {
   if (addressee && conversation)
     return (
       <div data-child-note="direct" data-addressee={addressee.name} className="flex min-w-0 items-center gap-1.5 px-4 pt-2.5 text-label text-faint">
-        <span title={`Straight to ${addressee.title}, with no turn of ${apexTitle ?? "the Thread that started it"}; it sees what you said`} className="flex h-6 min-w-0 shrink items-center gap-1.5 bg-fill-hover pr-0.5 pl-2 text-ui text-foreground">
+        <span title={`Straight to ${addressee.title}, with no turn of ${apexTitle ?? STARTED_IT}; it sees what you said`} className="flex h-6 min-w-0 shrink items-center gap-1.5 bg-fill-hover pr-0.5 pl-2 text-ui text-foreground">
           <StillMark harness={addressee.provider} size={16} cut="var(--fill-hover)" />
           <span className="min-w-0 truncate">To {addressee.title}</span>
           <button
             type="button"
-            aria-label={`Write to ${apexTitle ?? "the Thread that started it"} instead`}
-            title={`Write to ${apexTitle ?? "the Thread that started it"} instead`}
+            aria-label={`Write to ${apexTitle ?? STARTED_IT} instead`}
+            title={`Write to ${apexTitle ?? STARTED_IT} instead`}
             onClick={() => unaddress(conversation)}
             className="pressable flex size-5 shrink-0 items-center justify-center text-faint hover:text-foreground"
           >
