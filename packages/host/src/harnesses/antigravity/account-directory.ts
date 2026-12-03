@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs"
 import { lstat, mkdir, readdir, readlink, rename, rmdir, symlink, unlink } from "node:fs/promises"
 import { join } from "node:path"
 import { AGY_CLI_DATA } from "@mako/sessions"
@@ -17,8 +18,6 @@ import { errorMessage } from "../../base/error-message.js"
  */
 export const AGY_SHARED_ENTRIES = ["conversations", "brain", "annotations", "implicit"] as const
 
-const missing = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT"
-
 /**
  * Makes `directory` (an app data dir's name under `gemini`, the `.gemini` folder) an account's own folder whose
  * conversation entries are the shared store's. Run before every launch on it, so it holds whatever it found: a folder an
@@ -35,10 +34,12 @@ export async function ensureAgyAccountDirectory(gemini: string, directory: strin
     const target = join(shared, entry)
     const at = join(own, entry)
     await mkdir(target, { recursive: true })
-    const found = await lstat(at).catch((error: unknown) => {
-      if (missing(error)) return null
-      throw error
-    })
+    let found: Stats | null = null
+    try {
+      found = await lstat(at)
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
+    }
     if (found?.isSymbolicLink()) {
       if (await readlink(at) === target) continue
       await unlink(at)
@@ -54,10 +55,12 @@ export async function ensureAgyAccountDirectory(gemini: string, directory: strin
       hostWarn("antigravity", "an account's folder holds a file where its conversations go; it is left as it is", { directory, entry })
       continue
     }
-    await symlink(target, at).catch((error: unknown) => {
+    try {
+      await symlink(target, at)
+    } catch (error) {
       // Another launch made it meanwhile: the same link.
       if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
-    })
+    }
   }
 }
 

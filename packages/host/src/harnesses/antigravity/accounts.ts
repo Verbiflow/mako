@@ -89,8 +89,12 @@ async function signInUsage(root: AccountRoot, name: string, env: NodeJS.ProcessE
     env: { ...env, HOME: home, GEMINI_HOME: join(home, ".gemini"), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
     async done() {
       const after = await lstat(placed).catch(() => null)
-      if (after && !after.isSymbolicLink())
-        await rename(placed, own).catch((error: unknown) => hostWarn("antigravity", "a sign-in agy refreshed while reading usage wasn't kept", { error: errorMessage({ error }) }))
+      if (!after || after.isSymbolicLink()) return
+      try {
+        await rename(placed, own)
+      } catch (error) {
+        hostWarn("antigravity", "a sign-in agy refreshed while reading usage wasn't kept", { error: errorMessage({ error }) })
+      }
     },
   }
 }

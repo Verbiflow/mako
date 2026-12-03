@@ -68,6 +68,7 @@ async function agyAcp(agy: string, env: NodeJS.ProcessEnv, cwd: string) {
     let message: unknown
     try { message = JSON.parse(line) } catch { return }
     const request = Request.safeParse(message).data
+    // SAFETY: a parsed JSON-RPC request is an object: `Request` took it as one.
     if (request && !("result" in (message as object))) return void send({ id: request.id, error: { code: -32601, message: "This proof answers no request" } })
     const response = Response.safeParse(message).data
     const waiting = response && pending.get(response.id)
@@ -127,6 +128,7 @@ try {
     })
   })
   await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve))
+  // SAFETY: a server listening on a TCP port reports an `AddressInfo`.
   const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
 
   const base: NodeJS.ProcessEnv = {
