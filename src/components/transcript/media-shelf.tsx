@@ -5,7 +5,6 @@ import { visualAsset, type MediaSize } from "@/components/viewer/media-tile-layo
 import { mediaAttachment, mediaSize } from "@/lib/media-shelf"
 import { mediaCheck, useMediaAnswers } from "@/state/turn-media"
 import { TranscriptAttachments } from "./attachment-collection"
-import { ShownVersion } from "./shown-version"
 import { useVisible } from "./use-visible"
 
 /**
@@ -29,7 +28,6 @@ export const TurnMedia = memo(function TurnMedia({ media, shown }: { media: read
     const title = shown && !drawn.some((each) => each.caption) ? media.find((candidate) => candidate.title)?.title : undefined
     return drawnGroups(drawn, title)
   }, [media, answers, shown])
-  const named = shown ? media.find((candidate) => candidate.name) : undefined
   return (
     // Its label is for a screen reader only: on screen it reads as part of the answer.
     <div ref={ref} role="group" aria-label={shown ? "Shown by the agent" : "Made in this turn"} data-turn-media={shown ? "shown" : "made"} className="flex flex-col gap-4 empty:-mt-4 [&_[data-asset-collection]]:my-0 [&_[data-inline-file-preview]]:my-0">
@@ -43,7 +41,6 @@ export const TurnMedia = memo(function TurnMedia({ media, shown }: { media: read
           open
         />
       ))}
-      {named?.name && groups.length ? <ShownVersion name={named.name} call={named.callId} /> : null}
     </div>
   )
 }, (before, after) => before.shown === after.shown && sameMedia(before.media, after.media))
@@ -58,7 +55,6 @@ function sameMedia(before: readonly MediaCandidate[], after: readonly MediaCandi
     const other = after[index]!
     return candidate.key === other.key && candidate.callId === other.callId && candidate.evidence === other.evidence && candidate.digest === other.digest
       && candidate.caption === other.caption && candidate.title === other.title && candidate.attachment === other.attachment
-      && candidate.name === other.name && candidate.version === other.version
       && candidate.startedAt === other.startedAt && candidate.endedAt === other.endedAt
   }))
 }

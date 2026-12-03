@@ -81,29 +81,7 @@ const show = (id: string, title: string | undefined, shown: { path: string; capt
   details: [{ type: "media", via: "show", ...title && { title }, files: shown }],
 })
 
-/** A `show` under a name, as the host states it: the version it counted by the Thread. */
-const named = (id: string, name: string, version: number, path: string, caption: string): Entry => ({
-  type: "tool", id, name: "mcp__mako__show", status: "completed", at: at(1), endedAt: at(1),
-  input: JSON.stringify({ name, files: [{ path, caption }] }), output: `Shown to the person in your reply as ${name} v${version}: ${path.split("/").at(-1)}.`,
-  details: [{ type: "media", via: "show", name, version, files: [{ path, caption }] }],
-})
-
 const scenes = new Map<string, Entry[]>(Object.entries({
-  // A page shown again as it changes, under one name: each card says its version, and the earlier ones link the newest.
-  versions: [
-    prompt("Chart signups by week and show me."),
-    write("write-v1", `${project}/reports/signups.html`),
-    named("show-v1", "Signups report", 1, `${project}/reports/signups.html`, "Signups by week, first draft"),
-    answer("Signups climbed most weeks, with a dip in week six."),
-    { type: "user", id: "p-v2", text: "Add the checkout numbers beside it.", at: at(30) },
-    write("write-v2", `${project}/reports/report.html`),
-    named("show-v2", "Signups report", 2, `${project}/reports/report.html`, "With checkout performance beside signups"),
-    { type: "text", id: "t-v2", text: "Checkout's paint time halved in the same weeks signups rose.", at: at(2), model: "claude-opus-5-5" },
-    { type: "user", id: "p-v3", text: "Make the chart smaller and put it last.", at: at(30) },
-    write("write-v3", `${project}/charts/tide-chart.svg`),
-    named("show-v3", "Signups report", 3, `${project}/charts/tide-chart.svg`, "The compact chart"),
-    { type: "text", id: "t-v3", text: "Smaller, and last on the page.", at: at(2), model: "claude-opus-5-5" },
-  ],
   // A conversation as people have it: a turn that makes a page and a screenshot without citing either, one that shows one with `show`, one that embeds one in its words.
   conversation: [
     prompt("Compare checkout performance before and after lazy-loading the payment form, and capture the dashboard while you're at it."),

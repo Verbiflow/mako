@@ -42,7 +42,6 @@ import { pointAt, SCRIPTED_GETS, shellCall } from "./scripted-harness-env.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 import { pinnedProof } from "./lib/pinned-proof.ts"
-import { makoToolCalls } from "./lib/mako-tool-calls.ts"
 
 const args = process.argv.slice(2)
 const evidenceAt = args.indexOf("--evidence")
@@ -112,9 +111,22 @@ interface Run {
   failures: string[]
 }
 
-/** The model's calls that reach Mako's probe (`makoToolCalls`). */
+/**
+ * The model's calls that reach Mako's probe, as each harness offers MCP tools: Claude Code defers them behind
+ * ToolSearch; Codex's gpt-6 models and OpenCode 2.4 call them from code; Grok calls one by its `server__tool` name;
+ * Devin through `mcp_call_tool`; agy by `mcp_<server>_<tool>`, with the `toolSummary` it adds to every tool.
+ */
 function probeSteps(harness: string): NonNullable<ScriptedReply["call"]>[] {
-  return makoToolCalls(harness, PROBE, {}, "call_probe")
+  const id = "call_probe"
+  switch (harness) {
+    case "claude": return [{ id: "call_search", name: "ToolSearch", arguments: { query: `select:mcp__mako__${PROBE}`, max_results: 1 } }, { id, name: `mcp__mako__${PROBE}`, arguments: {} }]
+    case "codex": return [{ id, name: "exec", input: `text(JSON.stringify(await tools.mcp__mako__${PROBE}({})))` }]
+    case "opencode": return [{ id, name: "execute", arguments: { code: `return await tools.mako.${PROBE}()` } }]
+    case "grok": return [{ id, name: `mako__${PROBE}`, arguments: {} }]
+    case "devin": return [{ id, name: "mcp_call_tool", arguments: { server_name: "mako", tool_name: PROBE, arguments: {} } }]
+    case "antigravity": return [{ id, name: `mcp_mako_${PROBE}`, arguments: { toolSummary: "Mako's probe" } }]
+    default: throw new Error(`no probe call for ${harness}`)
+  }
 }
 
 let probeCalls = 0

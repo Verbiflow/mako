@@ -31,7 +31,7 @@ if (process.versions.electron) {
     ...process.env,
     MAKO_MEDIA_SHOTS: out,
     MAKO_MEDIA_URL: `http://127.0.0.1:${port}/scripts/media-shelf-browser.html`,
-    MAKO_MEDIA_SCENES: option("--scenes") ?? "conversation,uncited,mixed,html,tall,show,versions,recording",
+    MAKO_MEDIA_SCENES: option("--scenes") ?? "conversation,uncited,mixed,html,tall,show,recording",
     MAKO_MEDIA_THEMES: option("--themes") ?? "dark,light",
     MAKO_MEDIA_HOVER: option("--hover") ?? "",
     MAKO_MEDIA_WIDTH: option("--width") ?? "860",

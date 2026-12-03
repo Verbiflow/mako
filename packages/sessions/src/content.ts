@@ -90,9 +90,6 @@ export const ToolDetailSchema = z.lazy(() => z.discriminatedUnion("type", [
     type: z.literal("media"),
     via: z.enum(["show", "produced"]),
     title: z.string().max(200).optional(),
-    /** The name `show` showed them under, and which version of it they are (`SHOW_NAME_CHARS`). */
-    name: z.string().max(80).optional(),
-    version: z.number().int().positive().optional(),
     files: z.array(z.object({
       path: z.string().min(2).regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/),
       caption: z.string().max(500).optional(),
