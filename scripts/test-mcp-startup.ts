@@ -12,7 +12,7 @@ const nativeStores = new NativeStores(false)
 
 const providerHost = createHarnessHost(detachedHarnessContext(nativeStores))
 
-// A provider CLI's MCP listing merges with Mako's managed definitions.
+// A provider CLI's MCP listing is read into the registry at startup.
 const root = await mkdtemp(join(tmpdir(), "mako-mcp-startup-"))
 await writeFile(
   join(root, "fixture-provider"),

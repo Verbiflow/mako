@@ -105,6 +105,7 @@ import {
   MODELS,
   SKILLS,
   TREE,
+  mockMcpListChange,
   sessions,
 } from "./mock-fixtures"
 import {
@@ -2020,6 +2021,10 @@ export function installMockBridge() {
       summary: `Add server to ${target.provider}`,
     }),
     applyMcpSync: async () => MCP,
+    changeMcpList: async (change) => {
+      MCP.servers = mockMcpListChange(MCP.servers, change)
+      return MCP
+    },
     discoverSkills: async () => SKILLS,
     resolveSkillReferences: async (names, harness) =>
       names.map((name) => {

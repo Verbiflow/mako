@@ -2816,6 +2816,21 @@ const inputs = {
     ]),
   "mako:mako-footprint": () => z.tuple([]),
   "mako:mcp-discover": () => z.tuple([]),
+  "mako:mcp-list-change": () =>
+    z.tuple([
+      z.discriminatedUnion("action", [
+        z.object({
+          action: z.literal("put"),
+          server: z.union([
+            z.object({ name: z.string(), enabled: z.boolean(), transport: z.literal("stdio"), command: z.string(), args: z.array(z.string()) }),
+            z.object({ name: z.string(), enabled: z.boolean(), transport: z.union([z.literal("http"), z.literal("sse")]), url: z.string() }),
+          ]),
+          replaces: z.string().optional(),
+        }),
+        z.object({ action: z.literal("enable"), name: z.string(), enabled: z.boolean() }),
+        z.object({ action: z.literal("remove"), name: z.string() }),
+      ]),
+    ]),
   "mako:mcp-sign-in": () => z.tuple([z.string(), z.string()]),
   "mako:mcp-sign-ins": () => z.tuple([]),
   "mako:mcp-sync-apply": () =>
@@ -4419,6 +4434,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:machines-act", "conversations"],
   ["mako:mako-footprint", "usage"],
   ["mako:mcp-discover", "tools"],
+  ["mako:mcp-list-change", "tools"],
   ["mako:mcp-sign-in", "tools"],
   ["mako:mcp-sign-ins", "tools"],
   ["mako:mcp-sync-apply", "tools"],
