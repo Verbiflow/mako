@@ -196,10 +196,14 @@ try {
 
   const a = await turn(olderEnv, "A")
   note(true, `the older build runs session A (${a})`)
-  const list = Object.entries(LISTS).find(([name]) => name === harness)?.[1]
+  let list = Object.entries(LISTS).find(([name]) => name === harness)?.[1]
   if (list) {
     const out = await list(olderEnv, project).catch((error: Error) => `ERROR ${error.message}`)
-    note(out.includes(a), `before the newer build runs, the older lists A: ${brief(out)}`)
+    // An older build with no such listing (OpenCode 2.2.2's has no JSON) says nothing about the newer one's store.
+    if (out.startsWith("ERROR")) {
+      note(null, `the older build lists nothing this way, before the newer ran too: ${brief(out)}`)
+      list = undefined
+    } else note(out.includes(a), `before the newer build runs, the older lists A: ${brief(out)}`)
   }
   const before = await schema()
   const b = await turn(newerEnv, "B").catch((error: Error) => { note(false, `the newer build runs session B: ${error.message.slice(0, 400)}`); return "" })

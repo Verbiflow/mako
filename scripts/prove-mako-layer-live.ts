@@ -32,6 +32,7 @@ import { admitted } from "./fixtures/admitted-start.ts"
 import { sealedDrivers } from "./fixtures/sealed-drivers.ts"
 import { sandboxed, type Sandbox } from "./harness-sandbox.ts"
 import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
+import { scriptedGemini } from "./scripted-gemini.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 

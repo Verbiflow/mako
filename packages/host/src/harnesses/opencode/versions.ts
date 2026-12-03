@@ -16,8 +16,8 @@ export const OPENCODE_VERSIONS = {
   tested: "2.4.3",
   interchangeable: {
     from: "2.2.2",
-    through: "2.4.3",
-    how: "scripts/measure-cross-version.ts on 2026-12-02: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 2.4.3 into 2.4.0, 2.3.2, 2.2.3 and 2.2.2, and 2.2.2 into 2.4.3. 2.2.1 and older have no session_v2.time_busy, which 2.4.3's (and 2.2.7's) session row holds, so the restore refuses it, and OpenCode keeps a session only in its database",
+    through: "2.4.4",
+    how: "scripts/measure-cross-version.ts on 2026-12-02: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 2.4.3 into 2.4.0, 2.3.2, 2.2.3 and 2.2.2, and 2.2.2 into 2.4.3; 2.4.4 into 2.4.3 and 2.2.2, and 2.4.3 and 2.2.2 into 2.4.4. 2.2.1 and older have no session_v2.time_busy, which 2.4.3's (and 2.2.7's) session row holds, so the restore refuses it, and OpenCode keeps a session only in its database",
   },
   feed: { npm: "@opencode/cli" },
   client: { package: "@opencode/client" },
