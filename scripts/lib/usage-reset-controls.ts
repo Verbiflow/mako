@@ -101,7 +101,47 @@ export async function usageResetControls(root: string): Promise<void> {
     }
   }
   await usageGoalResetControls(root)
-  console.log("PASS: with moves off or no eligible fallback, failed/ready native limits hold until reset, preserve queued IDs through restart/crash, ask no question and yield to Stop/Close")
+  await earlyResetControls(root)
+  console.log("PASS: with moves off or no eligible fallback, failed/ready native limits hold until reset, preserve queued IDs through restart/crash, ask no question and yield to Stop/Close; room shown early sends what waits on that account once")
+}
+
+/**
+ * Room back before the reset (`LiveConversations.roomBack`, told by the account's cooldown when a reading shows room or
+ * a turn ran on it): what waits on that account goes at once, once, and says so; another account's room, or another
+ * model's, sends nothing.
+ */
+export async function earlyResetControls(root: string): Promise<void> {
+  let held = false
+  const reset = Date.now() + 3_600_000
+  const world = new AgentsWorld({ root: join(root, "early-reset"), runOut: () => "wait",
+    accounts: { claude: [{ name: "default" }, { name: "work" }] },
+    selected: { claude: "default" },
+    script: async turn => {
+      if (!held && turn.text.includes("Limit input")) { held = true; await turn.world.hold(turn.conversation) }
+      return "Fixture work completed."
+    } })
+  try {
+    const { conversation: id } = await world.apex("claude")
+    world.say(id, "Limit input")
+    await until(() => world.live.session(id)?.status === "running", "turn runs")
+    world.endWith(id, { limit: { window: "usage limit", resetsAt: reset }, fail: "Reached your usage limit" })
+    world.release(id)
+    const continuation = () => world.live.snapshot(id)!.requests.find(request => request.continues !== undefined && request.retry?.cause === "rate-limited")
+    await until(() => continuation()?.status === "held", "the limit holds a continuation")
+    assert.equal(continuation()!.retry?.until, reset)
+    const count = () => world.prompts.filter(prompt => prompt.conversation === id).length
+    const waiting = count()
+    assert.deepEqual(world.live.roomBack("claude", "work", undefined), [], "another account's room sends nothing")
+    assert.deepEqual(world.live.roomBack("claude", "default", "claude-opus-4-5"), [], "nor another model's")
+    assert.deepEqual(world.live.roomBack("claude", "default", undefined), [id], "the account's own room sends it now")
+    await until(() => count() > waiting, "the continuation goes before its reset")
+    await world.settle(20, 8_000, "ignore")
+    assert.equal(count(), waiting + 1, "once")
+    assert.deepEqual(world.live.roomBack("claude", "default", undefined), [], "a second word of the same room sends nothing more")
+    const said = world.live.snapshot(id)!.blocks.filter((block) => block.type === "event" && block.label.startsWith(WAITED_UNTIL))
+    assert.equal(said.length, 1, "one line says the wait ended")
+    assert.ok(said[0]!.type === "event" && said[0]!.detail === "the account had room again before its reset", "and that it ended early")
+  } finally { await world.close() }
 }
 
 export async function usageGoalResetControls(root: string): Promise<void> {

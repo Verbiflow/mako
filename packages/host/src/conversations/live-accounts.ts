@@ -61,7 +61,7 @@ export class LiveAccounts {
     // A start with nothing to resume is retried too: its release starts it again (`LiveLaunches.relaunch`).
     const cause = resuming || !launched(activeBinding(resident)) ? transientCause(message, failure, busy, evidence) : undefined
     // A wake whose ownership check only timed out is asked again soon; a session held elsewhere keeps the long steps.
-    const retried = cause && holdForRetry(resident.snapshot.requests, cause, message, Date.now(), boundary.error instanceof NativeVerificationPendingError && boundary.error.soon)
+    const retried = cause && holdForRetry(resident.snapshot.requests, cause, message, Date.now(), boundary.error instanceof NativeVerificationPendingError && boundary.error.soon, evidence)
     if (retried) {
       hostLog("live", "a message waits to go again: its harness couldn't take it for now", { conversation: resident.snapshot.session.id, cause, error: message })
       return retried

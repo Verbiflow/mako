@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { classifyProviderText, permanentFailure, usageLimitWords, type ProviderFailureKind } from "@mako/host/contracts/provider-failure"
 import { limitReset } from "@mako/host/contracts/limit-reset"
-import { GIVE_UP_MS, nextRetry, RESET_MARGIN_MS, RETRY_STEPS_MS, retryWords, transientCause, waitsForReset } from "@mako/host/contracts/delivery-retry"
+import { GIVE_UP_MS, nextRetry, RESET_MARGIN_MS, retryWords, transientCause, waitsForReset } from "@mako/host/contracts/delivery-retry"
+import { COOLDOWN_STEPS_MS } from "@mako/host/contracts/limit-cooldown"
 import { LiveRequestSchema } from "@mako/host/conversations/live-journal"
 
 /**
@@ -117,12 +118,17 @@ console.log("limit words: Cursor's and Claude's exact lines and every harness's 
   // Refused past its reset, the wait keeps that reset: attempts go on the steps, counted from it, however many they are.
   const past = until + RESET_MARGIN_MS
   const again = nextRetry(retry, "rate-limited", CURSOR, past)!
-  assert.ok(again.at - past <= 30_000, "after its reset it tries on the steps")
+  assert.equal(again.at - past, COOLDOWN_STEPS_MS[0], "after its reset it steps back from the cooldown's first step")
   assert.equal(again.until, until, "and remembers the reset")
   const twice = nextRetry(again, "rate-limited", CURSOR, again.at)!
   assert.equal(twice.until, until, "through every attempt after it")
-  assert.ok(nextRetry(twice, "rate-limited", CURSOR, until + GIVE_UP_MS["rate-limited"] - 1), "the bound is six hours past the reset, not past the first wait")
-  assert.equal(nextRetry(twice, "rate-limited", CURSOR, until + GIVE_UP_MS["rate-limited"]), undefined, "a limit that never lifted ends in a failure")
+  assert.ok(nextRetry(twice, "rate-limited", CURSOR, until + 7 * 24 * HOUR), "a limit that never lifted is still waited out a week on: the person has the switch, and nothing fails unseen")
+  assert.equal(GIVE_UP_MS["rate-limited"], Number.POSITIVE_INFINITY)
+  // Refused again past it, a fresh refusal naming a later reset is waited for in turn; one naming an earlier time while
+  // the reset is still ahead never shortens the wait.
+  const later = new Date(2026, 10, 15).getTime()
+  assert.equal(nextRetry(again, "rate-limited", "Your team has reached its usage limit, or return on 11/15/2026 when your usage resets.", again.at)?.until, later, "the next reset, once the first has passed")
+  assert.equal(nextRetry(retry, "rate-limited", "You've hit your usage limit. Try again in 1 hour.", NOW + HOUR)?.until, until, "an earlier time doesn't shorten a wait that's set")
   // It's kept with the row: a restart doesn't lose it.
   assert.equal(LiveRequestSchema.parse({ id: randomUUID(), text: "x", attachments: [], status: "held", retry }).retry?.until, until, "the journal keeps it")
   assert.match(retryWords(retry, "Cursor", NOW), /^Cursor is at its usage limit until /)
@@ -132,22 +138,14 @@ console.log("limit words: Cursor's and Claude's exact lines and every harness's 
   assert.equal(retryWords({ cause: "rate-limited" }, "Cursor", NOW), "Cursor is at capacity or its usage limit")
   assert.equal(retryWords({ cause: "rate-limited", until }, "Cursor", until + 1), "Cursor is at capacity or its usage limit", "a reset gone by isn't what it waits for")
 }
-// Words that read later each time they're read don't renew the wait: going to each attempt as it comes, each form ends.
+// Words that read later each time they're read don't renew the wait before its reset: read again on the way to it, the
+// first reading stands.
 for (const words of ["You've hit your usage limit. Try again in 3 hours.", CLAUDE, "You've hit your usage limit. Try again in 30s."]) {
-  let at = NOW
-  let retry = nextRetry(undefined, "rate-limited", words, at)!
+  const retry = nextRetry(undefined, "rate-limited", words, NOW)!
   const reset = retry.until!
   assert.ok(reset > NOW, words)
-  let attempts = 1
-  while (attempts < 1_000) {
-    at = retry.at
-    const next = nextRetry(retry, "rate-limited", words, at)
-    if (!next) break
-    assert.equal(next.until, reset, `${words}: read once, it stands`)
-    retry = next
-    attempts += 1
-  }
-  assert.ok(attempts < 1_000, `${words}: it ends`)
-  assert.ok(at <= reset + GIVE_UP_MS["rate-limited"] + RETRY_STEPS_MS.at(-1)!, `${words}: within the bound past its reset`)
+  for (const at of [NOW + 1_000, NOW + 10_000, reset - 1])
+    assert.equal(nextRetry(retry, "rate-limited", words, at)!.until, reset, `${words}: read once, it stands until it passes`)
+  assert.equal(retry.at, reset + RESET_MARGIN_MS, `${words}: it goes once, at the reset`)
 }
-console.log("limit waits: a reset days off goes once at it, outlasts the bound, keeps its reset through every attempt and the journal, and always ends")
+console.log("limit waits: a reset days off goes once at it, keeps its reset through every attempt and the journal, never shortens, takes a later one past it, and never fails")
