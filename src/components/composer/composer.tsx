@@ -111,7 +111,7 @@ import { goalRoute, sendGoalLine } from "@/state/goal-commands"
 import { FinAsks } from "@/components/composer/fin-asks"
 import { GoalBar } from "@/components/composer/goal-bar"
 import { SidePanel } from "@/components/composer/side-panel"
-import { ReviewPicker } from "@/components/composer/review-picker"
+import { ReviewPickerSlot } from "@/components/composer/review-picker-slot"
 import { readSideLine, sendSideLine } from "@/state/side-questions"
 import { isReviewLine, openReviewPicker, REVIEW_COMMAND } from "@/state/reviews"
 import {
@@ -1255,7 +1255,7 @@ export function Composer() {
         <FinAsks />
         <div data-composer-row className="mx-3">
           <SidePanel />
-          <ReviewPicker cwd={cwd} />
+          <ReviewPickerSlot cwd={cwd} />
         </div>
         <div data-composer-row className="mx-3">
           <PromptQueue />
