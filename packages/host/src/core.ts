@@ -14,7 +14,7 @@ import { FinTargetSchema } from "./contracts/fin-tuning.js"
 import type { CloudRunStart } from "@mako/protocol/automations-cloud"
 import { harnessOrder } from "./contracts/harness-defaults.js"
 import { listedFins } from "./contracts/children.js"
-import { githubRepositoryUrl, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions } from "./contracts/cloud-threads.js"
+import { githubRepositoryUrl, type HandOffChange, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions } from "./contracts/cloud-threads.js"
 import { existsSync, watch, type FSWatcher } from "node:fs"
 import { stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
@@ -31,7 +31,7 @@ import { processKeychain } from "./base/keychain.js"
 import { heldPrintsWriter, redactHeld, VariableValues } from "./base/variable-values.js"
 import type { HostWork } from "./base/event-loop.js"
 import { Admission } from "./base/admission.js"
-import { readPower } from "./base/power.js"
+import { readPower, type PowerReading } from "./base/power.js"
 import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "./contracts/thread-identity.js"
 import { threadArchiveKey, type ArchiveAnswer, type ArchiveCommand, type CloudArchiveOutcome } from "./contracts/thread-lifecycle.js"
 import type { ArchivedThread, ListedSession, ReportedSession } from "@mako/protocol/thread-listing"
@@ -82,7 +82,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder } from "./conversations/index.js"
+import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, SkillAccount, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
@@ -288,6 +288,7 @@ interface LateParts {
   cloudFollow?: CloudFollow
   /** Keeps Threads at work ready to move, and takes their checkpoints as they write (`CloudReadiness`). */
   readiness?: CloudReadiness
+  checkpoints?: CloudCheckpoints
   /** Counts again, once a burst, whether agents work here (`atWork`). */
   recountWork?: (all?: boolean) => void
   /** The Threads at work, kept as conversations change (`WorkingSet`). */
@@ -759,7 +760,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // The same report says which files the call wrote: two Threads of one Shiver writing the same one is their Apex's to hear.
     late.conversations?.agents?.wrote(reported.conversation, reported.call)
     // A call that may have written: the Thread's checkpoint follows a few seconds later, when it's kept ready.
-    if (reported.call.status !== "refused" && reported.call.effects.some((effect) => effect.kind !== "read")) late.readiness?.wrote(reported.conversation)
+    if (reported.call.status !== "refused" && reported.call.effects.some((effect) => effect.kind !== "read")) {
+      late.readiness?.wrote(reported.conversation)
+      late.checkpoints?.wrote(reported.conversation)
+    }
     // And the worktree it wrote in has its uncommitted files counted again for the rail, once the writes settle.
     if (reported.call.status !== "refused") workspaces.worktrees?.wrote(writtenPaths(reported.call.effects, reported.cwd))
   })
@@ -1660,6 +1664,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     turnEnded: (id, cwd) => {
       // A run's Thread ended its turn: its run settles with what it said.
       void late.automations?.turnEnded(id)
+      late.checkpoints?.ended(id)
       late.titles?.turnEnded(id)
       workspaces.worktrees?.turnEnded(cwd)
       workspaces.retention?.changed()
@@ -2129,6 +2134,18 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     cloud: (id) => cloudConversations?.has(id) ?? false,
   })
   late.working = working
+  // Never the journal's full settle (rescans held the loop for seconds, #583), nor a partition on this thread.
+  const readinessLedger = (): ReadinessLedger | undefined => {
+    const attribution = late.attribution
+    return attribution && {
+      heard: (checkouts) => attribution.heard(checkouts),
+      settled: (checkouts) => attribution.heard(checkouts ?? []).then(() => undefined),
+      track: (checkout) => attribution.track(checkout),
+      head: (repository) => attribution.head(repository),
+      partition: (checkout, thread) => attribution.partitionOffLoop(checkout, thread),
+      fingerprint: (checkout, thread) => attribution.checkpointFingerprint(checkout, thread),
+    }
+  }
   const cloudHandOffs = cloudMoves && new CloudHandOffs({
     file: join(environment.dataRoot, "cloud", "handoff.json"),
     working: () => working.threads(),
@@ -2164,6 +2181,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       emit({ type: "handoff-settings", settings })
       void sleepHandOff?.refresh()
     },
+    account: () => {
+      const cloud = late.cloud
+      const { checkpointPolicy, autoContinue, setAutoContinue } = cloud ?? {}
+      return checkpointPolicy && autoContinue && setAutoContinue ? { checkpointPolicy, autoContinue, setAutoContinue } : undefined
+    },
   })
   const sleepHandOff = cloudHandOffs && onMac() ? new SleepHandOff({
     helper: () => sleepWatchHelper(environment),
@@ -2186,22 +2208,35 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       plan: (conversationId) => cloudMoves.readyPlan(conversationId),
       sendRecords: (link, paths) => catalog.sendRecords(link, paths),
       newCloudThread: () => `t-${randomBytes(8).toString("hex")}`,
-      // Never the journal's full settle (rescans held the loop for seconds, #583), nor a partition on this thread.
-      ledger: () => {
-        const attribution = late.attribution
-        return attribution && {
-          heard: (checkouts) => attribution.heard(checkouts),
-          settled: (checkouts) => attribution.heard(checkouts ?? []).then(() => undefined),
-          track: (checkout) => attribution.track(checkout),
-          head: (repository) => attribution.head(repository),
-          partition: (checkout, thread) => attribution.partitionOffLoop(checkout, thread),
-          fingerprint: (checkout, thread) => attribution.checkpointFingerprint(checkout, thread),
-        }
-      },
+      ledger: readinessLedger,
     })
     readinessOnce = readiness
     late.readiness = readiness
     shell.jobs.every("keep Threads at work ready to move", READY_EVERY_MS, () => readiness.refresh(), { needs: [atWork] })
+  }
+  // A cloud checkpoint of every Thread with unpushed work, idle ones included, so Continue in the cloud goes on from it
+  // while this Mac is off: the person's choice, else the account's default.
+  if (cloudHandOffs && cloudMoves) {
+    let power: { reading: Promise<PowerReading>; at: number } | undefined
+    const checkpoints = new CloudCheckpoints({
+      file: join(environment.dataRoot, "cloud", "checkpoints.json"),
+      git,
+      scratch: join(environment.dataRoot, "cloud", "checkpoints"),
+      account: () => checkpointAccount(late.cloud),
+      enabled: async () => !(await handOffUnavailable()) && (await cloudHandOffs.checkpointsOn()),
+      threads: () => checkpointThreads(reportedRows()?.rows ?? [], (conversation) => live.activeRequest(conversation)),
+      threadOf: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
+      plan: (conversation) => cloudMoves.readyPlan(conversation),
+      ledger: readinessLedger,
+      optedOut: (folder) => cloudHandOffs.checkpointsOff(folder),
+      // Read at most once a minute: each reading runs `pmset` twice.
+      power: () => {
+        if (!power || Date.now() - power.at > 60_000) power = { reading: readPower(), at: Date.now() }
+        return power.reading
+      },
+    })
+    late.checkpoints = checkpoints
+    shell.jobs.every("keep cloud checkpoints of Threads changed outside a turn", SWEEP_EVERY_MS, () => checkpoints.sweep())
   }
   // This Mac kept awake while its agents work: a turn, background work or a subagent, never a wait on the person, and never a Fin that sits open.
   const keepAwake = cloudConversations && (onMac() || onWindows()) ? new KeepAwake({
@@ -3080,6 +3115,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       hostLog("host", "leaving", { source })
       return machineLeaving(source, {
         handOffs: cloudHandOffs || undefined,
+        flush: (by) => late.checkpoints?.flush(by),
         enabled: async () => cloudHandOffs ? (await cloudHandOffs.onSleep()) && !(await handOffUnavailable()) : false,
         quiet: (why) => late.cloud?.leaving?.(why),
       })
@@ -3258,6 +3294,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           // SAFETY: the dispatcher parsed this call's arguments with `mako:handoff-settings-set`'s schema before routing it.
           const [onSleep] = args as [boolean]
           return { handled: true, value: encodeRuntimeValue(await cloudHandOffs.setOnSleep(onSleep)) }
+        }
+        if (channel === "mako:handoff-settings-change") {
+          // SAFETY: the dispatcher parsed this call's arguments with `mako:handoff-settings-change`'s schema before routing it.
+          const [change] = args as [HandOffChange]
+          const settings = await cloudHandOffs.change(change)
+          // Turned off: what this Mac kept in the account goes with it.
+          if (change.checkpoints === false) void late.checkpoints?.forgetAll().catch((error: unknown) => hostWarn("checkpoints", "cloud checkpoints weren't all let go as they were turned off", { error: error instanceof Error ? error.message : String(error) }))
+          return { handled: true, value: encodeRuntimeValue(settings) }
         }
         if (channel === "mako:handoff-away-held") return { handled: true, value: encodeRuntimeValue(heldConversations(late.awayNotes?.held() ?? [])) }
         if (channel === "mako:handoff-run-here") {

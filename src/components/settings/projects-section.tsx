@@ -4,7 +4,8 @@ import { ChevronLeftIcon, ChevronRightIcon, EyeIcon } from "lucide-react"
 import type { ProjectSettingsView } from "@mako/host/contracts/project-settings"
 import type { ProjectAppSetup } from "@mako/host/contracts/project-app"
 import type { WorktreeBranch } from "@mako/host/contracts/thread-worktrees"
-import { Action, Blank, Chip, Eyebrow, ListCard, ListCardRow, SettingRow } from "@/components/ui/kit"
+import { Action, Blank, Chip, Eyebrow, ListCard, ListCardRow, SettingRow, Toggle } from "@/components/ui/kit"
+import { handOff, useHandOff } from "@/state/handoff"
 import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
 import { tildePath } from "@/lib/project-query"
 import { chooseCloneInto, cloneDirectory, loadFound, useOpenProject, useRecentProjects } from "@/state/open-project"
@@ -197,7 +198,7 @@ function ProjectPage({ root, onBack }: { root: string; onBack: () => void }) {
         <h3 className="text-ui font-medium">Setup</h3>
         <SetupPage folder={root} />
       </section>
-      <Cloud settings={settings} />
+      <Cloud root={root} settings={settings} />
     </div>
   )
 }
@@ -286,9 +287,15 @@ function StartsFrom({ root, settings, onSaved }: { root: string; settings: Proje
 }
 
 /** The GitHub repository the project's cloud Threads and automations run against: its `origin`. */
-function Cloud({ settings }: { settings: ProjectSettingsView | null }) {
+function Cloud({ root, settings }: { root: string; settings: ProjectSettingsView | null }) {
+  const handOffSettings = useHandOff((store) => store.settings)
+  useEffect(() => {
+    void handOff.loadSettings()
+  }, [])
   if (!settings) return null
   const cloud = settings.cloud
+  // Kept for this project unless the person opted it out, while they keep cloud checkpoints at all.
+  const checkpoints = handOffSettings?.checkpoints === true && !handOffSettings.unavailable
   return (
     <Part title="Cloud">
       <ListCardRow>
@@ -317,6 +324,21 @@ function Cloud({ settings }: { settings: ProjectSettingsView | null }) {
               Open
             </Action>
           </div>
+        </ListCardRow>
+      ) : null}
+      {cloud && checkpoints ? (
+        <ListCardRow className="flex items-center justify-between gap-6" data-project-checkpoints>
+          <span className="min-w-0 flex-1">
+            <span className="block text-ui font-medium text-foreground">Cloud checkpoints</span>
+            <span className="mt-0.5 block text-label leading-relaxed text-muted-foreground">
+              {localWords("Its Threads' unpushed work is kept in your account, so Continue in the cloud goes on from it while this Mac is off. Turned off, this project's checkpoints are deleted and its Threads continue from GitHub.")}
+            </span>
+          </span>
+          <Toggle
+            label="Keep cloud checkpoints of this project"
+            on={!handOffSettings.checkpointsOff?.includes(root)}
+            onChange={() => void handOff.change({ project: { folder: root, checkpoints: Boolean(handOffSettings.checkpointsOff?.includes(root)) } })}
+          />
         </ListCardRow>
       ) : null}
     </Part>

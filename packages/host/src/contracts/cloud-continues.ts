@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { ContinueStateSchema, CONTINUE_WAIT_MS, type ContinuePhase, type ContinueRefusal, type ContinueState, type ListedContinue } from "@mako/protocol/continues"
+import { ContinueStateSchema, CONTINUE_WAIT_MS, type ContinueCheckpoint, type ContinuePhase, type ContinueRefusal, type ContinueState, type ListedContinue } from "@mako/protocol/continues"
 
 /**
  * Continue in the cloud as the device it's pressed on carries the press (`@mako/protocol/continues`): one loop for a
@@ -306,3 +306,42 @@ export const continueWords = {
   letsGo: (device: string) => `When ${device} is back, it lets the Thread go. Bring it back any time.`,
   behind: (device: string) => `The last turns you read may not have reached your account before ${device} went quiet. The cloud goes on from what it sent; anything after stays in ${device}'s history.`,
 } as const
+
+/** A span in the few words a continue's checkpoint says it in: "40 s", "12 min", "3 h", "2 days". */
+export function checkpointAge(ms: number): string {
+  const seconds = Math.max(1, Math.round(ms / 1000))
+  if (seconds < 90) return `${seconds} s`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 90) return `${minutes} min`
+  const hours = Math.round(minutes / 60)
+  if (hours < 36) return `${hours} h`
+  const days = Math.round(hours / 24)
+  return `${days} day${days === 1 ? "" : "s"}`
+}
+
+const LEFT_WHY: Partial<Record<NonNullable<ContinueCheckpoint["leftWhy"]>[number], string>> = { secret: "named like a secret", "too-large": "over 8 MB", unreadable: "couldn't be read" }
+
+/**
+ * What a continue goes on from, as every device says it before the press, `device` naming the one that's off and `since`
+ * when the account marked it quiet: its cloud checkpoint's age against that, by the account's own clock, what it holds,
+ * and what stayed on the device; or, without one, the branch as pushed. `from` leads, `after` and `left` follow when
+ * they say anything.
+ */
+export function continueFromWords(device: string, checkpoint: ContinueCheckpoint | undefined, since: string): { from: string; after?: string; left?: string } {
+  if (!checkpoint) return { from: continueWords.branch(device) }
+  const before = Date.parse(since) - Date.parse(checkpoint.heardAt)
+  const when = before >= 1_000 ? `${checkpointAge(before)} before ${device} went quiet` : `as ${device} went quiet`
+  const held = [
+    checkpoint.changed ? `${checkpoint.changed} changed file${checkpoint.changed === 1 ? "" : "s"}` : undefined,
+    checkpoint.unpushed ? `${checkpoint.unpushed} commit${checkpoint.unpushed === 1 ? "" : "s"} not pushed` : undefined,
+  ].filter(Boolean).join(" and ")
+  const from = checkpoint.running
+    ? `It was working when ${device} went quiet. It goes on from its checkpoint ${before >= 1_000 ? `${checkpointAge(before)} before that` : "taken then"}, and its agent checks the last step, which may not have finished.`
+    : `From its checkpoint ${when}${held ? `: ${held}` : ""}.`
+  const why = (checkpoint.leftWhy ?? []).flatMap((each) => LEFT_WHY[each] ?? [])
+  return {
+    from,
+    ...before > 60_000 && { after: `What changed on ${device} after that stays there, and is kept when it's back.` },
+    ...checkpoint.left > 0 && { left: `${checkpoint.left === 1 ? "One file stays" : `${checkpoint.left} files stay`} on ${device}${why.length ? `: ${why.join(", ")}` : ""}.` },
+  }
+}

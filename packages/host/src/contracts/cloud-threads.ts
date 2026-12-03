@@ -140,6 +140,9 @@ export type HandOffCandidate = {
   refusal?: string
 }
 
+/** A change to the handoff settings: cloud checkpoints for every project or one, and moving Threads when this Mac goes offline. */
+export type HandOffChange = { checkpoints?: boolean; project?: { folder: string; checkpoints: boolean }; offline?: boolean }
+
 /** How a handoff went for one Thread. */
 export type HandOffResult = { conversationId: string; outcome: ThreadMoveOutcome }
 
@@ -147,6 +150,19 @@ export type HandOffResult = { conversationId: string; outcome: ThreadMoveOutcome
 export type HandOffSettings = {
   /** Hand working agents to the cloud as this Mac goes to sleep (a closed lid, the Apple menu). */
   onSleep: boolean
+  /**
+   * Keep a cloud checkpoint of every Thread with unpushed work, idle ones included, so Continue in the cloud goes on
+   * from it while this Mac is off: the person's choice (`checkpointsChosen`), else the account's default.
+   */
+  checkpoints: boolean
+  checkpointsChosen?: true
+  /**
+   * Move this Mac's Threads to the cloud when it goes offline (a dead battery, a crash, a lost network): the account's
+   * switch. Absent while the account can't be asked.
+   */
+  offline?: boolean
+  /** Projects the person keeps out of cloud checkpoints, by folder. */
+  checkpointsOff?: string[]
   /** Why this Mac can't hand off on sleep, when it can't (signed out of the cloud, not a Mac); absent when it can. */
   unavailable?: string
 }

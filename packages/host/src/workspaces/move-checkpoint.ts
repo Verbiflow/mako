@@ -132,7 +132,7 @@ async function addIgnoredOf(git: Git, checkout: string, like: MoveCheckpoint, en
  * `previous`: an earlier capture of it, which stands when nothing changed since (`reused`, with no bundle written).
  * `ignored`: ignored paths of the checkout carried in its files all the same.
  */
-export async function captureMoveCheckpoint(git: Git, checkout: string, folder: string, maxBytes = MOVE_CHECKPOINT_MAX_BYTES, like?: MoveCheckpoint, previous?: CapturedBefore, ignored: readonly string[] = []): Promise<{ checkpoint: MoveCheckpoint; file: string; trees: CheckpointTrees; reused?: true }> {
+export async function captureMoveCheckpoint(git: Git, checkout: string, folder: string, maxBytes = MOVE_CHECKPOINT_MAX_BYTES, like?: MoveCheckpoint, previous?: CapturedBefore, ignored: readonly string[] = [], leave: readonly string[] = []): Promise<{ checkpoint: MoveCheckpoint; file: string; trees: CheckpointTrees; reused?: true }> {
   const head = await run(git, { cwd: checkout, args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], codes: [0, 1] })
   if (!head) throw new MoveCheckpointError("no-commits", "This checkout has no commits yet, so there's nothing to start a clone from.")
   const branch = await run(git, { cwd: checkout, args: ["symbolic-ref", "--short", "--quiet", "HEAD"], codes: [0, 1] })
@@ -151,6 +151,9 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
         // Ignored files only this checkout holds, carried too where the caller names them (a cold Thread's worktree
         // going to the account): what isn't made again goes with it, whatever Git ignores.
         if (ignored.length) await run(git, { cwd: checkout, args: ["add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${ignored.join("\0")}\0`, env: at })
+        // Paths that stay on this device whatever Git says of them (a cloud checkpoint's secrets and large files), held at
+        // HEAD's version, or out, in the files' tree.
+        if (leave.length) await run(git, { cwd: checkout, args: ["reset", "--quiet", head, "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${leave.join("\0")}\0`, env: at })
       }
       const written = await git.run({ cwd: checkout, args: ["-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "write-tree"], env: at, timeoutMs: TIMEOUT_MS, codes: [0, 128] })
       if (written.code !== 0) throw new MoveCheckpointError("conflicts", "This checkout has conflicts to resolve first: Git can't record an index with unmerged files.")

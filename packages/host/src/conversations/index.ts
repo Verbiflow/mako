@@ -84,7 +84,7 @@ import { ReviewTargetSchema, type ReviewTarget } from "../contracts/live-reviews
 import type { ForkInput, TransferInput } from "../contracts/conversation-control.js"
 import { REWIND_CUT_SHORT, type HostEvent } from "../contracts/host-events-boot.js"
 import type { LivePermissionResponse, PromptAttachment } from "../contracts/providers-acp.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
+import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyInput, type MoveStageInput } from "./move-arrival.js"
 import type { SlotFolders } from "./slot-folders.js"
@@ -124,7 +124,8 @@ export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
 export { SessionUploads, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
 export { SYNC_WINDOW_MS, syncTier, windowStart } from "./sync-window.js"
-export { CloudReadiness, READY_EVERY_MS } from "./cloud-readiness.js"
+export { CloudReadiness, READY_EVERY_MS, type ReadinessLedger } from "./cloud-readiness.js"
+export { checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS } from "./cloud-checkpoints.js"
 export { AwayNotes } from "./away-notes.js"
 export { SleepHandOff, sleepWatchHelper } from "./sleep-handoff.js"
 export { KeepAwake, recountsWork, windowsKeepAwakeHelper } from "./keep-awake.js"
@@ -1220,10 +1221,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:handoff-candidates", nothingToHand)
   const handNothing: (handOff: string, why: "quit") => HandOffResult[] = () => []
   methods.handle("mako:handoff", handNothing)
-  const noHandOffs: HandOffSettings = { onSleep: false, unavailable: "This Mako doesn't hand agents to the cloud." }
+  const noHandOffs: HandOffSettings = { onSleep: false, checkpoints: false, unavailable: "This Mako doesn't hand agents to the cloud." }
   methods.handle("mako:handoff-settings", () => noHandOffs)
   const setNoHandOffs: (onSleep: boolean) => HandOffSettings = () => noHandOffs
   methods.handle("mako:handoff-settings-set", setNoHandOffs)
+  const changeNoHandOffs: (change: HandOffChange) => HandOffSettings = () => noHandOffs
+  methods.handle("mako:handoff-settings-change", changeNoHandOffs)
   const holdsNothing: () => string[] = () => []
   methods.handle("mako:handoff-away-held", holdsNothing)
   const runNothingHere: (conversationId: string) => number = () => 0

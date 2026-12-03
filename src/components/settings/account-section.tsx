@@ -350,6 +350,36 @@ function HandOffSettings() {
             onChange={() => void handOff.setOnSleep(!onSleep)}
           />
         </ListCardRow>
+        <ListCardRow className="flex items-center justify-between gap-6" data-handoff-offline>
+          <div className="min-w-0">
+            <div className="text-ui font-medium">{localWords("Move my Threads to the cloud when this Mac goes offline")}</div>
+            <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
+              {settings?.unavailable ??
+                localWords("If this Mac loses power, crashes or drops off the network while agents work, they go on in the cloud from their last checkpoint after two minutes. A message you send one of its Threads meanwhile takes it there too.")}
+            </p>
+          </div>
+          <Toggle
+            label={localWords("Move Threads to the cloud when this Mac goes offline")}
+            on={(settings?.offline ?? false) && !settings?.unavailable}
+            disabled={!settings || settings.unavailable !== undefined || settings.offline === undefined}
+            onChange={() => void handOff.change({ offline: !settings?.offline })}
+          />
+        </ListCardRow>
+        <ListCardRow className="flex items-center justify-between gap-6" data-handoff-checkpoints>
+          <div className="min-w-0">
+            <div className="text-ui font-medium">Keep a cloud checkpoint of unpushed work</div>
+            <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
+              {settings?.unavailable ??
+                localWords("Each Thread with uncommitted changes or commits not pushed keeps its newest checkout in your account, sealed, so Continue in the cloud goes on from it while this Mac is off. Files Git ignores, files named like secrets and files over 8 MB stay here. Turning it off deletes what this Mac kept.")}
+            </p>
+          </div>
+          <Toggle
+            label="Keep a cloud checkpoint of unpushed work"
+            on={(settings?.checkpoints ?? false) && !settings?.unavailable}
+            disabled={!settings || settings.unavailable !== undefined}
+            onChange={() => void handOff.change({ checkpoints: !settings?.checkpoints })}
+          />
+        </ListCardRow>
         <ListCardRow className="flex items-center justify-between gap-6">
           <div className="min-w-0">
             <div className="text-ui font-medium">When you quit while agents work</div>

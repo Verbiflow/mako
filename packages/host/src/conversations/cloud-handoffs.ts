@@ -5,7 +5,7 @@ import { z } from "zod"
 import { PARKED_PER_THREAD_MAX, QUIET_OTHERS_MAX, QUIET_THREADS_MAX, type QuietRepository, type AcknowledgedCheckpoint, type QuietAnswer, type QuietNote, type QuietRefusal, type QuietThread } from "@mako/protocol/handoff"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { goesOff, SHUTDOWN_HOLD_MS, type HandOffCandidate, type HandOffResult, type HandOffSettings, type ThreadHandOff, type ThreadMoveOutcome } from "../contracts/cloud-threads.js"
+import { goesOff, SHUTDOWN_HOLD_MS, type HandOffCandidate, type HandOffChange, type HandOffResult, type HandOffSettings, type ThreadHandOff, type ThreadMoveOutcome } from "../contracts/cloud-threads.js"
 import type { LiveSnapshot, LiveSummary } from "../contracts/live-conversations.js"
 import { isBusyProviderWork } from "../contracts/native-agents.js"
 import type { SessionExecution } from "../contracts/thread-execution.js"
@@ -13,7 +13,11 @@ import type { SessionId, ThreadPlacement } from "../contracts/thread-identity.js
 import { namedUuid } from "./cloud-moves.js"
 import { localWords } from "@mako/protocol/computer-words"
 
-const SettingsFileSchema = z.object({ version: z.literal(1), onSleep: z.boolean() })
+/** The person's choices: `checkpoints` absent until they set it, when the account's default stands. */
+const SettingsFileSchema = z.object({ version: z.literal(1), onSleep: z.boolean(), checkpoints: z.boolean().optional(), checkpointsOff: z.array(z.string()).optional() })
+type SettingsFile = z.infer<typeof SettingsFileSchema>
+/** How long the account's word on its defaults and switches is taken as said. */
+const ACCOUNT_WORD_MS = 10 * 60_000
 
 /** A Thread of this Mac's at work: its conversation that works, the one the move is asked from. */
 export type WorkingThread = { conversationId: string; thread: string; title?: string; harness: string }
@@ -90,6 +94,12 @@ export type CloudHandOffsOptions = {
   unavailable(): Promise<string | undefined>
   /** The person's choice changed: windows hear it. */
   changed(settings: HandOffSettings): void
+  /**
+   * The account's side of the settings: whether it keeps cloud checkpoints of idle Threads unless the person said
+   * (`checkpointPolicy`), and its switch to move a quiet device's Threads to the cloud by itself (`autoContinue`).
+   * Undefined from a cloud before them; absent where there's no account.
+   */
+  account?(): { checkpointPolicy(): Promise<boolean | undefined>; autoContinue(): Promise<boolean | undefined>; setAutoContinue(on: boolean): Promise<boolean> } | undefined
 }
 
 /**
@@ -102,7 +112,9 @@ export type CloudHandOffsOptions = {
  */
 export class CloudHandOffs {
   readonly #options: CloudHandOffsOptions
-  #onSleep: boolean | undefined
+  #file: SettingsFile | undefined
+  #policy: { on: boolean; at: number } | undefined
+  #offlineWord: { on: boolean; at: number } | undefined
   /** Handoffs running now: what a host stopping, and the cloud hearing this Mac go quiet, wait for (`underWay`). */
   readonly #underWay = new Set<Promise<HandOffResult[]>>()
 
@@ -283,10 +295,63 @@ export class CloudHandOffs {
     }
   }
 
-  /** The person's choice, and whether this Mac can act on it now. */
+  /** The person's choices, and whether this Mac can act on them now. */
   async settings(): Promise<HandOffSettings> {
     const unavailable = await this.#options.unavailable()
-    return { onSleep: await this.#readOnSleep(), ...unavailable && { unavailable } }
+    const [file, offline] = await Promise.all([this.#read(), unavailable ? undefined : this.#offline()])
+    return {
+      onSleep: file.onSleep,
+      checkpoints: await this.checkpointsOn(),
+      ...file.checkpoints !== undefined && { checkpointsChosen: true },
+      ...file.checkpointsOff?.length && { checkpointsOff: file.checkpointsOff },
+      ...offline !== undefined && { offline },
+      ...unavailable && { unavailable },
+    }
+  }
+
+  /**
+   * Whether this Mac keeps a cloud checkpoint of every Thread with unpushed work (`CloudCheckpoints`): the person's
+   * choice, else the account's default, else off.
+   */
+  async checkpointsOn(): Promise<boolean> {
+    const chosen = (await this.#read()).checkpoints
+    if (chosen !== undefined) return chosen
+    if (this.#policy && Date.now() - this.#policy.at < ACCOUNT_WORD_MS) return this.#policy.on
+    const on = (await this.#options.account?.()?.checkpointPolicy().catch(() => undefined)) ?? this.#policy?.on ?? false
+    this.#policy = { on, at: Date.now() }
+    return on
+  }
+
+  /** Whether the person keeps the project at `folder` out of cloud checkpoints. */
+  async checkpointsOff(folder: string): Promise<boolean> {
+    return (await this.#read()).checkpointsOff?.includes(folder) ?? false
+  }
+
+  /** The person turned cloud checkpoints, for every project or one, or moving Threads when this Mac goes offline, on or off. */
+  async change(change: HandOffChange): Promise<HandOffSettings> {
+    if (change.checkpoints !== undefined) await this.#write({ ...(await this.#read()), checkpoints: change.checkpoints })
+    if (change.project) {
+      const file = await this.#read()
+      const off = new Set(file.checkpointsOff)
+      if (change.project.checkpoints) off.delete(change.project.folder)
+      else off.add(change.project.folder)
+      await this.#write({ ...file, checkpointsOff: [...off] })
+    }
+    if (change.offline !== undefined) {
+      const account = this.#options.account?.()
+      if (!account) throw new Error(localWords("This Mac isn't signed in to Mako Cloud."))
+      this.#offlineWord = { on: await account.setAutoContinue(change.offline), at: Date.now() }
+    }
+    const settings = await this.settings()
+    this.#options.changed(settings)
+    return settings
+  }
+
+  async #offline(): Promise<boolean | undefined> {
+    if (this.#offlineWord && Date.now() - this.#offlineWord.at < ACCOUNT_WORD_MS) return this.#offlineWord.on
+    const on = await this.#options.account?.()?.autoContinue().catch(() => undefined)
+    if (on !== undefined) this.#offlineWord = { on, at: Date.now() }
+    return on ?? this.#offlineWord?.on
   }
 
   /** Whether agents at work go to the cloud as this Mac sleeps: on by default once the cloud is. */
@@ -295,20 +360,28 @@ export class CloudHandOffs {
   }
 
   async setOnSleep(onSleep: boolean): Promise<HandOffSettings> {
-    this.#onSleep = onSleep
-    await mkdir(dirname(this.#options.file), { recursive: true })
-    await writeFile(`${this.#options.file}.tmp`, JSON.stringify(SettingsFileSchema.parse({ version: 1, onSleep })), { mode: 0o600 })
-    await rename(`${this.#options.file}.tmp`, this.#options.file)
+    await this.#write({ ...(await this.#read()), onSleep })
     const settings = await this.settings()
     this.#options.changed(settings)
     return settings
   }
 
   async #readOnSleep(): Promise<boolean> {
-    if (this.#onSleep !== undefined) return this.#onSleep
+    return (await this.#read()).onSleep
+  }
+
+  async #read(): Promise<SettingsFile> {
+    if (this.#file) return this.#file
     const saved = SettingsFileSchema.safeParse(JSON.parse(await readFile(this.#options.file, "utf8").catch(() => "null")))
-    this.#onSleep = saved.success ? saved.data.onSleep : true
-    return this.#onSleep
+    this.#file = saved.success ? saved.data : { version: 1, onSleep: true }
+    return this.#file
+  }
+
+  async #write(file: SettingsFile): Promise<void> {
+    this.#file = SettingsFileSchema.parse(file)
+    await mkdir(dirname(this.#options.file), { recursive: true })
+    await writeFile(`${this.#options.file}.tmp`, JSON.stringify(this.#file), { mode: 0o600 })
+    await rename(`${this.#options.file}.tmp`, this.#options.file)
   }
 }
 
@@ -380,6 +453,8 @@ export type MachineLeavingOptions = {
   enabled(): Promise<boolean>
   /** The cloud hears this Mac go quiet (`CloudAccount.leaving`). */
   quiet(why: "sleep" | "quit"): void
+  /** Every Thread's cloud checkpoint brought up to date, until `by` at most (`CloudCheckpoints.flush`). */
+  flush?(by: number): Promise<void> | undefined
   holdMs?: number
 }
 
@@ -391,6 +466,8 @@ export type MachineLeavingOptions = {
 export async function machineLeaving(source: "suspend" | "shutdown", options: MachineLeavingOptions): Promise<void> {
   const deadline = Date.now() + (options.holdMs ?? SHUTDOWN_HOLD_MS)
   let timer: ReturnType<typeof setTimeout> | undefined
+  // Beside the handoff, never ahead of it: Threads at work go by the handoff, the rest by their checkpoints.
+  const flushed = Promise.resolve(options.flush?.(deadline - SHUTDOWN_ANSWER_MS)).catch((error: unknown) => hostWarn("checkpoints", "cloud checkpoints couldn't all be brought up to date as this Mac went off", { source, error: errorMessage({ error }) }))
   try {
     const { handOffs } = options
     if (source === "shutdown" && handOffs && (await options.enabled())) {
@@ -403,6 +480,7 @@ export async function machineLeaving(source: "suspend" | "shutdown", options: Ma
     hostWarn("handoff", "agents at work couldn't be handed off as this Mac went off", { source, error: errorMessage({ error }) })
   } finally {
     clearTimeout(timer)
+    await flushed
     options.quiet(source === "suspend" ? "sleep" : "quit")
   }
 }

@@ -22,6 +22,7 @@ import { fixtureUsageSummary } from "./usage-fixture"
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
 import type { HandOffCandidate, HandOffResult, HandOffSettings, MoveCarried, ThreadContinueOffer, ThreadContinueOutcome, ThreadContinueStep, ThreadHandOff, ThreadMoveStep, ThreadReturnOptions, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import { ContinueRecorder } from "@mako/host/contracts/cloud-continues"
+import type { ContinueCheckpoint } from "@mako/protocol/continues"
 import type { ConversationSettings } from "@mako/host/contracts/turn-continuation"
 import { KEEP_AWAKE_BATTERY_FLOOR, type KeepAwakeHold, type KeepAwakeSettings, type KeepAwakeState } from "@mako/host/contracts/keep-awake"
 import type { TurnUndoScope } from "@mako/host/contracts/turn-review"
@@ -260,11 +261,25 @@ const MOCK_CONTINUE_OFFER = () => ({
   thread: MOCK_CONTINUE_THREAD,
   from: MOCK_CONTINUE_DEVICE,
   since: new Date(Date.now() - 25 * 60_000).toISOString(),
+  ...mockContinueCheckpoint(Date.now() - 25 * 60_000),
   folder: "/Users/ada/src/payments",
   repository: { url: "https://github.com/ada/payments", branch: "mako/retry-backoff" },
   sessions: [{ session: MOCK_CONTINUE_SESSION, harness: "codex", title: "Retry failed charges with backoff", freshness: { originalsAt: new Date(Date.now() - 26 * 60_000).toISOString(), behind: new URLSearchParams(globalThis.location?.search).get("continue") === "behind" } }],
 })
 const mockContinues = new ContinueRecorder()
+/**
+ * `?checkpoint=`: the Mac keeps a cloud checkpoint the continue goes on from (`@mako/protocol/device-checkpoints`):
+ * `fresh`, taken 40 s before it went quiet; `working`, 8 s before, with a turn running; `older`, 12 min before, two
+ * files left on the Mac. Without it, the branch as pushed.
+ */
+function mockContinueCheckpoint(since: number): { checkpoint?: ContinueCheckpoint } {
+  const scene = new URLSearchParams(globalThis.location?.search).get("checkpoint")
+  const taken = (before: number) => ({ at: new Date(since - before - 900).toISOString(), heardAt: new Date(since - before).toISOString() })
+  if (scene === "fresh") return { checkpoint: { ...taken(40_000), changed: 3, unpushed: 2, left: 0, running: false } }
+  if (scene === "working") return { checkpoint: { ...taken(8_000), changed: 5, unpushed: 0, left: 0, running: true } }
+  if (scene === "older") return { checkpoint: { ...taken(12 * 60_000), changed: 1, unpushed: 4, left: 2, leftWhy: ["secret", "too-large"], running: false } }
+  return {}
+}
 /**
  * `?harnesses=`: this Mac's harnesses against a cloud on Codex 0.164.0, OpenCode 2.1.4, Devin 3000.11.205 and Grok
  * 1.0.70, as production met them. `behind`: Codex here is older, and Mako updates it; `several`: Codex and OpenCode

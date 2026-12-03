@@ -26,6 +26,7 @@ import { SessionListingsSchema, type SessionListings } from "@mako/protocol/thre
 import { WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type WaitingMessage } from "@mako/protocol/waiting"
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
+import { CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, deviceCheckpointPath, type DeviceCheckpoint, type DeviceCheckpointAnswer } from "@mako/protocol/device-checkpoints"
 import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietAnswer, type QuietNote } from "@mako/protocol/handoff"
 import { MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveHandOverRequestSchema, MoveHandOverStateSchema, ReturnReleaseRequestSchema, ReturnStateSchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest, type MoveHandOverState, type ReturnDeparture, type ReturnState } from "@mako/protocol/moves"
 import type { RecordsLink } from "@mako/sessions/record-sync"
@@ -1329,6 +1330,54 @@ export class CloudAccounts {
     return this.#sendCheckpointAt(await this.#deviceCheckpointPath(checkpoint.sha256), checkpoint, file)
   }
 
+  /**
+   * A cloud checkpoint's bundle (`@mako/protocol/device-checkpoints`), sent once by its hash: one the account holds
+   * already is answered without its bytes. The account seals it at rest and keeps it only if its bytes are the ones the
+   * hash names.
+   */
+  async sendCloudCheckpointBundle(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }> {
+    return this.#sendCheckpointAt(deviceCheckpointBundlePath(await this.#ownDevice(), checkpoint.sha256), checkpoint, file, undefined, "checkpoints.bundle")
+  }
+
+  /** A Thread's newest cloud checkpoint, once its bundles are sent: kept, or refused naming a bundle the account lacks. */
+  async keepCloudCheckpoint(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer> {
+    const response = await this.#call("checkpoints.keep", "PUT", deviceCheckpointPath(await this.#ownDevice(), record.thread), record, false, [409])
+    const answer = DeviceCheckpointAnswerSchema.safeParse(await response.json().catch(() => undefined))
+    if (response.status === 409 && !answer.success) throw new CloudAccountError(await problemOf(response, "The Mako cloud refused that checkpoint."))
+    if (!answer.success) throw new CloudAccountError("The Mako cloud's answer wasn't a checkpoint's.")
+    return answer.data
+  }
+
+  /** This device keeps no cloud checkpoint of `thread` any more. */
+  async dropCloudCheckpoint(thread: string): Promise<void> {
+    await this.#call("checkpoints.drop", "DELETE", deviceCheckpointPath(await this.#ownDevice(), thread))
+  }
+
+  /** Whether this account keeps cloud checkpoints of idle Threads unless its person said; undefined from a cloud before them. */
+  async checkpointPolicy(): Promise<boolean | undefined> {
+    const response = await this.#call("checkpoints.policy", "GET", "/v1/checkpoints/policy", undefined, false, [404])
+    if (response.status === 404) return undefined
+    return CheckpointPolicySchema.parse(await response.json()).default
+  }
+
+  /** The account's switch to move a quiet device's Threads to the cloud by itself; undefined from a cloud before it. */
+  async autoContinue(): Promise<boolean | undefined> {
+    const response = await this.#call("handoff.auto", "GET", "/v1/handoff/auto-continue", undefined, false, [404])
+    if (response.status === 404) return undefined
+    return z.object({ on: z.boolean() }).parse(await response.json()).on
+  }
+
+  async setAutoContinue(on: boolean): Promise<boolean> {
+    const response = await this.#call("handoff.auto", "PUT", "/v1/handoff/auto-continue", { on })
+    return z.object({ on: z.boolean() }).parse(await response.json()).on
+  }
+
+  async #ownDevice(): Promise<string> {
+    const deviceId = await this.deviceId()
+    if (!deviceId) throw new CloudAccountError(localWords("This Mac isn't connected to the Mako cloud."))
+    return deviceId
+  }
+
   /** The size of a checkpoint kept beside this device's originals, as the account answers it; null when it has none. */
   async deviceCheckpointBytes(sha256: string): Promise<number | null> {
     const held = await this.#againOn5xx(async () => this.#call("moves.checkpoint", "HEAD", await this.#deviceCheckpointPath(sha256), undefined, false, "any"))
@@ -1352,13 +1401,13 @@ export class CloudAccounts {
     return `/v1/devices/${encodeURIComponent(deviceId)}/originals/checkpoints/${sha256}`
   }
 
-  async #sendCheckpointAt(path: string, checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string, sent?: (bytes: number) => void): Promise<{ sent: boolean }> {
+  async #sendCheckpointAt(path: string, checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string, sent?: (bytes: number) => void, route: CloudRoute = "moves.checkpoint"): Promise<{ sent: boolean }> {
     // Kept by its hash, so asking or sending again is the same: a store's passing failure (a 5xx, as the record store's "internal
     // error" once failed a released move, 2026-11-30) is tried again before the move is given up.
-    const held = await this.#againOn5xx(() => this.#call("moves.checkpoint", "HEAD", path, undefined, false, "any"))
+    const held = await this.#againOn5xx(() => this.#call(route, "HEAD", path, undefined, false, "any"))
     if (held.status === 200) return { sent: false }
     if (held.status !== 404) throw new CloudAccountError(await problemOf(held, "The Mako cloud refused that."))
-    const put = await this.#againOn5xx(() => this.#call("moves.checkpoint", "PUT", path, new FileBody(file, checkpoint.bytes, sent), false, "any"))
+    const put = await this.#againOn5xx(() => this.#call(route, "PUT", path, new FileBody(file, checkpoint.bytes, sent), false, "any"))
     if (!put.ok) throw new CloudAccountError(await problemOf(put, "The Mako cloud refused that."))
     return { sent: true }
   }
