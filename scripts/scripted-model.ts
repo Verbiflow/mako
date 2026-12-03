@@ -207,6 +207,8 @@ export interface ScriptedModelOptions {
   pace?: number
   /** Each streamed event as it is written to the harness, so a caller can time it. */
   sent?: (event: JsonObject) => void
+  /** Each request's own text as it arrived (a POST's body, a WebSocket message), before any chain it continues is joined to it. */
+  received?: (text: string) => void
 }
 
 /** A request a stand-in model received: a conversation's takes a step of the script, and is unscripted when none was left. */
@@ -241,6 +243,7 @@ export async function scriptedModel(options: ScriptedModelOptions) {
       }
       const raw = Buffer.concat(chunks)
       const text = (request.headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw).toString("utf8")
+      options.received?.(text)
       if (route.endsWith("/messages/count_tokens")) {
         requests.push({ path: `${request.method} ${path}`, conversation: false })
         return void json(response, JSON.stringify({ input_tokens: USAGE.input }))
@@ -301,6 +304,7 @@ export async function scriptedModel(options: ScriptedModelOptions) {
     if (!new URL(path, "http://scripted").pathname.endsWith("/responses"))
       return void socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n")
     const send = webSocket(request, socket, (text) => {
+      options.received?.(text)
       const body = SocketRequest.safeParse(safeJson(text)).data
       if (!body) return void send(JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error", message: "The scripted model answers response.create only" } }))
       const continued = body.previous_response_id === undefined ? undefined : chains.get(body.previous_response_id)

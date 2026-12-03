@@ -89,7 +89,13 @@ function isPrivateEntry(name: string): boolean {
  * from the watched store: an archive would move its rollout out of Mako's
  * sight and a rename would land in the account's own log.
  */
-const SHARED_DIRECTORIES = ["sessions", "archived_sessions"]
+const SHARED_DIRECTORIES = ["sessions", "archived_sessions", "thread-writer-locks"]
+/**
+ * Where Codex keeps one writer per thread: a file lock per thread, which a second process resuming the thread finds
+ * held ("already has an active writer"). An account with a folder of its own here wouldn't see another account's
+ * lock, and two accounts would write one rollout at once (0.173.0, `scripts/prove-codex-account-switch.ts`).
+ */
+const WRITER_LOCKS = "thread-writer-locks"
 const NAME_LOG = "session_index.jsonl"
 
 /** Links an account's Codex home to the real one, adopting what it archived or named on its own. */
@@ -100,6 +106,7 @@ async function shareHome(realHome: string, dir: string): Promise<void> {
     )
   )
   await appendFile(join(realHome, NAME_LOG), "")
+  await shareWriterLocks(dir)
   await adoptArchive(realHome, dir)
   await adoptNameLog(realHome, dir)
   const entries = await readdir(realHome)
@@ -108,6 +115,18 @@ async function shareHome(realHome: string, dir: string): Promise<void> {
     dir,
     entries.filter((name) => !isPrivateEntry(name))
   )
+}
+
+/**
+ * An account that made its own writer locks before they were shared gives them up for the shared folder: a lock held
+ * there stays held by the process that holds it, which keeps its file open, until it ends.
+ */
+async function shareWriterLocks(dir: string): Promise<void> {
+  const own = join(dir, WRITER_LOCKS)
+  if (!(await lstat(own).catch(() => null))?.isDirectory()) return
+  const aside = join(dir, `${WRITER_LOCKS}.before-shared`)
+  await rm(aside, { recursive: true, force: true })
+  await rename(own, aside)
 }
 
 /** A rollout archived while the account's own folder stood keeps it until the next launch. */

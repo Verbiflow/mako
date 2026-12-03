@@ -175,7 +175,13 @@ function codexReviewTarget(target: ReviewTarget): CodexReviewTarget {
   }
 }
 
-const CODEX_APP_SERVER_ARGS = ["app-server"]
+/**
+ * One app-server per conversation, so a thread Mako lets go of (`thread/unsubscribe`) has no one else subscribed:
+ * Codex unloads it at once rather than after its default minute, saying so (`thread/closed`) and dropping its writer
+ * lock (`thread-writer-locks/<thread>.lock`), which another account's process needs to resume it (`releaseThread`).
+ * Measured on 0.173.0 against the scripted model (`scripts/prove-codex-account-switch.ts`).
+ */
+const CODEX_APP_SERVER_ARGS = ["app-server", "-c", "thread_unload_delay_secs=0"]
 const CODEX_INITIALIZE = {
   clientInfo: { name: "mako", title: "Mako", version: "0.0.1" },
   capabilities: CODEX_CLIENT_CAPABILITIES,
@@ -713,9 +719,10 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
 
   /**
    * `holder` lets go of `threadId` (`thread/unsubscribe`) and is waited for until Codex says it closed it
-   * (`thread/closed`), or the process ends, `THREAD_RELEASE_MS` at most: the process the thread goes on in then
-   * resumes it alone, never beside another that still has it loaded and writing its rollout. One mid-turn keeps it,
-   * since its turn is still the thread's; false then, and when it couldn't let go.
+   * (`thread/closed`), `THREAD_RELEASE_MS` at most: Codex keeps one writer per thread (a file lock in the home every
+   * account shares) and refuses a resume beside it ("already has an active writer"). One that doesn't let go in time is
+   * closed, which ends its process and its lock. True when it let go and can take the thread back (`retakeThread`);
+   * false when it was mid-turn (its turn is still the thread's) or closed.
    */
   async function releaseThread(holder: Live, threadId: string): Promise<boolean> {
     if (holder.currentTurnId) return false
@@ -728,15 +735,19 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     try {
       await rpcRequest(holder, "thread/unsubscribe", { threadId })
       const outcome = await Promise.race([closed.then(() => "closed" as const), new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), THREAD_RELEASE_MS) })])
-      hostLog("codex", outcome === "closed" ? "a thread was let go for another account's process" : "a thread let go for another account's process wasn't said closed in time", { thread: threadId })
-      return true
+      if (outcome === "closed") {
+        hostLog("codex", "a thread was let go for another account's process", { thread: threadId })
+        return true
+      }
+      hostWarn("codex", "a thread wasn't let go in time for another account's process; the process holding it closes", { thread: threadId })
     } catch (error) {
-      hostWarn("codex", "a thread couldn't be let go before another account's process resumed it", { thread: threadId, error: errorMessage({ error }) })
-      return false
+      hostWarn("codex", "a thread couldn't be let go for another account's process; the process holding it closes", { thread: threadId, error: errorMessage({ error }) })
     } finally {
       clearTimeout(timer)
       holder.threadClosed?.delete(threadId)
     }
+    await codexAppClose(holder.id).catch((error: unknown) => hostWarn("codex", "the process holding a thread didn't close for another account's", { thread: threadId, error: errorMessage({ error }) }))
+    return false
   }
 
   /** The process a switch left takes its thread back, since the switch didn't open it elsewhere. */

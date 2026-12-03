@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { createServer } from "node:http"
 import { existsSync, lstatSync } from "node:fs"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import type { JsonObject } from "@mako/host/contracts/json"
@@ -72,8 +72,11 @@ interface AppServer {
 
 const TurnCompleted = z.object({ turn: z.object({ status: z.string(), error: z.object({ message: z.string() }).loose().nullish() }).loose() }).loose()
 
+/** `app-server` as Mako launches it (`CODEX_APP_SERVER_ARGS`), or bare, as builds before Mako set the unload delay did. */
+const LAUNCH = process.env.BARE === "1" ? ["app-server"] : ["app-server", "-c", "thread_unload_delay_secs=0"]
+
 async function appServer(env: NodeJS.ProcessEnv, cwd: string): Promise<AppServer> {
-  const child = spawn(executable!, ["app-server"], { cwd, env, stdio: ["pipe", "pipe", "pipe"] })
+  const child = spawn(executable!, LAUNCH, { cwd, env, stdio: ["pipe", "pipe", "pipe"] })
   const heard: string[] = []
   const ends: ((end: { status: string; error?: string }) => void)[] = []
   const closes = new Map<string, () => void>()
@@ -123,6 +126,10 @@ interface Finding {
   betaBearer?: string
   carriesSealed?: boolean
   namesPreviousResponse?: boolean
+  /** What beta's first request carried of the conversation: its input items' types, in order. */
+  betaInput?: string[]
+  /** Entries alpha's Codex home keeps as its own rather than linked to `~/.codex`. */
+  alphaOwn?: string[]
   transport?: string
   alphaAfter?: string
 }
@@ -135,7 +142,8 @@ async function prove(home: "fresh" | "used", hold: "held" | "released"): Promise
       { reasoning: "Beta goes on.", text: "Beta's answer." },
     ]
     let step = 0
-    const model = await scriptedModel({ reply: () => steps[step++], aside: "Notes" })
+    const raw: string[] = []
+    const model = await scriptedModel({ reply: () => steps[step++], aside: "Notes", received: (text) => raw.push(text) })
     const before = process.env.HOME
     // Mako reads the person's Codex home through `homedir()`, which is the scratch home for this run.
     process.env.HOME = sandbox.home
@@ -175,7 +183,7 @@ async function prove(home: "fresh" | "used", hold: "held" | "released"): Promise
         await alpha.peer.call("thread/unsubscribe", { threadId })
         finding.alphaAfter = (await closed) ? "thread/closed heard after unsubscribe" : "no thread/closed within 10 s"
       }
-      const heardBefore = model.heard.length
+      const rawBefore = raw.length
       // The switch: beta's app-server, launched as Mako launches an account (`accountEnv`), resumes the thread.
       const envB = await accounts.accountEnv("beta", base)
       const beta = await appServer(envB, sandbox.project)
@@ -189,7 +197,10 @@ async function prove(home: "fresh" | "used", hold: "held" | "released"): Promise
       }
       const second = await turn(beta, threadId, "Go on as beta.")
       finding.betaTurn = second.status + (second.error ? `: ${second.error}` : "")
-      const sent = model.heard.slice(heardBefore).at(-1) ?? ""
+      // Beta's own request for its turn: the last that carried the conversation's tools.
+      const sent = raw.slice(rawBefore).filter((text) => text.includes("\"tools\"")).at(-1) ?? ""
+      const input = z.object({ input: z.array(z.object({ type: z.string().optional(), role: z.string().optional() }).loose()) }).loose().safeParse(JSON.parse(sent || "{}")).data?.input
+      finding.betaInput = input?.map((item) => item.role ? `${item.type ?? "message"}:${item.role}` : item.type ?? "?")
       const bearer = model.bearers.at(-1)
       finding.betaBearer = bearer === alphaBearer ? "alpha's token" : bearer && /acct-beta/.test(Buffer.from(bearer.split(".")[1] ?? "", "base64url").toString()) ? "beta's token" : "another token"
       finding.carriesSealed = sent.includes(SEALED)
@@ -200,6 +211,7 @@ async function prove(home: "fresh" | "used", hold: "held" | "released"): Promise
         const again = await turn(alpha, threadId, "Alpha again.").catch((error: Error) => ({ status: "refused", error: error.message }))
         finding.alphaAfter = again.status + (again.error ? `: ${again.error}` : "")
       }
+      finding.alphaOwn = (await readdir(envA.CODEX_HOME!, { withFileTypes: true })).filter((entry) => !entry.isSymbolicLink()).map((entry) => entry.name).sort()
       const rollout = started.thread.path ? await readFile(started.thread.path, "utf8").catch(() => "") : ""
       if (rollout) finding.stateShared += `; one rollout holds both turns: ${rollout.includes("Alpha's answer.") && rollout.includes("Beta's answer.")}`
       return finding
