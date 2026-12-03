@@ -678,7 +678,7 @@ export class RemoteControl {
     // A device's values come only to this host's vault, never into a Thread's program.
     if (String(command.action).startsWith("secret-")) throw new Error("Copy a sign-in with d.cookies(site) or d.credential(...): its values go to this machine's vault, never into a program.")
     if (command.action === "copies") return this.#deps.vault?.list(conversationId) ?? []
-    if (command.action === "forget") return { forgot: this.#deps.vault?.forget(conversationId, ForgetSchema.parse(command).name) ?? 0 }
+    if (command.action === "forget") return { forgot: await this.#deps.vault?.forget(conversationId, ForgetSchema.parse(command).name) ?? 0 }
     const now = this.#now()
     const named = ({ devices, current }: { devices: readonly AccountDevice[]; current: string }) => devices.find((each) => each.id !== current && each.name.toLowerCase() === name.toLowerCase())
     // The kept list serves a device it names as online; any other answer is the account's word now.
