@@ -7,12 +7,12 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEven
 import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, CloudIcon, InboxIcon, MessagesSquareIcon, MoonIcon, SearchIcon, ServerIcon, SquarePenIcon } from "lucide-react"
 import { loadWebSettings, paletteThreads, useThreadOpener } from "./palette-threads"
 import type { PaletteItem } from "@/components/palette/palette-search"
-import { askWords, childLine, childStateOf, childWord, finsAsChildren, rollup, rollupLabel } from "@mako/host/contracts/children"
+import { askWords, childLine, childStateOf, childWord, finsAsChildren, rollup, rollupLabel, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
 import { RailRow } from "@/components/rail/rail-row"
 import { WorkGlyph } from "@/components/rail/work-status"
-import { finMarkState } from "@/lib/live-mark-state"
+import { apexMark, finMarkState, liveMarkWord } from "@/lib/live-mark-state"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { threadChildren, useAcp } from "@/state/acp-state"
 import { personAsks } from "@/state/fin-asks"
@@ -370,7 +370,7 @@ function ListedThread({ placed = NO_THREADS, onOpenThread, ...row }: RowProps & 
   const hangs = hung.placed.length + hung.fins.length + hung.finished > 0
   return (
     <>
-      <ThreadRow {...row} apex={{ open, hangs, finsWorking: counts.working > 0, counts: rollupLabel(counts), ...(workedAt !== undefined && { workedAt }), onToggle: () => toggleFold("openApexes", row.thread.id) }} />
+      <ThreadRow {...row} apex={{ open, hangs, fins: counts, counts: rollupLabel(counts), ...(workedAt !== undefined && { workedAt }), onToggle: () => toggleFold("openApexes", row.thread.id) }} />
       {hangs ? <ApexFins apex={row.thread} hung={hung} open={open} onOpen={onOpenThread} /> : null}
     </>
   )
@@ -572,6 +572,16 @@ function EmptyList({ answered, onNew }: { answered: boolean; onNew: () => void }
 
 const STANDING_MARK = { waiting: "needs", failed: "failed", working: "working", moving: "starting", idle: "idle" } satisfies Record<ThreadStanding, LiveMarkState>
 
+/**
+ * What a working Thread waits on between turns, as its Sessions' rows count it (`background`), for its ring's words; nothing
+ * while one of them runs a turn.
+ */
+function waitingOn(thread: WebThread): number | undefined {
+  if (thread.standing !== "working") return undefined
+  const working = thread.sessions.filter((session) => session.row.state === "working")
+  return working.length && working.every((session) => session.row.background) ? Math.max(...working.map((session) => session.row.background!)) : undefined
+}
+
 function threadLabel(thread: WebThread, detail: string, unread: boolean): string {
   const harnesses = [...new Set(thread.sessions.map((session) => webHarnessLabel(session.row.harness)))].join(", ")
   return `${shownTitle(thread)}. ${unread ? "Unread. " : ""}${detail}. ${harnesses}.${thread.quietSince ? ` ${thread.where} is asleep or offline, seen ${copyAge(Date.parse(thread.quietSince))}.` : ""}`
@@ -613,12 +623,12 @@ function useTick(on: boolean): number {
   return now
 }
 
-/** An Apex's row's fold: whether its Fins are all shown, whether any is at work, their counts, and the tap that folds. */
+/** An Apex's row's fold: whether its Fins are all shown, how many stand where (its ring), their counts in words, and the tap that folds. */
 export interface ApexFold {
   open: boolean
   /** Fins hang under it: its fin's line runs down to them. */
   hangs: boolean
-  finsWorking: boolean
+  fins: Rollup
   counts: string
   /** When the person last worked it (`apexWorkedAt`), the time its row says, never a Fin's report waking it. */
   workedAt?: number
@@ -659,7 +669,11 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
   const status = shown.workStatus ? WORK_STATUS_WORDS[shown.workStatus] : undefined
   // Where the Thread stands, as one quiet mark: leading the row under its project, at its end where the row leads with
   // its project's tile or its Apex's face.
-  const dot = <StatusDot state={thread.standing === "idle" && unread ? "unread" : STANDING_MARK[thread.standing]} />
+  // One working mark, as the desk's rail draws it (`apexMark`): an Apex's own turn and its Fins at work share its dot's
+  // ring, and its words say which.
+  const own = thread.standing === "idle" && unread ? "unread" : STANDING_MARK[thread.standing]
+  const mark = apexMark(own, liveMarkWord(own), apex?.fins, waitingOn(thread))
+  const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
   const keyed = (event: KeyboardEvent) => {
     if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return
     event.preventDefault()
@@ -745,7 +759,7 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
               <ChevronRightIcon className={cn("size-3.5 transition-transform duration-200 ease-[var(--ease-out)]", apex.open && "rotate-90")} />
             </button>
           ) : null}
-          {apex?.finsWorking && thread.standing !== "working" ? <span ref={observeVisibleAnimation} data-fins-working className="rail-spin spinner" aria-hidden /> : null}
+          {mark.fins === "beside" ? <span ref={observeVisibleAnimation} data-fins-working className="rail-spin spinner" aria-hidden /> : null}
           {Place ? <Place aria-hidden data-move-mark={detail.move} data-place={detail.move ? undefined : thread.quietSince ? "quiet" : detail.place} className={cn("size-3.5 shrink-0", detail.move ? "web-move-blink text-foreground" : "text-faint")} /> : null}
           {shown.workStatus ? <WorkGlyph status={shown.workStatus} className="size-3.5" /> : null}
           {flat || apex ? dot : null}

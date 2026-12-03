@@ -29,7 +29,7 @@ import {
   type FoldedThread,
   type FoldRow,
 } from "@/lib/thread-fold"
-import { threadMarkState, threadStatusLabel } from "@/lib/live-mark-state"
+import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
 import { renameThreadTitle, useThreadTitles } from "@/state/thread-titles"
@@ -106,9 +106,10 @@ export const ROW_ACTIONS =
 export const TWO_LINE_ACTIONS = "items-start pt-0.5"
 
 /**
- * A row's one trailing slot at rest: a ring while an Apex's Fins work, the status the person set, then how long ago
- * the row moved, or "Failed" in its place (faint: the fin already lists over). Hover gives the slot to the row's
- * actions; ⌘ held, to its jump key.
+ * A row's one trailing slot at rest: the status the person set, its status dot, then how long ago the row moved, or
+ * "Failed" in its place (faint: the fin already lists over). An Apex's Fins at work turn that dot (`apexMark`); only
+ * beside a dot that asks for the person (`finsWorking`) is their ring a mark of its own. Hover gives the slot to the
+ * row's actions; ⌘ held, to its jump key.
  */
 export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: { status: ThreadStatus; updatedAt?: string; finsWorking?: boolean; work?: WorkStatus | null; dot?: ReactNode; children?: ReactNode }) {
   return (
@@ -344,7 +345,9 @@ export const ThreadRow = memo(function ThreadRow({
   const density = usePrefs((prefs) => prefs.railDensity)
   const twoLines = Boolean(apex && thread && (detailed || showFolder) && density === "detailed")
   const ask = useShownApexAsk(thread, apex, working)
-  const dot = <StatusDot state={unreadMark ? "unread" : ask && !twoLines ? "needs" : threadMarkState(status)} label={ask && !twoLines ? `A Fin needs you: ${ask.text}` : statusLabel} />
+  // One working mark: the Apex's own turn and its Fins at work share its dot's ring, and its words say which.
+  const mark = apexMark(unreadMark ? "unread" : ask && !twoLines ? "needs" : threadMarkState(status), ask && !twoLines ? `A Fin needs you: ${ask.text}` : statusLabel, fins.counts, waitingCount(status))
+  const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
   const lead = apex && thread ? (
     <ApexFold thread={thread} open={fins.open} label={statusLabel}>
       <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} />
@@ -358,7 +361,7 @@ export const ThreadRow = memo(function ThreadRow({
   const end = (
     <>
       {health ? <HealthMarks health={health} /> : null}
-      <RowEnd status={status} updatedAt={apex && workedAt !== undefined ? new Date(workedAt).toISOString() : ref.updatedAt} finsWorking={fins.working && !working} work={work} dot={dot} />
+      <RowEnd status={status} updatedAt={apex && workedAt !== undefined ? new Date(workedAt).toISOString() : ref.updatedAt} finsWorking={mark.fins === "beside"} work={work} dot={dot} />
     </>
   )
 
@@ -402,7 +405,7 @@ export const ThreadRow = memo(function ThreadRow({
         // arrive late or not at all. What the row no longer draws (the branch, its Sessions, an app, setup) is here.
         data-tip={[
           title,
-          quiet ? (unreadMark ? "Marked unread" : undefined) : statusLabel,
+          mark.fins === "dot" ? mark.label : quiet ? (unreadMark ? "Marked unread" : undefined) : statusLabel,
           showFolder ? projectName : undefined,
           work ? WORK_STATUS_WORDS[work] : undefined,
           fins.label,
