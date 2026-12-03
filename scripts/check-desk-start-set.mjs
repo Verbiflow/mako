@@ -15,14 +15,12 @@ import { build } from "vite"
  * Lowered from 1,320,500 to the start set's 1,144,167 bytes and about 20 KB of room (2026-11-30): the Markdown parser
  * loads with the first anchored file link (`anchorLine`), the whole media type table in the shell's first idle moment
  * (`media-types.ts`; `file-preview.ts` carries only the types that say a preview), and the outbox reads a kept start's
- * arguments without every host call's schema (`message-outbox.ts`).
- * Raised to 1,166,000 (2026-12-02) for the person's bubble pairing a sent file with its item (`attachmentsBesideItems`,
- * 361 bytes), which it draws at start.
- * Raised to 1,169,000 (2026-12-03) for several accounts (`docs/multiple-accounts.md`), about 1.7 KB the composer draws
- * at start: the limit line, the line before sending and the account beside the model. The Wait menu's own time dialog
- * loads when asked (`wait-at-slot.tsx`).
+ * arguments without every host call's schema (`message-outbox.ts`). The desk reads control's preview and video
+ * contracts from `@mako/control-runtime/preview-contracts`: the whole of `/contracts` adds the browser's operations
+ * (about 20 KB), which only control's own code reads. A limit's moves load with the views that offer them
+ * (`limit-moves.ts`), not with the asks every Apex row reads (`fin-asks.ts`).
  */
-const START_BYTES = 1_169_000
+const START_BYTES = 1_165_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 
 const result = await build({ logLevel: "error", build: { write: false, reportCompressedSize: false } })

@@ -1,4 +1,4 @@
-import { CONTROL_VIDEO_SIZE_LIMIT, liveVideoBitrate, type ControlVideoPacket } from "@mako/control-runtime/contracts"
+import { CONTROL_VIDEO_SIZE_LIMIT, liveVideoBitrate, type ControlVideoPacket } from "@mako/control-runtime/preview-contracts"
 
 /** A frame's place in its capture, carried to the unit made of it. */
 export interface LiveFrameTag {

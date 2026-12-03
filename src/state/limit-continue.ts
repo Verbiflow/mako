@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import type { LimitPlace } from "@mako/host/contracts/agents"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { editQueuedPrompt } from "@/state/acp-queue"
-import { continueAt, limitPlaces } from "@/state/fin-asks"
+import { continueAt, limitPlaces } from "@/state/limit-moves"
 import { shallowEqual } from "@/state/store"
 import { usageLimitWait } from "@/state/usage-limit-wait"
 
