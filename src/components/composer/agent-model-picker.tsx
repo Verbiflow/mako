@@ -52,9 +52,11 @@ import {
 import { SHORTCUT_SLOTS } from "@mako/host/contracts/model-order"
 import { useHarnessOrder } from "@/state/harness-order"
 import { openAccountRow } from "@/state/account-row"
-import { accounts, usageKey, useAccounts } from "@/state/accounts"
+import { accounts, usageKey, useAccounts, type ProviderAccount } from "@/state/accounts"
+import { switchThreadAccount } from "@/state/account-room"
+import { useThreadAccount } from "@/state/thread-account"
+import { accountHealth, accountLabel, healthAction, healthLoud, healthWords, limitTime } from "@/lib/account-health"
 import { activeLiveAcp, useAcp } from "@/state/acp"
-import { accountIdentity } from "@/lib/account-identity"
 import type { AccountConfirmation } from "@mako/host/contracts/execution-context"
 import { usePrefs } from "@/state/prefs"
 import { profileUnread, providerProfileKey, providers, useProviders } from "@/state/providers"
@@ -68,7 +70,7 @@ import { missingHarness } from "@/lib/harness-install"
 import { installHarness } from "@/state/harness-install"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { toast } from "sonner"
-import type { HarnessModel, HarnessProfile } from "@/lib/types"
+import type { AccountUsage, HarnessModel, HarnessProfile } from "@/lib/types"
 import { settingSourceLabel, settingValueLabel } from "./settings-source"
 import { useComposerSettings, type ComposerSettingsView } from "./use-composer-settings"
 import { flipPlan, PLAN_KEYS, planDetail } from "./plan-actions"
@@ -122,6 +124,7 @@ export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
         >
           <HarnessIcon harness={harness} tinted={false} className="size-3.5 text-muted-foreground" />
           <ModelSummary choice={composerChoice(view)} label={view.modelLabel} />
+          <TriggerAccount harness={harness} />
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
         </button>
       </MenuTrigger>
@@ -743,12 +746,10 @@ function ModelReadings({ harness, model, scopedOnly = false }: {
   )
 }
 
-/** What the harness's account in use last read of its limits. */
+/** What the harness's account in use for the Thread in view (its pin, else the selection) last read of its limits. */
 function useActiveUsage(harness: string) {
-  return useAccounts((state) => {
-    const account = state.accounts.find((entry) => entry.harness === harness && entry.active && !entry.missing)
-    return account ? state.usage[usageKey(account.harness, account.name)] : undefined
-  })
+  const { account } = useThreadAccount(harness)
+  return useAccounts((state) => account ? state.usage[usageKey(account.harness, account.name)] : undefined)
 }
 
 function QuotaText({ quota, now }: { quota: ModelQuota; now: number }) {
@@ -933,9 +934,9 @@ function PlanModeRow({ view }: { view: ComposerSettingsView }) {
 }
 
 /**
- * The account this harness runs as, switchable here. Selection is global:
- * every session of the harness follows it, an idle one with its next message
- * and a busy one once its work ends. Shown only when there's a choice.
+ * The account this harness runs on, and every other with its room: one row each, its usage bar, what's left or until
+ * when it's out, and its health with the one action that fixes it (`docs/multiple-accounts.md`). A pick moves the Thread
+ * in view there, and it stays; with no Thread in view it chooses where new Threads start. Shown when there's a choice.
  */
 function AccountRow({ harness }: { harness: string }) {
   useHarnessIdentity()
@@ -947,14 +948,28 @@ function AccountRow({ harness }: { harness: string }) {
     state.providers.some((provider) => provider.provider === harness && provider.mode === "selectable")
   )
   const busy = useAccounts((state) => state.busy)
+  const usage = useAccounts((state) => state.usage)
+  const cooldowns = useAccounts((state) => state.cooldowns)
+  const warnAt = usePrefs((state) => state.accountWarnAt)
+  const thread = useThreadAccount(harness)
   const confirmation = useAcp((state) => {
     const live = activeLiveAcp(state)
     return live?.harness === harness ? live.session.executionContext?.confirmation : undefined
   })
+  // Read as the menu opens; it opens afresh each time.
+  const [now] = useState(() => Date.now())
+  const [moving, setMoving] = useState<string>()
   useEffect(() => { accounts.load() }, [])
   if (!selectable || listed.length < 2) return null
+  const inUse = thread.account
   const selected = listed.find((account) => account.active)
   const label = harnessLabel(harness)
+  const pick = (account: ProviderAccount) => {
+    if (account.name === inUse?.name) return
+    if (!thread.conversation) return void accounts.select(harness, account.name)
+    setMoving(account.name)
+    void switchThreadAccount(thread.conversation, account.name).finally(() => setMoving(undefined))
+  }
   return (
     <>
       <MenuSeparator />
@@ -963,36 +978,51 @@ function AccountRow({ harness }: { harness: string }) {
           <UserRoundIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="flex-1 truncate">Account</span>
           <span className="min-w-0 truncate text-label text-faint">
-            {selected ? accountIdentity(selected) : "Not chosen"}
+            {inUse ? accountWithPlan(inUse, usage[usageKey(inUse.harness, inUse.name)], listed) : "Not chosen"}
           </span>
         </MenuSubTrigger>
-        <MenuSubContent className="w-[18rem]">
+        <MenuSubContent className="w-[20rem]" data-accounts-table>
           <MenuLabel>{label} accounts</MenuLabel>
-          <MenuRadioGroup
-            value={selected?.name ?? ""}
-            onValueChange={(name) => void accounts.select(harness, name)}
-          >
-            {listed.map((account) => {
-              const switching = busy === usageKey(account.harness, account.name)
-              return (
-                <MenuRadioItem
-                  key={account.name}
-                  value={account.name}
-                  disabled={Boolean(busy) || account.signedOut || account.removing}
-                  title={account.removing ? "This account is being removed"
-                    : account.signedOut ? "Signed out. Sign it in again in Settings › Agents & accounts." : undefined}
-                  className="py-1.5"
-                >
-                  <span className="min-w-0 flex-1 truncate">{accountIdentity(account)}</span>
-                  {switching ? <Shimmer text="Switching…" className="text-label" />
-                    : account.removing ? <span className="text-label text-faint">Removing</span>
-                      : account.signedOut ? <span className="text-label text-faint">Signed out</span> : null}
-                </MenuRadioItem>
-              )
-            })}
-          </MenuRadioGroup>
+          {listed.map((account) => {
+            const key = usageKey(account.harness, account.name)
+            const health = accountHealth({ account, usage: usage[key], cooldowns: cooldowns[key], warnAt: warnAt[key], now })
+            const quota = accountQuota(usage[key], now)
+            const signIn = healthAction(health) === "sign-in"
+            const using = account.name === inUse?.name
+            const working = busy === key || moving === account.name
+            return (
+              <MenuItem
+                key={account.name}
+                data-account-row={account.name}
+                data-account-health={health.kind}
+                data-account-in-use={using || undefined}
+                disabled={Boolean(busy) || moving !== undefined || account.removing}
+                onSelect={(event) => {
+                  if (signIn) return void accounts.signIn(account.harness, account.name)
+                  if (using) return event.preventDefault()
+                  pick(account)
+                }}
+                className="flex-col items-stretch gap-1 py-1.5"
+              >
+                <span className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate">{accountWithPlan(account, usage[key], listed)}</span>
+                  {working ? <Shimmer text="Moving…" className="text-label" />
+                    : signIn ? <span className="shrink-0 text-label text-foreground/80">Sign in again</span> : null}
+                  <CheckIcon aria-label={using ? "In use" : undefined} className={cn("size-3.5 shrink-0", using ? "opacity-100" : "opacity-0")} />
+                </span>
+                {quota ? <UsageBar quota={quota} /> : null}
+                {signIn ? null : (
+                  <span data-account-left className={cn("truncate text-label tabular-nums", healthLoud(health) ? "text-caution" : "text-faint")}>
+                    {health.kind === "connected" ? quota ? roomWords(quota, now) : "Connected" : healthWords(health, (at) => limitTime(at, now))}
+                  </span>
+                )}
+              </MenuItem>
+            )
+          })}
           <p className="px-2 pt-1 pb-1.5 text-label text-faint">
-            {confirmationText(label, confirmation) ?? `Every ${label} session switches: idle ones with their next message, busy ones when their work ends.`}
+            {confirmationText(label, confirmation) ?? (thread.conversation
+              ? `This Thread moves to the account you pick and stays there, its conversation with it. New ${label} Threads start on ${selected ? accountLabel(selected) : "the one Settings selects"}.`
+              : `New ${label} Threads start on the account you pick. A Thread stays on the account it runs on.`)}
           </p>
           <MenuItem
             onSelect={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))}
@@ -1004,6 +1034,56 @@ function AccountRow({ harness }: { harness: string }) {
         </MenuSubContent>
       </MenuSub>
     </>
+  )
+}
+
+/**
+ * The account the composer runs on, beside the model, once the harness has more than one: which login a message goes
+ * out on is then as much the choice as the model. Its health's hue when it's out or near its limit.
+ */
+function TriggerAccount({ harness }: { harness: string }) {
+  const peers = useAccounts((state) => state.accounts.filter((account) => account.harness === harness && !account.missing), shallowEqual)
+  const several = peers.length > 1
+  const { account } = useThreadAccount(harness)
+  const key = account ? usageKey(account.harness, account.name) : ""
+  const usage = useAccounts((state) => state.usage[key])
+  const cooldowns = useAccounts((state) => state.cooldowns[key])
+  const warnAt = usePrefs((state) => state.accountWarnAt[key])
+  const [now] = useState(() => Date.now())
+  if (!several || !account) return null
+  const health = accountHealth({ account, usage, cooldowns, warnAt, now })
+  return (
+    <span data-picker-account={account.name} data-account-health={health.kind} className={cn("min-w-0 max-w-[8rem] truncate font-normal", healthLoud(health) ? "text-caution" : "text-faint")}>
+      · {accountLabel(account, peers)}
+    </span>
+  )
+}
+
+/** "work@example.com · Team": an account as the person knows it and, where it's known, its plan. */
+function accountWithPlan(account: ProviderAccount, usage: AccountUsage | undefined, peers: readonly ProviderAccount[] = []): string {
+  const raw = account.plan ?? (usage && "plan" in usage ? usage.plan : undefined)
+  const plan = raw && planWord(raw)
+  const label = accountLabel({ ...account, ...(plan && { plan }) }, peers)
+  return plan && !label.endsWith(` · ${plan}`) ? `${label} · ${plan}` : label
+}
+
+/** "58% left · resets 4:21 AM PST": a row's room, and when its window gives it back. */
+function roomWords(quota: ModelQuota, now: number): string {
+  const words = quotaWords(quota, now).text
+  return quota.kind === "left" && quota.window.resetsAt !== null && quota.window.resetsAt > now ? `${words} · resets ${limitTime(quota.window.resetsAt, now)}` : words
+}
+
+function planWord(plan: string): string {
+  return plan.charAt(0).toUpperCase() + plan.slice(1)
+}
+
+/** How full the window that stops the account first is: a hairline bar, its fill in the warning hue near the end. */
+function UsageBar({ quota }: { quota: ModelQuota }) {
+  const used = quota.kind === "out" ? 100 : 100 - quota.percent
+  return (
+    <span aria-hidden className="relative block h-0.5 w-full overflow-hidden bg-foreground/10">
+      <span className={cn("absolute inset-y-0 left-0", quotaLow(quota) ? "bg-caution/80" : "bg-foreground/45")} style={{ width: `${used}%` }} />
+    </span>
   )
 }
 

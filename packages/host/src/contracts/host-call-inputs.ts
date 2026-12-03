@@ -166,6 +166,7 @@ const sharedInput4 = () =>
       z.object({ kind: z.literal("remove") }),
       z.object({ kind: z.literal("pause") }),
       z.object({ kind: z.literal("resume") }),
+      z.object({ kind: z.literal("at"), at: z.number() }),
     ]),
   })
 const sharedInput5 = () =>
@@ -286,6 +287,7 @@ const inputs = {
   "mako:access-choose": () => z.tuple([z.string(), z.string()]),
   "mako:account-add-key": () => z.tuple([z.string(), z.string()]),
   "mako:account-capture": () => z.tuple([z.string(), z.string()]),
+  "mako:account-cooldowns": () => z.tuple([z.string(), z.string()]),
   "mako:account-keep": () => z.tuple([z.string(), z.string()]),
   "mako:account-login-cancel": () => z.tuple([z.string()]),
   "mako:account-login-code": () => z.tuple([z.string(), z.string()]),
@@ -4084,6 +4086,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:access-choose", "harnesses"],
   ["mako:account-add-key", "harnesses"],
   ["mako:account-capture", "harnesses"],
+  ["mako:account-cooldowns", "harnesses"],
   ["mako:account-keep", "harnesses"],
   ["mako:account-login-cancel", "harnesses"],
   ["mako:account-login-code", "harnesses"],

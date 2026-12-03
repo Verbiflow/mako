@@ -1,4 +1,8 @@
 import { useEffect, useRef, useSyncExternalStore } from "react"
+import { usageLimitWait } from "@/state/usage-limit-wait"
+import { finDefaultsStore } from "@/state/fin-defaults"
+import { resetWords } from "@mako/host/contracts/account-usage"
+import type { RunOut } from "@mako/host/contracts/fin-tuning"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { finsWord } from "@mako/host/contracts/agents"
 import { askWords } from "@mako/host/contracts/children"
@@ -137,6 +141,11 @@ export interface InboxModel {
 export const TO_READ_LIMIT = 40
 
 const NONE: readonly never[] = []
+
+/** Settings › Models' choice when a plan runs out; unread, the default, Ask me. */
+function runOutChoice(): RunOut {
+  return finDefaultsStore.get().reading?.onRunOut ?? "ask"
+}
 
 function liveTitle(conversation: AcpConversation): string {
   return threadName(threadTitle(conversation.threadId) ?? conversation.threadTitle, { harness: conversation.harness, title: conversation.title ?? (conversation.kind === "live" ? conversation.session.title : undefined) }, harnessLabel)
@@ -282,6 +291,14 @@ function buildModel(acp: AcpState, threads: ThreadsState, setup: SetupStateOf): 
     } else if (conversation.session.connection !== "connected" && conversation.waitingOn) {
       asks.push({ kind: "waiting", key: `waiting:${conversation.key}`, title: liveTitle(conversation), harness: conversation.harness, question: conversation.waitingOn, since: conversation.updatedAt, open: { kind: "conversation", key: conversation.key } })
       if (conversation.threadPath) coveredPaths.add(conversation.threadPath)
+    } else {
+      // A Thread of its own held by its plan's limit, under Ask me: the host raises no notice for one with no Fins, so
+      // the Inbox says it, and its line above the composer has the click (`docs/multiple-accounts.md`).
+      const wait = conversation.parent || conversation.copy || runOutChoice() === "wait" ? undefined : usageLimitWait(conversation.requests ?? [])
+      if (wait && !wait.throttle) {
+        asks.push({ kind: "waiting", key: `limit:${conversation.key}`, title: liveTitle(conversation), harness: conversation.harness, question: wait.until !== undefined ? `Its account is out until ${resetWords(wait.until, Date.now())}: continue on another, or wait` : "Its account is out of usage: continue on another, or wait", since: wait.request.createdAt ?? conversation.updatedAt, open: { kind: "conversation", key: conversation.key } })
+        if (conversation.threadPath) coveredPaths.add(conversation.threadPath)
+      }
     }
   }
   // What a Thread's record says waits on the person, when no live conversation here holds the ask itself.

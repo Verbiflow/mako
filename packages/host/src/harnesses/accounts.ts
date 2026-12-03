@@ -773,7 +773,8 @@ export class HarnessAccounts {
       const limit = (usage ? spentUntil(usage, now, model) : undefined) ?? await this.cooledDown(harness, account.name, model, now)
       standing.push({
         name: account.name,
-        label: account.name === "default" ? account.email ?? account.name : account.name,
+        // As the person knows it: Mako names the accounts it adds by a random id, so the email, where it has one.
+        label: account.email ?? account.name,
         active: account === active,
         ...(limit && { spent: limit }),
         ...(unreadUsage(usage) && { unread: true as const }),

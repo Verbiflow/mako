@@ -11,11 +11,26 @@ export type ComposerNoticeTone = "danger" | "caution" | "attention" | "progress"
 
 export interface ComposerNoticeAction {
   label: string
-  onClick(): void
+  /** Absent for an action that only opens its `menu`. */
+  onClick?(): void
   disabled?: boolean
   /** The one action the notice exists for; drawn filled. At most one per notice. */
   primary?: boolean
   title?: string
+  /** Choices the action opens instead of acting: "Wait ▾" and its times, or the line's "⋯" (`more`). */
+  menu?: readonly ComposerNoticeChoice[]
+  /** Drawn as the line's overflow, "⋯", its label only for assistive tech. */
+  more?: true
+}
+
+/** One row of an action's menu. `checked` marks the one in effect; a row without `onSelect` is a quiet heading. */
+export interface ComposerNoticeChoice {
+  label: string
+  onSelect?(): void
+  checked?: boolean
+  disabled?: boolean
+  /** A short aside after the label, quieter: the time a wait ends. */
+  hint?: string
 }
 
 /**
@@ -32,6 +47,8 @@ export interface ComposerNotice {
   /** Drawn in place of the tone's glyph: the harness a notice is about. */
   icon?: ReactNode
   title: string
+  /** The title stays whole and the description gives way when the line is short: a time that mustn't be cut. */
+  keepTitle?: true
   description?: string
   /** The long body: what the line leaves out, shown in its popover. */
   detail?: ReactNode

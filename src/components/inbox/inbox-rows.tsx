@@ -24,7 +24,7 @@ import { inboxView } from "@/state/inbox-view"
 import { muteCluster } from "@/state/routing"
 import { clusterWords, type ClusterProposal } from "@mako/host/contracts/routing"
 import { automations, proposalById, useAutomations } from "@/state/automations"
-import { answerFin, type FinAnswer } from "@/state/fin-asks"
+import { answerFin, continueNext, limitPlaces, type FinAnswer } from "@/state/fin-asks"
 import { answerApproval, answerQuestions, openInboxItem, type AgentAskInboxItem, type ApprovalInboxItem, type FinInboxItem, type InboxAsk, type ReadInboxItem } from "@/state/inbox"
 import { setupAskCard } from "@/state/setup"
 
@@ -181,8 +181,39 @@ function AskChoices({ card, sending, setSending }: { card: AskWords; sending: bo
   )
 }
 
+/**
+ * A limit's notice for a tree: its Fins go on by themselves at the reset, and one click moves every waiting Fin to the
+ * place with room now ("Switch all to work"), the same click its Shiver card offers.
+ */
+function LimitAnswers({ item }: { item: FinInboxItem }) {
+  const notice = item.ask.ask.id
+  const [places, setPlaces] = useState<Awaited<ReturnType<typeof limitPlaces>>>()
+  const [sending, setSending] = useState(false)
+  const waiting = item.ask.limit?.waiting
+  useEffect(() => {
+    let current = true
+    void limitPlaces(item.apex.conversation, notice).then((found) => { if (current) setPlaces(found) })
+    return () => { current = false }
+  }, [item.apex.conversation, notice, waiting?.count, waiting?.at])
+  const first = places?.places.find((place) => place.why === "account") ?? places?.places[0]
+  const waits = places?.waits ?? []
+  return (
+    <>
+      <span className="text-label text-muted-foreground">{waiting?.resets ? "They go on by themselves at the reset." : "They try again by themselves."}</span>
+      {first && waits.length ? (
+        <Choice n={1} answer="switch-all" primary disabled={sending} onClick={() => {
+          setSending(true)
+          void continueNext(item.apex.conversation, { notice, place: first.place, waits: waits.map(({ thread, request }) => ({ thread, request })) }).finally(() => setSending(false))
+        }}>
+          {waits.length > 1 ? `Switch all to ${first.label}` : `Continue on ${first.label}`}
+        </Choice>
+      ) : null}
+    </>
+  )
+}
+
 function FinAnswers({ item, sending, send }: { item: FinInboxItem; sending: boolean; send: (answer: FinAnswer) => void }) {
-  if (item.ask.limit?.waiting) return <span className="text-label text-muted-foreground">Continues by itself. Open the Thread to use another account or harness now.</span>
+  if (item.ask.limit?.waiting) return <LimitAnswers item={item} />
   if (item.ask.ask.kind === "approval") {
     const words = approvalWords(item.ask.ask)
     return (

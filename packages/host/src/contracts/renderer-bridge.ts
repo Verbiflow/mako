@@ -4,6 +4,7 @@ import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
 import type { AccountRoom, LimitNoticeChoice, LimitPlaces, LimitWaitChoice, LimitWaitUntil } from "./agents.js"
+import type { CooldownReading } from "./limit-cooldown.js"
 import type { ThreadScratchReport, ThreadScratchSettings } from "./thread-scratch.js"
 import type { RemoteAppDemand, RemoteAppReply, RemoteAppSnapshot } from "./remote-app.js"
 import type { FileFindResults, FileFolders, FileFoldersOptions, FileGrepOptions, FileGrepResults } from "./file-index.js"
@@ -790,6 +791,9 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<boolean>("mako:account-keep", harness, name),
     accountUsage: (harness: AccountProvider, name: string) =>
       invokeTrustedHost<AccountUsage>("mako:account-usage", harness, name),
+    /** What an account's limits hold it to now (`HarnessAccounts.cooldowns`): out until a reset, checking again, or a throttle; per model where one model's. */
+    accountCooldowns: (harness: AccountProvider, name: string) =>
+      invokeTrustedHost<{ model?: string; reading: CooldownReading }[]>("mako:account-cooldowns", harness, name),
     useResetCredit: (harness: AccountProvider, name: string, attempt: string) =>
       invokeTrustedHost<ResetCreditOutcome>("mako:account-reset", harness, name, attempt),
 

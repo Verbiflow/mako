@@ -79,7 +79,7 @@ import { LiveTurnReview } from "./live-turn-review.js"
 import type { TurnUndoScope } from "../contracts/turn-review.js"
 import { LiveClosing } from "./live-closing.js"
 import { LiveDispatch, nextQueued } from "./live-dispatch.js"
-import { latchedByStop, retimed } from "../contracts/delivery-retry.js"
+import { latchedByStop, RESET_MARGIN_MS, retimed } from "../contracts/delivery-retry.js"
 import { waitedWords } from "../contracts/fin-fallback.js"
 import { scopeCovers } from "../contracts/limit-cooldown.js"
 import { arriving, goesNext, goingFirst, holdDue, holdOf, keepsLine, released, sooner, transferDue } from "../contracts/request-hold.js"
@@ -1933,6 +1933,18 @@ export class LiveConversations {
       case "resume":
         next = { ...released(request), retry: undefined }
         break
+      // The person's "Wait": its next attempt moves to their time, never before a reset its limit named.
+      // The person's "Wait" for a Thread's own wait: kept as their choice (`retimed`), so nothing sends it sooner, not
+      // an early reset nor a refusal's next attempt; a time at the reset is the reset again, Mako's own.
+      case "at": {
+        const now = Date.now()
+        if (request.retry) {
+          const atReset = request.retry.until !== undefined && command.change.at <= request.retry.until + RESET_MARGIN_MS
+          next = { ...request, status: "held", retry: retimed(request.retry, atReset ? { kind: "reset" } : { kind: "at", at: command.change.at }, now) }
+        } else if (request.wake) next = { ...request, status: "held", wake: { ...request.wake, at: Math.max(command.change.at, now) } }
+        else throw new Error("This message isn't waiting for a time.")
+        break
+      }
       // The person's words stand, and a Stop's hold with them: saving an edit isn't a resume.
       case "edit":
         next = {
@@ -1961,7 +1973,7 @@ export class LiveConversations {
       resident.snapshot = previous
       throw error
     }
-    if (command.change.kind !== "pause") this.release(resident)
+    if (command.change.kind !== "pause" && command.change.kind !== "at") this.release(resident)
     return resident.snapshot
   }
 

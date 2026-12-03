@@ -7,13 +7,18 @@ import type { RunOut } from "@mako/host/contracts/fin-tuning"
 import { usageWindowName } from "@/lib/usage-window"
 import { accounts, useAccounts, type ProviderAccount } from "@/state/accounts"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
-import { useLimitContinue, type LimitContinue } from "@/state/limit-continue"
+import { useLimitLine, type LimitLine } from "@/state/limit-continue"
+import { switchThreadAccount, useAccountRoom, type AccountRoomLine } from "@/state/account-room"
+import { askWaitAt, tomorrowMorning } from "@/state/wait-at"
+import { harnessLabel } from "@/lib/harness-label"
+import type { LiveAcpConversation } from "@/state/acp-state"
 import { useLimitBack, type LimitBack } from "@/state/limit-back"
 import { loadFinDefaults, useFinDefaults } from "@/state/fin-defaults"
 import { usageLimitWait } from "@/state/usage-limit-wait"
-import { clockText } from "@/state/request-recovery"
+import { limitTime } from "@/lib/account-health"
 import { shallowEqual } from "@/state/store"
-import type { ComposerNotice, ComposerNoticeAction } from "@/extend/notices"
+import type { ComposerNotice, ComposerNoticeAction, ComposerNoticeChoice } from "@/extend/notices"
+import type { LimitPlace } from "@mako/host/contracts/agents"
 
 const NONE: ProviderAccount[] = []
 
@@ -37,8 +42,10 @@ export function useAccountSwitchNotice(): ComposerNotice | null {
   const listed = useAccounts((state) => harness ? state.accounts.filter((account) => account.harness === harness) : NONE, shallowEqual)
   const label = useAccounts((state) => state.providers.find((provider) => provider.provider === harness && provider.mode === "selectable")?.label)
   useEffect(() => { if (harness) accounts.load() }, [harness])
+  const pinned = useAcp((state) => pinnedAccount(activeLiveAcp(state)))
   const reading = live && label ? accountReading(live, listed) : null
-  if (!live || !label || !reading) return null
+  // A Thread pinned to its account stays there whatever Settings selects (`docs/multiple-accounts.md`, Stay put).
+  if (!live || !label || !reading || (pinned !== undefined && reading.kind !== "differs")) return null
   const text = noticeText(reading, live.session, label)
 
   const actions: ComposerNoticeAction[] = []
@@ -57,32 +64,101 @@ export function useAccountSwitchNotice(): ComposerNotice | null {
   }
 }
 
-/** One automatic reset wait, with an optional action to move sooner. */
-export function limitContinueNotice(offer: LimitContinue): ComposerNotice {
+/**
+ * A Thread a usage limit holds, in one line: "personal is out until 5:00 PM" · Continue on work · Wait ▾ · ⋯
+ * (`docs/multiple-accounts.md`). The click is the person's; nothing moves by itself, and the message goes at the reset
+ * meanwhile. A throttle, which clears in minutes by itself, is said quietly with nothing to press.
+ */
+export function limitLineNotice(line: LimitLine, label: string, now = Date.now()): ComposerNotice {
+  const data = { "data-limit-line": line.throttle ? "throttle" : line.until !== undefined ? "out" : "checking", "data-usage-limit-wait": String(line.at) } as const
+  if (line.throttle)
+    return {
+      id: "limit-continue",
+      tone: "info",
+      icon: <HarnessIcon harness={line.harness} />,
+      title: `Trying again at ${limitTime(line.at, now)}`,
+      description: `${label} is rate limited for a moment`,
+      data,
+    }
+  const who = line.from ?? label
+  const chosen = line.until !== undefined && line.at > line.until + CHOSEN_SLACK_MS
+  const account = line.places.find((place) => place.why === "account")
+  // With no other account, the first other place is a button of its own: nothing hides in ⋯ that the line has room for.
+  const shown = account ?? line.places[0]
+  const elsewhere = line.places.filter((place) => place !== shown)
+  // A button names an account short ("work" for work@example.com), so the line keeps its time and click when it's
+  // narrow; its tip and the line's menu say it whole.
+  const placeWords = (place: LimitPlace, short = false) => place.why === "harness" ? `Use ${place.label}` : `Continue on ${short && place.why === "account" ? shortAccount(place.label) : place.label}`
+  const actions: ComposerNoticeAction[] = []
+  if (shown)
+    actions.push({ label: placeWords(shown, true), primary: shown === account, disabled: line.busy, title: `This Thread continues on ${shown.label} with its whole conversation, and stays there`, onClick: () => line.continueAt(shown.place) })
+  actions.push({ label: "Wait", disabled: line.busy, menu: waitChoices(line, who, now) })
+  actions.push({
+    label: "More ways to go on",
+    more: true,
+    disabled: line.busy,
+    menu: [
+      { label: "Try now", onSelect: line.tryNow },
+      ...elsewhere.map((place) => ({ label: placeWords(place), onSelect: () => line.continueAt(place.place) })),
+      { label: "Switch model or harness…", onSelect: () => window.dispatchEvent(new CustomEvent("mako:palette", { detail: { scope: "models" } })) },
+      { label: "Manage accounts", onSelect: () => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" })) },
+    ],
+  })
   return {
     id: "limit-continue",
     tone: "info",
-    icon: <HarnessIcon harness={offer.harness} />,
-    title: `${offer.resets ? "Sends" : "Tries again"} at ${clockText(offer.at)}`,
-    actions: offer.to ? [
-      { label: `Use ${offer.to} now`, primary: true, disabled: offer.busy, title: "This Thread goes on there with its whole conversation, and what waits goes with it", onClick: offer.go },
-    ] : [],
-    data: { "data-limit-continue": offer.to, "data-usage-limit-wait": String(offer.at) },
+    icon: <HarnessIcon harness={line.harness} />,
+    // The time leads and the account follows: when the line is short of room, the account's words give way, never the
+    // time or the click.
+    keepTitle: true,
+    title: chosen ? `Sends at ${limitTime(line.at, now)}` : line.until !== undefined ? `Out until ${limitTime(line.until, now)}` : `Out · checking again at ${limitTime(line.at, now)}`,
+    description: line.window ? `${who} hit its ${line.window}` : `${who} is out of usage`,
+    actions,
+    data: { ...data, ...(shown && { "data-limit-continue": shown.label }) },
   }
+}
+
+/** An account's short name for a button: an email's part before the @, else the label as it is. */
+function shortAccount(label: string): string {
+  const at = label.indexOf("@")
+  return at > 0 ? label.slice(0, at) : label
+}
+
+/** Past the reset by more than this, the message's time is the person's own choice, not the reset's. */
+const CHOSEN_SLACK_MS = 2 * 60_000
+const HOUR_MS = 60 * 60_000
+
+/** "Wait ▾": until the reset (as it is), in an hour, tomorrow morning, or a time of their own; never before the reset. */
+function waitChoices(line: LimitLine, who: string, now: number): ComposerNoticeChoice[] {
+  const earliest = line.until
+  const onReset = earliest !== undefined && line.at <= earliest + CHOSEN_SLACK_MS
+  const hour = now + HOUR_MS
+  const morning = tomorrowMorning(now)
+  const choices: ComposerNoticeChoice[] = []
+  if (earliest !== undefined) choices.push({ label: "Until the reset", hint: limitTime(earliest, now), checked: onReset, onSelect: () => line.waitUntil(earliest) })
+  else choices.push({ label: "Keep checking", hint: limitTime(line.at, now), checked: true, onSelect: () => {} })
+  if (earliest === undefined || hour > earliest) choices.push({ label: "In 1 hour", hint: limitTime(hour, now), onSelect: () => line.waitUntil(hour) })
+  if (earliest === undefined || morning > earliest) choices.push({ label: "Tomorrow morning", hint: limitTime(morning, now), checked: !onReset && Math.abs(line.at - morning) < CHOSEN_SLACK_MS, onSelect: () => line.waitUntil(morning) })
+  choices.push({
+    label: "At a time…",
+    onSelect: () => void askWaitAt({ title: earliest !== undefined ? `${who} is out until ${limitTime(earliest, now)}` : `${who} is out of usage`, ...(earliest !== undefined && { earliest }), initial: Math.max(line.at, now + HOUR_MS) }).then((at) => { if (at !== null) line.waitUntil(at) }),
+  })
+  return choices
 }
 
 /** A notice producer (`registerNotice`). */
 export function useLimitContinueNotice(): ComposerNotice | null {
-  const offer = useLimitContinue()
-  return offer && limitContinueNotice(offer)
+  const line = useLimitLine()
+  const label = useAccounts((state) => line ? state.providers.find((provider) => provider.provider === line.harness)?.label : undefined)
+  return line && limitLineNotice(line, label ?? harnessLabel(line.harness))
 }
 
-/** A Thread a limit moved, its plan reset: one line between turns with the way back (`useLimitBack`). */
+/** A Thread a limit moved, once the place it left has room: one line between turns with the way back (`useLimitBack`). */
 export function limitBackNotice(back: LimitBack): ComposerNotice {
   return {
     id: "limit-back",
     tone: "info",
-    title: `${back.label}'s limit reset`,
+    title: `${back.label} has room again`,
     actions: [{ label: `Back to ${back.label}`, primary: true, disabled: back.busy, title: "This Thread goes back with its whole conversation", onClick: back.go }],
     data: { "data-limit-back": back.label },
   }
@@ -92,6 +168,31 @@ export function limitBackNotice(back: LimitBack): ComposerNotice {
 export function useLimitBackNotice(): ComposerNotice | null {
   const back = useLimitBack()
   return back && limitBackNotice(back)
+}
+
+/**
+ * Before a message goes: the account it would run on is out ("personal is out until 5:00 PM"), with the one click that
+ * starts or moves this Thread to an account with room (`agentsAccountRoom`). A new Thread starts pinned there; an idle
+ * one moves there and stays. Sending anyway holds the message for the reset.
+ */
+export function accountRoomNotice(room: AccountRoomLine, now = Date.now()): ComposerNotice {
+  const to = room.instead
+  return {
+    id: "account-room",
+    tone: "info",
+    icon: <HarnessIcon harness={room.harness} />,
+    keepTitle: true,
+    title: room.until !== null ? `Out until ${limitTime(room.until, now)}` : "Out of usage",
+    description: to ? `${room.label} is out of usage` : `${room.label} is out; a message sent now waits for its reset`,
+    actions: to ? [{ label: room.starting ? `Start on ${shortAccount(to.label)}` : `Continue on ${shortAccount(to.label)}`, primary: true, disabled: room.busy, title: room.starting ? "This new Thread starts there and stays there" : "This Thread goes on there with its whole conversation, and stays there", onClick: room.go }] : [],
+    data: { "data-account-room": room.starting ? "new" : "thread" },
+  }
+}
+
+/** A notice producer (`registerNotice`). */
+export function useAccountRoomNotice(): ComposerNotice | null {
+  const room = useAccountRoom()
+  return room && accountRoomNotice(room)
 }
 
 /** A notice's words: what holds, then what follows from it. */
@@ -130,8 +231,12 @@ export function useAccountLimitNotice(): ComposerNotice | null {
     return Boolean(live && !live.copy && usageLimitWait(live.requests ?? []))
   })
   const harness = useAcp((state) => activeLiveAcp(state)?.harness)
+  const conversation = useAcp((state) => activeLiveAcp(state)?.key)
+  // A Thread pinned to its account is about that account, whatever Settings selects for new Threads.
+  const pinned = useAcp((state) => pinnedAccount(activeLiveAcp(state)))
   const offer = useAccounts((state) => harness ? state.limitOffers[harness] : undefined)
-  const active = useAccounts((state) => harness ? state.accounts.find((account) => account.harness === harness && account.active)?.name : undefined)
+  const selected = useAccounts((state) => harness ? state.accounts.find((account) => account.harness === harness && account.active)?.name : undefined)
+  const active = pinned ?? selected
   const label = useAccounts((state) => state.providers.find((provider) => provider.provider === harness)?.label)
   const busy = useAccounts((state) => Boolean(state.busy))
   // Read with the store, which reads the account again at its reset, so the window's time is checked as that lands.
@@ -147,7 +252,10 @@ export function useAccountLimitNotice(): ComposerNotice | null {
   // A refusal stands whatever the reading says, and offers its switch; a warning goes once the room is back.
   if (roomBack) return null
   const text = limitText(offer, label, onward)
-  const to = offer.to && (offer.to.email ?? offer.to.name)
+  const to = offer.to && offerName(offer.to)
+  const go = offer.to && (conversation
+    ? () => void switchThreadAccount(conversation, offer.to!.name)
+    : () => void accounts.select(harness, offer.to!.name))
   return {
     id: "account-limit",
     tone: offer.because === "refused" ? "caution" : "info",
@@ -155,7 +263,7 @@ export function useAccountLimitNotice(): ComposerNotice | null {
     title: text.title,
     description: text.description,
     actions: [
-      ...(offer.to ? [{ label: `Switch to ${to}`, primary: true, disabled: busy, title: `Every ${label} session switches to ${to}`, onClick: () => void accounts.select(harness, offer.to!.name) }] : []),
+      ...(go ? [{ label: `Continue on ${to}`, primary: true, disabled: busy, title: conversation ? "This Thread goes on there with its whole conversation, and stays there" : `New ${label} Threads start on ${to}`, onClick: go }] : []),
       { label: "Not now", onClick: () => accounts.declineOffer(harness) },
     ],
     data: { "data-account-limit": offer.because },
@@ -173,9 +281,9 @@ function stillNear(offer: AccountLimitOffer, now: number): boolean {
 }
 
 function limitText(offer: AccountLimitOffer, label: string, onward: RunOut | undefined): NoticeWords {
-  const from = offer.from.email ?? offer.from.name
-  const to = offer.to && (offer.to.email ?? offer.to.name)
-  const nextHarness = onward === undefined ? undefined : onward === "continue" ? "When it runs out, work goes on with your next harness" : onward === "wait" ? "When it runs out, work waits until it resets" : "When it runs out, Mako asks you"
+  const from = offerName(offer.from)
+  const to = offer.to && offerName(offer.to)
+  const nextHarness = onward === undefined ? undefined : onward === "wait" ? "When it runs out, work waits until it resets" : "When it runs out, you choose where work goes on"
   const room = !offer.to ? nextHarness : offer.to.window ? `${to} is at ${Math.round(offer.to.window.usedPercent)}%` : `${to} has room`
   if (offer.because === "refused") return { title: `${label} stopped the last turn on ${from}'s limits`, description: room }
   if (offer.because === "overage") return { title: `${from} is on extra usage`, description: room }
@@ -187,4 +295,15 @@ function limitText(offer: AccountLimitOffer, label: string, onward: RunOut | und
 
 function limitName(window: UsageWindow): string {
   return usageWindowName(window).replace(/^\S/, (first) => first.toLowerCase())
+}
+
+/** An account as a line names it: its email, as the person knows it (Mako's own names are random ids), else its name. */
+function offerName(account: { name: string; email?: string }): string {
+  return account.email ?? (account.name === "default" ? "your terminal's login" : account.name)
+}
+
+/** The account a Thread's binding is pinned to, if any (`ProviderBinding.account`). */
+function pinnedAccount(live: LiveAcpConversation | null): string | undefined {
+  const control = live?.control
+  return control?.bindings.find((binding) => binding.id === control.activeBindingId)?.account
 }

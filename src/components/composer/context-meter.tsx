@@ -17,6 +17,11 @@ import { descriptorFor } from "@/state/descriptors"
 import { useThreads } from "@/state/threads"
 import { UNSURE, UNSURE_MEANING, unsureWords } from "@/lib/turn-changes"
 import { scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
+import { useThreadAccount } from "@/state/thread-account"
+import { usageKey, useAccounts } from "@/state/accounts"
+import { accountLabel, limitTime } from "@/lib/account-health"
+import { usageWindowName, usageWindowShortName } from "@/lib/usage-window"
+import { windowsAt } from "@mako/host/contracts/account-usage"
 
 type Tone = "neutral" | "caution" | "negative"
 
@@ -242,6 +247,7 @@ export function UsageDetails({
       </section>
       {/* The reading above and Compact below stay put; what a long session grows scrolls between them. */}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-usage-scroll>
+        <AccountWindows harness={harness} />
         {breakdown && fraction !== undefined ? <Categories breakdown={breakdown} /> : null}
         {reports(declared.tokens) || reports(declared.cost) ? <Spent spend={spend} declared={declared} harness={harness} sideQuestions={sideQuestions} changes={changes} /> : null}
         {usage.native ? <HarnessTotal native={usage.native} declared={declared} harness={harness} /> : null}
@@ -250,6 +256,44 @@ export function UsageDetails({
         <CompactionControl onStart={onCompact} />
       </div>
     </div>
+  )
+}
+
+/**
+ * The account this Thread runs on and its plan's windows (5-hour, weekly and any one model's): how much of each is
+ * used and when it resets, so the limit is no surprise. Nothing for an account with no plan to read.
+ */
+function AccountWindows({ harness }: { harness: string }) {
+  const { account } = useThreadAccount(harness)
+  const usage = useAccounts((state) => account ? state.usage[usageKey(account.harness, account.name)] : undefined)
+  const several = useAccounts((state) => state.accounts.filter((entry) => entry.harness === harness && !entry.missing).length > 1)
+  const [now] = useState(() => Date.now())
+  if (!account || usage?.status !== "ok" || !usage.windows.length) return null
+  const windows = windowsAt(usage.windows, now)
+  return (
+    <section className="flex flex-col gap-2 px-3 pt-1 pb-2.5" data-account-windows={account.name}>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-ui">{several ? accountLabel(account) : "Plan"}</span>
+        {usage.plan ? <span className="text-label text-faint">{usage.plan.charAt(0).toUpperCase() + usage.plan.slice(1)}</span> : null}
+      </div>
+      {windows.map((window) => {
+        const used = Math.min(100, Math.round(window.usedPercent))
+        const out = used >= 100
+        return (
+          <div key={`${window.windowMinutes}:${window.scope ?? ""}`} className="flex flex-col gap-1" data-account-window={usageWindowShortName(window)}>
+            <div className="flex items-baseline justify-between gap-2 text-label">
+              <span className="text-muted-foreground">{usageWindowName(window)}</span>
+              <span className={cn("tabular-nums", out || used >= 90 ? "text-caution" : "text-faint")}>
+                {out ? window.resetsAt ? `out until ${limitTime(window.resetsAt, now)}` : "out" : `${100 - used}% left${window.resetsAt ? ` · resets ${limitTime(window.resetsAt, now)}` : ""}`}
+              </span>
+            </div>
+            <span aria-hidden className="relative block h-0.5 overflow-hidden bg-foreground/10">
+              <span className={cn("absolute inset-y-0 left-0", out || used >= 90 ? "bg-caution/80" : "bg-foreground/45")} style={{ width: `${used}%` }} />
+            </span>
+          </div>
+        )
+      })}
+    </section>
   )
 }
 

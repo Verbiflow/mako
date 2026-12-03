@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { RESET_MARGIN_MS } from "@mako/host/contracts/delivery-retry"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -10,7 +11,7 @@ import { AgentsWorld, type ScriptedTurn, type WorldAccount } from "./lib/agents-
  * When a plan runs out mid-work (`RunOut`), for a Thread with no Fins and for a Fin (`npm run test:fin-fallback`):
  * Mako never moves work by itself, whatever the setting says, an older build's continue included
  * (`docs/multiple-accounts.md`). The work waits; the person's click takes it to another account of its harness first
- * ("Switched to work"), or another harness; once the place it left has room, "Back to personal" is offered between
+ * ("Continued on work"), or another harness; once the place it left has room, "Back to personal" is offered between
  * turns, never taken by itself. A Fin's tree gets one notice, quiet under wait, from which one Fin or all go. The way
  * back goes if the person moved it meanwhile or the Fin finished, and waits if the plan it left is at its limit again.
  */
@@ -79,16 +80,28 @@ try {
     // The places the person can click to: the other account first, then the next harnesses.
     const places = await w.agents.limitPlaces(thread.conversation)
     assert.deepEqual(places?.places.map((place) => place.place), ["claude:work", "codex", "grok"], JSON.stringify(places))
-    assert.deepEqual(places?.places[0], { place: "claude:work", label: "Claude (work)", why: "account", harness: "claude", account: "work" })
+    assert.deepEqual(places?.places[0], { place: "claude:work", label: "work", why: "account", harness: "claude", account: "work" })
     assert.equal(places?.from, "personal")
     assert.equal(places?.until, reset)
+    // "Wait ▾": the person's own time moves the held message, never before the reset its limit named.
+    const waiting = w.live.snapshot(thread.conversation)!.requests.find((request) => request.status === "held" && request.retry?.cause === "rate-limited")!
+    w.live.editQueued(thread.conversation, { requestId: waiting.id, expectedText: waiting.text, change: { kind: "at", at: reset - 500 } })
+    assert.equal(w.live.snapshot(thread.conversation)!.requests.find((request) => request.id === waiting.id)?.retry?.at, reset + RESET_MARGIN_MS, `${choice}: a time before the reset waits for the reset`)
+    const later = Date.now() + 3 * 60 * 60_000
+    w.live.editQueued(thread.conversation, { requestId: waiting.id, expectedText: waiting.text, change: { kind: "at", at: later } })
+    const moved = w.live.snapshot(thread.conversation)!.requests.find((request) => request.id === waiting.id)
+    assert.deepEqual([moved?.status, moved?.retry?.at, moved?.retry?.chosen, moved?.retry?.until], ["held", later, later, reset], `${choice}: a later time is the person's, kept as their choice, the reset still known`)
+    // An early reset never sends it before the person's time, through the composer's edit as through the tree's notice.
+    assert.deepEqual(w.live.roomBack("claude", "personal", undefined), [], `${choice}: an early reset leaves the person's time`)
+    assert.equal(w.live.snapshot(thread.conversation)!.requests.find((request) => request.id === waiting.id)?.retry?.at, later)
+    assert.deepEqual(prompts(w, thread.conversation), ["claude"], `${choice}: nothing went before it`)
     // "Continue on work": the same harness, the other account, the message that waited goes now.
     assert.ok(await w.agents.continueAt(thread.conversation, id(), "claude:work"), "the person continues on work")
     await until("its turn on work", () => prompts(w, thread.conversation).length === 2)
     assert.equal(harnessOf(w, thread.conversation), "claude")
     assert.equal(accountOf(w, thread.conversation), "work", "it runs on work")
     assert.equal(w.live.pinnedAccount(thread.conversation, "claude"), "work", "and stays there")
-    assert.ok(events(w, thread.conversation).includes("Switched to work"), JSON.stringify(events(w, thread.conversation)))
+    assert.ok(events(w, thread.conversation).includes("Continued on work"), JSON.stringify(events(w, thread.conversation)))
     // The way back: offered once personal has room, never taken by itself.
     assert.deepEqual(await w.agents.backPlace(thread.conversation), { label: "personal", at: reset }, "offered at the reset, which is ahead")
     delete accounts.claude[0]!.spentUntil
@@ -245,7 +258,7 @@ try {
     await until("its wait", () => held(w, thread.conversation, reset))
     assert.ok(await w.agents.continueAt(thread.conversation, id(), "codex"), "the person continues on Codex")
     await until("Codex", () => harnessOf(w, thread.conversation) === "codex" && prompts(w, thread.conversation).length === 2)
-    assert.ok(events(w, thread.conversation).includes("Moved to Codex"), JSON.stringify(events(w, thread.conversation)))
+    assert.ok(events(w, thread.conversation).includes("Continued on Codex"), JSON.stringify(events(w, thread.conversation)))
     const later = Date.now() + 60_000
     accounts.claude[0]!.spentUntil = later
     await pause(500)
@@ -310,7 +323,7 @@ try {
     assert.ok(await w.agents.continueNext(apex.conversation, id(), { notice: notice.id, place: "claude:work", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }))
     await until("the Fin's turn on work", () => prompts(w, fin).length === 2)
     assert.equal(accountOf(w, fin), "work")
-    assert.ok(events(w, fin).includes("Switched to work"), JSON.stringify(events(w, fin)))
+    assert.ok(events(w, fin).includes("Continued on work"), JSON.stringify(events(w, fin)))
     await w.close()
   }
   console.log("a Fin: ask and wait both hold it, one notice (quiet under wait) offers its own click, and it goes on work")

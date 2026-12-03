@@ -97,7 +97,7 @@ async function checkWindow() {
         // None of these reached the transcript: each is a row after its last turn, quoting its words, newest last.
         await until("document.querySelectorAll('[data-failure-row]').length===4")
         assert.ok(await evaluate("document.querySelector('[data-failure-row^=\"rejected-\"]').textContent.includes('Review the rejected history')"))
-        assert.equal(await evaluate("document.querySelector('[data-failure-row^=\"rejected-\"] [data-recovery-primary]').textContent"),'Use in new thread')
+        assert.equal(await evaluate("document.querySelector('[data-failure-row^=\"rejected-\"] [data-recovery-primary]').textContent"),'Continue with history')
         assert.equal(await evaluate("[...document.querySelectorAll('[data-failure-row^=\"rejected-\"] button')].some(b=>/Send again|Send another copy/.test(b.textContent))"),false,'rejected transcript must not offer a retry on the same binding')
         await clickText('[data-failure-row^="rejected-"]','Details')
         await until("document.querySelector('[data-failure-row^=\"rejected-\"] [data-provider-error]')?.textContent.includes('encrypted_content was not issued')")

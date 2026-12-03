@@ -8,6 +8,8 @@ export const QueuedPromptEditSchema = z.lazy(() => z.object({
     z.object({ kind: z.literal("remove") }),
     z.object({ kind: z.literal("pause") }),
     z.object({ kind: z.literal("resume") }),
+    /** A message waiting on a limit goes at `at` instead: the person's "Wait" choice. Never before a reset it waits for. */
+    z.object({ kind: z.literal("at"), at: z.number().int().nonnegative() }),
   ]),
 }))
 export type QueuedPromptEdit = z.infer<typeof QueuedPromptEditSchema>

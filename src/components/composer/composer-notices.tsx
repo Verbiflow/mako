@@ -1,7 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from "react"
 import {
+  CheckIcon,
+  ChevronDownIcon,
   CircleCheckIcon,
   CircleDotIcon,
+  EllipsisIcon,
   InfoIcon,
   OctagonXIcon,
   TriangleAlertIcon,
@@ -10,8 +13,9 @@ import {
 } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
 import { useRegistry } from "@/extend/registry"
-import { noticeProducers, orderNotices, type ComposerNotice, type ComposerNoticeProps, type ComposerNoticeTone, type NoticeProducer, type NoticeRegistration } from "@/extend/notices"
+import { noticeProducers, orderNotices, type ComposerNotice, type ComposerNoticeAction, type ComposerNoticeProps, type ComposerNoticeTone, type NoticeProducer, type NoticeRegistration } from "@/extend/notices"
 import { cn } from "@/lib/utils"
 
 const GLYPHS = {
@@ -264,7 +268,7 @@ function NoticeRow({
         if (leaving && event.target === event.currentTarget && event.propertyName === "opacity") onLeft(notice)
       }}
       className={cn(
-        "flex min-h-9 min-w-0 items-center gap-2 py-1 pr-1 pl-2.5 text-ui",
+        "@container flex min-h-9 min-w-0 items-center gap-2 py-1 pr-1 pl-2.5 text-ui",
         "transition-[opacity,translate] duration-200 ease-[var(--ease-swift)]",
         replacing && ARRIVE,
         leaving && "-translate-y-1 opacity-0"
@@ -273,10 +277,18 @@ function NoticeRow({
       <span aria-hidden className={cn("flex size-4 shrink-0 items-center justify-center [&_svg]:size-3.5", !notice.icon && glyph.className)}>
         {notice.icon ?? <Glyph />}
       </span>
-      <p ref={line} className="min-w-0 flex-1 truncate" title={clipped ? undefined : words}>
-        <span className="text-foreground">{notice.title}</span>
-        {notice.description ? <span className="text-muted-foreground"> · {notice.description}</span> : null}
-      </p>
+      {notice.keepTitle ? (
+        <p ref={line} className="flex min-w-0 flex-1 items-baseline gap-1" title={words}>
+          <span className="shrink-0 whitespace-nowrap text-foreground">{notice.title}</span>
+          {/* Short of room, the description goes whole rather than leave a dot: the line's tip says it. */}
+          {notice.description ? <span className="hidden min-w-0 truncate text-muted-foreground @md:inline">· {notice.description}</span> : null}
+        </p>
+      ) : (
+        <p ref={line} className="min-w-0 flex-1 truncate" title={clipped ? undefined : words}>
+          <span className="text-foreground">{notice.title}</span>
+          {notice.description ? <span className="text-muted-foreground"> · {notice.description}</span> : null}
+        </p>
+      )}
       {more ? (
         <button
           type="button"
@@ -286,23 +298,7 @@ function NoticeRow({
           {more} more
         </button>
       ) : null}
-      {notice.actions?.map((action) => (
-        <button
-          key={action.label}
-          type="button"
-          disabled={action.disabled}
-          title={action.title}
-          onClick={action.onClick}
-          className={cn(
-            "pressable h-6 shrink-0 px-2 text-label transition-colors duration-100 disabled:opacity-45",
-            action.primary
-              ? "bg-fill-selected font-medium text-foreground hover:bg-foreground/15"
-              : "text-muted-foreground hover:bg-fill-hover hover:text-foreground"
-          )}
-        >
-          {action.label}
-        </button>
-      ))}
+      {notice.actions?.map((action) => <NoticeAction key={action.label} action={action} />)}
       {clipped || notice.detail ? (
         <NoticeDetail notice={notice} open={detailOpen} onOpenChange={onDetail} />
       ) : null}
@@ -318,6 +314,52 @@ function NoticeRow({
         </button>
       ) : null}
     </div>
+  )
+}
+
+const ACTION = "pressable h-6 shrink-0 px-2 text-label transition-colors duration-100 disabled:opacity-45"
+
+/**
+ * One of a line's actions: a button, or a button that opens its choices ("Wait ▾", and the line's "⋯" for what's
+ * rarely wanted). The menu opens above the line, as the stack opens its other notices, so it never covers the composer.
+ */
+function NoticeAction({ action }: { action: ComposerNoticeAction }) {
+  const look = action.primary
+    ? "bg-fill-selected font-medium text-foreground hover:bg-foreground/15"
+    : "text-muted-foreground hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground"
+  if (!action.menu)
+    return (
+      <button type="button" disabled={action.disabled} title={action.title} onClick={action.onClick} className={cn(ACTION, look)}>
+        {action.label}
+      </button>
+    )
+  return (
+    <Menu modal={false}>
+      <MenuTrigger asChild>
+        <button
+          type="button"
+          disabled={action.disabled}
+          title={action.title ?? (action.more ? action.label : undefined)}
+          aria-label={action.more ? action.label : undefined}
+          data-notice-menu={action.label}
+          className={cn(ACTION, look, action.more ? "grid w-6 place-items-center px-0" : "flex items-center gap-1 pr-1.5")}
+        >
+          {action.more ? <EllipsisIcon className="size-3.5" /> : <>{action.label}<ChevronDownIcon aria-hidden className="size-3 opacity-60" /></>}
+        </button>
+      </MenuTrigger>
+      <MenuContent side="top" align="end" className="min-w-52">
+        {action.menu.map((choice) =>
+          choice.onSelect ? (
+            <MenuItem key={choice.label} disabled={choice.disabled} onSelect={choice.onSelect} data-notice-choice={choice.label}>
+              <span className="min-w-0 flex-1 truncate">{choice.label}</span>
+              {choice.hint ? <span className="shrink-0 text-label text-faint">{choice.hint}</span> : null}
+              <CheckIcon aria-hidden className={cn("size-3.5 shrink-0", !choice.checked && "invisible")} />
+            </MenuItem>
+          ) : (
+            <MenuLabel key={choice.label}>{choice.label}</MenuLabel>
+          ))}
+      </MenuContent>
+    </Menu>
   )
 }
 
@@ -360,9 +402,18 @@ function useClipped(line: RefObject<HTMLElement | null>, words: string): boolean
     const node = line.current
     if (!node) return
     // Observing reports the first size at once, so a change of words is measured too.
-    const observer = new ResizeObserver(() => setClipped(node.scrollWidth > node.clientWidth + 1))
+    // Measured in the next frame: a line that changes width as it's measured (its menu opening, its words changing)
+    // would otherwise leave the observer a loop it can't deliver.
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => setClipped(node.scrollWidth > node.clientWidth + 1))
+    })
     observer.observe(node)
-    return () => observer.disconnect()
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
   }, [line, words])
   return clipped
 }

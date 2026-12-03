@@ -1,4 +1,5 @@
 import { MARKER, readMessage } from "@/lib/context/wire"
+import { takeStartAccount } from "@/state/start-account"
 import { readLiveSnapshot } from "@/state/live-history"
 import { stagePrompt } from "@/state/acp-pending"
 import { revealWorkedProject } from "@/state/prefs"
@@ -215,8 +216,10 @@ export async function launch(
   }
   const plan = takePendingPlan(starting.settingsTarget, starting.key)
   try {
+    const chosenAccount = options.account ?? (options.resume ? undefined : takeStartAccount(starting.harness))
     const input: LiveStartOptions = {
       ...options,
+      ...(chosenAccount && { account: chosenAccount }),
       ...withNativePlan(plan, {
         modeId: options.modeId ?? chosenAccessModes()[starting.harness],
         tuning: options.tuning ?? (await settingsForSend(starting.settingsTarget)),

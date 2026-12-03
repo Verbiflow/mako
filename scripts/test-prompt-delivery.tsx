@@ -580,7 +580,7 @@ console.log("PASS: a gateway outage shows its automatic retry time and reason, w
   const queue = renderToStaticMarkup(<PromptQueue />)
   assert.equal(queue, "", "the automatic continuation isn't a second queue/status row")
   const status = renderToStaticMarkup(<ProducedNotice use={useLimitContinueNotice} />)
-  assert.match(status, /Sends at /)
+  assert.match(status, /Out until /, "the line says what's out and until when")
   assert.match(status, new RegExp(`data-usage-limit-wait="${retry.at}"`), "the line uses the host's actual due time")
   assert.doesNotMatch(status, /Resume|Send again|Not now/)
   assert.equal(renderToStaticMarkup(<ProducedNotice use={useFailureNotice} />), "", "the recovery pointer does not repeat the active wait")

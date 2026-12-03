@@ -1106,10 +1106,10 @@ async function checkPage({ window, page, shots, base }) {
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the Apex's row, moves")
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await evaluate("window.apexScene.setRunning(false); true")
-  const membership = "[...document.querySelectorAll('[data-event-line]')].filter((node) => /moved to Claude Code|stopped by you/.test(node.innerText))"
+  const membership = "[...document.querySelectorAll('[data-event-line]')].filter((node) => /continued on work@example\.com|stopped by you/.test(node.innerText))"
   await until(`${membership}.length === 2`, "the Shiver's membership lines")
   const lines = await evaluate(`${membership}.map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`)
-  assert.match(lines[0], /^Composer chips on iPad moved to Claude Code \(work\)/, `a move names the Fin and where: ${lines[0]}`)
+  assert.match(lines[0], /^Composer chips on iPad continued on work@example\.com/, `a move names the Fin and where: ${lines[0]}`)
   assert.match(lines[1], /^Haptics audit stopped by you/, `the person's stop names the Fin: ${lines[1]}`)
   await capture("membership-lines")
   window.setContentSize(390, 844)

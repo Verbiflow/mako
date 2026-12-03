@@ -1,6 +1,7 @@
 import { useId, useState, type ComponentType, type ReactNode } from "react"
 import {
   ArrowLeftRightIcon,
+  ArrowRightLeftIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   CircleStopIcon,
@@ -51,6 +52,7 @@ const ICONS = {
   hook: WebhookIcon,
   key: KeyRoundIcon,
   limit: GaugeIcon,
+  account: ArrowRightLeftIcon,
   retry: RotateCcwIcon,
   notice: InfoIcon,
   warning: TriangleAlertIcon,

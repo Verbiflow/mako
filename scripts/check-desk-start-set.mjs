@@ -18,8 +18,11 @@ import { build } from "vite"
  * arguments without every host call's schema (`message-outbox.ts`).
  * Raised to 1,166,000 (2026-12-02) for the person's bubble pairing a sent file with its item (`attachmentsBesideItems`,
  * 361 bytes), which it draws at start.
+ * Raised to 1,169,000 (2026-12-03) for several accounts (`docs/multiple-accounts.md`), about 1.7 KB the composer draws
+ * at start: the limit line, the line before sending and the account beside the model. The Wait menu's own time dialog
+ * loads when asked (`wait-at-slot.tsx`).
  */
-const START_BYTES = 1_166_000
+const START_BYTES = 1_169_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 
 const result = await build({ logLevel: "error", build: { write: false, reportCompressedSize: false } })
