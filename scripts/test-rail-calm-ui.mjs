@@ -242,6 +242,8 @@ async function checkWindow() {
   await until(`document.querySelector('.thread-jump-scope [data-folder-done]')?.getAttribute('aria-expanded') === 'true'`, "the done line open")
   await until(`document.querySelector('.thread-jump-scope [data-flip-key=${JSON.stringify(statusRow)}]')?.dataset.workStatus === 'done'`, "the done line opens them")
   await click('.thread-jump-scope [data-folder-done]')
+  // Folded again, its Thread has left the list: a row still folding away would be counted among the rows ⌘ numbers.
+  await until(`document.querySelector('.thread-jump-scope [data-folder-done]')?.getAttribute('aria-expanded') === 'false' && !document.querySelector('.thread-jump-scope [data-flip-key=${JSON.stringify(statusRow)}]')`, "the done line folded again")
   console.log("PASS: Done for three days folds into N done")
 
   // 6. ⌘ held 200 ms shows ⌘1–9 where the times were; ⌘2 opens the second row.
