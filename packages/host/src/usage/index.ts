@@ -6,6 +6,7 @@ import { helperRunsRoot } from "./helper-runs.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { HostUsageSummary as UsageSummary } from "./worker-contract.js"
 import { classifyProviderFailure, type ProviderFailureKind } from "../contracts/provider-failure.js"
+import { limitKind, type TurnEnd } from "../contracts/limit-cooldown.js"
 
 export { declareTelemetryMethods } from "./telemetry-methods.js"
 export { declareStorageMethods } from "./storage-methods.js"
@@ -101,7 +102,7 @@ export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, 
 export function spendWatch(
   harnessOf: (conversationId: string) => string | undefined,
   spent: (harness: string, throttle?: number, later?: () => void) => boolean,
-  turnEnded?: (harness: string, refused: boolean) => void,
+  turnEnded?: (harness: string, refused: boolean, end: TurnEnd) => void,
   emitLater?: (event: HostEvent) => void,
 ): (event: HostEvent) => HostEvent | undefined {
   /** Live sessions mid-turn, by id, with the harness that is spending. */
@@ -117,7 +118,13 @@ export function spendWatch(
       else if (status !== "running") {
         ended = spending.get(event.batch.id)
         spending.delete(event.batch.id)
-        if (ended) turnEnded?.(ended, status === "failed" && LIMIT_FAILURES.has(classifyProviderFailure(session.error, undefined, session.failureEvidence).kind))
+        if (ended) turnEnded?.(ended, status === "failed" && planRefused(session.error, session.failureEvidence), {
+          conversation: event.batch.id,
+          status,
+          ...(status === "failed" && { limited: classifyProviderFailure(session.error, undefined, session.failureEvidence).kind === "rate-limited" }),
+          ...(session.error !== undefined && { error: session.error }),
+          ...(session.failureEvidence && { evidence: session.failureEvidence }),
+        })
       }
     } else if (event.type === "thread-run" && event.run.status !== "running") {
       ended = event.run.harness
@@ -134,3 +141,13 @@ export function spendWatch(
 
 /** Failures that say the account ran out: its rate or usage limit, or what its plan allows. */
 const LIMIT_FAILURES: ReadonlySet<ProviderFailureKind> = new Set(["rate-limited", "plan"])
+
+/**
+ * Whether a failed turn says the account's plan refused it, which is worth offering another account for: what its
+ * plan allows, or a rate limit that is the plan's (`limitKind`). A throttle, a service's per-minute rate, clears in a
+ * moment by itself and offers nothing.
+ */
+function planRefused(error: string | undefined, evidence: Parameters<typeof classifyProviderFailure>[2]): boolean {
+  const kind = classifyProviderFailure(error, undefined, evidence).kind
+  return LIMIT_FAILURES.has(kind) && (kind !== "rate-limited" || limitKind(error, Date.now(), undefined, evidence) === "plan")
+}

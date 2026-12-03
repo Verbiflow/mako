@@ -1,5 +1,5 @@
-import type { ChildState } from "@mako/host/contracts/agents"
-import { endedUnfinished } from "@mako/host/contracts/children"
+import { finsWord, type ChildState } from "@mako/host/contracts/agents"
+import { endedUnfinished, type Rollup } from "@mako/host/contracts/children"
 import { harnessLabel } from "@/lib/harness-label"
 import type { ThreadStatus } from "@/state/thread-status"
 
@@ -52,6 +52,58 @@ const WORDS = {
 
 export function liveMarkWord(state: LiveMarkState): string {
   return WORDS[state]
+}
+
+/** States a row's status dot draws as its turning ring: work under way, its own or one it waits on. */
+const TURNING: ReadonlySet<LiveMarkState> = new Set(["working", "background", "starting", "quiet", "lead"])
+
+export function turningMark(state: LiveMarkState): boolean {
+  return TURNING.has(state)
+}
+
+/**
+ * Where an Apex's Fins at work show on its row (`apexMark`): in its status dot's own ring, or, while that dot asks for
+ * the person or is hollow, as a ring beside it; nothing for a Thread with no Fins at work.
+ */
+export type FinsRing = "dot" | "beside" | undefined
+
+/**
+ * A row's status dot with its Fins counted in: the state it draws, what it says (its label and its row's tip), and
+ * where its Fins' ring stands.
+ */
+export interface ApexMark {
+  state: LiveMarkState
+  label: string
+  fins: FinsRing
+}
+
+/** "3 Fins working", "Working in Mako · 3 Fins working": an Apex's own turn, when it's one, then its Fins at work. */
+function finsRingWords(own: string | undefined, working: number): string {
+  const fins = `${finsWord(working)} working`
+  return own ? `${own} · ${fins}` : fins
+}
+
+/**
+ * One working mark to a row. An Apex whose Fins work wears one ring, in its status dot's place, never a second one
+ * beside the dot's: at rest the quieter ring of a turn done while its Fins still run (`background`), and a ring of its
+ * own (a turn, a start, work it waits on) says both. Its words say which: "3 Fins working", or its own state's words
+ * and then theirs. An Apex waiting between turns on its Fins alone says only them, since that wait is theirs. A dot that
+ * asks for the person (needs you, failed, an answer to read) or a hollow one keeps its fill, and their ring stands
+ * beside it as before; its words stay its own, and the row's tip counts the Fins. `waiting` is what it waits on between
+ * turns (`waitingCount`).
+ */
+export function apexMark(own: LiveMarkState, label: string, fins: Rollup | undefined, waiting: number | undefined): ApexMark {
+  if (!fins?.working) return { state: own, label, fins: undefined }
+  const state = own === "idle" ? "background" : own
+  if (!turningMark(state)) return { state, label, fins: "beside" }
+  // Waiting between turns on no more than its Fins (at work, asking or queued), the wait is theirs: it says only them.
+  const words = own === "idle" || (waiting !== undefined && waiting <= fins.working + fins.needs + fins.queued) ? undefined : label
+  return { state, label: finsRingWords(words, fins.working), fins: "dot" }
+}
+
+/** How many things a Thread waits on between turns (`apexMark`'s `waiting`), or nothing while it runs a turn or rests. */
+export function waitingCount(status: ThreadStatus): number | undefined {
+  return status.kind === "background" ? status.count : undefined
 }
 
 /** A Thread's status as its mark draws it. */

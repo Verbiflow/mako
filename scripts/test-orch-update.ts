@@ -172,9 +172,18 @@ async function launchCut(): Promise<void> {
 async function sixLeads(): Promise<void> {
   let host = 1
   let burst = 1
-  // The second burst's 18 Fins are at work at once, past the default limit.
+  // A burst is its Fins at work together: the first's wait until all 18 have started, so none reports before its
+  // Apex's last Fin is at work. Started one at a time and let run, a Fin could end before its Apex's next began, and on
+  // a loaded runner the next reported past the digest window as a third wake (3, 2, 2, 2, 2, 2 on 2026-12-03, gate
+  // shard 41): reports that far apart are rightly digests of their own.
+  const startedFins = new Set<string>()
+  // Each burst's 18 Fins are at work at once, past the default limit.
   const world = new AgentsWorld({ root: join(root, "six"), finLimit: () => HARNESSES.length * 3, script: async (turn) => {
     if (!turn.text.includes("You're fin:") && !turn.text.includes("Continue")) return "Noted."
+    if (burst === 1) {
+      startedFins.add(turn.conversation)
+      await turn.world.hold(turn.conversation)
+    }
     if (burst === 2 && host === 1) await turn.world.hold(turn.conversation)
     return `Done: ${turn.harness} finished burst ${burst}.`
   } })
@@ -189,6 +198,8 @@ async function sixLeads(): Promise<void> {
         }
     }
     await spawn(1)
+    await until("the first burst's turns", () => startedFins.size === apexes.length * 3)
+    for (const fin of startedFins) world.release(fin)
     await world.settle()
     const woken = () => apexes.map((apex) => digests(world, apex.conversation).length + world.steers.filter((steer) => steer.conversation === apex.conversation).length)
     // An idle Apex hears a burst's first report at once and the rest as one digest after it: at most two wakes a burst.

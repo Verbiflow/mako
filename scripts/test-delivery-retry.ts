@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GIVE_UP_MS, nextRetry, QUICK_RETRIES, QUICK_RETRY_MS, RETRY_STEPS_MS, transientCause, type RetryCause } from "@mako/host/contracts/delivery-retry"
+import { COOLDOWN_STEPS_MS, THROTTLE_OUTLIVES_MS } from "@mako/host/contracts/limit-cooldown"
 import { classifyProviderText } from "@mako/host/contracts/provider-failure"
 import { describeTransferRecovery } from "@mako/host/contracts/operation-recovery"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
@@ -171,13 +172,40 @@ try {
       assert.equal(nextRetry(undefined, "busy", "open elsewhere", now)!.at - now, RETRY_STEPS_MS[0], "a session held elsewhere backs off as before")
       assert.equal(nextRetry(undefined, "launch-stalled", "inventory incomplete", now)!.at - now, RETRY_STEPS_MS[0], "as does a check that answered it can't tell")
     }
-    // Every cause ends: past its bound the message fails with its card, so nothing waits unseen forever.
-    for (const cause of ["rate-limited", "provider-unavailable", "network", "launch-stalled", "busy"] as const) {
+    // Every cause but a limit ends: past its bound the message fails with its card. A limit waits with the person's
+    // one-click ways on above the composer, so it never waits unseen.
+    for (const cause of ["provider-unavailable", "network", "launch-stalled", "busy"] as const) {
       const begun = nextRetry(undefined, cause, "why", now)!
       assert.ok(nextRetry(begun, cause, "why", now + GIVE_UP_MS[cause] - 1), cause)
       assert.equal(nextRetry(begun, cause, "why", now + GIVE_UP_MS[cause]), undefined, `${cause} gives up after ${GIVE_UP_MS[cause] / 60_000} minutes`)
     }
-    assert.ok(GIVE_UP_MS["rate-limited"] >= 5 * 60 * 60_000, "a usage limit's five-hour window is waited out")
+    // A plan's limit with no reset steps back a minute, five, fifteen, half an hour, one, two and four hours, the last
+    // repeating, and is never given up on.
+    {
+      const words = "You've hit your usage limit"
+      let plan = nextRetry(undefined, "rate-limited", words, now)!
+      assert.equal(plan.limit, "plan")
+      const waits = [plan.at - now]
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const next = nextRetry(plan, "rate-limited", words, plan.at)!
+        waits.push(next.at - plan.at)
+        plan = next
+      }
+      assert.deepEqual(waits, [...COOLDOWN_STEPS_MS, COOLDOWN_STEPS_MS.at(-1)!, COOLDOWN_STEPS_MS.at(-1)!], "the cooldown's steps, the last repeating")
+      assert.ok(nextRetry(plan, "rate-limited", words, now + 30 * 24 * 60 * 60_000), "a month on, it still waits")
+    }
+    // A throttle (a bare 429) goes on the delivery steps, and becomes the plan's once it has outlived five minutes.
+    {
+      const throttle = nextRetry(undefined, "rate-limited", "429 Too Many Requests", now)!
+      assert.deepEqual([throttle.limit, throttle.at - now], ["throttle", RETRY_STEPS_MS[0]])
+      const still = nextRetry(throttle, "rate-limited", "429 Too Many Requests", now + THROTTLE_OUTLIVES_MS - 1)!
+      assert.equal(still.limit, "throttle", "within five minutes it's still a throttle")
+      const outlived = nextRetry(still, "rate-limited", "429 Too Many Requests", now + THROTTLE_OUTLIVES_MS)!
+      assert.deepEqual([outlived.limit, outlived.step, outlived.at - (now + THROTTLE_OUTLIVES_MS)], ["plan", 1, COOLDOWN_STEPS_MS[0]], "past them it's the plan's, on the cooldown's first step")
+      // A row an older build held has no kind: it was waited out as a limit, and goes on as the plan's.
+      const { limit: _, ...older } = throttle
+      assert.equal(nextRetry(older, "rate-limited", "429 Too Many Requests", now + 1)!.limit, "plan")
+    }
     // A cause the person must fix is never waited out, whatever transient words wrap it.
     for (const words of ["API error: 400 Bad Request: unknown model permanently-retired-model", "503 Service Unavailable: invalid api key", "429 Too Many Requests: your plan does not include this model"])
       assert.equal(transientCause(words, classifyProviderText(words).kind, false), undefined, words)

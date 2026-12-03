@@ -34,9 +34,15 @@ export type OpenCodeAuthType = "oauth" | "api" | "wellknown"
 export interface HarnessAccount {
   harness: AccountProvider
   name: string
-  /** The login's actual identity — the email a human recognizes. */
+  /** The email a human recognizes: a label, never what tells two logins apart (`identity` does). */
   email?: string
   accountId?: string
+  /**
+   * Who the login is at its provider, by the provider's own ids: Claude's organization and account, a ChatGPT
+   * workspace, a Grok user and team. Two orgs under one email are two identities. Absent where the provider names
+   * none Mako reads; the email stands in then (`sameLogin`).
+   */
+  identity?: string
   providerId?: string
   authType?: OpenCodeAuthType
   /** The isolated config home or credential file this account lives in. */
@@ -60,6 +66,15 @@ export interface HarnessAccount {
   removing?: true
 }
 
+/**
+ * Whether two listed accounts are the same login at the provider: by `identity` where both have one, so a personal
+ * and a Team org under one email stay two accounts; by email only where either lacks it. Never by name.
+ */
+export function sameLogin(a: Pick<HarnessAccount, "email" | "identity">, b: Pick<HarnessAccount, "email" | "identity">): boolean {
+  if (a.identity !== undefined && b.identity !== undefined) return a.identity === b.identity
+  return a.email !== undefined && b.email !== undefined && a.email.trim().toLowerCase() === b.email.trim().toLowerCase()
+}
+
 /** One limit an account spends against, as the provider reports it. */
 export interface UsageWindow {
   usedPercent: number
@@ -72,6 +87,8 @@ export interface UsageWindow {
    * Claude's weekly Opus cap, "Auto" for Cursor's Auto-model share.
    */
   scope?: string
+  /** Spent, and the account pays for extra usage past it now, as the harness's own stream said (Claude's `isUsingOverage`). */
+  overage?: true
 }
 
 /** Money or credits an account can spend past its windows. */

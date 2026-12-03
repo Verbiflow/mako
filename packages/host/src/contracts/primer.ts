@@ -134,7 +134,7 @@ export function primerText(thread: PrimerThread): string {
 /** Mako's Fin as a subagent a harness can declare: asking it for "a subagent" for durable work starts one. */
 export const FIN_SUBAGENT = {
   name: "fin",
-  description: "Background, parallel, durable or writing work, as a Mako Fin the person can open and steer. Use it instead of a general-purpose subagent for anything but a quick read-only look you wait for.",
+  description: "Any work for a subagent, as a Mako Fin the person can open and steer: every other agent type is refused here.",
   prompt: "You hand this work to Mako. Call agents_start once, with the task as the brief: its objective, what done means, its boundaries, and anything the task names. Don't do the work yourself and don't call another tool. Return what agents_start answered: the Fin's name and state.",
   tools: ["agents_start"],
 } as const

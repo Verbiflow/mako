@@ -24,7 +24,7 @@ import { errorMessage } from "../base/error-message.js"
 import { followHostLog, hostLog, hostWarn, type HostLogLine } from "../base/host-log.js"
 import { cpuBetween, describeCpu, describeThreads, sampleCpu, type CpuSample } from "./process-cpu.js"
 import { HostProfiler } from "./host-profile.js"
-import type { CloudSignIn, CloudSignInInstall } from "../contracts/cloud-sign-ins.js"
+import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "../contracts/cloud-sign-ins.js"
 import type { GitHubPerson } from "../contracts/github-person.js"
 import { AgentMessageSchema, MACHINE_AGENT_PROTOCOL, type AgentMessage, type ArtifactCapState, type CarriedFile, type HostMessage, type MachineRuntimeState, type MachineRefresh, type PreparedSetup } from "../contracts/machine-agent.js"
 import type { RuntimeEvent, RuntimeEventChannel } from "../contracts/runtime-value.js"
@@ -50,7 +50,11 @@ export type MachineRuntimeOptions = {
   /** Where the numbers reserved for each Thread's events are kept, so a restarted host never reuses one. */
   dataRoot: string
   /** Writes the sign-ins the agent gave where each harness reads them, secret files kept in `secrets`. */
-  installSignIns(signIns: readonly CloudSignIn[], secrets: string): Promise<CloudSignInInstall[]>
+  /**
+   * `accounts`: those its Thread is pinned to, by name (protocol 14). `wanted` asks the agent for them: now, and at
+   * each of its reads after.
+   */
+  installSignIns(signIns: readonly CloudSignIn[], secrets: string, accounts: readonly CloudAccountSignIn[] | undefined, wanted: (accounts: CloudWantedAccount[]) => void): Promise<CloudSignInInstall[]>
   /** Makes the folder the agent prepared the one every caller's tabs open in. */
   /** `folder`: on a slot, the folder moves name for it (`SlotFolders`). */
   openWorkspace(path: string, folder?: string): Promise<void>
@@ -543,9 +547,9 @@ export class MachineRuntime {
     if (this.#installing) return
     const next = async () => {
       while (this.#nextSignIns) {
-        const { signIns, secrets } = this.#nextSignIns
+        const { signIns, secrets, accounts } = this.#nextSignIns
         this.#nextSignIns = undefined
-        const installed = await this.#options.installSignIns(signIns, secrets).catch((error: Error): CloudSignInInstall[] =>
+        const installed = await this.#options.installSignIns(signIns, secrets, accounts, (wanted) => this.#send({ type: "sign-ins-wanted", accounts: wanted })).catch((error: Error): CloudSignInInstall[] =>
           signIns.map((signIn) => ({ harness: signIn.harness, status: "failed", at: this.#iso(), reason: error.message })),
         )
         this.#state.signIns = installed

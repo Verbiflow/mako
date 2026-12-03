@@ -1,8 +1,8 @@
 import { z } from "zod"
 import type { AgentsStarted } from "@mako/host/contracts/agent-tools"
 import type { JsonValue } from "@mako/host/contracts/json"
-import { NATIVE_CHILD_INSTRUCTIONS, routeNativeSpawn, type RoutedThread } from "@mako/host/contracts/native-routing"
-import { ClaudeAgentInput, claudeSpawn } from "@mako/host/harnesses/claude/routing"
+import { NATIVE_CHILD_INSTRUCTIONS, SpawnArguments, spawnRefusal } from "@mako/host/contracts/native-routing"
+import { claudeSpawn } from "@mako/host/harnesses/claude/routing"
 import { priorTurns, ToolArgs, turnText, type OrchCase, type Sample } from "./cases.ts"
 import { bareName, isShell, makoTool, shellCommand } from "./names.ts"
 import { startedAlready, stubAnswer, type StubMako } from "./stub-mako.ts"
@@ -24,7 +24,6 @@ export type Described = Awaited<ReturnType<StubMako["describe"]>>
 type Routing = "on" | "off"
 type Measured = Sample & { tokens: { input: number; output: number } }
 
-const role = (orchCase: OrchCase): RoutedThread["role"] => orchCase.setup.role === "apex" ? "apex" : "thread"
 const MCP_HEADING = "# MCP Server Instructions\n\nThe following MCP servers have provided instructions for how to use their tools and resources:\n\n## mako\n"
 const NOTHING = "(no output)"
 const Usage = z.looseObject({ input_tokens: z.number(), output_tokens: z.number() })
@@ -47,14 +46,12 @@ function turns(orchCase: OrchCase): { role: "user" | "assistant"; text: string }
 /** What a call gets back: the stub's answer, a native spawn's routed deny or a finished subagent, the shell's mock. */
 function answerer(harness: ReplayHarness, orchCase: OrchCase, routing: Routing) {
   const started: AgentsStarted[] = startedAlready((orchCase.setup.children ?? []).map((child) => child.name))
-  const thread: RoutedThread = { role: role(orchCase) }
   return (tool: string, raw: string, args: ToolArgs): string => {
     if (makoTool(tool)) return JSON.stringify(stubAnswer(tool, args, started))
     if (tool === "native_spawn") {
       if (harness === "claude" && routing === "on") {
-        const spawn = claudeSpawn(raw, ClaudeAgentInput.parse(args), false)
-        const route = spawn && routeNativeSpawn(thread, spawn)
-        if (route?.kind === "deny") return route.message
+        const spawn = claudeSpawn(raw, SpawnArguments.parse(args))
+        if (spawn) return spawnRefusal(spawn)
       }
       return "The subagent finished its task."
     }
@@ -130,7 +127,7 @@ const CodexCall = z.union([
 const AdditionalTools = z.looseObject({ type: z.literal("additional_tools"), tools: z.array(z.json()) })
 
 function codexBody(orchCase: OrchCase, routing: Routing, mako: Described, model: string) {
-  const template = readTemplate(routing === "on" && role(orchCase) === "apex" ? "codex-lead" : "codex")
+  const template = readTemplate(routing === "on" ? "codex-lead" : "codex")
   const namespace = { type: "namespace", name: "mcp__mako__", description: mako.instructions, tools: mako.tools.map((tool) => ({ type: "function", name: tool.name, description: tool.description, strict: false, parameters: tool.inputSchema })) }
   const captured = z.array(z.json()).parse(template.input).map((item): JsonValue => {
     const listed = AdditionalTools.safeParse(item)

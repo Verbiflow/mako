@@ -98,8 +98,8 @@ export interface LayerServer {
  * usual one: the tool stays offered, and when the agent uses it a short note
  * names Mako's tool and why, and the agent decides. `intercept` refuses the
  * call, and `remove` takes the tool out at launch: only where using the
- * native tool is clearly wrong for this launch, such as an Apex starting
- * work the person can't see.
+ * native tool is clearly wrong for this launch, such as a harness starting
+ * agents the person can't see.
  */
 export interface Replacement {
   native: NativeCapability

@@ -9,8 +9,10 @@ import {
   type LiveCapabilities,
 } from "../contracts/harness-capabilities.js"
 import type { HarnessFeatures } from "../contracts/harness-features.js"
+import type { AccountIsolation } from "../contracts/several-accounts.js"
 import type { HarnessUsage } from "../contracts/harness-usage.js"
 import type { LayerCapabilities, LayerSupport } from "../contracts/mako-layer.js"
+import type { NativeRoutingCapability } from "../contracts/native-routing.js"
 import type { HarnessDefinition } from "./harness-definition.js"
 import type { DriverAbsent } from "./live-driver.js"
 
@@ -82,6 +84,13 @@ interface ContractEntry {
   proof: string
   read(input: ContractInput): Capability
 }
+
+/** An isolation's kind, as the contract's cell begins. */
+const ISOLATION = {
+  "login-only": "Only the login is per account; sessions are shared",
+  key: "A key per account over one session store",
+  "separate-stores": "Each account keeps sessions of its own",
+} as const satisfies Record<AccountIsolation["kind"], string>
 
 const driverAbsent = (value: DriverAbsent): Capability => value.kind === "unavailable" ? harnessLacks(value.reason) : makoLacks(value.reason)
 
@@ -298,12 +307,33 @@ export const HARNESS_CONTRACT = {
         : byDefault(absentFamily(definition.connection) ? definition.connection.reason : "")
     },
   },
+  severalAccounts: {
+    area: "accounts", label: "Several accounts",
+    asks: "More than one of the person's accounts of it, each login kept apart, and how.",
+    declared: "`severalAccounts.several`",
+    proof: "`scripts/prove-<harness>-account-switch.ts`; `scripts/test-account-profiles.ts`",
+    read: ({ definition: { severalAccounts: { several } } }) => several.kind === "supported"
+      ? implemented(`${ISOLATION[several.isolation.kind]}: ${several.isolation.via}`)
+      : harnessLacks(several.reason),
+  },
   accountContinuation: {
     area: "accounts", label: "Account continuation",
-    asks: "Its session going on under another of the person's accounts, as a Fin at its limit moves.",
+    asks: "Its session going on under another of the person's accounts, when they click to continue there: resumed natively, or handed the conversation.",
     declared: "`live.accountContinuation`",
-    proof: "`scripts/test-fin-fallback.ts`",
-    read: ({ definition: { live } }) => live.accountContinuation.kind === "resumes" ? implemented(live.accountContinuation.via) : byDefault(`Another account starts a session of its own: ${live.accountContinuation.reason}`),
+    proof: "`scripts/prove-<harness>-account-switch.ts`; `scripts/test-fin-fallback.ts`",
+    read: ({ definition: { live } }) => {
+      const continuation = live.accountContinuation
+      if (continuation.kind === "resumes") return implemented(`${continuation.via}${continuation.verified ? ` Verified: ${continuation.verified}` : ""} A transcript the provider still refuses there is handed to a new session with its history.`)
+      if (continuation.kind === "handoff") return byDefault(`Another account starts a session of its own, handed the conversation's history: ${continuation.reason}${continuation.verified ? ` Verified: ${continuation.verified}` : ""}`)
+      return harnessLacks(continuation.reason)
+    },
+  },
+  limitDetection: {
+    area: "accounts", label: "Limit detection",
+    asks: "A turn refused at a limit recognized with its reset, each account's windows read, an account's limit told from one model's, and a short throttle from a plan's limit.",
+    declared: "`severalAccounts.limits`",
+    proof: "`scripts/test-provider-failure.ts`; `scripts/test-delivery-retry.ts`; the harness's usage tests",
+    read: ({ definition: { severalAccounts: { limits } } }) => implemented(`Refused: ${limits.refusal} Read: ${limits.reading} Scope: ${limits.scopes} Throttle: ${limits.throttle}`),
   },
 
   // ── The Mako layer
@@ -338,11 +368,11 @@ export const HARNESS_CONTRACT = {
   },
   subagents: {
     area: "agents", label: "Subagents",
-    asks: "The subagents the harness starts, observed with their progress, and a lead's spawns routed to Mako's Fins.",
+    asks: "The subagents the harness starts, observed with their progress, and its own agent-starting tools kept from starting any on every Thread with `agents_start`, an Apex's or not, as firmly as the harness allows: refused per call with words naming `agents_start` (a harness that decides each call declares every tool of its that can start an agent, `spawns`), else switched off at launch, else Mako's instructions, with the reason.",
     declared: "`live.nativeAgents`, `live.nativeRouting`, `live.layer.subagents`",
-    proof: "session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing-live`",
+    proof: "session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing`; `test:native-routing-live`",
     read: ({ capabilities, definition: { live } }) => capabilities.nativeAgents.state !== "implemented" ? capabilities.nativeAgents
-      : implemented(`${capabilities.nativeAgents.via} A lead's spawns: ${live.nativeRouting.kind === "words" ? `Mako's words only (${live.nativeRouting.reason})` : live.nativeRouting.via}`),
+      : implemented(`${capabilities.nativeAgents.via} Its own spawns, on every Thread: ${nativeRoutingText(live.nativeRouting)}`),
   },
 
   // ── Fork, rewind and attachments
@@ -436,6 +466,13 @@ export type ContractKey = keyof typeof HARNESS_CONTRACT
 export type HarnessContract = { readonly [Key in ContractKey]: Capability }
 
 export const CONTRACT_KEYS = /* SAFETY: the catalog's own keys, in its order. */ Object.keys(HARNESS_CONTRACT) as ContractKey[]
+
+/** How a harness keeps its own spawns from starting, as the contract states it: refused per call, switched off at launch, or words. */
+function nativeRoutingText(routing: NativeRoutingCapability): string {
+  if (routing.kind === "instructions") return `Mako's instructions alone (${routing.reason})`
+  const how = routing.kind === "per-call" ? `refused per call (${Object.keys(routing.spawns.tools).map((tool) => `\`${tool}\``).join(", ")}): ` : "switched off at launch: "
+  return `${how}${routing.via}`
+}
 
 function attachment(value: { kind: string; via: string } | DriverAbsent, pathOnly?: string): Capability {
   if ("reason" in value) return driverAbsent(value)

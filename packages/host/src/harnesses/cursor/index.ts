@@ -98,6 +98,15 @@ export const installCursor: ProviderModule = (host, context) => {
       imageGeneration: { mako: TOOL_ROWS },
       codeMode: { mako: harnessLacks("Cursor has no code mode; each tool is its own call.") },
     },
+    severalAccounts: {
+      several: { kind: "supported", isolation: { kind: "key", via: "A Cursor API key per account (`CURSOR_API_KEY`), minted by its browser sign-in or pasted; every account runs over Mako's one SDK store." } },
+      limits: {
+        refusal: "A refused turn's usage or plan words, its reset from them (`return on 11/8/2026`).",
+        reading: "Cursor's dashboard: each account's included usage for its billing period, read with its key.",
+        scopes: "One billing-period window per account, with the Auto models' share where Cursor reports it.",
+        throttle: "The SDK's `RateLimitError`, or a run's `resource_exhausted` code, is a throttle unless its words or code say usage or quota, which make it the plan's (`cursorLimitEvidence`).",
+      },
+    },
     unique: [
       { name: "Screen recording", native: "the `recordScreen` tool: start, save or discard a recording of the screen", mako: shownInTools(["recordScreen"]) },
     ],

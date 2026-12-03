@@ -504,7 +504,7 @@ try {
     // A call Mako's routing only warns of still runs, so it waits like any other; one it denies never runs, and is
     // answered at once. A warned call once went ahead of the hold: a `git switch -c`, or a server's tool Mako has its own for.
     const routedGate = Promise.withResolvers<void>()
-    const routed = claudeCallHooks(new CallBounds("claude-binding"), { calls: () => ({ folder: cwd, worktree: cwd }), teams: false, conversation: "claude-binding" }, () => routedGate.promise)
+    const routed = claudeCallHooks(new CallBounds("claude-binding"), { spawns: false, calls: () => ({ folder: cwd, worktree: cwd }), conversation: "claude-binding" }, () => routedGate.promise)
     const routedCall = (command: string) => routed.pre(preToolUse("Bash", { command }), undefined, { signal: new AbortController().signal })
     const warned = routedCall("git switch -c another")
     assert.equal(await settlesWithin(warned, 50), false, "a call routing warns of waits for the checkpoint")

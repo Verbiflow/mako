@@ -2,6 +2,7 @@ import { isApiKeyAccount } from "./api-key-accounts.js"
 import type { AccountProvider, AccountUsage, HarnessAccount, ResetCreditOutcome, UsageWindow } from "../contracts/accounts.js"
 import { hasReset, nextReset } from "../contracts/account-usage.js"
 import type { ProviderAccountCapability } from "./account-capability.js"
+import type { CredentialHold } from "./credential-revisions.js"
 import type { ProviderRegistry } from "./registry.js"
 
 /** A reading's amendment from limits a live session reported; `undefined` asks for a fresh read. */
@@ -41,6 +42,8 @@ export class AccountUsageReadings {
   /** Who each `harness:name` was signed in as when the accounts were last listed. */
   private readonly identities = new Map<string, string>()
   private readonly listeners = new Set<(harness: string, name: string, usage: AccountUsage) => void>()
+  /** Told every good reading as it's kept, moved or not: what ends a cooldown early (`AccountCooldowns`). */
+  private readonly readers = new Set<(harness: string, name: string, usage: Extract<AccountUsage, { status: "ok" }>) => void>()
   private readonly spentAt = new Map<string, number>()
   /** A use inside the throttle, read when it ends (`spent`'s `later`). */
   private readonly trailing = new Map<string, ReturnType<typeof setTimeout>>()
@@ -49,6 +52,12 @@ export class AccountUsageReadings {
 
   constructor(capabilities: ProviderRegistry<ProviderAccountCapability>) {
     this.capabilities = capabilities
+  }
+
+  /** Every good reading as it's kept, from a request, a live session or the watch elsewhere alike. */
+  onReading(listener: (harness: string, name: string, usage: Extract<AccountUsage, { status: "ok" }>) => void): () => void {
+    this.readers.add(listener)
+    return () => this.readers.delete(listener)
   }
 
   /** Readings that change outside a request: a live session's limits. */
@@ -95,17 +104,19 @@ export class AccountUsageReadings {
    * and told to listeners when it moved, and a failed one changes nothing
    * shown, since the full reader would have read further.
    */
-  async readElsewhere(provider: AccountProvider, name: string, reader: (name: string) => Promise<AccountUsage>): Promise<AccountUsage> {
+  async readElsewhere(provider: AccountProvider, name: string, reader: (name: string) => Promise<AccountUsage>, hold?: CredentialHold): Promise<AccountUsage> {
     const key = `${provider}:${name}`
     const cached = this.cache.get(key)
     if (cached && Date.now() < cached.expiresAt) return cached.usage
     const pending = this.reads.get(key)
     if (pending) return pending
     const capability = this.capabilities.get(provider)
-    const revision = await capability?.credentialRevision(name).catch(() => undefined)
+    // Through the host's held reads (`hold`): the revision before and after the read is one Keychain read, or an
+    // attribute check that asks nobody, rather than two reads of the secret every few minutes.
+    const revision = await capability?.credentialRevision(name, undefined, hold).catch(() => undefined)
     const result = await reader(name).catch((error) => ({ status: "error" as const, detail: error instanceof Error ? error.message : String(error) }))
     if (result.status !== "ok" || this.reads.has(key)) return result
-    if (await capability?.credentialRevision(name).catch(() => undefined) !== revision) return result
+    if (await capability?.credentialRevision(name, undefined, hold).catch(() => undefined) !== revision) return result
     const before = this.lastGood.get(key)
     const usage: AccountUsage = { ...result, readAt: Date.now() }
     this.store(key, usage, Date.now())
@@ -229,7 +240,16 @@ export class AccountUsageReadings {
   private store(key: string, usage: AccountUsage, now: number, retry = usage.status !== "ok"): void {
     const expiresAt = Math.min(now + (retry ? USAGE_RETRY_MS : USAGE_FRESH_MS), nextReset(usage, now) ?? Infinity)
     this.cache.set(key, { usage, expiresAt })
-    if (usage.status === "ok" && !retry) this.lastGood.set(key, usage)
+    if (usage.status !== "ok" || retry) return
+    this.lastGood.set(key, usage)
+    const split = key.indexOf(":")
+    for (const reader of this.readers) {
+      try {
+        reader(key.slice(0, split), key.slice(split + 1), usage)
+      } catch {
+        // A reader's own failure is its own: the reading stands.
+      }
+    }
   }
 
   /**

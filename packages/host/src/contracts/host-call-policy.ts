@@ -345,6 +345,8 @@ const replays = [
   "mako:live-continue",
   /** `LiveConversations.holdUntil`, through `submit`: the request id; the repeated words are the failed request's. */
   "mako:live-hold-until",
+  /** `LiveConversations.continueWithHistory`: the refused request names its copy and switch; a repeat finds them made. */
+  "mako:live-continue-with-history",
   /** `LiveConversations.start`: the conversation id; a second start returns the session. */
   "mako:live-start",
   /** `LiveTransfers.accept`: the transfer id; content is fingerprinted. */
@@ -401,6 +403,12 @@ const replays = [
   "mako:agents-respond",
   /** A move is settled by its id: a repeat is the same move. */
   "mako:agents-continue-next",
+  /** A move is settled by its id: a repeat is the same move. */
+  "mako:agents-continue-at",
+  /** A wait's new time is settled by its press's id, and setting the same time again changes nothing. */
+  "mako:agents-wait-until",
+  /** A switch is settled by its id: a repeat is the same move, and one already there moves nothing. */
+  "mako:agents-switch-account",
   /** The way back is one move named by its reset: once back, a repeat finds nothing to do. */
   "mako:agents-go-back",
   /** Cancelling a turn that has already stopped stops nothing. */

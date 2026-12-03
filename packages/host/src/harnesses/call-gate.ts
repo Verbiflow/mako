@@ -9,7 +9,7 @@ import { readOnlyCommand } from "../attribution/index.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { CallNotes } from "./call-notes.js"
 import { mcpToolName, routeNativeTool, routeShellCall, scriptFlag, type CallRoute, type CallThread } from "../contracts/native-calls.js"
-import { routeNativeSpawn, type NativeSpawn, type RoutedThread } from "../contracts/native-routing.js"
+import { nativeSpawn, SpawnArguments, spawnRefusal, type NativeSpawnTools } from "../contracts/native-routing.js"
 
 /** A shell tool's command as one line: argv (`["bash", "-lc", "…"]`) reads as its script. */
 const CommandLine = z.union([
@@ -78,22 +78,42 @@ function hookRoute(call: HookCall, thread: CallThread): CallRoute {
   return mcp ? routeNativeTool(thread, { tool: call.tool_name!, server: mcp.server }) : { kind: "allow" }
 }
 
+/** A refusal as every hook's answer spells one: `decision: "block"` and PreToolUse's `permissionDecision`. */
+function refusal(reason: string): JsonObject {
+  return { decision: "block", reason, hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }
+}
+
+/**
+ * The refusal of a call of one of the harness's tools that start an agent (`spawns`, its `nativeRouting`'s), before it
+ * runs, or undefined for any other call. Every spawn is refused: a Thread whose hooks post here has `agents_start`.
+ */
+export function spawnGateRefusal(spawns: NativeSpawnTools | undefined, tool: string | undefined, input: JsonObject, conversation: string, agent?: string): string | undefined {
+  const spawn = spawns && tool ? nativeSpawn(spawns, tool, input) : undefined
+  if (!spawn) return undefined
+  hostLog("routing", "native spawn denied", { tool: spawn.tool, conversation, ...agent && { agent } })
+  return spawnRefusal(spawn)
+}
+
 /**
  * What the hook prints for one call: a deny before it runs, a note after it
  * ran (or before it, for `before`), or nothing. A deny carries both spellings
  * a hook may answer with (`decision: "block"` and PreToolUse's
  * `permissionDecision`), so one answer serves every harness that reads either.
  * With `notes`, a rule's note is given once per conversation; a deny always.
+ * With `spawns`, the harness's tools that start an agent (its `nativeRouting`'s, where it decides each call) are
+ * refused before they run.
  */
-export function callGateAnswer(event: "pre" | "post" | "before", call: HookCall | undefined, thread: CallThread, conversation: string, notes?: CallNotes): JsonObject {
+export function callGateAnswer(event: "pre" | "post" | "before", call: HookCall | undefined, thread: CallThread, conversation: string, notes?: CallNotes, spawns?: NativeSpawnTools): JsonObject {
   if (!call) return {}
+  const spawned = event === "post" ? undefined : spawnGateRefusal(spawns, call.tool_name, SpawnArguments.parse(call.tool_input), conversation)
+  if (spawned) return refusal(spawned)
   // An Apex's own bookkeeping and a tree's talk within itself through Mako's tools ask nobody, whatever the access (`asksNobody`).
   const mako = mcpToolName(call.tool_name ?? "")
   if (event !== "post" && mako?.server === MAKO_THREAD_SERVER && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(call.tool_input), thread.startRetries)) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
   const route = hookRoute(call, thread)
   if (route.kind === "deny" && event !== "post") {
     hostLog("routing", "native call denied", { tool: call.tool_name, conversation, family: route.family, rule: route.rule })
-    return { decision: "block", reason: route.message, hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: route.message } }
+    return refusal(route.message)
   }
   if (route.kind === "warn" && event !== "pre") {
     const noted = !notes || notes.first(conversation, route.rule)
@@ -182,21 +202,14 @@ export interface NamedHookContext {
   holds: Pick<WriteHolds, "beforeWrite">
   /** The words that send a Fin back to report before its turn ends (`Agents.finStop`), or undefined to let it end. */
   finStop?: () => string | undefined
-  /** The Thread as native routing reads it, at each spawn (`routeNativeSpawn`); without it the harness's spawns go. */
-  routing?: () => RoutedThread
+  /** The harness's tools that can start agents, as its `nativeRouting` declares them, each refused; without it they go. */
+  spawns?: NativeSpawnTools
 }
-
-/**
- * agy's spawn tool, as its hook names it, and Mako's `agents_start` as agy names an MCP tool. `invoke_subagent` holds
- * its turn until the subagent reports (the `subagent` and `subagent-wake` pairs, 1.5.22), so it's an ordinary spawn: an
- * Apex's is refused, an ordinary Thread's goes.
- */
-export const AGY_SPAWN: NativeSpawn = { tool: "invoke_subagent", start: `mcp_${MAKO_THREAD_SERVER}_agents_start` }
 
 /**
  * What a hook that names its event prints, in agy's words, or undefined for nothing, which leaves the call to agy's own
  * permissions and lets its turn end (`{}` would deny the call). Before a call: the routing's refusal as
- * `{decision: "deny", reason}` (an Apex's `invoke_subagent` too, naming `agents_start`), else, for a call that may write, nothing until the turn's checkpoint holds the
+ * `{decision: "deny", reason}` (a native spawn's too, naming `agents_start`), else, for a call that may write, nothing until the turn's checkpoint holds the
  * workspace (`heldAnswer`). After a shell or MCP call: its routing note, kept for the model's next request, which
  * PostInvocation adds as a system message. As the main agent's loop ends of itself with nothing running in the
  * background: the Fin's ask to report, `{decision: "continue", reason}`, once a turn (`Agents.finStop`).
@@ -207,13 +220,8 @@ export async function namedHookAnswer(body: JsonValue, context: NamedHookContext
   const agent = `${context.conversation}/${run.conversationId ?? ""}`
   switch (run.hookEventName) {
     case "PreToolUse": {
-      if (run.toolCall?.name === AGY_SPAWN.tool && context.routing) {
-        const route = routeNativeSpawn(context.routing(), AGY_SPAWN)
-        if (route.kind === "deny") {
-          hostLog("routing", "native spawn denied", { tool: AGY_SPAWN.tool, conversation: context.conversation })
-          return { decision: "deny", reason: route.message }
-        }
-      }
+      const spawned = spawnGateRefusal(context.spawns, run.toolCall?.name, SpawnArguments.parse(run.toolCall?.args), context.conversation, run.conversationId)
+      if (spawned) return { decision: "deny", reason: spawned }
       const call = namedHookCall(run)
       const answer = callGateAnswer("pre", call, context.thread, context.conversation, context.notes)
       if (gateDenies(answer)) return { decision: "deny", reason: Refusal.safeParse(answer).data?.reason ?? "Mako's routing refused this call." }
@@ -239,6 +247,17 @@ export async function namedHookAnswer(body: JsonValue, context: NamedHookContext
     default:
       return undefined
   }
+}
+
+/**
+ * What the conversation server answers one hook's post with (`/calls/<event>`), for the host and for a check that
+ * stands in for it alike: a hook that names its event by `namedHookAnswer`, any other by `callGateAnswer`, a call that
+ * goes and may write held for its turn's checkpoint (`heldAnswer`).
+ */
+export async function conversationGateAnswer(event: "pre" | "post" | "before" | "hook", body: JsonValue, context: NamedHookContext): Promise<JsonObject | undefined> {
+  if (event === "hook") return namedHookAnswer(body, context)
+  const call = HookCall.safeParse(body).data
+  return heldAnswer(context.holds, event, call, callGateAnswer(event, call, context.thread, context.conversation, context.notes, context.spawns), context.binding)
 }
 
 const Note = z.object({ hookSpecificOutput: z.object({ additionalContext: z.string() }) })

@@ -1,12 +1,12 @@
 import { hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import type { AccessTier } from "../contracts/access.js"
-import type { RunOut } from "../contracts/fin-tuning.js"
+import type { RunOut, RunOutChoice } from "../contracts/fin-tuning.js"
 import { fallbackOrder, fallbackSpent, placeKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackInput, type FallbackStep } from "../contracts/fin-fallback.js"
 
 /** What a Fin's fallback order reads of the host (`contracts/fin-fallback.ts`), each through its existing store. */
 export interface FinMovesDeps {
-  /** When a plan runs out mid-work (Settings › Models): continue, wait or ask. */
+  /** When a plan runs out mid-work (Settings › Models): wait or ask; an older build's continue reads ask. */
   runOut(): RunOut
   /** The harness's accounts in the person's order; `on` is the one the Fin runs on, `all` reads every one's room. */
   accounts(harness: string, on?: string, all?: boolean): Promise<readonly FallbackAccount[]>
@@ -50,18 +50,17 @@ export class FinMoves {
     this.deps = deps
   }
 
-  /** The person's choice for when a plan runs out; a store that can't be read is the default, continue. */
-  runOut(): RunOut {
+  /**
+   * The person's choice for when a plan runs out: ask, the default, raises the notice in Needs you; wait holds the work
+   * quietly. Neither moves it: only the person's click does (`docs/multiple-accounts.md`). A store that can't be read,
+   * or an older build's continue, is ask.
+   */
+  runOut(): RunOutChoice {
     try {
-      return this.deps.runOut()
+      return this.deps.runOut() === "wait" ? "wait" : "ask"
     } catch {
-      return "continue"
+      return "ask"
     }
-  }
-
-  /** Whether Mako moves work on by itself when its plan runs out (`continue`). */
-  on(): boolean {
-    return this.runOut() === "continue"
   }
 
   /** The accounts of `harness` as they stand, the one the Fin runs on read first (`HarnessAccounts.standing`). */
@@ -73,7 +72,7 @@ export class FinMoves {
   }
 
   /** The steps from `from`, at a Fin's start or mid-run, for a Fin at `tier` in `cwd`, past `visited` (`placeKey`). */
-  async order(input: { from: FinPlace; when: "start" | "mid-run"; tier: AccessTier; cwd?: string; visited?: readonly string[]; accounts?: readonly FallbackAccount[]; personAsked?: true }): Promise<FinOrder> {
+  async order(input: { from: FinPlace; when: "start" | "mid-run"; tier: AccessTier; cwd?: string; visited?: readonly string[]; accounts?: readonly FallbackAccount[] }): Promise<FinOrder> {
     const { from, when, tier, cwd } = input
     const live = this.deps.harnesses()
     const ordered = [...new Set([...((await this.deps.harnessOrder().catch(() => undefined)) ?? []), ...live])].filter((harness) => live.includes(harness))
@@ -91,8 +90,8 @@ export class FinMoves {
     const ordering: FallbackInput = {
       from: { ...from, ...(account !== undefined && { account }) },
       when,
-      // Settings' switch is about Mako moving a Thread by itself: the person's own press isn't.
-      on: input.personAsked ?? this.on(),
+      // Every order is read for the person's own click: Mako moves nothing by itself.
+      on: true,
       accounts,
       ...(continuation && { continuation }),
       connections,

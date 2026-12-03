@@ -62,8 +62,9 @@ function harness(name: string, patch: Partial<Harness> = {}): Harness {
   assert.deepEqual(keys({ ...base, from: { ...base.from, model: "gpt-6" } }), ["claude:work", "claude:side", "claude@router", "codex", "opencode"], "a gpt model's family on the connection")
   assert.deepEqual(keys({ ...base, from: { harness: "claude", model: "claude-opus-5-5" } }), ["claude:work", "claude:side", "claude@router", "codex", "opencode"], "the account in use is the active one when none is named")
   assert.deepEqual(keys({ ...base, when: "mid-run" }), keys(base), "mid-run on a harness that resumes under another account: the same order")
-  assert.deepEqual(keys({ ...base, when: "mid-run", continuation: { kind: "new-session", reason: "test" } }), ["claude@router", "codex", "opencode"], "mid-run on one that only starts new sessions: no other account of it")
-  assert.deepEqual(keys({ ...base, when: "mid-run", continuation: undefined }), ["claude@router", "codex", "opencode"], "a harness that declares nothing only starts new sessions")
+  assert.deepEqual(keys({ ...base, when: "mid-run", continuation: { kind: "handoff", reason: "test" } }), keys(base), "mid-run on one that hands the conversation to another account's session: its other accounts all the same")
+  assert.deepEqual(keys({ ...base, when: "mid-run", continuation: undefined }), keys(base), "a harness that declares nothing is handed over too")
+  assert.deepEqual(keys({ ...base, continuation: { kind: "unsupported", reason: "test" } }), ["claude@router", "codex", "opencode"], "a harness with no other account to go to: none of it is offered")
   assert.deepEqual(keys({ ...base, visited: ["claude:work", "codex"] }), ["claude:side", "claude@router", "opencode"], "never back to a place the turn ran on")
   assert.deepEqual(keys({ ...base, harnesses: base.harnesses.map((each) => ({ ...each, fits: each.harness === "claude" })) }), ["claude:work", "claude:side", "claude@router"], "no harness above the Fin's access")
   assert.deepEqual(keys({ ...base, on: false }), ["codex", "opencode"], "switch off at a start: today's next harness alone")
@@ -122,7 +123,36 @@ interface Run {
 /** A Fin's scripted turn: its reply, after `end` says how a limit refused it, if one did. */
 type FinScript = (turn: number, end: (how: ScriptedEnd) => void) => string | Promise<string>
 
-async function run(name: string, options: Partial<WorldOptions> & { fin: FinScript; start?: { harness?: string; model?: string }; apexOn?: string; apexAccess?: AccessTier }): Promise<Run | { refused: string }> {
+/**
+ * The person at the tree's notice: whenever it stands with Fins waiting, they press "Continue on" its first place for
+ * all of them, as Settings' continue once did by itself. Mako moves nothing on its own (`docs/multiple-accounts.md`).
+ */
+function presser(world: AgentsWorld, apex: string): () => void {
+  let on = true
+  const pressed = new Set<string>()
+  void (async () => {
+    while (on) {
+      await pause(25)
+      if (!on) return
+      try {
+        const tree = world.store.journalPlacement(apex)?.thread
+        const notice = tree ? world.store.limitNotice(tree) : undefined
+        if (!notice) continue
+        const places = await world.agents.limitPlaces(apex, notice.id)
+        const waits = places?.waits?.filter((wait) => !pressed.has(wait.request)) ?? []
+        const place = places?.places[0]?.place
+        if (!on || !place || !waits.length) continue
+        for (const wait of waits) pressed.add(wait.request)
+        await world.agents.continueNext(apex, randomUUID(), { notice: notice.id, place, waits: waits.map(({ thread, request }) => ({ thread, request })) })
+      } catch {
+        // A world closing or restarting under the press: the next look reads it again.
+      }
+    }
+  })()
+  return () => { on = false }
+}
+
+async function run(name: string, options: Partial<WorldOptions> & { fin: FinScript; start?: { harness?: string; model?: string }; apexOn?: string; apexAccess?: AccessTier; person?: false }): Promise<Run | { refused: string }> {
   const wakes: string[] = []
   let finConversation = ""
   let turns = 0
@@ -143,6 +173,12 @@ async function run(name: string, options: Partial<WorldOptions> & { fin: FinScri
     return { refused: started.why }
   }
   finConversation = started.conversation!
+  // Under wait the notice is quiet: nobody presses unless a section does.
+  if (options.person !== false && options.runOut === undefined) {
+    const stop = presser(world, apex.conversation)
+    const close = world.close.bind(world)
+    world.close = async () => { stop(); await close() }
+  }
   return {
     world,
     apex,
@@ -164,41 +200,29 @@ const accounts = () => ({
   cursor: named("default"),
 })
 const edgeOf = (r: Run) => r.world.store.edges().of(ThreadIdSchema.parse(r.world.agents.roster(r.apex.conversation)[0]!.child!.thread))!
-const strip = async (r: Run) => {
-  const listed = await r.world.agents.list(r.world.caller(r.apex.conversation), {})
-  assert.ok("children" in listed, JSON.stringify(listed))
-  return listed.children[0]!
-}
 const noted = (r: Run, label: string) => (r.world.live.snapshot(r.fin())?.blocks ?? []).some((block) => block.type === "event" && block.label === label)
 
 try {
-  // At its start: the selected account is at its limit, so the Fin starts on the next account of the same harness, named or not.
-  for (const named of [undefined, "claude"]) {
+  // At its start: the selected account is at its limit, so the Fin starts there anyway and waits, named or not, with a
+  // model or not: Mako picks no other account or harness for it. Its tree's notice offers the person's click.
+  for (const start of [{}, { harness: "claude" }, { harness: "claude", model: "claude-model" }]) {
     const held = accounts()
     held.claude[0]!.spentUntil = RESET
-    const r = await run(`start-${named ?? "unnamed"}`, { accounts: held, selected: { claude: "personal" }, start: named ? { harness: named } : {}, fin: () => "Labelled." })
+    const r = await run(`start-${Object.values(start).join("-") || "unnamed"}`, { accounts: held, selected: { claude: "personal" }, start, person: false, fin: (_turn, end) => {
+      end({ limit: { resetsAt: RESET }, fail: LIMIT })
+      return ""
+    } })
     assert.ok(!("refused" in r), "refused" in r ? r.refused : "")
-    await until("its turn to end", () => r.world.agents.roster(r.apex.conversation)[0]?.child?.state?.kind === "ended")
-    const line = `Moved to Claude (work): personal is at its limit until ${resetWords(RESET, clock())}`
-    const finLaunches = r.world.launches.filter((launch) => launch.conversation === r.fin())
-    assert.deepEqual(finLaunches.map((launch) => [launch.harness, launch.account]), [["claude", "work"]], "it launched on the next account, its harness kept")
-    assert.equal(r.finTurns()[0]!.harness, "claude")
-    assert.deepEqual(edgeOf(r).tuned?.rerouted?.to, { why: "account", harness: "claude", account: "work", label: "work" })
-    assert.equal(r.world.agents.roster(r.apex.conversation)[0]!.child!.moved, line, "its row says where and why")
-    assert.equal((await strip(r)).moved, line, "and its strip")
+    await until("its reset wait", () => r.world.live.snapshot(r.fin())?.requests.some((request) => request.status === "held" && request.retry?.until === RESET) === true)
+    assert.deepEqual(r.world.launches.filter((launch) => launch.conversation === r.fin()).map((launch) => [launch.harness, launch.account]), [["claude", "personal"]], "it starts where it was asked")
+    assert.equal(edgeOf(r).tuned?.rerouted, undefined, "nothing moved it")
+    assert.match(edgeOf(r).tuned?.note ?? "", /waits for the reset/, "its start says it waits")
+    const tree = r.world.store.journalPlacement(r.apex.conversation)!.thread
+    await until("its tree's notice", () => r.world.store.limitNotice(tree) !== undefined, 10_000)
+    assert.equal((await r.world.agents.limitPlaces(r.apex.conversation, r.world.store.limitNotice(tree)!.id))?.places[0]?.place, "claude:work", "work is a click away")
     await r.world.close()
   }
-  console.log("at its start: the next account of its harness, whether the start named the harness or not, its row and strip saying so")
-
-  // A start that named a model keeps the refusal.
-  {
-    const held = accounts()
-    held.claude[0]!.spentUntil = RESET
-    const r = await run("start-model", { accounts: held, selected: { claude: "personal" }, start: { harness: "claude", model: "claude-opus-5-5" }, fin: () => "Labelled." })
-    assert.ok("refused" in r)
-    assert.match(r.refused, /Claude is at its limit on personal until .*Leave model out/)
-  }
-  console.log("a start that named a model: refused, saying when the limit resets")
+  console.log("at its start: an account at its limit holds the Fin where it was asked, its notice offering work")
 
   // Mid-run: the account runs out mid-turn, the same session resumes on the next account; that one runs out too, and
   // the Fin hands off to the next harness, past one above its access, never back to the first account.
@@ -207,7 +231,7 @@ try {
     const r = await run("mid-run", {
       accounts: held,
       selected: { claude: "personal" },
-      continuation: { codex: { kind: "new-session", reason: "test" } },
+      continuation: { codex: { kind: "handoff", reason: "test" } },
       fin: (turn, end) => {
         if (turn === 1) {
           held.claude[0]!.spentUntil = RESET
@@ -237,33 +261,33 @@ try {
     const line = `Moved to Codex: Claude (work) is at its limit until ${resetWords(RESET, clock())}`
     assert.deepEqual(edgeOf(r).tuned?.rerouted?.to, { why: "harness", harness: "codex" })
     assert.equal(r.world.agents.roster(r.apex.conversation)[0]!.child!.moved, line)
-    assert.ok(noted(r, "Moved to Claude (work)") && noted(r, "Moved to Codex"), "each move is a line in its transcript")
+    assert.ok(noted(r, "Switched to work") && noted(r, "Moved to Codex"), "each move is a line in its transcript")
     // And in its Apex's, where the person reads the Shiver: the Fin's name, where it went, and why under it.
     const apexLines = (r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).flatMap((block) => (block.type === "event" ? [[block.label, block.detail]] : []))
     const title = r.world.store.thread(edgeOf(r).child)?.title ?? edgeOf(r).name
-    assert.deepEqual(apexLines.filter(([label]) => label?.startsWith(`${title} moved to`)), [
-      [`${title} moved to Claude (work)`, `personal is at its limit until ${resetWords(RESET, clock())}`],
+    assert.deepEqual(apexLines.filter(([label]) => label?.startsWith(`${title} moved to`) || label?.startsWith(`${title} switched to`)), [
+      [`${title} switched to work`, `personal is out until ${resetWords(RESET, clock())}`],
       [`${title} moved to Codex`, `Claude (work) is at its limit until ${resetWords(RESET, clock())}`],
     ], `each move is a line in its Apex's transcript too: ${JSON.stringify(apexLines)}`)
     const thread = edgeOf(r).child
     assert.deepEqual(r.world.store.reportsOf(thread, 0).map((report) => [report.status, report.summary]), [["done", "Labelled all 120."]], "one report, the turn that finished the work: no failure for a limit it moved past")
     await until("its Apex to hear", () => r.wakes.length === 1)
     assert.ok(r.wakes[0]!.includes('"labels" (Codex)'), `it's named for the harness it's on: ${r.wakes[0]!.slice(0, 200)}`)
-    assert.ok(r.wakes[0]!.includes(`"labels" moved to Claude (work): personal is at its limit`), r.wakes[0])
+    assert.ok(r.wakes[0]!.includes(`"labels" switched to work: personal is out until`), r.wakes[0])
     assert.ok(r.wakes[0]!.includes(`"labels" moved to Codex: Claude (work) is at its limit`), r.wakes[0])
     assert.equal(r.wakes.length, 1, "the moves never woke the Apex by themselves")
     await r.world.close()
   }
-  console.log("mid-run: the same session on the next account, then a hand-off to the next harness, said in its row, transcript and its Apex's digest")
+  console.log("mid-run, the person's clicks: the same session on work, then a hand-off to the next harness, said in its row, transcript and its Apex's digest")
 
-  // A harness that only starts new sessions under another account hands off mid-run instead.
+  // A harness whose session can't go on under another account hands that account the conversation mid-run.
   {
     const held = accounts()
     held.codex.push({ name: "second" })
-    const r = await run("new-session", {
+    const r = await run("handoff", {
       accounts: held,
       selected: { codex: "default" },
-      continuation: { codex: { kind: "new-session", reason: "test" } },
+      continuation: { codex: { kind: "handoff", reason: "test" } },
       start: { harness: "codex" },
       fin: (turn, end) => {
         if (turn === 1) {
@@ -276,10 +300,12 @@ try {
     })
     assert.ok(!("refused" in r))
     await until("its second turn to end", () => r.finTurns().length === 2 && r.world.agents.roster(r.apex.conversation)[0]?.child?.state?.kind === "ended")
-    assert.deepEqual(r.finTurns().map((turn) => turn.harness), ["codex", "claude"], "Codex's other account is skipped mid-run: the next harness")
+    assert.deepEqual(r.finTurns().map((turn) => turn.harness), ["codex", "codex"], "Codex's other account is taken mid-run")
+    const codex = r.world.launches.filter((launch) => launch.harness === "codex")
+    assert.deepEqual(codex.slice(0, 2).map((launch) => [launch.account, launch.resume]), [["default", undefined], ["second", undefined]], "a session of its own on the other account, handed the conversation")
     await r.world.close()
   }
-  console.log("a harness that only starts new sessions: mid-run it hands off to the next harness")
+  console.log("a harness that hands over to another account: mid-run its other account takes the conversation")
 
   // A hand-off with messages queued behind it: the move and its context reach the next harness first, each message once, in order.
   {
@@ -381,7 +407,7 @@ try {
     assert.equal(moved?.from, "cursor")
     await r.world.close()
   }
-  console.log("Cursor's exact words, with no limit marked and no reading: it moves, until the date they name")
+  console.log("Cursor's exact words, with no limit marked and no reading: it waits until the date they name, and the click moves it")
 
   // One episode, one notice, whatever reading names its reset: on 2026-11-30 the Fins' read 1:00:00 PM from Claude
   // Code's words and the Apex's 1:00:00.978 from its account, and the one episode was said twice.
@@ -433,6 +459,8 @@ try {
     const ran = () => (r.world.live.snapshot(apex)?.blocks ?? []).filter((block) => block.type === "event" && block.label.includes("ran out")).length
     await until("the Fin's move, said", () => r.world.live.session(r.fin())?.harness === "codex" && ran() === 1, 12_000)
     r.world.release(apex)
+    await until("the Apex's own wait", () => r.world.live.snapshot(apex)?.requests.some((request) => request.status === "held" && request.retry?.cause === "rate-limited") === true, 12_000)
+    assert.ok(await r.world.agents.continueAt(apex, randomUUID(), "codex"), "the person moves the Apex too")
     await until("the Apex's own move", () => r.world.live.session(apex)?.harness === "codex", 12_000)
     await pause(3_500)
     assert.equal(ran(), 1, "the episode is said once, though the Apex read its reset to the millisecond")
@@ -444,9 +472,9 @@ try {
   }
   console.log("one episode, one notice: a reset read to the second and to the millisecond is the same reset")
 
-  // Continue, and the move Mako made doesn't land (its harness wouldn't let go of the session, as on 2026-11-30): the
-  // Fin isn't left silent until the reset. The tree's notice says it waits, when it goes on by itself, and offers the
-  // next place; the press moves it, and nothing more is asked.
+  // The person's click doesn't land (its harness wouldn't let go of the session, as on 2026-11-30): the Fin isn't left
+  // silent until the reset. The tree's notice still says it waits, when it goes on by itself, and offers the next place;
+  // the next press moves it, and nothing more is asked.
   {
     const held = { claude: named("personal"), codex: named("default") }
     let stuck = true
@@ -454,6 +482,7 @@ try {
       accounts: held,
       selected: { claude: "personal" },
       start: { harness: "claude" },
+      person: false,
       closing: (_binding, harness) => {
         if (stuck && harness === "claude") throw new Error("The session's process didn't exit")
       },
@@ -469,34 +498,33 @@ try {
     assert.ok(!("refused" in r))
     const notice = () => r.world.agents.roster(r.apex.conversation).find((agent) => agent.child?.limitNotice)?.child?.limitNotice
     await until("the Fin held on the tree's notice", () => notice()?.waiting?.count === 1, 15_000)
-    assert.equal(r.world.live.session(r.fin())?.harness, "claude", "its move didn't land: it's where it was")
     assert.deepEqual([notice()!.waiting!.at, notice()!.waiting!.resets], [RESET, true], "the notice names its reset, and that it goes on by itself then")
     assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "nothing asks the person")
     const next = await r.world.agents.nextPlace(r.apex.conversation, notice()!.id)
     assert.equal(next?.label, "Codex", "the next place, a press away")
+    assert.equal(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), next!.choice), false, "a press that didn't land")
+    assert.equal(r.world.live.session(r.fin())?.harness, "claude", "it's where it was")
+    await until("the Fin still held on the tree's notice", () => notice()?.waiting?.count === 1, 15_000)
     stuck = false
-    assert.equal(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), next!.choice), true, "the press is the answer")
+    const again = await r.world.agents.nextPlace(r.apex.conversation, notice()!.id)
+    assert.equal(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), again!.choice), true, "the press is the answer")
     await until("it moved", () => r.world.live.session(r.fin())?.harness === "codex", 12_000)
     await until("the notice gone", () => notice() === undefined)
     await r.world.close()
   }
-  console.log("continue, a move that didn't land: the Fin waits on the tree's notice with its reset and the next place, a press away")
+  console.log("a click that didn't land: the Fin waits on the tree's notice with its reset and the next place, a press away")
 
   // An Apex's own agents_move is never held for an approval: below full access, under every setting, on a Fin its
   // limit holds, it moves at once and the notice goes with it.
   for (const choice of ["wait", "ask", "continue"] as const) {
     const held = { claude: named("personal"), codex: named("default") }
-    let stuck = choice === "continue"
     const r = await run(`apex-move-${choice}`, {
       runOut: () => choice,
       apexAccess: "ask",
       accounts: held,
       selected: { claude: "personal" },
       start: { harness: "claude" },
-      // Under continue Mako's own move doesn't land here, so the Fin is still held for the Apex to move.
-      closing: (_binding, harness) => {
-        if (stuck && harness === "claude") throw new Error("The session's process didn't exit")
-      },
+      person: false,
       fin: (turn, end) => {
         if (turn === 1) {
           held.claude[0]!.spentUntil = RESET
@@ -509,7 +537,6 @@ try {
     assert.ok(!("refused" in r))
     const notice = () => r.world.agents.roster(r.apex.conversation).find((agent) => agent.child?.limitNotice)?.child?.limitNotice
     await until(`${choice}: the Fin held`, () => notice()?.waiting?.count === 1, 15_000)
-    stuck = false
     // The Apex, at "ask" access, moves its own Fin: nothing is raised for the person to allow.
     const moved = await r.world.agents.move(r.caller, { child: "labels", harness: "codex", clientKey: `move-${choice}` })
     assert.ok(!("refused" in moved), JSON.stringify(moved))
@@ -522,8 +549,8 @@ try {
   }
   console.log("an Apex's own agents_move: never held for an approval, under wait, ask and continue")
 
-  // Continue: a limit that moves a whole tree says so once, for all of it, as a line of the Apex's transcript. Nothing
-  // asks the person anything: no card, no "Got it", no Needs you; the setting was the answer.
+  // A limit on a whole tree says so once, for all of it, as a line of the Apex's transcript, and every Fin waits. The
+  // person's Switch all moves them together; nothing asks but the notice, and a Fin's own question still asks.
   {
     const held = { claude: named("personal"), codex: named("default") }
     let out = () => {}
@@ -532,6 +559,7 @@ try {
       accounts: held,
       selected: { claude: "personal" },
       start: { harness: "claude" },
+      person: false,
       fin: async (turn, end) => {
         if (turn > 2) return "Done."
         await spent
@@ -548,14 +576,16 @@ try {
     const tree = r.world.store.journalPlacement(r.apex.conversation)!.thread
     const lines = () => (r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).flatMap((block) => (block.type === "event" && block.label.includes("ran out") ? [`${block.label}. ${block.detail}`] : []))
     await until("the transcript's line", () => lines().length > 0, 8_000)
-    assert.deepEqual(lines(), [`Claude (personal) ran out until ${resetWords(RESET, clock())}. This Thread and 2 Fins moved to Codex.`], "what ran out, until when and what moved where, in one line, once")
-    assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "nothing asks the person")
-    assert.equal(r.world.agents.roster(r.apex.conversation).filter((agent) => agent.child?.limitNotice).length, 0, "no card on any Fin's entry")
-    assert.equal(r.world.store.limitNotice(tree), undefined, "and none stands for the Inbox or the phone")
-    for (const agent of r.world.agents.roster(r.apex.conversation)) {
-      assert.match(agent.child?.moved ?? "", /^Moved to Codex/, "a moved Fin reads moved")
+    assert.deepEqual(lines(), [`Claude (personal) ran out until ${resetWords(RESET, clock())}. 2 Fins wait for the reset.`], "what ran out, until when and what waits, in one line, once")
+    assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "no question in the row's line")
+    const notice = r.world.store.limitNotice(tree)!
+    const places = await r.world.agents.limitPlaces(r.apex.conversation, notice.id)
+    assert.equal(places?.waits?.length, 2, "both Fins wait on it")
+    assert.ok(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), { notice: notice.id, place: "codex", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }), "Switch all")
+    await until("both on Codex", () => r.world.agents.roster(r.apex.conversation).every((agent) => /^Moved to Codex/.test(agent.child?.moved ?? "")), 12_000)
+    for (const agent of r.world.agents.roster(r.apex.conversation))
       assert.notEqual(agent.child?.state?.kind === "ended" ? agent.child.state.outcome : undefined, "failed", "never failed")
-    }
+    await until("the notice put away", () => r.world.agents.roster(r.apex.conversation).every((agent) => !agent.child?.limitNotice))
     // A Fin's own question to the person is the only thing that asks.
     const asked = await r.world.agents.report(r.world.caller(second.conversation!), { status: "blocked", summary: "Two label sets disagree.", question: "Keep the old labels?", options: [{ label: "Keep" }, { label: "Replace" }], clientKey: "labels-ask" })
     assert.ok(!("refused" in asked), JSON.stringify(asked))
@@ -567,7 +597,7 @@ try {
     assert.equal(first.more, 0, "and no notice behind it")
     await r.world.close()
   }
-  console.log("continue: a limit that moves a whole tree is one line of its transcript, what ran out, until when and what moved where, and asks nothing")
+  console.log("a limit on a whole tree: one line of its transcript, every Fin waits, and the person's Switch all moves them together")
 
   // A host that stops while a notice gathers leaves it kept: the next says it once, and it still ends at its reset. Under
   // wait its Fin is held for the reset, and the notice stands while it waits.
@@ -859,13 +889,13 @@ try {
   // A Fin placed on another account before the binding kept the pin has it on its edge alone: it comes onto the binding.
   {
     const held = accounts()
-    held.claude[0]!.spentUntil = RESET
     const r = await run("old-edge-pin", { accounts: held, selected: { claude: "personal" }, start: { harness: "claude" }, fin: () => "Done." })
     assert.ok(!("refused" in r))
     await until("its first turn", () => r.world.live.session(r.fin())?.status === "ready")
+    // As an older build left it: its start placed on work, which only its edge says.
+    r.world.store.rerouteEdge(edgeOf(r).child, { from: "claude", account: "personal", to: { why: "account", harness: "claude", account: "work", label: "work" }, line: "Moved to Claude (work)" })
     const control = r.world.live.snapshot(r.fin())!.control!
     for (const binding of control.bindings) delete binding.account
-    delete held.claude[0]!.spentUntil
     await r.world.restart()
     await until("the pin back on its binding", () => r.world.live.pinnedAccount(r.fin(), "claude") === "work")
     const sent = await r.world.agents.send(r.world.caller(r.apex.conversation), { to: "labels", text: "After the upgrade.", clientKey: "after" })
@@ -973,8 +1003,7 @@ try {
     assert.equal(r.world.live.session(r.fin())?.harness, "claude")
     assert.equal(edgeOf(r).tuned?.rerouted, undefined)
     const turn = r.world.store.finTurn(edgeOf(r).child)
-    assert.equal(turn?.moving, undefined, "the move is retired")
-    assert.equal(turn?.handled.length, 1, "for good: that limit is never moved for again")
+    assert.equal(turn?.moving, undefined, "nothing was claimed or it was retired")
     await r.world.close()
   }
   console.log("a Stop while a hand-off prepares the next harness: retired, nothing handed off or sent")
@@ -1025,25 +1054,24 @@ try {
   }
   console.log("a restart mid-turn: never back to an account the turn ran on, and exhausted fallback resumes in place after reset")
 
-  // Switch off: existing start admission remains; an established turn waits in place until reset.
+  // Wait: a start on an account at its limit starts there and holds, named or not; an established turn waits in place.
   {
     const held = accounts()
     held.claude[0]!.spentUntil = RESET
-    const off = { accounts: held, selected: { claude: "personal" }, runOut: () => "wait" as const }
+    const off = { accounts: held, selected: { claude: "personal" }, runOut: () => "wait" as const, person: false as const }
     const unnamed = await run("off-start", { ...off, fin: () => "Labelled." })
     assert.ok(!("refused" in unnamed))
-    await until("its turn", () => unnamed.finTurns().length === 1)
-    assert.equal(unnamed.finTurns()[0]!.harness, "codex", "the person's next harness that fits, as before")
-    assert.deepEqual(edgeOf(unnamed).tuned?.rerouted, { from: "claude", until: RESET }, "rerouted as before: no step, no line")
+    await until("its launch", () => unnamed.world.launches.some((launch) => launch.conversation === unnamed.fin()))
+    assert.deepEqual(unnamed.world.launches.filter((launch) => launch.conversation === unnamed.fin()).map((launch) => launch.harness), ["claude"], "where it was asked")
+    assert.equal(edgeOf(unnamed).tuned?.rerouted, undefined, "not rerouted")
     await unnamed.world.close()
-    const named = await run("off-named", { ...off, start: { harness: "claude" }, fin: () => "Labelled." })
-    assert.ok("refused" in named, "a start that named the harness is refused, as before")
 
     const fresh = accounts()
     const midRun = await run("off-mid-run", {
       accounts: fresh,
       selected: { claude: "personal" },
       runOut: () => "wait",
+      person: false,
       fin: (_turn, end) => {
         fresh.claude[0]!.spentUntil = RESET
         end({ limit: { resetsAt: RESET }, fail: LIMIT })
@@ -1052,13 +1080,14 @@ try {
     })
     assert.ok(!("refused" in midRun))
     await until("its reset wait", () => midRun.world.live.snapshot(midRun.fin())?.requests.some(request => request.status === "held" && request.retry?.until === RESET) === true)
+    await pause(500)
     assert.equal(midRun.finTurns().length, 1, "no continuation")
     assert.deepEqual(midRun.world.launches.filter((launch) => launch.conversation === midRun.fin()).map((launch) => launch.account), ["personal"], "no other launch")
     assert.equal(edgeOf(midRun).tuned?.rerouted, undefined)
-    assert.equal(noted(midRun, "Moved to Claude (work)"), false)
+    assert.equal(noted(midRun, "Switched to work"), false)
     await midRun.world.close()
   }
-  console.log("switch off: existing start admission and an established turn held in place until reset")
+  console.log("wait: a start on an account at its limit holds where it was asked, and an established turn waits in place")
   console.log("fin fallback: ok")
 } finally {
   rmSync(root, { recursive: true, force: true })

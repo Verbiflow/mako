@@ -15,6 +15,7 @@ import { removeRetiredMakoMcp } from "../../tools/index.js"
 import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
 import { conversationCallGate } from "../call-gate.js"
 import { devinPersonCodeRuns } from "./person-code.js"
+import { DEVIN_SPAWNS } from "./routing.js"
 import { DEVIN_VOCABULARY, type NativeTool } from "@mako/sessions/harnesses"
 import type { ToolKind } from "@mako/sessions/tool-identity"
 
@@ -30,19 +31,18 @@ const nativeFile = (path: string) => readFile(path, "utf8").catch((error: NodeJS
  * Devin's ACP tool router currently reads file configuration, not session MCP
  * additions, so each launch gets a config folder of its own: the person's
  * files linked, with `mcp_config.json` written as theirs plus Mako's servers.
- * With `subagentsOff`, `config.json` is written too, as theirs with
- * `subagents_enabled: false`: Devin reads one user config, so a file of
- * Mako's own in its place (`--config`) would drop the person's settings.
+ * Where the launch routes calls, `config.json` is written too, as theirs with
+ * Mako's hooks appended (`withDevinGate`): Devin reads one user config, so a
+ * file of Mako's own in its place (`--config`) would drop the person's settings.
  */
 export async function prepareDevinMcp(
   servers: readonly McpServer[],
   env: NodeJS.ProcessEnv,
-  subagentsOff = false,
   routesCalls = false,
   holdsWrites = false
 ) {
   const gate = routesCalls ? conversationCallGate(servers) : undefined
-  const ownConfig = subagentsOff || gate !== undefined
+  const ownConfig = gate !== undefined
   const root = await mkdtemp(join(tmpdir(), "mako-devin-mcp-"))
   const source = env.XDG_CONFIG_HOME || join(homedir(), ".config")
   try {
@@ -96,7 +96,7 @@ export async function prepareDevinMcp(
     await publishFile(join(directory, "mcp_config.json"), JSON.stringify(config), { mode: 0o600 })
     if (ownConfig) {
       const settings = DevinSettings.parse(JSON.parse(await nativeFile(join(source, "devin", "config.json"))))
-      const config = { ...settings, ...subagentsOff && { subagents_enabled: false }, ...gate && { hooks: withDevinGate(settings.hooks, gate, holdsWrites) } }
+      const config = { ...settings, ...gate && { hooks: withDevinGate(settings.hooks, gate, holdsWrites) } }
       await publishFile(join(directory, "config.json"), JSON.stringify(config), { mode: 0o600 })
     }
     env.XDG_CONFIG_HOME = root
@@ -149,8 +149,11 @@ export function devinToolReads(name: string): boolean {
   return Object.entries<NativeTool>(DEVIN_VOCABULARY.tools).some(([known, tool]) => (known === name || tool.aliases?.includes(name) === true) && DEVIN_READING_KINDS.has(tool.kind))
 }
 
-/** Devin's shell tool, the one its hooks are registered for where a launch holds no writes. */
+/** Devin's shell tool, which its hooks are registered for where a launch holds no writes, beside its spawn tools. */
 const DEVIN_SHELL = "exec"
+
+/** What the hook before a tool matches on a launch that holds no writes: the shell, and the tools that start an agent, each refused (`DEVIN_SPAWNS`). */
+export const DEVIN_ROUTED_MATCHER = `^(${[DEVIN_SHELL, ...Object.keys(DEVIN_SPAWNS.tools)].join("|")})$`
 
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
 
@@ -164,11 +167,13 @@ const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
  *
  * `holdsWrites`: the launch holds its writes (`devinHoldsWrites`), so the hook before a tool is registered for every
  * tool that may write (`DEVIN_WRITE_MATCHER`), and which of those calls wait is the gate's to say (`hookMayWrite`).
+ * Otherwise it's registered for the shell and the tools that start an agent (`DEVIN_ROUTED_MATCHER`). Either way
+ * `run_subagent` reaches it, which the gate refuses (`DEVIN_SPAWNS`).
  */
 function withDevinGate(hooks: z.infer<typeof DevinSettings>[string] | undefined, gate: { url: string; authorization: string }, holdsWrites: boolean) {
   const own = z.record(z.string(), z.array(z.json())).catch({}).parse(hooks ?? {})
   const hook = (event: "pre" | "post") => ({
-    matcher: holdsWrites && event === "pre" ? DEVIN_WRITE_MATCHER : `^${DEVIN_SHELL}$`,
+    matcher: event === "post" ? `^${DEVIN_SHELL}$` : holdsWrites ? DEVIN_WRITE_MATCHER : DEVIN_ROUTED_MATCHER,
     hooks: [{ type: "command", command: `curl -s -m 8 -X POST --data-binary @- -H ${quote(`Authorization: ${gate.authorization}`)} ${quote(`${gate.url}/${event}`)}`, timeout: 10 }],
   })
   return { ...own, PreToolUse: [...own.PreToolUse ?? [], hook("pre")], PostToolUse: [...own.PostToolUse ?? [], hook("post")] }

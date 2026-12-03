@@ -80,8 +80,10 @@ export function InlinePage({ hostRef, path, name, file, error, openPath, onExpan
   const heard = (next: PageReport) => {
     // A page drawn again that filled its viewport before keeps the height it had, rather than growing to find out again.
     if (report?.fills && !next.fills) return
-    // One that finds it fills its viewport keeps the height it's drawn at, whatever viewport it measured on the way.
-    const kept = next.fills && size.height !== undefined ? { ...next, height: Number(size.height) } : next
+    // One that finds it fills its viewport keeps the height it's drawn at, whatever viewport it measured on the way:
+    // the height its frame holds (`HtmlFrame` reports it), within the bounds it's drawn in. Never this render's own
+    // size, which can be a report behind: a frame that had taken 468 went back to the 365 it held before (CI, 2026-12-03).
+    const kept = next.fills ? { ...next, height: Math.min(Math.max(next.height, PAGE_MIN_HEIGHT), whole ? PAGE_WHOLE_MAX : PAGE_CAP) } : next
     remember(path, kept)
     setReport(kept)
   }

@@ -19,10 +19,14 @@ const TranscriptLine = z.object({
 /** An argument a step names its target by: the first one given as words. */
 const Argument = z.string().min(1)
 const SummaryRow = z.object({ status: z.string(), killed: z.union([z.number(), z.boolean()]).transform(Boolean) })
-const StartCall = z.object({ toolCallId: z.string(), rawInput: z.object({ Prompt: z.string().optional() }).optional() })
+/** A call that starts subagents: `invoke_subagent`'s prompt, or the brief a `swarm` `add` posts for its workers. */
+const StartCall = z.object({ toolCallId: z.string(), rawInput: z.object({ Prompt: z.string().optional(), brief: z.string().optional() }).optional() })
 const NamedCall = z.object({ name: z.string() })
-/** Calls that start, message or end a subagent: what changes the roster, so it's read again at once. */
-const AGENT_CALLS = new Set(["invoke_subagent", "manage_subagents", "send_message", "define_subagent", "run_workflow"])
+/**
+ * Calls that start, message or end a subagent: what changes the roster, so it's read again at once. A swarm's workers
+ * are subagents of the call that added them; read only on the next pass, a quick one had finished before it showed.
+ */
+const AGENT_CALLS = new Set(["invoke_subagent", "manage_subagents", "send_message", "define_subagent", "run_workflow", "swarm"])
 /** How long before the observer started a conversation may have been made and still be one of this launch's workflow agents. */
 const WORKFLOW_SLACK_MS = 5_000
 const stores = { open: (path: string) => openReadOnly(path, { timeout: 150 }).database }
@@ -57,6 +61,7 @@ interface ChildSpend {
  * step that started it), keeps whether it runs, went idle or was killed in its summaries, and appends each of its
  * steps to its own transcript. A subagent is working until agy says it's idle, its newest step its activity; idle, it
  * has answered, its last words the summary; killed, it was stopped. Its row is the call that started it (`toolId`).
+ * A swarm's workers are recorded the same way, under the `swarm` call that added them, its brief their prompt.
  * A workflow's agents keep no record there: each names the `run_workflow` call that made it in its own conversation's
  * metadata (`agyWorkflowOrigin`), so once the session runs a workflow, conversations made since the observer started
  * are read for it, and each agent is its call's row as a subagent is.
@@ -99,7 +104,8 @@ export class AntigravityAgents implements AcpAgentObserver {
     const name = NamedCall.safeParse(update).data?.name
     if (!name || !AGENT_CALLS.has(name)) return
     const call = StartCall.safeParse(update).data
-    if (name === "invoke_subagent" && call?.rawInput?.Prompt) this.prompts.set(call.toolCallId, call.rawInput.Prompt.slice(0, 8192))
+    const prompt = name === "invoke_subagent" ? call?.rawInput?.Prompt : name === "swarm" ? call?.rawInput?.brief : undefined
+    if (call && prompt) this.prompts.set(call.toolCallId, prompt.slice(0, 8192))
     if (name === "run_workflow") this.workflows ??= new Map()
     this.schedule(0)
   }

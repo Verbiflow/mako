@@ -949,9 +949,10 @@ and is offered back ("Back to Claude", `useLimitBack`) under wait or ask. It
 stays if the person moved it since, if the plan it left is at its limit again
 (it waits for that reset), or if the Fin finished (`test-limit-back.ts`). It goes
 on in the same session on another account where its driver declares
-`accountContinuation` `resumes` (Claude; `test-harness-definitions.ts`
-requires every harness to declare it), on a connection's model, or by a
-hand-off to the next harness, each told where it stopped and what moved in
+`accountContinuation` `resumes`, on another account handed the conversation
+where it declares `handoff` (never where `unsupported`;
+`contracts/several-accounts.ts`, `docs/multiple-accounts.md`), on a
+connection's model, or by a hand-off to the next harness, each told where it stopped and what moved in
 its checkout since (`finMovedText`). The logical turn's places, the waits it
 moved for and the host generation taking a move are the store's (`fin_moves`,
 `FinTurn`, cleared when a turn ends without a limit), so a restart never sends
@@ -3568,7 +3569,7 @@ back what Mako wrote with Codex, Grok and Devin in scratch homes.
 
 Whether a harness's own route for work Mako has a tool for goes ahead is one
 decision (`routeShellCall`, `routeNativeTool`, `contracts/native-calls.ts`;
-`routeNativeSpawn`, `contracts/native-routing.ts`), each driver delivering it
+`spawnRefusal`, `contracts/native-routing.ts`), each driver delivering it
 as its harness allows: Claude's PreToolUse in process, Codex's and Devin's
 command hooks and OpenCode's plugin through `callGateAnswer`, Grok's client
 hooks, Cursor's shell rewrite. A warn reaches Codex, Grok, OpenCode and Devin
@@ -3588,12 +3589,37 @@ the waits lets a command starting with `MAKO_NATIVE=1` run, after the Mako
 tool failed; an agent CLI's says only once `agents_start` itself refused the
 work, since an OpenCode agent asked to run one took the plainer offer at once
 (2026-11-26). A wait has no failure that sleeping or watching gets round.
-On Claude a background `Agent` (its default: anything but
-`run_in_background: false`) and a `Workflow` are refused on every Thread, not
-only an Apex's, naming `agents_start` and, for an agent, the in-turn form
-(`NativeSpawn.inTurn`); an agent the turn waits for keeps its speed on a
-Thread that isn't an Apex. `npm run test:native-calls` and
-`test:native-routing` hold each rule and each case that must go ahead.
+A harness's own agent-starting tools never start an agent on a Thread with
+`agents_start`, an Apex's or not (`contracts/native-routing.ts`): all
+delegation is a Fin the person can see, place, budget and read. Each driver
+enforces it as firmly as its harness allows and declares how in its
+`nativeRouting`, read on every Thread the same way, never by role: `per-call`
+refuses each call before it runs with the one message (`spawnRefusal`:
+`agents_start` in the harness's spelling, then one call per worker in this
+turn with brief.objective, brief.doneWhen, `touches` and workspace, then what
+the tool's call adds, `NativeSpawn.instead`); `at-launch` switches the tools
+off as the harness starts, where no hook can answer them; `instructions` is
+Mako's words alone, with the reason. Claude refuses `Agent` and `Task` of any
+type, in the turn or the background (Mako's own `fin` goes), and `Workflow`,
+with agent teams off; agy refuses `invoke_subagent`, `swarm` (its `add`;
+`status`, `models`, `model`, `kill` and `title` start none) and
+`run_workflow`; Devin refuses `run_subagent` through its PreToolUse hook and
+OpenCode `subagent` through Mako's plugin, both posting to `callGateAnswer`.
+Codex (`agents.enabled = false`), Grok (`GROK_SUBAGENTS=0` and
+`GROK_WORKFLOWS=0`, which also put `/goal` on its `update_goal` driver, as a
+kept `workflow` would not) and Cursor (`disallowedTools: ["task"]`) switch off
+at launch. A harness that decides each call declares every tool of its that
+can start an agent once, in its `nativeRouting.spawns` (`NativeSpawnTools`:
+how each call reads, or none for one that starts no agent), and every hook
+reads that table (`callGateAnswer`, `namedHookAnswer`, Claude's PreToolUse);
+a tool its vocabulary draws as an agent must be in it. List only what the
+model calls to delegate: compactions, summaries, side questions and title
+agents run no tool of the model's and stay as they are. A launch with no Mako
+tools routes nothing, and what runs natively is in the roster as before.
+`npm run test:native-calls` and `test:native-routing` hold each rule and each
+case that must go ahead; `test:native-routing-live` runs each harness that
+takes the scripted model on an ordinary Thread, an Apex and with no Mako
+tools, and `test:native-routing-cursor` runs Cursor against its own service.
 
 ## Browser and computer control
 
@@ -4907,8 +4933,11 @@ Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the defau
 open (`prefs.openApexes`, its own per Apex: the chevron, Show Fins / Hide Fins, or ←/→ on the row) its open Fins do,
 those that need the person first (each ask on a line under its name), then at work, then queued and quiet, six at
 most, the rest as "N more", which opens its Overview; with none open, "No open Fins". A finished Fin isn't listed.
-A ring in the trailing slot says its Fins work; their counts are the tip. Wherever it isn't under its project's
-header (Apexes & Threads, Recent, Archived) and the density is Detailed (`prefs.railDensity`), an Apex is two lines:
+One ring, its status dot's, says it or its Fins work, never two side by side (`apexMark`): its own ring while its turn
+runs, the quieter one of a turn done while its Fins run on, and its label and tip say which ("3 Fins working",
+"Working in Mako · 3 Fins working"); a dot asking for the person keeps its fill with their ring beside it. Their counts
+are the tip. Wherever it isn't under its project's header (Apexes & Threads, Recent, Archived) and the density is
+Detailed (`prefs.railDensity`), an Apex is two lines:
 its name with its time, then its project's own square icon and name and, while a Fin asks and the Apex itself isn't at
 work, that ask in the attention hue, else where its Fins stand (`ApexLine`); on one line an asking Apex's dot takes
 the attention hue. The phone's flat lists name the project beside the title. Opening an Apex opens its conversation

@@ -84,6 +84,13 @@ const SECURITY = "security"
 const NOT_FOUND = 44
 const ExitSchema = z.object({ code: z.number() })
 const run = hostCommand
+/**
+ * How long a secret's read may take. `-g` asks the person when the item doesn't trust `security`, and an unanswered
+ * ask (or a locked keychain) kept `security` waiting forever: the background read of Claude's limits it was under
+ * stayed open, the job never ran again, and every later hold of the host's thread named it. Two minutes is long
+ * enough to answer the ask; past it the read fails as any read `security` can't make.
+ */
+export const SECRET_READ_TIMEOUT_MS = 120_000
 
 /**
  * The value in `security find-generic-password -g`'s report: `password:
@@ -146,7 +153,7 @@ export function securityKeychain(): Keychain {
           item.service,
           ...(item.account === undefined ? [] : ["-a", item.account]),
           "-g",
-        ])
+        ], { timeout: SECRET_READ_TIMEOUT_MS })
         const value = securityValue(stderr)
         return value === null ? { kind: "failed", reason: "security's report had no password" } : { kind: "found", value }
       } catch (error) {

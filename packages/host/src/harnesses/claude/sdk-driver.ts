@@ -51,7 +51,7 @@ import { CallBounds } from "../call-bounds.js"
 import type { WriteHolds } from "../write-holds.js"
 import { claudeSubmitRunsServer } from "./person-code.js"
 import { claudeCallHooks } from "./call-hooks.js"
-import { claudeFinStop, claudeSubagentStart } from "./routing.js"
+import { CLAUDE_SPAWNS, claudeFinStop, claudeSubagentStart } from "./routing.js"
 import { CallNotes } from "../call-notes.js"
 import { ClaudeRequests, ClaudeTranscriptTail, openedTurnLines, takenIn, TASK_PROMPT_WAIT_MS, transcriptNotification, type TranscriptNotification, type TranscriptTailStats } from "./transcript-tail.js"
 import { claudeGoalFeedback, claudeGoalLine, readClaudeGoal } from "./goals.js"
@@ -773,10 +773,10 @@ export function createClaudeSdkDriver(
     fork: { kind: "native", point: "checkpoint", via: "The Agent SDK's `forkSession` at a checkpoint (`resumeSessionAt`)." },
     questions: { kind: "request", via: "AskUserQuestion reaches Mako as a tool approval carrying its questions; the answers return as the tool's input." },
     nativeAgents: { kind: "observed", via: "Agent and Workflow tool calls and their sidechain messages." },
-    nativeRouting: { kind: "per-call", via: "The PreToolUse callback Mako registers denies a routed `Agent` or `Workflow` call with a message naming `agents_start`; SubagentStart adds the native-child paragraph.", verified: { version: "2.1.314", how: "test:native-routing-live (2026-11-01): as a lead the scripted model's `Agent` call was denied and the model read the message next, no subagent observed; as an ordinary Thread the child ran, was observed and heard the paragraph" } },
+    nativeRouting: { kind: "per-call", via: "The PreToolUse callback Mako registers refuses every `Agent` (`Task`) call, in the turn or the background and of any type but Mako's own `fin`, and every `Workflow`, with words naming `agents_start` that the model reads as the call's result; agent teams are off; SubagentStart adds the native-child paragraph to a subagent that runs anyway.", verified: { version: "2.1.334", how: "test:native-routing-live (2026-12-03), against the scripted model in a scratch home: on an ordinary Thread and an Apex the model's `Agent` call (in the turn, `general-purpose`) was refused and the model read the agents_start message next, no subagent asked the model or was observed; with no Mako tools the child ran and was observed" }, spawns: CLAUDE_SPAWNS },
     layer: claudeLayer.capabilities,
     modelRoutes: { kind: "planned", wires: ["anthropic"], via: "`ANTHROPIC_BASE_URL` and a key in one launch's environment, the account profile's own sign-in left as it is; no adapter uses it yet." },
-    accountContinuation: { kind: "resumes", via: "Every account's profile links the CLI's own `projects` store, so `resume` under another account opens the same session file, and its next turn sends the transcript to the API on that account's credentials; nothing of the session is kept on Anthropic's side." },
+    accountContinuation: { kind: "resumes", via: "Every account's profile links the CLI's own `projects` store, so `resume` under another account opens the same session file, and its next turn sends the transcript to the API on that account's credentials; nothing of the session is kept on Anthropic's side.", verified: "Claude Code 2.1.334, 2026-12-03 (`scripts/prove-claude-account-switch.ts`): in a scratch home with no `~/.claude`, one account signed in through Mako's login and an older one with a store of its own, a session started on the first resumed under the second; the scripted model heard only the second account's token, with the first account's prompt, answer and thinking block and signature in the request, and the older store was merged into the shared one at its launch." },
     modeSwitching: { kind: "native", via: "Claude Code's permission modes, set on the running query with `setPermissionMode`." },
     backgroundStop: { kind: "ends-on-stop", how: "Stop interrupts the turn, drops what the process had queued and stops each background task (`interrupt` with `cancel_queued`, `stop_task`), with or without a running turn, and keeps the process; a CLI that can't, or doesn't within two seconds, has its process closed instead, which ends them, and the next prompt resumes the session. One task stops alone through the SDK's `stopTask`, from its row in the Agents panel." },
     stopNativeAgent: async (id, nativeId) => {
@@ -907,11 +907,9 @@ export function createClaudeSdkDriver(
       const authDiagnostics = claudeAuthDiagnostics(config.env ?? process.env, fields =>
         hostWarn(CLAUDE_AUTH_LOG, "Native authentication failure", { conversation: conversationId, ...fields }),
       dependencies.inspectCredentials)
-      const teams = (config.env ?? process.env).CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS === "1"
       const routing = (options.nativeRouting || options.nativeCalls) && {
-        ...options.nativeRouting && { thread: options.nativeRouting },
+        spawns: options.nativeRouting !== undefined,
         ...options.nativeCalls && { calls: options.nativeCalls },
-        teams,
         conversation: conversationId,
         notes: callNotes,
       }
@@ -940,7 +938,7 @@ export function createClaudeSdkDriver(
             PreToolUse: [...(config.hooks?.PreToolUse ?? []), { hooks: [callHooks.pre], timeout: 30 }],
             PostToolUse: [...(config.hooks?.PostToolUse ?? []), { hooks: [callHooks.post] }],
             PostToolUseFailure: [...(config.hooks?.PostToolUseFailure ?? []), { hooks: [callHooks.post] }],
-            ...routing?.thread && { SubagentStart: [...(config.hooks?.SubagentStart ?? []), { hooks: [claudeSubagentStart] }] },
+            ...routing?.spawns && { SubagentStart: [...(config.hooks?.SubagentStart ?? []), { hooks: [claudeSubagentStart] }] },
           },
           spawnClaudeCodeProcess: (options) => {
             const { child, stderr } = trace.sync("spawn", () => spawnClaudeProcess(options, conversationId))
