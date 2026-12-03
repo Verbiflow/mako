@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { NATIVE_CAPABILITIES, TOOL_FAMILIES, replacementPath, type LayerAdapter, type LayerCapabilities } from "@mako/host/contracts/mako-layer"
-import { nativeSpawnsOff, type RoutedThread } from "@mako/host/contracts/native-routing"
+import type { RoutedThread } from "@mako/host/contracts/native-routing"
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER, withoutInstructions } from "@mako/host/contracts/mcp-reach"
 import { carriedBlocks, MAKO_SERVER_INSTRUCTIONS } from "@mako/host/contracts/primer"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
@@ -34,14 +34,15 @@ const routings: Array<(() => RoutedThread) | undefined> = [undefined, () => ({ r
 const acpRoutings = [
   { kind: "at-launch", via: "a switch", verified: { version: "1", how: "fixture" } },
   { kind: "per-call", via: "a hook", verified: { version: "1", how: "fixture" }, spawns: { start: "agents_start", tools: {} } },
-  { kind: "words", reason: "fixture" },
+  { kind: "instructions", reason: "fixture" },
 ] as const
 
 let cases = 0
 for (const tools of grants) for (const routing of routings) {
   const options = { conversationTools: tools, nativeRouting: routing }
   const servers = tools ? conversationServers(tools) : []
-  const off = routing ? nativeSpawnsOff(routing()) : false
+  // A Thread with `agents_start` takes the harness's own spawning and agent teams out, an Apex's or not.
+  const off = routing !== undefined
   const bearer = tools ? `Bearer ${tools.token}` : ""
 
   const claude = claudeLayer.apply(layerOf(options), "c")
@@ -50,7 +51,7 @@ for (const tools of grants) for (const routing of routings) {
   same(claude.servers, claudeServers, "claude servers")
   same(claude.append, launchInstructions(options), "claude append")
   for (const requested of [undefined, true, false])
-    same(claude.agentTeams(requested), requested === undefined ? undefined : requested && routing?.().role !== "apex" ? "1" : "0", "claude agent teams")
+    same(claude.agentTeams(requested), requested === undefined ? undefined : requested && !off ? "1" : "0", "claude agent teams")
 
   const codex = codexLayer.apply(layerOf(options), "c")
   // With the primer on, Codex is served mako without its instructions and hears them once in its developer context.
@@ -69,7 +70,6 @@ for (const tools of grants) for (const routing of routings) {
 
   const opencode = opencodeLayer.apply(layerOf(options), "c")
   same(opencode.servers, servers.map(({ name, url }) => ({ name, config: { type: "remote", url, headers: { Authorization: bearer }, oauth: false } })), "opencode servers")
-  same(opencode.spawnsDenied(), off, "opencode spawns")
 
   for (const nativeRouting of acpRoutings) {
     const acp = acpLayer("acp", GROK_LAYER, nativeRouting).apply(layerOf(options), "c")

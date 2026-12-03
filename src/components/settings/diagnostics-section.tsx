@@ -411,25 +411,25 @@ function asksWord(count: number): string {
   return count === 1 ? "1 ask" : `${count} asks`
 }
 
-/** What a reading says of its harness in an Apex. */
+/** What a reading says of its harness's own subagents, on every Thread. */
 function routingState(reading: NativeRoutingReading): string {
-  if (reading.state === "words") return "Mako's instructions alone"
+  if (reading.state === "instructions") return "Mako's instructions alone"
   const checked = reading.verified?.version ?? ""
-  if (reading.state === "control") return `Off in an ${APEX_WORD}, checked on ${checked}`
+  if (reading.state === "control") return `Off on every Thread, checked on ${checked}`
   return reading.installed ? localWords(`Unverified: checked on ${checked}, this Mac runs ${reading.installed}`) : localWords(`Unverified: checked on ${checked}, this Mac's version isn't read yet`)
 }
 
 /**
- * Each harness's own subagents in an Apex: switched off by a control seen
- * working on the version installed, unverified on another, or left to the
- * instructions.
+ * Each harness's own subagents, on every Thread: refused or switched off by a
+ * control seen working on the version installed, unverified on another, or
+ * left to the instructions.
  */
 function NativeRoutingReadout({ readings }: { readings: NativeRoutingReading[] }) {
   return (
     <div data-native-routing="" className="mt-2 bg-raised">
       <div className="px-3 py-2">
         <p className="text-ui">Native subagents</p>
-        <p className="text-label text-faint">An {APEX_WORD} starts its {FIN_WORD}s through Mako.</p>
+        <p className="text-label text-faint">Every Thread starts its agents as {FIN_WORD}s through Mako.</p>
       </div>
       <div className="">
         {readings.map((reading) => (
@@ -439,7 +439,7 @@ function NativeRoutingReadout({ readings }: { readings: NativeRoutingReading[] }
               <span className="text-faint"> · {routingState(reading)}</span>
             </span>
             <span className={`shrink-0 text-label ${reading.state === "unverified" ? "text-caution" : "text-faint"}`}>
-              {reading.state === "control" ? "control" : reading.state === "unverified" ? "unverified" : "words"}
+              {reading.state === "control" ? "control" : reading.state === "unverified" ? "unverified" : "instructions"}
             </span>
           </div>
         ))}

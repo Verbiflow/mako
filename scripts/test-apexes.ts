@@ -123,8 +123,8 @@ try {
   // Claude's PreToolUse answer lets it past the prompt; any other harness's hook reads the same answer.
   // SAFETY: claudeRoutedCall reads only the event name, tool name and tool input of a PreToolUse payload, which this holds.
   const pre = (tool: string, action: string) => ({ hook_event_name: "PreToolUse", tool_name: tool, tool_input: { action }, tool_use_id: "t", session_id: "s", transcript_path: "", cwd: "/" }) as never
-  assert.equal(claudeRoutedCall({ teams: false, conversation: "c" }, pre("mcp__mako__apex", "plan_write"))?.hookSpecificOutput?.hookEventName, "PreToolUse")
-  assert.equal(claudeRoutedCall({ teams: false, conversation: "c" }, pre("mcp__mako__apex", "create")), undefined, "creating an Apex goes to the person's approval as before")
+  assert.equal(claudeRoutedCall({ spawns: false, conversation: "c" }, pre("mcp__mako__apex", "plan_write"))?.hookSpecificOutput?.hookEventName, "PreToolUse")
+  assert.equal(claudeRoutedCall({ spawns: false, conversation: "c" }, pre("mcp__mako__apex", "create")), undefined, "creating an Apex goes to the person's approval as before")
   // SAFETY: the gate reads only the call's folder for a bookkeeping call it allows before any policy.
   assert.deepEqual(callGateAnswer("pre", { tool_name: "mcp__mako__memory_save", tool_input: {} }, { folder: "/" } as never, "c"), { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } })
   assert.ok(!asksNobody("apex", { action: "create" }) && !asksNobody("apex", { action: "gather" }) && !asksNobody("agents_start", {}), "making Apexes and moving Threads still ask")
