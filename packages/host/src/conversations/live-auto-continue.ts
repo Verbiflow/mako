@@ -193,15 +193,16 @@ export class LiveAutoContinue {
     // A turn a Stop latched isn't picked up again by itself (`LiveRequest.pause`).
     if (failed.pause === "stop") return
     const cause = transientCause(failed.error ?? "", failed.failure ?? "unknown", false, failed.failureEvidence)
-    // Fins' news the turn carried waits with it: until the time its retry says (a limit's reset), not into the same limit.
-    this.carryFoldedNews(resident, failed, cause ? waitsAgain(failed, cause, failed.error ?? "", Date.now(), turnReply(resident, failed.id).limit?.resetsAt, false, failed.failureEvidence)?.retry : undefined)
+    // Fins' news the turn carried waits with it: until the time its retry says (a limit's reset), not into the same limit,
+    // and to the millisecond its continuation's, so neither goes ahead of the other.
+    const now = Date.now()
+    this.carryFoldedNews(resident, failed, cause ? waitsAgain(failed, cause, failed.error ?? "", now, turnReply(resident, failed.id).limit?.resetsAt, false, failed.failureEvidence)?.retry : undefined)
     // Only a turn its harness ran is continued: one it never took has nothing to pick up. A digest no model answered is
     // the exception, whatever ended it: it stays until one does.
     const ran = failed.nativeRun !== undefined || failed.nativeDelivery?.evidence.kind === "accepted"
     const unheard = unheardDigest(failed) ? failed.digest : undefined
     if ((!cause || !ran) && !unheard) return
     if (resident.snapshot.requests.some((request) => request.continues?.requestId === failed.id)) return
-    const now = Date.now()
     const waits = cause || unheard ? waitsAgain(failed, cause, failed.error ?? "", now, turnReply(resident, failed.id).limit?.resetsAt, false, failed.failureEvidence) : undefined
     if (!waits) {
       // The retry budget is over, so neither the old deadline nor the one-shot drop timer promises another go.

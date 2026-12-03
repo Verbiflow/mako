@@ -174,8 +174,15 @@ export function resting(request: LiveRequest, cause: RetryCause | undefined, now
  */
 export function waitsAgain(request: LiveRequest, cause: RetryCause | undefined, reason: string, now: number, resetsAt?: number, quick = false, evidence?: ProviderFailureEvidence): LiveRequest | undefined {
   const retry = cause && !request.digest?.resting ? nextRetry(request.retry, cause, reason, now, resetsAt, quick, evidence) : undefined
+  // An Apex's digest of its Fins' news waits for a limit as long as a limit was ever waited for, then rests: it goes with
+  // the next turn that can run, on any harness, and tries by itself hourly (`resting`). A message the person reads
+  // waits on, with the one-click ways on above the composer.
+  if (retry && unheardDigest(request) && retry.cause === "rate-limited" && now - (retry.until ?? retry.since) >= DIGEST_LIMIT_REST_MS) return resting(request, cause, now)
   return retry ? { ...request, status: "held", retry } : resting(request, cause, now)
 }
+
+/** How long a digest of Fins' news waits on a limit before it rests (`waitsAgain`). */
+export const DIGEST_LIMIT_REST_MS = 6 * 60 * 60_000
 
 /**
  * The queued messages a failure left, held to go again (`nextRetry`), or
