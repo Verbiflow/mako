@@ -224,14 +224,12 @@ export interface LimitFacts {
   harness: string
   account?: string
   until?: number
-  /** The limit it hit, where its reading or cooldown named it ("5-hour limit"; `limitWindowName`). */
-  window?: string
   /** Where the Apex itself went, when it did. */
   apex?: string
   /** Where each Fin went, as the person reads it ("Claude Code"), and what stopped with nowhere to go. */
   moved: readonly string[]
   stopped: number
-  /** Fins that wait for the reset, counted from the list the notice's rows draw (`noticeWaits`). */
+  /** Fins held for the reset: the person chose wait or ask (`RunOut`), or a move Mako made for them didn't land. */
   paused?: number
   /** Fins' reports waiting for an Apex that can't run yet. */
   waiting: number
@@ -271,36 +269,30 @@ export const isLimitAsk = (id: string) => id.startsWith(LIMIT_ASK)
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/** A notice in two parts: who is out until when, as a transcript's line heads it, and the window it hit and what that did to the tree. */
+/** A notice in two parts: what ran out until when, as a transcript's line heads it, and what that did to the tree. */
 export interface LimitNoticeWords {
   ran: string
   did: string
 }
 
-const NOTICE_JOIN = " · "
-
-/**
- * "personal is out until Sun 12:00 AM PST" and "it hit its 5-hour limit · you continued 3 Fins on Claude Code · 2 Fins
- * wait": the tree's notice as the person's tree reads it (`LimitNoticeRow`), the account by its own name.
- */
+/** "Cursor ran out until Sun 12:00 AM PST" and "You continued 3 Fins on Claude Code. 7 reports are waiting for their Apex." */
 export function limitNoticeWords(facts: LimitFacts, label: (harness: string) => string, now: number): LimitNoticeWords {
-  const who = facts.account ?? label(facts.harness)
+  const where = facts.account ? `${label(facts.harness)} (${facts.account})` : label(facts.harness)
   const by = new Map<string, number>()
   for (const to of facts.moved) by.set(to, (by.get(to) ?? 0) + 1)
   return {
-    ran: `${who} is out${facts.until === undefined ? "" : ` until ${resetWords(facts.until, now)}`}`,
+    ran: `${where} ran out${facts.until === undefined ? "" : ` until ${resetWords(facts.until, now)}`}`,
     did: [
-      ...(facts.window ? [hitWords("it", facts.window)] : []),
-      ...(facts.apex ? [`you continued this Thread ${by.has(facts.apex) ? `and ${count(by.get(facts.apex)!, "Fin", "Fins")} ` : ""}on ${facts.apex}`] : []),
-      ...[...by].filter(([to]) => to !== facts.apex).map(([to, n]) => `you continued ${count(n, "Fin", "Fins")} on ${to}`),
-      ...(facts.stopped ? [`${count(facts.stopped, "Fin has", "Fins have")} nowhere to go`] : []),
-      ...(facts.paused ? [count(facts.paused, "Fin waits", "Fins wait")] : []),
-      ...(facts.waiting ? [count(facts.waiting, "report waits for its Apex", "reports wait for their Apex")] : []),
-    ].join(NOTICE_JOIN),
+      ...(facts.apex ? [`You continued this Thread ${by.has(facts.apex) ? `and ${count(by.get(facts.apex)!, "Fin", "Fins")} ` : ""}on ${facts.apex}.`] : []),
+      ...[...by].filter(([to]) => to !== facts.apex).map(([to, n]) => `You continued ${count(n, "Fin", "Fins")} on ${to}.`),
+      ...(facts.stopped ? [`${count(facts.stopped, "Fin has", "Fins have")} nowhere to go.`] : []),
+      ...(facts.paused ? [`${count(facts.paused, "Fin waits", "Fins wait")} for the reset.`] : []),
+      ...(facts.waiting ? [`${count(facts.waiting, "report is waiting for its Apex", "reports are waiting for their Apex")}.`] : []),
+    ].join(" "),
   }
 }
 
 /** One line of those, fixed once said, since a notice is said again whenever its row's line changes. */
 export function limitNoticeLine(words: LimitNoticeWords): string {
-  return [words.ran, words.did].filter(Boolean).join(NOTICE_JOIN)
+  return [`${words.ran}.`, words.did].filter(Boolean).join(" ")
 }

@@ -166,10 +166,10 @@ async function somewhereToGo(harness: string): Promise<void> {
     assert.ok(state.knocks.filter((conversation) => conversation === apex.conversation).length <= 1, `${harness}: the Apex knocked at most once, with the person's message`)
     for (const name of ["working", "queued"]) assert.equal(reached(world, apex.conversation, name), 1, `${harness}: ${name}'s report reached the Apex once`)
     // The tree's notice is a line of the Apex's transcript, said once, and asks the person nothing.
-    const told = () => (world.live.snapshot(apex.conversation)?.blocks ?? []).flatMap((block) => (block.type === "event" && block.label.includes(" is out") ? [`${block.label} · ${block.detail}`] : []))
+    const told = () => (world.live.snapshot(apex.conversation)?.blocks ?? []).flatMap((block) => (block.type === "event" && block.label.includes("ran out") ? [`${block.label}. ${block.detail}`] : []))
     await until(`${harness}: the notice`, () => told().length > 0)
     assert.equal(told().length, 1, `${harness}: the person is told once`)
-    assert.match(told()[0]!, / is out until .* · \d+ Fins? waits?( ·|$)/, `${harness}: and what happened: ${told()[0]}`)
+    assert.match(told()[0]!, /ran out until .*Fins? waits? for the reset/, `${harness}: and what happened: ${told()[0]}`)
     assert.equal(world.agents.personAsk(apex.conversation), undefined, `${harness}: and nothing asks them`)
     assert.equal(world.agents.roster(apex.conversation).filter((agent) => agent.child?.limitNotice).length, 0, `${harness}: no card`)
     const left = world.store.finTurn(world.store.journalPlacement(apex.conversation)!.thread)

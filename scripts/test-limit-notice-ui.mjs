@@ -197,7 +197,7 @@ async function check() {
   assert.doesNotMatch(warned, /Switch to/, "one account has nothing to switch to")
   await shoot("warning-before-the-limit", "[data-account-limit]")
   await evaluate(`import('/src/state/accounts.ts').then(({ accounts }) => accounts.declineOffer('claude'))`)
-  await evaluate(`(() => { const node = [...document.querySelectorAll('*')].find((each) => each.children.length <= 2 && each.innerText?.startsWith('Cursor is out until') && each.innerText.includes('continued 3 Fins on Claude Code')); node?.setAttribute('data-limit-test', 'line'); node?.scrollIntoView({ block: 'center' }); return Boolean(node) })()`)
+  await evaluate(`(() => { const node = [...document.querySelectorAll('*')].find((each) => each.children.length <= 2 && each.innerText?.startsWith('Cursor ran out until') && each.innerText.includes('continued 3 Fins on Claude Code')); node?.setAttribute('data-limit-test', 'line'); node?.scrollIntoView({ block: 'center' }); return Boolean(node) })()`)
   await until("Boolean(document.querySelector('[data-limit-test=line]'))", "the transcript's line")
   for (const light of [false, true]) {
     await theme(light)
@@ -212,8 +212,8 @@ async function check() {
   await theme(false)
   const said = await text("[data-limit-test=line]")
   console.log("THREAD LINE", said)
-  assert.ok(said.startsWith("Cursor is out until Sun 12:00 AM PST"), "the transcript says who is out, until when, as the tree's row does")
-  assert.equal(said.split(" is out until").length, 2, "once")
+  assert.ok(said.startsWith("Cursor ran out until Sun 12:00 AM PST"), "the transcript says what ran out, until when")
+  assert.equal(said.split("ran out").length, 2, "once")
   console.log("PASS: the Thread says it once, and warns before the wall")
 
   // 3. The Inbox: under continue the limit asks nothing, so nothing of it waits there.
@@ -221,7 +221,7 @@ async function check() {
   await until("Boolean(document.querySelector('[data-inbox]'))", "the Inbox")
   await settle()
   const items = await rows("[data-inbox-item]")
-  assert.equal(items.filter((item) => item.includes(" is out until") || item.includes("Got it")).length, 0, `nothing of the limit in the Inbox: ${items}`)
+  assert.equal(items.filter((item) => item.includes("ran out") || item.includes("Got it")).length, 0, `nothing of the limit in the Inbox: ${items}`)
   await shoot("inbox", "[data-inbox]")
   console.log("PASS: under continue the Inbox holds nothing of the limit")
 
@@ -232,7 +232,7 @@ async function check() {
   await until("document.querySelectorAll('[data-fin-row]').length > 0", "the phone's rows")
   await settle()
   const phone = await rows("[data-fin-row]")
-  assert.equal(phone.filter((row) => row.includes(" is out until")).length, 0, `the phone's rows ask nothing of it: ${phone}`)
+  assert.equal(phone.filter((row) => row.includes("ran out")).length, 0, `the phone's rows ask nothing of it: ${phone}`)
   await screen("phone-list", phoneTheme)
   await evaluate("[...document.querySelectorAll('button, a')].find((each) => each.innerText.trim().startsWith('Inbox')).click(); true")
   await until("Boolean(document.querySelector('[data-inbox-item], [data-fin-row], [data-inbox]')) || document.body.innerText.includes('Inbox')", "the phone's Inbox")

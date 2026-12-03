@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { resetWords, spentWindowName } from "@mako/host/contracts/account-usage"
 import { hitWords, limitWindowName } from "@mako/host/contracts/limit-window"
-import { episodeId, fallbackOrder, limitNoticeId, limitNoticeLine, limitNoticeWords, modelFamily, movedLine, sameReset, stepKey, type FallbackInput } from "@mako/host/contracts/fin-fallback"
+import { episodeId, fallbackOrder, limitNoticeId, modelFamily, movedLine, sameReset, stepKey, type FallbackInput } from "@mako/host/contracts/fin-fallback"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { AccessTier } from "@mako/host/contracts/access"
@@ -91,12 +91,6 @@ function harness(name: string, patch: Partial<Harness> = {}): Harness {
   assert.deepEqual([300, 10_080, 1_440, 43_200].map((windowMinutes) => limitWindowName({ windowMinutes })), ["5-hour limit", "weekly limit", "daily limit", "monthly limit"])
   assert.equal(limitWindowName({ windowMinutes: 10_080, scope: "Opus" }), "Opus limit", "a model's own cap by its model")
   assert.equal(hitWords("personal", "weekly limit"), "personal hit its weekly limit")
-  // The tree's notice reads as its row does: the account, until when, the window it hit, and what that did.
-  const notice = (facts: Partial<Parameters<typeof limitNoticeWords>[0]>) => limitNoticeLine(limitNoticeWords({ harness: "claude", moved: [], stopped: 0, waiting: 0, ...facts }, label, now))
-  assert.equal(notice({ account: "personal", until, window: "5-hour limit", paused: 3 }), `personal is out until ${at} · it hit its 5-hour limit · 3 Fins wait`)
-  assert.equal(notice({ account: "personal", until, paused: 1 }), `personal is out until ${at} · 1 Fin waits`, "no window named, none said")
-  assert.equal(notice({ until, window: "weekly limit", apex: "Codex", moved: ["Codex", "Codex", "Claude Code"], stopped: 1, waiting: 7 }), `Claude is out until ${at} · it hit its weekly limit · you continued this Thread and 2 Fins on Codex · you continued 1 Fin on Claude Code · 1 Fin has nowhere to go · 7 reports wait for their Apex`, "a harness with no account by its own name")
-  assert.equal(notice({ account: "personal" }), "personal is out", "no reset named")
   assert.equal(movedLine({ step: { why: "account", harness: "claude", account: "work", label: "work" }, from: { harness: "claude", account: "personal" }, until, window: "weekly limit" }, label, now), "Continued on work: you chose it when personal hit its weekly limit")
   assert.equal(movedLine({ step: { why: "harness", harness: "codex" }, from: { harness: "claude", account: "work" }, until, window: "Opus limit" }, label, now), "Continued on Codex: you chose it when Claude (work) hit its Opus limit")
   // Which window a reading names: the one whose reset is the wait's, else the account's own that frees it last; a
@@ -487,7 +481,7 @@ try {
     r.world.say(apex, "HOLD")
     await until("the Apex at work", () => r.world.live.session(apex)?.status === "running")
     spent()
-    const ran = () => (r.world.live.snapshot(apex)?.blocks ?? []).filter((block) => block.type === "event" && block.label.includes(" is out")).length
+    const ran = () => (r.world.live.snapshot(apex)?.blocks ?? []).filter((block) => block.type === "event" && block.label.includes("ran out")).length
     await until("the Fin's move, said", () => r.world.live.session(r.fin())?.harness === "codex" && ran() === 1, 12_000)
     r.world.release(apex)
     await until("the Apex's own wait", () => r.world.live.snapshot(apex)?.requests.some((request) => request.status === "held" && request.retry?.cause === "rate-limited") === true, 12_000)
@@ -603,18 +597,15 @@ try {
     assert.ok(!("refused" in second))
     await until("both to be at work", () => r.world.prompts.filter((prompt) => prompt.text.includes("You're fin:")).length === 2)
     held.claude[0]!.spentUntil = RESET
-    held.claude[0]!.window = "5-hour limit"
     out()
     const tree = r.world.store.journalPlacement(r.apex.conversation)!.thread
-    const lines = () => (r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).flatMap((block) => (block.type === "event" && block.label.includes(" is out") ? [`${block.label} · ${block.detail}`] : []))
+    const lines = () => (r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).flatMap((block) => (block.type === "event" && block.label.includes("ran out") ? [`${block.label}. ${block.detail}`] : []))
     await until("the transcript's line", () => lines().length > 0, 8_000)
-    const said = `personal is out until ${resetWords(RESET, clock())} · it hit its 5-hour limit · 2 Fins wait`
-    assert.deepEqual(lines(), [said], "who is out, until when, the window it hit and what waits, in one line, once")
+    assert.deepEqual(lines(), [`Claude (personal) ran out until ${resetWords(RESET, clock())}. 2 Fins wait for the reset.`], "what ran out, until when and what waits, in one line, once")
     assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "no question in the row's line")
     const notice = r.world.store.limitNotice(tree)!
-    assert.equal(notice.line, said, "the line the digest, Needs you, the phone and the Inbox read is the same")
     const places = await r.world.agents.limitPlaces(r.apex.conversation, notice.id)
-    assert.equal(places?.waits?.length, 2, "both Fins wait on it: the count its line says")
+    assert.equal(places?.waits?.length, 2, "both Fins wait on it")
     assert.ok(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), { notice: notice.id, place: "codex", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }), "Switch all")
     await until("both on Codex", () => r.world.agents.roster(r.apex.conversation).every((agent) => /^Continued on Codex/.test(agent.child?.moved ?? "")), 12_000)
     for (const agent of r.world.agents.roster(r.apex.conversation))
@@ -661,9 +652,9 @@ try {
     assert.equal(r.world.store.limitNotices().filter(({ notice }) => notice.gathering).length, 1, "and is kept already")
     await r.world.restart()
     await until("the notice after a restart", () => r.world.agents.roster(r.apex.conversation).some((agent) => agent.child?.limitNotice?.waiting), 8_000)
-    assert.match(r.world.agents.roster(r.apex.conversation).find((agent) => agent.child?.limitNotice)!.child!.limitNotice!.line, /^personal is out until .* · 1 Fin waits$/)
+    assert.match(r.world.agents.roster(r.apex.conversation).find((agent) => agent.child?.limitNotice)!.child!.limitNotice!.line, /ran out until .*1 Fin waits for the reset\.$/)
     assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "a notice asks nothing")
-    assert.equal((r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).filter((block) => block.type === "event" && block.label.includes(" is out")).length, 1, "the transcript says it once")
+    assert.equal((r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).filter((block) => block.type === "event" && block.label.includes("ran out")).length, 1, "the transcript says it once")
     const shown = () => r.world.live.snapshot(r.apex.conversation)?.nativeAgents?.agents.filter((agent) => agent.child?.limitNotice).length
     await until("the Apex's snapshot to hold it", () => r.world.agents.roster(r.apex.conversation).some((agent) => agent.child?.limitNotice))
     await r.world.restart()
@@ -810,7 +801,7 @@ try {
     await r.world.restart()
     await until("it said", () => !r.world.store.limitNotices().some(({ notice }) => notice.gathering), 8_000)
     assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "over before anyone could read it")
-    assert.equal((r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).filter((block) => block.type === "event" && block.label.includes(" is out")).length, 0, "and no line of it")
+    assert.equal((r.world.live.snapshot(r.apex.conversation)?.blocks ?? []).filter((block) => block.type === "event" && block.label.includes("ran out")).length, 0, "and no line of it")
     await r.world.close()
   }
   // A move rides the digest: a second Fin's result joining it, and a restart under it, keep the line until the Apex hears it.

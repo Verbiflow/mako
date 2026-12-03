@@ -32,9 +32,9 @@ gone; how that is migrated is under [Migrations](#migrations).
 - **Cooldown**: what Mako knows about when an account, or one model on it, can run again.
 - **Window**: which limit an account hit: "5-hour limit", "weekly limit", or a model's own, "Opus limit". The host names
   it from the account's reading, or from the cooldown's record of the reading at the refusal (`spentWindowName`), and
-  carries it in `LimitPlaces.window`, `FinMove.window`, `FinRerouted.window` and a tree notice's gathering. Every
-  surface says it with the one function in `contracts/limit-window.ts`: "personal hit its 5-hour limit". Where nothing
-  names it, the composer says "personal is out of usage" and a move "personal ran out, until 5:00 PM".
+  carries it in `LimitPlaces.window`, `FinMove.window` and `FinRerouted.window`. Every surface says it with the one
+  function in `contracts/limit-window.ts`: "personal hit its 5-hour limit". Where nothing names it, the composer says
+  "personal is out of usage" and a move "personal ran out, until 5:00 PM".
 
 ## Account health
 
@@ -173,11 +173,9 @@ same switch. With no other account, the existing notice stands.
 ### A tree of Fins
 
 Fins that hit the limit hold (`holdLimit`) and do nothing until the person acts. Needs you shows one notice per tree
-and episode (`limitNoticeId`): "personal is out until 5:00 PM PST · it hit its 5-hour limit · 3 Fins wait", the host's
-line (`limitNoticeWords`) in the row's own words, its count from the list the row draws (`noticeWaits`), as the
-Apex's digest, Needs you, the phone and the Inbox read it. Today that notice is a row in the Shiver card
-(`LimitNoticeRow`) with a single "Continue on X" button that moves every listed wait, plus an Inbox row that only says
-"Open the Thread". Both become the same notice with these actions:
+and episode (`limitNoticeId`): "personal ran out until 5:00 PM. 3 Fins wait." Today that notice is a row in the
+Shiver card (`LimitNoticeRow`) with a single "Continue on X" button that moves every listed wait, plus an Inbox row
+that only says "Open the Thread". Both become the same notice with these actions:
 
 - **Switch all to work**: every waiting Fin in the tree on that account, each through its own `moveOn` with
   `chosen`;

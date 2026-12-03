@@ -1425,10 +1425,7 @@ export class ThreadStore {
       const kept = this.keptLimitNotice(root, first.id)
       if (kept && !kept.gathering) return false
       const notice = kept ?? first
-      const { moved, stopped, window: named, ...others } = notice.gathering!
-      // The window the first reading that named one gave: a Fin read before the account's reading knew it names none.
-      const window = named ?? first.gathering.window
-      const rest = { ...others, ...(window && { window }) }
+      const { moved, stopped, ...rest } = notice.gathering!
       // `held`: a Fin waiting for the reset because the person chose ask, not one with nowhere to go.
       const gathering = held ? { ...rest, moved, stopped, paused: (rest.paused ?? 0) + 1 }
         : apex ? { ...rest, moved, stopped, ...(to && { apex: to }) } : to ? { ...rest, moved: [...moved, to], stopped } : { ...rest, moved, stopped: stopped + 1 }
