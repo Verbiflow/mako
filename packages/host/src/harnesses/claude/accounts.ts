@@ -108,7 +108,7 @@ function hasCredentials(contents: string): boolean {
  * (`.credentials.json` or its scoped Keychain item, and `.claude.json`, which names who signed in). `projects` is the
  * session store: a session another account wrote resumes here because its file is the same file. `file-history` keeps a
  * session's file checkpoints with it, so Rewind still works after it went on under another account; `todos` keeps its
- * task list. Those three are made in the real home when it has none yet (a fresh machine), so an account never starts a
+ * task list, and `plans` its plan files. Those four are made in the real home when it has none yet (a fresh machine), so an account never starts a
  * store of its own.
  *
  * Not `CLAUDE_SECURESTORAGE_CONFIG_DIR` with the config folder itself shared: on Claude Code 2.1.335 in a scratch home
@@ -121,12 +121,19 @@ export const CLAUDE_SHARED_ENTRIES: readonly SharedEntry[] = [
   { name: "projects", store: true },
   { name: "file-history", store: true },
   { name: "todos", store: true },
+  // A session's plan files (plan mode), which it reads back where it goes on.
+  { name: "plans", store: true },
   { name: "skills" },
   { name: "agents" },
   { name: "commands" },
+  { name: "workflows" },
   { name: "plugins" },
   { name: "hooks" },
+  // What Claude Code reads into every prompt: CLAUDE.md, the always-on rules beside it, and the person's own memory.
   { name: "CLAUDE.md" },
+  { name: "rules" },
+  { name: "memory" },
+  { name: "output-styles" },
   { name: "settings.json" },
 ]
 
