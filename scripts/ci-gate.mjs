@@ -361,6 +361,7 @@ export const STEPS = [
   [24, "node scripts/test-on-demand-catalog.mjs"],
   [2, "tsx scripts/test-opencode-activity.ts"],
   [1, "tsx scripts/test-opencode-background.ts"],
+  [1, "tsx scripts/test-opencode-shell-output.ts"],
   [1, "node scripts/test-opencode-native-runner.mjs"],
   [1, "tsx scripts/test-opencode-updates.ts"],
   [2, "tsx scripts/test-opening-notices.ts"],
