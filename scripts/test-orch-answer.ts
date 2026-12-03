@@ -178,6 +178,35 @@ try {
   }
   console.log("an agent's ask from a Fin: its full-access Apex answered it with agents_answer")
 
+  // An ask for values only the person gives is theirs even under an Apex on full access: the Apex is told, once, and refused.
+  {
+    const answered: Array<{ ask: string; allow: boolean }> = []
+    let asked = 0
+    const variables = async (world: AgentsWorld, fin: string) => {
+      world.live.asks.answering = async (conversation, ask, allow) => {
+        answered.push({ ask, allow })
+        world.live.asks.settle(conversation, ask)
+      }
+      world.live.asks.raise(fin, { id: "33333333-3333-4333-8333-333333333333", at: Date.now(), want: { kind: "variables", names: ["STRIPE_KEY"], why: "Checkout tests", scope: "project", cwd: "/tmp/shop" } })
+      await until("the person's answer", () => answered.length > 0, 20_000)
+    }
+    const { world, apex, thread, state, wakes } = await fixture("agent-ask-variables", { access: "full", finHarness: "opencode", asks: variables, onDecision: async () => void (asked += 1) })
+    await until("the Apex to be told", () => wakes.length === 1)
+    assert.match(wakes[0]!, /1 waits on the person:\n  • "tests" \(\w+\): Wants STRIPE_KEY for this project\. Only the person can answer this:/)
+    assert.equal(asked, 0, "the Apex isn't asked to decide")
+    const blocked = state()
+    assert.ok(blocked?.kind === "blocked" && blocked.ask?.provide, "its ask carries what a card takes the value with")
+    assert.deepEqual(blocked.ask.provide, { names: ["STRIPE_KEY"], scope: "project", cwd: "/tmp/shop" })
+    const refused = await world.agents.answer(apex.caller, { to: "tests", allow: true, clientKey: "try" })
+    assert.ok("refused" in refused && refused.refused === "access", "an Apex never answers it")
+    assert.equal(world.agents.personAsk(apex.conversation)?.fin, thread(), "the Apex's row carries it to the person")
+    await world.agents.respond(apex.conversation, { fin: thread(), ask: blocked.ask.id, allow: false, request: "r-not-now" })
+    await until("the person's Not now", () => answered.length === 1)
+    assert.deepEqual(answered, [{ ask: "33333333-3333-4333-8333-333333333333", allow: false }])
+    await world.close()
+  }
+  console.log("an agent's ask for values from a Fin under an Apex on full access: the person's at once, the Apex told and refused")
+
   // Below full access it's the person's, on the Apex's row, as a harness's approval is.
   {
     const answered: Array<{ ask: string; allow: boolean }> = []

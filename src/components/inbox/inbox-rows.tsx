@@ -6,6 +6,8 @@ import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { AskSend, AskSteps, QuestionStep } from "@/components/composer/ask-stepper"
+import { VariablesAsk } from "@/components/composer/variables-ask"
+import { agentAskWords } from "@mako/host/contracts/agent-asks"
 import { useQuestionSteps } from "@/components/composer/use-question-steps"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { FinMark } from "@/components/stage/child-tabs"
@@ -17,7 +19,7 @@ import { HarnessIcon } from "@/components/ui/provider-icon"
 import { ASK_TOUCH, runChoice, type AskCard as AskWords } from "@/lib/ask-card"
 import { formatRelative, workspaceName } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { agentAskCard } from "@/state/agent-asks"
+import { agentAskCard, answerAgentAsk } from "@/state/agent-asks"
 import { checkPlan, openNewApex, planKey, takeProposedDescription, type PlanAsk } from "@/state/apexes"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
 import { inboxView } from "@/state/inbox-view"
@@ -147,6 +149,15 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
       {selected ? (
         item.kind === "agent-ask" && item.ask.want.kind === "proposal" ? (
           <ProposalAsk item={item} sending={sending} setSending={setSending} />
+        ) : item.kind === "agent-ask" && item.ask.want.kind === "variables" ? (
+          <div data-ask-answers className="flex min-w-0 flex-col gap-1.5 pt-1 pl-7">
+            <p className="max-w-prose text-label text-muted-foreground">{agentAskWords(item.ask.want, "").detail}</p>
+            <VariablesAsk provide={item.ask.want} allow="Provide" keep="Not now" onAnswer={(allow) => answerAgentAsk(item.conversation, item.ask, allow)} />
+          </div>
+        ) : item.kind === "fin" && item.ask.ask.provide ? (
+          <div data-ask-answers className="flex min-w-0 flex-col pt-1 pl-7">
+            <VariablesAsk provide={item.ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => answerFin(item.apex.conversation, item.ask, { allow })} />
+          </div>
         ) : (
           <div data-ask-answers className="flex min-w-0 flex-wrap items-center gap-1.5 pt-1 pl-7">
             {item.kind === "fin" ? (

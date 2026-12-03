@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { VariablesProvideSchema } from "./agent-asks.js"
 import { AskReviewSchema } from "./config-proposals.js"
 
 export const NATIVE_AGENT_LIMIT = 256
@@ -55,6 +56,8 @@ export const FinAskSchema = z.lazy(() => z.object({
    * from this ask. Its options only decline; a surface offers a way to the change, or says where it is.
    */
   review: AskReviewSchema.optional(),
+  /** Values for environment variables (an agent's `variables` ask): its card takes each before its allow, which carries none. */
+  provide: VariablesProvideSchema.optional(),
 }))
 export type FinAsk = z.infer<typeof FinAskSchema>
 

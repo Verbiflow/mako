@@ -31,7 +31,15 @@ export class LiveAsks {
     // A proposal only declines here; it's approved where its change is shown: its Inbox card, or where its kind lives.
     if (ask.want.kind === "proposal")
       return { request: ask.id, kind: "approval", options: [{ optionId: AGENT_ASK_KEEP, name: words.keep, kind: "reject_once" }], questions: [], named: true, personOnly: true, review: { of: ask.want.of, target: ask.want.target, proposal: ask.want.proposal, ...(ask.want.cwd && { project: ask.want.cwd }) } }
-    return { request: ask.id, kind: "approval", options: [{ optionId: AGENT_ASK_ALLOW, name: words.allow, kind: "allow_once" }, { optionId: AGENT_ASK_KEEP, name: words.keep, kind: "reject_once" }], questions: [], named: true, ...(personOnlyAsk(ask.want) && { personOnly: true as const }) }
+    return {
+      request: ask.id,
+      kind: "approval",
+      options: [{ optionId: AGENT_ASK_ALLOW, name: words.allow, kind: "allow_once" }, { optionId: AGENT_ASK_KEEP, name: words.keep, kind: "reject_once" }],
+      questions: [],
+      named: true,
+      ...(personOnlyAsk(ask.want) && { personOnly: true as const }),
+      ...(ask.want.kind === "variables" && { provide: { names: ask.want.names, scope: ask.want.scope, cwd: ask.want.cwd, ...(ask.want.thread && { thread: ask.want.thread }) } }),
+    }
   }
 
   open(id: string): readonly AgentAsk[] {

@@ -116,12 +116,24 @@ const FIN_MOVE_ASK: ChildState = {
   question: "Wants to move this Thread to the cloud (yours to answer: the Thread that started it isn't on full access)",
   ask: { kind: "approval", id: "1ead1ead-7000-4000-8000-0000000000b5", options: [{ label: "Move to the cloud" }, { label: "Keep here" }], named: true },
 }
+/**
+ * `&ask=variables`: the Apex's own agent asks for two variables of its project; `&ask=fin-variables`: its Fin "Dictation
+ * fallback" asks for one, which is the person's alone (`VariablesAsk`, `test-agent-ask-ui.mjs`).
+ */
+const VARIABLES_WANT = { kind: "variables" as const, names: ["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"], why: "The checkout tests charge a test card and check the webhook's signature.", scope: "project" as const, cwd: APEX_CWD }
+const FIN_VARIABLES = new URLSearchParams(globalThis.location?.search).get("ask") === "fin-variables"
+const FIN_VARIABLES_ASK: ChildState = {
+  kind: "blocked",
+  on: "approval",
+  question: "Wants SPEECH_API_KEY for this project (yours to answer)",
+  ask: { kind: "approval", id: "1ead1ead-7000-4000-8000-0000000000c5", options: [{ label: "Provide" }, { label: "Not now" }], named: true, provide: { names: ["SPEECH_API_KEY"], scope: "project", cwd: APEX_CWD } },
+}
 
 const CHILDREN: ChildFixture[] = ([
   { name: "push-wording", title: "Quiet-hours push wording", harness: "codex", model: "gpt-5.6-sol", state: { kind: "blocked", on: "person", question: "Which tone for the quiet-hours notice? Plain or friendly?", ask: { kind: "report", id: "report:push-wording:tone", options: [{ label: "Plain", detail: "Pushes are held until 7:00." }, { label: "Friendly", detail: "Quiet hours: we'll tell you at 7:00." }], recommended: 0, action: "Pick the tone the phone ships with." } }, minutes: 14, toolUses: 22, objective: "Write the quiet-hours notice the phone shows when pushes are held, in both tones, and ask which one ships." },
   { name: "sheet-motion", title: "Sheet motion on iPad", harness: "cursor", model: "composer-2.5", state: { kind: "blocked", on: "approval", question: "Approve: npm ci", ask: { kind: "approval", id: "a7c0ffee-0000-4000-8000-00000000a11c", options: [{ label: "Allow once" }, { label: "Always allow" }, { label: "Reject" }] } }, minutes: 22, toolUses: 41, objective: "Make the sheet's open and close motion match the iPad's split view, on the composer branch. Done when the sheet case passes on an iPad in both themes. Report with what you changed and the shots.", said: "The sheet animates from its own height, so in split view it starts off screen. I'll measure the container instead, then run the iPad case." },
   { name: "composer-chips", title: "Composer chips on iPad", harness: "claude", model: "claude-opus-5-5", state: { kind: "working", phase: "Running the iPad cases", step: "Shell npm run test:phone" }, minutes: 18, toolUses: 64, objective: "Make the composer's chips wrap on an iPad the way they do on a Mac." },
-  { name: "dictation", title: "Dictation fallback", harness: "codex", model: "gpt-5.6-sol", state: FIN_ASKS ? FIN_MOVE_ASK : { kind: "working", step: "Edit src/web-client/dictation.ts" }, minutes: 11, toolUses: 30, objective: "When the recognizer is unavailable, fall back to the keyboard's dictation without an error." },
+  { name: "dictation", title: "Dictation fallback", harness: "codex", model: "gpt-5.6-sol", state: FIN_ASKS ? FIN_MOVE_ASK : FIN_VARIABLES ? FIN_VARIABLES_ASK : { kind: "working", step: "Edit src/web-client/dictation.ts" }, minutes: 11, toolUses: 30, objective: "When the recognizer is unavailable, fall back to the keyboard's dictation without an error." },
   { name: "token-refresh", title: "Push token refresh", harness: "grok", model: "grok-4.7", state: { kind: "blocked", on: "lead", question: "Should an expired token be dropped or retried once?" }, minutes: 9, toolUses: 12, objective: "Refresh a phone's push token when the platform rotates it, without a second registration." },
   { name: "outbox", title: "Offline outbox retry", harness: "opencode", model: "kimi-k3", state: { kind: "working", step: "Read src/web-client/outbox.ts" }, minutes: 6, toolUses: 8, objective: "Retry the outbox once the page is back online, oldest first." },
   { name: "hunks", title: "Review screen hunks", harness: "devin", model: "swe-2", state: { kind: "starting", step: "launching" }, minutes: 0.4, objective: "Read the review screen's hunks from the record instead of the file." },
@@ -637,6 +649,7 @@ export function apexSnapshot(): LiveSnapshot {
       transfers: [],
       actions: [],
       ...((ASK_SCENE === "move" || ASK_SCENE === "back") && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a5", at: STARTED, want: ASK_SCENE === "back" ? { kind: "back" as const } : { kind: "move" as const, move: "1ead1ead-7000-4000-8000-0000000000a6", handsOff: true } }] }),
+      ...(ASK_SCENE === "variables" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a9", at: STARTED, want: VARIABLES_WANT }] }),
     },
     nativeAgents: { agents: apexFins(), limited: false },
     // `wait=1`: its agent waits for CI on a pull request and a Fin, one met already (`TurnWaitLine`).
