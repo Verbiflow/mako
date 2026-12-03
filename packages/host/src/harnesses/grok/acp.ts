@@ -9,7 +9,7 @@ import { GROK_OWN_PERMISSIONS, grokLaunchNotices, grokPermissionPolicy } from ".
 import { grokMcpStartup } from "./mcp-startup.js"
 import { grokNotification } from "./notifications.js"
 import { grokChildSpend, grokModelWindow } from "./usage.js"
-import { GROK_FOLDER_TRUST_CAPABILITY } from "./folder-trust.js"
+import { GROK_FOLDER_TRUST, GROK_FOLDER_TRUST_CAPABILITY } from "./folder-trust.js"
 import { grokFork, GrokTurnCounts } from "./fork.js"
 import { grokRequests } from "./plans.js"
 import { GROK_CALL_HOOKS } from "./call-hooks.js"
@@ -249,6 +249,7 @@ export function createGrokAcpSource(): ProviderAcpSource {
     mcpStartup: grokMcpStartup,
     ...GROK_ACP_HOOKS,
     requests: grokRequests,
+    folderTrust: GROK_FOLDER_TRUST,
     callHooks: GROK_CALL_HOOKS,
     clientCapabilities: { _meta: GROK_FOLDER_TRUST_CAPABILITY },
     nativeRouting: { kind: "at-launch", via: "`GROK_SUBAGENTS=0` and `GROK_WORKFLOWS=0` in the agent's environment, which remove `spawn_subagent` and `workflow`. Its client hook could refuse each call, but a `workflow` kept offered would leave `/goal` on its workflow driver; with workflows off `/goal` runs on Grok's `update_goal` driver, whose `goal_updated` Mako reads as it reads the workflow driver's.", verified: { version: "1.0.88", how: "test:native-routing-live (2026-12-03), against the scripted model in a scratch home: on an ordinary Thread and an Apex neither `spawn_subagent` nor `workflow` was offered and no subagent observed; with no Mako tools the child ran and was observed. test-grok-goal-live --apex: a goal set, marked complete with update_goal, passed and cleared. harness:native-tools records each mode without them (1.0.98)" } },

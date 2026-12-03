@@ -186,6 +186,8 @@ interface Live {
   settling: Array<() => void>
   /** Stop is closing and resuming the session to end its background work; a prompt waits for it. */
   reopening?: Promise<void>
+  /** The person's answer to Mako's trust card before the session opened (`AcpFolderTrust`), which answers the agent's own request. */
+  trustAnswer?: JsonObject
   /** Only one native mode request may own the acknowledgment at a time. */
   changingMode?: boolean
   /** The last mode the agent itself reported, including one replayed while a session loads. */
@@ -646,6 +648,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           throw RequestError.methodNotFound(method)
         }
         withFrame(frame, () => engine.emitUpdates(live, vendor.updates))
+        // Asked before the session opened: the person's answer stands for this process.
+        if (vendor.trust && live.trustAnswer) return live.trustAnswer
         const response = await engine.ask(live, {
           id: `${id}-request-${live.pendingPermissions.size}-${Date.now()}`,
           sessionId: id,
@@ -939,6 +943,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       else if (makoMcp.length && !spec.prepareMcp) hostWarn("acp", "Mako's servers not delivered: the agent takes no HTTP MCP servers", { harness, conversation: id })
       const resume = forking ? await forking : options.resume
       if (forking) hostLog("acp", "forked natively", { harness, conversation: id, from: options.fork?.nativeId, session: resume })
+      // A session the agent loads or forks keeps the instructions it opened with, so only a new one is asked about.
+      if (!resume) await askFolderTrust(live, workingDir, env, options.unattended === true, trace)
       const session = await openAuthenticatedSession({
         methods: initialized.authMethods ?? [],
         configured: spec.authenticateWith,
@@ -1454,6 +1460,27 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       request: async (method, params) => { await providerCall(connection.request(method, params)) },
       reopen: async () => { throw new Error("Stopping one task never reopens the session") },
     }, nativeId)
+  }
+
+  /**
+   * Before a session opens in a folder whose files the agent reads only once the person trusts it, the person is asked,
+   * and nothing starts until they answer; nobody is asked where nobody is there to answer (`unattended`).
+   */
+  async function askFolderTrust(live: Live, cwd: string, env: NodeJS.ProcessEnv, unattended: boolean, trace: AdmittedStartOptions["trace"]): Promise<void> {
+    const trust = source.folderTrust
+    if (!trust || unattended) return
+    const standing = trust.standing(cwd, env)
+    if (standing.kind === "trusted") return
+    if (standing.kind === "inherited") {
+      await trust.grant(standing.folders, env)
+      hostLog("acp", "folder trust carried from its project", { harness: live.harness, conversation: live.id })
+      return
+    }
+    const response = await trace.step("human-trust", () => engine.ask(live, { id: `${live.id}-trust-${Date.now()}`, sessionId: live.id, ...standing.ask.request }))
+    const answer = acpAnswer(standing.ask, response)
+    live.trustAnswer = answer
+    if (trust.granted(answer)) await trust.grant(standing.folders, env)
+    hostLog("acp", "folder trust answered before the session opened", { harness: live.harness, conversation: live.id, trusted: trust.granted(answer) })
   }
 
   /** Stop ends the session's background work too, once its turn has settled. */
