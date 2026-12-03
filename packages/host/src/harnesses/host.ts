@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { ProviderAuthoringCapability, ProviderEditingCapability, ProviderMcpEditing, ProviderMcpSource, ProviderSkillSource } from "../tools/index.js"
 import type { ProviderArtifactPreview } from "../workspaces/index.js"
 import type { WriteHolds } from "./write-holds.js"
+import type { CommandGroupLedger } from "../base/command-groups.js"
 import type { ProviderAccountCapability } from "./account-capability.js"
 import type { ProviderAcpSource } from "./acp-source.js"
 import type { ProviderConnectionCapability } from "./connection-capability.js"
@@ -83,6 +84,8 @@ export interface HarnessContext {
   readonly streams?: string
   /** Where a harness that holds its agent's tools asks whether they may write yet (`ProviderLiveDriver.firstWrite`). */
   readonly writeHolds?: WriteHolds
+  /** Where the groups a provider's commands lead are kept for the next host (`CommandGroupLedger`); a host without one keeps none. */
+  readonly commandGroups?: CommandGroupLedger
 }
 
 /** Where a launch keeps the native approvals it observed. */

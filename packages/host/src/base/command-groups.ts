@@ -1,8 +1,13 @@
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { z } from "zod"
 import { hostProbe } from "./host-command.js"
-import { hostWarn } from "./host-log.js"
+import { errorMessage } from "./error-message.js"
+import type { HostJobs } from "./host-jobs.js"
+import { hostLog, hostWarn } from "./host-log.js"
 import { onWindows } from "./platform.js"
-import { parseTable, PS_ARGS, TableIndex, type Row } from "./process-table.js"
+import { parseTable, PS_ARGS, TableIndex, type Row, type RunLeader } from "./process-table.js"
 
 /** What a test replaces: the table, the signal, and the waits. */
 export interface CommandGroupsOptions {
@@ -13,6 +18,8 @@ export interface CommandGroupsOptions {
   /** How long Stop waits for the provider to end what it ends itself before it looks for what it left. */
   settleMs?: number
   graceMs?: number
+  /** Where the noted groups are kept, so the next host ends them when this one dies before the provider's exit is heard. */
+  ledger?: CommandGroupLedger
 }
 
 /**
@@ -26,11 +33,15 @@ export interface CommandGroupsOptions {
  * those members is ended, SIGTERM then SIGKILL. A group whose noted members are all gone is left alone, so a pid used
  * again by something else is never signalled. Windows needs none of this: a provider's whole tree is in a job that
  * ends with it (`hostSpawnTree`).
+ *
+ * A host that dies (a SIGKILL, a crash) hears no exit, and its provider dies with its pipes: so what is noted is kept
+ * in the host's data root as well (`CommandGroupLedger`), and the next host ends each group whose provider is gone.
  */
 export class CommandGroups {
   /** Each noted group's members, as `pid:startedMs`. */
   private readonly groups = new Map<number, Set<string>>()
   private leaderStarted: number | undefined
+  private kept: KeptGroups | undefined
   private timer: ReturnType<typeof setTimeout> | undefined
   private reading: Promise<void> | undefined
   private again = false
@@ -96,6 +107,15 @@ export class CommandGroups {
       if (seen.has(group)) continue
       if (!rows.some((row) => row.pgid === group && ids.has(identity(row)))) this.groups.delete(group)
     }
+    this.keep()
+  }
+
+  /** Writes what is noted where the next host reads it, or removes it once nothing is. */
+  private keep(): void {
+    const ledger = this.options.ledger
+    if (!ledger || this.leaderStarted === undefined) return
+    this.kept ??= ledger.keep({ pid: this.leader, startedMs: this.leaderStarted })
+    this.kept.set(this.groups)
   }
 
   /**
@@ -108,9 +128,13 @@ export class CommandGroups {
     clearTimeout(this.timer)
     this.timer = undefined
     await this.reading
-    if (!this.groups.size) return []
-    const groups = await this.terminate((rows) =>
-      [...this.groups].filter(([group, ids]) => rows.some((row) => row.pgid === group && ids.has(identity(row)))).map(([group]) => -group))
+    if (!this.groups.size) {
+      await this.kept?.remove()
+      return []
+    }
+    const groups = await this.terminate((rows) => heldGroups(this.groups, rows))
+    // Ended, or still there past SIGKILL, which the next host would only signal again.
+    await this.kept?.remove()
     return groups.map((group) => -group)
   }
 
@@ -144,35 +168,177 @@ export class CommandGroups {
     })
   }
 
-  /**
-   * SIGTERM to each target `targets` names (a pid, or a group as its negative), then SIGKILL to those still named a
-   * grace later: each reading names only what is still the provider's, so a pid used again is never signalled.
-   */
-  private async terminate(targets: (rows: readonly Row[]) => number[]): Promise<number[]> {
-    const named = async () => {
-      const rows = await this.table().catch(() => undefined)
-      return rows && targets(rows)
-    }
-    const send = this.options.kill ?? signal
-    let left = await named()
-    if (!left?.length) return []
-    const ended = [...left]
-    for (const target of left) send(target, "SIGTERM")
-    const grace = this.options.graceMs ?? GRACE_MS
-    for (const next of ["SIGKILL", undefined] as const) {
-      for (const deadline = Date.now() + grace; left?.length && Date.now() < deadline; ) {
-        await delay(POLL_MS)
-        left = await named()
-      }
-      if (!left?.length) return ended
-      if (next) for (const target of left) send(target, next)
-    }
-    hostWarn("provider", "commands a provider left running outlived SIGKILL", { targets: left.join(",") })
-    return ended
+  private terminate(targets: (rows: readonly Row[]) => number[]): Promise<number[]> {
+    return terminate(() => this.table(), targets, this.options.kill ?? signal, this.options.graceMs ?? GRACE_MS)
   }
 
   private table(): Promise<Row[]> {
     return this.options.table?.() ?? readTable()
+  }
+}
+
+/** The noted groups that still hold one of their noted members, each as its negative: what `process.kill` signals a group by. */
+function heldGroups(groups: ReadonlyMap<number, ReadonlySet<string>>, rows: readonly Row[]): number[] {
+  return [...groups].filter(([group, ids]) => rows.some((row) => row.pgid === group && ids.has(identity(row)))).map(([group]) => -group)
+}
+
+/**
+ * SIGTERM to each target `targets` names (a pid, or a group as its negative), then SIGKILL to those still named a
+ * grace later: each reading names only what is still the provider's, so a pid used again is never signalled.
+ */
+async function terminate(table: () => Promise<Row[]>, targets: (rows: readonly Row[]) => number[], send: (target: number, signal: NodeJS.Signals) => void, grace: number): Promise<number[]> {
+  const named = async () => {
+    const rows = await table().catch(() => undefined)
+    return rows && targets(rows)
+  }
+  let left = await named()
+  if (!left?.length) return []
+  const ended = [...left]
+  for (const target of left) send(target, "SIGTERM")
+  for (const next of ["SIGKILL", undefined] as const) {
+    for (const deadline = Date.now() + grace; left?.length && Date.now() < deadline; ) {
+      await delay(POLL_MS)
+      left = await named()
+    }
+    if (!left?.length) return ended
+    if (next) for (const target of left) send(target, next)
+  }
+  hostWarn("provider", "commands a provider left running outlived SIGKILL", { targets: left.join(",") })
+  return ended
+}
+
+const KeptRecord = z.object({
+  /** The host that noted them, which never ends its own providers' groups from here. */
+  host: z.number().int(),
+  leader: z.object({ pid: z.number().int().positive(), startedMs: z.number() }),
+  groups: z.array(z.object({ pgid: z.number().int().positive(), members: z.array(z.string()) })),
+})
+type KeptRecord = z.infer<typeof KeptRecord>
+
+/** One provider's noted groups as the ledger keeps them: written as they change, removed once ended or gone. */
+interface KeptGroups {
+  set(groups: ReadonlyMap<number, ReadonlySet<string>>): void
+  remove(): Promise<void>
+}
+
+/** What a test replaces of the ledger: the table, the signal, the grace, and which host it is. */
+export interface CommandGroupLedgerOptions {
+  table?: () => Promise<Row[]>
+  kill?: (target: number, signal: NodeJS.Signals) => void
+  graceMs?: number
+  host?: number
+}
+
+/**
+ * The groups each provider's commands lead, kept in the host's data root (`runtime/command-groups/`, a file per
+ * provider process named by its pid and start), so a host killed before it heard its provider exit leaves them to the
+ * next. That host ends, once at its start, every group a kept provider noted whose provider is gone, and only while
+ * a member it noted (its pid and its start) is still in the group, so a pid used again is never signalled. A provider
+ * still running is left to its host; the next look takes it once it's gone (`sweep`'s `left`).
+ */
+export class CommandGroupLedger {
+  readonly folder: string
+  private readonly options: CommandGroupLedgerOptions
+  /** What was there when this host first looked: the earlier hosts' records, never this one's. */
+  private earlier: Promise<string[]> | undefined
+
+  constructor(dataRoot: string, options: CommandGroupLedgerOptions = {}) {
+    this.folder = join(dataRoot, "runtime", "command-groups")
+    this.options = options
+  }
+
+  /** A provider's record, written each time its groups change, in order, and removed once it ended them. */
+  keep(leader: RunLeader): KeptGroups {
+    const path = join(this.folder, `${leader.pid}-${leader.startedMs}.json`)
+    const host = this.options.host ?? process.pid
+    let last = ""
+    let removed = false
+    let writing: Promise<void> = Promise.resolve()
+    const queue = (work: () => Promise<void>) => {
+      writing = writing.then(work).catch((error) => hostWarn("provider", "couldn't keep a provider's command groups", { path, error: errorMessage({ error }) }))
+      return writing
+    }
+    return {
+      set: (groups) => {
+        if (removed) return
+        const record: KeptRecord = { host, leader, groups: [...groups].map(([pgid, members]) => ({ pgid, members: [...members].sort() })) }
+        const text = groups.size ? JSON.stringify(record) : ""
+        if (text === last) return
+        last = text
+        void queue(async () => {
+          if (!text) return rm(path, { force: true })
+          await mkdir(this.folder, { recursive: true })
+          await writeFile(`${path}.tmp`, text)
+          await rename(`${path}.tmp`, path)
+        })
+      },
+      remove: () => {
+        removed = true
+        if (!last) return writing
+        last = ""
+        return queue(() => rm(path, { force: true }))
+      },
+    }
+  }
+
+  /**
+   * Ends the groups kept by earlier hosts whose provider is gone, and forgets them. `left`: the records whose provider
+   * still runs, or that couldn't be read against the table, which a later look takes.
+   */
+  async sweep(): Promise<{ ended: number[]; left: number }> {
+    if (onWindows()) return { ended: [], left: 0 }
+    const host = this.options.host ?? process.pid
+    this.earlier ??= readdir(this.folder).then((names) => names.filter((name) => name.endsWith(".json")), () => [])
+    const names = await this.earlier
+    if (!names.length) return { ended: [], left: 0 }
+    const table = this.options.table ?? readTable
+    const rows = await table().catch(() => undefined)
+    if (!rows) return { ended: [], left: names.length }
+    const ended: number[] = []
+    const left: string[] = []
+    for (const name of names) {
+      const path = join(this.folder, name)
+      const text = await readFile(path, "utf8").catch(() => undefined)
+      const record = text === undefined ? undefined : keptRecord(text)
+      if (!record || record.host === host) {
+        // Unreadable (a write cut short), gone already, or this host's own.
+        if (record?.host !== host) await rm(path, { force: true })
+        continue
+      }
+      if (rows.some((row) => row.pid === record.leader.pid && row.startedMs === record.leader.startedMs)) {
+        left.push(name)
+        continue
+      }
+      const groups = new Map(record.groups.map(({ pgid, members }) => [pgid, new Set(members)]))
+      const groupsEnded = await terminate(table, (now) => heldGroups(groups, now), this.options.kill ?? signal, this.options.graceMs ?? GRACE_MS)
+      if (groupsEnded.length) hostLog("provider", "ended the commands an earlier host's provider left running", { provider: record.leader.pid, groups: groupsEnded.map((group) => -group).join(",") })
+      ended.push(...groupsEnded.map((group) => -group))
+      await rm(path, { force: true })
+    }
+    this.earlier = Promise.resolve(left)
+    return { ended, left: left.length }
+  }
+}
+
+/**
+ * At a host's start, ends what earlier hosts' providers left (`CommandGroupLedger.sweep`). A provider an earlier host
+ * left running is signalled by the reap just before (`ProviderChildren.reap`) and takes a moment to go, so its record
+ * is looked at again every few seconds for a minute at most; one still running then waits for the next host.
+ */
+export function endLeftCommandGroups(ledger: CommandGroupLedger, jobs: Pick<HostJobs, "every">): void {
+  let looks = 0
+  const cancel = jobs.every("end the commands earlier hosts' agents left", LEFT_LOOK_MS, async () => {
+    looks += 1
+    const { left } = await ledger.sweep()
+    if (!left || looks >= LEFT_LOOKS) cancel()
+  }, { firstAfterMs: 0 })
+}
+
+function keptRecord(text: string): KeptRecord | undefined {
+  try {
+    return KeptRecord.safeParse(JSON.parse(text)).data
+  } catch {
+    return undefined
   }
 }
 
@@ -196,3 +362,6 @@ const NOTE_AFTER_MS = 1_000
 const GRACE_MS = 2_000
 const SETTLE_MS = 300
 const POLL_MS = 100
+/** How often, and how many times, a host looks at a kept provider that still runs. */
+const LEFT_LOOK_MS = 5_000
+const LEFT_LOOKS = 12
