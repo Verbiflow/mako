@@ -211,6 +211,10 @@ else signIn();
     if (capability.provider === "codex") {
       assert.deepEqual((await readdir(join(root, ".mako", "accounts", "codex"))).filter((entry) => entry.startsWith(".login-")), [], "a landed sign-in leaves no throwaway home")
       assert.doesNotMatch(await readFile(join(nativeCodex, "auth.json"), "utf8"), /independent-native-login/, "the person's own Codex login is untouched")
+      // Codex's one-writer-per-thread locks and its databases are the person's home's, so another account resuming a
+      // thread finds its writer and its state (`scripts/prove-codex-account-switch.ts`).
+      for (const shared of ["thread-writer-locks", "state_5.sqlite", "goals_1.sqlite"])
+        assert.equal(await realpath(join(dir, shared)), await realpath(join(nativeCodex, shared)), `${shared} is shared with the person's Codex home`)
     }
     assert.equal(await realpath(join(dir, capability.provider === "claude" ? "projects" : "sessions")), await realpath(join(capability.provider === "claude" ? nativeClaude : nativeCodex, capability.provider === "claude" ? "projects" : "sessions")), "shell routing changes cannot move the managed profile's store origin")
 

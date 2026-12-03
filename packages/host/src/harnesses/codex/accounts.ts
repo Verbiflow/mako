@@ -13,6 +13,7 @@ import {
   rm,
   rmdir,
   symlink,
+  writeFile,
 } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -89,7 +90,16 @@ function isPrivateEntry(name: string): boolean {
  * from the watched store: an archive would move its rollout out of Mako's
  * sight and a rename would land in the account's own log.
  */
-const SHARED_DIRECTORIES = ["sessions", "archived_sessions", "thread-writer-locks"]
+const SHARED_DIRECTORIES = ["sessions", "archived_sessions", "thread-writer-locks", "mcp-oauth-locks", "skills"]
+/**
+ * The databases Codex keeps beside its sessions on its tested build (0.173.0): which threads it has and their names,
+ * goals and queues, their history, memories and logs. Each is made in the person's home before an account's Codex
+ * could make one of its own, so every account reads and writes the one; a resume under another account finds the
+ * thread's goal, queue and name where it left them. SQLite opens an empty file as a new database, and follows the
+ * link to keep its journal beside the one file.
+ */
+const SHARED_STORES = ["state_5.sqlite", "goals_1.sqlite", "queue_1.sqlite", "thread_history_1.sqlite", "memories_1.sqlite", "logs_2.sqlite"]
+const SQLITE_COMPANIONS = ["-wal", "-shm"]
 /**
  * Where Codex keeps one writer per thread: a file lock per thread, which a second process resuming the thread finds
  * held ("already has an active writer"). An account with a folder of its own here wouldn't see another account's
@@ -106,6 +116,8 @@ async function shareHome(realHome: string, dir: string): Promise<void> {
     )
   )
   await appendFile(join(realHome, NAME_LOG), "")
+  await adoptStores(realHome, dir)
+  for (const store of SHARED_STORES) await writeFile(join(realHome, store), "", { flag: "wx", mode: 0o600 }).catch(() => undefined)
   await shareWriterLocks(dir)
   await adoptArchive(realHome, dir)
   await adoptNameLog(realHome, dir)
@@ -115,6 +127,22 @@ async function shareHome(realHome: string, dir: string): Promise<void> {
     dir,
     entries.filter((name) => !isPrivateEntry(name))
   )
+}
+
+/**
+ * A database an account's Codex made of its own while the person's home had none (before these were made there
+ * first, or one a newer Codex adds) moves there with its journal, and is linked: the next account to run finds it.
+ * One the person's home has too stays the account's own; the two can't be merged.
+ */
+async function adoptStores(realHome: string, dir: string): Promise<void> {
+  for (const name of await readdir(dir).catch((): string[] => [])) {
+    if (!name.endsWith(".sqlite") || isPrivateEntry(name)) continue
+    const own = join(dir, name)
+    if (!(await lstat(own).catch(() => null))?.isFile() || existsSync(join(realHome, name))) continue
+    for (const suffix of SQLITE_COMPANIONS)
+      if ((await lstat(own + suffix).catch(() => null))?.isFile()) await rename(own + suffix, join(realHome, name + suffix))
+    await rename(own, join(realHome, name))
+  }
 }
 
 /**
