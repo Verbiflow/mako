@@ -89,6 +89,12 @@ interface AppServer {
 }
 
 const TurnCompleted = z.object({ turn: z.object({ status: z.string(), error: z.object({ message: z.string() }).loose().nullish() }).loose() }).loose()
+const ThreadClosed = z.object({ threadId: z.string() }).loose()
+const RequestInput = z.object({ input: z.array(z.object({ type: z.string().optional(), role: z.string().optional() }).loose()) }).loose()
+const Listening = z.object({ port: z.number() })
+const StoredAuth = z.object({ tokens: z.object({ refresh_token: z.string().optional() }).loose().optional() }).loose()
+/** The made-up access token's own count, which says which refresh it came from. */
+const Issued = z.object({ n: z.number().optional() }).loose()
 
 /** `app-server` as Mako launches it (`CODEX_APP_SERVER_ARGS`), or bare, as builds before Mako set the unload delay did. */
 const LAUNCH = process.env.BARE === "1" ? ["app-server"] : ["app-server", "-c", "thread_unload_delay_secs=0"]
@@ -109,7 +115,7 @@ async function appServer(env: NodeJS.ProcessEnv, cwd: string): Promise<AppServer
         ends.shift()?.({ status: turn?.status ?? "unknown", ...(turn?.error?.message && { error: turn.error.message }) })
       }
       if (message.method === "thread/closed") {
-        const id = z.object({ threadId: z.string() }).loose().safeParse(message.params).data?.threadId
+        const id = ThreadClosed.safeParse(message.params).data?.threadId
         if (id) closes.get(id)?.()
       }
     },
@@ -217,7 +223,7 @@ async function prove(home: "fresh" | "used", hold: "held" | "released"): Promise
       finding.betaTurn = second.status + (second.error ? `: ${second.error}` : "")
       // Beta's own request for its turn: the last that carried the conversation's tools.
       const sent = raw.slice(rawBefore).filter((text) => text.includes("\"tools\"")).at(-1) ?? ""
-      const input = z.object({ input: z.array(z.object({ type: z.string().optional(), role: z.string().optional() }).loose()) }).loose().safeParse(JSON.parse(sent || "{}")).data?.input
+      const input = RequestInput.safeParse(JSON.parse(sent || "{}")).data?.input
       finding.betaInput = input?.map((item) => item.role ? `${item.type ?? "message"}:${item.role}` : item.type ?? "?")
       const bearer = model.bearers.at(-1)
       finding.betaBearer = bearer === alphaBearer ? "alpha's token" : bearer && /acct-beta/.test(Buffer.from(bearer.split(".")[1] ?? "", "base64url").toString()) ? "beta's token" : "another token"
@@ -278,7 +284,7 @@ async function proveRefresh(processes: number): Promise<JsonObject> {
       })())
     })
     await new Promise<void>((resolve) => tokens.listen(0, "127.0.0.1", resolve))
-    const port = z.object({ port: z.number() }).parse(tokens.address()).port
+    const port = Listening.parse(tokens.address()).port
     const before = process.env.HOME
     process.env.HOME = sandbox.home
     const servers: AppServer[] = []
@@ -297,7 +303,7 @@ async function proveRefresh(processes: number): Promise<JsonObject> {
       for (let index = 0; index < processes; index++) servers.push(await appServer(env, sandbox.project))
       const threads = await Promise.all(servers.map(async (server) => Thread.parse(await server.peer.call("thread/start", { cwd: sandbox.project, model: "gpt-5.5", config: codexInteractiveConfig() })).thread.id))
       const turns = await Promise.all(servers.map((server, index) => turn(server, threads[index]!, `Turn ${index + 1}.`)))
-      const stored = z.object({ tokens: z.object({ refresh_token: z.string().optional() }).loose().optional() }).loose().parse(JSON.parse(await readFile(join(env.CODEX_HOME!, "auth.json"), "utf8")))
+      const stored = StoredAuth.parse(JSON.parse(await readFile(join(env.CODEX_HOME!, "auth.json"), "utf8")))
       // A later turn in each, past the refresh: whether the one that lost still runs.
       const after = await Promise.all(servers.map((server, index) => turn(server, threads[index]!, "Again.")))
       return {
@@ -307,7 +313,7 @@ async function proveRefresh(processes: number): Promise<JsonObject> {
         turns: turns.map((end) => end.status + (end.error ? `: ${end.error}` : "")),
         storedRefreshToken: stored.tokens?.refresh_token ?? null,
         laterTurns: after.map((end) => end.status + (end.error ? `: ${end.error}` : "")),
-        bearers: [...new Set(model.bearers.map((bearer) => z.object({ n: z.number().optional() }).loose().safeParse(JSON.parse(Buffer.from(bearer.split(".")[1] ?? "", "base64url").toString() || "{}")).data?.n ?? null))],
+        bearers: [...new Set(model.bearers.map((bearer) => Issued.safeParse(JSON.parse(Buffer.from(bearer.split(".")[1] ?? "", "base64url").toString() || "{}")).data?.n ?? null))],
       }
     } finally {
       for (const server of servers) {
