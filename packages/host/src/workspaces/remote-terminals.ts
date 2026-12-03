@@ -4,7 +4,7 @@ import { localWords } from "@mako/protocol/computer-words"
 import type { EncodedValue } from "../contracts/runtime-value.js"
 import { decodeRuntimeValue, encodeRuntimeValue } from "../contracts/runtime-value.js"
 import { TERMINAL_NOT_ON_MACHINE, TERMINAL_READ_HOLD_MS, type TerminalEvent, type TerminalRead, type TerminalSession, type TerminalSnapshot } from "../contracts/terminal.js"
-import type { ElsewhereFolder } from "../workspaces/elsewhere.js"
+import type { ElsewhereFolder } from "./elsewhere.js"
 
 /**
  * A cloud Thread's shells, as this Mac's windows use them: each runs on the Thread's machine, at its folder there, and

@@ -24,7 +24,7 @@ import { hostSecretStore, secretKeyFile, type SecretKeyHandover } from "./base/h
 import type { CrashReports } from "./base/crash.js"
 import { IdleShutdown, PROFILE_HOST_IDLE_MS, activeHostLeases, removeRuntimeDirectory } from "./base/host-idle.js"
 import type { TerminalClients } from "./terminals/index.js"
-import { TERMINAL_WORK } from "./terminals/reads.js"
+import { TERMINAL_WORK } from "./contracts/terminal.js"
 import type { Core } from "./core.js"
 import type { Control } from "./control/index.js"
 import { runtimeBuild } from "./base/build-identity.js"

@@ -4265,7 +4265,7 @@ panel and viewer over a folder's index, and `scripts/files-ui-shots.mjs` draws t
 A cloud Thread's folder is its machine's, and the desk acts on it there (`workspaces/elsewhere.ts`): its files, Git,
 pull requests and drafted commit messages go to its machine through the conversation's route (`ELSEWHERE_CALLS`), and
 its Pull requests tab's board too when it asks of that folder alone. Its shells run on the machine
-(`terminals/remote.ts`): a shell made for a cloud conversation (`TerminalCreateOptions.conversation`) is known here as
+(`workspaces/remote-terminals.ts`): a shell made for a cloud conversation (`TerminalCreateOptions.conversation`) is known here as
 `cloud~<conversation>~<id>`, so every later call finds its machine whichever Thread is in front, and a window attached
 to one is sent its output as a local shell's, read on the machine one held read at a time (`mako:terminal-read`,
 `terminals/reads.ts`). A read acknowledges what it passed, so a slow link pauses the shell through the daemon's own

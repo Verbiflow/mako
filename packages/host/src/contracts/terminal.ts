@@ -1,3 +1,5 @@
+import type { LifecycleWork } from "./app-lifecycle.js"
+
 export type TerminalSessionStatus = "running" | "exited" | "interrupted"
 
 export interface TerminalSession {
@@ -50,6 +52,9 @@ export type TerminalRead =
   | { kind: "snapshot"; snapshot: TerminalSnapshot }
   | { kind: "output"; session: TerminalSession; output: TerminalChunk[] }
   | { kind: "removed" }
+
+/** A cloud machine's work while the person uses one of its shells (`TerminalReads.active`): it doesn't pause under them. */
+export const TERMINAL_WORK: LifecycleWork = { id: "terminal:in-use", token: "terminal:in-use", title: "A shell in use", provider: "", cwd: "", status: "running", stoppable: false }
 
 /** The longest a read waits on a machine for output before it answers with none. */
 export const TERMINAL_READ_HOLD_MS = 8_000

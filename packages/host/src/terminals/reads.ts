@@ -1,4 +1,3 @@
-import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 import type { TerminalChunk, TerminalEvent, TerminalRead, TerminalSession } from "../contracts/terminal.js"
 import { TERMINAL_READ_HOLD_MS } from "../contracts/terminal.js"
 import type { TerminalDaemonClient } from "./client.js"
@@ -12,8 +11,6 @@ const UNREAD_MS = 2 * 60_000
 /** How recently a read shell's output or a write to it keeps a cloud machine from pausing. */
 export const TERMINAL_ACTIVE_MS = 60_000
 
-/** A cloud machine's work while the person uses one of its shells (`TerminalReads.active`): it doesn't pause under them. */
-export const TERMINAL_WORK: LifecycleWork = { id: "terminal:in-use", token: "terminal:in-use", title: "A shell in use", provider: "", cwd: "", status: "running", stoppable: false }
 
 /** The most output one read answers with (at least one chunk): the next read asks for the rest. */
 const READ_BYTES = 64 * 1024
