@@ -221,10 +221,10 @@ export interface ScriptedRequest {
 export async function scriptedModel(options: ScriptedModelOptions) {
   /** Every request, and whether the script had a step for it. */
   const requests: ScriptedRequest[] = []
-  /** The bearer token each request carried, in order: which sign-in a harness ran on. */
+  /** The bearer token each request carried (a Gemini key, `x-goog-api-key`, for agy), in order: which sign-in a harness ran on. */
   const bearers: string[] = []
   const server = createServer((request, response) => {
-    const bearer = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]
+    const bearer = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1] ?? [request.headers["x-goog-api-key"]].flat()[0]
     if (bearer) bearers.push(bearer)
     if (bearer && options.refuses?.(bearer)) {
       request.resume()

@@ -18,8 +18,6 @@ import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync, lstatSync, readFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { createServer, request as httpRequest } from "node:http"
-import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { createInterface } from "node:readline"
@@ -109,29 +107,16 @@ try {
   await mkdir(home, { recursive: true })
   await mkdir(project, { recursive: true })
 
-  // Every request agy sends the model, with the key it sent it with (`x-goog-api-key`), through a recording proxy.
-  const heard: { key: string; body: string }[] = []
+  // What agy sends the model: each conversation request's body, and every request's key (`x-goog-api-key`, the model's `bearers`).
+  const heard: string[] = []
   const model = await scriptedModel({
-    reply: (body): ScriptedReply => /what was the word/i.test(body) ? { text: `The word was ${WORD}.` } : { reasoning: "The person gave me a word to keep.", text: "Noted." },
+    reply: (body): ScriptedReply => {
+      heard.push(body)
+      return /what was the word/i.test(body) ? { text: `The word was ${WORD}.` } : { reasoning: "The person gave me a word to keep.", text: "Noted." }
+    },
     aside: "A title",
   })
-  const proxy = createServer((incoming, outgoing) => {
-    const chunks: Buffer[] = []
-    incoming.on("data", (chunk: Buffer) => chunks.push(chunk))
-    incoming.on("end", () => {
-      const body = Buffer.concat(chunks)
-      const key = String(incoming.headers["x-goog-api-key"] ?? new URL(incoming.url ?? "/", "http://proxy").searchParams.get("key") ?? "")
-      if (incoming.method === "POST") heard.push({ key, body: body.toString("utf8") })
-      const forward = httpRequest(new URL(incoming.url ?? "/", model.url), { method: incoming.method, headers: incoming.headers }, (answer) => {
-        outgoing.writeHead(answer.statusCode ?? 500, answer.headers)
-        answer.pipe(outgoing)
-      })
-      forward.end(body)
-    })
-  })
-  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve))
-  // SAFETY: a server listening on a TCP port reports an `AddressInfo`.
-  const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
+  const url = model.url
 
   const base: NodeJS.ProcessEnv = {
     PATH: `${dirname(agy)}${delimiter}/usr/bin${delimiter}/bin`, AGY_CLI_DISABLE_AUTO_UPDATE: "true",
@@ -154,8 +139,11 @@ try {
   const A = await standIn(accounts.accountEnv(KEY_ACCOUNT_A, { ...base }))
   const B = await standIn(accounts.accountEnv(KEY_ACCOUNT_B, { ...base }))
   const D = await standIn(accounts.accountEnv("default", { ...base, GEMINI_API_KEY: KEY_D }))
-  const keys = (from: number) => [...new Set(heard.slice(from).map((each) => each.key))]
-  const asks = (from: number) => heard.slice(from).some((each) => each.body.includes(WORD) && /what was the word/i.test(each.body))
+  /** Where each step starts: what the model had heard, and the keys it had been sent, by then. */
+  const mark = () => ({ heard: heard.length, keys: model.bearers.length })
+  const keys = (from: ReturnType<typeof mark>) => [...new Set(model.bearers.slice(from.keys))]
+  const asks = (from: ReturnType<typeof mark>) => heard.slice(from.heard).some((body) => body.includes(WORD) && /what was the word/i.test(body))
+  const start = mark()
 
   // ── 1. Started on A, opened and continued on B.
   const first = await agyAcp(agy, A, project)
@@ -167,18 +155,18 @@ try {
   assert.equal(agyConversationPath(A, sessionId), store(sessionId), "Mako reads A's conversation there")
   assert.equal(agyConversationPath(B, sessionId), store(sessionId), "and B's launch finds it at the same place")
   for (const entry of AGY_SHARED_ENTRIES) assert.ok(lstatSync(join(gemini, agyDataDirectory(A), entry)).isSymbolicLink(), `A's ${entry} is the store's`)
-  assert.deepEqual(keys(0), [KEY_A], "A's turn went with A's key")
-  const beforeB = heard.length
+  assert.deepEqual(keys(start), [KEY_A], "A's turn went with A's key")
+  const beforeB = mark()
   const second = await agyAcp(agy, B, project)
   await second.call("session/load", { sessionId, cwd: project, mcpServers: [] })
   await second.call("session/prompt", { sessionId, prompt: [{ type: "text", text: "What was the word?" }] })
   await second.close()
   assert.deepEqual(keys(beforeB), [KEY_B], "B's turn went with B's key alone")
   assert.ok(asks(beforeB), "B's request carried A's turn: the same conversation went on")
-  console.log(`  1. started on key A, went on under key B: B's ${heard.length - beforeB} model request(s) carried A's turn, each with B's key only`)
+  console.log(`  1. started on key A, went on under key B: B's ${heard.length - beforeB.heard} model request(s) carried A's turn, each with B's key only`)
 
   // ── 2. Again under the default account, on the terminal's key, in Mako's folder for keys.
-  const beforeD = heard.length
+  const beforeD = mark()
   const third = await agyAcp(agy, D, project)
   assert.deepEqual(third.args.slice(-2), ["--app-data-dir", AGY_KEY_DATA])
   await third.call("session/load", { sessionId, cwd: project, mcpServers: [] })
@@ -221,7 +209,6 @@ try {
   assert.ok(refused, "a key with a store of its own can't open another's conversation")
   console.log(`  4. apart, as before: session/load under the other key said "${refused}"`)
 
-  proxy.close()
   await model.close()
   console.log("PASS: Antigravity's accounts share one conversation store, and a conversation goes on under another account")
 } finally {
