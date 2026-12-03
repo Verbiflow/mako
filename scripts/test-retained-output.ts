@@ -2,11 +2,16 @@ import assert from "node:assert/strict"
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { z } from "zod"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { RETAINED, retainText } from "@mako/host/base/retained-output"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
+
+/** A call's content, read for its texts. */
+const Content = z.array(z.looseObject({ text: z.string().optional() }))
+const contentOf = (content: Awaited<ReturnType<Client["callTool"]>>["content"]) => Content.parse(content)
 
 const root = await mkdtemp(join(tmpdir(), "mako-retained-"))
 try {
@@ -78,10 +83,5 @@ try {
   await rm(root, { recursive: true, force: true })
 }
 
-/** A call's content as its texts. */
-function contentOf(content: unknown): { text?: string }[] {
-  assert.ok(Array.isArray(content))
-  return content
-}
 
 console.log("Retained output: a long answer is kept in the Thread's scratch folder once per text, the reply its start and path, on the mako server over HTTP and in-process and the computer server")

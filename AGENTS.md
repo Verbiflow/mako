@@ -3327,7 +3327,7 @@ No answer of Mako's floods an agent's context or meets a harness's own cap on a 
 text past 32,000 characters (`RETAINED`, `base/retained-output.ts`) is kept whole in the Thread's scratch folder
 (`<scratch>/tool-output/<tool>-<digest>.txt`, so a retried call writes the same file), and the reply is its start
 and that path (`retainText`). Every tool of the `mako` server, over HTTP and in-process, and the `computer` server's
-`js` go through it (`retainCallText` in `conversation-mcp.ts`, the folder the conversation launched with); a
+`js` go through it (`retainedContent` in `conversation-mcp.ts`, the folder the conversation launched with); a
 conversation with no scratch folder hears that the rest wasn't kept. A run's output keeps its own budget and
 excerpt (its errors with their lines around and its end, `presentOutput`) and points at the log it already has
 (`retainedReply`). `scripts/test-retained-output.ts` holds both servers and both transports.

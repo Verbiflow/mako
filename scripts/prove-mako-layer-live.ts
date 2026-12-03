@@ -9,8 +9,8 @@ import "./lib/scratch-git.mjs"
 //
 //   npx tsgo -b packages/host && npm run harness:layer -- [harness ...] [--evidence <file>]
 //
-// It runs the builds the host would find; a scratch build is chosen as Mako's own selectors choose one
-// (`CODEX_EXECUTABLE`, `OPENCODE_BIN_PATH`, `DEVIN_CLI_PATH`, or first on `PATH` for Grok and agy).
+// It runs Mako's own pinned build of each harness (`scripts/lib/pinned-proof.ts`), downloaded into a scratch home and
+// sha256-checked, or kept from an earlier run in the folder `MAKO_PROOF_BUILDS` names, and never this Mac's installs.
 // `MAKO_LAYER_KEEP=<dir>` keeps each model request and the driver's events there.
 //
 // What reaches the model is checked against what each harness declares (`LayerCapabilities`): Mako's blocks must be
@@ -41,6 +41,7 @@ import { sandboxed, type Sandbox } from "./harness-sandbox.ts"
 import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
+import { pinnedProof } from "./lib/pinned-proof.ts"
 
 const args = process.argv.slice(2)
 const evidenceAt = args.indexOf("--evidence")
@@ -48,6 +49,8 @@ const evidence = evidenceAt === -1 ? undefined : args[evidenceAt + 1]
 const named = args.filter((arg, index) => !arg.startsWith("--") && (evidenceAt === -1 || index !== evidenceAt + 1))
 const HARNESSES = ["claude", "codex", "grok", "opencode", "antigravity", "devin"] as const
 const harnesses = named.length ? named : [...HARNESSES]
+// Mako's own builds of each, never this Mac's installs.
+const pinned = await pinnedProof(harnesses)
 
 /** Harnesses whose hooks post to the conversation server, and the calls that show each hook: a refusal, a note, a held write. */
 const HOOKED = new Map<string, { denied: NonNullable<ScriptedReply["call"]>; noted: NonNullable<ScriptedReply["call"]> }>([
@@ -96,6 +99,8 @@ interface Hooked {
 
 interface Run {
   harness: string
+  /** Mako's build it ran, from the proof's own folder. */
+  build?: string
   hooks?: Hooked
   /** The model's first conversation request, whole, as text. */
   first?: string
@@ -169,7 +174,7 @@ const hookedDrivers = sealedDrivers([installAntigravity], { writeHolds: holds })
 const runs: Run[] = []
 
 async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandbox): Promise<Run> {
-  const run: Run = { harness, probeCalled: 0, env: {}, failures: [] }
+  const run: Run = { harness, ...pinned.builds[harness] && { build: pinned.builds[harness].version }, probeCalled: 0, env: {}, failures: [] }
   const shellCommand = `env > ${ENV_FILE}`
   const hooked = HOOKED.get(harness)
   // A hooked harness's writing shell comes first, so the probe after it isn't the call its checkpoint holds.
@@ -186,7 +191,7 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     if (call) return { call }
     return { text: hooked && body.includes(FIN_ASK) ? "Reported." : "Done." }
   }
-  const env: NodeJS.ProcessEnv = { ...sandbox.env }
+  const env: NodeJS.ProcessEnv = { ...sandbox.env, ...pinned.env }
   let close: () => Promise<void>
   if (harness === "antigravity") {
     // Gemini's wire, as agy asks it: a title request carries no tools and gets the aside; the conversation's take steps.
@@ -329,10 +334,11 @@ try {
     const run = await sandboxed("mako-layer", harness, (sandbox) => prove(harness, driver, sandbox))
     runs.push(run)
     const hooks = run.hooks && `; hooks: refused ${run.hooks.denied}, noted ${run.hooks.noted}, write held ${run.hooks.heldMs} ms then ran ${run.hooks.ranAfter}, Fin asked ${run.hooks.asked}x (${run.hooks.heard.join(", ")})`
-    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness}: probe called ${run.probeCalled}x, its long answer kept ${run.retained ? "in scratch" : "nowhere"}${hooks ?? ""}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
+    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} ${run.build ?? "(no pinned build)"}: probe called ${run.probeCalled}x, its long answer kept ${run.retained ? "in scratch" : "nowhere"}${hooks ?? ""}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
   }
 } finally {
   await tools.close?.()
+  await pinned.remove()
   for (const driver of [...drivers.values(), ...hookedDrivers.values()]) await driver.stop?.()
 }
 if (evidence) await writeFile(evidence, JSON.stringify(runs.map(({ first, ...run }) => ({ ...run, firstBytes: first?.length })), null, 1))

@@ -211,8 +211,7 @@ export async function startConversationMcp(
             try {
               const answer = await control(scope.bindingId, operation, AbortSignal.any([signal, disconnected.signal]),
                 stepped && ((steps) => stepped(scope.conversationId, steps)))
-              await retainCallText(answer, outputs?.(scope.conversationId), operation.method)
-              return answer
+              return await retainedAnswer(answer, outputs?.(scope.conversationId), operation.method)
             } finally {
               stepped?.(scope.conversationId, null)
             }
@@ -303,26 +302,36 @@ export async function startConversationMcp(
   }
 }
 
-const TextContent = z.looseObject({ type: z.literal("text"), text: z.string() })
+/** A tools/call result's content as JSON, and one text in it. */
+const CallContent = z.object({ content: z.array(z.json()) })
+const CallAnswer = CallContent.catchall(z.json())
+const TextContent = z.object({ type: z.literal("text"), text: z.string() }).catchall(z.json())
 const ToolCall = z.object({ method: z.literal("tools/call"), params: z.object({ name: z.string() }) })
 
 /**
- * Each text of a tools/call result past `RETAINED` (32,000 characters), kept whole in `folder` and replaced in the
- * result by its start and the file's path (`retainText`), so no answer of Mako's floods an agent's context or meets a
- * harness's own cap on a tool result, which cuts blindly.
+ * A tools/call result's content with each text past `RETAINED` (32,000 characters) kept whole in `folder` and replaced
+ * by its start and the file's path (`retainText`), so no answer of Mako's floods an agent's context or meets a
+ * harness's own cap on a tool result, which cuts blindly. Undefined when every text fits.
  */
-export async function retainCallText(result: unknown, folder: string | undefined, tool: string): Promise<void> {
-  if (typeof result !== "object" || result === null || !("content" in result) || !Array.isArray(result.content)) return
-  const content: unknown[] = result.content
-  await Promise.all(content.map(async (item, index) => {
-    const text = TextContent.safeParse(item)
-    if (text.success && !fitsReply(text.data.text)) content[index] = { ...text.data, text: await retainText(text.data.text, folder, tool) }
+async function retainedContent(content: readonly JsonValue[], folder: string | undefined, tool: string): Promise<JsonValue[] | undefined> {
+  const texts = content.map((block) => TextContent.safeParse(block).data)
+  if (texts.every((text) => text === undefined || fitsReply(text.text))) return undefined
+  return Promise.all(content.map(async (block, index) => {
+    const text = texts[index]
+    return text && !fitsReply(text.text) ? { ...text, text: await retainText(text.text, folder, tool) } : block
   }))
 }
 
+/** A computer call's answer with its long texts kept (`retainedContent`). */
+export async function retainedAnswer(answer: JsonValue, folder: string | undefined, tool: string): Promise<JsonValue> {
+  const parsed = CallAnswer.safeParse(answer)
+  const content = parsed.success ? await retainedContent(parsed.data.content, folder, tool) : undefined
+  return parsed.success && content ? { ...parsed.data, content } : answer
+}
+
 /**
- * Has every tool `server` answers keep a text past `RETAINED` in `folder()` (`retainCallText`). Call before registering
- * any tool, as `compactToolLists`: the server installs its tools/call handler with its first tool.
+ * Has every tool `server` answers keep a text past `RETAINED` in `folder()` (`retainedContent`). Call before
+ * registering any tool, as `compactToolLists`: the server installs its tools/call handler with its first tool.
  */
 function retainToolResults(server: McpServer, folder: () => string | undefined): void {
   const inner = server.server
@@ -331,8 +340,9 @@ function retainToolResults(server: McpServer, folder: () => string | undefined):
     set(schema, async (request, extra) => {
       const result = await handler(request, extra)
       const call = ToolCall.safeParse(request)
-      if (call.success) await retainCallText(result, folder(), call.data.params.name)
-      return result
+      const answer = call.success ? CallContent.safeParse(result) : undefined
+      const content = answer?.success && call.success ? await retainedContent(answer.data.content, folder(), call.data.params.name) : undefined
+      return content ? Object.assign(result, { content }) : result
     })
 }
 
