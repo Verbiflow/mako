@@ -24,8 +24,9 @@ try {
   await throughDiscovery()
   await keptBetweenHosts()
   await startWaitsForItsOwnHarness()
+  await scopedByTheirFiles()
   console.log(
-    "MCP CLI listings: reused until an input or the CLI changes, shared while in flight, failures not kept, refreshed in the background when old, once no start waits; kept on disk between hosts with their stamps, in a file other builds share; a start has another harness's servers as kept for its folder or for a sibling worktree that reads the same, and waits for that CLI only with neither"
+    "MCP CLI listings: scoped by the file that declares each server (the person's own, a project's, or neither), reused until an input or the CLI changes, shared while in flight, failures not kept, refreshed in the background when old, once no start waits; kept on disk between hosts with their stamps, in a file other builds share; a start has another harness's servers as kept for its folder or for a sibling worktree that reads the same, and waits for that CLI only with neither"
   )
 } finally {
   await rm(root, { recursive: true, force: true })
@@ -240,9 +241,19 @@ async function keptBetweenHosts() {
     await writeFile(file, "{torn")
     const store = mcpListingStore(file)
     assert.equal((await store.load()).size, 0)
-    await store.save(new Map([["a", { stamp: "s1", listing: "one", listedAt: 1 }]]))
-    await mcpListingStore(file).save(new Map([["a", { stamp: "s0", listing: "older", listedAt: 0 }], ["b", { stamp: "s2", listing: "two", listedAt: 2 }]]))
-    assert.deepEqual([...(await store.load())].sort(), [["a", { stamp: "s1", listing: "one", listedAt: 1 }], ["b", { stamp: "s2", listing: "two", listedAt: 2 }]])
+    const listing = (text: string) => ({ listing: text, user: ["mine"], workspace: [] })
+    await store.save(new Map([["a", { stamp: "s1", listing: listing("one"), listedAt: 1 }]]))
+    await mcpListingStore(file).save(new Map([["a", { stamp: "s0", listing: listing("older"), listedAt: 0 }], ["b", { stamp: "s2", listing: listing("two"), listedAt: 2 }]]))
+    assert.deepEqual([...(await store.load())].sort(), [["a", { stamp: "s1", listing: listing("one"), listedAt: 1 }], ["b", { stamp: "s2", listing: listing("two"), listedAt: 2 }]])
+
+    // An older build rewrites an entry with its new listing and keeps the scopes it doesn't name: they are of another
+    // stamp, so this build lists again rather than read the new listing with the old scopes. One with none, as every
+    // entry before scopes, the same.
+    const older = JSON.parse(await readFile(file, "utf8"))
+    older.listings.a = { ...older.listings.a, stamp: "s3", listing: "rewritten" }
+    delete older.listings.b.declared
+    await writeFile(file, JSON.stringify(older))
+    assert.deepEqual([...(await mcpListingStore(file).load())], [], "a listing whose scopes aren't of its stamp isn't kept")
   } finally {
     if (previousPath === undefined) delete process.env.PATH
     else process.env.PATH = previousPath
@@ -339,6 +350,47 @@ async function startWaitsForItsOwnHarness() {
     assert.deepEqual(await names(repo), ["again", "settings"], "a listing for no start waits for all of them")
   } finally {
     release()
+    if (previousPath === undefined) delete process.env.PATH
+    else process.env.PATH = previousPath
+  }
+}
+
+/**
+ * A CLI's listing says nothing of where a server is declared, and Codex's and Grok's were all `effective`, so none of
+ * them followed the account. With `declared`, a server only the person's own TOML declares is user scope, one a
+ * project's declares (which wins over the person's, as the harness reads them) is workspace, and one neither declares
+ * (Grok also lists Claude's and Cursor's) stays effective. Editing either file reads them again with the listing.
+ */
+async function scopedByTheirFiles() {
+  const home = join(root, "scoped-home")
+  const project = join(root, "scoped-project")
+  await mkdir(home, { recursive: true })
+  await mkdir(join(project, ".fixture"), { recursive: true })
+  const user = join(home, "config.toml")
+  const local = join(project, ".fixture", "config.toml")
+  const listing = join(root, "scoped-listing.json")
+  const count = join(root, "scoped-runs.log")
+  await writeFile(user, '[mcp_servers.mine]\ncommand = "mine"\n\n[mcp_servers.shadowed]\ncommand = "shadowed"\n')
+  await writeFile(local, '[mcp_servers.shadowed]\ncommand = "project"\n\n[mcp_servers.ours]\ncommand = "ours"\n')
+  const servers = (...names: string[]) => JSON.stringify({ mcpServers: Object.fromEntries(names.map((name) => [name, { command: name }])) })
+  await writeFile(listing, servers("mine", "shadowed", "ours", "imported"))
+  await fixtureCli("scoped-cli", listing, count)
+  const source: ProviderMcpSource = {
+    ...fixtureSource("scoped-fixture", "scoped-cli", listing),
+    cliList: { declared: { table: "mcp_servers", user: () => user }, inputs: () => [user, local, listing] },
+  }
+  const registry = mcpRegistry({ ...toolHarnesses(providerHost), mcpSources: { get: (provider) => provider === source.provider ? source : undefined, list: () => [source] } })
+  const scopes = async () => Object.fromEntries((await registry.discover(project, source.provider)).servers.map((server) => [server.name, server.origins.map((origin) => origin.scope).join()]))
+  const previousPath = process.env.PATH
+  process.env.PATH = `${root}${delimiter}${previousPath ?? ""}`
+  try {
+    assert.deepEqual(await scopes(), { mine: "user", shadowed: "workspace", ours: "workspace", imported: "effective" })
+    await writeFile(local, '[mcp_servers.ours]\ncommand = "ours"\n')
+    assert.deepEqual(await scopes(), { mine: "user", shadowed: "user", ours: "workspace", imported: "effective" }, "a project that stops declaring a server leaves it the person's")
+    await writeFile(user, "not = [valid")
+    assert.deepEqual(await scopes(), { mine: "effective", shadowed: "effective", ours: "workspace", imported: "effective" }, "a file that can't be read declares nothing")
+    assert.equal(await ranTimes(count), 3, "each edit lists again, once")
+  } finally {
     if (previousPath === undefined) delete process.env.PATH
     else process.env.PATH = previousPath
   }

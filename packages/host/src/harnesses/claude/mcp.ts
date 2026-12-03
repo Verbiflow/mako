@@ -1,13 +1,15 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import type { ProviderMcpSource } from "../../tools/index.js"
+import { claudeRuntime } from "./runtime.js"
 
 export const claudeMcpSource: ProviderMcpSource = {
   provider: "claude",
   // A claude.ai connector is signed in on claude.ai, where the account keeps it; Claude Code names it "claude.ai <name>".
   login: (server) => (server.startsWith("claude.ai ") ? { kind: "page", url: "https://claude.ai/settings/connectors" } : undefined),
   readFormat: "named-map",
-  command: () => "claude",
+  // The build sessions run (the Agent SDK's, else Mako's copy), never the person's install in a host.
+  command: (env) => claudeRuntime(env)?.executable ?? null,
   // Claude Code keeps `.claude.json` inside CLAUDE_CONFIG_DIR, which Mako sets
   // only for an account it keeps; the default account's folder is ~/.claude
   // and its `.claude.json` sits beside that folder, in the home.
