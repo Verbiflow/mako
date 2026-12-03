@@ -1229,7 +1229,7 @@ export function createClaudeSdkDriver(
     // `summary` answers from the last response's usage without a token-count request per category.
     attachments: {
       images: { kind: "inline", via: "A base64 `image` block of a PNG, JPEG, GIF or WebP under 20 MB, read from the staged file (`claudeInputContent`)." },
-      files: { kind: "text", via: "The staged file's name, type and path, appended to the prompt's words." },
+      files: { kind: "text", via: "The staged file's name, type and path, appended to the prompt's words; its folder's reads allowed at launch (`Read(//<folder>/**)`), so its model reads it unasked." },
     },
     contextBreakdown: { kind: "itemized", via: "The Agent SDK's `getContextUsage`, by category.", async read(id) {
       const { query } = requireLive(id)

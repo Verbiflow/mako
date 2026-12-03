@@ -34,6 +34,11 @@ export interface AcpLaunchOptions {
   appPath: string
   /** Mako's data folder, for a launch that keeps files of Mako's own there. */
   dataRoot?: string
+  /**
+   * The folder Mako stages a prompt's attachments in (`stagedAttachmentsFolder`), outside the project: a source whose
+   * agent asks before it reads outside its folders grants reads of this folder alone, its harness's own way.
+   */
+  attachments?: string
   execPath: string
   resume?: string
   nativePath?: string
@@ -240,6 +245,12 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
    * prompt's words instead (`acpPromptBlocks`).
    */
   linksRead?: { reads: "text"; verified: string }
+  /**
+   * For an agent that asks before reading outside its folders and takes no rule for a folder at launch: Mako answers
+   * its read of a file it staged for the prompt (`stagedReadOption`), each of the call's locations in that folder, so
+   * the person isn't asked for a file they attached. `verified` is the run that showed the ask.
+   */
+  stagedReads?: { verified: string }
   /** Provider evidence of background commands, and how Stop ends them. Required when Stop ends background work. */
   observeBackground?(): AcpBackgroundObserver
   /**

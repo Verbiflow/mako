@@ -9,11 +9,19 @@ import { CLAUDE_FIN_AGENT, CLAUDE_FIN_DEFINITION } from "./routing.js"
 import { ClaudeModeSchema, ClaudeTuningSchema } from "./input.js"
 import { claudeRuntime } from "./runtime.js"
 import type { ProviderLaunchTrace } from "../provider-launch.js"
+import { ruleFolder } from "../../base/host-environment.js"
 
+/**
+ * `attachments`: where Mako stages a prompt's files (`stagedAttachmentsFolder`), outside the project, where Claude Code
+ * asks before every read at Ask (checked on 2.1.334 against the scripted model: `attached-read`). A read rule for that
+ * folder alone, `Read(//<folder>/**)`, lets it read them unasked; it grants no edit, and the person's own deny and
+ * ask rules still win over it.
+ */
 export async function claudeSdkOptions(
   cwd: string,
   input: Omit<AdmittedStartOptions, "emit" | "observeUsage" | "trace">,
-  trace: ProviderLaunchTrace
+  trace: ProviderLaunchTrace,
+  attachments?: string
 ): Promise<ClaudeSdkConfiguration> {
   const { env, account } = input.accountLaunch
   applyLayerEnvironment(env, input)
@@ -63,6 +71,7 @@ export async function claudeSdkOptions(
   if (inProcess && tools?.makoUrl)
     mcpServers[MAKO_THREAD_SERVER] = { type: "sdk", name: MAKO_THREAD_SERVER, instance: await inProcess(), timeout: MAKO_TOOL_TIMEOUT_MS }
   const appended = layer.append
+  const staged = ruleFolder(attachments)
   return { account, options: {
     cwd,
     env,
@@ -80,6 +89,7 @@ export async function claudeSdkOptions(
     // setPermissionMode is accepted; the mode itself stays explicit.
     permissionMode: initialMode.success ? initialMode.data : undefined,
     allowDangerouslySkipPermissions: true,
+    ...staged?.startsWith("/") && { allowedTools: [`Read(/${staged}/**)`] },
     // Mako credits itself on agents' commits and pull requests (`git/commit-attribution.ts`), so Claude Code adds no
     // `Co-Authored-By: Claude`, "Generated with Claude Code" or session link of its own, whatever the person's own
     // settings say: flag settings rank above theirs. The object form, and `includeCoAuthoredBy`, are what a configured
