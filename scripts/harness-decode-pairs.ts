@@ -1379,6 +1379,8 @@ async function versionOf(command: string): Promise<string> {
 const Permission = z.object({ options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
 /** A prompt's reply as Mako's client records it. */
 const PromptResult = z.record(z.string(), z.json())
+/** What an agent observer read of a child's spend, as Mako's ACP client records it (`AcpObservedRecord`). */
+const ObservedSpend = z.object({ observed: z.literal("spent"), tokens: z.record(z.string(), z.number()) })
 const PromptReply = z.object({ stopReason: z.enum(["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"]) })
 const AcpInitialized = z.object({
   agentCapabilities: z.object({
@@ -1543,7 +1545,7 @@ async function acpSession(
       publish: (agent) => agentsSeen.set(agent.nativeId, agent),
       spent: (tokens) => {
         spentAt = Date.now()
-        messages.push(z.record(z.string(), z.json()).parse(JSON.parse(JSON.stringify({ observed: "spent", tokens }))))
+        messages.push(ObservedSpend.parse({ observed: "spent", tokens }))
       },
     })
   }
