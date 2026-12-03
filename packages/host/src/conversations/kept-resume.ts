@@ -57,6 +57,24 @@ function imported(writers: SessionWriters | null, installed: InstalledRuntime): 
   return line !== undefined && installed.lines?.[line]?.reader !== undefined
 }
 
+/**
+ * Whether the build that resumes here is Mako's own (`docs/pinned-harness-builds.md`): its copy of the release's pinned
+ * build, or the SDK build it bundles. A session another build wrote outside its measured span (the person's newer CLI
+ * in a terminal) then goes on from Mako's transcript instead of a native resume it may not read; nothing updates
+ * Mako's build but Mako's next release.
+ */
+function makosOwn(installed: InstalledRuntime): boolean {
+  return installed.offer.kind === "owner" && installed.offer.owner === "Mako"
+}
+
+/** Why a session whose native file is still here can't be resumed natively by Mako's own build, or null when it can. */
+function newerThanOwn(writers: SessionWriters | null, installed: InstalledRuntime): OutdatedRuntime | null {
+  if (!makosOwn(installed)) return null
+  // Only a writer known to be newer than the build, outside its span: one nothing names resumes as it always did.
+  const gate = restoreGate(writers, installedReading(installed))
+  return gate.kind === "older" ? outdatedOf(gate) : null
+}
+
 /** The verdict for records the installed runtime may not read: the conversation goes on from its transcript, with the update offer. */
 function outdatedVerdict(binding: ProviderBinding, label: string, installed: InstalledRuntime, refused: OutdatedRuntime, what: string): ResumeVerdict {
   const outdated: OutdatedRestore = { harness: binding.provider, ...refused, offer: installed.offer }
@@ -93,7 +111,9 @@ export function restoringResume(deps: KeptResumeDeps): (binding: ProviderBinding
       const writers = deps.writers(ref.path)
       const installed = deps.installed(binding.provider)
       const refused = imported(writers, installed) ? outdatedOf(restoreGate(writers, installedReading(installed))) : null
-      return refused ? outdatedVerdict(binding, deps.label(binding.provider), installed, refused, "a session's records may be newer than what imports them here, so they weren't imported") : deps.assess(binding)
+      if (refused) return outdatedVerdict(binding, deps.label(binding.provider), installed, refused, "a session's records may be newer than what imports them here, so they weren't imported")
+      const newer = newerThanOwn(writers, installed)
+      return newer ? outdatedVerdict(binding, deps.label(binding.provider), installed, newer, "a session another build wrote is newer than Mako's own, so it goes on from Mako's transcript") : deps.assess(binding)
     }
     const before = await deps.assess(binding)
     if (before.kind !== "unavailable") return before
@@ -135,5 +155,8 @@ export function restoringResume(deps: KeptResumeDeps): (binding: ProviderBinding
 export function restorePlan(ref: ThreadRef | undefined, writers: SessionWriters | null, installed: InstalledRuntime): RestorePlan {
   if (!ref || (!keptByRecords(ref) && !imported(writers, installed))) return { kind: "none" }
   const refused = outdatedOf(restoreGate(writers, installedReading(installed)))
+  // Mako's own build moves only with Mako: nothing here updates it, so nothing is offered before the reply, which goes on
+  // from the transcript and says so in the Thread (`CarriedLine`).
+  if (refused && makosOwn(installed) && refused.line === undefined) return { kind: "none" }
   return refused ? { kind: "update", outdated: { harness: ref.harness, ...refused, offer: installed.offer } } : { kind: "native" }
 }

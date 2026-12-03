@@ -2951,7 +2951,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     workspaceSettled: () => machineWorkspace.settled(),
     // On a slot, a lost machine's save names the clone of the slot that ran it.
     ...(process.env.MAKO_MACHINE_SLOT === "1" && { savedFolder: (folder: string) => sameClone(folder, workspaceClients.homePath()) }),
-    receive: (link, sessions, installed) => catalog.receiveRecords(link, sessions, installed),
+    receive: (link, sessions, installed) => catalog.receiveRecords(link, sessions, installed, { keepOutdated: true }),
     stage: (link, sessions) => catalog.stageRecords(link, sessions),
     installed: (harness) => installedReading(harnesses.updates.restoreRuntime(harness)),
     open: async (session) => {

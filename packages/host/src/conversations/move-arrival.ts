@@ -85,7 +85,11 @@ export type MoveArrival = {
   start?: MoveCheckpoint
   /** What the carry brought, when there was one: its other repositories, the outside files placed and those that couldn't be. */
   carried?: { repositories: number; outside: number; failed: string[]; history: boolean }
-  sessions: Array<{ harness: string; nativeId: string; restored: "restored" | "present"; path: string; opened?: { ms: number } }>
+  /**
+   * `transcript`: the build here may not read what wrote it, so its records stay kept and it goes on from Mako's
+   * transcript at its next message, unopened until then (`restoringResume`).
+   */
+  sessions: Array<{ harness: string; nativeId: string; restored: "restored" | "present" | "transcript"; path: string; opened?: { ms: number } }>
   ms: number
   /** How long each part took, in ms: the checkout's read, apply or verify, and the records. */
   parts?: Record<string, number>
@@ -400,7 +404,11 @@ export async function openArrivedSessions(
   for (const each of received) {
     const restored = each.restored
     if (restored.kind === "restored" || restored.kind === "present") sessions.push({ harness: each.harness, nativeId: each.nativeId, restored: restored.kind, path: restored.path })
-    else if (restored.kind === "outdated") throw new Error(`${each.harness} here is older than the version that wrote this session, so it can't resume it.`)
+    else if (restored.kind === "outdated") {
+      // Never refused for its version: it goes on from Mako's transcript here, saying what moved without its detail.
+      hostLog("moves", "an arriving session another build wrote goes on from Mako's transcript", { harness: each.harness, nativeId: each.nativeId, wrote: restored.wrote?.version ?? null, installed: restored.installed })
+      sessions.push({ harness: each.harness, nativeId: each.nativeId, restored: "transcript", path: "" })
+    }
     else if (restored.kind === "forked") throw new Error(`${each.harness} here already held another copy of this session.`)
     else throw new Error(restored.reason)
   }
@@ -412,6 +420,7 @@ export async function openArrivedSessions(
     if (!session.open) continue
     const at = sessions.find((each) => each.harness === session.harness && each.nativeId === session.nativeId)
     if (!at) throw new Error(`${session.harness}'s session ${session.nativeId} wasn't written here.`)
+    if (at.restored === "transcript") continue
     const opening = performance.now()
     try {
       const { cwd, ...open } = session.open
