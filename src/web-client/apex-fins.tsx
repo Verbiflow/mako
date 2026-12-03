@@ -1,10 +1,11 @@
 import { use, useState } from "react"
-import { APEX_WORD, finsWord } from "@mako/host/contracts/agents"
+import { finsWord } from "@mako/host/contracts/agents"
 import { XIcon } from "lucide-react"
 import { LiveMark } from "@/components/ui/live-mark"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { useAcp } from "@/state/acp"
-import { unaddress, useAddressee, useThreadChildren, useThreadRollup } from "@/state/apex-fins"
+import { unaddress, useAddressee, useThreadChildren } from "@/state/apex-fins"
+import { useLeadsFins } from "@/state/fin-pips"
 import { AgentsSheet } from "./agents"
 import { FinOfApexContext } from "./fin-of-apex"
 import { WebHarnessIcon } from "./harness-icon"
@@ -17,18 +18,18 @@ export function FinOfApexNote({ conversation }: { conversation: string }) {
   const apex = use(FinOfApexContext)
   const thread = useAcp((state) => state.conversations[conversation]?.threadId)
   const title = useAcp((state) => state.conversations[conversation]?.title)
-  const isApex = useThreadRollup(apex ? undefined : thread).total > 0
+  const leads = useLeadsFins(apex ? undefined : thread)
   const addressee = useAddressee((state) => (apex ? undefined : state.to[conversation]))
-  if (!apex && !isApex) return null
+  if (!apex && !leads) return null
   if (addressee)
     return (
       <div data-child-note="direct" data-addressee={addressee.name} className="mx-auto flex w-full max-w-content min-w-0 items-center gap-1.5 px-4 pt-2 text-label text-faint">
-        <span title={`Straight to ${addressee.title}; ${title ?? `its ${APEX_WORD}`} sees what you said`} className="flex h-7 min-w-0 shrink items-center gap-1.5 bg-raised pr-0.5 pl-2.5 text-label text-foreground">
+        <span title={`Straight to ${addressee.title}; ${title ?? "the Thread that started it"} sees what you said`} className="flex h-7 min-w-0 shrink items-center gap-1.5 bg-raised pr-0.5 pl-2.5 text-label text-foreground">
           <LiveMark kind="fin" state="idle" size={16} cut="var(--raised)" className="live-mark-still">
             <WebHarnessIcon harness={addressee.provider} />
           </LiveMark>
           <span className="min-w-0 truncate">To {addressee.title}</span>
-          <button type="button" aria-label={`Write to ${title ?? `the ${APEX_WORD}`} instead`} onClick={() => unaddress(conversation)} className="pressable flex size-6 shrink-0 items-center justify-center text-faint">
+          <button type="button" aria-label={`Write to ${title ?? "the Thread that started it"} instead`} onClick={() => unaddress(conversation)} className="pressable flex size-6 shrink-0 items-center justify-center text-faint">
             <XIcon className="size-3" />
           </button>
         </span>

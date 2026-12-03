@@ -5,7 +5,8 @@ import { useApexOffer } from "@/state/apex-belonging"
 import { FinOfApexNote } from "./apex-fins"
 import { FinAskCard, LimitContinueCard } from "./fin-ask"
 import { FinsNeedYou } from "@/components/composer/fin-asks"
-import { sendDirect, useAddressee, useThreadAsks, useThreadRollup } from "@/state/apex-fins"
+import { sendDirect, useAddressee, useThreadAsks } from "@/state/apex-fins"
+import { useLeadsFins } from "@/state/fin-pips"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 import { FIN_WORD } from "@mako/host/contracts/agents"
 import { useShiverCardVisible } from "@/state/shiver-card-view"
@@ -124,11 +125,11 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   const [sure, setSure] = useState(false)
   const asksFirst = elsewhere && !sure ? elsewhere : undefined
   const addressee = useAddressee((state) => state.to[conversation])
-  const isApex = useThreadRollup(threadId).total > 0
+  const leads = useLeadsFins(threadId)
   // "Part of <Apex>": the Thread's Mac's word on where it belongs, one tap to file it there.
   // A terminal's session this page hasn't read yet names its Thread only on its row.
   const listedThread = useAccountList((state) => state.rows.find((row) => row.conversation === conversation)?.thread)
-  const partOf = useApexOffer(isApex ? undefined : (threadId ?? listedThread))
+  const partOf = useApexOffer(leads ? undefined : (threadId ?? listedThread))
   const send = async (text: string, attachments: PromptAttachment[], id: string): Promise<boolean> => {
     // A question waiting: the words are its answer, not a message.
     if ((ask?.kind === "question" || typedFin) && attachments.length === 0 && typed.current?.(text)) return true
@@ -156,7 +157,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   const waits = useReadingCopy() !== null
   // Where the line over the field names the Session, the placeholder doesn't say its harness again.
   const whom = sendsTo ? "" : ` ${harness}`
-  const placeholder = ask?.kind === "question" || typedFin ? "Tap an answer above, or type your own" : addressee ? `Message ${addressee.title}` : waits ? WAITING_PLACEHOLDER : running ? (steering.canSteer && steerByDefault ? `Steer${whom}` : `Queue${sendsTo ? "" : ` for ${harness}`}`) : isApex ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
+  const placeholder = ask?.kind === "question" || typedFin ? "Tap an answer above, or type your own" : addressee ? `Message ${addressee.title}` : waits ? WAITING_PLACEHOLDER : running ? (steering.canSteer && steerByDefault ? `Steer${whom}` : `Queue${sendsTo ? "" : ` for ${harness}`}`) : leads ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
   return (
     <div className="web-dock shrink-0" data-asking={ask ? ask.kind : fin ? "fin" : undefined}>
       <div aria-hidden className="web-dock-fade" />

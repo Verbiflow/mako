@@ -15,7 +15,7 @@ import { pullWakeWords } from "@mako/host/contracts/pull-waits"
 import { turnWaitWords } from "@mako/host/contracts/turn-waits"
 import { APEX_NOTE_PREFIX, apexNoteLine } from "@mako/host/contracts/apexes"
 import { agentWords, YOUR_APEX, YOUR_FINS, type AgentWords } from "@mako/host/contracts/children"
-import { APEX_WORD, FIN_WORD } from "@mako/host/contracts/agents"
+import { FIN_WORD } from "@mako/host/contracts/agents"
 import { foldedParts } from "@mako/host/contracts/live-conversations"
 
 export { continueTurnPrompt }
@@ -202,7 +202,7 @@ export function queuedNotThePerson(text: string): string | undefined {
   const agent = agentWords(text)
   if (!agent) return undefined
   if (agent.reports?.length) return `Reports from ${agent.reports.length} ${FIN_WORD}${agent.reports.length === 1 ? "" : "s"}`
-  const from = agent.from === YOUR_APEX ? `the ${APEX_WORD}` : agent.from === YOUR_FINS ? `the ${FIN_WORD}s` : agent.from
+  const from = agent.from === YOUR_APEX ? "the Thread that started it" : agent.from === YOUR_FINS ? `the ${FIN_WORD}s` : agent.from
   const line = agent.body.split("\n").find((each) => each.trim())?.trim().replace(/:$/, "")
   return line ? `From ${from}: ${line}` : `From ${from}`
 }
