@@ -155,7 +155,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Fork | Forking a conversation at any answer. | `live.fork` | session flows `fork`, `steered-fork` | proven | proven | proven | proven | proven | proven | declared |
 | Rewind | Files put back as they were before a turn. | `features.fileRewind` | `scripts/test-native-rewind.ts`; decode pairs `rewound-turn` | proven | proven | proven | proven | proven | proven | proven |
 | Images | An image attached to a prompt, seen by the model. | `live.attachments.images` | session flows `image`; decode pairs `image-prompt` | proven | proven | proven | proven | proven | proven | proven |
-| Files | Any other file attached to a prompt. | `live.attachments.files` | session flows (attachments) | declared | declared | declared | declared | declared | declared | declared |
+| Files | Any other file attached to a prompt. | `live.attachments.files` | session flows `files`; decode pairs `file-prompt`; where the model is a service's own, `test-attachment-pipeline.ts` (what Mako hands the SDK or CLI) | proven | proven | proven | proven | proven | proven | proven |
 
 ### Records and versions
 

@@ -607,6 +607,7 @@ try {
           effects: [{ kind: "read", path: "/projects/current-root/pkg/README.md" }],
           output: "current tool output",
           status: "completed",
+          toolKind: "read",
         },
         { type: "text", text: "current answer" },
       ],
@@ -824,6 +825,7 @@ try {
     effects: [{ kind: "command", command: "sleep 45", cwd: "/projects/current-root/pkg" }],
     status: "canceled",
     canceled: true,
+    toolKind: "execute",
   }, "a call the user stopped reads as cancelled, not failed, and still reports the command it started")
   assert.deepEqual(replacedTool, {
     type: "tool",
@@ -835,6 +837,7 @@ try {
     output: "read failed",
     status: "failed",
     error: true,
+    toolKind: "read",
   })
 
   const catalog = new SessionCatalog([provider])

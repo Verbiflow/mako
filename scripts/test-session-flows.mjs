@@ -40,7 +40,7 @@ import { homedir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
-import { imageFixture } from "./provider-e2e-fixtures.mjs"
+import { imageFixture, pdfFixture } from "./provider-e2e-fixtures.mjs"
 import { benchFlows, historyProbe } from "./session-flows-bench.mjs"
 import { carryFlows } from "./session-flows-carry.mjs"
 import { CONTINUATIONS, SWITCHED } from "./session-flows-continuations.mjs"
@@ -952,6 +952,41 @@ const FLOWS = [
       })
       if (!/red\D*4/i.test(h.reply(id, requestId)) || !/blue\D*2/i.test(h.reply(id, requestId))) throw new Error(`The reply misread the image: ${JSON.stringify(h.reply(id, requestId).slice(0, 120))}`)
       return {}
+    },
+  },
+  {
+    // Held to the harness's declaration (`attachments.files`): a text file, a CSV, a PDF and source, staged outside the
+    // project as the window stages them and sent by path, each read back in the reply, and each drawn on the message
+    // as an attachment, with none of the transport's words or the files' text in the person's own.
+    name: "files", declared: (driver) => driver.attachments.files.kind === "link" || driver.attachments.files.kind === "text" ? true : "it takes no files",
+    async run(h) {
+      const { id } = await h.conversation("files")
+      const code = (kind) => `${kind}-${randomUUID().slice(0, 4).toUpperCase()}`
+      const codes = { txt: code("TXT"), csv: code("CSV"), pdf: code("PDF"), ts: code("TS") }
+      const files = [
+        ["notes.txt", "text/plain", Buffer.from(`Packing list for the café trip, code ${codes.txt}.\n`)],
+        ["prices.csv", "text/csv", Buffer.from(`item,price,code\nwidget,4.20,${codes.csv}\n`)],
+        ["report.pdf", "application/pdf", pdfFixture(`Quarterly report, code ${codes.pdf}`)],
+        // Electron gives a `.ts` file no type, and Mako's own table names it text/plain.
+        ["greet.ts", "text/plain", Buffer.from(`export const greet = (name: string) => \`Hello, \${name} (${codes.ts})\`\n`)],
+      ]
+      const folder = join(h.root, "staged", randomUUID().slice(0, 8))
+      await mkdir(folder, { recursive: true })
+      const attachments = await Promise.all(files.map(async ([name, mimeType, bytes]) => {
+        const path = join(folder, name)
+        await writeFile(path, bytes)
+        return { name, mimeType, size: bytes.length, path }
+      }))
+      const requestId = await h.completed(id, "Each attached file holds a code like ABC-1234. Read each file and reply with only its four codes, one per line, in the order the files are attached. Do not change any file.", { attachments })
+      const reply = h.reply(id, requestId)
+      const missed = Object.values(codes).filter((each) => !reply.includes(each))
+      if (missed.length) throw new Error(`The reply lacks ${missed.join(", ")}: ${JSON.stringify(reply.slice(0, 200))}`)
+      const user = h.snapshot(id).blocks.find((block) => block.type === "user" && block.requestId === requestId)
+      const drawn = (user?.attachments ?? []).map((attachment) => attachment.name)
+      if (files.some(([name]) => !drawn.includes(name))) throw new Error(`The message draws ${JSON.stringify(drawn)}, not each file attached`)
+      if (/<mako-attachments>|Attached file:|resource_link/.test(user.text) || Object.values(codes).some((each) => user.text.includes(each)))
+        throw new Error(`The message's words carry the transport or a file's text: ${JSON.stringify(user.text.slice(0, 200))}`)
+      return { drawn, tools: h.toolsAfter(id, requestId).length }
     },
   },
   {

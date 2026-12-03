@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import type { AttachmentContent } from "../content.js"
 
@@ -57,6 +58,40 @@ export function devinPromptImages(text: string) {
     )
     .join("")
   return { text: body.trim(), attachments }
+}
+
+/** A prompt that attached no file. */
+const NO_FILES: readonly AttachmentContent[] = []
+
+/** Where a link Devin's CLI writes for an attached file turns from its name to its URL: `[name](file://…)`. */
+const LINK_TURN = "](file://"
+
+/**
+ * The files a prompt attached, which Devin's CLI (3000.16.11) keeps in its store as words: each `resource_link` it was
+ * sent becomes `[name](file:///path)`, written straight after the prompt's words and the link before it. A link the
+ * person typed is apart from the words before it, and stays. The store names no file's type. Read from the end, one
+ * link at a time, so no text makes it read any part twice.
+ */
+export function devinPromptFiles(text: string) {
+  const attachments: AttachmentContent[] = []
+  let end = text.length
+  while (end > 0 && text[end - 1] === ")") {
+    const turn = text.lastIndexOf(LINK_TURN, end - 1)
+    const start = turn < 0 ? -1 : text.lastIndexOf("[", turn)
+    const name = text.slice(start + 1, turn)
+    const url = text.slice(turn + 2, end - 1)
+    if (start < 0 || !name || /[\]\n]/.test(name) || /\s/.test(url)) break
+    let path: string
+    try {
+      path = fileURLToPath(url)
+    } catch {
+      break
+    }
+    attachments.unshift({ type: "attachment", name, mimeType: "application/octet-stream", source: { kind: "file", path } })
+    end = start
+  }
+  if (!attachments.length || (end > 0 && /\s/.test(text[end - 1]!))) return { text, attachments: NO_FILES }
+  return { text: text.slice(0, end), attachments }
 }
 
 const McpCall = z.object({

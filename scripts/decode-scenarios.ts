@@ -1,4 +1,4 @@
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { crc32, deflateSync } from "node:zlib"
 import type { JsonObject } from "@mako/host/contracts/json"
 import type { Bill, ScriptedReply } from "./scripted-model.ts"
@@ -105,7 +105,7 @@ export interface Turn {
    * What the harness sends while it opens is history; `prompt` is only a label.
    */
   resume?: true
-  /** Files of the scenario's `images` sent with the prompt, staged as Mako stages an attachment. */
+  /** Files of the scenario's `images` or `attached` sent with the prompt, staged as Mako stages an attachment. */
   attachments?: string[]
 }
 
@@ -122,6 +122,8 @@ export interface Step {
   plan?: string
   /** Text the request this step answers must carry: a steered message the harness had to deliver. */
   hears?: string
+  /** What else that request must carry, given it and the folder the turn's attachments were staged in: says what it lacks. */
+  carries?: (heard: string, staged: string) => string | undefined
   /** An answer citing a file's line, written as the harness's model cites one (`ToolVocabulary.cite`), in place of `text`. */
   cites?: (tools: ToolVocabulary, project: string) => string
   /**
@@ -161,6 +163,11 @@ export interface Scenario {
   files: Record<string, string>
   /** Image files, written beside `files`. */
   images?: Record<string, Buffer>
+  /**
+   * Files a prompt attaches, kept outside the project as Mako keeps a prompt's attachments (`stagedFolder`): the agent
+   * reaches them only through what its harness sends it.
+   */
+  attached?: Record<string, string | Buffer>
   turns: Turn[]
   /** The optional tools its steps call; a harness without one skips the scenario. */
   needs?: Need[]
@@ -271,6 +278,62 @@ function solidPng(size: number, [red, green, blue]: [number, number, number]): B
     chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: size }, () => row)))),
     chunk("IEND", Buffer.alloc(0)),
   ])
+}
+
+/**
+ * A one-page PDF whose page shows `text`, its page's content compressed as a PDF writer compresses it (so the words
+ * aren't in its bytes as written) and its cross-reference table at the offsets it names, as any reader opens one.
+ */
+function textPdf(text: string): Buffer {
+  const content = deflateSync(Buffer.from(`BT /F1 18 Tf 72 720 Td (${text}) Tj ET`, "latin1"))
+  const words = (text: string) => Buffer.from(text, "latin1")
+  const objects = [
+    words("<< /Type /Catalog /Pages 2 0 R >>"),
+    words("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+    words("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"),
+    Buffer.concat([words(`<< /Length ${content.length} /Filter /FlateDecode >>\nstream\n`), content, words("\nendstream")]),
+    words("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+  ]
+  const parts: Buffer[] = [words("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")]
+  let length = parts[0]!.length
+  const add = (bytes: Buffer) => {
+    parts.push(bytes)
+    length += bytes.length
+  }
+  const offsets = objects.map((body, index) => {
+    const at = length
+    add(words(`${index + 1} 0 obj\n`))
+    add(body)
+    add(words("\nendobj\n"))
+    return at
+  })
+  const table = length
+  add(words(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")}`))
+  add(words(`trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`))
+  return Buffer.concat(parts)
+}
+
+/** Where a sandbox's prompt attachments are staged: beside its project, as Mako keeps them outside the person's folder. */
+export function stagedFolder(project: string): string {
+  return join(dirname(project), "attachments")
+}
+
+/** The files `file-prompt` attaches, each with words that appear nowhere else: a text file with a character past ASCII, a CSV, a PDF and source. */
+const ATTACHED = {
+  "notes.txt": { body: "Packing list for the café trip, code TXT-4821.\nBring the green tent.\n", words: "TXT-4821" },
+  "prices.csv": { body: "item,price,code\nwidget,4.20,CSV-7315\ngadget,13.00,CSV-7315\n", words: "CSV-7315" },
+  "report.pdf": { body: textPdf("Quarterly report PDF-2648"), words: "PDF-2648" },
+  "greet.ts": { body: "export function greet(name: string): string {\n  return `Hello, ${name} (TS-5903)`\n}\n", words: "TS-5903" },
+} satisfies Record<string, { body: string | Buffer; words: string }>
+
+/**
+ * Each attached file the request carries, as its harness sends a file: its staged path (named in the prompt's words,
+ * a link, a file URL), its words (read into the prompt) or its bytes (a file part). Says which it lacks.
+ */
+function carriesEachFile(heard: string, staged: string): string | undefined {
+  const missed = Object.entries(ATTACHED).filter(([name, { body, words }]) =>
+    ![join(staged, name), words, Buffer.from(body).toString("base64").slice(0, 24)].some((sign) => heard.includes(sign)))
+  return missed.length ? `${missed.map(([name]) => name).join(", ")} (neither its path, its words nor its bytes)` : undefined
 }
 
 export const SCENARIOS: Scenario[] = [
@@ -626,6 +689,18 @@ export const SCENARIOS: Scenario[] = [
     }],
   },
   {
+    name: "file-prompt",
+    about: "A prompt that carries a text file, a CSV, a PDF and a source file, answered without a tool.",
+    scripted: "What reached the model of each file is read from its request, which only the scripted model sees",
+    files: {},
+    attached: Object.fromEntries(Object.entries(ATTACHED).map(([name, { body }]) => [name, body])),
+    turns: [{
+      prompt: "What do the attached files say? Don't run commands.",
+      attachments: Object.keys(ATTACHED),
+      steps: [{ carries: carriesEachFile, text: "The notes ask for the green tent, the prices list a widget and a gadget, the report is quarterly, and greet says hello." }],
+    }],
+  },
+  {
     name: "stopped-shell",
     about: "A long shell command the person stops while it runs.",
     files: { "notes.md": NOTES },
@@ -861,6 +936,8 @@ export function script(scenario: Scenario, tools: ToolVocabulary, project: strin
       taken.push(step ? `${at.label}step ${at.next}` : `${at.label || "parent "}past its last step`)
       if (!step) return undefined
       if (step.hears && !heard.includes(step.hears)) unheard.push(`${at.label}step ${at.next} never heard "${step.hears}"`)
+      const lacks = step.carries?.(heard, stagedFolder(project))
+      if (lacks) unheard.push(`${at.label}step ${at.next} never heard ${lacks}`)
       const call = step.call?.(tools, project, heard)
       return { reasoning: step.reasoning, text: step.cites?.(tools, project) ?? step.text, call: call && { id: `${at.ids}${at.next}`, ...call }, fail: step.fail, bill: scenario.bill }
     },

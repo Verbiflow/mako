@@ -4,6 +4,7 @@ import type { WriterEvidence } from "../record-writers.js"
 import {
   devinReferences,
   devinImageName,
+  devinPromptFiles,
   devinPromptImages,
   devinMcpCall,
 } from "./devin-presentation.js"
@@ -403,7 +404,7 @@ export class DevinCliProvider implements SessionProvider {
         for (const stored of mainChainRows(db, id, mainChainId(db, id))) {
           const message = stored.chatMessage ? parseChatMessage(stored.chatMessage) : null
           if (message?.role !== "user") continue
-          title = titleFrom(devinPromptImages(contentText(message.content)).text)
+          title = titleFrom(devinPromptImages(devinPromptFiles(contentText(message.content)).text).text)
           if (title) break
         }
       }
@@ -976,7 +977,8 @@ function translator(
         return
       }
       if (message.role === "user") {
-        const prompt = devinPromptImages(contentText(message.content))
+        const files = devinPromptFiles(contentText(message.content))
+        const prompt = devinPromptImages(files.text)
         const text = prompt.text
         const images = storedImages(message.images)
         const byPath = new Map(images.flatMap(image => image.path ? [[image.path, image.attachment] as const] : []))
@@ -985,6 +987,7 @@ function translator(
           ...devinAttachments(message.content),
           ...prompt.attachments.map(item => item.source.kind === "file" ? byPath.get(item.source.path) ?? item : item),
           ...images.filter(image => !image.path || !referenced.has(image.path)).map(image => image.attachment),
+          ...files.attachments,
         ]
         // Devin holds a message steered into a running turn until the step
         // it arrived during ends, so it was made before the row it follows.

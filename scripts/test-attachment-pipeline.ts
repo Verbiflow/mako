@@ -16,6 +16,7 @@ import { promptImages, promptText } from "@mako/host/harnesses/cursor/sdk/driver
 import { promptFiles } from "@mako/host/harnesses/opencode/live-driver"
 import { stageBytes, stagePart, stagePath } from "@mako/host/workspaces/staging"
 import { headOf } from "@mako/sessions/attachment-sweep"
+import { readPromptAttachments } from "@mako/sessions/prompt-attachments"
 import type { LiveSnapshot } from "@/lib/types"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
@@ -29,6 +30,9 @@ import { auditId, auditSnapshot } from "./performance-audit-fixtures"
  *   admits the message without touching a file.
  * - A message that still carries its bytes (another device's, a cloud move's, an older window's) is kept as before.
  * - Each harness is handed what it was handed before.
+ * - A text file, a CSV, a PDF and source reach each harness as its declaration (`attachments.files`) says: by path
+ *   in the words, as a link, or as a file URL, never dropped and never as bytes in the words. Cursor's and Devin's
+ *   models are their services' own, so this is their proof: what Mako hands the SDK and the CLI.
  * - The message just sent, and a preview mounted again, draw from a URL the window already holds.
  *
  * It ends with what sending a 10 MB picture costs, before and after.
@@ -294,6 +298,46 @@ try {
     const encoded = await claudeInputContent("look", [{ name: "large.png", mimeType: "image/png", size: bytes.length, path: large }])
     assert.ok(Array.isArray(encoded) && encoded[1]?.type === "image" && encoded[1].source.type === "base64" && encoded[1].source.data === bytes.toString("base64"))
     console.log("PASS: ACP, Claude, Codex, Cursor and OpenCode are each handed an attachment in the shape they were before")
+  }
+
+  // Files that aren't images, as the window sends them (a path and the type it names; Electron gives `.ts` no type,
+  // which Mako's table names text/plain), each to the shape its harness's declaration says.
+  {
+    const folder = join(root, "files")
+    mkdirSync(folder)
+    const files = [["notes.txt", "text/plain", "Packing list for the café trip.\n"], ["prices.csv", "text/csv", "item,price\nwidget,4.20\n"], ["report.pdf", "application/pdf", "%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n"], ["greet.ts", "text/plain", "export const greet = (name: string) => `Hello, ${name}`\n"]] as const
+    const attached: PromptAttachment[] = files.map(([name, mimeType, body]) => {
+      const path = join(folder, `0123-${name}`)
+      writeFileSync(path, body, "latin1")
+      return { name, mimeType, size: statSync(path).size, path }
+    })
+    const named = attached.map(({ name, mimeType, path }) => ({ name, mimeType, path }))
+    const told = (text: string) => readPromptAttachments(text).attachments.map((each) => ({ name: each.name, mimeType: each.mimeType, path: each.source.kind === "file" ? each.source.path : undefined }))
+    const noBytes = (text: string) => assert.ok(!files.some(([, , body]) => text.includes(body.trim())), "no file's bytes go in the words")
+    // Claude and Codex: each file's name, type and path in the words (`text`), which their histories read back.
+    const claude = await claudeInputContent("look", attached)
+    assert.ok(Array.isArray(claude) && claude.length === 1 && claude[0]!.type === "text")
+    assert.deepEqual(told(claude[0]!.type === "text" ? claude[0]!.text : ""), named, "Claude: every file named in the words")
+    noBytes(JSON.stringify(claude))
+    const codex = codexInput("look", attached)
+    assert.deepEqual(codex.slice(1).flatMap((input) => input.type === "text" ? told(input.text) : []), named, "Codex: a text item naming each file")
+    // Cursor: what Mako hands the SDK, its words with every file named, and no file as an image.
+    assert.deepEqual(promptImages(attached), [], "Cursor: no file goes as an image")
+    const cursor = promptText("look", attached)
+    assert.deepEqual(told(cursor), named, "Cursor: every file named in the words")
+    assert.equal(readPromptAttachments(cursor).text, "look", "and its history reads the person's words alone")
+    noBytes(cursor)
+    // OpenCode: a file URL for each, which OpenCode reads into the prompt.
+    assert.deepEqual(promptFiles(attached), attached.map(({ name, path }) => ({ name, uri: `file://${path}` })), "OpenCode: a file URL for each")
+    // Devin and Antigravity over ACP: a link to each, with its type and size; the words stay the person's.
+    const links = acpPromptBlocks("look", attached, { image: true })
+    assert.deepEqual(links, [{ type: "text", text: "look" }, ...attached.map(({ name, mimeType, size, path }) => ({ type: "resource_link", name, uri: `file://${path}`, mimeType, size }))], "ACP: a link to each file")
+    // Grok reads only a text file through a link: the PDF is named in the words, and the rest stay links.
+    const grok = acpPromptBlocks("look", attached, { image: true }, "text")
+    assert.deepEqual(grok.slice(1).map((block) => block.type === "resource_link" ? block.name : block.type), ["notes.txt", "prices.csv", "greet.ts"], "a text reader: the text files as links")
+    assert.deepEqual(told(grok[0]!.type === "text" ? grok[0]!.text : ""), named.filter(({ name }) => name === "report.pdf"), "and the PDF named in the words")
+    assert.equal(readPromptAttachments(grok[0]!.type === "text" ? grok[0]!.text : "").text, "look")
+    console.log("PASS: a text file, a CSV, a PDF and source reach each harness as its declaration says, Cursor's SDK and Devin's CLI included")
   }
 
   // The window's state: what's sent crosses as a reference, the message just sent draws from its file, and a preview
