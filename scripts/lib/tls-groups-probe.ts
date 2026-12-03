@@ -20,7 +20,7 @@ function negotiated(serverGroups: string): Promise<string> {
     const server = tls.createServer({ ...credentials, ecdhCurve: serverGroups, minVersion: "TLSv1.3" }, (socket) => socket.end())
     server.listen(0, "127.0.0.1", () => {
       const { port } = ListeningSchema.parse(server.address())
-      const client = tls.connect({ host: "127.0.0.1", port, rejectUnauthorized: false, minVersion: "TLSv1.3" }, () => {
+      const client = tls.connect({ host: "127.0.0.1", port, servername: "localhost", ca: credentials.cert, rejectUnauthorized: true, minVersion: "TLSv1.3" }, () => {
         const info = KeyInfoSchema.parse(client.getEphemeralKeyInfo())
         client.end()
         server.close()
