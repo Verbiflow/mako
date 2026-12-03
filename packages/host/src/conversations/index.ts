@@ -500,6 +500,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     revokeTools: deps.revokeTools,
     suspendTools: deps.suspendTools,
     driver: (provider) => host.liveDrivers.get(provider),
+    startable: (provider) => host.liveDrivers.startable(provider, environment.appRoot),
     accountRemoving: harnesses.accountRemoval.removing,
     history: catalog.page,
     historyPaged: (id) => history.paged(id),
@@ -804,7 +805,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ref: async (path) => catalog.list().find((ref) => ref.path === path) ?? (await catalog.readRef(path)) ?? undefined,
     live: (provider) => {
       const driver = host.liveDrivers.get(provider)
-      return driver ? { available: driver.available(environment.appRoot), canResume: resumes(driver) } : null
+      // A start that fetches Mako's copy first still goes live: a copy not in place yet never routes a reply headless.
+      return driver ? { available: host.liveDrivers.startable(provider, environment.appRoot), canResume: resumes(driver) } : null
     },
     nativeInstalled: (provider) => host.nativeRunners.get(provider)?.available() ?? false,
     running: (path) => runs.state(path)?.status === "running",
@@ -905,6 +907,11 @@ export interface ConversationMethodsDeps {
   accessMode?(harness: string): string | undefined
   /** The person started or sent on `harness` with `settings`: what their Fins there run on until they choose otherwise. */
   used?(harness: string, settings: SessionSettings | undefined): void
+  /**
+   * Mako's copy of `harness` in place for a start (`RuntimeUpdates.ready`): its models are read from it and it's what
+   * launches, so a start waits for it, downloading it when nothing else is. Throws why it couldn't be put in place.
+   */
+  ownCopyReady?(harness: string): Promise<void>
   /** On a cloud machine: what a Thread arriving from a device needs (`mako:move-arrive`). */
   arrival?: MoveArrivalDeps
   /** On a cloud machine: what a Thread going back to its device needs (`mako:move-depart`). */
@@ -1010,7 +1017,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     }
     const startCwd = worktree?.cwd ?? chat ?? landed
     // A conversation already open (a move's, opened as it arrived) answers as it stands: its start reads nothing again.
-    const tuning = live.snapshot(options.conversationId) ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings)
+    const opened = Boolean(live.snapshot(options.conversationId))
+    // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
+    if (!opened) await deps.ownCopyReady?.(harness)
+    trace("copy")
+    const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings)
     trace("profile")
     // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
     if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
@@ -1293,12 +1304,6 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const departure = deps.departure
     if (!departure) throw new Error("Only a cloud machine's host takes a Thread back.")
     return stayMove(departure, MoveStayInputSchema.parse(input))
-  })
-  /** A new conversation on another harness, from the main composer. */
-  methods.handle("mako:harness-start", async (harness: string, prompt: string, options?: SessionSettings) => {
-    const cwd = await deps.workspace()
-    const tuning = await profiles.resolveNativeLaunch(harness, cwd, options)
-    return { run: await runs.startFresh(harness, cwd, prompt, tuning), cwd }
   })
   methods.handle("mako:thread-run", (path: string) => runs.state(path))
   methods.handle("mako:thread-abort-run", async (path: string) => {

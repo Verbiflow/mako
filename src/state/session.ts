@@ -464,6 +464,10 @@ function apply(event: HostEvent) {
     admitProfile(event.profile, event.cwd ?? "")
     return
   }
+  if (event.type === "harness-descriptors") {
+    threadsStore.set({ descriptors: event.descriptors })
+    return
+  }
   if (event.type === "provider-connections") {
     providerConnectionsStore.set({ connections: event.connections, loadedAt: Date.now() })
     void threads.refreshCapabilities()

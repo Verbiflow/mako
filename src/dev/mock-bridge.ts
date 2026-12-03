@@ -3845,10 +3845,6 @@ export function installMockBridge() {
       acpSessions.delete(id)
     },
     threadRun: async () => null,
-    startHarness: async (harness: string) => ({
-      run: { path: `fresh:${harness}:1`, harness, status: "running" as const },
-      cwd: "/Users/you/mako",
-    }),
     harnessTuning: async (harness: string) =>
       profiles().find((profile) => profile.id === harness) ?? {
         id: harness,

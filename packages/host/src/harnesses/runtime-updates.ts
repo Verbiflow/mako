@@ -212,6 +212,8 @@ export class RuntimeUpdates {
   /** The npm prefix each npm global install was last read under: where its update installs (`npmUpdate`). */
   private readonly npmRoots = new Map<string, NpmRoot>()
   private readonly updating = new Map<string, "updating" | "installing">()
+  /** Each install under way (`install`), which a start that needs it waits for (`ready`). */
+  private readonly installs = new Map<string, Promise<HarnessUpdateInfo>>()
   private readonly locks = new Map<string, Promise<void>>()
   private refreshing: Promise<HarnessUpdates> | null = null
   private emitScheduled = false
@@ -287,6 +289,31 @@ export class RuntimeUpdates {
   /** Mako's own copies of the harnesses, on a host that runs them. */
   useBuilds(builds: PinnedBuilds): void {
     this.builds = builds
+  }
+
+  /** Whether a start of `provider` fetches Mako's copy of it first (`ready`): this host runs its own copy of it. */
+  fetchesOwnCopy(provider: string): boolean {
+    return this.builds?.version(provider) !== undefined
+  }
+
+  /**
+   * Mako's copy of `provider`, for a start: at once when it's in place, else once the install under way ends, else
+   * once one this begins ends; its row says how far the download got meanwhile (`progressed`), and the reading after
+   * it tells every window the harness runs. Throws why, in the install's words, when the copy can't be put in place.
+   * A harness Mako runs no copy of is never waited on.
+   */
+  async ready(provider: string): Promise<void> {
+    const builds = this.builds
+    if (!builds?.version(provider) || builds.placed(provider)) return
+    // A download `fetchOwnCopies` began outside an install (a prefetch) is waited out first.
+    await builds.settled(provider)
+    if (builds.placed(provider)) return
+    const after = await (this.installs.get(provider) ?? this.install(provider))
+    if (builds.placed(provider)) return
+    const label = after.label ?? this.options.label?.(provider) ?? provider
+    throw new Error(after.result?.outcome === "failed" && after.result.message
+      ? `Mako couldn't get ${label} ready: ${after.result.message}`
+      : `Mako couldn't get ${label} ready. Install it in Settings › Agents & accounts, then send again.`)
   }
 
   /** A download of Mako's copy moved: its row says how far it got. */
@@ -968,7 +995,14 @@ export class RuntimeUpdates {
    * it again. Package-manager installs share the channel lock with updates,
    * and a runtime is never installed and updated at once.
    */
-  async install(provider: string): Promise<HarnessUpdateInfo> {
+  install(provider: string): Promise<HarnessUpdateInfo> {
+    if (this.installs.has(provider)) return Promise.reject(new Error(`${provider} is already installing`))
+    const installing = this.installOnce(provider).finally(() => this.installs.delete(provider))
+    this.installs.set(provider, installing)
+    return installing
+  }
+
+  private async installOnce(provider: string): Promise<HarnessUpdateInfo> {
     await this.load()
     const source = this.sources().find((entry) => entry.key === provider)
     if (!source || source.install.length === 0)
