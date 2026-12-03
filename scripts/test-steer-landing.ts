@@ -66,7 +66,7 @@ async function world(provider: string, landing: SteerLanding | undefined, name: 
   const driver: ProviderLiveDriver = {
     ...noCapabilities,
     resume: fixtureResume(),
-    steering: { kind: "supported", lands: "step", ...landing && { landing }, answersOnEnd: true, via: "Injected driver fixture", steer: async (_id, input) => {
+    steering: { kind: "supported", hears: "at its next step", lands: "step", ...landing && { landing }, answersOnEnd: true, via: "Injected driver fixture", steer: async (_id, input) => {
       steers.push(input.text)
       return answer.promise
     } },

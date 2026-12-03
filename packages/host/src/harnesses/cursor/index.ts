@@ -69,6 +69,16 @@ export const installCursor: ProviderModule = (host, context) => {
       limitSwitch: implemented("Each account's included usage for its billing period, from Cursor's dashboard service with that account's key, and a refused turn's usage or plan error."),
       toolSpend: harnessLacks("Cursor's SDK reports what each turn spent; its tool calls carry no tokens."),
     },
+    rendering: {
+      text: implemented("The SDK's text deltas, as they stream."),
+      thinking: implemented("The SDK's `thinking-delta` updates."),
+      tools: implemented("Each tool call the SDK reports, with its arguments and result."),
+      toolOutput: implemented("A running shell call's output as the SDK streams it, while it is the only shell call running (`shellOutput`)."),
+    },
+    models: {
+      reasoning: implemented("The `effort` option, from each model's own parameters."),
+      fast: implemented("The `fast` option on the models that offer it."),
+    },
     features: {
       goals: { native: native("goals", "goal tool calls in its protocol (`create_goal_tool_call`)"), mako: makosOwn("Neither SDK 1.0.31 nor 1.2.0, the newest, offers a goal to a local run: its goal tool calls are protocol types the SDK's stream drops, and its API has no goal.") },
       review: { mako: makosOwn("Cursor's SDK has no review; Bugbot reviews pull requests on Cursor's servers.") },

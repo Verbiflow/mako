@@ -75,6 +75,13 @@ const seventh: HarnessDefinition = {
     limitSwitch: harnessLacks("Seven has one account."),
     toolSpend: harnessLacks("Seven reports spend per turn."),
   },
+  rendering: {
+    text: implemented("ACP `agent_message_chunk`s."),
+    thinking: harnessLacks("Seven's scripted agent doesn't think aloud."),
+    tools: implemented("ACP `tool_call` and `tool_call_update`s."),
+    toolOutput: harnessLacks("Seven reports a call's output when it ends."),
+  },
+  models: { reasoning: implemented("The `effort` option."), fast: harnessLacks("Seven has no faster tier.") },
   hooks: lacks("synthetic"),
   commands: lacks("synthetic"),
   toolEditing: lacks("synthetic"),

@@ -199,7 +199,7 @@ export interface WorldOptions {
    * A harness's steering as its real driver declares it, in place of the world's (Claude and OpenCode at the next
    * step, the rest none). `holds`: each steer waits for `answerSteer`, as Cursor holds one while its subagent runs.
    */
-  steering?: Partial<Record<string, Pick<Extract<SteerCapability, { kind: "supported" }>, "lands" | "answersOnEnd" | "hears"> & { holds?: true }>>
+  steering?: Partial<Record<string, Pick<Extract<SteerCapability, { kind: "supported" }>, "lands"> & Partial<Pick<Extract<SteerCapability, { kind: "supported" }>, "answersOnEnd" | "hears">> & { holds?: true }>>
   /** How long an ask waits on its Apex alone before the person is asked too (`AgentsDeps.apexAnswerMs`). */
   apexAnswerMs?: number
   /** How long a Fin's ended held work has to start its harness's turn (`AgentsDeps.wakeGraceMs`). */
@@ -730,6 +730,8 @@ export class AgentsWorld {
         steering: {
           kind: "supported" as const,
           lands: "step" as const,
+          // What a driver that doesn't say otherwise is heard as: at its next step, once its command returns.
+          hears: this.options.steering?.[harness]?.lands === "interrupt" ? "at once, cutting what it's running now short" : "at its next step, once what it's running now returns",
           ...this.options.steering?.[harness],
           via: "Scripted model",
           steer: async (id: string, input: { text: string }): Promise<ProviderSteerResult> => {

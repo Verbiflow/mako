@@ -38,6 +38,16 @@ export const installDevin: ProviderModule = (host, context) => {
       limitSwitch: implemented("Each account's daily and weekly quota from its plan status, read with that account's key. A turn Devin stops with `quota_exhausted` ends without failing, so it is the reading at its limit that offers the switch."),
       toolSpend: harnessLacks("Devin's `usage_update` reports tokens per model call; its tool calls carry no tokens."),
     },
+    rendering: {
+      text: implemented("ACP `agent_message_chunk`s, as they stream."),
+      thinking: implemented("ACP `agent_thought_chunk`s, where the model returns them."),
+      tools: implemented("ACP `tool_call` and `tool_call_update`s, named from its vocabulary."),
+      toolOutput: implemented("A running call's `tool_call_update` content, as it grows."),
+    },
+    models: {
+      reasoning: implemented("The `effort` option, from the session's config options."),
+      fast: implemented("Fast mode (`fast`) on the models that offer it."),
+    },
     features: {
       goals: { mako: makosOwn("Devin has no goal; its `/loop` repeats until its own review of the diff passes.") },
       review: { native: native("/loop", "`/loop`, which runs a prompt, then reviews the diff and fixes it, in a loop"), mako: makosOwn("Devin has no command that only reviews, so Mako's review prompt asks Devin to hand the review to its read-only review subagent.") },

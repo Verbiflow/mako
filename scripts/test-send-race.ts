@@ -95,6 +95,7 @@ function harness(owner: () => LiveConversations): ProviderLiveDriver {
     steering: {
       kind: "supported",
       lands: "step",
+      hears: "at its next step",
       via: "Injected driver fixture",
       steer: async (id, input) => {
         await delay(random.int(4))

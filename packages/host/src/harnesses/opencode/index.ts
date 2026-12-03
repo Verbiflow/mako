@@ -42,6 +42,16 @@ export const installOpenCode: ProviderModule = (host, context) => {
       limitSwitch: harnessLacks("OpenCode keeps its logins in its own database, one per model provider; Mako reads them but never switches them, since a second login would split its session store."),
       toolSpend: harnessLacks("OpenCode reports tokens per step, one model call that reads every tool result before it; its tool parts carry no tokens."),
     },
+    rendering: {
+      text: implemented("Text parts, updated as they stream."),
+      thinking: implemented("Reasoning parts, where the model returns them."),
+      tools: implemented("Tool parts, each with its state: pending, running, completed or error."),
+      toolOutput: implemented("OpenCode 2.x writes a running shell's output to its own file (`ShellInfo.file`, named on `shell.created`); the live driver reads it once a second and appends what it grew by to the call's row (`OpenCodeShellOutput`), and the call's result replaces it whole."),
+    },
+    models: {
+      reasoning: implemented("A model's variants, read as its reasoning levels."),
+      fast: harnessLacks("Its models are the person's own providers', which list no faster tier as an option."),
+    },
     features: {
       goals: { mako: makosOwn("OpenCode has no goal; each prompt runs until the agent stops.") },
       review: { native: native("/review", "its built-in `review` command, run as a subtask, of the uncommitted changes, a commit, a branch or a pull request"), mako: shownAs("`/review` opens the review picker above the composer and sends OpenCode's `/review` for the target. OpenCode reports its findings as prose, so they show as its reply.") },

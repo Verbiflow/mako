@@ -27,6 +27,7 @@ import type { ProviderProfileLoader } from "./profile-loader.js"
 import type { ProviderRegistry, ProviderCapability } from "./registry.js"
 import type { ProviderUpdateSource } from "./update-source.js"
 import type { ProviderUsageHistory } from "../usage/index.js"
+import { harnessContract, type HarnessContract, type ModelCatalogDeclaration, type RenderingDeclaration } from "./harness-contract.js"
 /**
  * Why a harness has no capability for a family: the harness itself has no
  * such thing, or it has one Mako does not drive yet. The second is a gap.
@@ -55,7 +56,9 @@ export interface HarnessDiagnostics {
  * Everything one harness supplies to Mako. Every family is named: a harness
  * gives the capability or says why it has none, so a new harness cannot leave
  * one out without the type checker asking. What each family is:
- * `HARNESS_FAMILIES`.
+ * `HARNESS_FAMILIES`. Every capability the definition declares, wherever it
+ * sits here, is an entry of the harness contract (`HARNESS_CONTRACT`), which
+ * names the field that declares it and what proves it.
  */
 
 export interface HarnessDefinition {
@@ -64,6 +67,10 @@ export interface HarnessDefinition {
   diagnostics: HarnessDiagnostics
   /** What it reports about usage, which the meter, Settings › Usage and the account rows read. */
   usage: UsageDeclaration
+  /** What its sessions show as a turn streams: text, thinking, tool calls and a running command's output. */
+  rendering: RenderingDeclaration
+  /** What its model catalog offers beside the models: reasoning levels and a fast tier. */
+  models: ModelCatalogDeclaration
   /** What it calls each of Mako's shared features (`HARNESS_FEATURES`), and where Mako stands on each. */
   features: FeatureDeclarations
   /** What only this harness has, with its tool rows or why nothing shows it. */
@@ -88,7 +95,7 @@ export interface HarnessDefinition {
   artifactPreview: ProviderArtifactPreview | Absent
 }
 
-export type HarnessFamily = Exclude<keyof HarnessDefinition, "provider" | "presentation" | "diagnostics" | "usage" | "features" | "unique">
+export type HarnessFamily = Exclude<keyof HarnessDefinition, "provider" | "presentation" | "diagnostics" | "usage" | "rendering" | "models" | "features" | "unique">
 
 /** What each family is, in the words the new-harness checklist (`npm run harness:checklist`) shows. */
 export const HARNESS_FAMILIES = {
@@ -123,6 +130,8 @@ export interface HarnessRecord {
   artifacts: ArtifactCapability
   features: HarnessFeatures
   unique: readonly UniqueCapability[]
+  /** Its standing on every entry of the harness contract, read from the definition. */
+  contract: HarnessContract
 }
 
 /** The artifact preview family as the window reads it: the files it covers, or why there are none. */
@@ -267,8 +276,10 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   // Validate every family before registering anything: an incomplete adapter
   // must not leave half of its capabilities installed.
   if (harness.diagnostics.runsInSdk && !harness.diagnostics.sdk) throw new Error(`${harness.provider} runs in an SDK it does not name`)
-  const { provider, presentation, diagnostics, usage, features: declaredFeatures, unique, ...declarations } = harness
+  const { provider, presentation, diagnostics, usage, rendering, models, features: declaredFeatures, unique, ...declarations } = harness
   if (!usage) throw new Error(`${provider} has no usage declaration`)
+  if (!rendering) throw new Error(`${provider} doesn't say what its sessions show as a turn streams`)
+  if (!models) throw new Error(`${provider} doesn't say what its model catalog offers beside the models`)
   if (!unique) throw new Error(`${provider} doesn't list what only it has`)
   const features = resolveFeatures(provider, declaredFeatures, unique)
   for (const [family, value] of Object.entries(declarations)) {
@@ -301,7 +312,8 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   if (!isAbsent(preview) && (!preview.name.trim() || !preview.via.trim() || !preview.files.length || preview.files.some((ending) => !ending.trim())))
     throw new Error(`${provider} must name its artifacts, the files they are and how it makes them`)
   const capabilities = liveCapabilities(harness.live)
-  const declared = { capabilities, usage: harnessUsage(harness, capabilities), artifacts: artifactCapability(preview), features }
+  const resolvedUsage = harnessUsage(harness, capabilities)
+  const declared = { capabilities, usage: resolvedUsage, artifacts: artifactCapability(preview), features }
   const uniqueRefusal = uniqueProblem(harness)
   if (uniqueRefusal) throw new Error(`${provider} ${uniqueRefusal}`)
   if (!harness.profile.defaults.work.length && !harness.profile.defaults.none?.trim())
@@ -313,6 +325,8 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
     if (!credentials || (credentials.kind === "resolved" ? !credentials.resolve : credentials.kind !== "unavailable" || !credentials.reason.trim()))
       throw new Error(`${provider} must declare headless credential resolution or explain why it is unavailable`)
   }
+  // Every entry of the contract, last: each family and declaration it reads has passed its own checks above.
+  const contract = harnessContract({ definition: harness, ...declared })
   const absent: HarnessRecord["absent"] = {}
   const install = <T extends ProviderCapability>(
     registry: Pick<ProviderRegistry<T>, "register">,
@@ -346,5 +360,5 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   install(host.updateSources, "updates", harness.updates)
   install(host.usageHistories, "usageHistory", harness.usageHistory)
   install(host.artifactPreviews, "artifactPreview", harness.artifactPreview)
-  host.harnesses.register({ provider: harness.provider, presentation, diagnostics, absent, ...declared, unique })
+  host.harnesses.register({ provider: harness.provider, presentation, diagnostics, absent, ...declared, unique, contract })
 }
