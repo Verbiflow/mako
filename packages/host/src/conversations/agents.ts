@@ -58,6 +58,8 @@ import {
   type AgentsNoticeInput,
   type AgentsPlaced,
   type AgentsPlaceInput,
+  PlacedRulesSchema,
+  type PlacedRules,
   type ApexCaller,
   type ApexFinRelayed,
   type Placed,
@@ -654,7 +656,7 @@ interface Apex {
    * It runs on another device and calls for the Fins it placed here (`ApexCaller`): its device, its conversation there,
    * its access as this device bounds it, and the person's message its turn answers.
    */
-  away?: { device: string; conversation?: string; access: AccessTier; forwards?: string; epoch?: number; records?: true; relayed?: true }
+  away?: { device: string; conversation?: string; access: AccessTier; forwards?: string; epoch?: number; records?: true; relayed?: true; rules?: PlacedRules }
 }
 
 /**
@@ -735,7 +737,7 @@ const QueuedByApexSchema = z.object({
   conversation: z.string().optional(),
   source: CommittedFinSourceSchema.optional(),
   sourceRoot: z.string().optional(),
-  away: z.object({ device: z.string(), conversation: z.string().optional(), access: z.enum(ACCESS_TIER_NAMES), forwards: z.string().optional(), records: z.literal(true).optional() }).optional(),
+  away: z.object({ device: z.string(), conversation: z.string().optional(), access: z.enum(ACCESS_TIER_NAMES), forwards: z.string().optional(), records: z.literal(true).optional(), rules: PlacedRulesSchema.optional() }).optional(),
 })
 const QueuedStartSchema = z.object({
   lead: QueuedByApexSchema,
@@ -755,6 +757,12 @@ const QueuedStartSchema = z.object({
   wake: z.string().optional(),
   away: z.object({ target: PlaceTargetSchema, remote: z.string(), sent: z.number().optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, folder: z.string().optional() }).optional() }).optional(),
 }) satisfies z.ZodType<QueuedStart>
+/** A placement's rules as they arrived from another device: kept only when they read as `PlacedRules` and say something. */
+function placedRules(input: AgentsPlaceInput["rules"]): PlacedRules | undefined {
+  const rules = PlacedRulesSchema.safeParse(input).data
+  return rules?.forFins?.trim() || rules?.apexFins?.trim() ? rules : undefined
+}
+
 /** How the account's refusal of a cloud start reads to its Apex: full for now, not open to it, or not this start. */
 function cloudRefusal(reason: string): AgentRefused["refused"] {
   return reason === "slots" || reason === "spend" ? "budget" : reason === "conflict" || reason === "cancelled" || reason === "missing" || reason === "generation" || reason === "thread" ? "conflict" : "place-unavailable"
@@ -1594,7 +1602,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** Deliberate Apexes (`Apexes`), set once both are built: their rules, plans and digests ride this engine's note. */
-  apexes?: Pick<Apexes, "standing" | "turnLines" | "made" | "healthMoved" | "tell">
+  apexes?: Pick<Apexes, "standing" | "turnLines" | "made" | "healthMoved" | "tell" | "finRulesOf">
 
   /** A start made its Thread a deliberate Apex (`LiveStartOptions.apex`). */
   apexMade(thread: string, apex: ApexStart): void {
@@ -1695,7 +1703,10 @@ export class Agents implements AgentOperations, ConversationChildren {
    * then as they change, whoever's message starts its turn (`standingLines`).
    */
   ruleLines(conversation: string): RoleRuleLines & ApexStandingLines & { [FIN_ROUTING_LINE]?: string } {
-    const policy = this.deps.finPolicy?.()
+    const own = this.deps.finPolicy?.()
+    // A Fin placed here reads the Fin rules its Apex's device sent where this device keeps none (a cloud machine).
+    const placed = own?.forFins ? undefined : this.placedRulesOf(conversation)?.forFins
+    const policy = placed ? { rules: [], ...own, forFins: placed } : own
     const requests = (this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation))?.requests ?? []
     const read = new Set(requests.flatMap((request) => request.ruleLines ?? []))
     // The layers (`Apexes.standing`): each said once and again when it changes; nothing at all for one with none.
@@ -1707,6 +1718,22 @@ export class Agents implements AgentOperations, ConversationChildren {
     const child = this.childOfConversation(conversation)
     const edge = child ? this.store()?.edges().of(child) : undefined
     return { ...roleRuleLines(policy, { fin: edge !== undefined, apex: !edge || edge.role === APEX_ROLE || this.isApex(conversation), read }), ...layered }
+  }
+
+  /** The rules a placed Fin's Apex's device sent with its start (`RemoteParent.rules`); none for any other conversation. */
+  private placedRulesOf(conversation: string): PlacedRules | undefined {
+    const child = this.childOfConversation(conversation)
+    return child ? this.store()?.edges().of(child)?.remote?.rules : undefined
+  }
+
+  /**
+   * What a Fin this Apex places elsewhere reads there (`AgentsPlaceInput.rules`): the person's rules for every Fin, and
+   * the Apex's own FIN-RULES.md, as this device reads them now. Nothing when it has neither.
+   */
+  private rulesToPlace(apexThread: string): Pick<AgentsPlaceInput, "rules"> {
+    const forFins = this.deps.finPolicy?.()?.forFins
+    const apexFins = this.apexes?.finRulesOf(apexThread)
+    return forFins || apexFins ? { rules: { ...(forFins && { forFins }), ...(apexFins && { apexFins }) } } : {}
   }
 
   /**
@@ -2000,10 +2027,11 @@ export class Agents implements AgentOperations, ConversationChildren {
    * One admission per Apex and client key: the record is made before anything is awaited, so a second call with the
    * same key, while the first is still deciding or launching, joins its answer rather than starting again.
    */
-  private admitOnce(caller: AgentCaller, input: AgentsStartInput, prepared?: { source: CommittedFinSource; root: string }): Promise<AgentsStartResult> {
+  private admitOnce(caller: AgentCaller, input: AgentsStartInput, prepared?: { source: CommittedFinSource; root: string }, rules?: PlacedRules): Promise<AgentsStartResult> {
     const apex = this.apexOf(caller)
     if ("refused" in apex) return Promise.resolve(apex)
     if (prepared) { apex.source = prepared.source; apex.sourceRoot = prepared.root }
+    if (rules && apex.away) apex.away.rules = rules
     const op = `start:${apex.session}:${input.clientKey}`
     const { record, joined } = this.starts.open(op, () => startRecord(op, apex.thread, input.name ?? input.title))
     if (joined) return record.answer.then((answer) => ("refused" in answer ? answer : { ...answer, deduped: true as const }))
@@ -2445,6 +2473,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       workspace: cloudAway && folder ? { folder, source: cloudAway.source } : { remote, ...(input.workspace?.branch && { branch: input.workspace.branch }), ...(input.workspace?.base && { base: input.workspace.base }) },
       ...(input.mode && { mode: input.mode }),
       ...(input.wake && { wake: input.wake }),
+      ...this.rulesToPlace(apex.thread),
     })
     if ("lost" in placed) {
       // Asked again only once that device answers what it offers: until then nothing is known of it.
@@ -5014,7 +5043,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.wake && { wake: input.wake }),
       clientKey: input.clientKey,
       cwd: folder,
-    }, source && input.workspace.folder ? { source, root: input.workspace.folder } : undefined)
+    }, source && input.workspace.folder ? { source, root: input.workspace.folder } : undefined, placedRules(input.rules))
     if ("refused" in started) return started
     const edge = started.child ? store.edges().of(started.child) : undefined
     if (!edge) return { refused: "budget", why: started.why ?? "This device has no room for it now." }
@@ -5301,7 +5330,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       startedBy: { kind: "agent", session: SessionIdSchema.parse(apex.session) },
       // Its Apex is on another device: its notices go to that device's runtime, or to the account where that device
       // keeps a record of it, and never to a conversation here.
-      ...(apex.away && { remote: { device: apex.away.device, ...(apex.away.conversation && { conversation: apex.away.conversation }), access: apex.away.access, ...(apex.away.records && { account: true as const }) } }),
+      ...(apex.away && { remote: { device: apex.away.device, ...(apex.away.conversation && { conversation: apex.away.conversation }), access: apex.away.access, ...(apex.away.records && { account: true as const }), ...(apex.away.rules && { rules: apex.away.rules }) } }),
     }
     const decided = queued.tuned ?? await this.tuningOf(apex, harness, input)
     if ("refused" in decided) return this.refuse(op, "unknown-model", decided.refused)

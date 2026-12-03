@@ -62,7 +62,7 @@ import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
-import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
+import { createHarnessHost, machinePreferences, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
@@ -1188,8 +1188,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const preferences = new PreferenceStore({
     file: join(environment.userRoot, "preferences.json"),
     account: async () => {
+      // A cloud machine reads its person's (the rules for every Fin and Apex among them) through its gateway link, never writing.
+      if (config.machineAgentFd !== undefined) return machinePreferences(() => machineLink)
       const cloud = late.cloud
-      if (config.machineAgentFd !== undefined || !cloud?.preferences || !cloud.writePreferences) return undefined
+      if (!cloud?.preferences || !cloud.writePreferences) return undefined
       const id = await cloud.id().catch(() => undefined)
       if (!id) return undefined
       const { preferences: read, writePreferences: write } = cloud
@@ -1373,6 +1375,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // What this Mac chose while it wasn't heard goes to the account, and the account's choices come back.
   void accessChoices.sync()
   void preferences.sync()
+  // A machine hears no account stream: it reads the account's preferences again now and then, and as its link comes up.
+  if (config.machineAgentFd !== undefined) shell.jobs.every("read the account's preferences", 5 * 60_000, () => preferences.sync(), { firstAfterMs: 5 * 60_000 })
   // A project's carried files (its recipe's `carry`) kept in the account's secret store, with its person's word, for its
   // cloud Threads: brought up to date before one is made or a Thread moves there. Only a person's own Mac sends them.
   const carriedFiles = fixtureDesk || config.machineAgentFd !== undefined
@@ -3382,6 +3386,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       // Linked, or its credential renewed: the notices a Fin here kept for its Apex go now, not at their next retry.
       if (link) late.conversations?.agents?.accountLinked()
       if (link) machinePeers?.linked()
+      if (link) void preferences.sync()
       await catalog.syncRecords(machineRecords(link) ?? null)
     },
     restoreMachineSave: async (link, generation) => machineTracker?.restore(link, generation),

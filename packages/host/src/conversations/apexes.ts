@@ -1068,6 +1068,11 @@ export class Apexes {
     return { ...(rules && { rules }), ...(finRules && { finRules }) }
   }
 
+  /** The FIN-RULES.md this Thread keeps for its Fins, as a Fin it places on another device reads them there. */
+  finRulesOf(thread: string): string | undefined {
+    return this.keeperOf(thread) ? this.apexRules(thread).finRules : undefined
+  }
+
   // ── Layers ──
 
   /**
@@ -1117,12 +1122,17 @@ export class Apexes {
     }
     const apex = thread ? this.keeperOf(thread) : undefined
     const edge = thread ? store?.edges().of(thread) : undefined
-    const above = edge ? this.keeperOf(edge.parent) : undefined
+    // A Fin placed here for an Apex on another device reads the FIN-RULES.md its start carried (`RemoteParent.rules`),
+    // whether or not this device keeps notes for that Apex.
+    const carried = edge?.remote?.rules?.apexFins?.trim()
+    const above = edge ? this.keeperOf(edge.parent) ?? (carried ? { name: `your ${APEX_WORD}` } : undefined) : undefined
     // A Fin that leads Fins of its own reads its own rules, and still follows the Fin rules of the one above it.
-    const aboveRules = above && edge ? this.apexRules(edge.parent).finRules : undefined
+    const aboveOwn: ApexOwnRules = above && edge ? this.apexRules(edge.parent) : {}
+    const fromAbove: ApexOwnRules = aboveOwn.finRules || !carried ? aboveOwn : { ...aboveOwn, finRules: carried }
+    const aboveRules = fromAbove.finRules
     const follows = above ? { above: { name: above.name, ...(aboveRules && { finRules: aboveRules }) } } : {}
     if (apex && thread) return { reading: { ...base, ...follows, as: "apex", apex: { name: apex.name, ...this.apexRules(thread) } }, ...(folder && { folder }) }
-    if (edge && above) return { reading: { ...base, as: "fin", apex: { name: above.name, ...this.apexRules(edge.parent) } }, ...(folder && { folder }) }
+    if (edge && above) return { reading: { ...base, as: "fin", apex: { name: above.name, ...fromAbove } }, ...(folder && { folder }) }
     return { reading: { ...base, as: edge ? "fin" : "thread" }, ...(folder && { folder }) }
   }
 

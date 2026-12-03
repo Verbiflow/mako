@@ -781,6 +781,12 @@ const inputs = {
           ])
           .optional(),
         queue: z.boolean().optional(),
+        rules: z
+          .object({
+            forFins: z.string().optional(),
+            apexFins: z.string().optional(),
+          })
+          .optional(),
       }),
     ]),
   "mako:agents-read": () =>
@@ -1056,6 +1062,7 @@ const inputs = {
       z.object({
         action: z.union([
           z.literal("plan"),
+          z.literal("rules"),
           z.literal("list"),
           z.literal("update"),
           z.literal("create"),
@@ -1064,7 +1071,6 @@ const inputs = {
           z.literal("demote"),
           z.literal("gather"),
           z.literal("hand"),
-          z.literal("rules"),
           z.literal("plan_write"),
           z.literal("plan_edit"),
           z.literal("plan_check"),
@@ -2523,6 +2529,12 @@ const inputs = {
                 conversation: z.string().optional(),
                 heard: z.number().optional(),
                 account: z.literal(true).optional(),
+                rules: z
+                  .object({
+                    forFins: z.string().optional(),
+                    apexFins: z.string().optional(),
+                  })
+                  .optional(),
               })
               .optional(),
             source: z

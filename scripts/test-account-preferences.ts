@@ -3,6 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { machinePreferences, machinePreferencesPath } from "@mako/host/harnesses/machine-preferences"
 import { applyPreferenceWrites, laterEdit, type Preferences } from "@mako/protocol/preferences"
 import { PreferenceStore, type AccountPreferences } from "@mako/host/harnesses/preferences"
 import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
@@ -337,4 +340,39 @@ test("a second Mac takes the keyboard's chords and each harness's model defaults
   const third = store(scratch(), cloud)
   await third.sync()
   assert.equal(third.value("keybindings"), undefined)
+})
+
+test("a cloud machine reads its person's preferences through its gateway link, never writing, and its Fins hear the person's Fin rules", async () => {
+  const machine = "m-00000000000000c3"
+  const answer = { preferences: { "fins.forFins": { value: "Run the tests you touch.", at: 5, op: "o-1" }, "fins.forApexes": { value: "Ask before four Fins.", at: 6, op: "o-2" } }, revision: 4 }
+  const heard: Array<{ method: string; path: string; authorization?: string }> = []
+  let gone = false
+  const server = createServer((request, response) => {
+    heard.push({ method: request.method ?? "", path: request.url ?? "", ...request.headers.authorization && { authorization: request.headers.authorization } })
+    if (gone) return void response.writeHead(404).end()
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  try {
+    // SAFETY: a server listening on a TCP port answers its address as an AddressInfo.
+    const { port } = server.address() as AddressInfo
+    let link: { gatewayUrl: string; machine: string; credential: string } | null = null
+    assert.equal(machinePreferences(() => link), undefined, "unlinked, it has no account to read, as a Mac signed out")
+    link = { gatewayUrl: `http://127.0.0.1:${port}`, machine, credential: "mmc_test" }
+    const root = scratch()
+    const preferences = new PreferenceStore({ file: join(root, "preferences.json"), account: async () => machinePreferences(() => link), announce: () => {} })
+    preferences.change("theme", "dark")
+    await preferences.sync()
+    assert.ok(heard.length > 0, "it reads the account")
+    assert.deepEqual(new Set(heard.map(({ method, path, authorization }) => `${method} ${path} ${authorization}`)), new Set([`GET ${machinePreferencesPath(machine)} Bearer mmc_test`]), "only reads, on its own credential: nothing written")
+    assert.equal(preferences.value("fins.forFins"), "Run the tests you touch.")
+    assert.equal(preferences.value("theme"), "dark", "an edit on the machine stays the machine's")
+    const fins = new FinDefaultsStore(join(root, "fin-defaults.json"), preferences)
+    assert.deepEqual([fins.reading().policy.forFins, fins.reading().policy.forApexes], ["Run the tests you touch.", "Ask before four Fins."], "what its Fins and Apexes read")
+    gone = true
+    await preferences.sync()
+    assert.equal(preferences.value("fins.forFins"), "Run the tests you touch.", "a cloud from before, with no such route, leaves what was read")
+  } finally {
+    server.close()
+  }
 })
