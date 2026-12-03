@@ -117,7 +117,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Context meter | How full its context window is, and how big. | `usage.context`, `usage.window` | `test-usage-declarations.ts`; `test-harness-usage.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Tokens spent | The tokens a session spent. | `usage.tokens` | `test-usage-declarations.ts`; `test-session-usage.ts` | proven | proven | proven | proven | proven | proven | proven |
-| Cost | What a session cost. | `usage.cost` | `test-usage-declarations.ts` | proven | none | none | proven | proven | **gap** | none |
+| Cost | What a session cost. | `usage.cost` | `test-usage-declarations.ts` | proven | none | none | proven | proven | proven | none |
 | Limits | Each account's limits, and another account offered as one nears its limit. | `usage.limitSwitch`, `accounts.accountUsage` | `scripts/test-limit-or-cut.ts`; the harness's usage tests | proven | proven | proven | none | proven | proven | proven |
 | Context breakdown | What fills the context window, itemized. | `live.contextBreakdown` | the harness's live context test | proven | none | proven | none | none | none | none |
 | Spend outside Mako | Spend its own store records, sessions outside Mako included. | `usageHistory` | `test:usage` | proven | proven | proven | proven | proven | declared | proven |
@@ -164,7 +164,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Checkpoint | A digest of the session's source that moves when the session does, so a stale reopen is caught. | `live.resume.checkpoint` | `scripts/test-closed-record-handoff.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Session store | Its saved sessions read into Mako's history and carried with a Thread, in every encoding and layout it writes. | the vocabulary's `storage` and the saved-history reader in `@mako/sessions` | `packages/sessions/test/record-storage.mjs`; decode pairs; `test-follow-convergence.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Tested versions | The build the session flows passed on, the oldest proven, and the feed its vendor publishes to. | `updates.versions` | `test-harness-definitions.ts`; `harness:doctor` | proven | proven | proven | proven | proven | proven | proven |
-| Restore across builds | Which builds take each other's records, so a Thread moves between devices on different builds; each record names the build that wrote it. | `updates.versions.interchangeable` | `scripts/measure-cross-version.ts`; `packages/sessions` restore tests | proven | proven | default | proven | proven | proven | default |
+| Restore across builds | Which builds take each other's records, so a Thread moves between devices on different builds; each record names the build that wrote it. | `updates.versions.interchangeable` | `scripts/measure-cross-version.ts`; `packages/sessions` restore tests | proven | proven | default | proven | proven | proven | proven |
 
 ### Install, local and cloud
 
@@ -211,7 +211,7 @@ Every field of the definition's `usage`: `implemented(where)`, `harnessLacks(rea
 | After compaction | yes | yes | default | default | yes | default | none |
 | Context breakdown | yes | none | yes | none | none | none | none |
 | Tokens spent | yes | yes | yes | yes | yes | yes | yes |
-| Cost | yes | none | none | yes | yes | **gap** | none |
+| Cost | yes | none | none | yes | yes | yes | none |
 | Missed calls | none | none | none | none | yes | none | none |
 | Spend by tool | none | none | none | none | none | none | none |
 | Spend outside Mako | yes | yes | yes | yes | yes | yes | yes |
