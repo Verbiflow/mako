@@ -44,11 +44,15 @@ export type DeviceTrustView = {
   /** Signed in to an account that keeps device trust; otherwise nothing below means anything. */
   available: boolean
   mode: ProtectionMode
-  /** This device's key: how it's held, and whether the person's list has it. */
-  key?: { id: string; posture: KeyPosture; listed: boolean }
+  /**
+   * This device's key: how it's held, and whether the person's list has it. `quantum` is how its ML-DSA-65 half is
+   * held when it has one, which can differ: a Mac before macOS 26 keeps its P-256 half in the enclave and this in the
+   * keychain.
+   */
+  key?: { id: string; posture: KeyPosture; quantum?: KeyPosture; listed: boolean }
   /** Why this device can't read the list it pinned, when it can't: kept to the side, never acted on. */
   listProblem?: string
-  devices: Array<{ id: string; name: string; listed: boolean; posture?: KeyPosture; you: boolean; grants: DeviceGrantView[] }>
+  devices: Array<{ id: string; name: string; listed: boolean; posture?: KeyPosture; quantum?: KeyPosture; you: boolean; grants: DeviceGrantView[] }>
   asks: DeviceGrantAskView[]
   /** Threads and Apexes refused here for now: said no to, or their grant revoked. Allowing one again lets it ask. */
   refused: Array<{ key: string; label: string; why: "denied" | "revoked"; until: number }>

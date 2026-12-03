@@ -703,7 +703,7 @@ export class DeviceTrustHost {
         revoked: revoked.has(grant.id),
         mine: id === facts.device,
       })).sort((left, right) => right.at - left.at)
-      return { id, name: id === facts.device ? facts.name : (named.get(id) ?? record?.name ?? "A device"), listed: !!record, ...(record && { posture: record.posture }), you: id === facts.device, grants: own }
+      return { id, name: id === facts.device ? facts.name : (named.get(id) ?? record?.name ?? "A device"), listed: !!record, ...(record && { posture: record.posture }), ...(record?.mldsa && { quantum: record.mldsa.posture }), you: id === facts.device, grants: own }
     }).sort((left, right) => Number(right.you) - Number(left.you) || left.name.localeCompare(right.name))
     const pairings: DevicePairingView[] = []
     if (this.#joining) pairings.push({ id: this.#joining.id, role: "joining", ...(this.#joining.code && { code: this.#joining.code }), ...(this.#joining.by && { by: this.#joining.by }), expires: this.#joining.expires })
@@ -715,7 +715,7 @@ export class DeviceTrustHost {
     return {
       available: true,
       mode,
-      key: { id: key.id, posture: key.posture, listed: this.#live.has(key.id) },
+      key: { id: key.id, posture: key.posture, ...(key.mldsa && { quantum: key.mldsa.posture }), listed: this.#live.has(key.id) },
       ...(this.#listProblem && { listProblem: this.#listProblem }),
       devices,
       asks: [...this.#pending.values()].map((pending) => pending.view),
