@@ -1,3 +1,4 @@
+import { localWords } from "@mako/protocol/computer-words"
 import { useEffect, useState } from "react"
 import { ChevronDownIcon, RefreshCwIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
@@ -301,7 +302,7 @@ function ProviderRow({
               <div className="space-y-2">
                 <p className="text-label text-muted-foreground">
                   {others.every(([, info]) => info.theirs)
-                    ? "Also on this Mac, yours. Mako runs its own copy above and leaves these as they are."
+                    ? localWords("Also on this Mac, yours. Mako runs its own copy above and leaves these as they are.")
                     : "Also installed. New conversations use the version above; older ones may use these."}
                 </p>
                 {others.map(([id, info]) => (

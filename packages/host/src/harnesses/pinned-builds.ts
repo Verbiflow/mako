@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises"
 import { createBrotliDecompress } from "node:zlib"
 import { z } from "zod"
 import { hostCommand } from "../base/host-command.js"
+import { nodePlatform } from "../base/platform.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { buildTarget, type BuildTarget, type HarnessBuilds, type PinnedArtifact } from "../contracts/harness-builds.js"
@@ -58,7 +59,7 @@ export function pinnedBuildsRoot(env: NodeJS.ProcessEnv = process.env): string |
 }
 
 /** `harness`'s build for this machine in the manifest, or none: Mako pins none here, or none of it. */
-export function pinnedArtifact(harness: string, manifest: HarnessBuilds = HARNESS_BUILDS, target = buildTarget()): { version: string; artifact: PinnedArtifact } | undefined {
+export function pinnedArtifact(harness: string, manifest: HarnessBuilds = HARNESS_BUILDS, target = buildTarget(nodePlatform(), process.arch)): { version: string; artifact: PinnedArtifact } | undefined {
   const build = manifest.builds[harness]
   const artifact = target ? build?.targets[target] : undefined
   return build && artifact ? { version: build.version, artifact } : undefined
@@ -126,7 +127,7 @@ export class PinnedBuilds {
   constructor(options: PinnedBuildsOptions) {
     this.root = options.root
     this.#manifest = options.manifest ?? HARNESS_BUILDS
-    this.#target = options.target ?? buildTarget()
+    this.#target = options.target ?? buildTarget(nodePlatform(), process.arch)
     this.#options = options
   }
 

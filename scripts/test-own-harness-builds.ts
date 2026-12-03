@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { testScratch } from "./lib/test-scratch.mjs"
 import { join } from "node:path"
 import { brotliCompressSync } from "node:zlib"
 import { buildTarget, harnessBuildsFromSource, HarnessBuildsSchema, type HarnessBuilds } from "@mako/host/contracts/harness-builds"
@@ -20,10 +20,10 @@ import { runtimeRowView } from "../src/lib/runtime-updates.ts"
  * download, and the person's own install beside it, never updated; a restore weighs the copy's version; the next
  * release's builds are fetched only for harnesses Mako keeps; and copies nobody runs go.
  */
-const target = buildTarget()
+const target = buildTarget(process.platform, process.arch)
 assert.ok(target, "this machine is one Mako pins builds for")
-const scratch = await mkdtemp(join(tmpdir(), "mako-own-builds-"))
-try {
+const scratch = testScratch("mako-own-builds-")
+{
   // The release's manifest is the harnesses' own: every entry is one of Mako's targets, and parses from its source.
   const source = await readFile(join(import.meta.dirname, "../packages/host/src/harnesses/harness-builds.ts"), "utf8")
   assert.deepEqual(harnessBuildsFromSource(source), HarnessBuildsSchema.parse(HARNESS_BUILDS), "the manifest reads back from its file, as a prefetch reads a release's")
@@ -163,6 +163,4 @@ try {
   assert.equal(runtimeRowView(after.fake!).detail, "Installed")
   assert.match(runtimeRowView(after.fake!, Date.now() + 60 * 60_000).detail, /Mako’s own copy/)
   console.log("own harness builds: downloads held to their sha256, resolvers, Settings rows, restores, prefetch and collection")
-} finally {
-  await rm(scratch, { recursive: true, force: true })
 }

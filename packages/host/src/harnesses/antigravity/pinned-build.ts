@@ -19,4 +19,7 @@ export const antigravityPinnedBuild: PinnedBuildSource = {
     const { url } = builds[AGY_TARGETS[target]]
     return target.startsWith("win32") ? { url, archive: "file", executable: "agy.exe" } : { url, archive: "tar.gz", executable: "antigravity" }
   },
+  // agy's interactive CLI spawns an updater that replaces the binary in place, whatever folder it runs from
+  // ("Spawned background update process"; seen 2026-12-02 on 1.5.22): this turns it off.
+  environment: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
 }
