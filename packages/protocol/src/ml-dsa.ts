@@ -63,7 +63,8 @@ export async function mlDsa65Verify(spki: Uint8Array<ArrayBuffer>, signature: Ui
   if (node) {
     try {
       const key = node.createPublicKey({ key: Buffer.from(spki), format: "der", type: "spki" })
-      return key.asymmetricKeyType === NODE_TYPE && node.verify(null, bytes, { key, context }, signature)
+      if (key.asymmetricKeyType !== NODE_TYPE) throw new Error("This builtin doesn't expose an ML-DSA-65 public key.")
+      return node.verify(null, bytes, { key, context }, signature)
     } catch {
       // A partial builtin may import the key but lack verification. Try the same algorithm and context in WebCrypto.
     }
