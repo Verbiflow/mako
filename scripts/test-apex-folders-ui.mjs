@@ -253,6 +253,10 @@ async function check() {
   await press("ArrowLeft", "ArrowLeft", 37)
   await until(`${folderHeader("Design")}.querySelector('[data-folder-toggle]').getAttribute('aria-expanded') === 'false'`, "← folds it")
   await click(`(${folderHeader("Design")}.querySelector('[data-folder-toggle]'))`)
+  // What the reload below relies on: open again, by the header. On CI the reload found Design folded (5 of about 216
+  // runs of the suites' second shard, 2026-12-02 and 3); this says whether the click took.
+  await until(`${folderHeader("Design")}.querySelector('[data-folder-toggle]').getAttribute('aria-expanded') === 'true'`, "the header's click opens it again")
+  assert.equal((await places()).folders[0].folded, undefined, "and that's remembered")
   await settled()
   console.log("PASS: folding by header and keys, ⌘1–9 as drawn")
 
@@ -262,7 +266,9 @@ async function check() {
   const shownBefore = await listed()
   await move(900, 500)
   await navigate(window, `${base}/?mock&app=apex&apexes=4`)
-  await until(`document.querySelectorAll('.thread-jump-scope [data-apex-slot] [data-apex-row]').length === 4 && document.querySelectorAll('.thread-jump-scope [data-apex-tile]').length === 1`, "the rail again")
+  // A rail other than the one kept says what this page read: what the account and this window's prefs hold.
+  const heldAfterReload = () => evaluate(`Promise.all([window.mako.preferences().then((values) => values['rail.apexes']), import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.get().railApexes), localStorage.getItem('mako.prefs.v1')]).then(([account, prefs, stored]) => JSON.stringify({ account, prefs, stored: JSON.parse(stored ?? 'null')?.railApexes }))`).catch((error) => String(error))
+  await until(`document.querySelectorAll('.thread-jump-scope [data-apex-slot] [data-apex-row]').length === 4 && document.querySelectorAll('.thread-jump-scope [data-apex-tile]').length === 1`, "the rail again").catch(async (error) => { throw new Error(`${error.message}\nKept before the reload: ${JSON.stringify(kept)}\nHeld after it: ${await heldAfterReload()}`) })
   await settled()
   assert.deepEqual(await listed(), shownBefore, "the same folders and order after a reload")
   assert.deepEqual(await places(), kept)

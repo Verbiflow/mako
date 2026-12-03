@@ -1,7 +1,7 @@
 import { RuntimeIdSchema, type ThreadOutboxStats } from "@mako/protocol"
 import type { BorrowPush } from "@mako/protocol/borrow"
 import { z } from "zod"
-import { CLOUD_SIGN_IN_MAX_HARNESSES, CloudSignInSchema, type CloudSignInInstall } from "./cloud-sign-ins.js"
+import { CLOUD_SIGN_IN_MAX_HARNESSES, CloudAccountSignInSchema, CloudSignInSchema, type CloudSignInInstall, type CloudWantedAccount } from "./cloud-sign-ins.js"
 import { GitHubPersonSchema } from "./github-person.js"
 
 /**
@@ -20,9 +20,11 @@ import { GitHubPersonSchema } from "./github-person.js"
  * takes `borrow-placing` and `borrow-placed`, so its agent links it while what its Thread borrows is still being placed
  * (`MachineRuntime.held`). 13: and takes `prepare`'s `setup`, the recipe version a snapshot is built with, answering
  * `prepared` with what its setup did (`setup`), and runs the recipe's refresh as its workspace opens and as it wakes.
+ * 14: and sends `sign-ins-wanted`, the accounts its Thread is pinned to, taking `sign-ins`' `accounts`: each one's
+ * sign-in by name, or that no device sent it yet.
  * An agent sends only what the host's `hello` says it takes.
  */
-export const MACHINE_AGENT_PROTOCOL = 13
+export const MACHINE_AGENT_PROTOCOL = 14
 
 /**
  * Set by the agent as it starts the host: the folder in memory that holds the machine's GitHub access, an hour-long
@@ -121,6 +123,8 @@ export const AgentMessageSchema = z.lazy(() => z.discriminatedUnion("type", [
       type: z.literal("sign-ins"),
       secrets: z.string().regex(/^\/[^\0]*$/),
       signIns: z.array(CloudSignInSchema).max(CLOUD_SIGN_IN_MAX_HARNESSES),
+      /** The accounts the host asked for (`sign-ins-wanted`, protocol 14): each one's sign-in, or that it's missing. */
+      accounts: z.array(CloudAccountSignInSchema).max(CLOUD_SIGN_IN_MAX_HARNESSES).optional(),
       /**
        * For each harness, the version a device of the account runs: accepted from an older agent, read by nothing. A
        * machine runs Mako's own pinned builds (`PinnedBuilds`), whatever the account's devices run.
@@ -237,6 +241,11 @@ export type ArtifactCapState = {
 export type HostMessage =
   | { type: "hello"; protocol: number; pid: number; version: string; build: string }
   | { type: "state"; state: MachineRuntimeState }
+  /**
+   * The accounts the machine's Thread is pinned to, one per harness (protocol 14): the agent asks Mako Cloud for them
+   * by name now and at every read after, and gives them in `sign-ins`' `accounts`.
+   */
+  | { type: "sign-ins-wanted"; accounts: CloudWantedAccount[] }
   /** The host's clock jumped: the machine was paused, or this is a copy of it. The agent checks which and answers. */
   | { type: "resumed"; gapMs: number }
   /**

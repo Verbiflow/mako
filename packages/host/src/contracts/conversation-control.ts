@@ -48,6 +48,11 @@ export const ProviderBindingSchema = z.object({
   modeId: z.string().optional(),
   /** The account this binding runs on whatever is selected, for a Thread moved to it: a Fin's or an Apex's alike (`LiveConversations.pinnedAccount`). */
   account: z.string().optional(),
+  /**
+   * The account its native session ran on before the person's switch re-pinned it (`LiveConversations.moveOn`): a
+   * history the provider then refuses goes on once in a new session with the conversation (`continueWithHistory`).
+   */
+  accountFrom: z.string().optional(),
   coveredBlocks: z.number().int().nonnegative(),
   includesBase: z.boolean(),
   /**
@@ -179,6 +184,12 @@ export const RequestRetrySchema = z.lazy(() => z.object({
   cause: z.enum(["rate-limited", "provider-unavailable", "network", "launch-stalled", "busy"]),
   reason: z.string(),
   until: z.number().optional(),
+  /** A plan's limit or a throttle (`RequestRetry.limit`); an older build's row has none, and drops it. */
+  limit: z.enum(["plan", "throttle"]).optional(),
+  step: z.number().int().positive().optional(),
+  /** The person's own time from the limit card's Wait menu (`RequestRetry.chosen`); older builds drop it. */
+  chosen: z.number().optional(),
+  planned: z.number().optional(),
 }))
 
 /** One host-owned compaction incident. Original action receipts stay truthful and immutable. */

@@ -3,7 +3,7 @@ import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
-import type { LimitNoticeChoice } from "./agents.js"
+import type { AccountRoom, LimitNoticeChoice, LimitPlaces, LimitWaitChoice, LimitWaitUntil } from "./agents.js"
 import type { ThreadScratchReport, ThreadScratchSettings } from "./thread-scratch.js"
 import type { RemoteAppDemand, RemoteAppReply, RemoteAppSnapshot } from "./remote-app.js"
 import type { FileFindResults, FileFolders, FileFoldersOptions, FileGrepOptions, FileGrepResults } from "./file-index.js"
@@ -584,6 +584,8 @@ export function createMakoBridge(transport: BridgeTransport) {
         attachments,
         tuning
       ),
+    /** A message whose history its provider refused goes on in a new session on the same harness and account, the conversation handed over; null when it can't now. */
+    liveContinueWithHistory: (id: string, requestId: string) => invokeTrustedHost<LiveSnapshot | null>("mako:live-continue-with-history", id, requestId),
     liveHoldUntil: (id: string, requestId: string, input: { after: string; at: number }) =>
       invokeTrustedHost<LiveRequest>("mako:live-hold-until", id, requestId, input),
     livePermission: (
@@ -1261,10 +1263,27 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<{ label: string; harness: string; choice?: LimitNoticeChoice } | null>("mako:agents-next-place", conversation, ...notice === undefined ? [] : [notice]),
     agentsContinueNext: (conversation: string, id: string, choice?: LimitNoticeChoice) =>
       invokeTrustedHost<boolean>("mako:agents-continue-next", conversation, id, ...choice === undefined ? [] : [choice]),
+    /**
+     * A tree's limit notice's Wait menu: when its waiting Fins (one, or all it showed) go, at the reset or not before a
+     * time (`LimitWaitUntil`). A Thread's own wait is `liveEditQueued`'s `{ kind: "at" }`. `id` names the press.
+     */
+    agentsWaitUntil: (conversation: string, id: string, until: LimitWaitUntil, choice: LimitWaitChoice) =>
+      invokeTrustedHost<boolean>("mako:agents-wait-until", conversation, id, until, choice),
     /** Where a Thread a limit moved can go back to (wait or ask), and when its plan resets. */
     agentsBackPlace: (conversation: string) => invokeTrustedHost<{ label: string; at: number } | null>("mako:agents-back-place", conversation),
     /** The person's "Back to Claude" once the plan reset. */
     agentsGoBack: (conversation: string) => invokeTrustedHost<boolean>("mako:agents-go-back", conversation),
+    /** Every place the person can click to from a limit, best first; with `notice`, a tree's, with its waiting Fins. */
+    agentsLimitPlaces: (conversation: string, notice?: string) =>
+      invokeTrustedHost<LimitPlaces | null>("mako:agents-limit-places", conversation, ...notice === undefined ? [] : [notice]),
+    /** A Thread held by a limit goes on at `place` (`LimitPlace.place`; none, the first): the person's click. */
+    agentsContinueAt: (conversation: string, id: string, place?: string) =>
+      invokeTrustedHost<boolean>("mako:agents-continue-at", conversation, id, ...place === undefined ? [] : [place]),
+    /** A Thread between turns moves to another account of its harness and stays there. */
+    agentsSwitchAccount: (conversation: string, id: string, account: string) => invokeTrustedHost<boolean>("mako:agents-switch-account", conversation, id, account),
+    /** Whether `harness`'s account (`account`, else the selected one) is out now, and one with room: the line before sending. */
+    agentsAccountRoom: (harness: string, account?: string) =>
+      invokeTrustedHost<AccountRoom | null>("mako:agents-account-room", harness, ...account === undefined ? [] : [account]),
     /** The person's Stop waiting: the conversation's wait it names ends, waking no one. */
     liveWaitStop: (conversation: string, wait: string) =>
       invokeTrustedHost<boolean>("mako:live-wait-stop", conversation, wait),

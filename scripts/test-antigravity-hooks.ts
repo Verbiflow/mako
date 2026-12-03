@@ -9,8 +9,8 @@ import { readdirSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
-import { AGY_SPAWN, namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
-import { routedMessage, type RoutedThread } from "@mako/host/contracts/native-routing"
+import { namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { routedMessage, ROUTED_LEAD } from "@mako/host/contracts/native-routing"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
 import { WriteHolds } from "@mako/host/harnesses/write-holds"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
@@ -107,19 +107,27 @@ function stop(extra: RunFields = {}) {
   assert.equal(await namedHookAnswer({ hookEventName: "SessionStart" }, context()), undefined)
   assert.equal(await namedHookAnswer("garbage", context()), undefined)
 
-  // A spawn, routed by the Thread's role as it stands at the call: an Apex's `invoke_subagent` is refused with the
-  // words naming `agents_start` as agy names it; an ordinary Thread's goes, a subagent's own spawn the same way.
-  let role: RoutedThread["role"] = "apex"
-  const routed = { ...context(), routing: () => ({ role }) }
-  const spawn = (conversationId = "agy-1") => ({ hookEventName: "PreToolUse", conversationId, rootConversationId: "agy-1", cwd: worktree, toolCall: { id: "s", name: "invoke_subagent", args: { TypeName: "self", Role: "Reviewer", Prompt: "Review the diff." } } })
+  // A spawn, through the tools agy's `nativeRouting` declares: `invoke_subagent`, `swarm` `add` and `run_workflow` are
+  // refused on any Thread, an Apex's or not, with the words naming `agents_start` as agy names it; a subagent's, a swarm
+  // worker's and a workflow agent's own spawn the same way. The arguments are as agy 1.5.22's hook sent them
+  // (`test:native-routing-live`).
+  assert.ok(antigravityAcp.nativeRouting.kind === "per-call")
+  const spawns = antigravityAcp.nativeRouting.spawns
+  const routed = { ...context(), spawns }
+  const call = (name: string, args: JsonObject, conversationId = "agy-1") => ({ hookEventName: "PreToolUse", conversationId, rootConversationId: "agy-1", cwd: worktree, toolCall: { id: "s", name, args } })
+  const spawn = (conversationId = "agy-1") => call("invoke_subagent", { TypeName: "self", Role: "Reviewer", Prompt: "Review the diff." }, conversationId)
+  const swarm = (conversationId = "agy-1") => call("swarm", { action: "add", brief: "CHILD-TASK swarm: say hi and stop.", n: 2, name: "helper" }, conversationId)
+  const workflow = (conversationId = "agy-1") => call("run_workflow", { Description: "Two helpers answer", Script: "r = await parallel(['a', 'b'], lambda x: agent(x, schema={'type': 'string'}))", WaitMsBeforeAsync: 10000 }, conversationId)
   const refusal = Deny.parse(await namedHookAnswer(spawn(), routed)).reason
-  assert.equal(refusal, routedMessage(AGY_SPAWN.start))
+  assert.equal(refusal, routedMessage("mcp_mako_agents_start"))
   assert.match(refusal, /`agents_start` \(mcp_mako_agents_start\)/)
-  assert.ok(Deny.safeParse(await namedHookAnswer(spawn("agy-child"), routed)).success, "a subagent of an Apex's is refused too")
-  role = "thread"
-  assert.equal(await namedHookAnswer(spawn(), routed), undefined, "an ordinary Thread's subagent holds its turn, so it goes")
-  role = "apex"
-  assert.equal(await namedHookAnswer(spawn(), context()), undefined, "a launch with no routing leaves spawns to agy")
+  assert.ok(refusal.startsWith(ROUTED_LEAD))
+  assert.match(Deny.parse(await namedHookAnswer(swarm(), routed)).reason, / A swarm of 2 is 2 agents_start calls, each worker's brief and task its brief\.objective; /)
+  assert.match(Deny.parse(await namedHookAnswer(workflow(), routed)).reason, / A workflow's agents are agents_start calls: .* run_command \(python3\)\. /)
+  for (const [made, by] of [[spawn, "a subagent"], [swarm, "a swarm worker"], [workflow, "a workflow agent"]] as const)
+    assert.ok(Deny.safeParse(await namedHookAnswer(made("agy-child"), routed)).success, `${by}'s own spawn is refused too`)
+  assert.equal(await namedHookAnswer(call("swarm", { action: "status" }), { ...routed, holds: new WriteHolds() }), undefined, "a swarm's status starts no agent")
+  for (const made of [spawn, swarm, workflow]) assert.equal(await namedHookAnswer(made(), context()), undefined, "a launch with no routing leaves spawns to agy")
   assert.equal(await namedHookAnswer({ ...spawn(), hookEventName: "PostToolUse" }, routed), undefined, "after the call there's nothing to refuse")
   assert.ok(Deny.safeParse(await namedHookAnswer(pre("gh pr merge 1"), routed)).success, "the shell's routes stand beside it")
 }

@@ -45,6 +45,8 @@ import type {
   HarnessAccount,
   SelectedAccount,
 } from "../contracts/accounts.js"
+import { sameLogin } from "../contracts/accounts.js"
+import type { MachineAccounts } from "./machine-accounts.js"
 import { clearLoginPending, loginPending, readOptionalFile, type AccountRoot } from "./accounts-common.js"
 import { childProcessEnv } from "../base/child-environment.js"
 import { z } from "zod"
@@ -59,8 +61,9 @@ import type { ProviderRegistry } from "./registry.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { AccountHolds, type AccountHold, type AccountHolder } from "./account-holds.js"
 import { AccountUsageReadings } from "./account-usage-readings.js"
+import { AccountCooldowns } from "./account-cooldowns.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
-import { bindingWindow, LIMIT_NEAR_PERCENT, limitOffer, spentUntil, windowsAt, type AccountLimitOffer, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
+import { bindingWindow, LIMIT_NEAR_PERCENT, limitOffer, spentUntil, unreadUsage, windowsAt, type AccountLimitOffer, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
 import type { FallbackAccount } from "../contracts/fin-fallback.js"
 import { CredentialRevisions } from "./credential-revisions.js"
 import { AccountSignIns, SignInRecoveryWriteError, type VerifiedSignIn } from "./account-sign-ins.js"
@@ -111,6 +114,26 @@ const SOLE_ACCOUNT_READ_MS = 10 * 60_000
 const ELSEWHERE_TICK_MS = 60_000
 /** The longest a failing read elsewhere waits before trying again. */
 const ELSEWHERE_BACKOFF_MS = 60 * 60_000
+/**
+ * The longest one harness's read elsewhere is waited for. Past it the read counts as failed (and backs off), so the
+ * job ends: one stuck in a Keychain ask nobody answered stayed open for good, never ran again, and was named in every
+ * later hold of the host's thread as though it held it.
+ */
+const ELSEWHERE_READ_DEADLINE_MS = 30_000
+
+/** `reading`, or a failed reading once `ms` pass without it: the read goes on, but nothing waits for it. */
+async function withDeadline(reading: Promise<AccountUsage>, ms: number): Promise<AccountUsage> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<AccountUsage>((resolve) => {
+    timer = setTimeout(() => resolve({ status: "error", detail: `No reading in ${ms / 1_000} s` }), ms)
+    timer.unref()
+  })
+  try {
+    return await Promise.race([reading, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 function removalMarker(root: AccountRoot, provider: string, name: string): string {
   root.dir(provider, name)
@@ -138,6 +161,18 @@ function spentPercent(usage: AccountUsage): number | null {
 }
 
 /** Every harness's accounts as one host sees them: listing, sign-in, selection, removal, launch and usage. */
+/**
+ * The one account a harness's sessions run on, as its limits are read: the active one, or the only one. An observed
+ * harness whose logins are all in use at once, one per model provider (OpenCode), has none: which login a session spends
+ * is its model's provider, so reading the first login's limit would say another provider's. Its turn's own refusal is
+ * what says a limit there.
+ */
+function inUse(capability: ProviderAccountCapability | undefined, accounts: readonly HarnessAccount[]): HarnessAccount | undefined {
+  const active = accounts.filter((account) => account.active)
+  if (capability?.mode === "observed" && active.length > 1) return undefined
+  return active[0] ?? (accounts.length === 1 ? accounts[0] : undefined)
+}
+
 export class HarnessAccounts {
   /** Where this host keeps accounts, their selection and their leases. */
   readonly root: AccountRoot
@@ -145,6 +180,8 @@ export class HarnessAccounts {
   readonly holds: AccountHolds
   /** Each account's usage, read from its provider on demand. */
   readonly usage: AccountUsageReadings
+  /** Each account's cooldown after its harness refused it on a limit, for every Thread on it (`docs/multiple-accounts.md`). */
+  readonly cooldowns: AccountCooldowns
   private readonly signIns: AccountSignIns
   /** Credential revisions held a few seconds; every account change made here ends what it holds (`changing`). */
   private readonly revisions: CredentialRevisions
@@ -156,6 +193,7 @@ export class HarnessAccounts {
   private readonly suggestedAt = new Map<string, number>()
   private readonly soleReadAt = new Map<string, number>()
   private gate: ((provider: string) => Promise<void>) | undefined
+  private machine: MachineAccounts | undefined
   private route: ((provider: string, env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>) | undefined
   private runtime: ((provider: string, env: NodeJS.ProcessEnv, starting: boolean) => Promise<NodeJS.ProcessEnv>) | undefined
   private readonly capabilities: ProviderRegistry<ProviderAccountCapability>
@@ -166,6 +204,7 @@ export class HarnessAccounts {
     this.root = root
     this.holds = new AccountHolds(root)
     this.usage = new AccountUsageReadings(capabilities)
+    this.cooldowns = new AccountCooldowns(root, this.usage)
     this.signIns = new AccountSignIns(root)
     this.holds.onReleased((provider, name) => {
       // Released before this check, so a removal marked after it reads no hold.
@@ -388,7 +427,8 @@ export class HarnessAccounts {
     if (!target.renew) await clearLoginPending(this.root.dir(harness, name))
     this.usage.forget(harness, name)
     const listed = await capability.listAccounts(await this.root.readSelection(harness))
-    const email = listed.find((account) => account.name === name)?.email
+    const landed = listed.find((account) => account.name === name)
+    const email = landed?.email
     if (target.renew) {
       const result: AccountLoginResult = { status: "renewed", name }
       if (email !== undefined) result.email = email
@@ -396,8 +436,10 @@ export class HarnessAccounts {
         result.previousEmail = options.previousEmail
       return result
     }
-    const existing = email === undefined ? undefined : listed.find(
-      (account) => account.name !== name && account.email === email && !account.missing
+    // The same login, by the provider's own ids where both say them: a Team org under the email of a personal one is
+    // another account, kept, where comparing emails took it for this one and deleted it.
+    const existing = landed && listed.find(
+      (account) => account.name !== name && !account.missing && sameLogin(account, landed)
     )
     if (existing) {
       const { stillValid } = await capability.removeAccount(name)
@@ -490,6 +532,11 @@ export class HarnessAccounts {
     this.gate = gate
   }
 
+  /** On a cloud machine: an account a launch is pinned to is the sign-in the machine was given by that name. */
+  onMachine(machine: MachineAccounts): void {
+    this.machine = machine
+  }
+
   /**
    * What every launch's environment goes through first: pointed at Mako's own copy of the harness (`PinnedBuilds.launch`),
    * on the Mac and on a cloud machine alike, so its sessions, discoveries and sign-ins all run that build. `starting`:
@@ -519,6 +566,10 @@ export class HarnessAccounts {
     const capability = this.capabilities.get(provider)
     if (!capability) return { env: await this.routed(provider, env), account: { name: "default" }, selection: { kind: "unavailable" } }
     const pinned = capability.mode === "selectable" && options.account !== undefined ? selectionOf(options.account) : undefined
+    // On a cloud machine an account is the sign-in the machine was given by name, in the harness's own store: the
+    // launch waits for it, or is held for it (`MachineAccounts`), and runs on that store. Never on another account.
+    const onMachine = this.machine !== undefined && pinned !== undefined && pinned !== null
+    if (onMachine) await this.machine!.pinned(provider, pinned, capability.label)
     // The lease covers only what must not race an account change in any host sharing this root: reading the selection
     // and taking the hold that keeps the account from being removed. Reading the credentials under it held every
     // other launch of the harness behind two Keychain reads.
@@ -532,14 +583,15 @@ export class HarnessAccounts {
     const { selection, hold } = capability.mode === "selectable" ? await this.mutate(provider, select) : await select()
     try {
       const name = selection ?? "default"
-      const before = options.trackCredential === false ? undefined : await capability.credentialRevision(name, env, this.revisions.holder(provider))
-      const accountEnv = await capability.accountEnv(selection, env)
+      const store = onMachine ? "default" : name
+      const before = options.trackCredential === false ? undefined : await capability.credentialRevision(store, env, this.revisions.holder(provider))
+      const accountEnv = await capability.accountEnv(onMachine ? null : selection, env)
       const resolved = isApiKeyAccount(name) ? accountEnv : await this.routed(provider, accountEnv)
-      const revision = options.trackCredential === false ? undefined : await capability.credentialRevision(name, env, this.revisions.holder(provider))
+      const revision = options.trackCredential === false ? undefined : await capability.credentialRevision(store, env, this.revisions.holder(provider))
       if (before !== revision) throw new ExecutionAccountChanged("credentials")
       const launch: AccountLaunch = { env: resolved, account: capability.selectedAccount(selection, resolved), selection: capability.mode === "selectable"
         ? { kind: "selectable" as const, name: selection, ...(pinned !== undefined && { pinned: true as const }) }
-        : { kind: "observed" as const }, credential: revision === undefined ? undefined : { name, revision } }
+        : { kind: "observed" as const }, credential: revision === undefined ? undefined : { name: store, revision } }
       if (hold) launch.hold = hold
       return launch
     } catch (error) {
@@ -663,15 +715,16 @@ export class HarnessAccounts {
   /**
    * The harness's account in use when it's at its limit now, with when it resets and another of the harness's
    * accounts with room, or null: what a Fin's start reads before it runs there. A harness Mako reads no limits for,
-   * or an account whose reading failed, reads as having room.
+   * or an account whose reading failed, reads as having room. `model`: the one the work runs on, whose own capped
+   * window (Claude's weekly Opus) counts too (`spentUntil`).
    */
-  async limited(harness: string): Promise<HarnessLimit | null> {
+  async limited(harness: string, model?: string): Promise<HarnessLimit | null> {
     const accounts = (await this.harnessAccounts(harness)).filter((account) => !account.missing && !account.removing)
-    const active = accounts.find((account) => account.active) ?? (accounts.length === 1 ? accounts[0] : undefined)
+    const active = inUse(this.capabilities.get(harness), accounts)
     if (!active) return null
     const now = Date.now()
     const usage = await this.usage.read(harness, active.name)
-    const spent = spentUntil(usage, now)
+    const spent = spentUntil(usage, now, model) ?? await this.cooledDown(harness, active.name, model, now)
     if (!spent) return null
     const readings = []
     for (const account of accounts)
@@ -701,31 +754,39 @@ export class HarnessAccounts {
    * Each of the harness's accounts as a Fin's fallback order reads them (`fallbackOrder`), in the order Settings ›
    * Agents lists them: which is in use, which is at its limit and until when, and which can't be read or started on.
    * The account in use (or `on`) is read first and the others only when it is at its limit or `all` asks, so a start
-   * with room reads one account. An account whose reading failed is unread, never taken as having room.
+   * with room reads one account. An account whose reading failed is unread, never taken as having room; one with no
+   * plan to read (an API key, `unreadUsage`) has room. `model`: the work's, whose own capped window counts too.
    */
-  async standing(harness: string, on?: string, all = false): Promise<FallbackAccount[]> {
+  async standing(harness: string, on?: string, all = false, model?: string): Promise<FallbackAccount[]> {
     const capability = this.capabilities.get(harness)
     if (!capability) return []
     const accounts = (await this.harnessAccounts(harness)).filter((account) => !account.missing)
-    const active = accounts.find((account) => account.active) ?? (accounts.length === 1 ? accounts[0] : undefined)
+    const active = inUse(capability, accounts)
     const from = accounts.find((account) => account.name === on) ?? active
     const now = Date.now()
     const first = from ? await this.usage.read(harness, from.name) : undefined
-    const spent = from && spentUntil(first, now)
+    const spent = from && (spentUntil(first, now, model) ?? await this.cooledDown(harness, from.name, model, now))
     const standing: FallbackAccount[] = []
     for (const account of accounts) {
       const usage = account === from ? first : spent || all ? await this.usage.read(harness, account.name) : undefined
-      const limit = usage ? spentUntil(usage, now) : undefined
+      // A limit the reading doesn't show (an API key's, or one it lags) still stands while its refusal's cooldown does.
+      const limit = (usage ? spentUntil(usage, now, model) : undefined) ?? await this.cooledDown(harness, account.name, model, now)
       standing.push({
         name: account.name,
         label: account.name === "default" ? account.email ?? account.name : account.name,
         active: account === active,
         ...(limit && { spent: limit }),
-        ...(usage && usage.status !== "ok" && { unread: true as const }),
+        ...(unreadUsage(usage) && { unread: true as const }),
         ...((account.removing || account.signedOut || (capability.mode !== "selectable" && account !== active)) && { unusable: true as const }),
       })
     }
     return standing
+  }
+
+  /** The account's own refusal on a limit, as a reading's `spent` says it: until its reset, or none named. */
+  private async cooledDown(harness: string, account: string, model: string | undefined, now: number): Promise<{ until: number | null } | undefined> {
+    const cooldown = await this.cooldowns.holding(harness, account, model, now).catch(() => undefined)
+    return cooldown && { until: cooldown.until ?? null }
   }
 
   /**
@@ -742,7 +803,7 @@ export class HarnessAccounts {
         const next = due.get(capability.provider)
         if (!elsewhere || (next && Date.now() < next.at)) continue
         const name = (await capabilitySelection(this.root, capability).catch(() => null)) ?? "default"
-        const usage = await this.usage.readElsewhere(capability.provider, name, elsewhere.read)
+        const usage = await withDeadline(this.usage.readElsewhere(capability.provider, name, elsewhere.read, this.revisions.holder(capability.provider)), ELSEWHERE_READ_DEADLINE_MS)
         const wait = usage.status === "ok" ? elsewhere.everyMs : Math.min((next?.wait ?? elsewhere.everyMs) * 2, ELSEWHERE_BACKOFF_MS)
         due.set(capability.provider, { at: Date.now() + wait, wait })
       }

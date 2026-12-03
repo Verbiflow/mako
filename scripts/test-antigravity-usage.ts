@@ -4,12 +4,17 @@
 // JSON tags); the refusal is agy 1.5.22's own, captured signed out in a scratch home on 2026-12-02.
 import assert from "node:assert/strict"
 import { subscribe, unsubscribe } from "node:diagnostics_channel"
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { z } from "zod"
 import { memorySecrets } from "@mako/host/base/secrets"
-import { AccountRoot } from "@mako/host/harnesses/accounts-common"
+import { AccountRoot, clearLoginPending } from "@mako/host/harnesses/accounts-common"
+import { agyArgs } from "@mako/host/harnesses/antigravity/acp"
+import { ensureAgyAccountDirectory } from "@mako/host/harnesses/antigravity/account-directory"
+import { AGY_CLI_DATA, AntigravityProvider, agyConversationPath, agyDataDirectory, agySignInDirectory } from "@mako/sessions"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { antigravityAccounts } from "@mako/host/harnesses/antigravity/accounts"
 import { outline, parseAgyUsage, readAgyUsage } from "@mako/host/harnesses/antigravity/usage"
 
@@ -145,6 +150,98 @@ esac
     }
   }
   console.log("PASS: Antigravity's account reads its usage through agy and logs output it can't read once")
+
+  // Several accounts on one conversation store (`ensureAgyAccountDirectory`): each account its own app data dir, where
+  // agy keeps its sign-in in a file, and its conversations the shared store's.
+  const gemini = join(scratch, ".gemini")
+  const shared = join(gemini, AGY_CLI_DATA)
+  const kept = { PATH: process.env.PATH, HOME: process.env.HOME, AGY_FIXTURE: process.env.AGY_FIXTURE, GEMINI_API_KEY: process.env.GEMINI_API_KEY, GEMINI_HOME: process.env.GEMINI_HOME }
+  try {
+    Object.assign(process.env, env("signed-in"))
+    delete process.env.GEMINI_API_KEY
+    delete process.env.GEMINI_HOME
+    // An older Mako's key folder held its conversations itself: they join the shared store, and its old path still reads.
+    const older = join(gemini, "mako-antigravity-key.0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
+    const OLD = "1b2c3d4e-5f60-4718-892a-3b4c5d6e7f80.db"
+    await mkdir(join(older, "conversations"), { recursive: true })
+    await writeFile(join(older, "conversations", OLD), "old conversation")
+    await mkdir(join(older, "brain", "1b2c3d4e-5f60-4718-892a-3b4c5d6e7f80"), { recursive: true })
+    await mkdir(join(shared, "implicit"), { recursive: true })
+    await writeFile(join(shared, "implicit", "same.pb"), "the store's own")
+    await mkdir(join(older, "implicit"), { recursive: true })
+    await writeFile(join(older, "implicit", "same.pb"), "the key's")
+    await ensureAgyAccountDirectory(gemini, basename(older))
+    assert.equal(await readFile(join(shared, "conversations", OLD), "utf8"), "old conversation", "its conversation is in the shared store")
+    assert.equal(await readFile(join(older, "conversations", OLD), "utf8"), "old conversation", "and reads at its old path, through the link")
+    assert.ok((await lstat(join(older, "conversations"))).isSymbolicLink() && (await lstat(join(older, "brain"))).isSymbolicLink())
+    assert.ok(!(await lstat(join(older, "implicit"))).isSymbolicLink(), "a name both hold stays where it was, nothing overwritten")
+    assert.equal(await readFile(join(shared, "implicit", "same.pb"), "utf8"), "the store's own")
+    await ensureAgyAccountDirectory(gemini, basename(older))
+    assert.ok((await lstat(join(older, "conversations"))).isSymbolicLink(), "run again, it holds")
+    // The catalog reads each conversation once, in the shared store, and Mako's own path for it is that one.
+    const provider = new AntigravityProvider(new NativeStores(false), gemini)
+    assert.deepEqual((await provider.discover()).map((file) => file.path), [join(shared, "conversations", OLD)], "one conversation, read once")
+    assert.equal(agyConversationPath({ HOME: scratch, GEMINI_API_KEY: "k", MAKO_AGY_DATA_DIRECTORY: basename(older) }, OLD.slice(0, -3)), join(shared, "conversations", OLD))
+    assert.deepEqual(agyArgs({ HOME: scratch }), ["acp", "--process-per-session", "--app-data-dir", AGY_CLI_DATA], "a Google sign-in's store is named, never left to a build's default")
+    console.log("PASS: an account's folder links the shared store; an older key's conversations join it and still read at their old path")
+
+    // A Google sign-in kept beside the default: agy's own login, in the account's own app data dir.
+    const secrets = memorySecrets()
+    const root = new AccountRoot(join(scratch, "accounts"))
+    const accounts = antigravityAccounts(root, secrets)
+    assert.equal(accounts.nativeLogin, true, "a Google sign-in is added from Mako")
+    const login = await accounts.prepareAccountLogin!({ name: "Work", renew: false })
+    assert.ok(login.kind === "command")
+    assert.deepEqual(login.args, ["acp", "--login", "--app-data-dir", agySignInDirectory("work")])
+    assert.equal(login.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1", "its sign-in goes to a file in its own folder, not the keychain item the default uses")
+    assert.equal(login.paste, "code")
+    assert.ok((await lstat(join(gemini, agySignInDirectory("work"), "conversations"))).isSymbolicLink(), "its folder is made before it signs in")
+    assert.deepEqual((await accounts.listAccounts(null)).map((account) => account.name), ["default"], "a sign-in still running isn't listed")
+    await assert.rejects(accounts.confirmAccountLogin!({ name: "work", renew: false }), /no sign-in was saved/)
+    await writeFile(join(gemini, agySignInDirectory("work"), "antigravity-oauth-token"), "token-1")
+    await accounts.confirmAccountLogin!({ name: "work", renew: false })
+    await clearLoginPending(root.dir("antigravity", "work"))
+    const listed = await accounts.listAccounts("work")
+    assert.deepEqual(listed.map(({ name, active, signedOut }) => ({ name, active, signedOut })), [{ name: "default", active: false, signedOut: undefined }, { name: "work", active: true, signedOut: undefined }])
+    const launched = await accounts.accountEnv("work", { ...process.env, GEMINI_API_KEY: "the terminal's key", GOOGLE_API_KEY: "stray" })
+    assert.equal(launched.GEMINI_API_KEY, undefined, "no key signs it in as someone else")
+    assert.equal(launched.GOOGLE_API_KEY, undefined)
+    assert.equal(agyDataDirectory(launched), agySignInDirectory("work"))
+    assert.deepEqual(agyArgs(launched).slice(-2), ["--app-data-dir", agySignInDirectory("work")])
+    // Its quota through `agy usage`, in a home whose `antigravity-cli` links its sign-in; a refresh there comes back.
+    await writeFile(join(bin, "agy"), `#!/bin/sh
+cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" >> "${calls}"; echo >> "${calls}"
+rm "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"; echo token-2 > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+cat "${scratch}/signed-in.json"
+`)
+    assert.deepEqual(await accounts.accountUsage("work"), read.kind === "read" && read.usage)
+    assert.equal((await readFile(calls, "utf8")).trim().split("\n").at(-1), "token-1", "agy read the account's own sign-in")
+    assert.equal((await readFile(join(gemini, agySignInDirectory("work"), "antigravity-oauth-token"), "utf8")).trim(), "token-2", "the sign-in agy refreshed is kept")
+    assert.notEqual(await accounts.credentialRevision("work"), await accounts.credentialRevision("default"))
+    // Signed out: its file gone, it says so and a launch asks for the sign-in.
+    await rm(join(gemini, agySignInDirectory("work"), "antigravity-oauth-token"))
+    assert.equal((await accounts.listAccounts(null)).find((account) => account.name === "work")?.signedOut, true)
+    await assert.rejects(accounts.accountEnv("work", { ...process.env }), /signed out/)
+    assert.deepEqual(await accounts.accountUsage("work"), { status: "missing-credentials" })
+    // Removed: its folder goes, the conversations it linked stay.
+    await writeFile(join(shared, "conversations", "2c3d4e5f-6071-4829-9a3b-4c5d6e7f8091.db"), "made under work")
+    await accounts.removeAccount("work")
+    assert.ok(!existsSync(join(gemini, agySignInDirectory("work"))) && !existsSync(root.dir("antigravity", "work")))
+    assert.equal(await readFile(join(shared, "conversations", "2c3d4e5f-6071-4829-9a3b-4c5d6e7f8091.db"), "utf8"), "made under work")
+    console.log("PASS: a Google sign-in kept beside the default signs in to its own folder, runs and reads its quota there, and leaves its conversations when removed")
+
+    // A saved key's launch makes its folder a link to the shared store too.
+    await accounts.addApiKey!("key.3c4d5e6f-7081-492a-8b3c-5d6e7f809102", "AIzaSy-test-fixture")
+    const keyed = await accounts.accountEnv("key.3c4d5e6f-7081-492a-8b3c-5d6e7f809102", { ...process.env })
+    assert.equal(agyDataDirectory(keyed), "mako-antigravity-key.3c4d5e6f-7081-492a-8b3c-5d6e7f809102")
+    assert.ok((await lstat(join(gemini, agyDataDirectory(keyed), "conversations"))).isSymbolicLink())
+    console.log("PASS: a saved key runs in its own folder, on the shared store")
+  } finally {
+    for (const [name, value] of Object.entries(kept)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
 } finally {
   await rm(scratch, { recursive: true, force: true })
 }

@@ -454,13 +454,16 @@ try {
     assert.equal(await executables.find("mako-test-tool", { PATH: second }, home), null, "what was found is kept for the folders it was looked for in")
   }
   // Processes' output is handled a turn's worth at a time: what the turn has no time for waits, paused, for the
-  // next, each process's in its order, and a process that ends has all it said taken first.
+  // next, each process's in its order, and a process that ends has all it said taken first. Each chunk's handling
+  // costs 6 ms of the pace's own clock, so a turn of 10 ms takes two: spun on the wall clock, a runner that took the
+  // process off its core mid-spin made one chunk cost the whole turn (gate shard 3, 2026-12-03).
   {
     const taken: string[] = [], paused = new Set<string>()
-    const spin = (ms: number) => { for (const until = performance.now() + ms; performance.now() < until;) void 0 }
+    let clock = 0
     const pace = new StdoutPace<string>({
       turnMs: 10,
-      take: (source, chunk) => { taken.push(`${source}:${chunk.toString()}`); spin(6) },
+      now: () => clock,
+      take: (source, chunk) => { taken.push(`${source}:${chunk.toString()}`); clock += 6 },
       pause: (source) => void paused.add(source),
       resume: (source) => void paused.delete(source),
     })
@@ -488,8 +491,10 @@ try {
   {
     const taken: string[] = [], paused = new Set<string>(), asked: string[] = []
     const gates = new Map<string, () => void>()
+    // Handling takes none of the pace's clock: every turn here has time for all that's ready, however busy the runner.
     const pace = new StdoutPace<string>({
       turnMs: 50,
+      now: () => 0,
       take: (source, chunk) => void taken.push(`${source}:${chunk.toString()}`),
       pause: (source) => void paused.add(source),
       resume: (source) => void paused.delete(source),

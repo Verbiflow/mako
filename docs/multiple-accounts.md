@@ -1,0 +1,366 @@
+# Several accounts of one harness
+
+Status: design, built on the person's decisions of 2026-12-02. This page says what Mako does when a person has more than one
+account of a harness (two Claude logins, a ChatGPT login and a work one, a Google sign-in and a Gemini key), and what
+each harness declares about it in the contract. The PRs that build it are listed at the end; each one updates the
+"Today" column it changes.
+
+## The person's rules
+
+1. **Mako never switches accounts by itself.** When an account hits a limit, the composer shows one line, "Continue on
+   work · personal is out until 5:00 PM", and the person clicks it. Fins wait until that click. A tree of Fins gets one
+   notice in Needs you, with "Switch all" and an action per Fin.
+2. **Mako never rotates accounts to spread usage.**
+3. **Resuming on the same account when it resets is not a switch.** A held message goes again at the reset without
+   asking.
+4. **Moving to another harness or model is also a click.** It is never automatic.
+
+Settings › Models' "When a model runs out" keeps two choices: **Ask me** (the default) and **Wait for the reset**. Both
+hold the work and show the one-click line. Only Ask me also raises the notice in Needs you. "Continue with the next" is
+gone; how that is migrated is under [Migrations](#migrations).
+
+## Words
+
+- **Account**: one of the person's logins or keys for a harness, named in Settings › Agents & accounts (`personal`,
+  `work`, `default` for the CLI's own login).
+- **Identity**: who an account is at the provider, by the provider's account or organization id, never the email
+  (see [Account identity](#account-identity)).
+- **Place**: where a Thread runs: a harness, on an account or through a model connection (`placeKey`).
+- **Switch**: a Thread moving to another account of the same harness. **Move**: a Thread going to another harness or
+  model. Both go through `continueOn` (`live-transfers.ts`), which hands off a session's visible history when the
+  native session can't go on (`live-context.ts`).
+- **Cooldown**: what Mako knows about when an account, or one model on it, can run again.
+
+## Account health
+
+Every account is in exactly one state. Each state names the one action that fixes it, and every surface uses the same
+words: the model picker's accounts table, Settings › Agents & accounts, the composer line and the Needs you notice.
+
+| State | Means | The action |
+| --- | --- | --- |
+| Connected | Signed in. A reading, if there is one, shows room. | none |
+| Near its limit | A window is at or past the person's warning level (default 90% used, or their "warn me at N% left"). | "Use work for this Thread" when another account has room |
+| Out until *time* | A plan window is spent, or the harness refused a turn on its plan limit. Without a known time: "Out of usage · checking again at *time*". | "Continue on *other*" when another account has room; otherwise "Wait until *time*" with its menu |
+| Throttled | A short rate limit, such as tokens per minute. Not a plan limit. | none: Mako retries on its own within a minute or two. It escalates to Out only if the throttle persists past one cooldown step. |
+| Login expiring | The access token is near expiry and no program here can refresh it (see [Refresh ownership](#refresh-ownership)). | "Sign in again" |
+| Signed out | The login is gone or was refused. | "Sign in again" |
+| Turned off | The person turned it off for new work. | "Turn on" |
+
+`HarnessAccounts.standing` (`FallbackAccount`) already carries `spent`, `unread` and `unusable`. The health state is
+derived from those fields plus the cooldown record and the refresh owner's verdict. It becomes one type,
+`AccountHealth` in `contracts/accounts.ts`, that the renderer reads. No surface computes the state on its own.
+
+## The harness contract
+
+"Several accounts" is a capability that each harness declares on its definition. It is one entry per question in the
+contract's "Accounts and sign-in" area, read by `harnessContract` and printed by `npm run harness:checklist`:
+
+```ts
+/** Whether the person can keep several accounts of the harness, and how they're kept apart. */
+type MultiAccount =
+  | { kind: "supported"; isolation: AccountIsolation; signIn: string }
+  | { kind: "unsupported"; reason: string }
+
+type AccountIsolation =
+  /** Only the login is per account. Sessions and history are one store (a shadow home or a credentials-only folder). */
+  | { kind: "login-only"; via: string; shared: string }
+  /** A key per account, passed in the environment. The harness's store is one. */
+  | { kind: "key"; via: string; shared: string }
+  /** Each account keeps its own session store. */
+  | { kind: "separate-stores"; via: string; why: string }
+
+/** How a session goes on under another account (`live.accountContinuation`, replacing `resumes | new-session`). */
+type AccountContinuation =
+  | { kind: "resumes"; via: string; verified: string; refused: string }
+  | { kind: "handoff"; reason: string; verified?: string }
+  | { kind: "unsupported"; reason: string }
+
+/** How limits are seen (`accounts.limits`). */
+interface LimitDetection {
+  /** How a refused turn is recognized, and whether its reset time is read. */
+  refusal: string
+  /** How each account's windows are read (`accountUsage`), or why they can't be. */
+  reading: string
+  /** Which limits are per account and which per model. */
+  scopes: string
+  /** How a short throttle is told apart from a plan limit. */
+  throttle: string
+}
+```
+
+`resumes` must name the evidence (`verified`) and what happens when the provider still refuses the transcript
+(`refused`, which is always "hands off with history", per the switch rule). `handoff` is the honest declaration for a
+harness whose session store is per account or whose provider is known to refuse another account's transcript.
+`unsupported` keeps the harness's accounts out of every switch offer, and the person can still move it to another
+harness with a click.
+
+`fallbackOrder` reads `MultiAccount` and `AccountContinuation`. It offers every other account of a `supported` harness,
+at start and mid-run, whether the switch `resumes` or does a `handoff`. Today it skips them mid-run unless `resumes`
+(`contracts/fin-fallback.ts:105`), so a second Codex account is never offered. It never offers an `unsupported` one.
+
+## The switch rule
+
+When the person clicks "Continue on work", `continueOn` runs a `move` to the same harness with `account: "work"`:
+
+1. **Same files, harness accepts: resume natively.** This applies when the harness declares `resumes` and the binding's
+   native record is reachable under `work`'s environment. `resumeVerdict` checks this, for example by resolving
+   Claude's `projects` link to the same real path. The native session opens with `work`'s credentials and the
+   queued message goes as its next turn.
+2. **Otherwise: a new session carrying the visible history.** The transfer starts a new native session on `work`,
+   seeded with `prepareLiveContext`'s bundle, as a harness switch does today.
+3. **Native resume refused: hand off once, automatically.** If the provider refuses the resumed transcript under the
+   new account (`transcript-rejected`, for example a thinking signature or encrypted reasoning another organization
+   issued), the same transfer retries once as a hand-off with history. The Thread then shows one line: "Started a new
+   session on work with this conversation: personal's history couldn't continue there". This is not a new switch. The
+   person already chose `work`. It replaces the dead end "Start a new Claude thread" (`provider-failure.ts:264`) for
+   that case. Any other `transcript-rejected` failure also offers "Continue with history" (the same hand-off) as its
+   action instead of a bare restart.
+4. **Never a dead end.** Any account switch that can't go on natively does a hand-off. A harness that declares
+   `unsupported` is never offered.
+
+For a running turn, the click takes effect at the turn's boundary. A Thread that is being cut by its limit has
+nothing running, so the click acts at once. Codex runs one app-server per conversation (`codex-app.ts:214`) and today
+closes it by killing it, without `thread/unsubscribe`. Before a switch resumes the thread in the new account's
+process, Mako unsubscribes the thread in the old one and waits for `thread/closed` or that process's exit. The new
+process then doesn't find the thread "open in another Codex client".
+
+## Stay put
+
+- **A Thread is pinned to the account it starts on.** A new Thread's first binding records `account` (`launchAccount`).
+  Settings' selected account is the default for new Threads, not a live switch for running ones. Threads started
+  before this change have no pin and keep following the selection as they do now, until their next switch pins them.
+- **A switched Thread stays switched.** When personal recovers, Mako doesn't pull the Thread back. Between turns it
+  offers "Back to personal" (`useLimitBack`) once personal has room. When clicked, the Thread shows "Back on personal".
+  The automatic way back (`goBack` under continue) is removed.
+- **What moves a Thread:** the person's click on a limit, on a login failure ("Continue on work · personal is signed
+  out"), or on the model picker. Nothing else.
+
+## The one-click flows
+
+### A Thread
+
+1. The harness refuses a turn on personal's plan limit. The message is held (`RequestRetry`, cause `rate-limited`)
+   with the cooldown's time. The Thread's transcript shows nothing new yet.
+2. Above the composer, one line replaces today's two (the account-limit offer, which used to be hidden while a wait
+   showed, and the wait line):
+   **personal is out until 5:00 PM** · [Continue on work] · [Wait ▾] · [⋯]
+   - *Continue on work*: the account with the most room in its binding window, by the person's account order on ties.
+     It is absent when no account has room.
+   - *Wait ▾*: until the reset (already happening; it is the checked item), in 1 hour, tomorrow morning (9:00 AM local),
+     or a custom time. Choosing one moves the held message's `retry.at` and never shortens a cooldown below a known
+     reset.
+   - *⋯*: Try now (one attempt, which doesn't advance the cooldown step), Switch model, and Use *other harness*.
+3. The click: the transcript shows "Switched to work · personal hit its 5-hour limit", and the message goes.
+4. Later, when personal has room and the Thread is between turns: "personal has room again" · [Back to personal].
+
+### Before sending
+
+When a new Thread or an idle one is about to send on an account that is Out, the composer shows the line first:
+"personal is out until 5:00 PM · Start on work". Clicking pins this Thread to `work` before its first launch. Sending
+anyway holds the message for the reset, as today, and the line stays.
+
+### Claude's extra usage
+
+When the stream says Claude is using extra usage (`isUsingOverage`, `claude/sdk-notices.ts:144`) and another Claude
+account has room, the composer shows: "personal is on extra usage · Continue on work". It is the same click and the
+same switch. With no other account, the existing notice stands.
+
+### A tree of Fins
+
+Fins that hit the limit hold (`holdLimit`) and do nothing until the person acts. Needs you shows one notice per tree
+and episode (`limitNoticeId`): "personal ran out until 5:00 PM. 3 Fins wait." Today that notice is a row in the
+Shiver card (`LimitNoticeRow`) with a single "Continue on X" button that moves every listed wait, plus an Inbox row
+that only says "Open the Thread". Both become the same notice with these actions:
+
+- **Switch all to work**: every waiting Fin in the tree on that account, each through its own `moveOn` with
+  `chosen`;
+- **per Fin**: "Continue on work" and "Wait", in the notice's rows;
+- **Wait for the reset** dismisses the notice; the Fins resume at the reset.
+
+The Apex's transcript shows one line per Fin: "*name* switched to work · personal hit its 5-hour limit".
+
+### A cloud Thread
+
+A Thread on a cloud machine runs on the account it is pinned to. The Mac exports that account's sign-in by name and
+identity, not only the selected one (`cloud-sign-ins.ts`, `export-cloud-sign-ins.ts`). When the person clicks
+"Continue on work" on any client, the click goes to the machine's host as the same `continueOn`. If the machine
+doesn't hold `work`'s sign-in, it asks the Mac for it over the existing sign-in channel. The move proceeds once it is
+installed. If the Mac is offline, the line says "work's sign-in is on your Mac, which is offline" and offers "Wait
+until the reset" and "Use *other harness*". Refresh tokens follow [Refresh ownership](#refresh-ownership).
+
+**How a machine gets the account.** Mako Cloud keeps one sign-in per harness for an account's machines
+(`sign-in:<harness>`, and `cloud-sign-in:<harness>` for the pair it refreshes). A machine runs one Thread and
+installs that set into each harness's own store. Before this change, a machine had no account by a Mac's name, so a
+binding pinned to `work` launched on an empty account folder and failed signed out. The account goes by name now,
+beside the one per harness, so older Macs and machines read what they did:
+
+1. **The machine asks.** A launch pinned to `work` on a machine waits for that account's sign-in. It sends
+   `sign-ins-wanted` (`MachineAccounts`, machine protocol 14). The agent then asks Mako Cloud for it by name at every
+   read (`GET /v1/machines/:name/sign-ins?accounts=claude:work`).
+2. **The Mac sends it.** Mako Cloud keeps what's asked for (`account-sign-in-wanted:`, 15 minutes after the last ask)
+   and says so on the account's stream. A Mac that has an account by that name sends that account's own sign-in, as
+   access only (`PUT …/sign-ins/:harness/accounts/:account`, kept as `account-sign-in:<harness>:<account>`, sealed
+   bound to `<harness>@<account>`). It keeps the sign-in fresh as it does any access-only one, and takes it back once
+   no machine asks for it. The one chain the cloud refreshes stays the selected account's.
+3. **The machine runs on it.** The answer's `accounts` carries the account's sign-in, which takes the place of the one
+   per harness in that harness's store. The launch runs there as `work`, and nothing else is ever used instead. Until
+   it arrives, the launch is held as signed out, in words that say where the sign-in is. When the Mac is away it says
+   "work's Claude Code sign-in is on your Mac, which isn't reachable now". The held work goes on by itself once the
+   sign-in is installed (`signInsRenewed`).
+
+The person's click on a cloud Thread is therefore the same `continueOn` as on the Mac. Its launch asks for the
+account, and the account arrives within a read of the Mac hearing the ask.
+
+## Cooldowns
+
+One record per account and scope, held by `HarnessAccounts` and persisted under the account root, so every Thread on
+the account agrees and a restart keeps it:
+
+- **A known reset wins.** A refusal or reading that names a reset sets `until` to it. A held message goes at
+  `until + RESET_MARGIN_MS`, once (`nextRetry`).
+- **No reset: step back.** The steps are 1, 5, 15 and 30 minutes, then 1, 2 and 4 hours, and the last step repeats.
+  A failure advances the step at most once per window. Several Threads refused in the same minute count as one step.
+- **Never shorten a set wait.** A later refusal whose words name an earlier time (for example "try again in 3 hours"
+  read again an hour later) doesn't move `until` earlier. Only evidence of room ends a cooldown early: a usage reading
+  that shows the window below 100%, or a successful turn on that account.
+- **A throttle is not a plan limit.** A 429 from tokens or requests per minute, or a `Retry-After` under five minutes,
+  is a throttle. It retries on the delivery steps, doesn't mark the account Out, and offers no switch unless it
+  outlives one cooldown step. Codex today maps any 429 to `rate-limited` (`codex/failure.ts:19`). Only
+  `usageLimitExceeded` and limit words become plan limits there.
+- **Account-scoped and model-scoped limits are separate.** A window with a `scope` (Claude's weekly Opus cap,
+  Antigravity's model groups) makes only that model Out on the account. The line then offers "Use Sonnet on
+  personal" beside "Continue on work". `spentUntil` reads unscoped windows for the account and scoped windows for
+  the model in use.
+- **A key has no plan to read.** A key account's usage reads `unavailable` ("billed to your API key"), and
+  `fallbackOrder` treats unreadable accounts as possibly spent, so no Antigravity key is ever offered. An account
+  whose reading is `unavailable` because it's billed per token counts as having room unless its own cooldown says
+  otherwise. An account whose reading failed is still not offered.
+- **No give-up.** A plan-limit wait doesn't fail after six hours (`GIVE_UP_MS["rate-limited"]`). It stays held, with the
+  line and its actions, until it goes or the person acts. Without a reset, the back-off's last step keeps trying.
+
+## Resume at the reset
+
+The held message is the durable record: it is part of the conversation's snapshot, so it survives a restart. It goes
+again once, keyed on Thread, request and reset (`namedUuid("resume:<thread>:<request>:<reset minute>")`). A second
+host or a repeated timer finds the key already sent and does nothing. Resuming prefers the native session on the same
+account, which is not a switch.
+
+**Early reset.** The account usage readings (`AccountUsageReadings` listeners, and the `usedElsewhere` poll for Claude)
+report a reading of an Out account that shows room. Every message held on that account and scope then goes at once,
+through the same key. Rate-limit events in a live stream (`rate_limit_event`, `account/rateLimits/updated`) count as
+readings.
+
+**No reset time.** A Thread that was switched for a limit without a known reset gets its way back on the first
+reading with room, not only `if (until !== undefined)` (`agents.ts:6263`).
+
+## Refresh ownership
+
+Codex's refresh tokens are single-use: when two programs refresh the same grant, one of them signs the person out. The
+same login can be in use on the Mac, on a cloud machine, and in the person's own terminal. The rule:
+
+- **One owner per grant.** The owner is the only program that sends a refresh for it:
+  - a login shared with Mako Cloud: Mako Cloud (the `mirror`/`chain` path that exists today);
+  - otherwise, a login Mako created (an account under the account root): this Mac's host;
+  - the CLI's own login (`default`): the CLI itself. Mako's processes run on that store and take the harness's own
+    refresh lock (`CloudSignInMirror.hold`). Mako never refreshes it.
+- **Cloud machines never refresh.** They receive an access token with the refresh token withheld, as now, and ask the
+  owner for a newer one when theirs nears expiry.
+- **Claim before sending.** The owner writes a claim (grant fingerprint, its own id, time) under the account's folder
+  with an exclusive create before it sends a refresh. A program that finds a fresh claim waits and re-reads the store.
+- **Never retry an ambiguous refresh.** If a refresh was sent and no answer came back (timeout, dropped connection),
+  the old token may already be spent. Mako re-reads the store. If no newer pair is there, the account reads Login
+  expiring with "Sign in again". Mako never resends the old token.
+
+What's true now:
+
+- **Claiming is already done by the cloud.** Before it calls the provider, Mako Cloud records the refresh as
+  `refreshing` and waits for that write to land. It also runs one refresh at a time per harness and account. The Mac's
+  host never sends a refresh itself. The refreshes on the Mac are the harness's own, under the harness's lock where it
+  has one (Claude, Grok; the mirror takes it). Codex and OpenCode have no lock. Two Codex processes on one
+  `CODEX_HOME` refreshing at once is the harness's own race, and the Codex work answers it.
+- **Ambiguous refreshes are no longer resent.** This is enforced in the cloud. Three cases count as ambiguous: an
+  answer that timed out, a 200 without the new pair, and a refresh the object found cut off (`refreshing` at start).
+  Each holds the sign-in (`retrying`, reason `interrupted`, no retry scheduled). Machines keep the access they have,
+  and the old token is never sent again by anyone who asks. A newer pair from the Mac (`share`) or a new sign-in
+  brings it back. Settings shows the sign-in as Held, with "Sign in again". Before this change, the same token was
+  retried on the back-off steps, and a cut-off refresh was sent again.
+- **The cloud already weighs principals.** `share` begins a new history when the account differs. The Mac doesn't
+  call `mirror.principal`. Because the slot is one per harness, switching the selected account replaces the sign-in
+  of every machine, including machines whose Threads ran on the old account. Accounts sent by name (A cloud Thread, above) end that: a Thread pinned to the old account asks for it by name.
+
+## Account identity
+
+An account is the provider's account or organization id, not its email:
+
+- Claude: `organizationUuid` and `accountUuid` (`.claude.json` `oauthAccount`);
+- Codex: `tokens.account_id` / `chatgpt_account_id`;
+- Grok: `user_id` and `team_id`;
+- Devin and Cursor: the identity their status call returns;
+- a key: the key's own fingerprint.
+
+Two organizations under one email are two accounts, and the email is only a label. `HarnessAccount.identity` holds
+the provider's ids. Claude, Codex, Grok and OpenCode list it; Devin and Cursor fall back to the email. A new sign-in is
+a duplicate only when `sameLogin` says so: by identity where both accounts name one, and by email only where either
+doesn't. Before this, a Team org signed in under the email of a personal one was deleted as a duplicate.
+
+The wrong-account guard (`confirmAccount`) still compares emails. That is all a native process reports about who it
+runs as, so the guard catches another person but not another org of the same person. The cooldown key and the
+cloud slot use `identity`.
+
+## Migrations
+
+- **`limits.onRunOut` / `fins.moveOnLimit`.** The enum keeps `continue` so that older builds and the web can still
+  parse it. New builds read `continue` and unset as `ask`. On first start, a host that reads `continue` or nothing
+  writes `limits.onRunOut: "ask"` and `fins.moveOnLimit: false`, so an older build on another Mac also asks instead of
+  moving work (`runOutOf`). The written value is the default and doesn't count as the person's own choice.
+- **`AccountContinuation`.** `new-session` becomes `handoff`. Nothing persisted holds it.
+- **Pinning.** A Thread's binding without `account` keeps following the selection. Every switch and every new Thread
+  writes the pin.
+- **Claude's shared links.** `file-history` joins `SHARED_LINKS`, so a resumed session keeps its file checkpoints
+  under the other account. `ensureSharedLinks` creates the target in the real home before it links. Today it skips
+  when `~/.claude/projects` doesn't exist yet. An account folder whose own `projects` is a real directory is merged
+  once into the shared one (files moved, never overwritten; a name conflict keeps both and logs it), then linked.
+  `prepareAccountLogin` links before the login runs.
+
+## Per harness
+
+The "Today" column is from the code and the audit of 2026-12-02. "Target" is what this project delivers, and "Proof" is
+what proves it.
+
+| Harness | Several accounts, isolation | Continuation | Limits | Proof |
+| --- | --- | --- | --- | --- |
+| Claude Code | Today: a config folder per account, with `projects` and 8 other entries linked to `~/.claude`. The link is missing when the target or the account's own entry already exists. Target: login-only (fix the links, or `CLAUDE_SECURESTORAGE_CONFIG_DIR` if a scratch run proves it splits only the credentials). | `resumes`. A refused transcript (another organization's thinking signatures) hands off with history. | Refusal words with the reset; usage endpoint 5-hour, weekly and per-model windows; `rate_limit_event`; extra usage. | Scratch HOME with two account folders and the scripted model: a session started on A resumes on B, and B's request carries A's transcript. A refusal hands off. |
+| Codex | Today: `CODEX_HOME` per account, every entry of `~/.codex` linked except `auth.json`, `config.toml` and a few private ones; the login runs straight in the account folder with the file store and never writes `~/.codex/auth.json`. Target: login-only; a sign-in runs in a throwaway `CODEX_HOME` with the file store, and its `auth.json` moves into the account on success. | Decided by the stand-in run: `resumes` if B's resumed request carries A's encrypted reasoning and nothing on the client refuses it, with a refusal handing off. Otherwise `handoff` with the true reason. The old process releases the thread first. | `usageLimitExceeded` is a plan limit; a bare 429 is a throttle; `account/rateLimits/read` and its updates. | Scratch HOME, two `CODEX_HOME`s, scripted model. |
+| Cursor | One store for all accounts (`~/.mako/cursor-sdk`); an account is `CURSOR_API_KEY`. | Today's reason ("kept by Cursor's service") contradicts the driver, which resumes with `Agent.resume` over the local store. Decided from evidence: the SDK's local blobs and whether a second key reopens an agent. | Map the SDK's `RateLimitError`; dashboard usage per key. | SDK source and a stand-in where possible. Otherwise `handoff` with the reason. |
+| Grok | `GROK_AUTH_PATH` per account; sessions, config and skills shared in `~/.grok`. | `handoff` unless a stand-in shows `session/load` under another login sends the history; a refusal of encrypted reasoning hands off. | Billing reading; `rate_limited` events; refusal words. | Scratch HOME with two auth paths and the scripted model. |
+| Devin | `XDG_DATA_HOME` per account, all but `credentials.toml` linked, one `sessions.db`. | Its reason is corrected; `resumes` or `handoff` decided by the scripted Windsurf stand-in. | Plan status; `quota_exhausted`. | Scripted Windsurf stand-in. |
+| Antigravity | Today: only `default` (the terminal's Google sign-in) and key accounts; each key gets its own `--app-data-dir` (`MAKO_AGY_DATA_DIRECTORY`), so its conversations are apart; a key's usage reads `unavailable`. Target: several keys and Google sign-ins; one conversation store if agy keeps sign-in apart from `--app-data-dir`. | `resumes` on a shared store, else `handoff`. | `agy usage --json` per model group (model-scoped); refusal quota errors. | agy against the scripted Gemini endpoint in a scratch HOME with two credentials. |
+| OpenCode | Observed: every login lists as active. | `unsupported`: Mako doesn't choose OpenCode's logins. | Limits are read for the login of the model's provider only. | `test:accounts`. |
+
+## Also in scope
+
+- **`account-limits-elsewhere` holds.** The job's Keychain reads (`security find-generic-password -g`) have no timeout,
+  so a locked keychain or an unanswered prompt keeps the job open, and every later loop-hold report lists it. Its
+  reads get a timeout and a deadline per run, and the revision check reads attributes instead of the secret
+  (`credentialRevision` with a `hold`). The 11-minute hold itself had nothing in this path that could block the
+  thread, so it reads as a paused process, not this job.
+- **Cursor's `RateLimitError`** maps to a plan limit or a throttle by its fields. Today `sdk/errors.ts:74` names it
+  and `sdk/client.ts:49` drops it back to text matching.
+- **OpenCode's `provider.quota`** is a native limit, like `provider.rate-limit` (`opencode/failure.ts:6`).
+- **Warn at N% left**: an optional per-account setting; the default stays at 90% used.
+- **The composer meter** shows the account in use and its 5-hour and 7-day windows. The model picker shows
+  "label · plan" and opens the accounts table (usage bars, % left, resets, which one is in use).
+
+## Plan
+
+1. This note.
+2. The contract: `MultiAccount`, `AccountContinuation` with `handoff`/`unsupported`, `LimitDetection`, declared by
+   every harness; `fallbackOrder` offers same-harness accounts mid-run; the checklist regenerated.
+3. Ask by default: the `RunOut` migration, no automatic switch or way back, pinning, the one-line limit notice with
+   its actions, the before-sending line, extra usage, Fin trees' Switch all.
+4. Cooldowns: the record, the throttle/plan split per harness (Codex 429, Cursor `RateLimitError`), model scope, early
+   reset, no give-up, the keyed resume, and the `account-limits-elsewhere` timeout.
+5. Per-harness continuation, each with its proof: Claude (links, secure-storage split, refused hands off), Codex
+   (proof, thread release, throwaway sign-in), Antigravity, Cursor, Grok, Devin.
+6. Identity by account id; cloud: the pinned account's sign-in on the machine, refresh ownership, the cloud click.
+7. The accounts table, the meter, and the health states, proven on the mock desk.

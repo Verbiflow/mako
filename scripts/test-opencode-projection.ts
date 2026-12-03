@@ -558,7 +558,7 @@ process.stdin.on("end", () => process.exit(0))
     await until("the native quota control to start", () => session()?.status === "running")
     push(event("session.execution.failed", { sessionID: root, error: { type: "provider.rate-limit", message: "Native request failed" } }))
     await until("the typed quota to reach the live session", () => session()?.status === "failed")
-    assert.deepEqual(session()?.failureEvidence, { kind: "rate-limited", source: "native-limit" }, "the real driver keeps the decoder's native type through the engine and live event")
+    assert.deepEqual(session()?.failureEvidence, { kind: "rate-limited", source: "native-error" }, "the real driver keeps the decoder's native type through the engine and live event: a rate limit without a usage limit's words is a throttle")
 
     assert.equal(markers().filter(marker => marker.label === "MCP server failed").length, 1, "a server's repeated status is one marker")
     assert.equal(markers().filter(marker => marker.label === "Compaction failed").length, 1, "a compaction Mako asked for fails its action, not a second marker")

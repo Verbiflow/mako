@@ -290,7 +290,7 @@ consumeStdout(context, Buffer.from(JSON.stringify({ id: "quota-response", error:
   code: -32000, message: "Native request failed", data: { codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } } },
 } }) + "\n"))
 assert.ok(rpcFailure)
-assert.deepEqual(failureEvidenceOf({ error: rpcFailure }), { kind: "rate-limited", source: "native-limit" }, "native RPC errors retain structured quota evidence before prose fallback")
+assert.deepEqual(failureEvidenceOf({ error: rpcFailure }), { kind: "rate-limited", source: "native-error" }, "native RPC errors retain structured rate-limit evidence before prose fallback: a bare 429 is the service's throttle, not the plan's limit")
 consumeStdout(context, Buffer.from(request.slice(0, 12)))
 assert.equal(requests.length, 0)
 consumeStdout(context, Buffer.from(request.slice(12)))
@@ -413,6 +413,15 @@ assert.equal(state.nativeRunId, "turn-1")
 const compactResults: Array<{ actionId: string; result: unknown }> = []
 context.protocol.actionResult = (actionId, result) => compactResults.push({ actionId, result })
 const notify = (method: string, params: JsonObject) => consumeStdout(context, Buffer.from(`${JSON.stringify({ method, params })}\n`))
+{
+  // A thread let go for another account's process (`releaseThread`): Codex's `thread/closed` for it is what's waited on.
+  const closed: string[] = []
+  context.threadClosed = new Map([["thread-released", () => closed.push("thread-released")]])
+  notify("thread/closed", { threadId: "another-thread" })
+  notify("thread/closed", { threadId: "thread-released" })
+  assert.deepEqual(closed, ["thread-released"], "only the released thread's close settles its wait")
+  context.threadClosed = undefined
+}
 for (const confirmed of [false, true]) {
   context.compaction = { actionId: "compact-action", confirmed: false }
   notify("turn/started", { threadId: "thread-1", turn: { id: "compact-turn" } })

@@ -1,4 +1,5 @@
 import { threadHistoryTools } from "@mako/host/conversations/thread-history"
+import { launchContext } from "@mako/host/base/execution-context"
 import { ProviderFailureError, providerTextEvidence } from "@mako/host/contracts/provider-failure"
 import type { ProviderFailureEvidence } from "@mako/host/contracts/provider-failure-evidence"
 import { randomUUID } from "node:crypto"
@@ -759,6 +760,8 @@ export class AgentsWorld {
         // What the harness says goes through the callback its start was given, fenced as a real driver's is (`driverEvents`).
         this.emits.set(options.conversationId, options.emit)
         const started: Partial<LiveSessionState> = options.resume ? { nativeId: options.resume, ...(options.threadPath && { nativePath: options.threadPath }) } : {}
+        // The account it launched on, as a real driver's session says it (`launchContext`).
+        if (launched) started.executionContext = launchContext("scripted", { kind: "unavailable", reason: "Scripted model" }, { name: launched.account.name })
         // A harness that goes on in another folder says the folder it was started in.
         if (this.options.elsewhere) started.cwd = _cwd
         return state(options.conversationId, started)
@@ -855,7 +858,7 @@ export function noConversations(shown: (conversation: string) => void): AgentsDe
   return {
     session: () => undefined, held: () => undefined, atWork: () => false, resumeHeld: none, stopHolds: () => 0, rewriteWaiting: () => false, wakeDue: () => [], snapshot: () => null, editQueued: none, switchSettled: none, stopMark: () => 0, pinnedAccount: () => undefined, submit: none,
     act: async () => none(), switching: () => false, cancel: async () => {}, continueTurn: none, leftUnsettled: () => false, leftSignInHold: () => false, turnCut: () => false, waitingOn: () => undefined, workOf: () => undefined, pendingAsk: () => undefined, permission: async () => none(), steersAtStep: () => false, steering: () => undefined, interrupt: none,
-    turnReply: () => undefined, connectedSession: () => null, nativeIds: () => [], childrenChanged: shown, recordDirect: () => false, recordNote: () => false, rewordWaiting: () => false, adoptPin: () => {}, readIn: async () => true, listed: () => [],
+    turnReply: () => undefined, connectedSession: () => null, nativeIds: () => [], childrenChanged: shown, recordDirect: () => false, recordNote: () => false, rewordWaiting: () => false, retimeLimitWait: () => [], adoptPin: () => {}, readIn: async () => true, listed: () => [],
   }
 }
 

@@ -8,7 +8,7 @@ import { nativeVerificationPending } from "./native-verification-message.js"
  * Browser-safe: no host or provider SDK runtime imports.
  */
 export const PROVIDER_FAILURE_KINDS = [
-  /** The model API refused the session's saved history; only a new session escapes it. */
+  /** The model API refused the session's saved history; a new session handed the conversation escapes it (`continueWithHistory`). */
   "transcript-rejected",
   /** The conversation no longer fits the model's context window. */
   "context-exhausted",
@@ -266,7 +266,7 @@ export function describeProviderFailure(
         kind,
         retriable: false,
         title: `${providerLabel}'s session history was rejected by its model provider`,
-        guidance: `Sending again will not help: the model API refuses this session's saved history. Start a new ${providerLabel} thread; the transcript here stays readable.`,
+        guidance: `Sending again into this session will not help: the model API refuses its saved history. Continue with history goes on in a new ${providerLabel} session handed this whole conversation; the transcript here stays readable.`,
       }
     case "context-exhausted":
       return {

@@ -1,4 +1,5 @@
 import { carriedUsage } from "../harnesses/index.js"
+import { limitKind } from "../contracts/limit-cooldown.js"
 import type { LiveBatch, LiveDriverEvent, LiveRequest } from "../contracts/live-conversations.js"
 import { GoalObservationSchema } from "../contracts/live-goals.js"
 import { CONTEXT_COMPACTED, type NativeActivity, type NativeActivityObservation } from "../contracts/native-activity.js"
@@ -248,8 +249,13 @@ export class LiveEvents {
           : { ...event.session, status: "failed" as const, error: event.session.error ?? "The provider stopped before the turn started" }
         // Some providers finish their transport successfully after refusing work on a usage limit.
         const limit = settling && turnReply(resident, settling.id).limit
-        if (limit && (outcome.status === "ready" || outcome.status === "failed" && (!outcome.failureEvidence || outcome.failureEvidence.kind === "unknown")))
-          outcome = { ...outcome, status: "failed", error: outcome.error ?? "Usage limit reached", failureEvidence: { kind: "rate-limited", source: "native-limit" } }
+        if (limit && (outcome.status === "ready" || outcome.status === "failed" && (!outcome.failureEvidence || outcome.failureEvidence.kind === "unknown"))) {
+          const error = outcome.error ?? "Usage limit reached"
+          // A per-minute quota, or a reset only minutes off, is a throttle (agy's Gemini 429 with `…PerMinute`): it's waited
+          // out on the delivery steps with no other account offered, and the plan's once it outlives them (`limitKind`).
+          const throttle = (limit.window === undefined || /per-minute/i.test(limit.window)) && limitKind(error, Date.now(), limit.resetsAt) === "throttle"
+          outcome = { ...outcome, status: "failed", error, failureEvidence: { kind: "rate-limited", source: throttle ? "native-error" : "native-limit" } }
+        }
         if (previousStatus !== "running" && settling)
           hostWarn("live", "a request's provider went away before its turn ran", {
             conversation: resident.snapshot.session.id, request: settling.id,

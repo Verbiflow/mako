@@ -39,6 +39,8 @@ async function signInsHour(says: boolean, name: string): Promise<number> {
     disconnect: async () => {},
     join: async () => null,
     takeKey: async () => null,
+    putAccount: async () => assert.fail("no machine asks for an account"),
+    removeAccount: async () => {},
   }
   const registry = new ProviderRegistry<ProviderAccountCapability>()
   let checks = 0

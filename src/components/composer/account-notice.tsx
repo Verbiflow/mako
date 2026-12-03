@@ -178,6 +178,7 @@ function limitText(offer: AccountLimitOffer, label: string, onward: RunOut | und
   const nextHarness = onward === undefined ? undefined : onward === "continue" ? "When it runs out, work goes on with your next harness" : onward === "wait" ? "When it runs out, work waits until it resets" : "When it runs out, Mako asks you"
   const room = !offer.to ? nextHarness : offer.to.window ? `${to} is at ${Math.round(offer.to.window.usedPercent)}%` : `${to} has room`
   if (offer.because === "refused") return { title: `${label} stopped the last turn on ${from}'s limits`, description: room }
+  if (offer.because === "overage") return { title: `${from} is on extra usage`, description: room }
   const window = offer.from.window
   return window
     ? { title: `${from} is at ${Math.round(window.usedPercent)}% of its ${limitName(window)}`, description: room }

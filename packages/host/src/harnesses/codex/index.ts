@@ -68,6 +68,15 @@ export const installCodex: ProviderModule = (host, context) => {
       imageGeneration: { native: native("image generation", "the `image_generation` feature's `imageGeneration` items"), mako: shownAs("The image, in the transcript.") },
       codeMode: { mako: TOOL_ROWS },
     },
+    severalAccounts: {
+      several: { kind: "supported", isolation: { kind: "login-only", via: "A `CODEX_HOME` per account holds only its `auth.json` (the file store), its config and scratch; every other entry is a link to the person's `~/.codex`: sessions and archives, the session index, the thread writer locks, and the state, goals, queue, history, memories and logs databases, each made there before an account's Codex could make one of its own. A sign-in runs in a throwaway `CODEX_HOME` and only its `auth.json` moves in." } },
+      limits: {
+        refusal: "`usageLimitExceeded` in the turn's error info, its reset from the account's windows.",
+        reading: "`account/rateLimits/read` for each account (5-hour and weekly), amended live by `account/rateLimits/updated`, else ChatGPT's usage endpoint; an API key has no plan to read.",
+        scopes: "The `codex` windows are the account's; any other `limitId` is one model's.",
+        throttle: "`usageLimitExceeded`, or a 429 whose words name the usage limit, is the plan's; a bare 429 or `rateLimitExceeded` is a throttle, waited out on the delivery steps without taking the account out (`codexFailureEvidence`, `limitKind`).",
+      },
+    },
     unique: [],
     hooks: createCodexHooks(),
     commands: lacks("Codex 0.159 reads no prompt files: ~/.codex/prompts is retired, and its commands are skills, under Skills"),

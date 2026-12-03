@@ -61,7 +61,7 @@ export class LiveAccounts {
     // A start with nothing to resume is retried too: its release starts it again (`LiveLaunches.relaunch`).
     const cause = resuming || !launched(activeBinding(resident)) ? transientCause(message, failure, busy, evidence) : undefined
     // A wake whose ownership check only timed out is asked again soon; a session held elsewhere keeps the long steps.
-    const retried = cause && holdForRetry(resident.snapshot.requests, cause, message, Date.now(), boundary.error instanceof NativeVerificationPendingError && boundary.error.soon)
+    const retried = cause && holdForRetry(resident.snapshot.requests, cause, message, Date.now(), boundary.error instanceof NativeVerificationPendingError && boundary.error.soon, evidence)
     if (retried) {
       hostLog("live", "a message waits to go again: its harness couldn't take it for now", { conversation: resident.snapshot.session.id, cause, error: message })
       return retried
@@ -404,6 +404,18 @@ export class LiveAccounts {
     resident.accountSwitching = true
     hostLog("live", "a session lets go of an account being removed", { conversation })
     try {
+      // A Thread pinned to the account being removed goes back to the one selected: its pin would only refuse it now.
+      const control = conversationControl(resident)
+      if (activeBinding(resident)?.account !== undefined) {
+        const unpinned = (binding: (typeof control.bindings)[number]) => {
+          const next = { ...binding }
+          delete next.account
+          return next
+        }
+        resident.snapshot = { ...resident.snapshot, control: { ...control, bindings: control.bindings.map((binding) =>
+          binding.id === control.activeBindingId ? unpinned(binding) : binding) } }
+        this.access.flush(resident)
+      }
       // Input waiting to switch is carried by this reopen, not a second one.
       if (resident.snapshot.requests.some((request) => request.accountSwitch)) {
         resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((request) =>

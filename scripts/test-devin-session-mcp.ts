@@ -13,7 +13,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import { hookMayWrite } from "@mako/host/harnesses/call-gate"
 import { devinPersonCodeRuns } from "@mako/host/harnesses/devin/person-code"
-import { DEVIN_WRITE_MATCHER, DEVIN_WRITING_TOOLS, devinHoldsWrites, devinToolReads, prepareDevinMcp } from "@mako/host/harnesses/devin/session-mcp"
+import { DEVIN_ROUTED_MATCHER, DEVIN_WRITE_MATCHER, DEVIN_WRITING_TOOLS, devinHoldsWrites, devinToolReads, prepareDevinMcp } from "@mako/host/harnesses/devin/session-mcp"
 import { readdirSync, readFileSync } from "node:fs"
 
 /** A recorded build's tool lists (`scripts/fixtures/native-tools`), by name. */
@@ -91,12 +91,12 @@ try {
     await cleanupFirst()
     await cleanupSecond()
   }
-  // The gate's hook: for the shell alone on a launch that holds no writes, before every tool on one that does.
+  // The gate's hook: for the shell and the spawn tool on a launch that holds no writes, before every tool that may write on one that does.
   {
     const mako = { name: "mako", type: "http" as const, url: "http://127.0.0.1:9/c/mako", headers: [{ name: "Authorization", value: "Bearer fixture" }] }
     const hooksOf = async (holdsWrites: boolean) => {
       const env: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: root }
-      const cleanup = await prepareDevinMcp([mako], env, false, true, holdsWrites)
+      const cleanup = await prepareDevinMcp([mako], env, true, holdsWrites)
       try {
         return Hooks.parse(JSON.parse(await readFile(join(env.XDG_CONFIG_HOME!, "devin", "config.json"), "utf8"))).hooks
       } finally {
@@ -104,7 +104,8 @@ try {
       }
     }
     const plain = await hooksOf(false)
-    assert.deepEqual([plain.PreToolUse!.at(-1)!.matcher, plain.PostToolUse!.at(-1)!.matcher], ["^exec$", "^exec$"])
+    assert.deepEqual([plain.PreToolUse!.at(-1)!.matcher, plain.PostToolUse!.at(-1)!.matcher], [DEVIN_ROUTED_MATCHER, "^exec$"])
+    assert.equal(DEVIN_ROUTED_MATCHER, "^(exec|run_subagent)$", "its spawn tool reaches the gate, which refuses it")
     const held = await hooksOf(true)
     assert.deepEqual([held.PreToolUse!.at(-1)!.matcher, held.PostToolUse!.at(-1)!.matcher], [DEVIN_WRITE_MATCHER, "^exec$"], "a launch that holds writes asks before every tool that may write")
     assert.match(held.PreToolUse!.at(-1)!.hooks[0]!.command, /curl -s -m 8 .*\/c\/calls\/pre'$/)

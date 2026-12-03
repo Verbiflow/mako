@@ -119,12 +119,17 @@ function marker(word: string): HostEvent {
   stream.leave()
 }
 
-// The client leaving is a stream end too.
+// The client leaving is a stream end too. How long a stream lived is held to how long the test saw it open, by the
+// clock both ends read (`Date.now`), never to a timer's 50 ms: a timer keeps the loop's own whole milliseconds, so
+// `Date.now` moved 49 across `delay(50)` in about one try in a hundred here, and with the end heard within the
+// millisecond a reader said 49 (gate shard 38, 2026-12-02).
 {
   const stream = await stalled()
+  const open = Date.now()
   stream.resume()
   await delay(50)
   lines.length = 0
+  const lived = Date.now() - open
   stream.leave()
   for (let waited = 0; waited < 200 && !lines.length; waited += 1) await delay(5)
   const ended = lines.find((line) => /stream ended/.test(line.message))
@@ -132,7 +137,7 @@ function marker(word: string): HostEvent {
   assert.equal(ended.fields?.client, `web:${stream.client}`)
   assert.equal(ended.fields?.why, "the client left")
   assert.equal(ended.fields?.queuedBytes, 0, "with what it held")
-  assert.ok(Number(ended.fields?.livedMs) >= 50, "and how long it lived")
+  assert.ok(Number(ended.fields?.livedMs) >= lived, `and how long it lived: ${String(ended.fields?.livedMs)} ms, open ${lived} ms here`)
 }
 
 // A stream that has stopped reading is let go only past what no burst reaches, and says so.
@@ -155,13 +160,15 @@ function marker(word: string): HostEvent {
 
 // A reader says how its stream ended, with what it heard.
 {
-  const end = new Promise<RuntimeStreamEnd>((resolve) => { subscribeRuntime(socket, randomUUID(), () => {}, resolve) })
+  let subscribed = 0
+  const end = new Promise<RuntimeStreamEnd>((resolve) => { subscribeRuntime(socket, randomUUID(), () => {}, resolve); subscribed = Date.now() })
   await delay(50)
+  const lived = Date.now() - subscribed
   host.close()
   const said = await end
   assert.equal(said.why, "the host ended it")
   assert.ok(said.heardBytes > 0, "and what it had heard")
-  assert.ok(said.livedMs >= 50, "and how long it lived")
+  assert.ok(said.livedMs >= lived, `and how long it lived: ${said.livedMs} ms, subscribed ${lived} ms before the host ended it`)
 }
 
 stopFollowing()

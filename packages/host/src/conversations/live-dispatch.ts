@@ -802,7 +802,7 @@ export class LiveDispatch {
         const failureEvidence = failureEvidenceOf({ error })
         const failure = classifyProviderFailure(errorMessage({ error }), undefined, failureEvidence).kind
         const cause = refused ? transientCause(errorMessage({ error }), failure, error instanceof SessionBusyError, failureEvidence) : undefined
-        const waits = refused ? waitsAgain(target, cause, errorMessage({ error }), Date.now()) : undefined
+        const waits = refused ? waitsAgain(target, cause, errorMessage({ error }), Date.now(), undefined, false, failureEvidence) : undefined
         const retry = waits?.retry
         if (waits) {
           resident.snapshot = {

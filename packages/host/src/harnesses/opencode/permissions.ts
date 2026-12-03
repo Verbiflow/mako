@@ -1,10 +1,7 @@
 import { parse, type ParseError } from "jsonc-parser"
 import { z } from "zod"
 import type { AccessTier } from "../../contracts/access.js"
-import type { RoutedThread } from "../../contracts/native-routing.js"
-import { layerOf } from "../mako-layer.js"
 import { ruleFolder } from "../../base/host-environment.js"
-import { opencodeLayer } from "./layer.js"
 
 const Rule = z.looseObject({ action: z.string(), resource: z.string(), effect: z.enum(["ask", "allow", "deny"]) })
 const Agent = z.looseObject({ permissions: z.array(Rule).optional() })
@@ -37,6 +34,9 @@ export function configureOpenCodePermissions(env: NodeJS.ProcessEnv, access: Acc
   })
 }
 
+/** The agents Mako's modes run; each gets the attachments' rule last, so it holds over the tier's rules and the person's. */
+const MAKO_AGENTS = ["build", "plan"]
+
 /**
  * Reads of the folder Mako stages a prompt's files in (`stagedAttachmentsFolder`), allowed in every agent Mako runs.
  * The folder is outside the project, where OpenCode 2.4.3 asks `external_directory` before its model's read of a
@@ -49,27 +49,9 @@ export function configureOpenCodeAttachments(env: NodeJS.ProcessEnv, folder: str
   const config = inlineConfig(env)
   const allow = { action: "external_directory", resource: `${staged}/*`, effect: "allow" as const }
   const agents = { ...config.agents }
-  for (const name of ROUTED_AGENTS) {
+  for (const name of MAKO_AGENTS) {
     const agent = Agent.default({}).parse(agents[name])
     agents[name] = { ...agent, permissions: [...(agent.permissions ?? []), allow] }
-  }
-  env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...config, agents })
-}
-
-/** The permission action OpenCode checks before its `subagent` tool runs, and drops the tool for when it's denied everywhere. */
-export const OPENCODE_SPAWN_ACTION = "subagent"
-/** The agents Mako's modes run; each gets the deny last, so it wins over the tier's rules and the person's. */
-const ROUTED_AGENTS = ["build", "plan"]
-
-/** In a Thread whose spawns go to Mako, a deny on the subagent action for every agent Mako runs, after its other rules. */
-export function configureOpenCodeRouting(env: NodeJS.ProcessEnv, conversation: string, routing: (() => RoutedThread) | undefined): void {
-  if (!opencodeLayer.apply(layerOf({ nativeRouting: routing }), conversation).spawnsDenied()) return
-  const config = inlineConfig(env)
-  const deny = { action: OPENCODE_SPAWN_ACTION, resource: "*", effect: "deny" as const }
-  const agents = { ...config.agents }
-  for (const name of ROUTED_AGENTS) {
-    const agent = Agent.default({}).parse(agents[name])
-    agents[name] = { ...agent, permissions: [...(agent.permissions ?? []), deny] }
   }
   env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...config, agents })
 }
