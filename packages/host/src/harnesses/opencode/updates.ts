@@ -11,7 +11,6 @@ import {
 import { isOpenCodeV2, openCodeVersionProblem } from "./version.js"
 import { openCodeExecutable } from "./installation.js"
 import { OPENCODE_VERSIONS } from "./versions.js"
-import { openCodeRuntimeKit } from "./runtime-kit.js"
 
 /**
  * The newest OpenCode release Mako is verified against: its declared
@@ -91,7 +90,6 @@ const belowOldest = (version: string) => openCodeVersionProblem(version) !== und
 export const openCodeUpdateSource: ProviderUpdateSource = {
   provider: "opencode",
   versions: OPENCODE_VERSIONS,
-  runtimeKit: openCodeRuntimeKit,
   pinned: openCodePinnedBuild,
   belowOldest,
   // `@opencode/cli` links both names; the retired prerelease package

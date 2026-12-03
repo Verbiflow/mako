@@ -207,8 +207,6 @@ export class RuntimeUpdates {
   /** What each harness remembers of its installations (`ProviderUpdateSource.remembered`), by provider, as it was last told. */
   private remembered: Record<string, JsonObject> = {}
   private readonly checking = new Map<string, Promise<HarnessUpdateInfo>>()
-  /** On a cloud machine, the version each pinned harness runs there (`RuntimePins.version`). */
-  private pinned: ((harness: string) => string | undefined) | undefined
   /** Mako's own copies, on a host that runs them (`useBuilds`). */
   private builds: PinnedBuilds | undefined
   /** The npm prefix each npm global install was last read under: where its update installs (`npmUpdate`). */
@@ -388,18 +386,10 @@ export class RuntimeUpdates {
    * the person installed beside it, and only Mako's own update moves it.
    * The restore gate (`restoreGate`) weighs this against the records.
    */
-  /** On a cloud machine: the version a harness's Thread runs there, whatever else is installed (`RuntimePins.version`). */
-  pinRuntimes(pinned: (harness: string) => string | undefined): void {
-    this.pinned = pinned
-  }
-
   restoreRuntime(harness: string): RestoreRuntime {
     const sources = this.sources().filter((source) => source.provider === harness)
     const runtime = this.sessionSource(harness)
     if (!runtime) return { harness, version: null, offer: { kind: "manual" } }
-    // A cloud machine's Thread runs the build chosen for it (`RuntimePins`), whatever else is installed: the only one its sessions see.
-    const pinned = this.pinned?.(harness)
-    if (pinned !== undefined) return { harness, version: pinned, sole: true, offer: { kind: "owner", owner: "Mako" }, ...span(runtime.versions) }
     // Mako's own copy runs its sessions (or will, once its download lands): the only build they see, which Mako's next release moves.
     const copy = this.builds?.version(harness)
     const running = this.updates[runtime.key]?.binary

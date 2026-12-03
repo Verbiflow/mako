@@ -18,7 +18,6 @@ import { CODEX_VERSIONS } from "./versions.js"
 import { codexPlatformPackages } from "./platform-packages.js"
 import { codexUsageHistory } from "./usage-history.js"
 import { codexPresentation } from "./presentation.js"
-import { codexRuntimeKit } from "./runtime-kit.js"
 
 export const installCodex: ProviderModule = (host, context) => {
   const probe = createCodexProcessProbe()
@@ -95,7 +94,6 @@ export const installCodex: ProviderModule = (host, context) => {
       npmCompanions: (version) => codexPlatformPackages(version),
       homebrew: { name: "codex" },
       versions: CODEX_VERSIONS,
-      runtimeKit: codexRuntimeKit,
       pinned: codexPinnedBuild,
       install: [
         npmInstall("@openai/codex", CODEX_VERSIONS.tested, codexPlatformPackages(CODEX_VERSIONS.tested)),

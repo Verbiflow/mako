@@ -6,8 +6,8 @@ import { buildsDirectory, fetchBuilds, KEPT_REPOSITORY, keptRelease, readBuilds 
 
 /**
  * Publishes each kept harness build (vendor/harness-builds/sources.json) as an asset of its prerelease,
- * `harness-builds-<harness>-<version>`: the copy CI reads once the vendor withdraws the build and the cache has let it
- * go. Each archive is checked by its sha256 first. A prerelease, never `latest`, under a tag no Mako version can be, so
+ * `harness-builds-<harness>-<version>`: the copy the pinned-builds manifest names as a build's `mirror`, which a host
+ * downloads once the vendor withdraws the build. Each archive is checked by its sha256 first. A prerelease, never `latest`, under a tag no Mako version can be, so
  * neither the app's updater nor install-macos.sh ever reads it. An asset already there is left as it is. Run by
  * .github/workflows/harness-builds.yml when a pin lands on main, while the vendor still serves the build.
  *

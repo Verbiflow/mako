@@ -7,7 +7,6 @@ import { machineUsagePath } from "@mako/protocol/account-usage"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
 import { decodeRuntimeValue, encodeRuntimeValue, type EncodedValue, type RuntimeEvent } from "./contracts/runtime-value.js"
-import { chooseRuntime, type WantedRuntimes } from "./contracts/harness-runtimes.js"
 import { sessionAccessTier } from "./contracts/access.js"
 import { closedFinished, listedUnderApex } from "./contracts/agents.js"
 import type { LiveStartOptions } from "./contracts/live-conversations.js"
@@ -37,8 +36,7 @@ import type { ArchivedThread, ListedSession, ReportedSession } from "@mako/proto
 import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
-import { HostWarmer, prebakedRuntimes, RuntimePins, warmPieces } from "./harnesses/index.js"
-import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, PinnedBuilds, pinnedBuildsRoot } from "./harnesses/index.js"
+import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, PinnedBuilds, pinnedBuildsRoot, warmPieces } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
@@ -184,7 +182,7 @@ export interface Core {
   /** A window's call to control whose answer is known before control loads (`HostMethodsOptions.knownUnloaded`). */
   knownWithoutControl(channel: HostChannel, args: unknown[]): EncodedValue | undefined
   /** On a cloud machine: the sign-ins its agent was given, written where each harness reads them. */
-  installCloudSignIns(signIns: readonly CloudSignIn[], place: CloudSignInPlace, versions?: WantedRuntimes): Promise<CloudSignInInstall[]>
+  installCloudSignIns(signIns: readonly CloudSignIn[], place: CloudSignInPlace): Promise<CloudSignInInstall[]>
   /** On a cloud machine: loads what every start loads, before its image's snapshot; answers what it loaded. */
   warm(): Promise<string[]>
   /** On a cloud machine: the folder its agent prepared, where every client's tabs open. */
@@ -252,12 +250,8 @@ function stepTimer() {
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 interface LateParts {
   conversations?: Conversations
-  /** On a cloud machine: the build of each harness its Thread runs (`RuntimePins`). */
-  runtimePins?: RuntimePins
   /** Mako's own harness builds (`PinnedBuilds`), on a host that runs them. */
   pinnedBuilds?: PinnedBuilds
-  /** On a person's Mac: what the cloud's machines run, which its sign-ins say their harness versions to (`HarnessCheck`). */
-  harnessCheck?: HarnessCheck
   /** What tells the account this place's usage (`UsageDigestUpload`). */
   usageDigest?: UsageDigestUpload
   /** `thread_history`'s tools, which `agents_read`'s search uses. */
@@ -1767,42 +1761,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     reread: (harness) => harnesses.updates.reread(harness),
     updates: () => harnesses.updates.snapshot(),
     label: (harness) => opened.harnessLabel(harness),
-    // As a machine chooses (`chooseRuntime`), by this Mako's declaration; a withdrawn build asked of its vendor.
-    followable: async (harness, version) => {
-      const source = harnesses.host.updateSources.get(harness)
-      const choice = chooseRuntime(harness, version, source?.versions, source?.runtimeKit !== undefined)
-      if (choice.kind === "fallback") return false
-      const available = choice.kind === "pinned" ? source?.runtimeKit?.available : undefined
-      return available ? available(version, AbortSignal.timeout(5_000)).catch(() => true) : true
-    },
   })
-  late.harnessCheck = harnessCheck || undefined
-  // The version of each harness this Mac runs, kept by the account for a Thread started in the cloud: its machine runs the
-  // same build where the image's isn't interchangeable with it, so the Thread comes back here without an update. Said
-  // only to a cloud whose machines follow a device's build: looked at every two minutes (what the cloud runs is held ten),
-  // and said when it changed or an hour after it was last said.
-  if (harnessCheck) {
-    let said: { text: string; at: number } | undefined
-    let silent: string | undefined
-    const quiet = (why: string) => {
-      if (silent !== why) hostLog("cloud", "this Mac's harness versions aren't said to the account", { why })
-      silent = why
-    }
-    const sayVersions = async () => {
-      const account = late.cloud
-      if (!account?.putHarnessVersions) return quiet("no account")
-      const follows = await harnessCheck.follows()
-      if (!follows?.length) return quiet("the cloud's machines follow no harness's build, or it didn't say")
-      const versions = Object.fromEntries(follows.map((harness) => [harness, harnesses.updates.restoreRuntime(harness).version]))
-      const text = JSON.stringify(versions)
-      if (said?.text === text && Date.now() - said.at < 60 * 60_000) return
-      if (!(await account.putHarnessVersions(versions))) return quiet("the cloud keeps no device's versions")
-      said = { text, at: Date.now() }
-      silent = undefined
-      hostLog("cloud", "this Mac's harness versions said to the account", { versions: Object.entries(versions).map(([harness, version]) => `${harness} ${version ?? "unknown"}`).join(", ") })
-    }
-    shell.jobs.every(localWords("tell the account this Mac's harness versions"), 2 * 60_000, () => sayVersions().catch((error: Error) => hostWarn("cloud", "this Mac's harness versions weren't said to the account", { error: error.message })), { firstAfterMs: 30_000 })
-  }
   // A person's Mac moves its Threads to the cloud (`mako:thread-move`); a machine takes them (`mako:move-arrive`).
   // A Thread the account continued while this Mac was away: its changes leave the main checkout only if every file is as
   // the cloud has it; otherwise they stay, and its row says so (`CheckoutLeave`).
@@ -1845,7 +1804,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     }
   }
   const cloudMoves = cloudConversations && new CloudMoves({
-    runtimeVersions: (moving) => Object.fromEntries(moving.map((harness) => [harness, harnesses.updates.restoreRuntime(harness).version])),
     fileHistory: () => late.fileHistory,
     awayHeld: (session) => late.awayNotes?.holds(session),
     joinedAway: (session, op) => void leaveProjectFolder(session, op).catch((error: Error) => hostWarn("leaving", "a Thread the cloud took couldn't leave the project folder; its changes stay", { session, error: error.message })),
@@ -2917,32 +2875,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   if (!fixtureDesk) storage.schedule(shell.jobs)
   declareStorageMethods(methods, storage)
   declareFootprintMethods(methods, () => ({ watching: watchReadings.reading(), rescans: late.attribution?.rescans() ?? null, journalWriter: late.attribution?.writerMemory(), attributionFailure: late.attribution?.failure() }))
-  /**
-   * On a cloud machine: the build of each harness its Thread runs, the device's own where the image's isn't
-   * interchangeable with it, kept for as long as the machine has the Thread. Every launch, discovery and restore of a
-   * pinned harness is that build's.
-   */
-  const runtimePins = config.machineAgentFd === undefined ? undefined : new RuntimePins({
-    folder: join(environment.dataRoot, "runtimes"),
-    prebaked: prebakedRuntimes(),
-    versions: (harness) => harnesses.host.updateSources.get(harness)?.versions,
-    kit: (harness) => harnesses.host.updateSources.get(harness)?.runtimeKit,
-  })
-  late.runtimePins = runtimePins
-  // Every launch runs Mako's own copy, its vendor's updater off; a start waits for a download of it under way.
-  const ownCopy = (provider: string, env: NodeJS.ProcessEnv, starting: boolean) =>
-    pinnedBuilds?.launch(provider, env, starting, harnesses.host.updateSources.get(provider)?.pinned?.environment) ?? Promise.resolve(env)
-  harnesses.host.accounts.pinRuntimes(async (provider, env, starting) => {
-    const own = await ownCopy(provider, env, starting)
-    if (!runtimePins) return own
-    // A start of a Thread that began here waits for the build its account's devices run, chosen at its first start.
-    if (starting) await runtimePins.ensure(provider).catch((error: Error) => hostWarn("runtimes", "a harness build wasn't chosen; the image's runs", { harness: provider, error: error.message }))
-    return runtimePins.apply(provider, own)
-  })
-  if (runtimePins) harnesses.updates.pinRuntimes((harness) => runtimePins.version(harness))
+  // Every launch runs Mako's own copy, its vendor's updater off; a start waits for a download of it under way. On the
+  // Mac and on a cloud machine alike: a machine runs what a Mac on the same release runs.
+  harnesses.host.accounts.launchOwnCopies((provider, env, starting) =>
+    pinnedBuilds?.launch(provider, env, starting, harnesses.host.updateSources.get(provider)?.pinned?.environment) ?? Promise.resolve(env))
   /** On a cloud machine: what a Thread arriving from a device needs (`mako:move-arrive`), and a lost machine's restore. */
   const arrival: MoveArrivalDeps | undefined = config.machineAgentFd === undefined ? undefined : {
-    ...runtimePins && { runtimes: runtimePins },
     git,
     records: () => machineRecords(machineLink),
     workspace: () => workspaceClients.homePath(),
@@ -3358,10 +3296,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await tools.mcp.discover(homedir()).catch(() => undefined)
       return [...loaded, "harness versions", "MCP servers"]
     },
-    installCloudSignIns: async (signIns, place, given) => {
-      // The version each of the account's devices runs: what a Thread started here runs where the image's isn't interchangeable with it.
-      const versions = { ...Object.fromEntries(signIns.flatMap((signIn) => (signIn.version === undefined ? [] : [[signIn.harness, signIn.version]]))), ...given }
-      if (Object.keys(versions).length) await late.runtimePins?.suggest(versions).catch((error: Error) => hostWarn("runtimes", "the account's harness versions weren't kept", { error: error.message }))
+    installCloudSignIns: async (signIns, place) => {
       const installed = await installCloudSignIns(providerHost.accountCapabilities, signIns, place)
       machineSignIns = installed
       // What each harness can run as just changed: Settings and new Threads read it again, once no start is waiting.
