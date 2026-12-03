@@ -97,6 +97,7 @@ import {
   type CloudSignInListing,
 } from "../contracts/cloud-sign-ins.js"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
+import { accountRulesPath, AccountRulesAnswerSchema, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
 import { clipReason, CloudRepositorySchema, type CloudRepository, type GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
@@ -1154,6 +1155,18 @@ export class CloudAccounts {
     } finally {
       await rm(folder, { recursive: true, force: true })
     }
+  }
+
+  /** The person's rules and lessons that follow the account; undefined from a cloud without them, or with no account here. */
+  async accountRules(): Promise<AccountRulesAnswer | undefined> {
+    if ((await this.signInsBlocked()) !== undefined) return undefined
+    const response = await this.#call("rules.read", "GET", accountRulesPath(this.#accountId()), undefined, false, [404])
+    return response.status === 404 ? undefined : AccountRulesAnswerSchema.parse(await response.json())
+  }
+
+  /** Writes the entries this device changed; the account keeps each that's later than its own, and answers them all. */
+  async writeAccountRules(rules: AccountRules): Promise<AccountRulesAnswer> {
+    return AccountRulesAnswerSchema.parse(await (await this.#call("rules.write", "PATCH", accountRulesPath(this.#accountId()), { rules })).json())
   }
 
   async skillFile(sha256: string): Promise<Uint8Array> {

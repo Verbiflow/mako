@@ -1532,7 +1532,12 @@ keeps when it was saved (`youAt`, `sharedAt` in `rule-layers.json`, which an old
 know); a file's time is its own, a role's its preference edit's (`FinChoicesReading.roleRulesAt`). What's forgotten
 leaves every agent's next note, and an agent that read a layer now empty is told it no longer applies. The harnesses'
 own memory files (CLAUDE.md, a harness's memories folder) stay the person's: Mako never edits them, so they aren't
-listed. `npm run test:remembered` covers the reading and each write; `node scripts/memory-ui-screenshots.mjs <out>`
+listed. The person's layers and lessons follow the account (`RulesAccount`, `tools/rules-account.ts`, on the
+ten-minute look with skills and MCP servers, never on a turn's path): a project is named by its repository
+(`@mako/protocol/account-rules`, `projectKey`), so a clone at another path or on another Mac reads the same; each
+entry the later edit wins, a removal stays one, and a folder with no GitHub remote keeps its own here
+(`rules-account.json` keeps what this Mac and the account last agreed on, and each folder's project). `npm run
+test:remembered` covers the reading and each write; `node scripts/memory-ui-screenshots.mjs <out>`
 checks the page on the mock bridge (`?mock&app=apex&memory`) and shoots it light and dark. A deliberate Apex reads its plan (`PLAN_SECTIONS`, at most `PLAN_TURN_CHARS`) and what needs the person at
 every turn's start (`Apexes.turnLines`, in `frontDoor`), with whether that changed since its last turn: it speaks to
 the person only when it did. The same note names its Fins the plan says nothing of, those at work and those that ended
