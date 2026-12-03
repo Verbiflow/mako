@@ -16,7 +16,7 @@ import { gitActionPrompt } from "../contracts/git-actions.js"
 import type { ThreadWorktree, WorktreeBranchPull, WorktreeUpdate } from "../contracts/thread-worktrees.js"
 import type { MoveOutcome, MoveShare, MoveShares } from "../contracts/workspace-moves.js"
 
-type Worktrees = Pick<ThreadWorktreeService, "threadCheckout" | "ahead" | "merge" | "removal" | "remove" | "review" | "update" | "setTarget" | "summary" | "shares" | "wantBranch"> & Partial<Pick<ThreadWorktreeService, "borrowing" | "moveOutcome" | "bringStayed" | "putBack" | "stayed" | "otherThreadWorktree">>
+type Worktrees = Pick<ThreadWorktreeService, "threadCheckout" | "ahead" | "merge" | "removal" | "remove" | "review" | "update" | "summary" | "shares" | "wantBranch"> & Partial<Pick<ThreadWorktreeService, "setTarget" | "borrowing" | "moveOutcome" | "bringStayed" | "putBack" | "stayed" | "otherThreadWorktree">>
 
 interface Deps {
   git: Git
@@ -233,10 +233,10 @@ async function uncommittedIn(git: Git, folder: string): Promise<number | undefin
  * `cwd` is in, or each repository of a project folder holding several.
  * Each is named by its folder in the project, as worktree_status lists it.
  */
-export async function repositoryPlace(git: Git, worktrees: Pick<ThreadWorktreeService, "threadCheckout" | "startedFrom" | "target"> | null, conversationId: string, cwd: string): Promise<RepositoryPlace> {
+export async function repositoryPlace(git: Git, worktrees: (Pick<ThreadWorktreeService, "threadCheckout" | "startedFrom"> & Partial<Pick<ThreadWorktreeService, "target">>) | null, conversationId: string, cwd: string): Promise<RepositoryPlace> {
   const checkout = worktrees?.threadCheckout(conversationId)
   // A pull request goes into the Thread's target branch where it named one, else where its branch started.
-  const into = async (path: string) => (await worktrees!.target(path).catch(() => undefined)) ?? (await worktrees!.startedFrom(path).catch(() => null))
+  const into = async (path: string) => (await worktrees!.target?.(path).catch(() => undefined)) ?? (await worktrees!.startedFrom(path).catch(() => null))
   const listed = checkout && (await within(checkout.path, cwd))
     ? await Promise.all(checkout.worktrees.map(async (worktree) => ({ name: named(checkout, worktree), root: worktree.path, startedFrom: await into(worktree.path) })))
     : undefined
@@ -336,7 +336,8 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
     for (const worktree of checkout.worktrees) {
       const where = checkout.worktrees.length > 1 ? `${named(checkout, worktree)}: ` : ""
       try {
-        const kept = await deps.worktrees!.setTarget(worktree.path, branch)
+        if (!deps.worktrees?.setTarget) throw new Error("Worktrees need the Thread store, which didn't open.")
+        const kept = await deps.worktrees.setTarget(worktree.path, branch)
         lines.push(kept.kept === null
           ? `${where}${branch} is where new Threads start, so this branch goes by it again.`
           : `${where}This Thread's work now goes into ${branch}: Update merges from it, pull_request_open opens against it and the Changes diff is read against it.${kept.found === "local" ? ` origin/${branch} isn't fetched here, so it's the local ${branch}: push it before opening a pull request against it.` : ""}`)

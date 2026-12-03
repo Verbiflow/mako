@@ -27,14 +27,33 @@ const bin = join(root, "bin")
 const calls = join(root, "gh-calls.jsonl")
 await mkdir(store, { recursive: true })
 await mkdir(bin, { recursive: true })
-// GitHub as a script: `pr create` records its arguments and answers a link; any read says there's no pull request yet.
+// GitHub as a script, as test-git-actions.ts stands in for it: the repository, the signed-in person, and one pull request
+// per branch, kept beside the calls it records, so `pr create`'s `--base` is read back.
 await writeFile(join(bin, "gh"), `#!/usr/bin/env node
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs")
+const { execFileSync } = require("node:child_process")
 const args = process.argv.slice(2)
-require("node:fs").appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n")
-if (args[0] === "--version") process.stdout.write("gh version 2.0.0\\n")
-else if (args[0] === "pr" && args[1] === "create") process.stdout.write("https://github.com/o/r/pull/7\\n")
-else if (args[0] === "api" && args[1] === "user") process.stdout.write(JSON.stringify({ login: "you" }))
-else { process.stderr.write("no pull requests found\\n"); process.exit(1) }
+appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n")
+const kept = ${JSON.stringify(join(root, "gh-pulls.json"))}
+const pulls = existsSync(kept) ? JSON.parse(readFileSync(kept, "utf8")) : []
+const branch = () => execFileSync("git", ["branch", "--show-current"], { encoding: "utf8" }).trim()
+const out = (value) => process.stdout.write(typeof value === "string" ? value : JSON.stringify(value))
+const flag = (name) => args[args.indexOf(name) + 1]
+const [a, b] = args
+if (a === "--version") out("gh version 2.0.0\\n")
+else if (a === "api" && b === "user") out({ login: "you", id: 1 })
+else if (a === "api" && b === "repos/{owner}/{repo}") out({ full_name: "o/r", html_url: "https://github.com/o/r", default_branch: "main", allow_squash_merge: true, allow_merge_commit: true, allow_rebase_merge: true })
+else if (a === "api" && b.startsWith("repos/{owner}/{repo}/pulls")) out(pulls.filter((pull) => pull.headRefName === branch()).map((pull) => ({ number: pull.number, html_url: pull.url, state: "open", draft: false, title: pull.title, head: { ref: pull.headRefName }, base: { ref: pull.baseRefName } })))
+else if (a === "pr" && b === "view") {
+  const pull = pulls.find((each) => each.headRefName === branch())
+  if (pull) out(pull)
+  else { process.stderr.write("no pull requests found for branch " + branch() + "\\n"); process.exit(1) }
+} else if (a === "pr" && b === "create") {
+  const number = 7 + pulls.length
+  pulls.push({ number, title: flag("--title"), body: flag("--body"), state: "OPEN", isDraft: false, url: "https://github.com/o/r/pull/" + number, headRefName: branch(), baseRefName: flag("--base"), mergeable: "MERGEABLE", reviewDecision: "", statusCheckRollup: [], latestReviews: [] })
+  writeFileSync(kept, JSON.stringify(pulls))
+  out("https://github.com/o/r/pull/" + number + "\\n")
+} else { process.stderr.write("gh: not part of this proof\\n"); process.exit(1) }
 `)
 await chmod(join(bin, "gh"), 0o755)
 Object.assign(process.env, { MAKO_HARNESS_BUILDS: store, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin` })
@@ -56,6 +75,7 @@ const { pointAt, SCRIPTED_GETS } = await import("./scripted-harness-env.ts")
 const { scriptedModel } = await import("./scripted-model.ts")
 type Call = NonNullable<import("./scripted-model.ts").ScriptedReply["call"]>
 
+const ArgsSchema = z.array(z.string())
 const HARNESSES = ["claude", "codex", "grok", "opencode"] as const
 const harnesses = positionals.length ? positionals : [...HARNESSES]
 
@@ -155,6 +175,7 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
   const driver = drivers.get(harness)
   assert.ok(driver, `no driver for ${harness}`)
   await writeFile(calls, "")
+  await rm(join(root, "gh-pulls.json"), { force: true })
   try {
     await driver.start(worktree, admitted(harness, {
       conversationId: id, modeId: "access:full", conversationTools: servers.mint(id, id), nativeRouting: () => ({ role: "thread" as const }),
@@ -177,7 +198,7 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
 
   run.kept = (await worktrees.target(worktree)) === "release/2"
   run.merged = sh(worktree, "log", "--format=%s", "-n", "5").includes("a release fix")
-  const created = (await readFile(calls, "utf8")).split("\n").filter(Boolean).map((line) => z.array(z.string()).parse(JSON.parse(line))).find((args) => args[0] === "pr" && args[1] === "create")
+  const created = (await readFile(calls, "utf8")).split("\n").filter(Boolean).map((line) => ArgsSchema.parse(JSON.parse(line))).find((args) => args[0] === "pr" && args[1] === "create")
   run.base = created ? created[created.indexOf("--base") + 1] : undefined
   if (!run.kept) run.failures.push("the target wasn't kept for the worktree")
   if (!run.merged) run.failures.push("origin's release fix wasn't merged into the Thread's branch")
