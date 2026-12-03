@@ -3,7 +3,8 @@ import { ArchiveIcon, CheckIcon, ChevronDownIcon, ListChecksIcon, MailOpenIcon, 
 import { mcpServerUnreachable } from "@mako/host/contracts/mcp-sign-ins"
 import { AgentThreads } from "@/components/rail/agent-threads"
 import { StoreFormatLine } from "@/components/shell/store-format-line"
-import { SyncLine, TurnOnLine } from "@/components/rail/rail-cloud-lines"
+import { TurnOnRailLine } from "@/components/settings/cloud-turn-on"
+import { SyncRailLine } from "@/components/settings/sync-section"
 import { McpSignInRailLine } from "@/components/settings/mcp-sign-ins"
 import { UnopenedRailLine } from "@/components/settings/unopened-conversations"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -52,9 +53,9 @@ function IssueLines() {
   return (
     <>
       <McpSignInRailLine />
-      <SyncLine />
+      <SyncRailLine />
       <UnopenedRailLine />
-      <TurnOnLine />
+      <TurnOnRailLine />
       <ThreadStoreLine />
     </>
   )

@@ -1,8 +1,7 @@
 import { useEffect } from "react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Avatar } from "@/components/ui/avatar"
-import { CodePiece } from "@/components/ui/code-piece"
-import { identityMenuCode } from "@/desk/pieces"
+import { IdentityMenu } from "@/components/identity/identity-menu"
 import { useDeskIdentity } from "@/components/identity/desk-identity"
 import { confirmStore } from "@/state/confirm"
 import { github } from "@/state/github"
@@ -72,7 +71,7 @@ export function IdentityRow() {
             if (confirmStore.get().request) event.preventDefault()
           }}
         >
-          <CodePiece code={identityMenuCode} what="Accounts">{({ IdentityMenu }) => <IdentityMenu />}</CodePiece>
+          <IdentityMenu />
         </PopoverContent>
       </Popover>
     </div>

@@ -423,6 +423,7 @@ function copyDetails(turnOn: CloudTurnOn) {
  */
 export function TurnOnRailLine() {
   const turnOn = useCloudTurnOn((state) => state.turnOn)
+  useEffect(() => cloudTurnOn.load(), [])
   if (!turnOn || (turnOn.phase !== "turning-on" && turnOn.phase !== "ready")) return null
   return <RailLine turnOn={turnOn} />
 }

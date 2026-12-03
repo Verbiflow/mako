@@ -1,19 +1,14 @@
 import { build } from "vite"
 
 /**
- * What the desk loads before it draws, in a production build of the renderer, the twin of check-host-start-set.mjs for
- * the window, as two sets:
- *
- * - the start set: every chunk `index.html` reaches by static imports, held to `START_BYTES`;
- * - before first paint: the start set and everything `main.tsx` awaits before its first render (`App.tsx` and
- *   `thread-app-host.ts`, imported dynamically), each followed through its static imports, held to `PAINT_BYTES`. The
- *   start set alone was 38% of it: App.tsx's own chunks, 1.9 MB, went unmeasured.
+ * What the desk loads before it draws: every chunk `index.html` reaches by static imports in a production build of the
+ * renderer, the twin of check-host-start-set.mjs for the window.
  *
  * The Office viewers (`@file-viewer/renderer-*`) load when a document opens (`office-document.tsx`), never at start.
  * With the file viewer plugin's `chunkStrategy: "renderer"` their groups took Vite's preload helper, and the desk's
  * start imported the PowerPoint viewer to reach it: about 330 KiB at every launch (#545, #919). A module of theirs in
- * what loads before the first paint fails here with the chain that brings it in, and so does either set past its
- * budget: a reviewed change to the number, never a side effect of an import.
+ * the start set fails here with the chain that brings it in, and so does a start set past `START_BYTES`: a reviewed
+ * change to this number, never a side effect of an import.
  *
  * It builds the renderer in memory (`write: false`), about a minute.
  *
@@ -26,81 +21,46 @@ import { build } from "vite"
  * (`limit-moves.ts`), not with the asks every Apex row reads (`fin-asks.ts`).
  */
 const START_BYTES = 1_165_000
-/**
- * Set to what loads before the first paint, 2,812,031 bytes (42 chunks), and about 18 KB of room (2026-12-03), from
- * 3,044,965 when it was first measured. What the first paint never draws loads where it's used, or on idle once the
- * window has settled (`src/desk/pieces.ts`): the Automations pane with its editor and trigger fields, the command
- * palette, Open project, the Inbox, the accounts menu, the Apex dialog and an automation run's line; the rail's sync
- * and cloud lines read Settings' code only when they have something to say (`rail-cloud-lines.tsx`). The Markdown
- * renderer stays: a window's start draws a transcript tens of milliseconds after its first paint, and held back it was
- * read in that gap every time and put the first transcript 67 ms later at a 4× slowed CPU (median of 24 reloads) for no
- * earlier paint.
- */
-const PAINT_BYTES = 2_830_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
-/** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
-const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/
 
-/** The modules main.tsx imports dynamically, read from the module graph as the build ends. */
-let awaitedIds = []
-const awaitedImports = {
-  name: "mako-desk-awaited-imports",
-  generateBundle() {
-    const main = [...this.getModuleIds()].find((id) => /[\\/]src[\\/]main\.tsx$/.test(id))
-    awaitedIds = main ? (this.getModuleInfo(main)?.dynamicallyImportedIds ?? []).filter((id) => AWAITED.test(id)) : []
-  },
-}
-
-const result = await build({ logLevel: "error", plugins: [awaitedImports], build: { write: false, reportCompressedSize: false } })
+const result = await build({ logLevel: "error", build: { write: false, reportCompressedSize: false } })
 const outputs = (Array.isArray(result) ? result : [result]).flatMap((each) => each.output)
 const chunks = new Map(outputs.filter((item) => item.type === "chunk").map((chunk) => [chunk.fileName, chunk]))
 const entries = [...chunks.values()].filter((chunk) => chunk.isEntry && chunk.facadeModuleId?.endsWith("index.html"))
 if (!entries.length) throw new Error("The renderer build has no index.html entry")
-const awaited = awaitedIds.map((id) => [...chunks.values()].find((chunk) => chunk.moduleIds.includes(id)))
-if (awaitedIds.length !== 2 || awaited.some((chunk) => !chunk))
-  throw new Error(`main.tsx no longer awaits App.tsx and thread-app-host.ts as chunks of their own (found ${awaitedIds.length}): update AWAITED in scripts/check-desk-start-set.mjs to what it waits for before its first render`)
 
-/** Each chunk reached from `roots` by static imports, with the chunk that imported it. */
-function reach(roots) {
-  const parent = new Map(roots.map((chunk) => [chunk.fileName, undefined]))
-  const queue = roots.map((chunk) => chunk.fileName)
-  while (queue.length) {
-    const file = queue.shift()
-    for (const next of chunks.get(file)?.imports ?? [])
-      if (!parent.has(next)) {
-        parent.set(next, file)
-        queue.push(next)
-      }
-  }
-  return parent
+/** Each chunk the start loads, with the chunk that imported it, by static imports only. */
+const parent = new Map(entries.map((chunk) => [chunk.fileName, undefined]))
+const queue = entries.map((chunk) => chunk.fileName)
+while (queue.length) {
+  const file = queue.shift()
+  for (const next of chunks.get(file)?.imports ?? [])
+    if (!parent.has(next)) {
+      parent.set(next, file)
+      queue.push(next)
+    }
 }
-const start = reach(entries)
-const paint = reach([...entries, ...awaited])
 const chain = (file) => {
   const files = []
-  for (let at = file; at; at = paint.get(at)) files.unshift(at)
+  for (let at = file; at; at = parent.get(at)) files.unshift(at)
   return files.join(" → ")
 }
-const bytesOf = (set) => [...set.keys()].reduce((total, file) => total + Buffer.byteLength(chunks.get(file)?.code ?? ""), 0)
 
 let failed = false
-for (const file of paint.keys()) {
-  const lazy = chunks.get(file)?.moduleIds.filter((id) => LAZY.test(id)) ?? []
+let bytes = 0
+for (const file of parent.keys()) {
+  const chunk = chunks.get(file)
+  if (!chunk) continue
+  bytes += Buffer.byteLength(chunk.code)
+  const lazy = chunk.moduleIds.filter((id) => LAZY.test(id))
   if (lazy.length) {
     failed = true
-    console.error(`An Office viewer loads before the desk's first paint: ${file} holds ${lazy.length} of its modules (${lazy[0].replace(/^.*node_modules[\\/]/, "")}…), through ${chain(file)}. Load it where it's used, as office-document.tsx does, and keep vite.config.ts's file viewer chunkStrategy at "none".`)
+    console.error(`An Office viewer loads with the desk's start: ${file} holds ${lazy.length} of its modules (${lazy[0].replace(/^.*node_modules[\\/]/, "")}…), through ${chain(file)}. Load it where it's used, as office-document.tsx does, and keep vite.config.ts's file viewer chunkStrategy at "none".`)
   }
 }
-const startBytes = bytesOf(start)
-const paintBytes = bytesOf(paint)
-if (startBytes > START_BYTES) {
+if (bytes > START_BYTES) {
   failed = true
-  console.error(`The desk's start set is ${startBytes.toLocaleString("en-US")} bytes, past its ${START_BYTES.toLocaleString("en-US")}. Find what joined it (a static import of something only some views need), or raise START_BYTES in scripts/check-desk-start-set.mjs if the window can't draw without it.`)
-}
-if (paintBytes > PAINT_BYTES) {
-  failed = true
-  const largest = [...paint.keys()].filter((file) => !start.has(file)).map((file) => [file, Buffer.byteLength(chunks.get(file).code)]).sort((a, b) => b[1] - a[1]).slice(0, 5)
-  console.error(`What the desk loads before its first paint is ${paintBytes.toLocaleString("en-US")} bytes, past its ${PAINT_BYTES.toLocaleString("en-US")}. Find what joined App.tsx's static imports (a view, dialog or menu the first paint doesn't draw: load it where it's used, as the pieces in src/desk/pieces.ts do), or raise PAINT_BYTES in scripts/check-desk-start-set.mjs if the first paint can't draw without it. Its largest chunks past the start set: ${largest.map(([file, bytes]) => `${file} ${bytes.toLocaleString("en-US")}`).join(", ")}.`)
+  console.error(`The desk's start set is ${bytes.toLocaleString("en-US")} bytes, past its ${START_BYTES.toLocaleString("en-US")}. Find what joined it (a static import of something only some views need), or raise START_BYTES in scripts/check-desk-start-set.mjs if the window can't draw without it.`)
 }
 if (failed) process.exit(1)
-console.log(`desk start set: ${start.size} chunks, ${startBytes.toLocaleString("en-US")} bytes of ${START_BYTES.toLocaleString("en-US")}; before first paint: ${paint.size} chunks, ${paintBytes.toLocaleString("en-US")} bytes of ${PAINT_BYTES.toLocaleString("en-US")}; no Office viewer`)
+console.log(`desk start set: ${parent.size} chunks, ${bytes.toLocaleString("en-US")} bytes of ${START_BYTES.toLocaleString("en-US")}, no Office viewer`)

@@ -1,12 +1,12 @@
 import { loadMediaTypes } from "@/lib/media-types"
 import { HostConnectionNotice } from "./host-connection-notice"
-import { ApexDialogSlot } from "@/components/apexes/apex-dialog-slot"
-import { readDeskPieces } from "@/desk/pieces"
+import { ApexDialog } from "@/components/apexes/apex-dialog"
 import { FileEventsNotice } from "./file-events-notice"
 import { ApplicationDialog, ApplicationNotice } from "@/components/settings/application-dialog"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { CommandPaletteSlot, OpenProjectPaletteSlot } from "@/components/palette/palette-slot"
+import { CommandPalette } from "@/components/palette/command-palette"
+import { OpenProjectPalette } from "@/components/palette/open-project-palette"
 import { Guide } from "@/components/onboarding/guide"
 import { ConversionOverlay } from "@/components/viewer/conversion-overlay"
 import { usePlugins } from "@/extend/use-plugins"
@@ -34,9 +34,6 @@ const loadSettings = () => import("@/components/settings/settings-dialog")
 const SettingsDialog = lazy(() => loadSettings().then((module) => ({ default: module.SettingsDialog })))
 /** Settings' sections, for the palette to find them by their words. */
 const loadSettingsSections = () => loadSettings().then((module) => module.SETTINGS_SECTIONS)
-
-/** How long after the first paint the desk reads the pieces it painted without: past a start's first transcript. */
-const PIECES_AFTER_MS = 2_000
 
 export function AppShell() {
   const bootHost = actions.boot
@@ -67,17 +64,7 @@ export function AppShell() {
       void loadSettings()
       void loadMediaTypes()
     }, { timeout: 5_000 })
-    // What the first paint draws without, read once the window has settled into its first transcript, so each opens in
-    // the frame it's asked for, and none is evaluated while the host's first answers are being drawn.
-    let later: number | undefined
-    const settle = setTimeout(() => {
-      later = requestIdleCallback(readDeskPieces, { timeout: 5_000 })
-    }, PIECES_AFTER_MS)
-    return () => {
-      cancelIdleCallback(idle)
-      clearTimeout(settle)
-      if (later !== undefined) cancelIdleCallback(later)
-    }
+    return () => cancelIdleCallback(idle)
   }, [])
   useEffect(() => followFirstRunAgent(), [])
 
@@ -201,9 +188,9 @@ export function AppShell() {
             )}
           </div>
         </div>
-        <CommandPaletteSlot settings={loadSettingsSections} />
-        <OpenProjectPaletteSlot />
-        <ApexDialogSlot />
+        <CommandPalette settings={loadSettingsSections} />
+        <OpenProjectPalette />
+        <ApexDialog />
         {/* Settings takes the whole window under the palette's z-50, so the
           palette can still open over it; Radix owns Escape and the focus trap. */}
         {settingsMounted && (
