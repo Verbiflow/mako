@@ -74,6 +74,9 @@ const OFFLINE_AFTER_MS = 15_000
 
 type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; answered: boolean; probe?: NodeJS.Timeout }
 
+/** How a wake's link came back (`reconnect`): its connection answered, a new one opened, or neither. */
+export type WokenLink = "kept" | "replaced" | "down"
+
 export class CloudLink {
   readonly #options: CloudLinkOptions
   #running = false
@@ -93,6 +96,8 @@ export class CloudLink {
   #waitingTimer: NodeJS.Timeout | undefined
   /** Those waiting on `reach`: told whether the next connection opened. */
   readonly #reaching: Array<(opened: boolean) => void> = []
+  /** The connection a wake's probe asks (`reconnect`), and who waits to hear how the link came back. */
+  #waking: { open: Open; asked: number; done: (how: WokenLink) => void } | undefined
 
   constructor(options: CloudLinkOptions) {
     this.#options = options
@@ -159,6 +164,7 @@ export class CloudLink {
 
   stop(): void {
     this.#running = false
+    this.#wokeDone("down")
     this.#clearTimers()
     this.#drop(1000)
     this.#reached(false)
@@ -178,29 +184,45 @@ export class CloudLink {
    * a short pause) or be gone with a network the resume didn't keep, however recently it was heard. It's asked with a
    * ping: answered within `RESUME_PROBE_MS`, it's kept, and whatever the cloud is sending on it arrives. Replacing a
    * connection that survived lost the operation the cloud had just sent on it (2026-10-19: a send after a 30 s pause
-   * failed on three harnesses of six); one that doesn't answer is replaced as before.
+   * failed on three harnesses of six); one that doesn't answer is replaced as before. One the far end reset, which the
+   * ping finds in a round trip, is replaced at once rather than after the backoff's first step: a woken prompt waits on
+   * it. Answers how the link came back, once it has: what waits for the link (the wake's chores) goes on then.
    */
-  reconnect(): void {
-    if (!this.#running) return
+  reconnect(): Promise<WokenLink> {
+    if (!this.#running) return Promise.resolve("down")
+    this.#wokeDone("down")
     const open = this.#open
     if (!open?.opened || open.socket.readyState !== WebSocket.OPEN) {
       this.#attempt = 0
       this.#reconnect(0)
-      return
+      return this.#nextOpen()
     }
     const asked = Date.now()
     this.#clearProbe(open)
-    open.socket.send(PING)
-    this.#after(RESUME_PROBE_MS, () => {
-      if (open !== this.#open) return
-      if (open.lastHeard >= asked) {
-        this.#options.log?.(`cloud ${this.#options.name}: its connection survived the pause; kept`, { answeredMs: open.lastHeard - asked })
-        return
-      }
-      this.#options.log?.(`cloud ${this.#options.name}: its connection didn't survive the pause; replacing it`, { probeMs: RESUME_PROBE_MS })
-      this.#attempt = 0
-      this.#reconnect(0)
+    return new Promise<WokenLink>((done) => {
+      this.#waking = { open, asked, done }
+      open.socket.send(PING)
+      this.#after(RESUME_PROBE_MS, () => {
+        if (this.#waking?.open !== open) return
+        this.#waking = undefined
+        this.#options.log?.(`cloud ${this.#options.name}: its connection didn't survive the pause; replacing it`, { probeMs: RESUME_PROBE_MS })
+        this.#attempt = 0
+        this.#reconnect(0)
+        void this.#nextOpen().then(done)
+      })
     })
+  }
+
+  /** The next connection's opening, as a wake's link coming back: `replaced`, or `down` when its try failed. */
+  #nextOpen(): Promise<WokenLink> {
+    return new Promise((resolve) => this.#reaching.push((opened) => resolve(opened ? "replaced" : "down")))
+  }
+
+  /** A wake's probe settled some other way (the link stopped, or a newer wake asked): who waited hears `how`. */
+  #wokeDone(how: WokenLink): void {
+    const waking = this.#waking
+    this.#waking = undefined
+    waking?.done(how)
   }
 
   /**
@@ -266,6 +288,11 @@ export class CloudLink {
           if (open !== this.#open) return
           open.lastHeard = Date.now()
           open.answered = true
+          const waking = this.#waking
+          if (waking?.open !== open) return
+          this.#waking = undefined
+          this.#options.log?.(`cloud ${this.#options.name}: its connection survived the pause; kept`, { answeredMs: open.lastHeard - waking.asked })
+          waking.done("kept")
         })
         socket.addEventListener("close", (event) => this.#closed(open, event.code))
       },
@@ -299,32 +326,39 @@ export class CloudLink {
 
   #closed(open: Open, code: number, why?: "unanswered"): void {
     if (open !== this.#open) return
+    const waking = this.#waking?.open === open ? this.#waking : undefined
+    this.#waking = undefined
     this.#clearProbe(open)
     this.#clearWaiting()
     this.#open = undefined
     open.detach?.close()
     if (open.socket.readyState === WebSocket.OPEN || open.socket.readyState === WebSocket.CONNECTING) open.socket.close(1000)
     if (!open.opened) this.#reached(false)
-    if (!this.#running) return
+    if (!this.#running) return waking?.done("down")
     if (why !== "unanswered" && open.answered && open.opened && Date.now() - open.openedAt >= STABLE_MS) this.#attempt = 0
     if (code === CLOSE_CODES.credentialRevoked) {
       this.#options.log?.(`cloud ${this.#options.name}: this device was removed`)
       this.#running = false
       this.#clearTimers()
       this.#options.removed()
-      return
+      return waking?.done("down")
     }
     // Refused before it opened, the token is the likeliest reason (the cloud answers 401 at the upgrade): the next
     // try fetches a fresh one, and a removed device finds out from that refresh.
     if (code === CLOSE_CODES.credentialExpired || !open.opened) this.#options.refused(open.token)
     if (code === CLOSE_CODES.credentialExpired && this.#expiredInARow++ === 0) {
       this.#reconnect(0)
+      if (waking) void this.#nextOpen().then(waking.done)
       return
     }
     if (code !== CLOSE_CODES.credentialExpired) this.#expiredInARow = 0
-    this.#options.log?.(`cloud ${this.#options.name}: connection closed`, { code, opened: open.opened, attempt: this.#attempt })
+    this.#options.log?.(`cloud ${this.#options.name}: connection closed`, { code, opened: open.opened, attempt: this.#attempt, ...(waking && { wakeProbeMs: Date.now() - waking.asked }) })
     this.#down()
-    this.#reconnect()
+    if (!waking) return this.#reconnect()
+    // Reset under a wake's probe: the pause ended it, and a woken prompt waits on its successor.
+    this.#attempt = 0
+    this.#reconnect(0)
+    void this.#nextOpen().then(waking.done)
   }
 
   #reconnect(delay: number = BACKOFF_MS[Math.min(this.#attempt, BACKOFF_MS.length - 1)] ?? 30_000): void {
@@ -403,6 +437,12 @@ export class CloudLink {
     this.#clearWaiting()
     this.#open = undefined
     if (open) this.#clearProbe(open)
+    // Dropped under a wake's probe (a reach replaced it first): the wake hears of the connection after it.
+    const waking = this.#waking
+    if (waking && waking.open === open) {
+      this.#waking = undefined
+      void this.#nextOpen().then(waking.done)
+    }
     open?.detach?.close()
     if (open && (open.socket.readyState === WebSocket.OPEN || open.socket.readyState === WebSocket.CONNECTING)) open.socket.close(code)
   }
