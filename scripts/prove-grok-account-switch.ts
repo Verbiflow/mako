@@ -3,24 +3,23 @@ import "./lib/scratch-git.mjs"
  * Whether a Grok session goes on under another of the person's Grok accounts (`npx tsx
  * scripts/prove-grok-account-switch.ts`, not in CI; the first `grok` on PATH, or `GROK_BUILD=<path to a grok binary>`).
  *
- * Mako keeps each Grok account as one auth file (`GROK_AUTH_PATH`) and leaves sessions, config and skills in the one
- * `~/.grok` (`grokAccountCapability.accountEnv`). In a scratch HOME, against the scripted model: two accounts, each an
- * xAI sign-in whose key is its own bearer token. A session started on account A, its process closed, is loaded with
+ * Mako keeps each Grok account as its own credential, an auth file of its own (`GROK_AUTH_PATH`) and a key account's
+ * key, and leaves sessions, config and skills in the one `~/.grok` (`grokAccountCapability.accountEnv`,
+ * `grokKeyEnvironment`). In a scratch HOME, against the scripted model: two key accounts. A session started on account A, its process closed, is loaded with
  * `session/load` in a process launched under account B; B's next turn is checked for A's turns, A's reasoning, and B's
  * own key on every request after the switch. Nothing here reads the person's own accounts.
  */
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION, type Client, type SessionNotification } from "@agentclientprotocol/sdk"
 import { acpReadable, acpWritable } from "@mako/host/harnesses/acp-stream"
 import { acpClientCapabilities } from "@mako/host/harnesses/acp-source"
 import { createGrokAcpSource } from "@mako/host/harnesses/grok/acp"
-import { grokAccountCapability } from "@mako/host/harnesses/grok/accounts"
+import { grokKeyEnvironment } from "@mako/host/harnesses/grok/accounts"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
-import type { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { removeScratch } from "./lib/scratch-processes.mjs"
 import { scriptedModel } from "./scripted-model.ts"
 
@@ -50,17 +49,11 @@ try {
   })
   after.push(() => model.close())
 
-  // Mako's own account folders and environment, as a host builds them.
+  // Mako's own account folders and environment, as a host builds them for two key accounts (`withApiKeyAccounts`):
+  // each its key and an auth file of its own (`grokKeyEnvironment`). An xAI sign-in differs only in where its token
+  // comes from (its own `GROK_AUTH_PATH`); a stand-in can't issue one, since Grok refreshes it at auth.x.ai.
   const accounts = new AccountRoot(join(root, "mako"))
-  const capability = grokAccountCapability(accounts, {} as DiscoveryProcesses)
-  const signIn = (name: string, key: string) => {
-    mkdirSync(accounts.dir("grok", name), { recursive: true })
-    writeFileSync(join(accounts.dir("grok", name), "auth.json"), JSON.stringify({
-      "https://auth.x.ai::client": { key, auth_mode: "oidc", email: `${name}@example.invalid`, oidc_issuer: "https://auth.x.ai", expires_at: new Date(Date.now() + 6 * 3_600_000).toISOString() },
-    }), { mode: 0o600 })
-  }
-  signIn("alpha", KEY_A)
-  signIn("beta", KEY_B)
+  const keyOf: Record<string, string> = { "key.alpha": KEY_A, "key.beta": KEY_B }
 
   const bin = join(root, "bin")
   mkdirSync(bin)
@@ -70,7 +63,7 @@ try {
     GROK_XAI_API_BASE_URL: `${model.url}/v1`, GROK_CLI_CHAT_PROXY_BASE_URL: `${model.url}/v1`, GROK_MODELS_BASE_URL: `${model.url}/v1`,
   }
   const version = execFileSync("grok", ["--version"], { env: base, encoding: "utf8" }).trim()
-  const envOf = async (name: string) => capability.accountEnv(name, base)
+  const envOf = async (name: string) => grokKeyEnvironment(keyOf[name]!, base, accounts.dir("grok", name))
 
   const agent = async (name: string) => {
     const env = await envOf(name)
@@ -85,7 +78,11 @@ try {
       async sessionUpdate(notification) { updates.push(notification) },
     }
     const connection = new ClientSideConnection(() => client, ndJsonStream(acpWritable(child.stdin), acpReadable(child.stdout)))
-    await connection.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: acpClientCapabilities(source) })
+    const initialized = await connection.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: acpClientCapabilities(source) })
+    // A key account's Grok offers the key, which Mako's sign-in flow takes when a session asks for one (`openAuthenticatedSession`).
+    const methods = (initialized.authMethods ?? []).map((method) => method.id)
+    assert.ok(methods.includes("xai.api_key"), `Grok offers the account's key (offered ${methods.join(", ")})`)
+    await connection.authenticate({ methodId: "xai.api_key" })
     return { child, connection, updates, env }
   }
   const close = async (child: ReturnType<typeof spawn>) => {
@@ -94,8 +91,8 @@ try {
   }
 
   // Account A: a session with two turns.
-  const a = await agent("alpha")
-  assert.equal(a.env.GROK_AUTH_PATH, join(accounts.dir("grok", "alpha"), "auth.json"))
+  const a = await agent("key.alpha")
+  assert.equal(a.env.GROK_AUTH_PATH, join(accounts.dir("grok", "key.alpha"), "auth.json"))
   const { sessionId } = await a.connection.newSession({ cwd: project, mcpServers: [] })
   for (const word of ["first", "second"])
     assert.equal((await a.connection.prompt({ sessionId, prompt: [{ type: "text", text: `Remember the word ${word}.` }] })).stopReason, "end_turn")
@@ -106,7 +103,7 @@ try {
   // Account B: the same session loaded and answered in.
   const bearersBefore = model.bearers.length
   const heardBefore = model.heard.length
-  const b = await agent("beta")
+  const b = await agent("key.beta")
   await b.connection.loadSession({ sessionId, cwd: project, mcpServers: [] })
   const replayed = b.updates.flatMap(({ update }) => update.sessionUpdate === "user_message_chunk" && update.content.type === "text" ? [update.content.text] : []).join("\n")
   assert.match(replayed, /first/, "account B loads account A's session with its turns")
