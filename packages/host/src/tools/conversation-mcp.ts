@@ -13,6 +13,7 @@ import { MAKO_SERVER_INSTRUCTIONS } from "../contracts/primer.js"
 import { INSTRUCTIONS_PARAM } from "../contracts/mcp-reach.js"
 import { hostLog } from "../base/host-log.js"
 import { compactToolLists } from "./compact-schema.js"
+import { fitsReply, retainText } from "../base/retained-output.js"
 
 /** Whose agents call: it throws unless `bindingId` is the conversation's binding that is running now. */
 export interface AgentOwner {
@@ -130,7 +131,9 @@ export async function startConversationMcp(
   makoTools: readonly MakoTools[] = [],
   gate?: CallGate,
   /** Hears a conversation's running js call's steps as they change, and `null` once it answered. */
-  stepsOf?: (conversationId: string, steps: ToolSteps | null) => void
+  stepsOf?: (conversationId: string, steps: ToolSteps | null) => void,
+  /** Where a conversation's oversized answers are kept (`retainText`): its Thread's scratch folder, as it launched. */
+  outputs?: (conversationId: string) => string | undefined
 ) {
   const scopes = new Map<string, Scope>()
   const retire = (token: string, scope: Scope, reason: "revoked" | "server-closed") => {
@@ -143,6 +146,7 @@ export async function startConversationMcp(
   /** The `mako` server's tools for a grant's conversation, each schema listed compact (`compactToolLists`). */
   const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined) => {
     compactToolLists(mako)
+    retainToolResults(mako, () => conversation === undefined ? undefined : outputs?.(conversation))
     for (const register of makoTools) register(mako, conversationId, conversation)
   }
   const server = createServer((request, response) => {
@@ -205,8 +209,10 @@ export async function startConversationMcp(
             authorized()
             const stepped = stepsOf && operation.method === "js" ? stepsOf : undefined
             try {
-              return await control(scope.bindingId, operation, AbortSignal.any([signal, disconnected.signal]),
+              const answer = await control(scope.bindingId, operation, AbortSignal.any([signal, disconnected.signal]),
                 stepped && ((steps) => stepped(scope.conversationId, steps)))
+              await retainCallText(answer, outputs?.(scope.conversationId), operation.method)
+              return answer
             } finally {
               stepped?.(scope.conversationId, null)
             }
@@ -295,6 +301,39 @@ export async function startConversationMcp(
       server.close()
     },
   }
+}
+
+const TextContent = z.looseObject({ type: z.literal("text"), text: z.string() })
+const ToolCall = z.object({ method: z.literal("tools/call"), params: z.object({ name: z.string() }) })
+
+/**
+ * Each text of a tools/call result past `RETAINED` (32,000 characters), kept whole in `folder` and replaced in the
+ * result by its start and the file's path (`retainText`), so no answer of Mako's floods an agent's context or meets a
+ * harness's own cap on a tool result, which cuts blindly.
+ */
+export async function retainCallText(result: unknown, folder: string | undefined, tool: string): Promise<void> {
+  if (typeof result !== "object" || result === null || !("content" in result) || !Array.isArray(result.content)) return
+  const content: unknown[] = result.content
+  await Promise.all(content.map(async (item, index) => {
+    const text = TextContent.safeParse(item)
+    if (text.success && !fitsReply(text.data.text)) content[index] = { ...text.data, text: await retainText(text.data.text, folder, tool) }
+  }))
+}
+
+/**
+ * Has every tool `server` answers keep a text past `RETAINED` in `folder()` (`retainCallText`). Call before registering
+ * any tool, as `compactToolLists`: the server installs its tools/call handler with its first tool.
+ */
+function retainToolResults(server: McpServer, folder: () => string | undefined): void {
+  const inner = server.server
+  const set = inner.setRequestHandler.bind(inner)
+  inner.setRequestHandler = (schema, handler) =>
+    set(schema, async (request, extra) => {
+      const result = await handler(request, extra)
+      const call = ToolCall.safeParse(request)
+      if (call.success) await retainCallText(result, folder(), call.data.params.name)
+      return result
+    })
 }
 
 /**
