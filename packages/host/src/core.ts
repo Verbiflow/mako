@@ -2658,6 +2658,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     resident: (id) => live.loaded(id),
     cold: (id) => live.coldSearch(id),
     store: () => threads.store,
+    archived: (id) => late.archivedHere?.(id) ?? false,
     catalog: threads.catalog,
     bundle: { live: (conversation) => live.transcriptBundle(conversation), native: (path) => threads.catalog.transcriptArtifact(path) },
   })
