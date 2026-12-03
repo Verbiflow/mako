@@ -117,7 +117,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Context meter | How full its context window is, and how big. | `usage.context`, `usage.window` | `test-usage-declarations.ts`; `test-harness-usage.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Tokens spent | The tokens a session spent. | `usage.tokens` | `test-usage-declarations.ts`; `test-session-usage.ts` | proven | proven | proven | proven | proven | proven | proven |
-| Cost | What a session cost. | `usage.cost` | `test-usage-declarations.ts` | proven | none | none | proven | proven | **gap** | none |
+| Cost | What a session cost. | `usage.cost` | `test-usage-declarations.ts` | proven | none | none | proven | proven | proven | none |
 | Limits | Each account's limits, and another account offered as one nears its limit. | `usage.limitSwitch`, `accounts.accountUsage` | `scripts/test-limit-or-cut.ts`; the harness's usage tests | proven | proven | proven | none | proven | proven | proven |
 | Context breakdown | What fills the context window, itemized. | `live.contextBreakdown` | the harness's live context test | proven | none | proven | none | none | none | none |
 | Spend outside Mako | Spend its own store records, sessions outside Mako included. | `usageHistory` | `test:usage` | proven | proven | proven | proven | proven | declared | proven |
@@ -211,7 +211,7 @@ Every field of the definition's `usage`: `implemented(where)`, `harnessLacks(rea
 | After compaction | yes | yes | default | default | yes | default | default |
 | Context breakdown | yes | none | yes | none | none | none | none |
 | Tokens spent | yes | yes | yes | yes | yes | yes | yes |
-| Cost | yes | none | none | yes | yes | **gap** | none |
+| Cost | yes | none | none | yes | yes | yes | none |
 | Missed calls | none | none | none | none | yes | none | none |
 | Spend by tool | none | none | none | none | none | none | none |
 | Spend outside Mako | yes | yes | yes | yes | yes | yes | yes |

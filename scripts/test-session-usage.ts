@@ -145,11 +145,11 @@ assert.deepEqual(devinUsageUpdate({ "cognition.ai/inputTokens": 12_238, "cogniti
 assert.deepEqual(devinUsageUpdate({ "cognition.ai/inputTokens": 12_238, "cognition.ai/outputTokens": 60, "cognition.ai/cachedReadTokens": 8_192, "cognition.ai/cachedWriteTokens": 2_000 }), {
   of: "agent", observations: [{ kind: "spent", tokens: { input: 2_046, cacheRead: 8_192, cacheWrite: 2_000, output: 60 } }],
 })
-assert.deepEqual(devinUsageUpdate({ "cognition.ai/inputTokens": 1, "cognition.ai/outputTokens": 1, "cognition.ai/subagent_context": { parentAgentId: "root" } }), { of: "repeat" })
+assert.deepEqual(devinUsageUpdate({ "cognition.ai/inputTokens": 1, "cognition.ai/outputTokens": 1, "cognition.ai/subagent_context": { parentAgentId: "root" } }), { of: "repeat", observations: [] })
 assert.deepEqual(devinUsageUpdate({ "cognition.ai/inputTokens": 1_977, "cognition.ai/outputTokens": 41, "cognition.ai/subagent_context": { parentAgentId: "e7ab20e2" } }), {
   of: "subagent", observations: [{ kind: "spent", tokens: { input: 1_977, cacheRead: 0, cacheWrite: 0, output: 41 } }],
 })
-assert.deepEqual(devinUsageUpdate({ "cognition.ai/inputTokens": 5, "cognition.ai/outputTokens": 5, "cognition.ai/subagent_context": "unrecognised" }), { of: "repeat" }, "A tag Mako can't read is not counted twice")
+assert.deepEqual(devinUsageUpdate({ "cognition.ai/inputTokens": 5, "cognition.ai/outputTokens": 5, "cognition.ai/subagent_context": "unrecognised" }), { of: "repeat", observations: [] }, "A tag Mako can't read is not counted twice")
 assert.deepEqual(devinUsageUpdate(undefined), { of: "agent", observations: [] })
 
 // Claude's `/context`: categories by kind, and the biggest servers and files inside them.

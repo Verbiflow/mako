@@ -1,7 +1,7 @@
 import { join } from "node:path"
 import { crc32, deflateSync } from "node:zlib"
 import type { JsonObject } from "@mako/host/contracts/json"
-import type { ScriptedReply } from "./scripted-model.ts"
+import type { Bill, ScriptedReply } from "./scripted-model.ts"
 
 /**
  * The turns `harness-decode-pairs.ts` records against every harness. A pair
@@ -171,6 +171,8 @@ export interface Scenario {
   scripted?: string
   /** Why only a real session Mako's live driver ran records it, kept with `--capture` (`scripts/probe-provider-turn.mjs`). */
   captured?: string
+  /** What the server bills each scripted reply, which only a recorder whose stand-in reports a bill (`Recorder.bills`) records. */
+  bill?: Bill
 }
 
 function todos(tools: ToolVocabulary, items: Todo[]): Call {
@@ -581,6 +583,25 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "billed-turns",
+    about: "Two turns on a seat billed in credits: the server commits each reply's credits with its answer (1.50 credits, sent as 150 hundredths), as Windsurf's server does for Devin.",
+    bill: { credits: 150 },
+    files: { "notes.md": NOTES },
+    turns: [
+      {
+        prompt: "What do the notes in notes.md say?",
+        steps: [
+          { text: "I'll read the notes.", call: (tools, project) => tools.read(join(project, "notes.md")) },
+          { text: "The notes say the release ships on Friday, after QA signs off on Thursday." },
+        ],
+      },
+      {
+        prompt: "Which day does QA sign off?",
+        steps: [{ text: "QA signs off on Thursday." }],
+      },
+    ],
+  },
+  {
     name: "read-image",
     about: "A file read whose result is an image, then the answer.",
     files: {},
@@ -841,7 +862,7 @@ export function script(scenario: Scenario, tools: ToolVocabulary, project: strin
       if (!step) return undefined
       if (step.hears && !heard.includes(step.hears)) unheard.push(`${at.label}step ${at.next} never heard "${step.hears}"`)
       const call = step.call?.(tools, project, heard)
-      return { reasoning: step.reasoning, text: step.cites?.(tools, project) ?? step.text, call: call && { id: `${at.ids}${at.next}`, ...call }, fail: step.fail }
+      return { reasoning: step.reasoning, text: step.cites?.(tools, project) ?? step.text, call: call && { id: `${at.ids}${at.next}`, ...call }, fail: step.fail, bill: scenario.bill }
     },
   }
 }

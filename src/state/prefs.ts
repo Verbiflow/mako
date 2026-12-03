@@ -5,6 +5,7 @@ import { createHook, createStore } from "@/state/store"
 import { threadFolderKey } from "@/lib/thread-folders"
 import { DEFAULT_APPSHOT_SHORTCUT, type AppshotShortcut } from "@mako/host/contracts/appshot-shortcut"
 import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/automations-usage-updates"
+import type { UnitPrices } from "@mako/host/contracts/usage-ledger"
 import { NO_APEX_PLACES, readApexPlaces, type ApexPlaces } from "@mako/host/contracts/apex-places"
 
 /**
@@ -153,6 +154,8 @@ export interface Prefs {
   /** What Settings › Usage measures in, and over which window. */
   usageMetric: "cost" | "tokens"
   usageWindow: UsageWindowId
+  /** What one credit or ACU costs the person in USD, as they set it in Settings › Usage; a unit without one is shown in its unit only. */
+  unitPrices: UnitPrices
   commitModel?: string
   externalEditor?: string
   /** Desktop banners while Mako is in the background. */
@@ -170,6 +173,10 @@ export interface Prefs {
   /** After a capture, bring Mako forward instead of staying in the app. */
   appshotThenMako: boolean
 }
+
+/** A price the person set for a unit; one that isn't a dollar amount is dropped, leaving the unit unpriced. */
+const UnitPriceSchema = z.number().nonnegative().finite().optional().catch(undefined)
+const UnitPricesSchema = z.object({ credits: UnitPriceSchema, ACUs: UnitPriceSchema }).catch({})
 
 const KEY = "mako.prefs.v1"
 const LEGACY_KEY = "pi.prefs.v1"
@@ -212,6 +219,7 @@ const defaults: Prefs = {
   commitAnalysis: "fast",
   usageMetric: "cost",
   usageWindow: "month",
+  unitPrices: {},
   newThreadsInWorktree: false,
   scanGuardedFolders: false,
   selectedDiffs: {},
@@ -469,6 +477,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     commitAnalysis: readChoice(value.commitAnalysis, ["fast", "deep"], defaults.commitAnalysis),
     usageMetric: readChoice(value.usageMetric, ["cost", "tokens"], defaults.usageMetric),
     usageWindow: readChoice(value.usageWindow, USAGE_WINDOWS, defaults.usageWindow),
+    unitPrices: UnitPricesSchema.parse(value.unitPrices),
     newThreadsInWorktree: readBoolean(value.newThreadsInWorktree, defaults.newThreadsInWorktree),
     cloneInto: readOptionalString(value.cloneInto)?.slice(0, 1024),
     scanGuardedFolders: readBoolean(value.scanGuardedFolders, defaults.scanGuardedFolders),

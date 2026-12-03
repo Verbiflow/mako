@@ -84,7 +84,7 @@ import { deliverDecoded } from "../contracts/native-decoding.js"
 import { normalizeAcpOptions } from "@mako/sessions/model-catalog"
 import type { AcpBackgroundObserver, AcpBackgroundReport, AcpNotificationDecoding, AcpProviderTurnCause, AcpSidePeer, AcpTuning, ProviderAcpSource } from "./acp-source.js"
 import type { DiscoveryProcesses } from "./discovery-process.js"
-import { SessionUsage, type UsageObservation } from "./session-usage.js"
+import { historyOnly, SessionUsage, type UsageObservation } from "./session-usage.js"
 import { AcpModelWindow, acpNotificationUsage, acpUsageReading } from "./acp-usage.js"
 import type { JsonObject } from "../contracts/json.js"
 import { environmentForExecutable } from "../base/executable.js"
@@ -618,7 +618,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           // Before the child filter: a subagent's reading is never transcript, and its spend is the conversation's.
           if (params.update.sessionUpdate === "usage_update") {
             const read = acpUsageReading(source, params.update)
-            if (read.of !== "repeat") observeUsage(read.observations)
+            observeUsage(read.observations ?? [])
             return
           }
           live.liveFiles?.files.observe(params.update)
@@ -708,7 +708,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     }
     /** Spend reported before the session opened is history `session/load` replays, already counted when it happened. */
     function observeUsage(observations: UsageObservation[]): void {
-      const usage = live.usage.observe(...live.sessionId ? observations : observations.filter((observation) => observation.kind !== "spent" && observation.kind !== "costSpent"))
+      if (!observations.length) return
+      const usage = live.usage.observe(...live.sessionId ? observations : historyOnly(observations))
       if (usage) update(live, { usage })
     }
     /**
@@ -877,7 +878,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       observeUsage(live.models.opened(session.reply))
       for (const { decoded, line } of opening.splice(0))
         if ((decoded.sessionId ?? session.sessionId) === session.sessionId)
-          withFrame(line, () => applyNotification({ ...decoded, sessionId: session.sessionId, usage: decoded.usage?.filter((observation) => observation.kind !== "spent" && observation.kind !== "costSpent") }))
+          withFrame(line, () => applyNotification({ ...decoded, sessionId: session.sessionId, usage: decoded.usage && historyOnly(decoded.usage) }))
       const agents = source.agents
       live.agents = await trace.step("observation", () => agents?.kind !== "observed" ? undefined : agents.observe({
         nativeId: session.sessionId, cwd: workingDir, env, observedAgents: options.observedAgents,

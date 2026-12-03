@@ -1701,9 +1701,8 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         "via": "The tokens in each `usage_update`'s `_meta`."
       },
       "cost": {
-        "state": "absent",
-        "by": "mako",
-        "reason": "Devin prices a turn in credits or ACUs (`totalCreditCost`, `totalAcuCost` on the reading that ends it), and every account recorded is billed by quota and reports 0, so Mako doesn't read them yet."
+        "state": "implemented",
+        "via": "What Devin billed, in credits or ACUs, never dollars: the session's running `totalCreditCost` (hundredths of a credit) or `totalAcuCost` on its usage updates, and each call's `committed_credit_cost` in its store. Dollars only at a price per unit you set. A seat billed by quota reports 0 of both, so it shows no charge rather than $0."
       },
       "missedCalls": {
         "state": "absent",

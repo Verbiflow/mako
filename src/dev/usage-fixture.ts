@@ -16,13 +16,15 @@ interface FixtureSource {
   reported: boolean
   /** How busy the source is against the busiest. */
   weight: number
+  /** Credits the harness billed per million tokens, for one that bills in credits (Devin). */
+  credits?: number
 }
 
 const SOURCES: FixtureSource[] = [
   { source: "Codex", harness: "codex", models: [["gpt-6.1-sol", 0.82], ["gpt-6.1-sol-mini", 0.18]], price: 0.3, reported: false, weight: 1 },
   { source: "Claude Code", harness: "claude", models: [["claude-opus-5-5", 0.7], ["claude-haiku-5-5", 0.3]], price: 0.34, reported: true, weight: 0.8 },
   { source: "Cursor", harness: "cursor", models: [["composer-2", 1]], price: 0.46, reported: true, weight: 0.35 },
-  { source: "Devin", harness: "devin", models: [["swe-1.6", 1]], reported: false, weight: 0.18 },
+  { source: "Devin", harness: "devin", models: [["swe-1.6", 1]], reported: false, weight: 0.18, credits: 4.3 },
   { source: "Grok", harness: "grok", models: [["grok-build", 1]], price: 0.4, reported: true, weight: 0.12 },
   { source: "OpenCode", harness: "opencode", models: [["anthropic/claude-haiku-4-5", 1]], price: 0.5, reported: false, weight: 0.06 },
   { source: "Mako: Commit messages", models: [["gemini-3.8-flash", 1]], price: 0.2, reported: false, weight: 0.02 },
@@ -80,6 +82,8 @@ export function fixtureUsageSummary(now = Date.now()): UsageSummary {
     const bySource = SOURCES.map((_, index) => inWindow.reduce((sum, hour) => sum + (hour.tokens[index] ?? 0), 0))
     const sources = SOURCES.map((source, index) => ({ source, totals: totalsOf(source, bySource[index] ?? 0) }))
     const total = sumTotals(sources.map(({ totals }) => totals))
+    const credits = sources.reduce((sum, { totals }) => sum + (totals.billed?.credits ?? 0), 0)
+    if (credits) total.billed = { credits }
     const projectRows = PROJECTS.map(([cwd, share]) => ({ cwd, ...sumTotals(sources.map(({ totals }) => scaled(totals, share))) }))
     return {
       id,
@@ -142,6 +146,7 @@ function totalsOf(source: FixtureSource, tokens: number): UsageTotals {
     messages: Math.round(tokens / 350_000),
     pricedTokens: priced ? tokens : 0,
     unpricedTokens: priced ? 0 : tokens,
+    ...source.credits !== undefined && tokens > 0 && { billed: { credits: Math.round((tokens / 1_000_000) * source.credits * 100) / 100 } },
   }
 }
 

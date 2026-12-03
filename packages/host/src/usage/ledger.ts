@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite"
 import type { JsonValue } from "../contracts/json.js"
 import type { UsageEvent } from "./scan.js"
+import { isBillingUnit } from "../contracts/usage-ledger.js"
 
 /** Where a file's last read stopped, and the reader's state there. */
 export interface FileCursor {
@@ -41,10 +42,11 @@ export class UsageLedger {
     else if (version === 5) this.fromVersion5()
     else if (version !== UsageLedger.VERSION) {
       this.db.exec(`
-        DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS stores; DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS sessions;
+        DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS stores; DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS billed;
         PRAGMA user_version = ${UsageLedger.VERSION};
       `)
     }
+    this.addBilling()
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS files (source TEXT NOT NULL, identity TEXT NOT NULL, offset INTEGER NOT NULL, state TEXT NOT NULL, unread TEXT, PRIMARY KEY (source, identity));
       CREATE TABLE IF NOT EXISTS stores (source TEXT NOT NULL, id TEXT NOT NULL, cursor REAL NOT NULL, PRIMARY KEY (source, id));
@@ -87,6 +89,19 @@ export class UsageLedger {
    */
   private fromVersion5(): void {
     this.db.exec(`DELETE FROM stores; PRAGMA user_version = ${UsageLedger.VERSION};`)
+  }
+
+  /**
+   * What a harness billed an event in a unit of its own (Devin's credits) is
+   * kept in a table of its own, beside `events` rather than in it: a build
+   * from before it inserts into `events` by position and reads the ledger at
+   * the same version, never seeing this table. A ledger without it is read
+   * again from every store, so calls already in it get their bill.
+   */
+  private addBilling(): void {
+    const had = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'billed'").get()
+    this.db.exec("CREATE TABLE IF NOT EXISTS billed (key TEXT PRIMARY KEY, unit TEXT NOT NULL, amount REAL NOT NULL) WITHOUT ROWID")
+    if (!had) this.db.exec("DROP TABLE IF EXISTS stores")
   }
 
   /** Runs summaries one at a time: two reads of one file must not race on its cursor. */
@@ -166,6 +181,8 @@ export class UsageLedger {
   forgetBefore(since: number): void {
     this.db.prepare("DELETE FROM events WHERE at < ?").run(since)
     this.db.prepare("DELETE FROM sessions WHERE at < ?").run(since)
+    // Bills of events gone, here or by `keepRecorded`, or dropped by a build that doesn't know them.
+    this.db.exec("DELETE FROM billed WHERE key NOT IN (SELECT key FROM events)")
   }
 
   /**
@@ -180,7 +197,8 @@ export class UsageLedger {
 
   /** Every event at or after `since`, oldest first. */
   *events(since: number): Generator<UsageEvent> {
-    for (const row of this.db.prepare("SELECT * FROM events WHERE at >= ? ORDER BY at, key").iterate(since)) {
+    const query = "SELECT events.*, billed.unit AS billed_unit, billed.amount AS billed_amount FROM events LEFT JOIN billed USING (key) WHERE at >= ? ORDER BY at, key"
+    for (const row of this.db.prepare(query).iterate(since)) {
       const event: UsageEvent = {
         key: String(row.key),
         source: String(row.source),
@@ -199,6 +217,8 @@ export class UsageLedger {
       if (Number(row.incomplete)) event.incomplete = true
       if (row.cost !== null) event.reportedCost = Number(row.cost)
       if (row.estimate !== null && row.price_table !== null) event.estimate = { amount: Number(row.estimate), currency: "USD", table: String(row.price_table) }
+      const unit = row.billed_unit === null ? undefined : String(row.billed_unit)
+      if (unit !== undefined && isBillingUnit(unit)) event.billed = { amount: Number(row.billed_amount), unit }
       yield event
     }
   }
@@ -222,6 +242,7 @@ export class UsageLedger {
         model = CASE WHEN model = 'unknown' THEN excluded.model ELSE model END
     `)
     const session = this.db.prepare("INSERT INTO sessions VALUES (?, ?, ?) ON CONFLICT (source, session) DO UPDATE SET at = max(at, excluded.at)")
+    const billed = this.db.prepare("INSERT INTO billed VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET unit = excluded.unit, amount = max(amount, excluded.amount)")
     for (const event of events) {
       const at = Date.parse(event.timestamp)
       if (Number.isNaN(at)) continue
@@ -231,6 +252,7 @@ export class UsageLedger {
         event.incomplete ? 1 : 0, event.estimate?.amount ?? null, event.estimate?.table ?? null, event.fast ? 1 : 0, reader
       )
       session.run(event.source, event.session, at)
+      if (event.billed) billed.run(event.key, event.billed.unit, event.billed.amount)
     }
   }
 

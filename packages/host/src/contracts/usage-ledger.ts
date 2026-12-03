@@ -16,7 +16,58 @@ import type { LiveSessionUsage, TokenCounts } from "./providers-acp.js"
  * table (`estimate`), never a sum of both passed off as one. Neither is a
  * bill: a harness's cost is what it priced the tokens at, and a
  * subscription is billed by its plan.
+ *
+ * A harness that bills in a unit of its own (Devin's credits and ACUs) has
+ * that spend kept as `billed`, in its unit, never in `cost`: `cost` is USD to
+ * every build that reads it, and a credit is not a dollar. Dollars are shown
+ * for it only at a price per unit the person set (`unitDollars`).
  */
+
+/** The units a harness bills in other than money: Devin's credits, and its ACUs (Agent Compute Units). */
+export const BILLING_UNITS = ["credits", "ACUs"] as const
+export type BillingUnit = (typeof BILLING_UNITS)[number]
+
+export function isBillingUnit(currency: string): currency is BillingUnit {
+  return BILLING_UNITS.some((unit) => unit === currency)
+}
+
+/** What a harness billed in a unit of its own. */
+export interface UnitSpend {
+  amount: number
+  unit: BillingUnit
+}
+
+/** Spend in billing units, summed by unit; a unit nothing was billed in is absent. */
+export interface BilledUnits {
+  credits?: number
+  ACUs?: number
+}
+
+/** Adds one turn's units to a sum. */
+export function addBilled(sum: BilledUnits | undefined, spend: UnitSpend): BilledUnits {
+  const next = { ...sum }
+  next[spend.unit] = (sum?.[spend.unit] ?? 0) + spend.amount
+  return next
+}
+
+/** What the person pays for one of each unit, in USD, as they set it; a unit without a price stays in its unit. */
+export interface UnitPrices {
+  credits?: number
+  ACUs?: number
+}
+
+/** Billed units in dollars at the person's prices, or undefined when any unit billed has no price. */
+export function unitDollars(billed: BilledUnits | undefined, prices: UnitPrices | undefined): number | undefined {
+  let dollars = 0
+  for (const unit of BILLING_UNITS) {
+    const amount = billed?.[unit]
+    if (!amount) continue
+    const price = prices?.[unit]
+    if (price === undefined || !(price >= 0)) return undefined
+    dollars += amount * price
+  }
+  return dollars
+}
 
 /** A price list Mako estimates cost from: when it was read, and from where. */
 export interface PriceTable {
@@ -91,6 +142,8 @@ export interface TurnSpend {
   cost?: number
   /** Mako's price for `tokens` when the harness reported no cost. */
   estimate?: CostEstimate
+  /** What the harness billed in a unit of its own; added in a later build, which older builds don't read. */
+  billed?: UnitSpend
   /** The harness said this turn's report left spend out: `tokens`, or only `cost`, may be low. */
   unrecorded?: "tokens" | "cost"
 }
@@ -125,6 +178,8 @@ export interface ConversationSpend {
   cost?: number
   /** The part Mako estimated, with the tables it used. */
   estimate?: { amount: number; tables: string[] }
+  /** What harnesses billed in units of their own, by unit. */
+  billed?: BilledUnits
   /** Turns with tokens but no cost and no price: the cost is a floor. */
   unpriced: number
   /** Turns whose harness said its report left out calls (`tokens`), or only their cost (`cost`). */
@@ -152,9 +207,10 @@ export function conversationSpend(
 ): ConversationSpend {
   const total: ConversationSpend = { turns: 0, unpriced: 0, unrecorded: { tokens: 0, cost: 0 } }
   const add = (spend: TurnSpend, counts = true) => {
-    if (!spend.tokens && spend.cost === undefined && !spend.estimate) return
+    if (!spend.tokens && spend.cost === undefined && !spend.estimate && !spend.billed) return
     if (counts) total.turns += 1
     if (spend.tokens) total.tokens = addTokens(total.tokens, spend.tokens)
+    if (spend.billed) total.billed = addBilled(total.billed, spend.billed)
     if (spend.cost !== undefined) total.cost = (total.cost ?? 0) + spend.cost
     else if (spend.estimate) {
       const tables = total.estimate?.tables ?? []
@@ -176,14 +232,14 @@ export function conversationSpend(
   const dispatching = requests.find((request) => request.status === "dispatching")
   if (harness && dispatching) {
     const spend = spendBetween(dispatching.usageFrom, usage)
-    if (spend.tokens || spend.cost !== undefined) {
+    if (spend.tokens || spend.cost !== undefined || spend.billed) {
       total.running = { provider: harness, at: Date.now(), ...spend }
       add(total.running)
     }
   } else if (harness && outside.spentThrough) {
     // A turn the harness runs on its own, or work going on between turns, counts from the last turn's end.
     const spend = spendBetween(outside.spentThrough.usage, usage)
-    if (spend.tokens || spend.cost !== undefined) {
+    if (spend.tokens || spend.cost !== undefined || spend.billed) {
       const measured: TurnSpend = { provider: harness, at: Date.now(), ...spend }
       if (outside.running) {
         total.running = measured
@@ -229,10 +285,11 @@ export function tokensSince(before: TokenCounts, after: TokenCounts): TokenCount
   return added
 }
 
-/** What one request spent: tokens by kind, and cost in USD. */
+/** What one request spent: tokens by kind, cost in USD, and what the harness billed in a unit of its own. */
 export interface RequestSpend {
   tokens?: TokenCounts
   cost?: number
+  billed?: UnitSpend
   /** The harness said this request's own turns left spend out, so `tokens`, or only `cost`, may be low. */
   unrecorded?: "tokens" | "cost"
 }
@@ -260,6 +317,12 @@ export function spendBetween(
     const base = from?.cost?.currency === "USD" ? from.cost.amount : 0
     const cost = to.cost.amount >= base ? to.cost.amount - base : to.cost.amount
     if (cost > 0) spend.cost = cost
+  }
+  const unit = to?.cost?.currency
+  if (to?.cost && unit !== undefined && isBillingUnit(unit)) {
+    const base = from?.cost?.currency === unit ? from.cost.amount : 0
+    const amount = to.cost.amount >= base ? to.cost.amount - base : to.cost.amount
+    if (amount > 0) spend.billed = { amount, unit }
   }
   return spend
 }

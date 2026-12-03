@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 // The usage surfaces from `scripts/usage-check.html` (src/dev/usage-check.tsx),
-// light and dark: the meter's popover for four kinds of harness reading (Cursor's itemized), the
+// light and dark: the meter's popover for five kinds of harness reading (Cursor's itemized, Devin's credits), the
 // line offering another account at a plan limit, Settings › Usage, and the
 // changes agents made (a Diagnostics readout). Checks
 // what each must say and writes the screenshots into <out>.
@@ -68,8 +68,8 @@ async function shoot() {
   for (const theme of ["light", "dark"]) {
     nativeTheme.themeSource = theme
     await window.loadURL(`${process.env.MAKO_USAGE_URL}?theme=${theme}`)
-    // Tall enough that Settings › Usage is captured whole, at the Retina scale people see.
-    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1440, height: 2600, deviceScaleFactor: 2, mobile: false })
+    // Tall enough that Settings › Usage, and the changes below it, are captured whole, at the Retina scale people see.
+    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1440, height: 3400, deviceScaleFactor: 2, mobile: false })
     await until("Boolean(document.querySelector('[data-fixture-settings] [data-usage-total]'))", "Settings › Usage read the summary")
     const meters = await text("[data-fixture-meters]")
     assert.match(meters, /124K of 200K tokens in the window now/)
@@ -78,6 +78,11 @@ async function shoot() {
     assert.match(meters, /Cost at API list prices≈ \$0\.49/)
     assert.match(meters, /The side question isn't in these totals/)
     assert.doesNotMatch(await text("[data-fixture='devin']"), /\d+%/, "no fill is shown for a compaction nothing measured")
+    // A seat billed in credits: its credits, in credits, beside Mako's estimate in dollars, never as Devin's dollars.
+    const credited = await text("[data-fixture='devin-credits']")
+    assert.match(credited, /Billed by Devin4\.50 credits/)
+    assert.match(credited, /Last turn.*1\.50 credits/)
+    assert.doesNotMatch(credited, /Cost, as Devin priced it/)
     await until("Boolean(document.querySelector(\"[data-fixture='cursor'] [data-context-categories]\"))", "Cursor's popover itemized its reading")
     const cursor = await text("[data-fixture='cursor']")
     assert.match(cursor, /85.4K of 300K tokens in the window now/)
@@ -88,6 +93,23 @@ async function shoot() {
     assert.match(settings, /at API prices in the last 30 days/)
     assert.match(settings, /Mako: Commit messages/)
     assert.match(settings, /No figure here is a bill/)
+    // Devin's credits in Settings › Usage: in credits until the person sets what one costs them, then in dollars at that price too.
+    const setPrice = (price) => evaluate(`(() => {
+      const input = document.querySelector("[data-unit-price=credits]")
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(price)})
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })()`)
+    await setPrice("")
+    await until("!/at your price/.test(document.querySelector('[data-usage-billed]')?.textContent ?? '')", "Devin's credits without a price")
+    const billed = await text("[data-usage-billed]")
+    assert.match(billed, /Billed in credits/)
+    assert.match(billed, /Devin[\d,]+\.\d{2} credits/)
+    assert.match(billed, /bills in credits, not dollars/)
+    await setPrice("0.04")
+    await until("/at your price/.test(document.querySelector('[data-usage-billed]')?.textContent ?? '')", "Devin's credits in dollars at the price set")
+    assert.match(await text("[data-usage-billed]"), /credits · \$[\d,.]+ at your price/)
+    assert.match(await text("[data-fixture='devin-credits']"), /4\.50 credits · \$0\.18 at your price/)
+    await capture(`settings-usage-billed-${theme}.png`, "[data-usage-billed]")
     assert.equal(await evaluate("document.querySelectorAll('[data-usage-chart=month] [role=group] > div > div').length"), 30, "a bar for each of the month's days")
     // The readout names a day and adds its sources up to the day's total.
     await evaluate("document.querySelector('[data-usage-chart=month] [role=group]').focus()")
@@ -140,7 +162,7 @@ async function shoot() {
     await writeFile(join(out, `meter-bounded-${theme}.png`), (await page.capturePage(box)).toPNG())
     await page.sendInputEvent({ type: "keyDown", keyCode: "Escape" })
     await until("!document.querySelector('[data-slot=popover-content]')", "the popover closed")
-    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1440, height: 2600, deviceScaleFactor: 2, mobile: false })
+    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1440, height: 3400, deviceScaleFactor: 2, mobile: false })
     await capture(`limit-offer-${theme}.png`, "[data-fixture-limit]")
     await capture(`settings-usage-${theme}.png`, "[data-fixture-settings]")
     await capture(`settings-changes-${theme}.png`, "[aria-labelledby='usage-changes']")

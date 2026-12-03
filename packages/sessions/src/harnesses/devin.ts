@@ -132,35 +132,67 @@ export const DEVIN_QUESTION_TOOLS = devinToolsOf("question")
  * time with `cognition.ai/subagent_context.parentAgentId` set to `root`; a
  * subagent's call comes once, naming its parent there. A turn ends with one
  * more reading that restates its last call beside the turn's totals
- * (`cognition.ai/responseDimensions`, `totalCreditCost`).
+ * (`cognition.ai/responseDimensions`).
+ *
+ * The root's repeat also carries what the session has been billed so far
+ * (3000.16.11, the billed-turns decode pair): `totalCreditCost`, the credits
+ * Windsurf's server commits with each reply (`committed_credit_cost`) summed
+ * over the session in hundredths of a credit (150 is the 1.50 credits
+ * Devin's `/session-stats` shows), and `totalAcuCost`, in ACUs. The total
+ * outlives the process: a session Devin loads again restates it, and Devin
+ * keeps it in `sessions.metadata.total_credit_cost`. A seat billed by quota
+ * is billed neither: every session on the recorded accounts, on Devin's own
+ * models and others alike, reports 0 of both, and the quota it drew shows only
+ * in the account's daily and weekly quota.
  */
+/** A billed amount; one Mako can't read counts as none. */
+const billedAmount = z.number().nonnegative().finite().nullish().catch(undefined)
+
 export const DevinUsageMeta = z.lazy(() => z.object({
   "cognition.ai/inputTokens": tokenCount,
   "cognition.ai/outputTokens": tokenCount,
   "cognition.ai/cachedReadTokens": tokenCount,
   "cognition.ai/cachedWriteTokens": tokenCount,
+  "cognition.ai/totalCreditCost": billedAmount,
+  "cognition.ai/totalAcuCost": billedAmount,
   "cognition.ai/subagent_context": z.object({ parentAgentId: z.string().min(1) }).nullish().catch(undefined),
 }))
 
-/** What one live usage reading counts: a repeat counts nothing; a call without both counts has no tokens. */
-export type DevinUsageReading = { of: "repeat" } | { of: "agent" | "subagent"; tokens?: HarnessTokens }
+/** What the session has been billed so far, in credits and ACUs; a unit it isn't billed in is 0. */
+export interface DevinBilled {
+  credits: number
+  acus: number
+}
+
+/**
+ * What one live usage reading counts: a repeat counts no tokens; a call
+ * without both counts has no tokens. `billed` is the session's running bill,
+ * on any reading that carries one.
+ */
+export type DevinUsageReading = ({ of: "repeat" } | { of: "agent" | "subagent"; tokens?: HarnessTokens }) & { billed?: DevinBilled }
 
 const ROOT_AGENT = "root"
 /** Present only on the reading that ends a turn, which restates the turn's last call. */
 const TURN_TOTALS = "cognition.ai/responseDimensions"
+/** Devin counts credits in hundredths. */
+const CREDIT_HUNDREDTHS = 100
 
 export function devinUsageReading(meta: z.input<typeof DevinUsageMeta> | undefined): DevinUsageReading {
   const read = DevinUsageMeta.safeParse(meta ?? {}).data
   if (!read) return { of: "agent" }
+  const credits = read["cognition.ai/totalCreditCost"]
+  const acus = read["cognition.ai/totalAcuCost"]
+  const bill: DevinBilled | undefined = credits == null && acus == null ? undefined : { credits: (credits ?? 0) / CREDIT_HUNDREDTHS, acus: acus ?? 0 }
+  const billed = bill && { billed: bill }
   // A tag Mako can't read is taken for the root's repeat, which counts nothing, rather than counted twice.
   const tagged = meta !== undefined && Object.hasOwn(meta, "cognition.ai/subagent_context")
   const parent = read["cognition.ai/subagent_context"]?.parentAgentId
-  if (tagged && (parent === undefined || parent === ROOT_AGENT)) return { of: "repeat" }
-  if (meta !== undefined && Object.hasOwn(meta, TURN_TOTALS)) return { of: "repeat" }
+  if (tagged && (parent === undefined || parent === ROOT_AGENT)) return { of: "repeat", ...billed }
+  if (meta !== undefined && Object.hasOwn(meta, TURN_TOTALS)) return { of: "repeat", ...billed }
   const of = parent === undefined ? "agent" : "subagent"
   const input = read["cognition.ai/inputTokens"]
   const output = read["cognition.ai/outputTokens"]
-  if (input == null || output == null) return { of }
+  if (input == null || output == null) return { of, ...billed }
   return {
     of,
     tokens: inclusiveTokens({
@@ -169,6 +201,7 @@ export function devinUsageReading(meta: z.input<typeof DevinUsageMeta> | undefin
       cacheRead: read["cognition.ai/cachedReadTokens"],
       cacheWrite: read["cognition.ai/cachedWriteTokens"],
     }),
+    ...billed,
   }
 }
 
@@ -188,13 +221,29 @@ export const DevinCallMetrics = z.lazy(() => z.object({
 }))
 export type DevinCallMetrics = z.infer<typeof DevinCallMetrics>
 
-/** What a stored call's `metadata` says about its spend: the call, when it was written, the model that answered (`compactor` for a compaction), and its metrics. */
+/**
+ * What a stored call's `metadata` says about its spend: the call, when it was
+ * written, the model that answered (`compactor` for a compaction), its
+ * metrics, and what the server billed it: `committed_credit_cost` in
+ * hundredths of a credit and `committed_acu_cost` in ACUs, each left out when
+ * the call wasn't billed in it.
+ */
 export const DevinStoredCall = z.lazy(() => z.object({
   request_id: z.string().min(1).nullish().catch(undefined),
   created_at: z.string().nullish().catch(undefined),
   generation_model: z.string().min(1).nullish().catch(undefined),
   metrics: DevinCallMetrics,
+  committed_credit_cost: billedAmount,
+  committed_acu_cost: billedAmount,
 }))
+export type DevinStoredCall = z.infer<typeof DevinStoredCall>
+
+/** What a stored call was billed, in credits and ACUs; undefined when it was billed in neither. */
+export function devinStoredBill(call: Pick<DevinStoredCall, "committed_credit_cost" | "committed_acu_cost">): DevinBilled | undefined {
+  const credits = (call.committed_credit_cost ?? 0) / CREDIT_HUNDREDTHS
+  const acus = call.committed_acu_cost ?? 0
+  return credits > 0 || acus > 0 ? { credits, acus } : undefined
+}
 
 export function devinStoredTokens(metrics: DevinCallMetrics): HarnessTokens {
   return exclusiveTokens({

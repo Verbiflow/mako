@@ -76,7 +76,7 @@ export function sessionTurnEnd(session: LiveSessionState): TurnEnd {
 /** What the meter read between `from` and `session`'s reading now, priced once, here: a later table never reprices it. */
 export function measuredSpend(from: UsageMark | undefined, session: LiveSessionState): TurnSpend | undefined {
   const spend = spendBetween(from, session.usage)
-  if (!spend.tokens && spend.cost === undefined && !spend.unrecorded) return undefined
+  if (!spend.tokens && spend.cost === undefined && !spend.billed && !spend.unrecorded) return undefined
   const model = session.settings?.model
   const fast = session.settings?.options?.fast === true
   const estimate = spend.cost === undefined && spend.tokens ? priceEstimate(model, { ...spend.tokens, summed: true, ...fast && { fast } }) : null

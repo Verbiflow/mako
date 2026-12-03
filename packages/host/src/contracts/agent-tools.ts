@@ -4,6 +4,7 @@ import type { AccessTier } from "./access.js"
 import { type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexFinRelayed, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
 import { APEX_QUIET, type ChildGroup, type Rollup } from "./children.js"
 import type { BillingRoute } from "./account-usage.js"
+import type { BilledUnits } from "./usage-ledger.js"
 import type { HostCallReplay } from "./host-call-policy.js"
 import { AFTER_LIMIT, type AskOption, type FinAsk } from "./native-agents.js"
 import { TOUCHES_LIMIT } from "./fin-overlap.js"
@@ -591,6 +592,8 @@ export interface StatusModelSpend {
   tokens: number
   /** Turns of it with tokens and no price: `usd` is a floor. */
   unpriced?: number
+  /** What the harness billed in units of its own (Devin's credits, ACUs), which `usd` leaves out: no dollar price is known for them. */
+  billed?: BilledUnits
 }
 
 export interface StatusSpend {
@@ -602,7 +605,7 @@ export interface StatusSpend {
   /** That a figure is at API prices, never a bill (`STATUS_SPEND_BASIS`). */
   basis: string
 }
-export const STATUS_SPEND_BASIS = "At API prices; a subscription is billed by its plan, an API key by the token."
+export const STATUS_SPEND_BASIS = "At API prices; a subscription is billed by its plan, an API key by the token. `billed` is what a harness billed in its own unit (Devin's credits), outside `usd`."
 
 /** How much a harness the Shiver runs on has left, as the last reading Mako holds of its account says. */
 export interface StatusHarness {
