@@ -403,6 +403,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       list: () => cloud.signIns(),
       put: (signIn) => cloud.saveSignIn(signIn),
       remove: (harness) => cloud.removeSignIn(harness),
+      putAccount: (harness, account, signIn) => cloud.saveAccountSignIn(harness, account, signIn),
+      removeAccount: (harness, account) => cloud.removeAccountSignIn(harness, account),
       share: (harness, chain) => cloud.shareSignIn(harness, chain),
       pull: (harness) => cloud.pullSignIn(harness),
       refresh: (harness) => cloud.refreshSignIn(harness),

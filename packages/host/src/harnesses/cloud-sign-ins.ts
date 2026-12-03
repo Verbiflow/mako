@@ -18,6 +18,8 @@ import {
   type CloudSignInListing,
   type CloudSignInRow,
   type CloudSignInsState,
+  type CloudAccountListing,
+  type CloudWantedAccount,
   type TakenKey,
 } from "../contracts/cloud-sign-ins.js"
 import type { ProviderAccountCapability } from "./account-capability.js"
@@ -100,7 +102,11 @@ function problemOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
-export type CloudSignInsListed = { signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number }
+/**
+ * `accounts` and `wanted`, from a cloud that keeps a device's other accounts for machines: what this account's devices
+ * sent by name, and what machines whose Thread is pinned to one of them ask for.
+ */
+export type CloudSignInsListed = { signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[] }
 
 /**
  * A list from a cloud that says its changes is read again on that word (`heard`), at a wake, after this Mac changed
@@ -119,6 +125,9 @@ export interface CloudSignInStore {
   list(): Promise<CloudSignInsListed>
   put(signIn: CloudSignIn): Promise<void>
   remove(harness: CloudSignInHarness): Promise<void>
+  /** One of this Mac's accounts of a harness, by its name here, for the machines whose Thread is pinned to it: access alone. */
+  putAccount(harness: CloudSignInHarness, account: string, signIn: CloudSignIn): Promise<void>
+  removeAccount(harness: CloudSignInHarness, account: string): Promise<void>
   /** Hands the cloud this Mac's whole sign-in, for it to refresh for both: it takes it, has it, or has a newer one. */
   share(harness: CloudSignInHarness, chain: CloudSignInChain): Promise<CloudShareOutcome>
   /** The whole pair of a sign-in this Mac shares, as the cloud last refreshed it; null when it holds none for this Mac. */
@@ -196,7 +205,10 @@ export class CloudSignInSync {
   #keysTaken = new Set<string>()
   #state: CloudSignInsState = { sharing: true, harnesses: [] }
   readonly #sent = new Map<CloudSignInHarness, Sent>()
-  readonly #renewedAt = new Map<CloudSignInHarness, number>()
+  /** What was last sent of each account a machine asked for, by `harness:account`. */
+  readonly #accountsSent = new Map<string, Sent>()
+  /** By harness, or by `harness:account` for an account a machine asked for. */
+  readonly #renewedAt = new Map<string, number>()
   #timer: NodeJS.Timeout | undefined
   #checking: Promise<CloudSignInsState> | undefined
   #next: Promise<CloudSignInsState> | undefined
@@ -262,6 +274,8 @@ export class CloudSignInSync {
       list: () => store.list(),
       put: changing(store.put.bind(store)),
       remove: changing(store.remove.bind(store)),
+      putAccount: changing(store.putAccount.bind(store)),
+      removeAccount: changing(store.removeAccount.bind(store)),
       share: changing(store.share.bind(store)),
       pull: (harness) => store.pull(harness),
       refresh: changing(store.refresh.bind(store)),
@@ -544,6 +558,7 @@ export class CloudSignInSync {
         return [read]
       }),
     )
+    if (send && listed) await this.#accountSignIns(listed)
     if (choiceNow() !== inStepBefore)
       try {
         await this.#save()
@@ -899,6 +914,55 @@ export class CloudSignInSync {
       const problem = problemOf(error)
       hostWarn("cloud", "a sign-in wasn't shared", { harness, problem })
       return { harness, status: "failed", label: null, expiresAt: null, problem }
+    }
+  }
+
+  /**
+   * The accounts of this Mac's that machines ask for by name (a cloud Thread pinned to `work`): each one's sign-in,
+   * access alone, read from that account's own store, asked to refresh first when it's about to lapse, and sent again
+   * when it changes. One a machine no longer asks for is taken back. An account this Mac doesn't have is another
+   * device's to send. A cloud that keeps one sign-in per harness says nothing of `wanted`, and nothing is sent.
+   */
+  async #accountSignIns(listed: CloudSignInsListed): Promise<void> {
+    const wanted = listed.wanted
+    if (!wanted) return
+    const mine = new Map((listed.accounts ?? []).filter((listing) => listing.mine).map((listing) => [`${listing.harness}:${listing.account}`, listing]))
+    for (const { harness, account } of wanted) {
+      const key = `${harness}:${account}`
+      const capability = this.#capabilities.get(harness)
+      const adapter = capability?.cloudSignIn
+      if (!capability || !adapter || capability.mode !== "selectable") continue
+      try {
+        const here = (await capability.listAccounts(null)).find((listing) => listing.name === account && !listing.missing && !listing.removing)
+        if (!here) continue
+        const read = async () => {
+          if (isApiKeyAccount(account)) return adapter.keySignIn ? adapter.keySignIn(account) : null
+          const launch = await this.#accounts.launch(harness, childProcessEnv(process.env), { trackCredential: false, account })
+          return adapter.export(launch.env)
+        }
+        let exported = await read()
+        const lapses = exported?.expiresAt ? Date.parse(exported.expiresAt) : Infinity
+        if (lapses - Date.now() < RENEW_BEFORE_MS && Date.now() - (this.#renewedAt.get(key) ?? 0) > RENEW_GAP_MS) {
+          this.#renewedAt.set(key, Date.now())
+          hostLog("cloud", "asking a harness to refresh an account's sign-in before sending it", { harness, account })
+          await capability.accountUsage(account).catch(() => undefined)
+          exported = await read()
+        }
+        if (!exported) continue
+        const signIn = CloudSignInSchema.parse({ harness, ...exported, label: exported.label ?? here.email ?? null })
+        const fingerprint = credentialFingerprint([JSON.stringify(signIn)])
+        if (this.#accountsSent.get(key)?.fingerprint === fingerprint && mine.has(key)) continue
+        await this.#store.putAccount(harness, account, signIn)
+        this.#accountsSent.set(key, { fingerprint, at: new Date().toISOString() })
+        hostLog("cloud", "sent the sign-in of an account a cloud Thread is pinned to", { harness, account, lapses: signIn.expiresAt ?? "never" })
+      } catch (error) {
+        hostWarn("cloud", "an account's sign-in a machine asked for wasn't sent", { harness, account, problem: problemOf(error) })
+      }
+    }
+    for (const [key, listing] of mine) {
+      if (wanted.some((each) => `${each.harness}:${each.account}` === key)) continue
+      await this.#store.removeAccount(listing.harness, listing.account).catch((error: unknown) => hostWarn("cloud", "an account's sign-in no machine asks for wasn't taken back", { harness: listing.harness, account: listing.account, problem: problemOf(error) }))
+      this.#accountsSent.delete(key)
     }
   }
 

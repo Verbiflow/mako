@@ -14,7 +14,8 @@ import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 import { ProviderRegistry } from "@mako/host/harnesses/registry"
 import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
 import { CloudSignInSync, installCloudSignIns } from "@mako/host/harnesses/cloud-sign-ins"
-import type { CloudKeptSignIn, CloudSignIn, CloudSignInHarness, CloudSignInsState } from "@mako/host/contracts/cloud-sign-ins"
+import { MachineAccounts } from "@mako/host/harnesses/machine-accounts"
+import type { CloudKeptSignIn, CloudSignIn, CloudSignInHarness, CloudSignInsState, CloudWantedAccount } from "@mako/host/contracts/cloud-sign-ins"
 
 /**
  * An API-key sign-in, from a key account on the Mac to the harness on a cloud machine, by the one path every key-taking
@@ -55,14 +56,23 @@ function harnessesOn(accountRoot: AccountRoot) {
 function cloud() {
   const put = new Map<CloudSignInHarness, CloudSignIn>()
   const kept = new Map<CloudSignInHarness, CloudKeptSignIn>()
+  /** A device's other accounts, by `harness:account`, and what machines whose Thread is pinned to one ask for. */
+  const accounts = new Map<string, CloudSignIn>()
+  const wanted: CloudWantedAccount[] = []
   const calls: string[] = []
   return {
-    put, kept, calls,
+    put, kept, calls, accounts, wanted,
     store: {
       blocked: async () => undefined,
-      list: async () => ({ signIns: [...put.values()].map((signIn) => ({ harness: signIn.harness, label: signIn.label, expiresAt: signIn.expiresAt, savedAt: "", mine: true })), kept: [...kept.values()] }),
+      list: async () => ({
+        signIns: [...put.values()].map((signIn) => ({ harness: signIn.harness, label: signIn.label, expiresAt: signIn.expiresAt, savedAt: "", mine: true })), kept: [...kept.values()],
+        accounts: [...accounts].map(([key, signIn]) => ({ harness: signIn.harness, account: key.slice(signIn.harness.length + 1), label: signIn.label, expiresAt: signIn.expiresAt, savedAt: "", mine: true })),
+        wanted: [...wanted],
+      }),
       put: async (signIn: CloudSignIn) => { calls.push(`put ${signIn.harness}`); put.set(signIn.harness, signIn) },
       remove: async (harness: CloudSignInHarness) => { calls.push(`remove ${harness}`); put.delete(harness) },
+      putAccount: async (harness: CloudSignInHarness, account: string, signIn: CloudSignIn) => { calls.push(`put ${harness}:${account}`); accounts.set(`${harness}:${account}`, signIn) },
+      removeAccount: async (harness: CloudSignInHarness, account: string) => { calls.push(`remove ${harness}:${account}`); accounts.delete(`${harness}:${account}`) },
       share: async () => { throw new Error("a key is never shared as a chain") },
       pull: async () => null,
       refresh: async () => null,
@@ -177,6 +187,52 @@ try {
   assert.equal(await lstat(join(machine.secrets, ".mako", "cloud-keys", "antigravity")).catch(() => null), null)
   assert.equal((await onMachine.accounts.launch("antigravity", { PATH: process.env.PATH, HOME: machine.home }, { trackCredential: false })).env.GEMINI_API_KEY, undefined)
   console.log("ok  a harness's own sign-in replaces its key on the machine, and a sign-in the account drops takes the key with it")
+
+  // A cloud Thread pinned to one of the Mac's accounts (here Claude's key account, by its name on the Mac): its machine
+  // asks for it, Mako Cloud tells the Mac, and the Mac sends that account's own sign-in, not the one it has selected.
+  home = mac
+  process.env.HOME = mac
+  const pinnedTo = (await accounts.list()).find((account) => account.harness === "claude" && account.authType === "api")!.name
+  fake.wanted.push({ harness: "claude", account: pinnedTo }, { harness: "claude", account: "on-another-mac" })
+  await sync.check()
+  assert.deepEqual(fake.accounts.get(`claude:${pinnedTo}`)?.payload, { savedApiKey: CLAUDE_KEY }, "the pinned account's own sign-in goes, by its name")
+  assert.ok(!fake.accounts.has("claude:on-another-mac"), "an account this Mac doesn't have is another device's to send")
+  const accountPuts = fake.calls.filter((call) => call.startsWith(`put claude:`)).length
+  await sync.check()
+  assert.equal(fake.calls.filter((call) => call.startsWith(`put claude:`)).length, accountPuts, "unchanged, it isn't sent again")
+  fake.wanted.length = 0
+  await sync.check()
+  assert.ok(!fake.accounts.has(`claude:${pinnedTo}`), "once no machine asks for it, it's taken back")
+  console.log("ok  the Mac sends the sign-in of an account a machine asks for by name, and takes it back once none does")
+
+  // The machine: a launch pinned to that account asks for it, waits for it, and runs on it; never on another account.
+  home = machine.home
+  process.env.HOME = machine.home
+  const pinned = harnessesOn(new AccountRoot(join(machine.home, ".mako-pinned")))
+  const machineAccounts = new MachineAccounts()
+  pinned.accounts.onMachine(machineAccounts)
+  const told: CloudWantedAccount[][] = []
+  machineAccounts.connect((accounts) => told.push(accounts))
+  const machineEnv = { PATH: process.env.PATH, HOME: machine.home }
+  const launching = pinned.accounts.launch("claude", machineEnv, { trackCredential: false, account: pinnedTo })
+  while (!told.length) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(told.at(-1), [{ harness: "claude", account: pinnedTo }], "the machine asks for the account its launch is pinned to")
+  const given = machineAccounts.given([claudeOwn], [{ harness: "claude", account: pinnedTo, label: "API key", expiresAt: null, payload: { savedApiKey: CLAUDE_KEY } }])
+  assert.deepEqual(given.map((signIn) => signIn.payload), [{ savedApiKey: CLAUDE_KEY }], "the pinned account's sign-in takes the place of the account's one per harness")
+  await installCloudSignIns(pinned.registry, given, machine)
+  const onPinned = await launching
+  assert.equal(onPinned.env.ANTHROPIC_API_KEY, CLAUDE_KEY, "and the launch runs on it")
+  assert.equal(onPinned.account.name, pinnedTo, "as the account it's pinned to")
+  await pinned.accounts.assertLaunch("claude", onPinned, pinnedTo)
+
+  // Pinned to one no device has sent, with none of the account's devices there: held, in words that say where it is.
+  const away = pinned.accounts.launch("claude", machineEnv, { trackCredential: false, account: "work" })
+  while (told.at(-1)?.[0]?.account !== "work") await new Promise((resolve) => setTimeout(resolve, 5))
+  machineAccounts.given([claudeOwn], [{ harness: "claude", account: "work", missing: true, away: true }])
+  await assert.rejects(away, (error: Error) => /work's Claude Code sign-in is on your Mac, which isn't reachable now/.test(error.message), "never run on another account")
+  // Not there yet, a device there to send it: the launch waits for it a moment, then is held until it comes.
+  await assert.rejects(machineAccounts.pinned("claude", "work", "Claude Code", 20), /getting work's Claude Code sign-in from your Mac/)
+  console.log("ok  a machine runs a pinned Thread on that account's own sign-in, asking for it by name, and holds it while it can't")
 
   // The Mac's own Antigravity sign-in running on GEMINI_API_KEY goes the same way.
   home = mac
