@@ -4,16 +4,22 @@ import { z } from "zod"
 import { createHmac, randomBytes, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import {
+  lstat,
   mkdir,
+  readdir,
   realpath,
   readlink,
   readFile,
+  rename,
   rm,
+  rmdir,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises"
 import { userInfo } from "node:os"
-import { dirname, isAbsolute, join, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
+import { hostLog, hostWarn } from "../base/host-log.js"
 import type { JsonValue } from "../contracts/json.js"
 import { securityKeychain } from "../base/keychain.js"
 import { withFileLock } from "../base/file-lock.js"
@@ -286,21 +292,118 @@ export async function managedAccountHome(dir: string, fallback: string, store: s
 }
 
 /**
+ * An entry an account home shares with the real one, declared by a harness whose sessions must stay one store across
+ * its accounts. `store`: the real home's copy is made when it isn't there yet (a fresh machine has no
+ * `~/.claude/projects` until the CLI's first run), so the account links to it from the start rather than the CLI making
+ * one of its own inside the account. A directory the account already made of its own is merged into the real home's
+ * once, then linked; a file of its own is left as it is.
+ */
+export interface SharedEntry {
+  name: string
+  store?: true
+}
+
+/**
  * Point an account home's shared entries at the real home. Re-run at every
  * spawn, because a skills directory created *after* capture should appear
- * under every account the moment it exists.
+ * under every account the moment it exists. A name alone links only what the
+ * real home has and leaves anything the account has in its place; a
+ * `SharedEntry` is made, merged and corrected as it says. A dangling link is
+ * replaced either way. Nothing that fails is silent: it's logged, and the
+ * next spawn tries again.
  */
 export async function ensureSharedLinks(
   realHome: string,
   dir: string,
-  links: readonly string[]
+  links: readonly (string | SharedEntry)[]
 ): Promise<void> {
   for (const link of links) {
-    const target = join(realHome, link)
-    const at = join(dir, link)
-    if (!existsSync(target) || existsSync(at)) continue
-    await symlink(target, at).catch(() => {})
+    const entry: SharedEntry = typeof link === "string" ? { name: link } : link
+    const declared = typeof link !== "string"
+    const target = join(realHome, entry.name)
+    const at = join(dir, entry.name)
+    try {
+      if (entry.store) await mkdir(target, { recursive: true, mode: 0o700 })
+      const shared = await stat(target).catch(() => null)
+      if (!shared) continue
+      const own = await lstat(at).catch(() => null)
+      if (!own) {
+        await symlink(target, at)
+        continue
+      }
+      if (own.isSymbolicLink()) {
+        const resolved = await realpath(at).catch(() => null)
+        if (resolved !== null && resolved === (await realpath(target))) continue
+        // A link to an old home that still exists stays for a name alone; a declared entry follows the recorded home.
+        if (resolved !== null && !declared) continue
+        await relink(target, at)
+        hostLog("accounts", "an account's shared entry pointed elsewhere and was linked again", { entry: entry.name, dangling: resolved === null })
+        continue
+      }
+      if (declared && own.isDirectory() && shared.isDirectory()) await adoptDirectory(target, at)
+    } catch (error) {
+      hostWarn("accounts", "an account's shared entry couldn't be linked; the next launch tries again", { entry: entry.name, account: basename(dir), error: error instanceof Error ? error.message : String(error) })
+    }
   }
+}
+
+/** Puts a link to `target` at `at` in one step, whatever link was there. */
+async function relink(target: string, at: string): Promise<void> {
+  const next = `${at}.mako-link-${randomUUID()}`
+  await symlink(target, next)
+  try {
+    await rename(next, at)
+  } catch (error) {
+    await rm(next, { force: true })
+    throw error
+  }
+}
+
+/**
+ * A directory an account made of its own where the real home's belongs (the CLI ran in the account before the real home
+ * had one): set aside in one step and linked at once, so the CLI's next write by path lands in the real home, then its
+ * contents moved there. Nothing is overwritten: a file the real home has under the same name with other contents stays,
+ * and the account's copy is kept beside it with the account's name, said in the log.
+ */
+async function adoptDirectory(target: string, at: string): Promise<void> {
+  const account = basename(dirname(at))
+  const aside = `${at}.mako-merging-${randomUUID()}`
+  await rename(at, aside)
+  try {
+    await symlink(target, at)
+  } catch (error) {
+    // Something made the entry again in between: it's merged at the next launch.
+    hostWarn("accounts", "an account's own directory was set aside but couldn't be linked yet", { entry: basename(at), account, error: error instanceof Error ? error.message : String(error) })
+  }
+  const kept = await mergeInto(aside, target, account)
+  hostLog("accounts", "an account's own directory joined the shared one", { entry: basename(at), account, kept: kept.length ? kept.join(", ") : null })
+}
+
+/** Moves everything in `from` into `into`, depth first; returns what was kept beside a different file of the same name. */
+async function mergeInto(from: string, into: string, account: string): Promise<string[]> {
+  const kept: string[] = []
+  for (const item of await readdir(from, { withFileTypes: true })) {
+    const source = join(from, item.name)
+    const destination = join(into, item.name)
+    const there = await lstat(destination).catch(() => null)
+    if (!there) {
+      await rename(source, destination)
+      continue
+    }
+    if (item.isDirectory() && there.isDirectory()) {
+      kept.push(...await mergeInto(source, destination, account))
+      continue
+    }
+    if (item.isFile() && there.isFile() && (await readFile(source)).equals(await readFile(destination))) {
+      await rm(source, { force: true })
+      continue
+    }
+    const beside = `${destination}.${account}-${Date.now()}`
+    await rename(source, beside)
+    kept.push(beside)
+  }
+  await rmdir(from)
+  return kept
 }
 
 export function parseUsageReset(value: JsonValue | undefined): number | null {
