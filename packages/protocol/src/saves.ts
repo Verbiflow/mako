@@ -104,8 +104,9 @@ export type KeptSave = z.infer<typeof KeptSaveSchema>
  * move, a full disk are routine: they're logged for Mako's operators and the person hears nothing (a message sent
  * meanwhile waits and runs). What's said:
  * - `changes-lost`: the Thread carried on, but changes made on the old machine couldn't be brought back: those after
- *   `savedAt` (its last save), or, with no save at all (a machine from before saves), whatever wasn't pushed. `reason`:
- *   why the newest changes couldn't be saved, when a save said so.
+ *   `savedAt` (its last save) until `lostAt` (when it was last heard), or, with no save at all (a machine from before
+ *   saves), whatever wasn't pushed. `reason`: why the newest changes couldn't be saved, when a save said so. `running`:
+ *   the step its save says was under way, which didn't finish.
  * - `failed`: new machines kept failing to take the Thread up; its save is kept, and the person's next message tries
  *   again.
  * The newest stands.
@@ -116,6 +117,10 @@ export const ThreadMachineNoticeSchema = z.lazy(() => z.object({
   state: z.enum(["changes-lost", "failed"]),
   savedAt: z.number().optional(),
   reason: SaveProblemKindSchema.optional(),
+  /** When the lost machine was last heard from: how long after `savedAt` its changes went on. */
+  lostAt: z.number().optional(),
+  /** What its save says was running then, in a line (`SavedConversation.turn.running`): it didn't finish. */
+  running: z.string().min(1).max(200).optional(),
 }).strict())
 export type ThreadMachineNotice = z.infer<typeof ThreadMachineNoticeSchema>
 
