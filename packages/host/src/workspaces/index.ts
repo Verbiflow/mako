@@ -41,7 +41,8 @@ export { RecipeAccounts } from "./thread-recipe.js"
 import { CheckoutHeadService } from "./checkout-heads.js"
 import { PlanBuilds } from "./plan-builds.js"
 import { beginTrace, TraceRefresh } from "./app-probe.js"
-import { childHistory, childProcessReader, type DaemonRestarts, type ProcessReader, type WatchBackend } from "./watch-backend.js"
+import { childHistory, childProcessReader, type DaemonRestarts, type FileHistory, type ProcessReader, type WatchBackend } from "./watch-backend.js"
+import type { LiveHistory } from "./live-history.js"
 import type { WatchedTrees } from "./watched-trees.js"
 export { WatchedTrees } from "./watched-trees.js"
 export { threadArchived } from "./thread-scratch.js"
@@ -111,6 +112,7 @@ export { SnapshotBudget } from "./snapshot-budget.js"
 export { WorkspaceSnapshots, type CheckpointComparison } from "./snapshots.js"
 export { applyThreadEnvironment, CLOUD_MACHINE_INSTRUCTIONS, threadEnvironmentInstructions } from "./thread-environment.js"
 export { childBackend, probeDelivery, type FileHistory } from "./watch-backend.js"
+export { LiveHistory } from "./live-history.js"
 export { administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd } from "./file-events-service.js"
 export { childProcessReader, type ProcessReader } from "./watch-backend.js"
 export { ViewHints, declareViewHints } from "./view-hints.js"
@@ -168,7 +170,7 @@ export interface Workspaces {
    * probes' reads from marks hours back a turn's mark or read waited seconds, past the checkpoint's wait for history.
    * So it shares no child with `fileHistory`, whose reads are those.
    */
-  checkpointHistory: ReturnType<typeof childHistory>
+  checkpointHistory: FileHistory
   close(): Promise<void>
 }
 
@@ -218,6 +220,8 @@ export interface WorkspacesDeps {
   trees?: WatchedTrees
   /** When fseventsd started over, so a read of history across it is reported lost. */
   daemonRestarts?: DaemonRestarts
+  /** Where the system keeps no journal of file changes (no FSEvents), what the host's live watches heard, for checkpoints. */
+  liveHistory?: LiveHistory
   /** The host's probe child (`childProcessReader`), which reads the apps' processes too; one of its own without it. */
   probes?: ProcessReader
   /** Brings a Thread's variables into this host's memory before its processes start (`ProjectVariables.prepare`). */
@@ -253,7 +257,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     }, recipesRoot: recipes, where: deps.where, recipes: deps.recipes, ...(deps.variables && { variables: deps.variables }) })
     : null
   const fileHistory = childHistory(undefined, deps.watchReadings, deps.daemonRestarts)
-  const checkpointHistory = childHistory(undefined, new WatchReadings((message, fields) => hostLog("checkpoints", message, fields)), deps.daemonRestarts, deps.turnsNear ? undefined : CHECKPOINT_HISTORY_IDLE_MS, { role: "checkpoints", ...(deps.turnsNear && { kept: { idleMs: CHECKPOINT_HISTORY_IDLE_MS, while: deps.turnsNear } }) })
+  const checkpointHistory = deps.liveHistory ?? childHistory(undefined, new WatchReadings((message, fields) => hostLog("checkpoints", message, fields)), deps.daemonRestarts, deps.turnsNear ? undefined : CHECKPOINT_HISTORY_IDLE_MS, { role: "checkpoints", ...(deps.turnsNear && { kept: { idleMs: CHECKPOINT_HISTORY_IDLE_MS, while: deps.turnsNear } }) })
   const whoseApp = (app: AppKey): string | undefined => {
     const thread = ThreadIdSchema.safeParse(app)
     if (thread.success) {
@@ -509,6 +513,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       checkoutHeads.close()
       await worktrees?.closeSummaries()
       await borrowing?.borrowing.close()
+      await deps.liveHistory?.close()
     },
   }
 }
