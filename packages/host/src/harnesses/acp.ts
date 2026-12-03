@@ -75,7 +75,7 @@ import { objectValue } from "../base/json-values.js"
 import { basename } from "node:path"
 import { applyAcpSettings } from "./acp-config.js"
 import { acpObservedSettings } from "@mako/sessions/acp-decoder"
-import { AcpDecoder, acpAnswer, type AcpNotificationRecord, type AcpRequestRecord, type AcpResponseRecord } from "./acp-decoder.js"
+import { AcpDecoder, acpAnswer, type AcpRecord } from "./acp-decoder.js"
 import { lineOf, nativeStream, streamRuntime, withFrame, type NativeStream, type RecordedLine } from "./native-stream.js"
 import { AcpLiveFilesWatch } from "./acp-live-files.js"
 import { AcpStallWatch } from "./acp-stall.js"
@@ -188,7 +188,7 @@ interface Live {
   /** Where a native fork after the turn that just ended starts, for an agent that forks natively. */
   checkpoint?(): string | undefined
   /** Every frame of this launch's wire, when the host keeps streams. */
-  stream?: NativeStream<AcpNotificationRecord | AcpRequestRecord | AcpResponseRecord>
+  stream?: NativeStream<AcpRecord>
   /** Tells this launch's decoder the prompt Mako sent and drew, so an agent's echo of it draws nothing (`AcpUpdateDecoder.sent`). */
   sent?: (text: string, attachments: number) => void
   /** Where the side answer being written takes its side chain's updates. */
@@ -549,13 +549,14 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
 
     const decoder = new AcpDecoder(source, () => live.state.settings)
     live.sent = (text, attachments) => decoder.sent(text, attachments)
-    const stream = nativeStream<AcpNotificationRecord | AcpRequestRecord | AcpResponseRecord>(harness, id, () => ({ settings: { model: live.state.settings?.model ?? null } }), dependencies.streams, () => live.state.nativeId)
+    const stream = nativeStream<AcpRecord>(harness, id, () => ({ settings: { model: live.state.settings?.model ?? null } }), dependencies.streams, () => live.state.nativeId)
     if (stream) live.stream = stream
     /**
      * Records a message as `acpDecoderSource` reads it: `{ method, params }`, `{ request, params }`
-     * for one the agent waits on, or `{ response, result }` for the reply that opened the session.
+     * for one the agent waits on, `{ response, result }` for the reply that opened the session, or
+     * `{ observed, ... }` for what the source's observer read beside the wire.
      */
-    const record = (message: AcpNotificationRecord | AcpRequestRecord | AcpResponseRecord) => stream?.record(message)
+    const record = (message: AcpRecord) => stream?.record(message)
     // A state patch goes through `update`, which settles waiters once the turn ends.
     const sink = { ...engine.sink<never>(live, { effect: () => undefined }), patch: (patch: Partial<LiveSessionState>) => update(live, patch) }
     const client: Client = {
@@ -891,6 +892,11 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           else live.workingAgents.delete(agent.nativeId)
           live.stall?.progress()
           engine.emitAgent(live, agent)
+        },
+        spent: (tokens) => {
+          if (live.startup.signal.aborted) return
+          record({ observed: "spent", tokens })
+          observeUsage([{ kind: "spent", tokens }])
         },
       }))
       if (live.startup.signal.aborted) {

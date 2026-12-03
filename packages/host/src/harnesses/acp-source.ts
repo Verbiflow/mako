@@ -16,7 +16,7 @@ import type { AcpAccessPolicy } from "./acp-access.js"
 import type { NativeApprovalDecision, NativeApprovalIdentity } from "../contracts/approval-response.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { NativeActivityObservation, NativeNotice } from "../contracts/native-activity.js"
-import type { LivePermissionRequest, LiveSessionState } from "../contracts/providers-acp.js"
+import type { LivePermissionRequest, LiveSessionState, TokenCounts } from "../contracts/providers-acp.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
 import { event, type TranscriptEvent } from "@mako/sessions/events"
 import type { ProviderTurnCause } from "@mako/sessions/provider-turn"
@@ -127,12 +127,26 @@ export type AcpAgents =
        * `observe` answers "child" for, read from the update alone.
        */
       child?(update: SessionNotification): boolean
+      /**
+       * Where the observer reads a child's spend that the agent reports
+       * nowhere on the wire, which it hands on as `spent`: a stream then
+       * records `observed/spent` frames for the decoder to count.
+       */
+      spend?: string
       observe(input: {
         nativeId: string
         observedAgents?: readonly NativeAgentObservation[]
         cwd: string
         env: NodeJS.ProcessEnv
         publish(agent: NativeAgentObservation): void
+        /**
+         * Spend a child made that the agent reports nowhere on the wire,
+         * read from the child's own evidence (its store): what each read
+         * adds, never a running total, and none of what the session's own
+         * replies count. The session counts it, and its stream records it
+         * (`AcpObservedRecord`) so a replay counts it where live did.
+         */
+        spent(tokens: TokenCounts): void
       }): Promise<AcpAgentObserver> | AcpAgentObserver
     }
   | DriverAbsent

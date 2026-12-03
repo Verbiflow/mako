@@ -1,7 +1,7 @@
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk"
 import { AcpUpdateDecoder } from "@mako/sessions/acp-decoder"
 import type { JsonObject } from "../contracts/json.js"
-import type { LivePermissionResponse } from "../contracts/providers-acp.js"
+import type { LivePermissionResponse, TokenCounts } from "../contracts/providers-acp.js"
 import type { AcpAsk, AcpPlanDecoder, AcpVendorRequest, ProviderAcpSource } from "./acp-source.js"
 
 /** What a plan approval asks when the agent gives it no title of its own. */
@@ -27,6 +27,18 @@ export interface AcpResponseRecord {
   response: "session/new" | "session/load" | "session/prompt" | "store/compacted"
   result: object
 }
+
+/**
+ * What the source's agent observer read beside the wire, as captured for the decoder: a child's spend the agent
+ * reports nowhere on it, what one read added (`AcpAgents.observe`'s `spent`), counted where it was read.
+ */
+export interface AcpObservedRecord {
+  observed: "spent"
+  tokens: TokenCounts
+}
+
+/** Every frame an ACP session's stream records. */
+export type AcpRecord = AcpNotificationRecord | AcpRequestRecord | AcpResponseRecord | AcpObservedRecord
 
 /**
  * One ACP session's messages from the agent: its updates, decoded as a
