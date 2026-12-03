@@ -140,6 +140,18 @@ function spentPercent(usage: AccountUsage): number | null {
 }
 
 /** Every harness's accounts as one host sees them: listing, sign-in, selection, removal, launch and usage. */
+/**
+ * The one account a harness's sessions run on, as its limits are read: the active one, or the only one. An observed
+ * harness whose logins are all in use at once, one per model provider (OpenCode), has none: which login a session spends
+ * is its model's provider, so reading the first login's limit would say another provider's. Its turn's own refusal is
+ * what says a limit there.
+ */
+function inUse(capability: ProviderAccountCapability | undefined, accounts: readonly HarnessAccount[]): HarnessAccount | undefined {
+  const active = accounts.filter((account) => account.active)
+  if (capability?.mode === "observed" && active.length > 1) return undefined
+  return active[0] ?? (accounts.length === 1 ? accounts[0] : undefined)
+}
+
 export class HarnessAccounts {
   /** Where this host keeps accounts, their selection and their leases. */
   readonly root: AccountRoot
@@ -683,7 +695,7 @@ export class HarnessAccounts {
    */
   async limited(harness: string): Promise<HarnessLimit | null> {
     const accounts = (await this.harnessAccounts(harness)).filter((account) => !account.missing && !account.removing)
-    const active = accounts.find((account) => account.active) ?? (accounts.length === 1 ? accounts[0] : undefined)
+    const active = inUse(this.capabilities.get(harness), accounts)
     if (!active) return null
     const now = Date.now()
     const usage = await this.usage.read(harness, active.name)
@@ -723,7 +735,7 @@ export class HarnessAccounts {
     const capability = this.capabilities.get(harness)
     if (!capability) return []
     const accounts = (await this.harnessAccounts(harness)).filter((account) => !account.missing)
-    const active = accounts.find((account) => account.active) ?? (accounts.length === 1 ? accounts[0] : undefined)
+    const active = inUse(capability, accounts)
     const from = accounts.find((account) => account.name === on) ?? active
     const now = Date.now()
     const first = from ? await this.usage.read(harness, from.name) : undefined

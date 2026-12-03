@@ -77,7 +77,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
       limits: {
         refusal: "`provider.rate-limit` events, and a refused turn's words.",
         reading: "Claude's or ChatGPT's OAuth usage for that provider's login; a key has no plan to read.",
-        scopes: "Each model provider's login is its own.",
+        scopes: "Each model provider's login is its own, and a session spends its model's provider's: with several logins none stands for OpenCode's account in use, so no one login's limit is read as OpenCode's (`HarnessAccounts.limited`).",
         throttle: "Not told apart yet.",
       },
     },
