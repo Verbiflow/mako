@@ -106,6 +106,44 @@ try {
   }
   console.log("every setting: a Thread waits; the person's click switches it to work, and Back to personal is theirs to press")
 
+  // The limit card's Wait menu on a Thread, through the retiming its queued message's "at" edit makes
+  // (`retimeLimitWait`): the person's time replaces Mako's, never before the reset, survives a restart, isn't beaten by
+  // an early reset, and "at the reset" puts Mako's own back.
+  {
+    let reset = 0
+    const { world: w, accounts } = world("thread-wait-until", "ask", (turn, n) => {
+      if (n === 1) {
+        reset = Date.now() + 60 * 60_000
+        accounts.claude[0]!.spentUntil = reset
+        turn.world.endWith(turn.conversation, { limit: { resetsAt: reset }, fail: LIMIT })
+        return "Half of it."
+      }
+      return `Turn ${n}.`
+    })
+    const thread = await w.apex("claude")
+    w.say(thread.conversation, "Fix the flaky test")
+    await until("its wait", () => held(w, thread.conversation, reset))
+    const waitOf = () => w.live.snapshot(thread.conversation)!.requests.find((request) => request.status === "held" && request.retry?.cause === "rate-limited")!.retry!
+    const mako = waitOf().at
+    assert.equal(mako, reset + 30_000, "Mako's own time: the reset, with its margin")
+    assert.ok(w.live.retimeLimitWait(thread.conversation, { kind: "at", at: Date.now() + 60_000 }).length, "in a minute")
+    assert.equal(waitOf().at, mako, "never before the reset its limit named")
+    const later = reset + 3 * 60 * 60_000
+    assert.ok(w.live.retimeLimitWait(thread.conversation, { kind: "at", at: later }).length, "tomorrow morning")
+    assert.deepEqual([waitOf().at, waitOf().chosen], [later, later], "the person's time replaces Mako's")
+    w.live.wakeDue(reset + 31_000)
+    delete accounts.claude[0]!.spentUntil
+    assert.deepEqual(w.live.roomBack("claude", "personal", undefined), [], "an early reset leaves the person's time")
+    await pause(300)
+    assert.deepEqual(prompts(w, thread.conversation), ["claude"], "nothing goes before the person's time")
+    await w.restart()
+    assert.equal(waitOf().chosen, later, "the choice is kept in the journal")
+    assert.ok(w.live.retimeLimitWait(thread.conversation, { kind: "reset" }).length)
+    assert.deepEqual([waitOf().at, waitOf().chosen], [mako, undefined], "at the reset: Mako's own time, with no choice left")
+    await w.close()
+  }
+  console.log("Wait menu: a Thread's wait goes at the person's time, never before the reset nor sooner than chosen, kept through a restart; at the reset puts Mako's back")
+
   // The switch rule: work's provider refuses the history personal's session made, so the message goes on once in a new
   // session on work with the conversation handed over, by itself, rather than dead-ending.
   {
@@ -256,6 +294,18 @@ try {
     const places = await w.agents.limitPlaces(apex.conversation, notice.id)
     assert.equal(places?.places[0]?.place, "claude:work")
     assert.deepEqual(places?.waits?.map((wait) => wait.name), ["labels"], "each Fin waiting, by name, for its own click")
+    // The Wait menu for this Fin: its own time, then the reset again.
+    const exact = places!.waits!.map(({ thread, request }) => ({ thread, request }))
+    const finWait = () => w.live.snapshot(fin)!.requests.find((request) => request.status === "held" && request.retry?.cause === "rate-limited")!.retry!
+    const inAnHour = Date.now() + 60 * 60_000
+    const press = id()
+    assert.equal(w.agents.waitUntil(apex.conversation, press, { kind: "at", at: inAnHour }, { notice: notice.id, waits: exact }), true, `${choice}: in 1 hour`)
+    assert.deepEqual([finWait().at, finWait().chosen], [inAnHour, inAnHour])
+    assert.equal(w.agents.waitUntil(apex.conversation, press, { kind: "at", at: inAnHour + 1 }, { notice: notice.id, waits: exact }), true, "the same press again answers as before")
+    assert.equal(finWait().at, inAnHour, "and changes nothing")
+    assert.equal(w.agents.waitUntil(apex.conversation, id(), { kind: "at", at: inAnHour }, { notice: notice.id, waits: [{ thread: exact[0]!.thread, request: "c0c0c0c0-0000-4000-8000-000000000000" }] }), false, "a wait it didn't show is never retimed")
+    assert.equal(w.agents.waitUntil(apex.conversation, id(), { kind: "reset" }, { notice: notice.id, waits: exact }), true)
+    assert.equal(finWait().at, reset + 30_000, "back to the reset")
     // One Fin's "Continue on work".
     assert.ok(await w.agents.continueNext(apex.conversation, id(), { notice: notice.id, place: "claude:work", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }))
     await until("the Fin's turn on work", () => prompts(w, fin).length === 2)

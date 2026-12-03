@@ -187,6 +187,9 @@ export const RequestRetrySchema = z.lazy(() => z.object({
   /** A plan's limit or a throttle (`RequestRetry.limit`); an older build's row has none, and drops it. */
   limit: z.enum(["plan", "throttle"]).optional(),
   step: z.number().int().positive().optional(),
+  /** The person's own time from the limit card's Wait menu (`RequestRetry.chosen`); older builds drop it. */
+  chosen: z.number().optional(),
+  planned: z.number().optional(),
 }))
 
 /** One host-owned compaction incident. Original action receipts stay truthful and immutable. */

@@ -4,7 +4,7 @@ import { redactHeld } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
 import { SnapshotSettlementReader } from "./live-journal.js"
-import { edgeStopped, FIN_WORD, type LimitNoticeChoice } from "../contracts/agents.js"
+import { edgeStopped, FIN_WORD, type LimitNoticeChoice, type LimitWaitChoice, type LimitWaitUntil } from "../contracts/agents.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
 import { GATEWAY_CLIENT, hostClient, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
@@ -1310,6 +1310,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return next ? { label: next.label, harness: next.harness, ...(next.choice && { choice: next.choice }) } : null
   })
   methods.handle("mako:agents-continue-next", async (conversation: string, id: string, choice?: LimitNoticeChoice) => await conversations.agents?.continueNext(conversation, id, choice) ?? false)
+  methods.handle("mako:agents-wait-until", (conversation: string, id: string, until: LimitWaitUntil, choice: LimitWaitChoice) => conversations.agents?.waitUntil(conversation, id, until, choice) ?? false)
   /** Where a Thread a limit moved goes back to at the reset, when the person chose wait or ask (`Agents.backPlace`). */
   methods.handle("mako:agents-back-place", async (conversation: string) => await conversations.agents?.backPlace(conversation) ?? null)
   methods.handle("mako:agents-go-back", async (conversation: string) => await conversations.agents?.goBackNow(conversation) ?? false)

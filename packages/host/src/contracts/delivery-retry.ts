@@ -33,6 +33,29 @@ export interface RequestRetry {
   limit?: LimitKind
   /** The plan's steps taken with no reset, from 1 (`cooldownStep`). */
   step?: number
+  /**
+   * The person's own time from the limit card's Wait menu ("in 1 hour", "tomorrow morning"): it goes then, and nothing
+   * sends it sooner, not an early reset (`roomBack`) nor a refusal's next attempt, only their own Try now. `planned` is
+   * Mako's time it replaced, which choosing "at the reset" puts back (`retimed`).
+   */
+  chosen?: number
+  planned?: number
+}
+
+/**
+ * `retry` with the person's choice of when it goes (`LimitWaitUntil`): at `at`, never before a reset its limit named
+ * (as a queued message's "at" edit, `QueuedPromptEdit`), and never sooner than chosen, replacing any choice before it;
+ * or at the reset, Mako's own time again (the one the first choice replaced, or the reset with its margin).
+ */
+export function retimed(retry: RequestRetry, until: { kind: "reset" } | { kind: "at"; at: number }, now: number): RequestRetry {
+  const own: RequestRetry = { ...retry }
+  delete own.chosen
+  delete own.planned
+  const mako = retry.planned ?? retry.at
+  const reset = retry.until !== undefined && retry.until > now ? retry.until + RESET_MARGIN_MS : undefined
+  if (until.kind === "reset") return { ...own, at: reset ?? mako }
+  const at = Math.max(until.at, reset ?? 0)
+  return { ...own, at, chosen: at, planned: mako }
 }
 
 /** The waits between attempts, the last repeating: a limit that names no reset is tried every ten minutes until it clears. */
@@ -113,8 +136,12 @@ export function nextRetry(previous: RequestRetry | undefined, cause: RetryCause,
   const stepped = previous?.cause === "rate-limited" && previous.limit !== "throttle" ? previous.step ?? 0 : 0
   const planStep = limit !== "plan" ? undefined : reset !== undefined && reset > now ? (stepped || undefined) : stepped + 1
   const wait = limit === "plan" ? cooldownStep(planStep ?? 1) : step < 1 ? QUICK_RETRY_MS : RETRY_STEPS_MS[Math.min(step, RETRY_STEPS_MS.length) - 1]!
+  const at = cause === "rate-limited" && reset !== undefined && reset > now ? reset + RESET_MARGIN_MS : now + wait
+  // A time the person chose that's still ahead stands: their Try now went sooner, and was refused.
+  const chosen = previous?.chosen !== undefined && previous.chosen > now ? previous.chosen : undefined
   return {
-    at: cause === "rate-limited" && reset !== undefined && reset > now ? reset + RESET_MARGIN_MS : now + wait,
+    at: chosen !== undefined ? Math.max(at, chosen) : at,
+    ...(chosen !== undefined && { chosen, planned: at }),
     attempt, since, cause, reason: reason.slice(0, 2_000),
     ...(reset !== undefined && { until: reset }),
     ...(limit && { limit }),

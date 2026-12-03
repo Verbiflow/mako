@@ -1030,6 +1030,24 @@ const inputs = {
         after: z.number().optional(),
       }),
     ]),
+  "mako:agents-wait-until": () =>
+    z.tuple([
+      z.string(),
+      z.string(),
+      z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("reset") }),
+        z.object({ kind: z.literal("at"), at: z.number().int().positive() }),
+      ]),
+      z.object({
+        notice: z.string().min(1).max(600),
+        waits: z
+          .array(
+            z.object({ thread: z.string().uuid(), request: z.string().uuid() })
+          )
+          .min(1)
+          .max(64),
+      }),
+    ]),
   "mako:apex-act": () =>
     z.tuple([
       sharedInput1(),
@@ -4108,6 +4126,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-stop", "conversations"],
   ["mako:agents-switch-account", "conversations"],
   ["mako:agents-wait", "conversations"],
+  ["mako:agents-wait-until", "conversations"],
   ["mako:apex-act", "conversations"],
   ["mako:apex-belongs", "conversations"],
   ["mako:apex-belongs-dismiss", "conversations"],
