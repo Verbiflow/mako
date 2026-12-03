@@ -1,4 +1,5 @@
 import { ReportActionTargetSchema, ReportDispositionSchema, type ReportAction } from "../contracts/report-actions.js"
+import { GlobalInstructionFilesSchema, type GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { ThreadRef } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import { SessionSettingsSchema, type SessionModel, type SessionSettings } from "@mako/sessions/settings"
@@ -546,6 +547,10 @@ export interface AgentsDeps {
    * placed there with its committed source, all under its one op (`CloudFins`).
    */
   cloudFins?: CloudFins
+  /** The person's own instruction files, once they said they go to cloud machines: a cloud Fin's start carries them. */
+  globalInstructions?(): Promise<readonly GlobalInstructionFile[] | undefined>
+  /** A cloud machine writes the instruction files a Fin's start carried under its home (`placeGlobalInstructions`); absent elsewhere. */
+  carryHome?(files: readonly GlobalInstructionFile[]): Promise<void>
   /** This Mac's cores, memory and load (`MacCapacity`): a start's answer says when it's busy, and it starts anyway. */
   capacity?: { read(): Promise<MacReading> }
   processes?: ProcessReads
@@ -1735,6 +1740,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     return { ...roleRuleLines(policy, { takes, read }), ...layered }
   }
 
+  /** The person's instruction files a cloud Fin's start carries (`AgentsPlaceInput.home`), when they said they go. */
+  private async homeToPlace(): Promise<Pick<AgentsPlaceInput, "home">> {
+    const files = await this.deps.globalInstructions?.().catch(() => undefined)
+    return files?.length ? { home: files.map(({ path, text }) => ({ path, text })) } : {}
+  }
+
   /** The rules a placed Fin's Apex's device sent with its start (`RemoteParent.rules`); none for any other conversation. */
   private placedRulesOf(conversation: string): PlacedRules | undefined {
     const child = this.childOfConversation(conversation)
@@ -2489,6 +2500,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.mode && { mode: input.mode }),
       ...(input.wake && { wake: input.wake }),
       ...this.rulesToPlace(apex.thread),
+      // The person's own instruction files go only to a cloud Fin's machine, and only once they said so.
+      ...cloudAway && await this.homeToPlace(),
     })
     if ("lost" in placed) {
       // Asked again only once that device answers what it offers: until then nothing is known of it.
@@ -5069,6 +5082,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       folder = found.folder
     }
     if (store.startCancelled(input.op)) return this.refuse(input.op, "conflict", stopped)
+    // The person's own instruction files, on a cloud machine: under its home before the Fin's harness starts.
+    const home = input.home && this.deps.carryHome ? GlobalInstructionFilesSchema.safeParse(input.home).data : undefined
+    if (home?.length) await this.deps.carryHome!(home).catch((error) => hostWarn("agents", "a placed Fin's instruction files couldn't be written", { op: input.op, error: errorMessage({ error }) }))
     const started = await this.admitOnce(caller, {
       brief: input.brief,
       name: input.name,

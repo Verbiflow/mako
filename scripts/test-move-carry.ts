@@ -7,7 +7,7 @@ import { Git } from "@mako/git"
 import { ThreadFileHistorySchema } from "@mako/protocol"
 import { MOVE_OUTSIDE_FILE_BYTES } from "@mako/protocol/moves"
 import {
-  captureCarry, carriable, carriedPath, cloneFailureSaid, currentSha256, homeOf, openCarry, placeOutside, planOutsideReturn, readOutside, returnOutside,
+  captureCarry, carriable, carriedPath, cloneFailureSaid, currentSha256, homeOf, openCarry, placeOutside, placeProjectFiles, planOutsideReturn, readOutside, readProjectFiles, returnOutside,
 } from "@mako/host/workspaces/move-carry"
 
 /**
@@ -196,6 +196,42 @@ try {
     assert.deepEqual(partialDone.placed.map((path) => path.replace(tmp, "")), ["/state.json"])
   } finally {
     await rm(tmp, { recursive: true, force: true })
+  }
+  // A project folder of several repositories: the instruction files it keeps beside them go with the carry, by their
+  // path in the folder, and land in the folder; a folder that is a repository, whose checkpoint has them, sends none.
+  {
+    const project = await mkdtemp(join(root, "project-"))
+    const app = join(project, "app")
+    await mkdir(join(app, ".git"), { recursive: true })
+    await mkdir(join(project, ".cursor", "rules", "web"), { recursive: true })
+    await writeFile(join(project, "CLAUDE.md"), "@AGENTS.md\n\nRun the web suite last.\n")
+    await writeFile(join(project, "AGENTS.md"), "# Workspace\n\nTwo repositories, one product.\n")
+    await writeFile(join(project, "GEMINI.md"), "Prefer small diffs.\n")
+    await writeFile(join(project, ".cursor", "rules", "web", "style.mdc"), "---\nalwaysApply: true\n---\nTabs.\n")
+    await writeFile(join(project, ".cursor", "rules", "notes.txt"), "not a rule\n")
+    await writeFile(join(project, "README.md"), "not an instruction file\n")
+    await writeFile(join(app, "AGENTS.md"), "the repository's own\n")
+    await writeFile(join(project, "huge.md"), "x")
+    await writeFile(join(project, "AGENTS.local.md"), "y".repeat(64 * 1024 + 1))
+    await symlink(join(project, "GEMINI.md"), join(project, "CLAUDE.local.md"))
+    const files = await readProjectFiles(project, [app])
+    assert.deepEqual(Object.keys(files ?? {}).sort(), [".cursor/rules/web/style.mdc", "AGENTS.md", "CLAUDE.md", "GEMINI.md"], "its instruction files and rule files, never a link, a file past the limit, another file or a repository's own")
+    assert.equal(await readProjectFiles(app, [app]), undefined, "a folder that is a repository carries none")
+    const repositories = [{ path: app, checkpoint: { version: 1 as const, sha256: "a".repeat(64), bytes: 10, head: "b".repeat(40), index: "c".repeat(40), work: "d".repeat(40) } }]
+    const bare = await captureCarry(git, { folder: project, repositories, outside: [], left: [] }, await mkdtemp(join(root, "scratch-")))
+    const carried = await captureCarry(git, { folder: project, repositories, outside: [], left: [], project: { ...files, "../escape.md": "no", "notes/PLAN.md": "no" } }, await mkdtemp(join(root, "scratch-")))
+    assert.deepEqual(carried.carry, bare.carry, "the manifest says nothing of them, so a host from before reads it as it did")
+    const opened = await openCarry(git, carried.file, carried.ref, await mkdtemp(join(root, "open-")))
+    assert.deepEqual(opened.project, files, "they open as they went, and nothing at a path they may not take")
+    assert.equal((await openCarry(git, bare.file, bare.ref, await mkdtemp(join(root, "open-")))).project, undefined)
+    // Where it lands: a machine's project folder with the repository cloned and none of the files beside it.
+    const machine = await mkdtemp(join(root, "machine-"))
+    await writeFile(join(machine, "AGENTS.md"), "an older copy\n")
+    const landed = await placeProjectFiles(machine, { ...opened.project, "../escape.md": "no" })
+    assert.deepEqual(landed.placed.sort(), Object.keys(files ?? {}).sort())
+    assert.equal(await readFile(join(machine, "AGENTS.md"), "utf8"), "# Workspace\n\nTwo repositories, one product.\n", "the Mac's copy is the one the folder reads")
+    assert.equal(await readFile(join(machine, ".cursor", "rules", "web", "style.mdc"), "utf8"), "---\nalwaysApply: true\n---\nTabs.\n")
+    await assert.rejects(lstat(join(root, "escape.md")), "a path outside the folder is never written")
   }
   // A clone the machine couldn't make says why in the machine's words, which Git follows with its own last line.
   const refused = "Mako can't read acme/private on GitHub yet: give Mako's GitHub App access to it for acme at https://github.com/apps/mako/installations/new.\nremote: Repository not found.\nfatal: repository 'https://github.com/acme/private.git/' not found\n"

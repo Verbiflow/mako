@@ -1,5 +1,6 @@
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
+import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import { redactHeld } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
@@ -284,6 +285,10 @@ export interface ConversationsDeps {
   finDefaults?: Pick<FinDefaultsStore, "reading">
   /** On a cloud machine: the person's rules and lessons for a folder's project, from their account (`ApexesDeps.accountRules`). */
   accountRules?(folder: string): ProjectRules | undefined
+  /** The person's own instruction files for cloud machines, once they said so (`AgentsDeps.globalInstructions`). */
+  globalInstructions?(): Promise<readonly GlobalInstructionFile[] | undefined>
+  /** On a cloud machine: writes a placed Fin's instruction files under its home (`AgentsDeps.carryHome`). */
+  carryHome?(files: readonly GlobalInstructionFile[]): Promise<void>
   /** The person's utility model for routing, and where its spend goes; none on a host with no utility models. */
   routing?: Pick<ApexRouterDeps, "model" | "record">
   /** This host's Threads as its list says them, named (`withThreadNames`): what a Thread's Apex is judged from. */
@@ -613,6 +618,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       standing: (harness, account) => harnesses.accounts.heldStanding(harness, account),
       price: (model, tokens, at) => priceEstimate(model, tokens, at)?.amount,
       finPolicy: () => deps.finDefaults?.reading().policy,
+      ...(deps.globalInstructions && { globalInstructions: deps.globalInstructions }),
+      ...(deps.carryHome && { carryHome: deps.carryHome }),
       accounts: (harness, on, all) => harnesses.accounts.standing(harness, on, all),
       limitWindow: (harness, account, model, until) => harnesses.accounts.limitWindow(harness, account, model, until),
       connections: async (harness) => {

@@ -1,4 +1,5 @@
 import type { CarriedFilesView } from "@mako/host/contracts/cloud-carried-files"
+import type { GlobalInstructionsView } from "@mako/host/contracts/cloud-global-instructions"
 
 /**
  * A project's carried files in Mako Cloud, for `?mock`: every project carries `.env.local` and `config/dev.local.json`
@@ -49,5 +50,21 @@ export function mockCarriedFiles() {
         ...project,
         files: project.files.map((file) => (file.path === path ? { ...file, kept: keep, cloud: keep ? null : { savedAt: now(), current: true } } : file)),
       })),
+  }
+}
+
+/** The person's own instruction files for cloud machines, for `?mock`: not asked yet, two that would go, one that stays. */
+export function mockGlobalInstructions() {
+  let view: GlobalInstructionsView = {
+    decision: "unasked",
+    files: [{ path: ".claude/CLAUDE.md", bytes: 1_204 }, { path: ".codex/AGENTS.md", bytes: 388 }],
+    staying: [{ path: ".claude/rules/keys.md", why: "secret" }],
+  }
+  return {
+    cloudGlobalInstructions: async () => view,
+    cloudGlobalInstructionsDecide: async (allowed: boolean) => {
+      view = { ...view, decision: allowed ? "allowed" : "declined" }
+      return view
+    },
   }
 }

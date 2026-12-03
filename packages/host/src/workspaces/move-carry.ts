@@ -1,12 +1,13 @@
 import { createHash, randomBytes } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { existsSync } from "node:fs"
-import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
+import { dirname, join, relative } from "node:path"
 import { z } from "zod"
 import type { Git, RunOptions } from "@mako/git"
 import { errorMessage } from "../base/error-message.js"
 import { ThreadFileHistorySchema, type ThreadFileHistory } from "@mako/protocol"
+import { GLOBAL_INSTRUCTION_BYTES, GLOBAL_INSTRUCTION_FILE_BYTES, GLOBAL_INSTRUCTION_FILES, globalInstructionPath, type GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import {
   MOVE_CHECKPOINT_MAX_BYTES, MOVE_OUTSIDE_BYTES, MOVE_OUTSIDE_FILE_BYTES, MoveCarrySchema, MoveTreeSchema,
   type MoveCarry, type MoveCarryRef, type MoveCarryRepository, type MoveLeft, type MoveOutsideFile, type MoveTree,
@@ -44,6 +45,84 @@ const NOTES_BYTES = 64 * 1024
  * profile of the deliberate Apex it is, which only the way out takes (the device keeps its own).
  */
 export type CarriedNotes = { files: Record<string, string>; apex?: unknown }
+
+/**
+ * A project folder's own instruction files (`ProjectFiles`), under this folder of the carry's tree by their path in the
+ * folder: the files a folder of several repositories keeps beside them, which no repository's checkpoint holds. The
+ * manifest doesn't name them either, so a host from before neither sends nor reads them.
+ */
+const PROJECT = "project/"
+/** The names a project folder's instruction files go by, and the rule folders whose files go too. */
+const PROJECT_FILES = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md", "GEMINI.md"]
+const PROJECT_RULES = [".cursor/rules", ".claude/rules", ".agents/rules"]
+/** The most one may weigh, and all of them together; past either, a file stays behind. */
+const PROJECT_FILE_BYTES = 64 * 1024
+const PROJECT_BYTES = 256 * 1024
+/** A path a project's instruction files may take: one of the names, or a Markdown file at most two folders into a rule folder. */
+function projectPath(path: string): boolean {
+  if (PROJECT_FILES.includes(path)) return true
+  const rules = PROJECT_RULES.find((folder) => path.startsWith(`${folder}/`))
+  if (!rules) return false
+  const rest = path.slice(rules.length + 1).split("/")
+  return rest.length <= 3 && rest.every((part) => part && part !== "." && part !== "..") && /\.(md|mdc)$/.test(path)
+}
+
+/** A project folder's instruction files, as text by their path in the folder (`PROJECT`). */
+export type ProjectFiles = Record<string, string>
+
+/**
+ * The instruction files a project folder of several repositories keeps outside them (CLAUDE.md, AGENTS.md, GEMINI.md,
+ * their local files, and the rule folders' files), for a move to carry: none for a folder that is a repository itself,
+ * whose checkpoint has them, and never a file inside one of `repositories`, a link, or one past the limits.
+ */
+export async function readProjectFiles(folder: string, repositories: readonly string[]): Promise<ProjectFiles | undefined> {
+  if (repositories.some((path) => path === folder)) return undefined
+  const files: ProjectFiles = {}
+  let total = 0
+  const take = async (path: string) => {
+    const at = join(folder, path)
+    if (repositories.some((repository) => at === repository || at.startsWith(`${repository}/`))) return
+    const info = await lstat(at).catch(() => undefined)
+    if (!info?.isFile() || info.size > PROJECT_FILE_BYTES || total + info.size > PROJECT_BYTES) return
+    const text = await readFile(at, "utf8").catch(() => undefined)
+    if (text === undefined) return
+    files[path] = text
+    total += info.size
+  }
+  for (const name of PROJECT_FILES) await take(name)
+  for (const rules of PROJECT_RULES) {
+    const entries = await readdir(join(folder, rules), { recursive: true }).catch(() => [])
+    for (const entry of entries.map((each) => `${rules}/${each}`).sort()) if (projectPath(entry)) await take(entry)
+  }
+  return Object.keys(files).length ? files : undefined
+}
+
+/**
+ * Puts a carry's project files in the project folder they came from, each where it differs: a machine's folder of
+ * several repositories then reads the instructions the person keeps beside them. A path the carry may not hold is
+ * never written; one that can't be written is said, never failing the move.
+ */
+export async function placeProjectFiles(folder: string, files: ProjectFiles): Promise<{ placed: string[]; failed: string[] }> {
+  const placed: string[] = []
+  const failed: string[] = []
+  for (const [path, text] of Object.entries(files)) {
+    const at = join(folder, path)
+    if (!projectPath(path) || relative(folder, at) !== path) continue
+    try {
+      if ((await readFile(at, "utf8").catch(() => undefined)) !== text) await writeCarried(at, "file", Buffer.from(text))
+      placed.push(path)
+    } catch {
+      failed.push(path)
+    }
+  }
+  return { placed, failed }
+}
+
+/**
+ * The person's own instruction files (`contracts/cloud-global-instructions.ts`), under this folder of the carry's tree
+ * by their path under the home folder, when they said they go. Unnamed in the manifest, as the project's are.
+ */
+const HOME = "home/"
 
 /** The carry's commit is Mako's, at a fixed moment, so the same carry makes the same commit. */
 const FIXED = {
@@ -163,7 +242,7 @@ const GIT_MODE = { file: "100644", executable: "100755", symlink: "120000" } sat
  */
 export async function captureCarry(
   git: Git,
-  input: { folder: string; repositories: MoveCarryRepository[]; outside: readonly ReadOutside[]; left: readonly MoveLeft[]; gone?: readonly string[]; history?: ThreadFileHistory; tree?: MoveTree; notes?: CarriedNotes },
+  input: { folder: string; repositories: MoveCarryRepository[]; outside: readonly ReadOutside[]; left: readonly MoveLeft[]; gone?: readonly string[]; history?: ThreadFileHistory; tree?: MoveTree; notes?: CarriedNotes; project?: ProjectFiles; home?: readonly GlobalInstructionFile[] },
   scratch: string,
 ): Promise<CapturedCarry> {
   const carry = MoveCarrySchema.parse({
@@ -188,6 +267,8 @@ export async function captureCarry(
     if (input.tree?.fins.length) entries.push(`100644 ${await blob(JSON.stringify(MoveTreeSchema.parse(input.tree)))}\t${TREE}`)
     for (const [name, text] of Object.entries(input.notes?.files ?? {})) if (NOTES_FILES.has(name)) entries.push(`100644 ${await blob(text)}\t${NOTES}${name}`)
     if (input.notes?.apex !== undefined) entries.push(`100644 ${await blob(JSON.stringify(input.notes.apex))}\t${NOTES}apex.json`)
+    for (const [path, text] of Object.entries(input.project ?? {})) if (projectPath(path)) entries.push(`100644 ${await blob(text)}\t${PROJECT}${path}`)
+    for (const { path, text } of input.home ?? []) if (globalInstructionPath(path)) entries.push(`100644 ${await blob(text)}\t${HOME}${path}`)
     for (const { entry, bytes } of input.outside) entries.push(`${GIT_MODE[entry.kind]} ${await blob(bytes)}\t${OUTSIDE}${entry.path}`)
     await run(git, { cwd: work, args: ["update-index", "--add", "--index-info"], input: `${entries.join("\n")}\n`, env: at })
     const tree = await text(git, { cwd: work, args: ["write-tree"], env: at })
@@ -211,6 +292,10 @@ export type OpenedCarry = {
   tree?: MoveTree
   /** The Thread's notes, when a host that carries them packed it; none from a host before. */
   notes?: CarriedNotes
+  /** A project folder's own instruction files (`readProjectFiles`), when it carried any. */
+  project?: ProjectFiles
+  /** The person's own instruction files, by their path under the home folder, when they said they go. */
+  home?: GlobalInstructionFile[]
   bytes(path: string): Promise<Buffer>
 }
 
@@ -228,7 +313,28 @@ export async function openCarry(git: Git, file: string, ref: MoveCarryRef, scrat
   const history = carry.history ? ThreadFileHistorySchema.parse(JSON.parse((await show(HISTORY)).toString("utf8"))) : undefined
   const tree = carry.tree ? MoveTreeSchema.parse(JSON.parse((await show(TREE)).toString("utf8"))) : undefined
   const notes = await openNotes(git, repository)
-  return { carry, history, ...(tree && { tree }), ...(notes && { notes }), bytes: (path) => show(`${OUTSIDE}${path}`) }
+  const project = await openSection(git, repository, PROJECT, projectPath, PROJECT_FILE_BYTES, PROJECT_BYTES)
+  const home = await openSection(git, repository, HOME, globalInstructionPath, GLOBAL_INSTRUCTION_FILE_BYTES, GLOBAL_INSTRUCTION_BYTES, GLOBAL_INSTRUCTION_FILES)
+  return { carry, history, ...(tree && { tree }), ...(notes && { notes }), ...(project && { project }), ...(home && { home: Object.entries(home).map(([path, text]) => ({ path, text })) }), bytes: (path) => show(`${OUTSIDE}${path}`) }
+}
+
+/**
+ * The text files a carry holds under one of its folders (`PROJECT`, `HOME`), by their path in it: each at a path it
+ * may take, within the per-file and whole limits and the most files; none when it holds none.
+ */
+async function openSection(git: Git, repository: string, folder: string, may: (path: string) => boolean, fileBytes: number, allBytes: number, most = Infinity): Promise<Record<string, string> | undefined> {
+  const listed = (await run(git, { cwd: repository, args: ["ls-tree", "-r", "-l", REF, folder] })).toString("utf8").split("\n").filter(Boolean)
+  const files: Record<string, string> = {}
+  let total = 0
+  for (const line of listed) {
+    const match = /^\d+ blob [0-9a-f]+\s+(\d+)\t(.+)$/.exec(line)
+    const path = match?.[2]?.slice(folder.length)
+    const bytes = Number(match?.[1])
+    if (!path || !may(path) || bytes > fileBytes || total + bytes > allBytes || Object.keys(files).length >= most) continue
+    files[path] = (await run(git, { cwd: repository, args: ["cat-file", "blob", `${REF}:${folder}${path}`], maxBytes: fileBytes })).toString("utf8")
+    total += bytes
+  }
+  return Object.keys(files).length ? files : undefined
 }
 
 /** The notes a carry holds under `NOTES`, each a file it may hold and no larger than one may be; none when it holds none. */
