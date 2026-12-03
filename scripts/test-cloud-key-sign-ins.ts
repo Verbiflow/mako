@@ -229,9 +229,9 @@ try {
   const away = pinned.accounts.launch("claude", machineEnv, { trackCredential: false, account: "work" })
   while (told.at(-1)?.[0]?.account !== "work") await new Promise((resolve) => setTimeout(resolve, 5))
   machineAccounts.given([claudeOwn], [{ harness: "claude", account: "work", missing: true, away: true }])
-  await assert.rejects(away, (error: Error) => /work's Claude Code sign-in is on your Mac, which isn't reachable now/.test(error.message), "never run on another account")
+  await assert.rejects(away, (error: Error) => /work's Claude Code sign-in is on your (Mac|computer), which isn't reachable now/.test(error.message), "never run on another account")
   // Not there yet, a device there to send it: the launch waits for it a moment, then is held until it comes.
-  await assert.rejects(machineAccounts.pinned("claude", "work", "Claude Code", 20), /getting work's Claude Code sign-in from your Mac/)
+  await assert.rejects(machineAccounts.pinned("claude", "work", "Claude Code", 20), /getting work's Claude Code sign-in from your (Mac|computer)/)
   console.log("ok  a machine runs a pinned Thread on that account's own sign-in, asking for it by name, and holds it while it can't")
 
   // The Mac's own Antigravity sign-in running on GEMINI_API_KEY goes the same way.

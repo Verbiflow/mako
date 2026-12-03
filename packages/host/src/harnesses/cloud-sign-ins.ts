@@ -961,8 +961,12 @@ export class CloudSignInSync {
     }
     for (const [key, listing] of mine) {
       if (wanted.some((each) => `${each.harness}:${each.account}` === key)) continue
-      await this.#store.removeAccount(listing.harness, listing.account).catch((error: unknown) => hostWarn("cloud", "an account's sign-in no machine asks for wasn't taken back", { harness: listing.harness, account: listing.account, problem: problemOf(error) }))
-      this.#accountsSent.delete(key)
+      try {
+        await this.#store.removeAccount(listing.harness, listing.account)
+        this.#accountsSent.delete(key)
+      } catch (error) {
+        hostWarn("cloud", "an account's sign-in no machine asks for wasn't taken back", { harness: listing.harness, account: listing.account, problem: problemOf(error) })
+      }
     }
   }
 

@@ -1,6 +1,7 @@
 import { HostFailureError } from "../contracts/provider-failure.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudWantedAccount } from "../contracts/cloud-sign-ins.js"
 import { hostLog } from "../base/host-log.js"
+import { localWords } from "@mako/protocol/computer-words"
 
 /** How long a pinned launch waits for its account's sign-in to arrive before it's held for it instead. */
 const ARRIVAL_WAIT_MS = 20_000
@@ -48,7 +49,7 @@ export class MachineAccounts {
     const placed = signIns.map((signIn) => byName.get(signIn.harness) ?? signIn)
     for (const [harness, signIn] of byName) if (!signIns.some((each) => each.harness === harness)) placed.push(signIn)
     for (const signIn of placed) this.#installed.set(signIn.harness, byName.has(signIn.harness) ? this.#wanted.get(signIn.harness)! : null)
-    for (const harness of [...this.#installed.keys()]) if (!placed.some((signIn) => signIn.harness === harness)) this.#installed.delete(harness)
+    for (const harness of this.#installed.keys()) if (!placed.some((signIn) => signIn.harness === harness)) this.#installed.delete(harness)
     for (const arrived of this.#arrivals) arrived()
     return placed
   }
@@ -79,7 +80,7 @@ export class MachineAccounts {
     if (this.#installed.get(harness) === account) return
     const away = this.#missing.get(`${harness}:${account}`)?.away === true
     throw new HostFailureError("auth", away
-      ? `${account}'s ${label} sign-in is on your Mac, which isn't reachable now. This Thread goes on by itself once your Mac is back; or move it to another account or harness.`
-      : `This machine is getting ${account}'s ${label} sign-in from your Mac. The Thread goes on by itself once it's here.`)
+      ? localWords(`${account}'s ${label} sign-in is on your Mac, which isn't reachable now. This Thread goes on by itself once your Mac is back; or move it to another account or harness.`)
+      : localWords(`This machine is getting ${account}'s ${label} sign-in from your Mac. The Thread goes on by itself once it's here.`))
   }
 }
