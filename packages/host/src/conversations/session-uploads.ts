@@ -402,9 +402,9 @@ export class SessionUploadLooks {
     this.#retry = undefined
     let failed = false
     const run = this.#options.run ?? ((work) => work())
-    const looking = run(() => this.#options.look()).catch((error: unknown) => {
+    const looking = run(() => this.#options.look()).catch((error: Error) => {
       failed = true
-      const message = error instanceof Error ? error.message : String(error)
+      const message = error.message
       const said = this.#fold.say(message)
       if (said) this.#options.warn(message, said.repeats)
     }).finally(() => {
