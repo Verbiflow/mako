@@ -12,7 +12,8 @@ export function mockCloudMachine(emit: (event: HostEvent) => void) {
   const scene = new URLSearchParams(globalThis.location?.search)
   const SIZE = { vcpu: 2, memoryGiB: 4 }
   const since = new Date(Date.now() - 6 * 86_400_000).toISOString().slice(0, 10)
-  let state = (scene.get("machine") ?? "asleep") as CloudThreadMachineView["state"]
+  const asked = scene.get("machine")
+  let state: CloudThreadMachineView["state"] = asked === "awake" || asked === "waking" ? asked : "asleep"
   let kept: number | undefined
   let setup = scene.get("setup") ?? "failed"
   const view = (): CloudThreadMachineView => ({ state, ...kept && { keptAwakeUntil: kept }, week: { ms: 72 * 60_000, since }, size: SIZE })
