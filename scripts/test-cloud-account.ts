@@ -70,23 +70,25 @@ import type { CloudSignInsState } from "@mako/host/contracts/cloud-sign-ins"
 import type { CloudAccount, CloudAccountState, CloudBrowserSession, CloudDevice } from "@mako/host/contracts/cloud-account"
 import type { DiagnosticEvents } from "@mako/host/contracts/telemetry"
 import type { CommitAuthor } from "@mako/host/contracts/github-authorship"
-import { aesSealer, fileSecrets, wrappedKey, type Secrets } from "@mako/host/base/secrets"
-import type { SecretEncryption } from "@mako/host/base/secure-storage"
+import { wrappedKey } from "@mako/host/base/data-key"
+import { aesSealer, fileSecrets, type Secrets } from "@mako/host/base/secrets"
+import { NO_SAFE_STORAGE } from "@mako/host/base/secure-storage"
+import type { WrappingKeys } from "@mako/host/base/wrapping-keys"
+import { standInHolder, standInKeychain, standInWrapping } from "./lib/stand-in-keychain.ts"
 import { ranOut } from "./lib/ran-out.ts"
 
 const scratch = await mkdtemp(join(tmpdir(), "mako-cloud-account-"))
 after(() => rm(scratch, { recursive: true, force: true }))
 
-/** Reversible and recognisable, so the test can tell the file holds no credential in the clear. */
-const encryption: SecretEncryption = {
-  available: async () => true,
-  encrypt: async (value) => Buffer.from(`sealed:${Buffer.from(value).toString("base64").split("").reverse().join("")}`),
-  decrypt: async (value) => Buffer.from(value.toString().slice("sealed:".length).split("").reverse().join(""), "base64").toString(),
-}
-const noKeychain: SecretEncryption = { ...encryption, available: async () => false }
+/** The stand-in keychain the host's wrapping key is kept in, and one that can't be asked. */
+const login = standInKeychain()
+const shut = standInKeychain()
+shut.open = false
+const keychain = standInWrapping(login, "helper")
+const noKeychain = standInWrapping(shut, "helper")
 /** The host's store, under the stand-in keychain; each test's Mac keeps its sign-in under its own name. */
 const vault = join(scratch, "secrets")
-const secrets = (keychain = encryption) => fileSecrets(vault, aesSealer(wrappedKey(join(vault, "data-key"), keychain)))
+const secrets = (wrapping: WrappingKeys = keychain) => fileSecrets(vault, aesSealer(wrappedKey(join(vault, "data-key"), { wrapping, safeStorage: NO_SAFE_STORAGE, migrate: false })))
 const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.json`.split("/"))
 
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
@@ -726,7 +728,7 @@ test("signing in through the browser enrolls this Mac, keeps its credential seal
   const files = (await readdir(vault, { recursive: true })).filter((name) => /data-key$|\.json$/.test(name))
   const written = await Promise.all(files.map((name) => readFile(join(vault, name), "utf8")))
   const keyFile = JSON.parse(await readFile(join(vault, "data-key"), "utf8"))
-  assert.ok(Buffer.from(keyFile.wrapped, "base64").toString().startsWith("sealed:"), "the data key is kept wrapped by the keychain")
+  assert.deepEqual(keyFile.wraps.map((entry: { holder: string }) => entry.holder), [standInHolder("helper")], "the data key is kept wrapped under the keychain's key")
   assert.ok(written.some((text) => text.includes('"sealer":"aes-256-gcm"')), "the credential is written sealed")
   assert.ok(!written.some((text) => text.includes(device.credential)), "never in the clear")
 
