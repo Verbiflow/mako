@@ -1,3 +1,4 @@
+import { OpenCodeShellOutput } from "./shell-output.js"
 import type { ProviderFailureEvidence } from "../../contracts/provider-failure-evidence.js"
 import { providerCall, failureEvidenceOf, providerExitEvidence } from "../../contracts/provider-failure.js"
 import { configureOpenCodeCalls, openCodePluginFiles } from "./call-plugin.js"
@@ -103,6 +104,8 @@ interface Live {
   root?: string
   /** What the stream says, from the moment the root session exists. */
   decoder?: OpenCodeDecoder
+  /** A running command's output, read from its shell's file while its call runs. */
+  shellOutput?: OpenCodeShellOutput
   sink?: DecodedSink<OpenCodeEffect>
   nativeStream: NativeStream<OpenCodeEvent> | null
   /** Each call's bounds by OpenCode's own clock, for attribution (`OpenCodeCallBounds`). */
@@ -588,6 +591,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
     }
     const frame = live.nativeStream?.record(event)
     live.bounds.observe(event)
+    live.shellOutput?.observe(event)
     if (event.type === "session.retry.scheduled" && event.data.sessionID === decoder.root)
       hostLog("opencode", "provider retry scheduled", { conversation: live.state.id, attempt: event.data.attempt, error: event.data.error.message })
     if (!decoder.transcript(event) || (!live.projection && !unnamedCall(live, event))) {
@@ -724,6 +728,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
     live.nativeStream?.closed()
     live.closed = true
     live.stream.abort()
+    live.shellOutput?.close()
     live.agents?.dispose()
     void live.interactions?.close().catch(() => {})
     live.settling.length = 0
@@ -966,6 +971,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
         live.root = session.id
         const contextSize = () => live.model ? live.catalog?.limits.get(openCodeLaunchId(live.model)) : undefined
         const decoder = live.decoder = new OpenCodeDecoder(session.id, cwd, { launchAccess, contextSize })
+        live.shellOutput = new OpenCodeShellOutput(() => live.root, updates => { if (!live.closed) engine.emitUpdates(live, updates) })
         live.nativeStream = nativeStream("opencode", options.conversationId, () => ({ root: decoder.root, cwd, launchAccess, contextSize: contextSize() ?? null }), dependencies.streams, () => live.state.nativeId)
         streamRuntime(live.nativeStream, context.runtime)
         live.interactions = new OpenCodeInteractions({
