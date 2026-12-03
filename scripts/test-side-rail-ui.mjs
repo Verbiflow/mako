@@ -245,16 +245,26 @@ async function check() {
     }
   }
   holds(await bar(), "Changes open")
+  // Motion asked for whatever the runner's own setting, and every glide the bar starts noted as it starts, however
+  // late the switch draws.
+  await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] })
+  await evaluate(`(() => {
+    window.tabGlides = []
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (frames, options) {
+      if (options?.id === 'tab-glide' && this.closest('[data-side-rail]')) window.tabGlides.push(this.dataset.surfaceId ?? 'name')
+      return animate.call(this, frames, options)
+    }
+    return true
+  })()`)
   for (const id of ["agents", "files", "setup", "control", "changes"]) {
-    const glided = await evaluate(`(async () => {
-      document.querySelector('[data-side-rail] [data-surface-id=${id}]').click()
-      await new Promise((done) => requestAnimationFrame(done))
-      return document.querySelector('[data-side-rail]').getAnimations({ subtree: true }).some((animation) => animation.id === 'tab-glide')
-    })()`)
+    await evaluate("window.tabGlides.length = 0; true")
+    await click(`[data-side-rail] [data-surface-id=${id}]`)
     await until(`document.querySelector('[data-side-rail] [aria-selected=true]')?.dataset.surfaceId === '${id}'`, `${id} from its tab`)
-    assert.equal(glided, true, `opening ${id} glides the tabs rather than jumping them`)
+    await until("window.tabGlides.some((glide) => glide !== 'name')", `the tabs gliding as ${id} opens`)
     holds(await bar(), `${id} open`)
   }
+  await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [] })
   await capture("desk-tabs-switched.png")
 
   assert.equal(await evaluate("document.querySelector('[data-surface-id=agents]').getAttribute('aria-label')"), "Overview, 2 need you", "the count's words in the tab's name")

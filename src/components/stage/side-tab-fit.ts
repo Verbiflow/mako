@@ -128,10 +128,10 @@ function placesOf(row: HTMLElement): Map<HTMLElement, number> {
  * Another tab opened: the name went with it, so the tabs past the one that closed changed place. They're laid out
  * once at their new places and glide there from where they were drawn, by `transform`, and the new name fades in;
  * nothing lays out per frame. A glide still running turns around from where it's drawn. Nothing moves on the bar's
- * first fit, in a hidden window or under reduced motion.
+ * first fit or under reduced motion.
  */
 function glideTabs(row: HTMLElement, opened: HTMLElement, before: Map<HTMLElement, number>): void {
-  if (before.size === 0 || document.hidden || reducedMotion()) return
+  if (before.size === 0 || reducedMotion()) return
   const origin = row.getBoundingClientRect().left
   const timing = { id: GLIDE, duration: motionMs("menu"), easing: EASE_OUT }
   for (const [tab, now] of placesOf(row)) {
