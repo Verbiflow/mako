@@ -9,7 +9,7 @@ type Algorithm = NodeCrypto.webcrypto.Algorithm
  *
  * - Node and Electron sign and verify through `node:crypto`, whose OpenSSL or BoringSSL has ML-DSA and says nothing of it.
  *   Their WebCrypto has it too, but prints an ExperimentalWarning into the host's output the first time it's used.
- * - Everything else (workerd, a browser) uses WebCrypto's `ML-DSA-65`.
+ * - A runtime without those native operations uses WebCrypto's `ML-DSA-65`.
  *
  * The two meet on the wire only, and each verifies the other's signatures (`packages/protocol/test/device-trust.mjs`).
  */
@@ -23,11 +23,13 @@ export const ML_DSA_65_SIGNATURE_BYTES = 3_309
 /** What every ML-DSA-65 SPKI begins with: its algorithm (2.16.840.1.101.3.4.3.18) and the key's BIT STRING header. */
 const SPKI_PREFIX = Uint8Array.from([0x30, 0x82, 0x07, 0xb2, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12, 0x03, 0x82, 0x07, 0xa1, 0x00])
 
-/** `node:crypto` where this runtime is Node's or Electron's; undefined in workerd and a browser, which use WebCrypto. */
+/** The optional Node builtin; its presence alone does not mean it supports ML-DSA. */
 function nodeCrypto(): typeof NodeCrypto | undefined {
-  // workerd answers `getBuiltinModule` too, with a `node:crypto` that has no ML-DSA; it names itself in `navigator`.
-  if (globalThis.navigator?.userAgent === "Cloudflare-Workers") return undefined
-  return globalThis.process?.getBuiltinModule?.("node:crypto")
+  try {
+    return globalThis.process?.getBuiltinModule?.("node:crypto")
+  } catch {
+    return undefined
+  }
 }
 
 /** WebCrypto's ML-DSA-65 parameters: its name, and the context (FIPS 204) its signature is under. */
@@ -57,12 +59,17 @@ export function mlDsa65SpkiOfRaw(raw: Uint8Array): Uint8Array<ArrayBuffer> {
 /** Whether `signature` is `spki`'s ML-DSA-65 signature of `bytes` under `context`; any malformed part is a no. */
 export async function mlDsa65Verify(spki: Uint8Array<ArrayBuffer>, signature: Uint8Array<ArrayBuffer>, bytes: Uint8Array<ArrayBuffer>, context: Uint8Array<ArrayBuffer>): Promise<boolean> {
   if (!isMlDsa65Spki(spki) || signature.length !== ML_DSA_65_SIGNATURE_BYTES) return false
-  try {
-    const node = nodeCrypto()
-    if (node) {
+  const node = nodeCrypto()
+  if (node) {
+    try {
       const key = node.createPublicKey({ key: Buffer.from(spki), format: "der", type: "spki" })
-      return key.asymmetricKeyType === NODE_TYPE && node.verify(null, bytes, { key, context }, signature)
+      if (key.asymmetricKeyType !== NODE_TYPE) throw new Error("This builtin doesn't expose an ML-DSA-65 public key.")
+      return node.verify(null, bytes, { key, context }, signature)
+    } catch {
+      // A partial builtin may import the key but lack verification. Try the same algorithm and context in WebCrypto.
     }
+  }
+  try {
     const key = await crypto.subtle.importKey("spki", spki, { name: NAME }, false, ["verify"])
     return await crypto.subtle.verify(webParams(context), key, signature, bytes)
   } catch {
@@ -78,13 +85,35 @@ export interface MlDsa65Key {
 
 /** An ML-DSA-65 private key from its PKCS #8 (either form: its seed alone, or the seed and the expanded key). */
 export async function mlDsa65Key(pkcs8: Uint8Array<ArrayBuffer>): Promise<MlDsa65Key> {
+  // A deferred fallback must open the same key even if the caller later reuses its input buffer.
+  const encoded = pkcs8.slice()
   const node = nodeCrypto()
   if (node) {
-    const key = node.createPrivateKey({ key: Buffer.from(pkcs8), format: "der", type: "pkcs8" })
-    if (key.asymmetricKeyType !== NODE_TYPE) throw new Error("That isn't an ML-DSA-65 private key.")
-    const spki = new Uint8Array(node.createPublicKey(key).export({ type: "spki", format: "der" }))
-    return { spki, sign: async (bytes, context) => new Uint8Array(node.sign(null, bytes, { key, context })) }
+    try {
+      const key = node.createPrivateKey({ key: Buffer.from(encoded), format: "der", type: "pkcs8" })
+      if (key.asymmetricKeyType !== NODE_TYPE) throw new Error("That isn't an ML-DSA-65 private key.")
+      const spki = new Uint8Array(node.createPublicKey(key).export({ type: "spki", format: "der" }))
+      if (!isMlDsa65Spki(spki)) throw new Error("That isn't an ML-DSA-65 public key.")
+      let fallback: Promise<MlDsa65Key> | undefined
+      return { spki, sign: async (bytes, context) => {
+        try {
+          const signature = new Uint8Array(node.sign(null, bytes, { key, context }))
+          if (signature.length !== ML_DSA_65_SIGNATURE_BYTES) throw new Error("This builtin didn't return an ML-DSA-65 signature.")
+          return signature
+        } catch {
+          fallback ??= webKey(encoded)
+          return (await fallback).sign(bytes, context)
+        }
+      } }
+    } catch {
+      // Key import or public-key export may be unsupported even when the builtin exists.
+    }
   }
+  return webKey(encoded)
+}
+
+/** The same key and context through native WebCrypto when the Node operation is unavailable. */
+async function webKey(pkcs8: Uint8Array<ArrayBuffer>): Promise<MlDsa65Key> {
   const key = await crypto.subtle.importKey("pkcs8", pkcs8, { name: NAME }, true, ["sign"])
   // WebCrypto hands out the public half only from a JWK of the private one, whose `pub` it is.
   const jwk = AkpJwkSchema.safeParse(await crypto.subtle.exportKey("jwk", key)).data

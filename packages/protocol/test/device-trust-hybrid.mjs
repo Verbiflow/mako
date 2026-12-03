@@ -295,7 +295,7 @@ describe("runners and calls, hybrid", () => {
 })
 
 describe("ML-DSA-65 in each runtime", () => {
-  /** Runs `work` as a runtime without Node's `node:crypto` (workerd, a browser): through WebCrypto alone. */
+  /** Runs `work` as a runtime without Node's `node:crypto`: a non-Node WebCrypto runtime. */
   async function asWebCrypto(work) {
     const own = process.getBuiltinModule
     process.getBuiltinModule = undefined
