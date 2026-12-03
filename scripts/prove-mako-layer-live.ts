@@ -133,6 +133,8 @@ function probeSteps(harness: string): NonNullable<ScriptedReply["call"]>[] {
 }
 
 let probeCalls = 0
+/** What the gate logs of a hook's run: its event, and its tool and command. */
+const HookHeard = z.object({ hookEventName: z.string(), toolCall: z.object({ name: z.string(), args: z.object({ CommandLine: z.string().optional() }).loose().optional() }).optional() })
 // The host's gate (`core.ts`): a hook's call routed for the Thread, a write held for its turn's checkpoint, a Fin's stop ask.
 const holds = new WriteHolds()
 const callNotes = new CallNotes()
@@ -147,7 +149,7 @@ const tools = await startConversationMcp({ authorizeAgent: () => {} }, async () 
   })
 }], async (conversation, event, body, binding) => {
   if (event !== "hook") return {}
-  const run = z.object({ hookEventName: z.string(), toolCall: z.object({ name: z.string(), args: z.object({ CommandLine: z.string().optional() }).loose().optional() }).optional() }).safeParse(body).data
+  const run = HookHeard.safeParse(body).data
   gateHeard.push(`${run?.hookEventName}${run?.toolCall ? `:${run.toolCall.name}${run.toolCall.args?.CommandLine ? ` ${run.toolCall.args.CommandLine}` : ""}` : ""}`)
   return namedHookAnswer(body, { thread: gateThread, conversation, binding, notes: callNotes, pending: pendingNotes, holds, finStop })
 })

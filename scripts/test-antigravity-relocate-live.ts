@@ -23,6 +23,13 @@ import { scriptedModel } from "./scripted-model.ts"
 
 const agy = agyExecutable()
 const Version = z.string().regex(/^\d+\.\d+\.\d+/)
+/** One line agy writes: a reply to this client's request, a request of its own, or a notification. */
+const Message = z.looseObject({ id: z.union([z.number(), z.string()]).optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional(), error: z.unknown().optional() })
+const PermissionAsked = z.object({ options: z.array(z.object({ optionId: z.string(), kind: z.string() })) })
+const Updated = z.object({ update: z.looseObject({ sessionUpdate: z.string() }) })
+const Initialized = z.object({ result: z.object({ agentInfo: z.object({ version: Version }).loose() }).loose() })
+const Session = z.object({ result: z.object({ sessionId: z.string() }).loose() })
+const Turn = z.object({ result: z.object({ stopReason: z.string() }).loose() })
 
 if (!agy) console.log("Antigravity relocate: skipped, agy is not installed")
 else {
@@ -58,18 +65,18 @@ else {
           const line = buffer.slice(0, at)
           buffer = buffer.slice(at + 1)
           if (!line.trim()) continue
-          const message = z.looseObject({ id: z.union([z.number(), z.string()]).optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional(), error: z.unknown().optional() }).parse(JSON.parse(line))
+          const message = Message.parse(JSON.parse(line))
           if (message.id !== undefined && !message.method) {
             // A reply to one of this client's own requests, which it numbers.
             pending.get(Number(message.id))?.(message)
             pending.delete(Number(message.id))
           } else if (message.method === "session/request_permission") {
-            const options = z.object({ options: z.array(z.object({ optionId: z.string(), kind: z.string() })) }).parse(message.params).options
+            const options = PermissionAsked.parse(message.params).options
             child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: (options.find((option) => option.kind.startsWith("allow")) ?? options[0]!).optionId } } }) + "\n")
           } else if (message.id !== undefined) {
             child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Not offered" } }) + "\n")
           } else if (message.method === "session/update") {
-            const update = z.object({ update: z.looseObject({ sessionUpdate: z.string() }) }).safeParse(message.params).data?.update
+            const update = Updated.safeParse(message.params).data?.update
             if (update) updates.push(update.sessionUpdate)
           }
         }
@@ -80,7 +87,7 @@ else {
         child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n")
       })
       const open = async () => {
-        const initialized = z.object({ result: z.object({ agentInfo: z.object({ version: Version }).loose() }).loose() }).parse(await call("initialize", { protocolVersion: 1, clientCapabilities: {} }))
+        const initialized = Initialized.parse(await call("initialize", { protocolVersion: 1, clientCapabilities: {} }))
         await call("authenticate", { methodId: "gemini-api-key" })
         return initialized.result.agentInfo.version
       }
@@ -91,8 +98,6 @@ else {
       })
       return { call, open, close, updates }
     }
-    const Session = z.object({ result: z.object({ sessionId: z.string() }).loose() })
-    const Turn = z.object({ result: z.object({ stopReason: z.string() }).loose() })
 
     const one = launch(first)
     const version = await one.open()
