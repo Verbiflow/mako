@@ -25,7 +25,7 @@ import type { ExternalThreadActivity } from "@mako/host/contracts/host-events-bo
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
 import { projectFolderOf, worktreeIn } from "@mako/host/contracts/worktree-paths"
 import { WorktreeOrigins } from "@mako/host/threads/worktree-origins"
-import { SessionUploads, sessionTitles, syncStatusOf, uploadScope, UPLOAD_BATTERY_FLOOR, type UploadLinks } from "@mako/host/conversations/session-uploads"
+import { SessionUploadLooks, SessionUploads, sessionTitles, syncStatusOf, uploadScope, UPLOAD_BATTERY_FLOOR, type UploadLinks } from "@mako/host/conversations/session-uploads"
 import { describeSending } from "@mako/host/contracts/sync-status"
 import { followHostLog } from "@mako/host/base/host-log"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
@@ -1616,4 +1616,59 @@ test("a device's list holds the account's archived cloud Threads as the list rea
 test("a conversation its owner archived isn't listed: every other device drops it, as it would a closed one", () => {
   const rows = ownedSessions(host([summary("c-1", NOW - 1_000), summary("c-2", NOW - 2_000)], { archived: ["c-1"] }))
   assert.deepEqual(rows.map((row) => row.conversation), ["c-2"])
+})
+
+test("a look at this device's Sessions that failed waits out its backoff, and says the failure once a minute", async () => {
+  // The catalog's process held its loop 12 s at a time (2026-12-03): every ask timed out, rows changed meanwhile, and each
+  // timeout asked again at once and said so, every 6 to 12 s.
+  let looks = 0
+  let failing = true
+  let release: () => void = () => {}
+  const said: Array<{ message: string; repeats: number }> = []
+  let now = 0
+  const { LogFold } = await import("@mako/host/base/log-fold")
+  const scheduler = new SessionUploadLooks({
+    look: async () => {
+      looks += 1
+      await new Promise<void>((resolve) => { release = resolve })
+      if (failing) throw new Error("The sync daemon request timed out")
+    },
+    needsRetry: () => failing,
+    warn: (message, repeats) => said.push({ message, repeats }),
+    retryMs: 40,
+    mostMs: 160,
+    fold: new LogFold(() => now),
+  })
+  const first = scheduler.look()
+  // Rows changed while it waited: asked for again.
+  void scheduler.look()
+  void scheduler.look()
+  release()
+  await first
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(looks, 1, "a failed look isn't asked again at once for what came meanwhile")
+  await new Promise((resolve) => setTimeout(resolve, 45))
+  assert.equal(looks, 2, "it goes again after its backoff")
+  release()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(looks, 2, "the next waits twice as long")
+  await new Promise((resolve) => setTimeout(resolve, 75))
+  assert.equal(looks, 3)
+  assert.deepEqual(said, [{ message: "The sync daemon request timed out", repeats: 0 }], "the same failure within a minute is folded")
+  now = 61_000
+  release()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(said.at(-1), { message: "The sync daemon request timed out", repeats: 1 }, "a minute on, said again with its repeats")
+  // Answered again: what's asked for goes at once, and nothing is retried.
+  failing = false
+  scheduler.stop()
+  const answered = scheduler.look()
+  void scheduler.look()
+  release()
+  await answered
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(looks, 5, "a look that answered goes again at once for what came meanwhile")
+  release()
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(looks, 5, "stopped: no retry runs")
 })
