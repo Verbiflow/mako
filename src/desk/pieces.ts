@@ -31,9 +31,6 @@ export const machineNoticeCode = chunk(() => import("@/components/composer/machi
 /** A cloud Thread's machine in its Cloud chip's popover: its state, Keep awake, its time and setup (`run-place-choice.tsx`). */
 export const cloudMachineCode = chunk(() => import("@/components/composer/cloud-machine-section"))
 
-/** An agent's ask for values: its secure fields (`variables-ask.tsx`), drawn over the composer when one asks. */
-export const variablesAskCode = chunk(() => import("@/components/composer/variables-ask"))
-
 /** Reads every piece; each one already here or on its way is handed back, not read again. */
 export function readDeskPieces(): void {
   const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode]
