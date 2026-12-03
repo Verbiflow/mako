@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import type { ListedApex } from "@mako/protocol/thread-listing"
 import { basename, join } from "node:path"
+import { createHash } from "node:crypto"
 import { z } from "zod"
+import type { AccountMemory, ProjectRules } from "@mako/protocol/account-rules"
 import { hostLog } from "../base/host-log.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
 import { sameFolder } from "../base/real-folders.js"
@@ -135,6 +137,11 @@ export interface ApexesDeps {
   emit(event: HostEvent): void
   /** The title a conversation's harness gave its session, as its row shows it; none where the catalog has none. */
   sessionTitle?(conversation: string): string | undefined
+  /**
+   * On a cloud machine: the person's rules and lessons for a folder's project as their account keeps them
+   * (`MachineRules`), which stand over this host's own file, where the machine keeps none of the person's.
+   */
+  accountRules?(folder: string): ProjectRules | undefined
   /** The person's rules for every Apex or every Fin (Settings › Fins), which the preview shows as their own line. */
   roleRules?(as: "apex" | "fin"): string | undefined
   /** The account's devices but this one, where an Apex can start Fins; none when it isn't signed in. */
@@ -1108,12 +1115,17 @@ export class Apexes {
     const folder = this.folderOf(conversation)
     const file = this.layers()
     const own = folder ? file.folders[folderKey(file.folders, folder)] : undefined
+    // On a cloud machine, the account's copy of each layer stands over this host's, and its lessons join this host's.
+    const account = folder ? this.deps.accountRules?.(folder) : undefined
+    const you = account?.you?.trim() ? account.you : file.you
+    const youFolder = account?.youInProject?.trim() ? account.youInProject : own?.you
+    const shared = account?.shared?.trim() ? account.shared : own?.shared
     const base = {
-      ...(file.you?.trim() && { you: file.you }),
-      ...(own?.you?.trim() && { youFolder: own.you }),
-      ...(own?.shared?.trim() && { folder: own.shared }),
+      ...(you?.trim() && { you }),
+      ...(youFolder?.trim() && { youFolder }),
+      ...(shared?.trim() && { folder: shared }),
       ...(folder && { folderName: basename(folder) }),
-      memories: this.memories(file, folder),
+      memories: withAccountMemories(this.memories(file, folder), account, folder),
     }
     const apex = thread ? this.keeperOf(thread) : undefined
     const edge = thread ? store?.edges().of(thread) : undefined
@@ -1711,4 +1723,28 @@ export function apexSystem(peers: readonly Peer[], devices: readonly PlaceDevice
 /** What a Fin of a deliberate Apex is told of its Shiver, once. */
 function finRole(apex: string): string {
   return `You're a ${FIN_WORD} of ${apex}, an ${APEX_WORD} the person keeps. Report to it with agents_report; anything for another ${APEX_WORD} goes through ${apex}. When another ${FIN_WORD} of ${apex} owns what you need (its files, its branch, an answer only it has), message it directly with agents_send to fin:<name> (queue, or steer when what it's doing now is wrong; at most 3 an hour to one), never for status or thanks; agents_list scope shiver names them.`
+}
+
+/**
+ * A folder's lessons with those the account keeps for it (`ProjectRules.memories`), each once: one this host already
+ * keeps (the same topic and lesson) isn't said twice. An account's lesson has no ID here; it's named by its text.
+ */
+function withAccountMemories(local: Memory[], account: ProjectRules | undefined, folder: string | undefined): Memory[] {
+  if (!account?.memories.length) return local
+  const known = new Set(local.map((memory) => `${memory.topic}\0${memory.lesson}`))
+  const added = account.memories.filter((memory) => !known.has(`${memory.topic}\0${memory.lesson}`)).map((memory) => accountMemory(memory, folder))
+  return [...local, ...added]
+}
+
+function accountMemory(memory: AccountMemory, folder: string | undefined): Memory {
+  return {
+    id: `account-${createHash("sha256").update(`${memory.topic}\0${memory.lesson}\0${memory.savedAt}`).digest("hex").slice(0, 16)}`,
+    scope: memory.scope,
+    ...(memory.scope !== "you" && folder && { folder }),
+    topic: memory.topic,
+    lesson: memory.lesson,
+    savedAt: memory.savedAt,
+    confirmedAt: memory.confirmedAt,
+    ...(memory.by && { by: memory.by }),
+  }
 }
