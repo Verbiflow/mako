@@ -134,7 +134,7 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
         harness: "codex",
       }] : []), ...Array.from({ length: BENCH }, (_, index): ApexEntry => {
         const bench = benchApex(index)
-        return { thread: bench.thread, name: bench.title, createdAt: now - (index + 4) * 86_400_000, from: "new", by: "person", conversation: bench.conversation, folder: bench.cwd, harness: "claude" }
+        return { thread: bench.thread, name: bench.title, handle: `bench-${index + 1}`, createdAt: now - (index + 4) * 86_400_000, from: "new", by: "person", conversation: bench.conversation, folder: bench.cwd, harness: "claude" }
       })]
     : []
   const plans = new Map<string, string>(SCENE ? [[APEX_THREAD, NEW ? NEW_PLAN : PLAN]] : [])

@@ -1,5 +1,5 @@
 import { finsWord } from "@mako/host/contracts/agents"
-import { childGroup, childLine, childStateOf, openAsk, rollupLabel, rollupLine, type Rollup } from "@mako/host/contracts/children"
+import { childGroup, childLine, childStateOf, openAsk, rollupLabel, rollupLine, rosterChildren, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { threadAsking, threadRollup } from "@/state/fin-rollup"
 import { threadChildren, useRailAcp, type AcpState } from "@/state/acp-state"
@@ -38,10 +38,14 @@ export function apexPips(state: AcpState, thread: string | undefined): Pips {
 
 /**
  * Whether a Thread leads Fins: any it started or took, ended ones too. Its row hangs them under it, whether or not the
- * person made it an Apex (`useIsMadeApex`).
+ * person made it an Apex (`useIsMadeApex`). A conversation not yet filed under a Thread leads those its own roster names.
  */
-export function useLeadsFins(thread: string | undefined): boolean {
-  return useRailAcp((state) => threadRollup(state, thread).total > 0)
+export function useLeadsFins(thread: string | undefined, conversation?: string): boolean {
+  return useRailAcp((state) => {
+    if (thread) return threadRollup(state, thread).total > 0
+    const live = conversation ? state.conversations[conversation] : undefined
+    return live?.kind === "live" && rosterChildren(live.nativeAgents).length > 0
+  })
 }
 
 function sameEntries(left: readonly NativeAgent[], right: readonly NativeAgent[]): boolean {

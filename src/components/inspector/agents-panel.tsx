@@ -138,7 +138,7 @@ export function ConversationAgents({
   const thread = useRailAcp((state) => liveConversation(state, conversation)?.threadId)
   // An Apex, or a Thread with Fins (as the newest of its conversations holds them), opens on the Overview.
   const made = useIsMadeApex(thread)
-  const leads = useLeadsFins(thread)
+  const leads = useLeadsFins(thread, conversation)
   const apex = made || leads
   const apexTitle = useApexName(conversation, thread)
   // Stable, so a batch moving one Fin repaints that Fin's row alone.
