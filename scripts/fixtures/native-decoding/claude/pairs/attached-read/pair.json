@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.335"
+    "version": "2.1.334"
   },
   "about": "Read the attached file with your file read tool, then say what it asks for. Don't run commands. A prompt that carries a text file, which the model reads with its own read tool from where Mako staged it, outside the project.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/cc0edd7a-2ea5-46fe-9528-32839fdfb532.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/b31c42ed-e28b-4721-ab87-35fe01ba183b.jsonl",
       "known": []
     }
   ]
