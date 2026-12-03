@@ -488,25 +488,6 @@ export const LimitNoticeChoiceSchema = z.lazy(() => z.object({
 export type LimitNoticeChoice = z.infer<typeof LimitNoticeChoiceSchema>
 
 /**
- * When the person wants work a limit holds tried again, from the limit card's Wait menu: at the limit's reset (Mako's
- * own time, as before any choice), or not before `at` ("in 1 hour", "tomorrow morning", a time they pick).
- */
-export const LimitWaitUntilSchema = z.lazy(() => z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("reset") }),
-  z.object({ kind: z.literal("at"), at: z.number().int().positive() }),
-]))
-/** @wire z.discriminatedUnion("kind", [z.object({ kind: z.literal("reset") }), z.object({ kind: z.literal("at"), at: z.number().int().positive() })]) */
-export type LimitWaitUntil = z.infer<typeof LimitWaitUntilSchema>
-
-/** A tree's waiting Fins the person retimes from its notice: one of them, or all it showed, by the exact waits. */
-export const LimitWaitChoiceSchema = z.lazy(() => z.object({
-  notice: z.string().min(1).max(600),
-  waits: z.array(z.object({ thread: z.string().uuid(), request: z.string().uuid() })).min(1).max(64),
-}))
-/** @wire z.object({ notice: z.string().min(1).max(600), waits: z.array(z.object({ thread: z.string().uuid(), request: z.string().uuid() })).min(1).max(64) }) */
-export type LimitWaitChoice = z.infer<typeof LimitWaitChoiceSchema>
-
-/**
  * A place the person can click to from a limit (`Agents.limitPlaces`): another account of the harness ("work"), a model
  * connection's model on it, or their next harness. `place` is what a click names (`stepKey`): `LimitNoticeChoice.place`
  * for a tree's notice, `agentsContinueAt`'s for a Thread.

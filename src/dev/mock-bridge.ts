@@ -1,7 +1,7 @@
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
 import { mockBoard, mockPullDetail } from "@/dev/mock-board"
-import type { LimitNoticeChoice, LimitWaitChoice, LimitWaitUntil } from "@mako/host/contracts/agents"
+import type { LimitNoticeChoice } from "@mako/host/contracts/agents"
 import { fixtureHarnesses } from "./harness-fixtures"
 import type { ToolStep } from "@mako/host/contracts/tool-steps"
 import type { HarnessUpdateInfo, HarnessUpdates } from "@mako/host/contracts/harness-updates"
@@ -514,7 +514,6 @@ export function installMockBridge() {
   let refuseNextAgentAnswer = false
   const continueCalls: string[] = []
   const shiverContinueCalls: { conversation: string; request: string; choice: LimitNoticeChoice }[] = []
-  const waitUntilCalls: { conversation: string; request: string; until: LimitWaitUntil; choice: LimitWaitChoice }[] = []
   let shiverLimitRoom = true
   /** A Thread a limit moved, offered back at its reset (`agentsBackPlace`), as a test sets it. */
   const mockBacks = new Map<string, { label: string; at: number }>()
@@ -758,7 +757,6 @@ export function installMockBridge() {
         pushLive(conversation, [{ kind: "event", label, detail }])
       },
       shiverContinues: () => [...shiverContinueCalls],
-      waitChoices: () => [...waitUntilCalls],
       shiverReads: () => shiverNextCalls,
       shiverLimitRoom(value: boolean) {
         shiverLimitRoom = value
@@ -4031,11 +4029,6 @@ export function installMockBridge() {
       if (!back || back.at > Date.now()) return false
       backCalls.push(conversation)
       mockBacks.delete(conversation)
-      return true
-    },
-    // The limit card's Wait menu: kept for the scene to read (`apexScene.waitChoices`), the wait itself left as it shows.
-    agentsWaitUntil: async (conversation: string, request: string, until: LimitWaitUntil, choice: LimitWaitChoice) => {
-      waitUntilCalls.push({ conversation, request, until, choice })
       return true
     },
     agentsContinueNext: async (conversation: string, request: string, choice?: LimitNoticeChoice) => {

@@ -79,7 +79,7 @@ import { LiveTurnReview } from "./live-turn-review.js"
 import type { TurnUndoScope } from "../contracts/turn-review.js"
 import { LiveClosing } from "./live-closing.js"
 import { LiveDispatch, nextQueued } from "./live-dispatch.js"
-import { latchedByStop, retimed } from "../contracts/delivery-retry.js"
+import { latchedByStop } from "../contracts/delivery-retry.js"
 import { waitedWords } from "../contracts/fin-fallback.js"
 import { scopeCovers } from "../contracts/limit-cooldown.js"
 import { arriving, goesNext, goingFirst, holdDue, holdOf, keepsLine, released, sooner, transferDue } from "../contracts/request-hold.js"
@@ -1371,14 +1371,12 @@ export class LiveConversations {
       const launched = resident.snapshot.session.executionContext?.account
       const on = binding?.provider === harness ? binding.account ?? (launched?.kind === "configured" ? launched.name : undefined) : undefined
       if (on !== account || (model !== undefined && !scopeCovers(model, resident.snapshot.session.settings?.model))) continue
-      // Never sooner than a time the person chose from the limit card (`RequestRetry.chosen`).
-      const goesAt = (retry: NonNullable<LiveRequest["retry"]>) => Math.max(now, retry.chosen ?? now)
-      const due = resident.snapshot.requests.filter((request) => request.status === "held" && request.pause !== "stop" && request.retry?.cause === "rate-limited" && goesAt(request.retry) < request.retry.at)
+      const due = resident.snapshot.requests.filter((request) => request.status === "held" && request.pause !== "stop" && request.retry?.cause === "rate-limited" && request.retry.at > now)
       if (!due.length) continue
       const ids = new Set(due.map((request) => request.id))
       const previous = resident.snapshot
       try {
-        resident.snapshot = { ...previous, requests: previous.requests.map((request) => ids.has(request.id) && request.retry ? { ...request, retry: { ...request.retry, at: goesAt(request.retry) } } : request) }
+        resident.snapshot = { ...previous, requests: previous.requests.map((request) => ids.has(request.id) && request.retry ? { ...request, retry: { ...request.retry, at: now } } : request) }
         this.flush(resident)
       } catch (error) {
         resident.snapshot = previous
@@ -1392,34 +1390,6 @@ export class LiveConversations {
       this.wakeDue(now)
     }
     return woken
-  }
-
-  /**
-   * The person's choice of when what a limit holds in `id` goes, from the limit card's Wait menu (`retimed`): every
-   * message there held on a rate limit (or only `requests`), not a Stop's. Kept in the journal, so a restart keeps it; a
-   * later choice replaces an earlier one, and the same one again changes nothing. The ids it retimed.
-   */
-  retimeLimitWait(id: string, until: { kind: "reset" } | { kind: "at"; at: number }, requests?: ReadonlySet<string>, now = Date.now()): string[] {
-    const resident = this.records.load(id)
-    if (!resident || resident.closing) return []
-    const previous = resident.snapshot
-    const changed = new Map<string, LiveRequest>()
-    for (const request of previous.requests) {
-      if (request.status !== "held" || request.pause === "stop" || request.retry?.cause !== "rate-limited" || (requests && !requests.has(request.id))) continue
-      const retry = retimed(request.retry, until, now)
-      if (retry.at !== request.retry.at || retry.chosen !== request.retry.chosen) changed.set(request.id, { ...request, retry })
-    }
-    const matched = previous.requests.filter((request) => request.status === "held" && request.pause !== "stop" && request.retry?.cause === "rate-limited" && (!requests || requests.has(request.id))).map((request) => request.id)
-    if (!changed.size) return matched
-    resident.snapshot = { ...previous, requests: previous.requests.map((request) => changed.get(request.id) ?? request) }
-    try {
-      this.flush(resident)
-    } catch (error) {
-      resident.snapshot = previous
-      throw error
-    }
-    hostLog("live", "the person chose when a limit's wait goes", { conversation: id, requests: changed.size, ...(until.kind === "at" ? { at: new Date(until.at).toISOString() } : { at: "reset" }) })
-    return matched
   }
 
   wakeDue(now = Date.now()): string[] {

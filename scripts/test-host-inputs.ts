@@ -81,11 +81,3 @@ assert.deepEqual(hostCallSchema("mako:agents-continue-next").parse(["conversatio
 assert.throws(() => hostCallSchema("mako:agents-continue-next").parse(["conversation", "operation", { ...choice, waits: [] }]))
 assert.throws(() => hostCallSchema("mako:agents-continue-next").parse(["conversation", "operation", { ...choice, waits: Array.from({ length: 65 }, () => choice.waits[0]) }]))
 assert.throws(() => hostCallSchema("mako:agents-continue-next").parse(["conversation", "operation", { ...choice, waits: [{ thread: "foreign", request: "prose" }] }]))
-// The limit card's Wait menu: at the reset or a time, for the Thread or a tree's exact waits.
-const waits = { notice: choice.notice, waits: choice.waits }
-assert.deepEqual(hostCallSchema("mako:agents-wait-until").parse(["conversation", "operation", { kind: "reset" }, waits]), ["conversation", "operation", { kind: "reset" }, waits])
-assert.throws(() => hostCallSchema("mako:agents-wait-until").parse(["conversation", "operation", { kind: "reset" }]), "a tree's notice names its waits")
-assert.deepEqual(hostCallSchema("mako:agents-wait-until").parse(["conversation", "operation", { kind: "at", at: 1_800_000_000_000 }, waits]), ["conversation", "operation", { kind: "at", at: 1_800_000_000_000 }, waits])
-assert.throws(() => hostCallSchema("mako:agents-wait-until").parse(["conversation", "operation", { kind: "at" }, waits]))
-assert.throws(() => hostCallSchema("mako:agents-wait-until").parse(["conversation", "operation", { kind: "at", at: -1 }, waits]))
-assert.throws(() => hostCallSchema("mako:agents-wait-until").parse(["conversation", "operation", { kind: "reset" }, { ...waits, waits: [] }]))
