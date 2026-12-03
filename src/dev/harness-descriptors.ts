@@ -1953,7 +1953,7 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
       "compaction": {
         "state": "absent",
         "by": "harness",
-        "reason": "Mako has no completion receipt for Antigravity's /compact command."
+        "reason": "Antigravity sends nothing over ACP for its /compact command, only the reply that ends it, so Mako has no completion receipt."
       },
       "planning": {
         "state": "implemented",
@@ -1965,7 +1965,7 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
       },
       "questions": {
         "state": "implemented",
-        "via": "Antigravity sends choices through ACP permission requests.",
+        "via": "`ask_question` asks through ACP `elicitation/create`, a form with each question's options (agy 1.5.22, the question pair).",
         "asks": "request"
       },
       "modes": {
@@ -1977,9 +1977,8 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         "via": "`invoke_subagent` calls, the subagent records agy keeps beside the conversation, their summaries and transcripts."
       },
       "backgroundStop": {
-        "state": "absent",
-        "by": "mako",
-        "reason": "Antigravity does not report background task lifetimes over ACP."
+        "state": "implemented",
+        "via": "Stop sends `session/cancel`, with or without a running turn, and agy ends every command it left running with it: one started with `IsDaemon`, the only kind that outlives its turn, ended at once with no turn running and its call reported failed; one in the background without it holds its turn open until it ends, so cancelling the turn ends it. Closing sends `session/close`, which ends them too; agy's exit alone leaves a daemon running."
       },
       "contextBreakdown": {
         "state": "absent",
@@ -1998,8 +1997,8 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
       },
       "compaction": {
         "state": "absent",
-        "by": "mako",
-        "reason": "Mako does not measure the context after /compact."
+        "by": "harness",
+        "reason": "agy sends nothing over ACP for its /compact, no usage update included; the next reply's update reports the context (the compaction pair)."
       },
       "tokens": {
         "state": "implemented",
@@ -2012,8 +2011,8 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
       },
       "missedCalls": {
         "state": "absent",
-        "by": "mako",
-        "reason": "Mako has no count of unreported calls."
+        "by": "harness",
+        "reason": "agy's usage updates and prompt replies never say they left a call out."
       },
       "resetCredits": {
         "state": "absent",
@@ -2031,8 +2030,8 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
       },
       "toolSpend": {
         "state": "absent",
-        "by": "mako",
-        "reason": "Mako does not attribute model tokens to individual tools."
+        "by": "harness",
+        "reason": "agy reports tokens per model call (`usage_update`, the prompt reply's `usage`, each step's usage in its store); its tool calls carry no tokens."
       },
       "contextBreakdown": {
         "state": "absent",

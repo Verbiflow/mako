@@ -6,6 +6,8 @@ import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import type { Entry, ThreadRef } from "../format.js"
+import { isReplyEntry, type TurnUsage } from "../entries.js"
+import type { AttachmentContent, ToolDetail } from "../content.js"
 import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, AgySteps, agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
 import { tokenSum, type HarnessTokens } from "../harnesses/tokens.js"
 import type { NativeStores } from "../read-only-sqlite.js"
@@ -143,8 +145,13 @@ export function agyStoredCalls(blob: Uint8Array, row: "step" | "generation"): Ag
   const model = row === "step" ? messageAt(data, 24) : data
   const names = row === "step" ? [textAt(model, 12), textAt(model, 8)] : [textAt(model, 19), textAt(model, 21)]
   const at = row === "step" ? instantAt(messageAt(data, 8)) ?? instantAt(messageAt(data, 1)) : instantAt(messageAt(messageAt(data, 9), 4))
-  const usages = [messageAt(data, row === "step" ? 9 : 4), ...(data.bytes.get(row === "step" ? 28 : 17) ?? [])
-    .map((retry) => messageAt(messageFields(retry), 2))]
+  const own = messageAt(data, row === "step" ? 9 : 4)
+  // An attempt (`RetryInfo`) with no error (3) whose usage is the call's own, ids and counts alike, is the attempt that
+  // answered, not another call: agy 1.5.22 writes a compaction's summary call both ways (the compaction pair).
+  const same = (usage: ProtoFields) => [11, 12, 7].every((field) => textAt(usage, field) === textAt(own, field))
+    && JSON.stringify(agyStoredTokens(usage)) === JSON.stringify(agyStoredTokens(own))
+  const usages = [own, ...(data.bytes.get(row === "step" ? 28 : 17) ?? []).map(messageFields)
+    .filter((attempt) => attempt.bytes.has(3) || !same(messageAt(attempt, 2))).map((attempt) => messageAt(attempt, 2))]
   return usages.flatMap((usage) => {
     const tokens = agyStoredTokens(usage)
     if (!tokenSum(tokens)) return []
@@ -200,8 +207,22 @@ export function agyStepError(payload: Uint8Array | null): string | undefined {
  * error (24) its details (3, message 2); a generic tool's step (140) its result
  * (2, text 1). A kind with no reader stays where it stood, unread.
  */
-export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | null): Entry[] {
+export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | null, turn: AgyTurn = {}): Entry[] {
+  const entries = stepEntries(idx, kind, payload, turn)
+  // What model calls spent goes on the next reply entry: a reply's own, a reply of calls alone's on its first call, a
+  // compaction's (its checkpoint step) on the reply after it.
+  const reply = turn.spent && entries.find(isReplyEntry)
+  if (reply && turn.spent) {
+    Object.assign(reply, { ...turn.spent.model && { model: turn.spent.model }, usage: turn.spent.usage })
+    turn.spent = undefined
+  }
+  return entries
+}
+
+function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn: AgyTurn): Entry[] {
   const id = `agy-step-${idx}`
+  // A compaction's summary call is its checkpoint step's; the step itself is the model's context, drawn as nothing.
+  if (kind === AGY_STEP.checkpoint && payload) try { spend(turn, payload) } catch { /* A step it can't read spent nothing it knows of. */ }
   if (CONTEXT_STEPS.has(kind)) return []
   const unread = (reason: "unknown" | "unreadable"): Entry[] => [{ type: "unread", id, kind: `Antigravity step ${kind}`, reason }]
   if (!payload) return unread("unreadable")
@@ -209,15 +230,24 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
     const step = messageFields(payload)
     const metadata = messageAt(step, 5)
     if (kind === AGY_STEP.userInput) {
-      const text = wordsAt(messageAt(step, 19), 2)
+      const input = messageAt(step, 19)
+      const said = wordsAt(input, 2)
+      // A plan-mode turn's prompt is kept as agy's `/plan` command before what the person wrote.
+      const text = agyPlanCommand(input) ? said.replace(/^\/plan\s+/, "") : said
       if (text && isModelStallPrompt(text)) return [{ type: "event", id, ...modelStalledEvent("retried") }]
-      return text ? [{ type: "user", id, text }] : unread("unreadable")
+      const attachments = agyPromptImages(input)
+      if (!text && !attachments.length) return unread("unreadable")
+      // A message sent while a turn ran is kept as the step that interrupted it (`is_interrupting_step`, 33): it steers the turn's prompt.
+      const steers = numberAt(metadata, 33) === 1 ? turn.prompt : undefined
+      if (!steers) turn.prompt = id
+      return [{ type: "user", id, ...steers && { steeringFor: steers }, text, ...attachments.length && { attachments } }]
     }
     if (kind === AGY_STEP.plannerResponse) {
       const reply = messageAt(step, 20)
       const thinking = wordsAt(reply, 3).trim()
       const text = wordsAt(reply, 8) || wordsAt(reply, 1)
       const entries: Entry[] = []
+      spend(turn, payload)
       if (thinking) entries.push({ type: "thinking", id: `${id}-thinking`, text: thinking })
       if (text.trim()) entries.push({ type: "text", id, text })
       // A reply of calls alone says nothing itself: its calls are their own steps.
@@ -243,16 +273,30 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
       const steps = parsedJson(AgySteps, input)?.steps
       if (steps) return [{ type: "plan", id, entries: agyPlanEntries(steps).map(({ content, status }) => ({ content, status })) }]
     }
-    const result = kind === AGY_STEP.generic ? wordsAt(messageAt(messageAt(step, 140), 2), 1) : ""
-    // Every tool's result opens with when it ran, which the row says itself.
-    const output = agyCommandOutput(result)
+    const done = kind === AGY_STEP.generic ? messageAt(messageAt(step, 140), 2) : NO_FIELDS
+    const result = wordsAt(done, 1)
+    // A file's change, as the call's diff showed it live; the words the model read beside it ("Made 1 replacement…") went to the model only.
+    const diff = agyFileDiff(done)
+    // A call that failed keeps why (31) instead of a result, as it said live.
+    const failure = result ? "" : wordsAt(messageAt(step, 31), 2) || wordsAt(messageAt(step, 31), 3)
+    // Every tool's result opens with when it ran, which the row says itself. A subagent's is the ids agy gave it, which
+    // its call never showed: the subagent is drawn from agy's record of it (`children`).
+    const output = diff || name === "invoke_subagent" ? "" : agyCommandOutput(result) || failure
+    // A command that exited non-zero failed, as its exit showed live (`ANTIGRAVITY_TOOL_READING.exitCode`).
+    const exit = name === "run_command" ? Number(COMMAND_EXIT.exec(result)?.[1] ?? 0) : 0
+    // The file a read, a write or an edit works on, which agy names as the call's location (`locations`).
+    const path = FILE_TOOLS.has(name) ? parsedJson(FileCall, input)?.Path : undefined
+    const details: ToolDetail[] = [...diff ? [diff] : [], ...path ? [{ type: "location" as const, path }] : []]
     const tool: Entry = {
       type: "tool", id: wordsAt(call, 1) || id, name: agyMcpName(name),
-      ...status && { status }, ...input && { input }, ...output && { output },
+      ...status && { status: exit && status === "completed" ? "failed" : status }, ...input && { input }, ...output && { output }, ...details.length && { details },
       ...at && { at }, ...endedAt && status !== "pending" && { endedAt },
     }
-    // A document it wrote for the person is drawn after its write, as it was live (`agyArtifact`).
     const written = name === "write_file" && status === "completed" ? parsedJson(WrittenFile, input) : undefined
+    // A plan that asks to be built is the proposed plan, as it was live (`antigravityAcp.plans`).
+    const plan = written && agyProposedPlan(written)
+    if (plan) return [tool, { type: "proposed-plan", id: `${id}-plan`, plan: plan.id, text: plan.text, status: "proposed" }]
+    // A document it wrote for the person is drawn after its write, as it was live (`agyArtifact`).
     const made = written && agyArtifact({ sessionUpdate: "tool_call_update", toolCallId: tool.id ?? id, status: "completed", rawInput: written,
       content: [{ type: "diff", path: written.Path, newText: written.Content }] })
     return made?.kind === "attachment" ? [tool, { type: "attachment", id: `${id}-document`, attachment: made.attachment }] : [tool]
@@ -263,6 +307,85 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
 }
 
 const WrittenFile = z.object({ Path: z.string(), Content: z.string() }).loose()
+/** How a command exited, in the words agy hands its model before its output. */
+const COMMAND_EXIT = /^(?:(?:Created|Completed) At: [^\n]*\n)*Command exited with code (-?\d+)\./
+/** The tools whose live calls name their file as the call's location (agy 1.5.22). */
+const FILE_TOOLS = new Set(["read_file", "write_file", "edit_file"])
+const FileCall = z.object({ Path: z.string().min(1) }).loose()
+const PlanRequest = z.object({ ArtifactMetadata: z.object({ RequestFeedback: z.literal(true) }).loose() }).loose()
+
+/** Where the reader is in a conversation's steps: the prompt of the turn a later message steers, and a reply's spend its call steps carry. */
+export interface AgyTurn {
+  prompt?: string
+  spent?: { model?: string; usage: TurnUsage }
+}
+
+/** Adds what a step's model calls spent (its metadata's usage and each retry's, `agyStoredCalls`, each call once) to what the next reply entry carries. */
+function spend(turn: AgyTurn, payload: Uint8Array): void {
+  const metadata = messageFields(payload).bytes.get(5)?.[0]
+  const seen = new Set<string>()
+  for (const { ids, model, tokens } of metadata ? agyStoredCalls(metadata, "step") : []) {
+    if (ids[0] && seen.has(ids[0])) continue
+    if (ids[0]) seen.add(ids[0])
+    const usage = turn.spent?.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+    turn.spent = {
+      ...(turn.spent?.model || model) && { model: turn.spent?.model || model },
+      usage: { input: (usage.input ?? 0) + tokens.input, output: (usage.output ?? 0) + tokens.output, cacheRead: (usage.cacheRead ?? 0) + tokens.cacheRead, cacheWrite: (usage.cacheWrite ?? 0) + tokens.cacheWrite },
+    }
+  }
+}
+
+/** The plan a write of `implementation_plan.md` that asks for feedback proposes, by the id the live plan had: `<conversation>/implementation_plan.md`. */
+function agyProposedPlan(written: z.infer<typeof WrittenFile>): { id: string; text: string } | undefined {
+  if (!/(?:^|[\\/])implementation_plan\.md$/i.test(written.Path) || !PlanRequest.safeParse(written).success || !written.Content) return undefined
+  const conversation = basename(dirname(written.Path))
+  return { id: `${conversation}/implementation_plan.md`, text: written.Content }
+}
+
+/** A prompt item (19, 3) that is agy's `/plan` command: its slash command (2, 27, 1) named `plan`. */
+function agyPlanCommand(input: ProtoFields): boolean {
+  return (input.bytes.get(3) ?? []).some((item) => {
+    try { return textAt(messageAt(messageAt(messageAt(messageFields(item), 2), 27), 1), 1) === "plan" } catch { return false }
+  })
+}
+
+/** The images sent with a prompt (19, 9): their type (1) and agy's own copy (5), else its bytes (2). agy keeps no name for one. */
+function agyPromptImages(input: ProtoFields): AttachmentContent[] {
+  return (input.bytes.get(9) ?? []).flatMap((item) => {
+    const image = messageFields(item)
+    const mimeType = textAt(image, 1)
+    const path = textAt(image, 5)
+    const bytes = image.bytes.get(2)?.[0]
+    if (!mimeType || (!path && !bytes)) return []
+    return [{ type: "attachment" as const, name: "image", mimeType, source: path ? { kind: "file" as const, path } : { kind: "inline" as const, data: Buffer.from(bytes!).toString("base64") } }]
+  })
+}
+
+/** A `FileEdit` result's line kinds (`2, 3, 3, *, 2`): a line added, one removed, one kept. */
+const LINE_ADDED = 1
+const LINE_REMOVED = 2
+/** `FileEdit.1`: the write made the file. */
+const FILE_CREATED = 1
+
+/**
+ * The change a write or an edit made, from its result's `FileEdit` (6: its type URL 1 and message 2): whether it made
+ * the file (1), the file (2) and its lines (3, 3, 3), each its text (1) and kind (2). The text before and after, as the
+ * call's diff showed them live; a file it made had none before.
+ */
+function agyFileDiff(done: ProtoFields): ToolDetail | undefined {
+  const typed = messageAt(done, 6)
+  if (!textAt(typed, 1).endsWith(".FileEdit")) return undefined
+  const edit = messageAt(typed, 2)
+  const path = textAt(edit, 2)
+  const lines = (messageAt(messageAt(edit, 3), 3).bytes.get(3) ?? []).map((line) => {
+    const fields = messageFields(line)
+    return { text: fields.bytes.get(1)?.[0] ? strictText(fields.bytes.get(1)![0]!) : "", kind: numberAt(fields, 2) }
+  })
+  if (!path || !lines.length) return undefined
+  const newText = lines.filter((line) => line.kind !== LINE_REMOVED).map((line) => line.text).join("\n")
+  const created = numberAt(edit, 1) === FILE_CREATED
+  return { type: "diff", path, oldText: created ? null : lines.filter((line) => line.kind !== LINE_ADDED).map((line) => line.text).join("\n"), newText }
+}
 
 /** A call's arguments as `schema` reads them; undefined when they aren't JSON of that shape. */
 function parsedJson<Arguments extends z.ZodType>(schema: Arguments, text: string): z.infer<Arguments> | undefined {
@@ -529,9 +652,10 @@ export class AntigravityProvider implements SessionProvider {
     const db = this.stores.open(path)
     try {
       const entries: Entry[] = []
+      const turn: AgyTurn = {}
       for (const raw of db.prepare("SELECT idx, step_type, step_payload FROM steps ORDER BY idx").iterate()) {
         const row = step.parse(raw)
-        entries.push(...agyStepEntries(row.idx, row.step_type, row.step_payload))
+        entries.push(...agyStepEntries(row.idx, row.step_type, row.step_payload, turn))
       }
       return { ref, entries: agyRetrySteps(entries) }
     } finally { db.close() }
@@ -563,15 +687,25 @@ export class AntigravityProvider implements SessionProvider {
     // A session's records hold its subagents' too: each is a conversation of the same store (`children`).
     const children = (await this.children(path) ?? []).flatMap((child) => child.path ? [child] : [])
     const databases = []
-    for (const conversation of [{ nativeId: basename(path, ".db"), path }, ...children]) {
+    const listed: string[] = []
+    const files: string[] = []
+    const parent = basename(path, ".db")
+    for (const conversation of [{ nativeId: parent, path }, ...children]) {
       if (!conversation.path || !existsSync(conversation.path)) continue
       const db = this.stores.open(conversation.path)
       try {
         const tables = tableNames.parse(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all())
         databases.push({ path: conversation.path, tables: tables.map(({ name }) => ({ table: name })) })
       } finally { db.close() }
-      databases.push({ path: join(root.path, "conversation_summaries.db"), tables: [{ table: "conversation_summaries", where: "conversation_id = ?", params: [conversation.nativeId] }] })
+      listed.push(conversation.nativeId)
+      // What agy kept of a subagent beside the conversation that started it: its role and the step that started it (`children`).
+      if (conversation.nativeId !== parent) {
+        const record = join(agySubagentsFolder(root.path, ("spawnedBy" in conversation && conversation.spawnedBy) || parent), conversation.nativeId + ".json")
+        if (existsSync(record)) files.push(record)
+      }
     }
-    return { roots: [root], files: [], databases }
+    // One unit for the summaries the conversation and its subagents are listed in: each conversation's row, read together.
+    if (listed.length) databases.push({ path: join(root.path, "conversation_summaries.db"), tables: [{ table: "conversation_summaries", where: `conversation_id IN (${listed.map(() => "?").join(", ")})`, params: listed }] })
+    return { roots: [root], files, databases }
   }
 }
