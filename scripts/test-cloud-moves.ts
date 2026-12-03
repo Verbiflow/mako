@@ -73,7 +73,7 @@ class Gateway {
   readonly handOvers = new Map<string, Promise<void>>()
   unreachable = 0
   /** What the machine answers when it's ready: one that takes a carry says so (`{ folder, carry: true }`). */
-  readyAnswer: { folder: string; carry: true; promptActor?: true } | undefined
+  readyAnswer: { folder: string; carry: true; promptActor?: true; account?: true } | undefined
   answered(move: string, answer: MoveAnswer): MoveAnswer {
     const first = this.answers.get(move) ?? answer
     this.answers.set(move, first)
@@ -669,6 +669,31 @@ try {
     const again = await s.moves.move(s.conversation, id, { why: "asked" })
     assert.deepEqual(again, outcome, "asked again, the same, nothing paused or sent twice")
     assert.equal(s.gateway.calls.filter((call) => call.channel === "mako:live-continue-turn").length, 1)
+  }
+
+  // A Thread pinned to one of the harness's accounts goes on that account in the cloud: its start there names it, which
+  // is the pin Mako Cloud keeps, and what the machine asks for by name. One that isn't pinned names none.
+  {
+    const pinning = (base: CloudMovesOptions): CloudMovesOptions => ({ ...base, live: { ...base.live, pinnedAccount: (_conversationId, harness) => (harness === "codex" ? "work" : undefined) } })
+    const pinned = setup("pinned-account", { make: pinning })
+    pinned.gateway.readyAnswer = { folder: pinned.checkout, carry: true, promptActor: true, account: true }
+    const outcome = await pinned.moves.move(pinned.conversation, move(), { why: "asked" })
+    assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
+    const start = pinned.gateway.calls.find((call) => call.channel === "mako:live-start")
+    const StartOptions = z.object({ account: z.string().optional() }).loose()
+    assert.equal(StartOptions.parse(ArgsSchema.parse(start?.args)[2]).account, "work", "the move's start names the account the session is pinned to")
+    const Arrival = z.object({ sessions: z.array(z.object({ open: StartOptions.optional() }).loose()) }).loose()
+    const arrive = pinned.gateway.calls.find((call) => call.channel === "mako:move-arrive")
+    assert.equal(Arrival.parse(ArgsSchema.parse(arrive?.args)[0]).sessions[0]?.open?.account, "work", "and so does its open there, on a machine that takes one")
+    const older = setup("pinned-account-older", { make: pinning })
+    older.gateway.readyAnswer = { folder: older.checkout, carry: true, promptActor: true }
+    assert.equal((await older.moves.move(older.conversation, move(), { why: "asked" })).kind, "moved")
+    const olderArrive = older.gateway.calls.find((call) => call.channel === "mako:move-arrive")
+    assert.equal("account" in (Arrival.parse(ArgsSchema.parse(olderArrive?.args)[0]).sessions[0]?.open ?? {}), false, "never to a machine whose open refuses what it doesn't know")
+    const plain = setup("unpinned-account")
+    assert.equal((await plain.moves.move(plain.conversation, move(), { why: "asked" })).kind, "moved")
+    const unpinned = plain.gateway.calls.find((call) => call.channel === "mako:live-start")
+    assert.equal("account" in StartOptions.parse(ArgsSchema.parse(unpinned?.args)[2]), false, "an unpinned one names none")
   }
 
   // A turn wait the Thread's agent armed ends with the move, and its agent hears so there: named among what the handoff

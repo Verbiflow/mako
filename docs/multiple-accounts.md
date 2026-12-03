@@ -208,6 +208,16 @@ beside the one per harness, so older Macs and machines read what they did:
    "work's Claude Code sign-in is on your Mac, which isn't reachable now". The held work goes on by itself once the
    sign-in is installed (`signInsRenewed`).
 
+**Only what the Thread is pinned to.** Mako Cloud keeps each cloud Thread's pin per harness from the person's own calls:
+a device's start of a conversation on an account (`mako:live-start`'s `account`), a move's start there (a Mac's move
+names the account each session is pinned to), and the person's switch (`mako:agents-switch-account`,
+`mako:live-transfer`). Nothing the machine says sets it. A machine is given a named account's sign-in only when its
+Thread is pinned to exactly that harness and account; any other ask is answered as missing, the same whether the account
+exists or not, is never passed on to the devices, and is logged and kept as an `account-refused` event. A Mac sends an
+account's sign-in only while a cloud Thread of the person's is pinned to it (the listing's `pinned`), whatever a machine
+asks, and takes it back once none is. Each account sign-in saved, deleted, given to a machine (which machine, which
+Thread) or refused is an event in the account's sign-in events, never with a value.
+
 The person's click on a cloud Thread is therefore the same `continueOn` as on the Mac. Its launch asks for the
 account, and the account arrives within a read of the Mac hearing the ask.
 

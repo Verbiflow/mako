@@ -92,7 +92,7 @@ function named<Value>(what: string, work: Promise<Value>): Promise<Value> {
  * What a machine answers when it's ready for a move: `carry`, that it takes one (`MoveCarry`). `runtimes`: the build of
  * each harness an older machine chose for the Thread, accepted from an older machine, read by nothing.
  */
-const ReadyAnswerSchema = z.object({ folder: z.string(), carry: z.boolean().optional(), promptActor: z.boolean().optional(), runtimes: z.record(z.string(), z.unknown()).optional() }).loose()
+const ReadyAnswerSchema = z.object({ folder: z.string(), carry: z.boolean().optional(), promptActor: z.boolean().optional(), account: z.boolean().optional(), runtimes: z.record(z.string(), z.unknown()).optional() }).loose()
 
 /**
  * How long a move waits on the file system's history before Git reads the checkout instead, as a turn's checkpoint
@@ -177,6 +177,11 @@ const PlanSessionSchema = z.object({
   cwd: z.string().optional(),
   modeId: z.string().optional(),
   tuning: SessionSettingsSchema.optional(),
+  /**
+   * The account its binding is pinned to (`work`), which it runs on in the cloud too: its start there names it, so the
+   * machine asks for that account's sign-in and Mako Cloud keeps the pin the person's device sent.
+   */
+  account: z.string().optional(),
   /** What the last send pushed of its records, each unit at its head: what the machine must hold before it writes them. */
   holdings: RecordHoldingsSchema.optional(),
 })
@@ -229,6 +234,8 @@ export const MovePlanSchema = z.lazy(() => z.object({
   takesCarry: z.boolean().optional(),
   /** Whether the machine's `mako:live-prompt` takes Mako's actor, as its `mako:move-ready` answered: Mako's own note goes only to one that does. */
   takesPromptActor: z.boolean().optional(),
+  /** Whether a session's open on the machine takes the account it's pinned to, as its `mako:move-ready` answered. */
+  takesAccount: z.boolean().optional(),
   handoff: HandoffSchema.optional(),
   /** A move that pauses running turns to take them along (`ThreadHandOff`), and what it paused. */
   handingOff: z.object({
@@ -376,6 +383,8 @@ export type CloudMovesOptions = {
     waitsDeparting?(conversationId: string, since: number): string[]
     /** The move didn't go: the waits it ended (`waitsDeparting`, since `since`) are armed again here. */
     waitsStayed?(conversationId: string, since: number): void
+    /** The account the conversation's binding on `harness` is pinned to, if it is (`LiveConversations.pinnedAccount`). */
+    pinnedAccount?(conversationId: string, harness: string): string | undefined
   }
   /** The settings and access a native session last ran with, as this Mac remembers them. */
   remembered(harness: string, nativeId: string): { modeId?: string; settings?: SessionSettings } | null | undefined
@@ -880,6 +889,8 @@ export class CloudMoves {
       const modeId = remembered?.modeId ?? session.currentMode ?? undefined
       if (modeId) planned.modeId = modeId
       if (remembered?.settings) planned.tuning = remembered.settings
+      const account = this.#options.live.pinnedAccount?.(conversation, harness)
+      if (account) planned.account = account
       sessions.push(planned)
     }
     if (!sessions.length) throw new Error("This Thread has no sessions to move.")
@@ -1017,6 +1028,7 @@ export class CloudMoves {
         const ready = ReadyAnswerSchema.safeParse(decodeRuntimeValue(answer)).data
         plan.takesCarry = ready?.carry === true
         plan.takesPromptActor = ready?.promptActor === true
+        plan.takesAccount = ready?.account === true
         plan.timings.ready = Date.now() - plan.began
       })),
     ])
@@ -1119,9 +1131,10 @@ export class CloudMoves {
     const deviceId = await account.deviceId()
     if (!deviceId) throw new Error(localWords("This Mac isn't signed in to Mako."))
     const calls: Array<{ channel: string; args: unknown[]; key: string }> = []
-    const sessions = plan.sessions.map(({ harness, nativeId, holdings, conversationId, cwd, modeId, tuning }) => ({
+    // A session pinned to an account opens on it there, so its first launch asks for that account's sign-in by name.
+    const sessions = plan.sessions.map(({ harness, nativeId, holdings, conversationId, cwd, modeId, tuning, account }) => ({
       harness, nativeId, ...holdings && { holdings },
-      open: { conversationId, ...cwd !== undefined && { cwd }, ...modeId !== undefined && { modeId }, ...tuning !== undefined && { tuning } },
+      open: { conversationId, ...cwd !== undefined && { cwd }, ...modeId !== undefined && { modeId }, ...tuning !== undefined && { tuning }, ...account !== undefined && plan.takesAccount && { account } },
     }))
     // With the handoff: the machine's store files the Thread under the same IDs as this Mac's. With the carry, to a
     // machine that takes one: the Thread's other repositories, its files outside its folder and its file history.
@@ -1131,6 +1144,7 @@ export class CloudMoves {
       const options: LiveStartOptions = { conversationId: session.conversationId, resume: session.nativeId }
       if (session.modeId) options.modeId = session.modeId
       if (session.tuning) options.tuning = session.tuning
+      if (session.account) options.account = session.account
       calls.push({ channel: "mako:live-start", args: [session.harness, session.cwd ?? plan.folder, options], key: `start\0${session.conversationId}` })
     }
     // A wait the Thread's agent armed ends here; its agent hears so there, to arm it again: named among what the
