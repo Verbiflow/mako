@@ -1,4 +1,4 @@
-import { controlVideoCodec, decodeControlVideo, type ControlVideoPacket } from "@mako/control-runtime/contracts"
+import { controlVideoCodec, decodeControlVideo, type ControlVideoPacket } from "@mako/control-runtime/preview-contracts"
 
 export interface ControlVideoStats {
   decoded: number

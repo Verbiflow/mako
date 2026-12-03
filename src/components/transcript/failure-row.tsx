@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils"
 import { acp, acpStore } from "@/state/acp"
 import { useAcpConversation } from "@/state/acp-state"
 import { continueTurn, holdUntil, sendTo } from "@/state/acp-queue"
+import { continueWithHistory } from "@/state/history-handover"
 import { failureKey, noteFailureVisible } from "@/state/failure-visibility"
 import { remindAtReset, useLimitReset } from "@/state/limit-reset"
 import { recoveryLabel, requestRecovery, type RecoveryAction } from "@/state/request-recovery"
@@ -161,7 +162,7 @@ export function FailureRow({ conversationId, request, quoted = false, compact = 
         : action.kind === "resend" ? await sendTo(conversationId, request.text, request.attachments)
         : action.kind === "resume-at" ? await holdUntil(conversationId, request.id, action.at)
           : action.kind === "fresh" ? await acp.recoverFresh(conversationId, request.id)
-          : action.kind === "history" ? await acp.continueWithHistory(conversationId, request.id)
+          : action.kind === "history" ? await continueWithHistory(conversationId, request.id)
             : await compactAndRetry(conversationId, request)
     setBusy(null)
     if (settled) setDone(action.kind)

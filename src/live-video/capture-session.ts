@@ -2,7 +2,7 @@
  * One capture's frames encoded as they come, for the desktop's live video page (`page.ts`) and the machine browser's
  * capture extension (`machine-capture.ts`): a `MediaStreamTrack` in, `ControlVideoPacket`s out.
  */
-import { CONTROL_VIDEO_SIZE_LIMIT, encodeControlVideo } from "@mako/control-runtime/contracts"
+import { CONTROL_VIDEO_SIZE_LIMIT, encodeControlVideo } from "@mako/control-runtime/preview-contracts"
 import type { LiveVideoPageEvent } from "@mako/host/contracts/live-video"
 import { browserCodecs, LiveVideoEncoder, type LiveFrameTag, type LiveVideoEncoderEvents } from "@/lib/live-video-encoder"
 import { ChangeGate, gpuSampler } from "@/lib/live-video-gate"
