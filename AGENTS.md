@@ -1693,7 +1693,12 @@ notification; reads are recorded in the capture (`{ transcript }`) for
 is never an event. An ACP agent that announces a turn while another runs
 either says it `wakes` on it (Grok's `will_wake`: the turn opens after the
 running one) or declares `midTurn: "marker"` (Devin writes it into the
-running turn). A command's output is read only from the task's own
+running turn). An agent that announces nothing of a turn it starts
+itself, nor its end, but keeps both in its store declares `stored` (agy:
+`antigravityOwnTurns`): output while no turn runs waits, in wire order, for
+the store to name the run it came from, and a run its own message opened
+(a standing schedule firing, its restart) is a turn that ends, its spend
+counted, when the store writes that run's row. A command's output is read only from the task's own
 file under the harness's own folder (`claudeTaskOutput`,
 `cursorTerminalEnd`), at most its last 8 KB, and what was read is kept in
 `~/.mako/archive/outputs.sqlite` (`KeptOutputs`: keyed by harness, session

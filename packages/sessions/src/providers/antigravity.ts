@@ -14,6 +14,7 @@ import type { NativeStores } from "../read-only-sqlite.js"
 import { compactionEvent, isModelStallPrompt, modelStalledEvent, retriesEvent, TURN_FAILED, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
 import type { NativeFile, SessionProvider } from "./types.js"
 import { CHILD_LIMIT, type ChildTranscript } from "../children.js"
+import { backgroundCommandTurn, causeBody, subagentTurn, type ProviderTurnCause } from "../provider-turn.js"
 
 const idFile = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.db$/i
 export const AGY_KEY_DATA = "mako-antigravity-key"
@@ -224,6 +225,21 @@ export function agyStepEntries(idx: number, kind: number, payload: Uint8Array | 
 
 function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn: AgyTurn): Entry[] {
   const id = `agy-step-${idx}`
+  // A run of agy's that opens on its own message, after one before it, is a turn it started itself, drawn where a prompt
+  // would stand, as Mako draws it live once the store shows it (`antigravityOwnTurns`). Only one no prompt held open:
+  // agy answers a prompt only once the work it started that isn't a daemon has woken its model (a subagent, a timer, a
+  // command gone to the background), so a run on that is the prompt's turn, as it streamed. One on its own restart, or
+  // on a daemon task (a standing schedule firing, a daemon command ending) came after its prompt was answered.
+  const execution = payload ? agyStepExecution(payload) : undefined
+  const opens = execution !== undefined && turn.execution !== undefined && execution !== turn.execution
+  if (execution) turn.execution = execution
+  if (opens && kind === AGY_STEP.systemMessage) {
+    const opened = agyOwnMessage(payload)
+    if (opened && (opened.restarted || turn.daemons?.has(opened.sender))) {
+      turn.prompt = id
+      return [{ type: "provider-turn", id, ...opened.turn }]
+    }
+  }
   // A compaction's summary call is its checkpoint step's; the step itself is the model's context, drawn as nothing.
   if (kind === AGY_STEP.checkpoint && payload) try { spend(turn, payload) } catch { /* A step it can't read spent nothing it knows of. */ }
   // The checkpoint is where the conversation goes on from a compaction: drawn as the compaction, as Mako draws it live
@@ -285,6 +301,9 @@ function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn
     const endedAt = instantAt(messageAt(metadata, 8))
     const status = STEP_STATUS.get(numberAt(step, 4))
     const input = wordsAt(call, 3)
+    // A task the call started (148: its id, 1), kept when it runs as a daemon, past its turn.
+    const task = wordsAt(messageAt(step, 148), 1)
+    if (task && parsedJson(DaemonCall, input)) (turn.daemons ??= new Set()).add(task)
     // The live checklist draws as the plan it sends, as it did live (`ANTIGRAVITY_ACP_HOOKS`).
     if (name === "update_steps") {
       const steps = parsedJson(AgySteps, input)?.steps
@@ -337,6 +356,68 @@ export interface AgyTurn {
   spent?: { model?: string; usage: TurnUsage }
   /** agy's `/compact` was the last thing sent: the checkpoint after it is the person's compaction. */
   compacting?: boolean
+  /** The run (`agyStepExecution`) the last step was written in. */
+  execution?: string
+  /** The tasks calls started as daemons (`IsDaemon`): a standing schedule, a command that outlives its turn. */
+  daemons?: Set<string>
+}
+
+const DaemonCall = z.object({ IsDaemon: z.literal(true) }).loose()
+
+/**
+ * The run of agy's a step was written in: its metadata's (5) execution id (12). Every step from one prompt, or from one
+ * message agy gives its model by itself, to the model's last reply shares it (agy 1.5.22).
+ */
+export function agyStepExecution(payload: Uint8Array): string | undefined {
+  try { return textAt(messageAt(messageFields(payload), 5), 12) || undefined } catch { return undefined }
+}
+
+/** The same where a message keeps it whole: a step's `metadata` column (12), or a run's row of `executor_metadata` (9). */
+export function agyExecutionId(message: Uint8Array, field: 9 | 12 = 12): string | undefined {
+  try { return textAt(messageFields(message), field) || undefined } catch { return undefined }
+}
+
+const SUBAGENT_IDLE = /^Subagent (\S+) has gone idle\. This was the subagent's most recent response: ([\s\S]*)$/
+const TASK_FINISHED = /^Task id "[^"]+" finished with result:\n([\s\S]*)$/
+const COMMAND_EXITED = /^Command exited with code (-?\d+)\./m
+const COMMAND_OUTPUT = /\n\nCommand output:\n([\s\S]*?)(?:\n\nLog: \S+\s*)?$/
+const RESTARTED = /^\[Notice\][^\n]*\bstopped due to server restart\b/
+
+/**
+ * Why agy ran its model by itself: the message a system step (101) gives it, which opens a run no prompt started
+ * (agy 1.5.22 keeps it in field 114: a title (2, 1), a kind (3) and the message (4, 4)):
+ * - a subagent gone idle, with its last answer;
+ * - a background command's task finishing, with its exit and output;
+ * - a schedule firing: a cron (`Cron trigger #n`, standing, so progress) or a timer (finished), its prompt the body;
+ * - its own restart, after which the conversation's background tasks were stopped (`antigravityResume`).
+ * Anything else it says opens a turn under its title, its words the body. `sender` is who sent it (`system`, or the
+ * task that fired: `<conversation>/task-<n>`, the id the call that started the task keeps in its step's 148).
+ */
+export function agyOwnMessage(payload: Uint8Array | null): { turn: ProviderTurnCause; sender: string; restarted: boolean } | undefined {
+  if (!payload) return undefined
+  try {
+    const message = messageAt(messageFields(payload), 114)
+    const said = wordsAt(messageAt(message, 4), 4).trim()
+    const title = wordsAt(messageAt(message, 2), 1).trim()
+    if (!said && !title) return undefined
+    const sender = wordsAt(messageAt(message, 4), 3)
+    const turn = (cause: ProviderTurnCause, restarted = false) => ({ turn: cause, sender, restarted })
+    const subagent = SUBAGENT_IDLE.exec(said)
+    if (subagent) return turn(subagentTurn({ id: subagent[1]!, state: "completed", result: subagent[2] }))
+    if (RESTARTED.test(said)) return turn({ reason: said.replace(/^\[Notice\]\s*/, "").split(/(?<=\.)\s/)[0]!, cause: { kind: "command", outcome: "stopped" }, body: said }, true)
+    const task = wordsAt(message, 3) === "task_notification"
+    const finished = task ? TASK_FINISHED.exec(said)?.[1] : undefined
+    if (finished !== undefined) {
+      const exit = COMMAND_EXITED.exec(finished)?.[1]
+      return turn(backgroundCommandTurn({ ...title && { description: title }, ...exit !== undefined && { exitCode: Number(exit) }, output: COMMAND_OUTPUT.exec(finished)?.[1] ?? "" }))
+    }
+    const standing = task && (/\bCron trigger #\d+/.test(title) || /\(iteration \d+\)$/.test(said))
+    const name = title || said.split("\n")[0]!.slice(0, 200)
+    const body = causeBody(said)
+    return turn({ reason: name, cause: { kind: "task", outcome: standing ? "progress" : "finished", name }, ...body && { body } })
+  } catch {
+    return undefined
+  }
 }
 
 /** Adds what a step's model calls spent (its metadata's usage and each retry's, `agyStoredCalls`, each call once) to what the next reply entry carries. */
@@ -435,7 +516,7 @@ function agyWords(text: string): string {
 }
 
 /** What agy keeps as the failed attempt of a model request its client cancelled. */
-const AGY_CANCELED = "context canceled by user"
+export const AGY_CANCELED = "context canceled by user"
 
 /**
  * agy keeps a step for every failed attempt of a model request it tries again: one marker says them all, "Recovered

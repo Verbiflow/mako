@@ -18,7 +18,7 @@ import type { NativeAgentObservation } from "../../contracts/native-agents.js"
  *   that turn, so it is the turn's work: `session/cancel` during it answers the prompt `cancelled` and ends it.
  * - A `schedule` with a `CronExpression` and `IsDaemon` returns at once and the turn ends, its call `in_progress`; each
  *   time it fires agy runs its model on the `Prompt` by itself (at 55 s and 115 s for `* * * * *`), and the call
- *   completes with its last firing. `session/cancel` with no turn running completed the call and it never fired;
+ *   completes with its last firing. Each firing is a turn of agy's own, which only its store says (`antigravityOwnTurns`). `session/cancel` with no turn running completed the call and it never fired;
  *   `session/close` ended it too. A timer (`DurationSeconds`) holds its turn open until it fires, and wakes the model in
  *   that turn; a cancel during it ends both.
  * - `run_workflow` holds its turn open until its script ends, then wakes the model in that turn. A cancel ends the

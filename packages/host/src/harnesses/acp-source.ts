@@ -275,8 +275,9 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
   stallRecovery?: AcpStallRecovery
   /**
    * Turns the agent starts on its own. Declared only by an agent that reports
-   * when such a turn ends: without that, a turn opened on unprompted output
-   * could never settle, so its output stays with the previous turn.
+   * when such a turn ends, over ACP or in its store (`stored`): without that, a
+   * turn opened on unprompted output could never settle, so its output stays
+   * with the previous turn.
    */
   providerTurns?(): AcpProviderTurnObserver
   /**
@@ -574,6 +575,33 @@ export interface AcpProviderTurnObserver {
    * Absent: it draws nothing, unless the cause says the agent `wakes` on it.
    */
   midTurn?: "marker"
+  /**
+   * For an agent that says nothing over ACP of a turn it starts itself but its output, nor of its end, and keeps both
+   * in a store the host reads (agy, `antigravityOwnTurns`). Output that comes while no turn runs and none was
+   * announced waits for the store to say which run it came from: one the agent started itself opens a turn with its
+   * cause, which ends when the store says that run did, with what it spent.
+   */
+  stored?: AcpStoredTurns
+}
+
+/** A store's account of the turns an agent starts itself (`AcpProviderTurnObserver.stored`). */
+export interface AcpStoredTurns {
+  /** The session opened, its store where `locate` says: what it holds now was there before. */
+  opened(locate: () => string | undefined): void
+  /** Output came while no turn runs and none was announced: the cause of the run of the agent's own it belongs to, or none. */
+  unannounced(): Promise<ProviderTurnCause | undefined>
+  /** Follows the run the last cause opened, calling `ended` once the store says it ended; returns what stops following. */
+  watch(ended: (end: AcpStoredTurnEnd) => void): () => void
+}
+
+/** How a run of the agent's own ended, as its store says. */
+export interface AcpStoredTurnEnd {
+  /** A cancel (Stop) ended it. */
+  interrupted: boolean
+  /** The error that ended it. */
+  failure?: string
+  /** What its model calls spent, which no prompt reply counted. */
+  spent: TokenCounts[]
 }
 
 /** The marker a cause reported while a turn runs draws in that turn, for an agent whose `midTurn` is `marker`. */
