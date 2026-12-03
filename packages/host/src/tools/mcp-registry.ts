@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises"
 import { z } from "zod"
 import { cliListingCache, type CliListingCache } from "./mcp-cli-cache.js"
 import { mcpListingStore } from "./mcp-listing-store.js"
+import type { McpList } from "./mcp-list.js"
 import type { McpReadFormat, ProviderMcpSource } from "./mcp-source.js"
 import type { ToolHarnesses } from "./harnesses.js"
 import { environmentForExecutable, findExecutable } from "../base/executable.js"
@@ -464,9 +465,10 @@ export interface McpRegistry {
  * waiting, which a listing read again only for its age waits for. With `kept.listings` (`mcpListingsPath`) they are
  * kept in that file too, so a host's first start finds what the last host read; without it, in memory alone.
  * `kept.repository` names the repository a folder is a checkout of (Git's common directory): with it, a folder never
- * listed borrows another checkout's listing for the harnesses a start doesn't wait for.
+ * listed borrows another checkout's listing for the harnesses a start doesn't wait for. `kept.list` is Mako's own
+ * list, whose servers every harness gets.
  */
-export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>, kept: { listings?: string; repository?: (folder: string) => string } = {}): McpRegistry {
+export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>, kept: { listings?: string; repository?: (folder: string) => string; list?: Pick<McpList, "definitions"> } = {}): McpRegistry {
   const cliListings = cliListingCache<string>({ refreshAfterMs: 5 * 60_000, limit: 64, idle, ...kept.listings !== undefined && { store: mcpListingStore(kept.listings) } })
   /** Each folder's repository as last read: a kept listing's folder is asked about on every start in a new one. */
   const repositories = new Map<string, string>()
@@ -504,7 +506,7 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
     const routes = await Promise.all(
       harnesses.mcpSources.list().map((source) => route(source.provider, cwd))
     )
-    const [available, groups] = await Promise.all([
+    const [available, groups, listed] = await Promise.all([
       Promise.all(
         routes.map((entry) =>
           entry.command ? canExecute(entry.command, entry.env) : false
@@ -519,8 +521,9 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
           ...(await readCliDefinitions(cliListings, entry, starting !== undefined && entry.provider !== starting ? { sameRepository } : undefined)),
         ])
       ),
+      kept.list?.definitions() ?? [],
     ])
-    const servers = mergeMcpDefinitions(groups.flat())
+    const servers = mergeMcpDefinitions([...groups.flat(), ...listed])
     await Promise.all(
       servers.map(async (server) => {
         if (server.transport === "stdio" && server.command) {
@@ -547,16 +550,6 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
   }
 
   return { discover, route }
-}
-
-export function projectPortableDefinitions(
-  snapshot: McpRegistrySnapshot,
-  provider: McpProvider,
-  transports: readonly McpTransport[]
-): McpServerDefinition[] {
-  return projectedMcpServers(snapshot, provider, transports)
-    .filter((server) => !server.origins.some((origin) => origin.provider === "mako"))
-    .map(safeDefinition)
 }
 
 export function projectRuntimeDefinitions(

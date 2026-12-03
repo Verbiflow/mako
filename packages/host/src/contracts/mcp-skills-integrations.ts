@@ -134,7 +134,7 @@ export interface Capabilities {
 /** Open provider id; MCP-capable harnesses register at host composition. */
 export type McpProvider = string & {}
 export type McpTransport = "stdio" | "http" | "sse"
-export type McpScope = "user" | "workspace" | "effective" | "managed"
+export type McpScope = "user" | "workspace" | "effective"
 
 export interface McpRegistryProviderStatus {
   id: McpProvider
@@ -172,8 +172,19 @@ export interface McpServerRecord extends McpServerDefinition {
   conflict?: "name" | "drift"
   availability?: "available" | "unavailable" | "unknown"
   detail?: string
-  managed?: boolean
 }
+
+/** A server on Mako's own list (`tools/mcp-list.ts`), which every harness gets: no secret, only what starts or reaches it. */
+export type McpListServer = { name: string; enabled: boolean } & (
+  | { transport: "stdio"; command: string; args: string[] }
+  | { transport: "http" | "sse"; url: string }
+)
+
+/** What Settings asks of Mako's list: add or replace one (`replaces` renames), switch one, remove one. */
+export type McpListChange =
+  | { action: "put"; server: McpListServer; replaces?: string }
+  | { action: "enable"; name: string; enabled: boolean }
+  | { action: "remove"; name: string }
 
 export interface McpRegistrySnapshot {
   cwd: string

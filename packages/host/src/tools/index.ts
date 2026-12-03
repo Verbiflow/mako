@@ -3,6 +3,8 @@ import { AuthoringFiles } from "./authoring-files.js"
 import type { MethodTable } from "../base/methods.js"
 import { deletePlugin, listPlugins, pluginsDir, watchPlugins, writePlugin, type PluginWatch, type PluginWatchPort } from "./plugins.js"
 import { mcpRegistry, type McpRegistry } from "./mcp-registry.js"
+import type { McpListChange } from "../contracts/mcp-skills-integrations.js"
+import { McpList, mcpListPath } from "./mcp-list.js"
 import { mcpListingsPath } from "./mcp-listing-store.js"
 import { integrationCatalog } from "./integrations.js"
 import { mcpSync, type McpSync } from "./mcp-sync.js"
@@ -38,6 +40,8 @@ export { migrateRetiredMakoMcpFile, removeRetiredMakoMcp } from "./retired-mcp.j
 export interface Tools {
   mcp: McpRegistry
   mcpSync: McpSync
+  /** Mako's own MCP servers, which every harness gets; absent without a user root to keep them in. */
+  mcpList?: McpList
   skills: SkillRegistry
   skillSync: SkillSync
   authoring: NativeAuthoring
@@ -54,12 +58,14 @@ export function authoringBackups(dataRoot: string): string {
  * `repository` names the repository a folder is a checkout of, for a new worktree to borrow another's listing.
  */
 export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () => Promise<void>, userRoot?: string, repository?: (folder: string) => string): Tools {
-  const mcp = mcpRegistry(harnesses, idle, { ...userRoot !== undefined && { listings: mcpListingsPath(userRoot) }, ...repository && { repository } })
+  const mcpList = userRoot === undefined ? undefined : new McpList(mcpListPath(userRoot))
+  const mcp = mcpRegistry(harnesses, idle, { ...userRoot !== undefined && { listings: mcpListingsPath(userRoot) }, ...repository && { repository }, ...mcpList && { list: mcpList } })
   const skills = skillRegistry(harnesses)
   // One writer, so a sync and an edit of the same file in this process queue behind each other.
   const files = new AuthoringFiles(authoringBackups(dataRoot))
   return {
     mcp,
+    ...mcpList && { mcpList },
     mcpSync: mcpSync(harnesses, mcp, files),
     skills,
     skillSync: skillSync(harnesses, skills),
@@ -121,6 +127,13 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
         opened.computerPermissions(),
       ])
       return integrationCatalog(snapshot, permissions, github.authenticated, opened.browser.status(), driver)
+    })
+  )
+  methods.handle("mako:mcp-list-change", (change: McpListChange) =>
+    workspace().then(async (cwd) => {
+      if (!tools.mcpList) throw new Error("This host keeps no MCP servers of its own.")
+      await tools.mcpList.change(change)
+      return mcp.discover(cwd)
     })
   )
   methods.handle("mako:mcp-sync-preview", (serverId: string, target: McpSyncTarget) =>

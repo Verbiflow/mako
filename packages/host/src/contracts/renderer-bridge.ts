@@ -118,7 +118,7 @@ import type { AutomationDraft, AutomationHook, AutomationProjectReading, Automat
 import type { Entry, ModelInfo, SessionState, SessionSummary, Thread, ThreadContextOptions, ThreadFileContext, ThreadPage, ThreadRef, ThreadRunState, ThinkingLevel } from "./conversation-session.js"
 import type { StorageBudgetSettings, StorageReport } from "./storage.js"
 import type { BootPayload, ExternalThreadActivity, HostEvent, TabSnapshot } from "./host-events-boot.js"
-import type { Capabilities, IntegrationCatalogSnapshot, MakoComputerPermissions, McpRegistrySnapshot, McpSyncPreview, McpSyncTarget, SkillReference, SkillRegistrySnapshot, SkillSyncPreview, SkillSyncTarget } from "./mcp-skills-integrations.js"
+import type { Capabilities, IntegrationCatalogSnapshot, MakoComputerPermissions, McpListChange, McpRegistrySnapshot, McpSyncPreview, McpSyncTarget, SkillReference, SkillRegistrySnapshot, SkillSyncPreview, SkillSyncTarget } from "./mcp-skills-integrations.js"
 import type { ContinuationPlan, ContinuationResolution } from "./thread-continuation.js"
 import type { RestorePlan } from "./restore-plan.js"
 import type { UnreadReport } from "./unread-records.js"
@@ -935,6 +935,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     previewNativeAuthoring: (target: AuthoringTarget, change: AuthoringChange) => invokeTrustedHost<AuthoringPlan>("mako:native-authoring-preview", target, change),
     applyNativeAuthoring: (target: AuthoringTarget, change: AuthoringChange, revision: string | null) =>
       invokeTrustedHost<AuthoringApplied>("mako:native-authoring-apply", target, change, revision),
+    /** Adds, replaces, switches or removes a server on Mako's own list, which every harness gets; answers the servers again. */
+    changeMcpList: (change: McpListChange) =>
+      invokeTrustedHost<McpRegistrySnapshot>("mako:mcp-list-change", change),
     previewMcpSync: (serverId: string, target: McpSyncTarget) =>
       invokeTrustedHost<McpSyncPreview>(
         "mako:mcp-sync-preview",

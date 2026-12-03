@@ -3542,6 +3542,16 @@ state read-only, destructive, idempotent, and open-world behavior. Provider
 OAuth remains provider-owned. Never send secret values over IPC, logs, tests,
 or registry snapshots.
 
+Mako keeps a list of its own (`tools/mcp-list.ts`, `<userRoot>/mcp-servers.json`,
+Settings › Integrations › MCP servers › Every harness): a server added there is
+origin provider `mako` in the registry and every harness's launch gets it
+through the same projection as another harness's portable server
+(`projectedMcpServers`), without any harness's file being written. A harness
+whose own file holds the same server loads its own; a name defined two ways is
+a conflict, projected nowhere. The list holds no secret (a server whose
+arguments or URL carry one is refused) and is read once per host, so a launch
+reads nothing more for it. `npm run test:mcp` (`test-mcp-list.ts`) holds it.
+
 Each harness's own hooks, commands and MCP servers are read and edited where
 the harness reads them, from its definition's `hooks`, `commands` and
 `mcpEditing` families (`packages/host/src/harnesses/<harness>/authoring.ts`),
@@ -4679,7 +4689,7 @@ same reach predicate the host projects into a launch,
 `packages/host/src/contracts/mcp-reach.ts`), and `#` names a numbered thing,
 any of the repository's pull requests (`usePullRequestSearch`). `$name` is
 how drafts before October 12 spelled a skill; it still reads and nothing
-offers it. Mako's managed servers wear the fin. A `/word` no skill answers
+offers it. Servers on Mako's own list wear the fin. A `/word` no skill answers
 to is a word (`/tmp` stays a path), and a slash inside a word starts
 nothing. Sentence punctuation after a token stays prose.
 `scripts/test-composer-capabilities.ts` covers the tokens, reach and

@@ -1,7 +1,7 @@
 import {
   MAKO_COMPUTER_SERVER,
   MAKO_THREAD_SERVER,
-  isMakoManagedServer,
+  onMakoList,
   reachableMcpServers,
 } from "@mako/host/contracts/mcp-reach"
 import {
@@ -34,7 +34,7 @@ export interface CapabilityItem {
   kind: CapabilityKind
   name: string
   description: string
-  /** Mako ships it; it wears the fin instead of a generic glyph. */
+  /** Mako gives it to every harness (a server on Mako's own list); it wears the fin instead of a generic glyph. */
   builtIn: boolean
   /** Short provenance, shown only when it says something the name does not. */
   badge?: string
@@ -163,7 +163,6 @@ function serverBadge(
   server: McpServerRecord,
   harness: string
 ): string | undefined {
-  if (isMakoManagedServer(server)) return "built in"
   const own = server.origins.filter((origin) => origin.provider === harness)
   if (own.some((origin) => origin.scope === "workspace")) return "project"
   return undefined
@@ -174,7 +173,7 @@ function serverSource(
   server: McpServerRecord,
   harness: string
 ): string | undefined {
-  if (isMakoManagedServer(server)) return undefined
+  if (onMakoList(server)) return undefined
   if (server.origins.some((origin) => origin.provider === harness)) return undefined
   return server.origins[0]?.provider
 }
@@ -191,7 +190,7 @@ export function mcpItems(
         kind: "mcp",
         name: server.name,
         description: serverDescription(server),
-        builtIn: isMakoManagedServer(server),
+        builtIn: onMakoList(server),
       }
       const badge = serverBadge(server, harness)
       if (badge) item.badge = badge
@@ -201,8 +200,7 @@ export function mcpItems(
       items.push(item)
     }
   }
-  // Mako's own servers lead: they are the ones a user new to the menu is
-  // least likely to know are there.
+  // Mako's own servers lead: every harness has them.
   return items.sort(
     (left, right) =>
       Number(right.builtIn) - Number(left.builtIn) ||

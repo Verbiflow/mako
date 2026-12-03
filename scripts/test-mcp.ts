@@ -582,14 +582,13 @@ function testIntegrationCatalog(): void {
         origins: [
           {
             provider: "mako",
-            account: "local",
-            scope: "managed",
+            account: "mako",
+            scope: "user",
             provenance: "fixture",
           },
         ],
         portable: true,
         availability: "available",
-        managed: true,
       },
     ],
   }
