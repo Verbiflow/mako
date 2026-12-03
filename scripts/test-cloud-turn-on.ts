@@ -314,6 +314,8 @@ test("the line's read of the sign-ins is the last check, never a new one: no sto
     disconnect: async () => void calls.push("disconnect"),
     join: async () => null,
     takeKey: async () => null,
+    putAccount: async () => assert.fail("no machine asks for an account"),
+    removeAccount: async () => {},
   }
   const registry = new ProviderRegistry<ProviderAccountCapability>()
   const make = () => new CloudSignInSync({ accounts: new HarnessAccounts(registry, new AccountRoot(join(dataRoot, "user"))), capabilities: registry, store, dataRoot, onChange: () => {} })

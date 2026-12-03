@@ -350,6 +350,8 @@ else process.exit(1);
       return { harness, label: kept.label, token: kept.token!, expiresAt: kept.expiresAt, payload: kept.payload }
     },
     takeKey: async () => null,
+    putAccount: async () => assert.fail("no machine asks for an account"),
+    removeAccount: async () => {},
     put: async (signIn: CloudSignIn) => {
       for (const secret of REFRESH) assert.ok(!JSON.stringify(signIn).includes(secret), "a key sent as it is carries no refresh token")
       calls.push(`put ${signIn.harness}`)

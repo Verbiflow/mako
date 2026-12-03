@@ -83,6 +83,10 @@ import {
   CloudShareOutcomeSchema,
   CloudSharedChainSchema,
   CloudSignInListingSchema,
+  CloudAccountListingSchema,
+  CloudWantedAccountSchema,
+  type CloudAccountListing,
+  type CloudWantedAccount,
   type CloudKeptSignIn,
   type CloudShareOutcome,
   type CloudSharedChain,
@@ -1036,9 +1040,13 @@ export class CloudAccounts {
   }
 
   /** The sign-ins the account's store holds, and those the cloud keeps by itself, without their values. */
-  async signIns(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number }> {
-    // `revision`: from a cloud that says each change to them on the account's stream (`sign-ins-changed`).
-    const ListedSchema = z.object({ signIns: z.array(CloudSignInListingSchema), kept: z.array(CloudKeptSignInSchema).default([]), revision: z.number().int().nonnegative().optional() })
+  async signIns(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[] }> {
+    // `revision`: from a cloud that says each change to them on the account's stream (`sign-ins-changed`). `accounts`
+    // and `wanted`: from a cloud that keeps a device's other accounts for the machines whose Thread is pinned to one.
+    const ListedSchema = z.object({
+      signIns: z.array(CloudSignInListingSchema), kept: z.array(CloudKeptSignInSchema).default([]), revision: z.number().int().nonnegative().optional(),
+      accounts: z.array(CloudAccountListingSchema).optional().catch(undefined), wanted: z.array(CloudWantedAccountSchema).optional().catch(undefined),
+    })
     return ListedSchema.parse(await (await this.#call("sign-ins.list", "GET", `${this.#signInsPath()}`)).json())
   }
 
@@ -1088,6 +1096,15 @@ export class CloudAccounts {
 
   async removeSignIn(harness: CloudSignInHarness): Promise<void> {
     await this.#call("sign-ins.remove", "DELETE", `${this.#signInsPath()}/${harness}`)
+  }
+
+  /** One of this Mac's accounts of a harness, by its name here, for the machines whose Thread is pinned to it. */
+  async saveAccountSignIn(harness: CloudSignInHarness, account: string, signIn: CloudSignIn): Promise<void> {
+    await this.#call("sign-ins.save-account", "PUT", `${this.#signInsPath()}/${harness}/accounts/${encodeURIComponent(account)}`, signIn)
+  }
+
+  async removeAccountSignIn(harness: CloudSignInHarness, account: string): Promise<void> {
+    await this.#call("sign-ins.remove-account", "DELETE", `${this.#signInsPath()}/${harness}/accounts/${encodeURIComponent(account)}`)
   }
 
   /** "Open pull requests as me": who the account's own GitHub token belongs to, or null while it's off. Never the token. */
