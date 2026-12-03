@@ -49,6 +49,12 @@ export async function pointAt(harness: string, sandbox: Sandbox, url: string, en
       if (process.env.DEVIN_CLI_PATH) env.DEVIN_CLI_PATH = process.env.DEVIN_CLI_PATH
       Object.assign(env, { WINDSURF_API_KEY: key, WINDSURF_API_SERVER_URL: url, DEVIN_API_URL: url, WINDSURF_WEBSITE_URL: url, DEVIN_WEBAPP_URL: url })
       return
+    case "antigravity":
+      // Gemini's wire, which agy takes from a key's endpoint; its store in files, its updater off.
+      // Mako's own copy, where the run names its folder of copies, as a host finds it.
+      if (process.env.MAKO_HARNESS_BUILDS) env.MAKO_HARNESS_BUILDS = process.env.MAKO_HARNESS_BUILDS
+      Object.assign(env, { GEMINI_API_KEY: key, GOOGLE_GEMINI_BASE_URL: url, AGY_ACP_FORCE_FILE_STORAGE: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" })
+      return
     default:
       throw new Error(`There is no stand-in for ${harness}'s model`)
   }

@@ -2575,7 +2575,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const thread = callThreadOf(threads.store ?? undefined, conversationId, cwd, workspaces.environments?.launchedWith(conversationId), buildSlots.reading(), late.conversations?.agents?.startRetries(conversationId))
     // A hook that names its event (agy's): its calls routed and held as below, a note for the model's next request, and
     // a Fin's turn about to end with no report sent back once to make one.
-    if (event === "hook") return namedHookAnswer(body, { thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId) })
+    if (event === "hook") return namedHookAnswer(body, { thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), routing: () => ({ role: late.conversations?.agents?.isApex(conversationId) ? "apex" : "thread" }) })
     const call = HookCall.safeParse(body).data
     // A call that goes and may write waits for its turn's checkpoint to hold the workspace, where the turn holds writes.
     return heldAnswer(writeHolds, event, call, callGateAnswer(event, call, thread, conversationId, callNotes), binding)

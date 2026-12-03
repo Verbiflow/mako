@@ -6,7 +6,7 @@ import "./lib/scratch-git.mjs"
 // own spawn tool:
 //
 // - as an Apex, the spawn never starts a child: the harness offered no such
-//   tool, or Claude's PreToolUse denied it with the message naming
+//   tool, or Claude's PreToolUse (agy's, through Mako's hooks) denied it with the message naming
 //   `agents_start`, which the model reads next; and no subagent reaches the
 //   roster;
 // - as an ordinary Thread, the child runs and is observed (`live-agent`), and
@@ -35,6 +35,11 @@ import { installDevin } from "@mako/host/harnesses/devin/index"
 import { installGrok } from "@mako/host/harnesses/grok/index"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { installOpenCode } from "@mako/host/harnesses/opencode/index"
+import { installAntigravity } from "@mako/host/harnesses/antigravity/index"
+import { namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { CallNotes } from "@mako/host/harnesses/call-notes"
+import { WriteHolds } from "@mako/host/harnesses/write-holds"
+import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { admitted } from "./fixtures/admitted-start.ts"
 import { sealedDrivers } from "./fixtures/sealed-drivers.ts"
 import { sandboxed, type Sandbox } from "./harness-sandbox.ts"
@@ -57,12 +62,15 @@ const SPAWNS = new Map<string, { tool: string; arguments: JsonObject; mode?: str
   ["grok", { tool: "spawn_subagent", arguments: { description: "List files", prompt: CHILD_TASK }, mode: "access:full", others: ["workflow"] }],
   ["opencode", { tool: "subagent", arguments: { agent: "general", description: "List files", prompt: CHILD_TASK } }],
   ["devin", { tool: "run_subagent", arguments: { title: "List files", task: CHILD_TASK, profile: "subagent_explore" }, mode: "bypass" }],
+  ["antigravity", { tool: "invoke_subagent", arguments: { TypeName: "self", Role: "List files", Prompt: CHILD_TASK }, mode: "access:full" }],
 ])
 
 /** The harnesses whose requests name their tools; Devin's Windsurf wire doesn't. */
-const READABLE = new Set(["claude", "codex", "grok", "opencode"])
+const READABLE = new Set(["claude", "codex", "grok", "opencode", "antigravity"])
+/** Harnesses that keep their spawn tool offered and refuse an Apex's call to it by a hook, whose refusal the model reads next. */
+const PER_CALL = new Set(["claude", "antigravity"])
 
-const Tool = z.object({ name: z.string().optional(), function: z.object({ name: z.string() }).loose().optional(), tools: z.array(z.unknown()).optional() }).loose()
+const Tool = z.object({ name: z.string().optional(), function: z.object({ name: z.string() }).loose().optional(), tools: z.array(z.unknown()).optional(), functionDeclarations: z.array(z.unknown()).optional() }).loose()
 const Body = z.object({ tools: z.array(z.unknown()).optional(), input: z.unknown().optional() }).loose()
 
 /** Each JSON value in `heard`: one body, or the frames Codex's websocket sends one after another. */
@@ -100,6 +108,8 @@ function offered(heard: string): Set<string> | undefined {
       const tool = Tool.safeParse(each).data
       if (!tool) continue
       if (tool.tools) walk(tool.tools)
+      // Gemini's wire (agy) groups them under `functionDeclarations`.
+      if (tool.functionDeclarations) walk(tool.functionDeclarations)
       const name = tool.function?.name ?? tool.name
       if (name) names.add(name)
     }
@@ -116,6 +126,25 @@ interface Run {
 }
 
 const updates = (events: readonly LiveDriverEvent[]) => events.flatMap((event) => event.type === "live-update" ? [event.update] : event.type === "live-updates" ? event.updates : [])
+
+/**
+ * agy routes its spawns through Mako's hooks, which post to the conversation server: the host's gate (`core.ts`), here
+ * with each conversation's role as the turn names it. Started only when agy is checked.
+ */
+const roles = new Map<string, RoutedThread["role"]>()
+let gate: Awaited<ReturnType<typeof startConversationMcp>> | undefined
+async function hookGate(): Promise<NonNullable<typeof gate>> {
+  gate ??= await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [() => {}], async (conversation, event, body, binding) =>
+    event === "hook" ? namedHookAnswer(body, { thread: { recipe: { kind: "none" } }, conversation, binding, notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds(), routing: () => ({ role: roles.get(conversation) ?? "thread" }) }) : {})
+  return gate
+}
+
+/** What a launch takes for its calls to reach Mako's gate, on a harness whose hooks post there. */
+function hooked(harness: string, id: string, sandbox: Sandbox, role: RoutedThread["role"]) {
+  if (harness !== "antigravity" || !gate) return {}
+  roles.set(id, role)
+  return { conversationTools: gate.mint(id, id), nativeCalls: () => ({ folder: sandbox.project, recipe: { kind: "none" as const } }) }
+}
 
 /** One turn: the model calls the spawn tool once, then answers every request after it with text. */
 async function turn(harness: string, sandbox: Sandbox, driver: ProviderLiveDriver, role: RoutedThread["role"], resume?: string): Promise<Run> {
@@ -152,6 +181,7 @@ async function turn(harness: string, sandbox: Sandbox, driver: ProviderLiveDrive
       conversationId: id, emit, resume,
       ...spawn.mode && { modeId: spawn.mode },
       mcpSnapshot: async () => ({ cwd: sandbox.project, generatedAt: Date.now(), servers: [], providers: [] }),
+      ...hooked(harness, id, sandbox, role),
       nativeRouting: () => ({ role }),
     }, { env }))
     const signedIn = run.events.some((event) => event.type === "live-session" && event.session.executionContext?.identity.kind === "reported")
@@ -182,16 +212,18 @@ async function check(harness: string, driver: ProviderLiveDriver): Promise<strin
     const apex = await turn(harness, sandbox, driver, "apex")
     const apexTools = offered(apex.heard[0] ?? "")
     if (!apexTools && READABLE.has(harness)) throw new Error(`${harness}'s first request named no tools this check reads`)
-    if (apexTools && harness !== "claude") assert.ok(!apexTools.has(tool), `${harness} as an Apex still offers ${tool}`)
+    if (apexTools && !PER_CALL.has(harness)) assert.ok(!apexTools.has(tool), `${harness} as an Apex still offers ${tool}`)
     for (const other of others) assert.ok(!apexTools?.has(other), `${harness} as an Apex still offers ${other}`)
     assert.deepEqual(observedChildren(apex), [], `${harness} as an Apex: no subagent reaches the roster`)
     if (harness === "devin") assert.ok(apex.heard.slice(1).some((heard) => heard.includes(`Tool '${tool}' is not available`)), "Devin refuses the call itself: its tool is gone")
+    if (PER_CALL.has(harness)) {
+      assert.ok(apexTools?.has(tool), `${harness} keeps ${tool} offered and decides each call`)
+      assert.ok(apex.heard.slice(1).some((heard) => heard.includes(ROUTED)), `${harness}'s model reads the deny that names agents_start`)
+    }
     if (harness === "claude") {
-      assert.ok(apexTools?.has(tool), "Claude keeps Agent offered and decides each call")
-      assert.ok(apex.heard.slice(1).some((heard) => heard.includes(ROUTED)), "Claude's model reads the deny that names agents_start")
       assert.ok(!apex.heard.some((heard) => heard.includes(NATIVE_CHILD_INSTRUCTIONS)), "no child started, so none heard the child paragraph")
     }
-    lines.push(`Apex: ${harness === "claude" ? `${tool} offered, its call denied with the agents_start message` : apexTools ? `${[tool, ...others].join(" or ")} not offered` : `the call refused, ${tool} not available`}, ${apex.heard.length} model requests, no subagent observed`)
+    lines.push(`Apex: ${PER_CALL.has(harness) ? `${tool} offered, its call denied with the agents_start message` : apexTools ? `${[tool, ...others].join(" or ")} not offered` : `the call refused, ${tool} not available`}, ${apex.heard.length} model requests, no subagent observed`)
 
     if (harness === "codex") {
       assert.ok(apex.nativeId, "Codex named its thread")
@@ -209,14 +241,15 @@ async function check(harness: string, driver: ProviderLiveDriver): Promise<strin
     assert.ok(updates(thread.events).some((update) => update.kind === "tool" && update.name === tool), `${harness}: the spawn reached the transcript`)
     if (harness === "claude") {
       assert.ok(thread.heard.some((heard) => heard.includes(NATIVE_CHILD_INSTRUCTIONS)), "Claude's child starts with Mako's paragraph for native children")
-      assert.ok(!thread.heard.some((heard) => heard.includes(ROUTED)), "an ordinary Thread's background-default agent isn't denied")
     }
+    assert.ok(!thread.heard.some((heard) => heard.includes(ROUTED)), "an ordinary Thread's spawn isn't denied")
     lines.push(`thread: ${threadTools ? `${tool} offered` : "tools not readable on this wire"}, child ran and was observed (${observedChildren(thread).length} roster events)${harness === "claude" ? ", child heard the native-child paragraph" : ""}`)
   })
   return lines.join("; ")
 }
 
-const drivers = sealedDrivers([installClaude, installCodex, installOpenCode, installGrok, installDevin])
+// agy's driver as the host gives it write holds, which its hooks answer through.
+const drivers = new Map([...sealedDrivers([installClaude, installCodex, installOpenCode, installGrok, installDevin]), ...sealedDrivers([installAntigravity], { writeHolds: new WriteHolds() })])
 const harnesses = args.length ? args : [...SPAWNS.keys()]
 let failed = false
 for (const harness of harnesses) {
@@ -227,10 +260,12 @@ for (const harness of harnesses) {
     continue
   }
   try {
+    if (harness === "antigravity") await hookGate()
     console.log(`${harness}: ${await check(harness, driver)}`)
   } catch (error) {
     failed = true
     console.log(`${harness}: FAILED ${error instanceof Error ? error.message : String(error)}`)
   }
 }
+gate?.close()
 process.exit(failed ? 1 : 0)

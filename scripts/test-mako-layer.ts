@@ -33,6 +33,7 @@ const grants: Array<ConversationTools | undefined> = [
 const routings: Array<(() => RoutedThread) | undefined> = [undefined, () => ({ role: "thread" }), () => ({ role: "apex" })]
 const acpRoutings = [
   { kind: "at-launch", via: "a switch", verified: { version: "1", how: "fixture" } },
+  { kind: "per-call", via: "a hook", verified: { version: "1", how: "fixture" } },
   { kind: "words", reason: "fixture" },
 ] as const
 
@@ -73,7 +74,7 @@ for (const tools of grants) for (const routing of routings) {
   for (const nativeRouting of acpRoutings) {
     const acp = acpLayer("acp", GROK_LAYER, nativeRouting).apply(layerOf(options), "c")
     same(acp.servers, servers.map(({ name, url }) => ({ type: "http", name, url, headers: [{ name: "Authorization", value: bearer }] })), "acp servers")
-    same(acp.spawnsOff(), nativeRouting.kind !== "words" && off, "acp spawns")
+    same(acp.spawnsOff(), nativeRouting.kind === "at-launch" && off, "acp spawns")
   }
   cases += 1
 }
