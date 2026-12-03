@@ -145,9 +145,13 @@ try {
   assert.notEqual(served.holder, hand.holder, "the host and the desktop are different binaries")
   const moved = JSON.parse(await readFile(join(data, "secrets", "data-key"), "utf8"))
   assert.equal(moved.format, 2)
-  assert.equal(moved.id, olderFile.id, "the same data key: no record was re-sealed")
+  assert.notEqual(moved.id, olderFile.id, "a fresh data key replaces the AES-128-exposed key")
+  assert.deepEqual(moved.rotation, { state: "complete" }, "the old key was retired")
   assert.equal("wrapped" in moved, false, "no safeStorage copy is left at rest")
   assert.deepEqual(moved.wraps.map((entry) => entry.holder).sort(), [hand.holder, served.holder].sort(), "one wrap for each binary")
+
+  const oldKey = await step("old-key-read", "desktop", { PROOF_OLD_WRAPPED: olderFile.wrapped })
+  assert.equal(oldKey.failed, "locked:unreadable", "the key recovered from a v10 backup opens none of the re-sealed records")
 
   // From now on: no safeStorage for the desktop, and no desktop for the host.
   const desktop = await step("desktop-read", "desktop")

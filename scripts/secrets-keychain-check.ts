@@ -102,6 +102,11 @@ async function check(): Promise<void> {
     } catch (error) {
       report.failed = error instanceof Error ? error.message : "unknown"
     }
+  } else if (step === "old-key-read") {
+    const bytes = Buffer.from(process.env.PROOF_OLD_WRAPPED ?? "", "base64")
+    const old = Buffer.from(await desktop.safeStorage.decrypt(bytes), "base64")
+    await readBack(fileSecrets(join(root, "secrets"), aesSealer({ available: async () => true, key: async () => old })), expected, report)
+    old.fill(0)
   } else if (step === "desktop-read") {
     // No safeStorage at all: after the move, the desktop's own wrapping key is all it reads.
     const key = wrappedKey(dataKeyPath(root), { wrapping: desktop.wrapping, safeStorage: NO_SAFE_STORAGE, migrate: true })

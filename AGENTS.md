@@ -4210,19 +4210,28 @@ the key and hands it to its host (`/secret-key`), and the host, handed it, wraps
 on its own later it reads its own item. Each item is read once per process; a refusal holds for the process. Making a
 binary's key takes a lock in the home (`~/.mako/locks`), since the keychain can't add an item only if it is absent and
 a second writer would replace the first's key; every change to the data key's file is made under its own lock from
-what it holds then, so racing hosts keep each other's wraps and never change the key. A file holds 16 wraps at most.
+what it holds then, so racing hosts keep each other's wraps. A file holds 16 wraps at most; removing a wrap at the cap
+leaves its keychain item orphaned (cleanup is a follow-up).
 
 Format 1, and each domain's older files, are LEGACY: Electron's `safeStorage` (`v10`, AES-128-CBC under a
 PBKDF2-SHA1 key from a keychain password, fixed IV, no MAC), read only to move them (`chromiumSafeStorage`,
-`electronSafeStorage`, which seal nothing). The desktop moves a format 1 store as it first opens it: same data key,
-no record re-sealed, the file replaced so no AES-128 copy stays at rest. A host never moves it: the desktop's
+`electronSafeStorage`, which seal nothing). The desktop moves a format 1 store on first open and rotates its data
+key once, including a format 2 store an earlier version moved without rotating. Under the data-key file lock it
+publishes a fresh 32-byte key and the previous key, each wrapped with AES-256-GCM, re-seals every record by atomic
+rename with a key-id prefix, then retires the previous key and marks rotation complete. A killed sweep resumes on
+the next desktop open; fresh stores start complete. Record reads, writes and deletes take the same lock. Listing
+still asks no keychain. Versions, save times and expiry stay unchanged, so grants and borrowing leases survive.
+A host detects a stale handed key by its id and asks the desktop again; it waits outside the lock, then checks the
+id again under it before reading or writing. No AES-128 copy of the new key is ever written, and a v10 copy from a
+backup opens none of the re-sealed records. A host never moves the store: the desktop's
 `safeStorage` reads the old wrap without asking, and a host that moved it would leave the desktop asking for the
 host's item. A build older than format 2 finds the moved store locked: it can't open or replace the key, and every
 record waits for a newer build. Off macOS a host keeps its key in a file of its own (`secretKeyFile`), and the
 desktop's item is the platform's (Credential Manager; the Secret Service on Linux, never the kernel keyring, which a
 reboot clears). `test-data-key.ts`, `test-secrets.ts`, `test-keychain-safe-storage.ts` and
-`test-secret-key-handover.ts` hold this with stand-in keychains, and `npm run test:secrets-keychain` with the real
-one, in a scratch home's own keychain, with two binaries: it fails on any prompt.
+`test-secret-key-handover.ts` hold this with stand-in keychains. `test-data-key-rotation.ts` kills real processes
+with SIGKILL at each persistence boundary, resumes, races two rotators, and checks a live host, grants and rollback;
+`npm run test:secrets-keychain` uses the real one, in a scratch home's own keychain, with two binaries: it fails on any prompt.
 
 ## Files
 
