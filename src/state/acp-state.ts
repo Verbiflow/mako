@@ -553,30 +553,6 @@ export function listedCounts(state: AcpState): Map<string, Rollup> {
   return held.index
 }
 
-const leadersOf = new WeakMap<Map<string, readonly NativeAgent[]>, WeakMap<Map<string, Rollup>, string>>()
-
-/**
- * Every Thread this window knows leads Fins, by its roster or as its host listed it, one per line in a fixed order: a
- * string, so the rail reads it by value and draws again only when a Thread becomes an Apex or stops being one.
- */
-export function finLeaders(state: AcpState): string {
-  // Builds the roster index for these conversations if nothing has yet; no Thread is named NUL.
-  threadChildren(state, "\0")
-  const children = byThread.get(state.conversations)?.index ?? new Map<string, readonly NativeAgent[]>()
-  const listed = listedCounts(state)
-  let byListed = leadersOf.get(children)
-  let held = byListed?.get(listed)
-  if (held === undefined) {
-    const leaders = new Set<string>()
-    for (const [thread, fins] of children) if (fins.length) leaders.add(thread)
-    for (const [thread, counts] of listed) if (counts.total > 0) leaders.add(thread)
-    held = [...leaders].sort().join("\n")
-    if (!byListed) leadersOf.set(children, (byListed = new WeakMap()))
-    byListed.set(listed, held)
-  }
-  return held
-}
-
 /**
  * A Thread's Fins, as its conversations' rosters carry them (`childEntry`, never a harness's roster), in
  * `orderedChildren`' order, or as the account lists them where this window holds no roster of that Session (another

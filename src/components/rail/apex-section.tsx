@@ -21,6 +21,8 @@ export interface ApexSlotRow {
   thread: string
   at: string
   created: number
+  /** An Apex the person made; a Thread filed in a folder before it is only its row, never a tile. */
+  made: boolean
   /** Its catalog row, for a pinned Apex's tile; a conversation's row has none and isn't pinned. */
   tileRef: ThreadRef | undefined
 }
@@ -28,7 +30,7 @@ export interface ApexSlotRow {
 const SORT_WORDS = { manual: "Manual", updated: "Updated", created: "Created" } satisfies Record<ApexSort, string>
 
 /**
- * The Apexes section of the rail's Apexes & Threads (and Apexes with Fins): pinned Apexes as a grid of tiles at its
+ * The Apexes section of the rail's Apexes & Threads (and Show Fins): pinned Apexes as a grid of tiles at its
  * top, then the person's folders, then the Apexes in none, each list in the sort chosen in the header's `⋯`. A pinned
  * Apex leaves its list for the grid and goes back to it, in its folder, once unpinned.
  */
@@ -41,7 +43,7 @@ export function ApexSection<Row extends ApexSlotRow>({ rows, fold, row }: {
   const places = usePrefs((prefs) => prefs.railApexes)
   const { tiles, arranged } = useMemo(() => {
     const at = new Map(pinned.map((path, index) => [path, index]))
-    const tiles = rows.filter((each) => each.tileRef && at.has(each.key)).sort((left, right) => at.get(left.key)! - at.get(right.key)!)
+    const tiles = rows.filter((each) => each.made && each.tileRef && at.has(each.key)).sort((left, right) => at.get(left.key)! - at.get(right.key)!)
     const listed = tiles.length ? rows.filter((each) => !tiles.includes(each)) : rows
     return { tiles, arranged: arrangeApexes(listed, places) }
   }, [rows, pinned, places])

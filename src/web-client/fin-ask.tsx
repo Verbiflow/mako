@@ -6,7 +6,6 @@ import { answerFin, type FinAnswer, type PersonAsk } from "@/state/fin-asks"
 export { LimitContinueCard } from "./limit-wait"
 import { WebHarnessIcon } from "./harness-icon"
 import { LiveMark } from "@/components/ui/live-mark"
-import { ApexMark } from "@/components/ui/apex-mark"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { ASK_TOUCH } from "@/lib/ask-card"
 import { cn } from "@/lib/utils"
@@ -64,7 +63,6 @@ function AnswerableFinAskCard({ apex, ask, more, answerTyped, from, onOpen }: { 
           <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-label text-faint">
             {from ? (
               <>
-                <ApexMark className="size-3 shrink-0" />
                 <span className="min-w-0 shrink truncate">{from}</span>
                 <ChevronRightIcon aria-hidden className="size-3 shrink-0 opacity-60" />
               </>

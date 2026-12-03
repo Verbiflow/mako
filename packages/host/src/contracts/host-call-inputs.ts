@@ -1492,6 +1492,9 @@ const inputs = {
   "mako:check-update-source": () => z.tuple([z.boolean()]),
   "mako:check-updates": () => z.tuple([]),
   "mako:checkout-heads": () => z.tuple([z.array(z.string())]),
+  "mako:checkout-refresh": () => z.tuple([z.string()]),
+  "mako:checkout-refresh-log": () => z.tuple([z.string()]),
+  "mako:checkout-refresh-run": () => z.tuple([z.string()]),
   "mako:choose-file-reference": () =>
     z.tuple([
       sharedInput2(),
@@ -1520,6 +1523,9 @@ const inputs = {
     z.tuple([z.string(), z.string(), z.boolean()]),
   "mako:cloud-device-remove": () => z.tuple([z.string()]),
   "mako:cloud-devices": () => z.tuple([]),
+  "mako:cloud-keep-awake": () =>
+    z.tuple([z.string(), z.union([z.null(), z.number()]).optional()]),
+  "mako:cloud-machine-time": () => z.tuple([]),
   "mako:cloud-offer-projects": () => z.tuple([z.array(z.string())]),
   "mako:cloud-prepare": () =>
     z.tuple([
@@ -1548,6 +1554,8 @@ const inputs = {
   "mako:cloud-sign-ins-share": () => z.tuple([z.boolean()]),
   "mako:cloud-sign-ins-take": () => z.tuple([z.string()]),
   "mako:cloud-sign-out": () => z.tuple([]),
+  "mako:cloud-thread-machine": () =>
+    z.tuple([z.string(), z.union([z.null(), z.number()]).optional()]),
   "mako:cloud-turn-on": () => z.tuple([]),
   "mako:cloud-turn-on-check": () => z.tuple([]),
   "mako:cloud-turn-on-retry-bases": () => z.tuple([]),
@@ -2826,6 +2834,38 @@ const inputs = {
     ]),
   "mako:mako-footprint": () => z.tuple([]),
   "mako:mcp-discover": () => z.tuple([]),
+  "mako:mcp-list-change": () =>
+    z.tuple([
+      z.union([
+        z.object({
+          action: z.literal("put"),
+          server: z.union([
+            z.intersection(
+              z.object({ name: z.string(), enabled: z.boolean() }),
+              z.object({
+                transport: z.literal("stdio"),
+                command: z.string(),
+                args: z.array(z.string()),
+              })
+            ),
+            z.intersection(
+              z.object({ name: z.string(), enabled: z.boolean() }),
+              z.object({
+                transport: z.union([z.literal("http"), z.literal("sse")]),
+                url: z.string(),
+              })
+            ),
+          ]),
+          replaces: z.string().optional(),
+        }),
+        z.object({
+          action: z.literal("enable"),
+          name: z.string(),
+          enabled: z.boolean(),
+        }),
+        z.object({ action: z.literal("remove"), name: z.string() }),
+      ]),
+    ]),
   "mako:mcp-sign-in": () => z.tuple([z.string(), z.string()]),
   "mako:mcp-sign-ins": () => z.tuple([]),
   "mako:mcp-sync-apply": () =>
@@ -4203,6 +4243,9 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:check-update-source", "application"],
   ["mako:check-updates", "application"],
   ["mako:checkout-heads", "workspaces"],
+  ["mako:checkout-refresh", "workspaces"],
+  ["mako:checkout-refresh-log", "workspaces"],
+  ["mako:checkout-refresh-run", "workspaces"],
   ["mako:choose-file-reference", "attribution"],
   ["mako:clear-crashes", "application"],
   ["mako:clear-queue", "workspaces"],
@@ -4221,6 +4264,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-carried-files-keep", "workspaces"],
   ["mako:cloud-device-remove", "usage"],
   ["mako:cloud-devices", "usage"],
+  ["mako:cloud-keep-awake", "conversations"],
+  ["mako:cloud-machine-time", "conversations"],
   ["mako:cloud-offer-projects", "conversations"],
   ["mako:cloud-prepare", "conversations"],
   ["mako:cloud-sign-in", "usage"],
@@ -4231,6 +4276,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-sign-ins-share", "usage"],
   ["mako:cloud-sign-ins-take", "usage"],
   ["mako:cloud-sign-out", "usage"],
+  ["mako:cloud-thread-machine", "conversations"],
   ["mako:cloud-turn-on", "conversations"],
   ["mako:cloud-turn-on-check", "conversations"],
   ["mako:cloud-turn-on-retry-bases", "conversations"],
@@ -4430,6 +4476,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:machines-act", "conversations"],
   ["mako:mako-footprint", "usage"],
   ["mako:mcp-discover", "tools"],
+  ["mako:mcp-list-change", "tools"],
   ["mako:mcp-sign-in", "tools"],
   ["mako:mcp-sign-ins", "tools"],
   ["mako:mcp-sync-apply", "tools"],

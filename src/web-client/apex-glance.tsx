@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react"
 import { PauseIcon, PlayIcon, PlusIcon } from "lucide-react"
+import { finsWord } from "@mako/host/contracts/agents"
 import { childStateOf, finsAsChildren, rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { ApexMark } from "@/components/ui/apex-mark"
@@ -25,21 +26,13 @@ function rosterOf(thread: WebThread | undefined): readonly NativeAgent[] {
 const startOfDay = (now: number) => new Date(new Date(now).toDateString()).getTime()
 
 /**
- * The phone's Apexes, three things first, in order: what needs the person, what's running and what's done today.
- * Everything else is the list below. One column, a thumb's height a row, no borders: spacing parts the groups, and a
- * group with nothing in it isn't shown. Each row opens its Apex.
+ * The phone's Apexes, the ones the person made, three things first, in order: what needs the person, what's running
+ * and what's done today. Everything else is the list below. One column, a thumb's height a row, no borders: spacing
+ * parts the groups, and a group with nothing in it isn't shown. Each row opens its Apex.
  */
 export function ApexGlance({ threads, planAsks, onOpen, onNewApex, now }: { threads: readonly WebThread[]; planAsks: readonly WebPlanAsk[]; onOpen: (thread: WebThread) => void; onNewApex?: () => void; now: number }) {
-  const deliberate = useEveryWebApex()
-  // Every Apex, as the desk's rail has them: the ones made on purpose, and the Threads that lead Fins, by their title.
-  const apexes = useMemo(() => {
-    const made = new Set(deliberate.map((apex) => apex.thread))
-    const led = threads.flatMap((thread) => {
-      const device = thread.sessions.find((session) => session.row.runsOn.kind === "device")?.row.runsOn
-      return !made.has(thread.id) && rosterOf(thread).length && device?.kind === "device" ? [{ thread: thread.id, name: thread.title, deviceId: device.deviceId }] : []
-    })
-    return [...deliberate.map((apex) => ({ thread: apex.thread, name: apex.name, deviceId: apex.deviceId })), ...led]
-  }, [deliberate, threads])
+  // A Thread that leads Fins stays in the list below.
+  const apexes = useEveryWebApex()
   const groups = useMemo(() => {
     const byId = new Map(threads.map((thread) => [thread.id, thread]))
     const needs: GlanceRow[] = planAsks.map((ask) => ({ key: `plan:${ask.apex.thread}:${ask.section}:${ask.index}`, apex: ask.apex.name, line: ask.text.replace(/\s*\[[^\]]*\]\s*$/, ""), thread: byId.get(ask.apex.thread) }))
@@ -51,7 +44,7 @@ export function ApexGlance({ threads, planAsks, onOpen, onNewApex, now }: { thre
       const roster = rosterOf(thread)
       const counts = rollup(roster)
       if (counts.working || thread?.standing === "working")
-        running.push({ key: `run:${apex.thread}`, apex: apex.name, end: counts.working ? `${counts.working} ${counts.working === 1 ? "Fin" : "Fins"}` : "working", thread })
+        running.push({ key: `run:${apex.thread}`, apex: apex.name, end: counts.working ? finsWord(counts.working) : "working", thread })
       for (const fin of roster) {
         const state = childStateOf(fin)
         if (state.kind === "ended" && state.outcome === "done" && (fin.since ?? 0) >= today)

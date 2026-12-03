@@ -207,6 +207,13 @@ const reads = [
   "mako:cloud-account",
   /** Reads every place's usage from the account; asked twice, read twice. */
   "mako:account-usage-places",
+  /** Reads the account's machine time; asked twice, read twice. */
+  "mako:cloud-machine-time",
+  /** Reads a cloud Thread's machine from the cloud; wakes nothing. */
+  "mako:cloud-thread-machine",
+  /** A checkout's last recipe refresh and its log, as kept; nothing runs. */
+  "mako:checkout-refresh",
+  "mako:checkout-refresh-log",
   /** How this device's Sessions stand in the account, as last read. */
   "mako:sync-status",
   /** How this device's sync goes, from memory. */
@@ -524,6 +531,8 @@ const replays = [
   "mako:commit-attribution-set",
   /** The same choice saved twice is one choice. */
   "mako:keep-awake-set",
+  /** Keeping a cloud Thread's machine awake until the same time, asked twice, keeps it until then. */
+  "mako:cloud-keep-awake",
   /** `LiveAutoContinue.continueNow`: the request id is the continuation's; a repeat finds it and changes nothing. */
   "mako:live-continue-turn",
   /** `ThreadStore.renameThread` and `clearThreadTitle`: the operation id is receipted. */

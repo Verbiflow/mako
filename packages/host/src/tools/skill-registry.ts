@@ -306,7 +306,10 @@ export function skillRegistry(harnesses: ToolHarnesses): SkillRegistry {
         })
       }
     }
-    const unique = new Map(found.map((root) => [root.root, root]))
+    // A folder is listed once, as what it first is: the home's own folders are user roots, even when the home is the
+    // folder looked from (the account follow discovers from it), never a workspace's.
+    const unique = new Map<string, SkillRoot>()
+    for (const root of found) if (!unique.has(root.root)) unique.set(root.root, root)
     return [...unique.values()]
   }
 

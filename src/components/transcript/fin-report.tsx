@@ -80,7 +80,7 @@ export const ReportLine = memo(function ReportLine({ report }: { report: WakeRep
     const fin = threadChildren(state, apex?.threadId).find((agent) => agent.child?.thread === card.fin)
     if (!apex?.threadId || !fin) return
     if (routed) routed(fin)
-    else openFinInApex(apex.threadId, apex.title ?? "Apex", fin)
+    else openFinInApex(apex.threadId, apex.title ?? "Thread", fin)
   }
   const { word, tone } = asksPerson(card) && !waits ? asked(card) : said(card)
   return (
@@ -149,7 +149,7 @@ export const FinReport = memo(function FinReport({ card, timestamp, block }: { c
           {fin && thread ? (
             <button
               type="button"
-              onClick={() => (routed ? routed(fin) : openFinInApex(thread, apexTitle ?? "Apex", fin))}
+              onClick={() => (routed ? routed(fin) : openFinInApex(thread, apexTitle ?? "Thread", fin))}
               title={`Open ${card.name}`}
               className="pressable min-w-0 truncate text-ui font-medium text-foreground hover:underline"
             >

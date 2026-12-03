@@ -77,7 +77,16 @@ export async function loadApexes(): Promise<void> {
   applyApexes(await getMako().apexes())
 }
 
-/** A Thread's deliberate Apex profile, or undefined for a Thread that isn't one. */
+/** Whether the person made this Thread an Apex: its profile alone. Leading Fins makes none (`useLeadsFins`). */
+export function isMadeApex(thread: string | undefined): boolean {
+  return thread !== undefined && apexesStore.get().byThread[thread] !== undefined
+}
+
+export function useIsMadeApex(thread: string | undefined): boolean {
+  return useApexes((state) => thread !== undefined && state.byThread[thread] !== undefined)
+}
+
+/** A Thread's Apex profile, or undefined for a Thread the person hasn't made one. */
 export function useApex(thread: string | undefined): ApexEntry | undefined {
   return useApexes((state) => (thread ? state.byThread[thread] : undefined))
 }
@@ -267,6 +276,11 @@ export const useApexDialog = createHook(apexDialogStore)
 
 export function openNewApex(folder?: string, cluster?: { key: string; name: string }): void {
   apexDialogStore.set({ open: { mode: "new", ...(folder && { folder }), ...(cluster && { cluster }) } })
+}
+
+/** Whether this window can open the Make this an Apex form: the desk's alone, a browser has none. */
+export function promoteOffered(): boolean {
+  return hasBridge()
 }
 
 export function openPromoteApex(conversation: string, name: string): void {

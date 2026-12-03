@@ -1,0 +1,68 @@
+import assert from "node:assert/strict"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { z } from "zod"
+import { projectedMcpServers, reachableMcpServers } from "@mako/host/contracts/mcp-reach"
+import type { McpRegistrySnapshot } from "@mako/host/contracts/mcp-skills-integrations"
+import { McpList } from "@mako/host/tools/mcp-list"
+import { mergeMcpDefinitions, type McpDiscoveredDefinition } from "@mako/host/tools/mcp-registry"
+import { acpMcpServers, codexMcpConfig } from "@mako/host/tools/mcp-runtime"
+
+/**
+ * Mako's own MCP servers (`tools/mcp-list.ts`): added once, every harness's launch gets them, a harness with its own
+ * server of that name keeps its own; the list keeps no secret, refuses Mako's own names, and never overwrites a file it
+ * couldn't read.
+ */
+const root = await mkdtemp(join(tmpdir(), "mako-mcp-list-"))
+try {
+  const file = join(root, "mcp-servers.json")
+  const list = new McpList(file)
+  await list.change({ action: "put", server: { name: "linear", enabled: true, transport: "http", url: "https://mcp.linear.app/mcp" } })
+  await list.change({ action: "put", server: { name: "files", enabled: true, transport: "stdio", command: "npx", args: ["-y", "@scope/files"] } })
+  assert.deepEqual((await new McpList(file).servers()).map((server) => server.name), ["files", "linear"], "kept in the file, read back by another host")
+  await assert.rejects(list.change({ action: "put", server: { name: "leaky", enabled: true, transport: "stdio", command: "server", args: ["--api-key", "abc123"] } }), /credentials in command arguments: Mako's list keeps no secret/)
+  await assert.rejects(list.change({ action: "put", server: { name: "keyed", enabled: true, transport: "http", url: "https://example.com/mcp?token=abc" } }), /credentials in its URL/)
+  await assert.rejects(list.change({ action: "put", server: { name: "mako", enabled: true, transport: "http", url: "https://example.com/mcp" } }), /Mako's own/)
+  await assert.rejects(list.change({ action: "remove", name: "missing" }), /no server named missing/)
+  await list.change({ action: "put", server: { name: "files-local", enabled: true, transport: "stdio", command: "npx", args: ["-y", "@scope/files"] }, replaces: "files" })
+  await list.change({ action: "enable", name: "linear", enabled: false })
+  assert.deepEqual(await list.servers(), [
+    { name: "files-local", enabled: true, transport: "stdio", command: "npx", args: ["-y", "@scope/files"] },
+    { name: "linear", enabled: false, transport: "http", url: "https://mcp.linear.app/mcp" },
+  ], "renamed in place, switched off")
+  assert.equal(JSON.parse(await readFile(file, "utf8")).version, 1)
+  console.log("ok  Mako's list keeps its servers, refuses a secret and Mako's own names, renames and switches")
+
+  // Every harness gets the list's servers; one whose own file has the name keeps its own; one switched off reaches none.
+  await list.change({ action: "enable", name: "linear", enabled: true })
+  await list.change({ action: "put", server: { name: "off", enabled: false, transport: "http", url: "https://example.com/off" } })
+  const listed = await list.definitions()
+  const clean: McpRegistrySnapshot = { cwd: root, generatedAt: 0, providers: [], servers: mergeMcpDefinitions(listed) }
+  for (const harness of ["claude", "codex", "cursor", "grok", "devin", "opencode", "antigravity"])
+    assert.deepEqual(projectedMcpServers(clean, harness, ["stdio", "http"]).map((server) => server.name).sort(), ["files-local", "linear"], `${harness} gets Mako's servers`)
+  const claudeOwn = (args: string[]): McpDiscoveredDefinition => ({
+    definition: { name: "files-local", transport: "stdio", command: "npx", args, envNames: [], headerNames: [], portable: true },
+    origin: { provider: "claude", account: "default", scope: "user", provenance: "~/.claude.json" },
+  })
+  const same: McpRegistrySnapshot = { ...clean, servers: mergeMcpDefinitions([...listed, claudeOwn(["-y", "@scope/files"])]) }
+  assert.deepEqual(projectedMcpServers(same, "claude", ["stdio", "http"]).map((server) => server.name), ["linear"], "Claude loads its own copy itself")
+  assert.deepEqual(projectedMcpServers(same, "codex", ["stdio", "http"]).map((server) => server.name).sort(), ["files-local", "linear"])
+  const drift: McpRegistrySnapshot = { ...clean, servers: mergeMcpDefinitions([...listed, claudeOwn(["other"])]) }
+  assert.deepEqual(projectedMcpServers(drift, "codex", ["stdio", "http"]).map((server) => server.name), ["linear"], "a name two sources define differently is projected nowhere")
+  assert.ok(!reachableMcpServers(clean, "claude", ["stdio", "http"]).some((server) => server.name === "off"), "a server switched off reaches no harness")
+  assert.deepEqual(acpMcpServers(clean, "grok", ["stdio", "http", "sse"]).map((server) => server.name).sort(), ["files-local", "linear"])
+  assert.deepEqual(Object.keys(z.record(z.string(), z.json()).parse(codexMcpConfig(clean).mcp_servers)).sort(), ["files-local", "linear"])
+  console.log("ok  every harness's launch gets Mako's servers; a switched-off one reaches none")
+
+  // A file that isn't JSON: the launch reads no servers from it, and a change refuses rather than writing over it.
+  const broken = join(root, "broken.json")
+  await writeFile(broken, "{ not json")
+  const unread = new McpList(broken)
+  assert.deepEqual(await unread.definitions(), [])
+  await assert.rejects(unread.change({ action: "put", server: { name: "x", enabled: true, transport: "http", url: "https://example.com/mcp" } }))
+  assert.equal(await readFile(broken, "utf8"), "{ not json", "the file is left as it was")
+  console.log("ok  a list file Mako can't read is never written over")
+} finally {
+  await rm(root, { recursive: true, force: true })
+}

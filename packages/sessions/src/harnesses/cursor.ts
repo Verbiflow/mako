@@ -92,7 +92,8 @@ export const CURSOR_VOCABULARY = defineVocabulary({
       files: ["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".cursorrules"],
       rules: [".cursor/rules"],
       user: [],
-      order: "With settingSources project: each workspace root and its ancestors, nested rules included; each file is always applied. A .cursor/rules/*.mdc applies always, by globs, by description or manually, from its frontmatter. User Rules aren't on disk.",
+      order: "With settingSources project: the workspace root and every folder below it, all at the start, each file always applied; no folder above the root and no @path imports (SDK 1.5.3, as the request it sends Cursor's service carries them). A .cursor/rules/*.mdc applies always, by globs, by description or manually, from its frontmatter. User Rules aren't on disk.",
+      walk: "repository", below: "eager", imports: "none",
     },
     hooks: {
       config: ["~/.cursor/hooks.json", ".cursor/hooks.json", "~/.claude/settings.json", ".claude/settings.json", ".claude/settings.local.json"],

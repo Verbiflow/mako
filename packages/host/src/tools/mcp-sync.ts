@@ -179,12 +179,6 @@ export function mcpSync(harnesses: ToolHarnesses, registry: McpRegistry, files: 
         target,
         "MCP configuration editing is not implemented for this harness"
       )
-    if (definition.managed)
-      return blockedPreview(
-        serverId,
-        target,
-        "Mako-managed tools attach only to sessions launched by Mako"
-      )
     const status = snapshot.providers.find(
       (entry) => entry.id === target.provider
     )
@@ -250,10 +244,6 @@ export function mcpSync(harnesses: ToolHarnesses, registry: McpRegistry, files: 
     )
       throw new Error(
         "MCP configuration editing is not implemented for this harness"
-      )
-    if (definition.managed)
-      throw new Error(
-        "Mako-managed tools attach only to sessions launched by Mako"
       )
     if (!definition.portable || definition.conflict)
       throw new Error(
