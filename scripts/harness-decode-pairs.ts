@@ -11,7 +11,7 @@ import { promisify } from "node:util"
 import { z } from "zod"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 import { query, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
-import { AcpCompaction, compactionOutcome } from "@mako/host/harnesses/acp-compaction"
+import { AcpCompaction, compactionOutcome, STORE_COMPACTED } from "@mako/host/harnesses/acp-compaction"
 import { acpPromptBlocks } from "@mako/host/harnesses/acp-prompt"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { claudeInputContent } from "@mako/host/harnesses/claude/input"
@@ -1066,6 +1066,8 @@ async function agyWritten(home: string, sessionId: string): Promise<void> {
   }
 }
 
+/** What the host drew from its observers, as a recording keeps it. */
+const DrawnUpdate = z.record(z.string(), z.json())
 const AcpOpened = z.object({ response: z.literal("session/new"), result: z.object({ sessionId: z.string() }).loose() })
 
 /** The artifact folder agy's request names for the conversation. */
@@ -1509,7 +1511,7 @@ async function acpSession(
       if (!(waitingOn || agentWork.running) || cause.wakes) {
         agentWork.announced = true
         agentWork.opening = { reason: cause.reason, ...cause.cause && { cause: cause.cause }, ...cause.body && { body: cause.body } }
-      } else if (agentWork.observer?.midTurn === "marker") drawn.push({ at: messages.length, update: z.record(z.string(), z.json()).parse(JSON.parse(JSON.stringify({ kind: "event", ...midTurnMarker(cause) }))) })
+      } else if (agentWork.observer?.midTurn === "marker") drawn.push({ at: messages.length, update: DrawnUpdate.parse(JSON.parse(JSON.stringify({ kind: "event", ...midTurnMarker(cause) }))) })
     }
     const ended = agentWork.observer?.ended(method, values)
     if (ended && ended.sessionId === opened && !waitingOn) {
@@ -1689,15 +1691,20 @@ async function acpSession(
         steered.catch(() => undefined)
       }
       if (turn.compact && spec.kind === "supported") {
-        // Devin 3000.10.23 answers /compact before compacting; a prompt sent before it settles cancels it.
+        // Devin 3000.10.23 answers /compact before compacting, agy 1.5.22 before its store says how it went; a prompt sent
+        // before it settles cancels it.
         const settled = await new Promise<LiveActionResult>((resolve) => {
-          const operation = new AcpCompaction(spec, (result) => { if (result.kind !== "uncertain") resolve(result) })
+          // A source that confirms it from its store finds the store as Mako's client does (`locateNativePath` in `acp.ts`).
+          const locate = () => input.source.resume.kind === "native" ? input.source.resume.locate({ nativeId: session.sessionId, cwd: input.cwd, env: input.env }) : undefined
+          const operation = new AcpCompaction(spec, (result) => { if (result.kind !== "uncertain") resolve(result) }, locate)
           compaction = operation
           operation.start(async () => PromptReply.parse(await prompt(spec.command)))
         })
         compaction?.dispose()
         compaction = undefined
         if (settled.kind !== "completed") throw new Error(`${input.command}'s compaction ended ${settled.kind}: ${"reason" in settled ? settled.reason : ""}`)
+        // A compaction its store confirmed, recorded where it completed as Mako's client records it (`liveCompact` in `acp.ts`).
+        if (spec.completion.kind === "store") messages.push(JSON.parse(JSON.stringify(STORE_COMPACTED)))
         continue
       }
       // A failed turn is the prompt's error; the next prompt goes on, as it does in Mako.

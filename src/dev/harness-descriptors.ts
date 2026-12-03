@@ -1951,9 +1951,8 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         "lands": "step"
       },
       "compaction": {
-        "state": "absent",
-        "by": "harness",
-        "reason": "Antigravity sends nothing over ACP for its /compact command, only the reply that ends it, so Mako has no completion receipt."
+        "state": "implemented",
+        "via": "The harness's own compaction, started by Mako's Compact action."
       },
       "planning": {
         "state": "implemented",
@@ -1996,9 +1995,8 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         "via": "The context size in the same update."
       },
       "compaction": {
-        "state": "absent",
-        "by": "harness",
-        "reason": "agy sends nothing over ACP for its /compact, no usage update included; the next reply's update reports the context (the compaction pair)."
+        "state": "default",
+        "reason": "agy sends no usage update for its /compact, and its store's checkpoint counts the summary call's tokens, not the context it left. The next reply's update measures it (the compaction pair)."
       },
       "tokens": {
         "state": "implemented",

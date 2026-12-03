@@ -19,9 +19,12 @@ export interface AcpRequestRecord {
   params: object
 }
 
-/** The agent's reply to a request that opens a session (`session/new`, `session/load`), as captured for the decoder. */
+/**
+ * The agent's reply to a request that opens a session (`session/new`, `session/load`) or a prompt, as captured for the
+ * decoder; or a compaction Mako confirmed from the agent's store (`STORE_COMPACTED`), recorded where it completed.
+ */
 export interface AcpResponseRecord {
-  response: "session/new" | "session/load" | "session/prompt"
+  response: "session/new" | "session/load" | "session/prompt" | "store/compacted"
   result: object
 }
 

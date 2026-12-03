@@ -11,7 +11,7 @@ import type { AttachmentContent, ToolDetail } from "../content.js"
 import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, AgySteps, agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
 import { tokenSum, type HarnessTokens } from "../harnesses/tokens.js"
 import type { NativeStores } from "../read-only-sqlite.js"
-import { isModelStallPrompt, modelStalledEvent, retriesEvent, TURN_FAILED, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
+import { compactionEvent, isModelStallPrompt, modelStalledEvent, retriesEvent, TURN_FAILED, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
 import type { NativeFile, SessionProvider } from "./types.js"
 import { CHILD_LIMIT, type ChildTranscript } from "../children.js"
 
@@ -177,6 +177,9 @@ export const AGY_STEP = {
   generic: 132,
 } as const
 
+/** agy's command that compacts its conversation, as Mako sends it (`antigravityCompaction`). */
+export const AGY_COMPACT = "/compact"
+
 /** Steps that are the model's context, never the conversation: nothing is drawn, and nothing is left unread. */
 const CONTEXT_STEPS = new Set<number>([AGY_STEP.checkpoint, AGY_STEP.ephemeralMessage, AGY_STEP.conversationHistory, AGY_STEP.systemMessage])
 
@@ -223,6 +226,13 @@ function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn
   const id = `agy-step-${idx}`
   // A compaction's summary call is its checkpoint step's; the step itself is the model's context, drawn as nothing.
   if (kind === AGY_STEP.checkpoint && payload) try { spend(turn, payload) } catch { /* A step it can't read spent nothing it knows of. */ }
+  // The checkpoint is where the conversation goes on from a compaction: drawn as the compaction, as Mako draws it live
+  // once the store shows it (`antigravityCompaction`).
+  if (kind === AGY_STEP.checkpoint) {
+    const manual = turn.compacting
+    turn.compacting = undefined
+    return [{ type: "event", id, ...compactionEvent(manual ? { trigger: "manual" } : {}) }]
+  }
   if (CONTEXT_STEPS.has(kind)) return []
   const unread = (reason: "unknown" | "unreadable"): Entry[] => [{ type: "unread", id, kind: `Antigravity step ${kind}`, reason }]
   if (!payload) return unread("unreadable")
@@ -237,6 +247,12 @@ function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn
       if (text && isModelStallPrompt(text)) return [{ type: "event", id, ...modelStalledEvent("retried") }]
       const attachments = agyPromptImages(input)
       if (!text && !attachments.length) return unread("unreadable")
+      // agy's own command, which Mako sends for the person's compaction and draws no prompt for.
+      if (text.trim() === AGY_COMPACT && !attachments.length) {
+        turn.compacting = true
+        return []
+      }
+      turn.compacting = undefined
       // A message sent while a turn ran is kept as the step that interrupted it (`is_interrupting_step`, 33): it steers the turn's prompt.
       const steers = numberAt(metadata, 33) === 1 ? turn.prompt : undefined
       if (!steers) turn.prompt = id
@@ -318,6 +334,8 @@ const PlanRequest = z.object({ ArtifactMetadata: z.object({ RequestFeedback: z.l
 export interface AgyTurn {
   prompt?: string
   spent?: { model?: string; usage: TurnUsage }
+  /** agy's `/compact` was the last thing sent: the checkpoint after it is the person's compaction. */
+  compacting?: boolean
 }
 
 /** Adds what a step's model calls spent (its metadata's usage and each retry's, `agyStoredCalls`, each call once) to what the next reply entry carries. */

@@ -31,7 +31,7 @@ export const installAntigravity: ProviderModule = (host, context) => {
     usage: {
       context: implemented("The used tokens in an ACP usage update."),
       window: implemented("The context size in the same update."),
-      compaction: harnessLacks("agy sends nothing over ACP for its /compact, no usage update included; the next reply's update reports the context (the compaction pair)."),
+      compaction: byDefault("agy sends no usage update for its /compact, and its store's checkpoint counts the summary call's tokens, not the context it left. The next reply's update measures it (the compaction pair)."),
       tokens: implemented("Token usage on the ACP prompt response."),
       cost: harnessLacks("Antigravity reports token counts without a billed amount."),
       missedCalls: harnessLacks("agy's usage updates and prompt replies never say they left a call out."),

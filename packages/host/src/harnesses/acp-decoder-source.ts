@@ -1,6 +1,7 @@
 import type { RequestPermissionRequest, SessionNotification } from "@agentclientprotocol/sdk"
 import { z } from "zod"
 import { AcpDecoder } from "./acp-decoder.js"
+import { STORE_COMPACTED } from "./acp-compaction.js"
 import { AcpModelWindow, acpNotificationUsage, acpUsageReading } from "./acp-usage.js"
 import { SessionUsage, type UsageObservation } from "./session-usage.js"
 import { manualCompaction } from "@mako/sessions/events"
@@ -31,7 +32,7 @@ const OPENINGS = ["session/new", "session/load"] as const
 const RecordedSchema = z.union([
   z.object({ method: z.string(), params: RecordedObjectSchema }),
   z.object({ request: z.string(), params: RecordedObjectSchema }),
-  z.object({ response: z.enum([...OPENINGS, "session/prompt"]), result: RecordedObjectSchema }),
+  z.object({ response: z.enum([...OPENINGS, "session/prompt", STORE_COMPACTED.response]), result: RecordedObjectSchema }),
 ])
 const NotificationSchema = z.looseObject({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.string() }) })
 const PermissionSchema = z.looseObject({
@@ -63,7 +64,7 @@ export function acpDecoderSource(source: ProviderAcpSource): ProviderDecoderSour
   }
   return {
     provider: source.provider,
-    decoded: new Set([...DECODED_UPDATES.map((update) => `session/update/${update}`), PERMISSION, ...source.promptUsage ? ["session/prompt"] : [], ...(source.requests?.methods ?? []), ...source.modelWindow ? OPENINGS : []]),
+    decoded: new Set([...DECODED_UPDATES.map((update) => `session/update/${update}`), PERMISSION, ...source.promptUsage ? ["session/prompt"] : [], ...source.compaction.kind === "supported" && source.compaction.completion.kind === "store" ? [STORE_COMPACTED.response] : [], ...(source.requests?.methods ?? []), ...source.modelWindow ? OPENINGS : []]),
     silent: new Set([...SILENT_UPDATES.map((update) => `session/update/${update}`), ...source.modelWindow ? [] : OPENINGS]),
     kind(message) {
       const recorded = RecordedSchema.safeParse(message)
@@ -107,6 +108,8 @@ export function acpDecoderSource(source: ProviderAcpSource): ProviderDecoderSour
           if (!recorded.success) return [decoded.unknown("(unreadable)", message, "unreadable")]
           if ("response" in recorded.data) {
             if (recorded.data.response === "session/prompt") return metered(source.promptUsage?.(recorded.data.result) ?? [])
+            // As the live client marks a compaction it confirmed from the store (`liveCompact` in `acp.ts`).
+            if (recorded.data.response === STORE_COMPACTED.response) return [decoded.compacted({ trigger: "manual" }), ...metered([{ kind: "compacted" }])]
             opening = false
             return metered(models.opened(recorded.data.result))
           }

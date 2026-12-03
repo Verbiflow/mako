@@ -7,11 +7,17 @@
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/6f6af34e-c2c3-48b8-8014-5a1c7bace930.db",
+      "path": ".gemini/mako-antigravity-key/conversations/d0f95ff5-5679-4650-a924-45fcead51290.db",
       "known": []
     }
   ],
   "replay": {
-    "known": []
+    "known": [
+      {
+        "side": "-",
+        "line": "note: Context compacted — Manual",
+        "reason": "agy 1.5.22 replays its /compact as the command whatever came of it, so Mako draws no compaction from the replay (`ANTIGRAVITY_ACP_HOOKS.replayedUser`); live and the store draw it where it completed."
+      }
+    ]
   }
 }

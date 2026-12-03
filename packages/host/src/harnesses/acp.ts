@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto"
 import { SHUTDOWN_GRACE_MS, type AdmittedStartOptions, type DriverSideQuestion, type ProviderSteerInput, type ProviderSteerResult } from "./live-driver.js"
 import { createLiveEngine } from "./live-engine.js"
 import { AcpPromptTurn } from "./acp-prompt-turn.js"
-import { AcpCompaction, compactionOutcome } from "./acp-compaction.js"
+import { AcpCompaction, compactionOutcome, STORE_COMPACTED } from "./acp-compaction.js"
 import { durationText, manualCompaction, MODEL_STALL_PROMPT, MODEL_STALLED, modelStalledEvent, retriesEvent, type TranscriptEvent } from "@mako/sessions/events"
 import type { ProviderTurnCause } from "@mako/sessions/provider-turn"
 import type { NativeNotice } from "../contracts/native-activity.js"
@@ -1189,12 +1189,20 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       // confirmation or a Stop settles it.
       if (result.kind !== "uncertain") {
         live.compaction = undefined
+        // A harness that says nothing of its compaction on the wire: the transcript marks it where it completed, as its saved
+        // history draws it, and the meter waits for the next reply. The stream records it so a replay reads the same.
+        if (result.kind === "completed" && spec.completion.kind === "store") {
+          const frame = live.stream?.record({ ...STORE_COMPACTED })
+          withFrame(frame, () => engine.compacted(live, { trigger: STORE_COMPACTED.result.trigger }))
+          const usage = live.usage.observe({ kind: "compacted" })
+          if (usage) update(live, { usage })
+        }
         update(live, { status: result.kind === "completed" ? "ready" : "failed",
           lastStop: result.kind === "completed" ? "completed" : "failed",
           error: result.kind === "completed" ? undefined : result.reason })
       }
       live.emit({ type: "live-action-result", id, actionId, result })
-    })
+    }, live.locateNativePath)
     live.compaction = operation
     // The stream says the compaction was asked for, as `live.compaction` tells this host, so a replay words it as the person's too.
     live.stream?.prompted({ compaction: true })

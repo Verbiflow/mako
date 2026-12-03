@@ -1,12 +1,13 @@
 import { agyExecutable } from "./executable.js"
 import { agyArtifact, ANTIGRAVITY_ACP_HOOKS, inclusiveTokens } from "@mako/sessions/harnesses"
-import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
-import { AGY_STEP, agyApiError, agyDataDirectory, agyExecutorFailure, agyStepError } from "@mako/sessions"
+import { AGY_STEP, agyDataDirectory, agyExecutorFailure } from "@mako/sessions"
 import { AntigravityAgents } from "./agents.js"
 import { antigravityBackground } from "./background.js"
+import { antigravityCompaction } from "./compaction.js"
 import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
+import { agyLastStep, agyStepFailure } from "./store-steps.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import type { ProviderAcpSource } from "../acp-source.js"
 import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
@@ -28,28 +29,6 @@ const planArtifact = z.object({
 })
 /** An `initialize` whose agent takes an append to its system prompt. */
 const SystemPromptOffer = z.looseObject({ _meta: z.looseObject({ antigravity: z.looseObject({ systemPrompt: z.looseObject({ append: z.literal(true) }) }) }) })
-const terminalStep = z.object({ idx: z.number(), step_type: z.number() })
-const stepPayload = z.object({ step_payload: z.instanceof(Uint8Array).nullable() })
-function lastStep(path?: string) {
-  if (!path) return undefined
-  try {
-    const { database } = openReadOnly(path, { timeout: 150 })
-    try {
-      const last = terminalStep.safeParse(database.prepare("SELECT idx, step_type FROM steps ORDER BY idx DESC LIMIT 1").get()).data
-      if (last?.step_type !== AGY_STEP.errorMessage) return last && { ...last, payload: null }
-      // What the error says, where the store keeps it; without it the error still fails the turn.
-      let payload: Uint8Array | null = null
-      try { payload = stepPayload.safeParse(database.prepare("SELECT step_payload FROM steps WHERE idx = ?").get(last.idx)).data?.step_payload ?? null } catch { payload = null }
-      return { ...last, payload }
-    } finally { database.close() }
-  } catch { return undefined }
-}
-/** The failure an error step names, worded as the turn's failure is classified: `429 RESOURCE_EXHAUSTED: You exceeded your current quota.` */
-function stepFailure(payload: Uint8Array | null): string {
-  const text = agyStepError(payload)?.replace(/^(?:agent executor error:\s*)?(?:generating and executing:\s*)?/, "")
-  const api = text ? agyApiError(text) : undefined
-  return api ? `${api.code} ${api.status}: ${api.message}` : text?.split("\n")[0] || "Antigravity reported an executor error. See its message in the conversation."
-}
 
 export const antigravityAcp: ProviderAcpSource = {
   provider: "antigravity",
@@ -60,10 +39,10 @@ export const antigravityAcp: ProviderAcpSource = {
       cacheRead: counts.cachedReadTokens, cacheWrite: counts.cachedWriteTokens, reasoning: counts.thoughtTokens }) }] : []
   },
   watchPromptFailure(locate) {
-    const before = lastStep(locate())?.idx ?? -1
+    const before = agyLastStep(locate())?.idx ?? -1
     return () => {
-      const after = lastStep(locate())
-      return after && after.idx > before && after.step_type === 17 ? stepFailure(after.payload) : undefined
+      const after = agyLastStep(locate())
+      return after && after.idx > before && after.step_type === AGY_STEP.errorMessage ? agyStepFailure(after.payload) : undefined
     }
   },
   // agy words the failure that ended its turn as an agent message; its store keeps it as the turn's error step.
@@ -110,9 +89,7 @@ export const antigravityAcp: ProviderAcpSource = {
   // Checked 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home (`antigravityBackground`).
   backgroundStop: { kind: "ends-on-stop", how: "Stop sends `session/cancel`, with or without a running turn, and agy ends every command it left running with it: one started with `IsDaemon`, the only kind that outlives its turn, ended at once with no turn running and its call reported failed; one in the background without it holds its turn open until it ends, so cancelling the turn ends it. Closing sends `session/close`, which ends them too; agy's exit alone leaves a daemon running." },
   observeBackground: antigravityBackground,
-  // agy 1.5.22 answers `/compact` `end_turn` and sends nothing else over ACP: its only record is the checkpoint step its
-  // store writes (the compaction and resumed pairs).
-  compaction: { kind: "unavailable", reason: "Antigravity sends nothing over ACP for its /compact command, only the reply that ends it, so Mako has no completion receipt." },
+  compaction: antigravityCompaction,
   goals: { kind: "mako", reason: "Mako drives the goal between turns." },
   review: { kind: "mako", reason: "Mako sends the review prompt." },
   sideQuestions: { kind: "not-built", reason: "Mako has no separate Antigravity side session." },
