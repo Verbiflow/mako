@@ -607,6 +607,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       price: (model, tokens, at) => priceEstimate(model, tokens, at)?.amount,
       finPolicy: () => deps.finDefaults?.reading().policy,
       accounts: (harness, on, all) => harnesses.accounts.standing(harness, on, all),
+      limitWindow: (harness, account, model, until) => harnesses.accounts.limitWindow(harness, account, model, until),
       connections: async (harness) => {
         const adapter = host.liveDrivers.get(harness)?.modelRoutes
         const named = adapter?.kind === "accepts" ? adapter.model : undefined

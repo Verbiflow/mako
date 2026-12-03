@@ -169,8 +169,11 @@ function parseUsageWindow(
     numberValue(fields.get("utilization")) ??
     numberValue(fields.get("used_percentage"))
   if (used === undefined || !Number.isFinite(used)) return null
+  // The same share to a tenth (Claude 0.3.335's `/usage`), for the room a row shows and "Warn at N% left". Only
+  // `utilization` says the limit is reached: a blocked account can read just under 100 here, so it's used only below.
+  const precise = numberValue(fields.get("utilization_precise"))
   const window: UsageWindow = {
-    usedPercent: used,
+    usedPercent: used < 100 && precise !== undefined && precise >= 0 && precise < 100 ? precise : used,
     windowMinutes,
     resetsAt: parseUsageReset(fields.get("resets_at")),
   }

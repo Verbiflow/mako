@@ -427,6 +427,8 @@ export const FinReroutedSchema = z.lazy(() => z.object({
   until: z.number().optional(),
   instead: z.string().max(320).optional(),
   account: z.string().max(320).optional(),
+  /** The limit `account` hit ("5-hour limit"), where its reading or cooldown named it; absent in a build before it. */
+  window: z.string().max(80).optional(),
   to: FinStepSchema.optional(),
   at: z.number().optional(),
   line: z.string().max(512).optional(),
@@ -528,6 +530,8 @@ export interface LimitPlaces {
   from?: string
   /** When it resets, where that's known. */
   until?: number
+  /** The limit `from` hit, as every line names it ("5-hour limit", "Opus limit"), where its reading or cooldown says. */
+  window?: string
   places: LimitPlace[]
   /** A tree's notice: each Fin waiting on it, for "Continue on work" one at a time (one `waits` entry) or "Switch all" (every one). */
   waits?: { thread: string; request: string; name: string }[]

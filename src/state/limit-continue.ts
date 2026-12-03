@@ -5,10 +5,6 @@ import { editQueuedPrompt } from "@/state/acp-queue"
 import { continueAt, limitPlaces } from "@/state/fin-asks"
 import { shallowEqual } from "@/state/store"
 import { usageLimitWait } from "@/state/usage-limit-wait"
-import { usageKey, useAccounts } from "@/state/accounts"
-import { useThreadAccount } from "@/state/thread-account"
-import { usageWindowName } from "@/lib/usage-window"
-import type { AccountUsage } from "@/lib/types"
 
 /**
  * A Thread a usage limit holds, as its one line above the composer says it (`docs/multiple-accounts.md`): what's out
@@ -23,7 +19,7 @@ export interface LimitLine {
   at: number
   /** The limit named its reset (`until`); without one, `at` is a try ("checking again at"). */
   until?: number
-  /** The limit it hit, where the account's reading says which: "5-hour limit", "weekly limit", "weekly Opus limit". */
+  /** The limit it hit, as the host names it from the account's reading or cooldown: "5-hour limit", "weekly limit", "Opus limit". */
   window?: string
   /** Only a short throttle: it goes again by itself within minutes, and the line stays quiet. */
   throttle: boolean
@@ -45,16 +41,14 @@ export function useLimitLine(): LimitLine | null {
     return live && wait ? { key: live.key, harness: live.harness, request: wait.request, at: wait.at, until: wait.until, throttle: wait.throttle } : null
   }, shallowEqual)
   const key = held?.key
-  const { account } = useThreadAccount(held?.harness ?? "")
-  const window = useAccounts((state) => account ? spentWindow(state.usage[usageKey(account.harness, account.name)], held?.until) : undefined)
   const waiting = held ? `${held.request.id}:${held.at}` : undefined
-  const [found, setFound] = useState<{ key: string; waiting: string; from?: string; until?: number; places: readonly LimitPlace[] }>()
+  const [found, setFound] = useState<{ key: string; waiting: string; from?: string; until?: number; window?: string; places: readonly LimitPlace[] }>()
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (!key || waiting === undefined) return
     let current = true
     void limitPlaces(key).then(places => {
-      if (current) setFound({ key, waiting, places: places?.places ?? [], ...(places?.from && { from: places.from }), ...(places?.until !== undefined && { until: places.until }) })
+      if (current) setFound({ key, waiting, places: places?.places ?? [], ...(places?.from && { from: places.from }), ...(places?.until !== undefined && { until: places.until }), ...(places?.window && { window: places.window }) })
     })
     return () => { current = false }
   }, [key, waiting])
@@ -72,7 +66,7 @@ export function useLimitLine(): LimitLine | null {
     ...(known?.from && { from: known.from }),
     at: held.at,
     ...(until !== undefined && { until }),
-    ...(window && !held.throttle && { window }),
+    ...(known?.window && !held.throttle && { window: known.window }),
     throttle: held.throttle,
     places: known?.places ?? [],
     busy,
@@ -80,16 +74,4 @@ export function useLimitLine(): LimitLine | null {
     waitUntil: (at) => run(() => editQueuedPrompt(target, held.request, { kind: "at", at }).catch(() => undefined)),
     tryNow: () => run(() => editQueuedPrompt(target, held.request, { kind: "resume" }).catch(() => undefined)),
   }
-}
-
-/**
- * The account's window that's spent, as a line names it ("5-hour limit", "weekly limit"): the one whose reset is the
- * wait's, else the one that frees it last. None where the reading names no spent window, or only one model's.
- */
-function spentWindow(usage: AccountUsage | undefined, until: number | undefined): string | undefined {
-  if (usage?.status !== "ok") return undefined
-  const spent = usage.windows.filter((window) => window.usedPercent >= 100 && window.scope === undefined)
-  const window = spent.find((each) => until !== undefined && each.resetsAt !== null && Math.abs(each.resetsAt - until) < 60_000)
-    ?? spent.toSorted((left, right) => (right.resetsAt ?? 0) - (left.resetsAt ?? 0))[0]
-  return window && usageWindowName(window).replace(/^\S/, (first) => first.toLowerCase())
 }

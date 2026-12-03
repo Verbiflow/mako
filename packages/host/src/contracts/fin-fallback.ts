@@ -1,4 +1,5 @@
 import { resetWords } from "./account-usage.js"
+import { hitWords } from "./limit-window.js"
 import { switchesAccounts, type AccountContinuation } from "./several-accounts.js"
 
 export type { AccountContinuation } from "./several-accounts.js"
@@ -156,7 +157,7 @@ export interface FinMove {
   /** The harness it left and the account there that is at its limit, as the person reads it. */
   from: { harness: string; account?: string }
   until?: number
-  /** The limit it hit, where its reading named it ("5-hour limit"). */
+  /** The limit it hit, where its reading or cooldown named it ("5-hour limit", "weekly limit", "Opus limit"; `limitWindowName`). */
   window?: string
 }
 
@@ -173,7 +174,7 @@ export function movedWords(move: FinMove, label: (harness: string) => string, no
   const { step, from } = move
   const until = move.until === undefined ? "" : ` until ${resetWords(move.until, now)}`
   const spent = step.harness === from.harness ? from.account ?? `${label(from.harness)}'s account` : from.account ? `${label(from.harness)} (${from.account})` : label(from.harness)
-  return { to: `${CONTINUED_ON}${placeWords(step, from.harness, label)}`, why: move.window ? `you chose it when ${spent} hit its ${move.window}` : `you chose it when ${spent} ran out${until && `,${until}`}` }
+  return { to: `${CONTINUED_ON}${placeWords(step, from.harness, label)}`, why: move.window ? `you chose it when ${hitWords(spent, move.window)}` : `you chose it when ${spent} ran out${until && `,${until}`}` }
 }
 
 /**

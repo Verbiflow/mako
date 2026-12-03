@@ -1,6 +1,7 @@
 import { useLimitLine, type LimitLine } from "@/state/limit-continue"
 import { limitTime } from "@/lib/account-health"
 import { harnessLabel } from "@/lib/harness-label"
+import { hitWords } from "@mako/host/contracts/limit-window"
 
 /** The desk's limit line in the phone's dock: what's out and until when, and the one click to another account. */
 export function LimitContinueCard() {
@@ -14,7 +15,7 @@ function lineWords(line: LimitLine, now = Date.now()) {
   if (line.throttle) return { when: `Trying again at ${limitTime(line.at, now)}`, who: `${harnessLabel(line.harness)} is rate limited for a moment` }
   return {
     when: line.until !== undefined ? `Out until ${limitTime(line.until, now)}` : `Out · checking again at ${limitTime(line.at, now)}`,
-    who: line.window ? `${who} hit its ${line.window}` : `${who} is out of usage`,
+    who: line.window ? hitWords(who, line.window) : `${who} is out of usage`,
   }
 }
 

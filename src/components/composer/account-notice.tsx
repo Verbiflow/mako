@@ -1,10 +1,10 @@
 import { useEffect } from "react"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { accountReading, stopSwitches, waitText, type AccountReading } from "@/lib/account-switch"
-import type { LiveSessionState, UsageWindow } from "@/lib/types"
+import type { LiveSessionState } from "@/lib/types"
 import { LIMIT_NEAR_PERCENT, windowsAt, type AccountLimitOffer } from "@mako/host/contracts/account-usage"
 import type { RunOut } from "@mako/host/contracts/fin-tuning"
-import { usageWindowName } from "@/lib/usage-window"
+import { hitWords, limitWindowName } from "@mako/host/contracts/limit-window"
 import { accounts, useAccounts, type ProviderAccount } from "@/state/accounts"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
 import { useLimitLine, type LimitLine } from "@/state/limit-continue"
@@ -112,7 +112,7 @@ export function limitLineNotice(line: LimitLine, label: string, now = Date.now()
     // time or the click.
     keepTitle: true,
     title: chosen ? `Sends at ${limitTime(line.at, now)}` : line.until !== undefined ? `Out until ${limitTime(line.until, now)}` : `Out · checking again at ${limitTime(line.at, now)}`,
-    description: line.window ? `${who} hit its ${line.window}` : `${who} is out of usage`,
+    description: line.window ? hitWords(who, line.window) : `${who} is out of usage`,
     actions,
     data: { ...data, ...(shown && { "data-limit-continue": shown.label }) },
   }
@@ -289,12 +289,8 @@ function limitText(offer: AccountLimitOffer, label: string, onward: RunOut | und
   if (offer.because === "overage") return { title: `${from} is on extra usage`, description: room }
   const window = offer.from.window
   return window
-    ? { title: `${from} is at ${Math.round(window.usedPercent)}% of its ${limitName(window)}`, description: room }
+    ? { title: `${from} is at ${Math.round(window.usedPercent)}% of its ${limitWindowName(window)}`, description: room }
     : { title: `${from} is near its ${label} limit`, description: room }
-}
-
-function limitName(window: UsageWindow): string {
-  return usageWindowName(window).replace(/^\S/, (first) => first.toLowerCase())
 }
 
 /** An account as a line names it: its email, as the person knows it (Mako's own names are random ids), else its name. */

@@ -2556,6 +2556,7 @@ const inputs = {
                     until: z.number().optional(),
                     instead: z.string().optional(),
                     account: z.string().optional(),
+                    window: z.string().optional(),
                     to: z
                       .union([
                         z.object({

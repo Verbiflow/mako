@@ -30,6 +30,11 @@ gone; how that is migrated is under [Migrations](#migrations).
   model. Both go through `continueOn` (`live-transfers.ts`), which hands off a session's visible history when the
   native session can't go on (`live-context.ts`).
 - **Cooldown**: what Mako knows about when an account, or one model on it, can run again.
+- **Window**: which limit an account hit: "5-hour limit", "weekly limit", or a model's own, "Opus limit". The host names
+  it from the account's reading, or from the cooldown's record of the reading at the refusal (`spentWindowName`), and
+  carries it in `LimitPlaces.window`, `FinMove.window` and `FinRerouted.window`. Every surface says it with the one
+  function in `contracts/limit-window.ts`: "personal hit its 5-hour limit". Where nothing names it, the composer says
+  "personal is out of usage" and a move "personal ran out, until 5:00 PM".
 
 ## Account health
 

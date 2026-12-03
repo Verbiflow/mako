@@ -480,6 +480,8 @@ export interface AgentsDeps {
    * with it, a Fin whose account runs out starts on, or goes on at, the next step of its order (`FinMoves`).
    */
   accounts?(harness: string, on?: string, all?: boolean): Promise<readonly FallbackAccount[]>
+  /** The limit `account` is out on, as every line names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
+  limitWindow?(harness: string, account: string, model?: string, until?: number): Promise<string | undefined>
   /** The person's model connections as `harness`'s declared routes take them. */
   connections?(harness: string): Promise<readonly FallbackConnection[]>
   /** Whether `harness`'s session goes on under another account (`ProviderLiveDriver.accountContinuation`). */
@@ -1092,6 +1094,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.moves = accounts && new FinMoves({
       runOut: () => deps.runOut?.() ?? "ask",
       accounts,
+      ...(deps.limitWindow && { window: deps.limitWindow }),
       ...(deps.connections && { connections: deps.connections }),
       continuation: (harness) => deps.accountContinuation?.(harness),
       harnessOrder: async () => (await deps.harnessOrder?.()) ?? deps.harnesses(),
@@ -6078,7 +6081,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       const label = (name: string) => this.deps.harnessLabel(name)
       const step = order.steps.find(step => stepKey(step) === chosen.place)
       if (!step || !chosen.valid()) return
-      const move: FinMove = { step, from: { harness, ...(from && { account: from.label }) }, ...(until !== undefined && { until }) }
+      const window = from && await moves.window(harness, from.name, model, until)
+      const move: FinMove = { step, from: { harness, ...(from && { account: from.label }) }, ...(until !== undefined && { until }), ...(window && { window }) }
       const where = movedWords(move, label, now).to.slice(CONTINUED_ON.length)
       const words = switchedWords(move, label, now)
       const line = `${words.to}: ${words.why}`
@@ -6116,7 +6120,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const settled = switching ? await this.deps.live.switchSettled(id) : undefined
       if (this.stopped) return
       if (settled && settled.state.kind !== "accepted") return retire(settled.state.kind === "failed" ? settled.state.error : settled.state.kind)
-      const rerouted = edge && (store.rerouteEdge(edge.child, { from: harness, ...(until !== undefined && { until }), ...(from && { account: from.label }), to: step, at: now, line }) ?? edge)
+      const rerouted = edge && (store.rerouteEdge(edge.child, { from: harness, ...(until !== undefined && { until }), ...(from && { account: from.label }), ...(window && { window }), to: step, at: now, line }) ?? edge)
       moved = store.finishFinMove(thread, this.generation, { visited: [placeKey(place), stepKey(step)] })
       // The way back, offered once the place it left has room: at its reset, or at the first reading with room.
       this.keepBack(thread, { harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }), words: backWords(step, harness, from, label), to: stepKey(step), until: until ?? now })
@@ -6332,11 +6336,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     const apex: Apex = { session: placed.session, thread: placed.thread, conversation }
     const label = (name: string) => this.deps.harnessLabel(name)
     const until = wait.retry?.until ?? from?.spent?.until ?? undefined
+    const window = from && await moves.window(session.harness, from.name, model, until)
     const now = this.now()
     return {
-      harness: session.harness, label: label(session.harness), ...(from && { from }), ...(until !== undefined && { until }),
+      harness: session.harness, label: label(session.harness), ...(from && { from }), ...(until !== undefined && { until }), ...(window && { window }),
       places: order.steps.map(step => {
-        const move: FinMove = { step, from: { harness: session.harness, ...(from && { account: from.label }) }, ...(until !== undefined && { until }) }
+        const move: FinMove = { step, from: { harness: session.harness, ...(from && { account: from.label }) }, ...(until !== undefined && { until }), ...(window && { window }) }
         return {
           step, label: movedWords(move, label, now).to.slice(CONTINUED_ON.length), words: switchedWords(move, label, now),
           back: { harness: session.harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }), words: backWords(step, session.harness, from, label), to: stepKey(step), until: until ?? now },
@@ -10382,13 +10387,15 @@ interface HeldPlaces {
   label: string
   from?: FallbackAccount
   until?: number
+  /** The limit `from` is out on ("5-hour limit"), where its reading or cooldown names it. */
+  window?: string
   places: { step: FallbackStep; label: string; words: MovedWords; back: FinBack; target(): Promise<ThreadTarget> }[]
 }
 
 /** The places as the wire says them (`LimitPlaces`). */
 function placesWords(found: HeldPlaces): LimitPlaces {
   return {
-    harness: found.harness, ...(found.from && { from: found.from.label }), ...(found.until !== undefined && { until: found.until }),
+    harness: found.harness, ...(found.from && { from: found.from.label }), ...(found.until !== undefined && { until: found.until }), ...(found.window && { window: found.window }),
     places: found.places.map(({ step, label }) => ({ place: stepKey(step), label, why: step.why, harness: step.harness, ...(step.why === "account" && { account: step.account }) })),
   }
 }

@@ -97,6 +97,8 @@ export type Script = (turn: ScriptedTurn) => Promise<string> | string
 export interface WorldAccount {
   name: string
   spentUntil?: number | null
+  /** The limit it's out on, as its reading or cooldown names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
+  window?: string
 }
 
 /** One launch of a harness's session as admission resolved it: the account it ran on, and the native session it resumed. */
@@ -453,6 +455,7 @@ export class AgentsWorld {
           ...(account.spentUntil !== undefined && { spent: { until: account.spentUntil } }),
           }))
         },
+        limitWindow: async (harness: string, account: string) => this.options.accounts?.[harness]?.find((each) => each.name === account)?.window,
         connections: async (harness: string) => this.options.connections?.[harness] ?? [],
         accountContinuation: (harness: string) => this.options.continuation?.[harness] ?? { kind: "resumes" as const, via: "Scripted model" },
         ...(this.options.runOut && { runOut: this.options.runOut }),
