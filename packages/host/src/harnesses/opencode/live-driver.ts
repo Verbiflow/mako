@@ -779,7 +779,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
     nativeRouting: { kind: "at-launch", via: "A deny on the `subagent` permission, last in the Build and Plan agents' rules in `OPENCODE_CONFIG_CONTENT`, which removes the tool.", verified: { version: "2.2.3", how: "harness:native-tools records Build and Plan as a lead without `subagent`, where a deny on `task` left it (2026-11-01); test:native-routing-live: a lead offered none, an ordinary Thread's child ran and was observed" } },
     layer: opencodeLayer.capabilities,
     modelRoutes: openCodeModelRoutes,
-    accountContinuation: { kind: "unsupported", reason: "Mako reads OpenCode's logins and never chooses one (its accounts are observed), so there is no other account of it to go on under." },
+    accountContinuation: { kind: "unsupported", reason: "OpenCode keeps one login per model provider inside the database that holds its sessions, and Mako reads them without ever choosing one (a second login of a provider would split that database), so there is no other account of it to go on under." },
     questions: { kind: "request", via: "The `question` tool's form, answered with `form.reply`." },
     attachments: {
       images: { kind: "inline", via: "A file part whose URL is the image as a `data:` URL (`promptFiles`)." },
