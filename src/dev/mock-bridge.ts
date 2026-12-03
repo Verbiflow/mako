@@ -1519,8 +1519,8 @@ export function installMockBridge() {
       const pending = snapshot?.control?.asks?.find((each) => each.id === ask)
       if (!snapshot?.control || !pending) return { outcome: "missing", ask } as const
       // As the host: a proposal is approved where its change is shown (its card's `decide`); its ask only declines.
-      if (pending.want.kind === "automation-proposal" && allow) throw new Error("A proposal is approved where its change is shown: its card in Automations or the Inbox. Its ask only declines.")
-      if (pending.want.kind === "automation-proposal") automationMock.decideByAsk(ask, allow)
+      if (pending.want.kind === "proposal" && allow) throw new Error("A proposal is approved where its change is shown: its card in Automations or the Inbox. Its ask only declines.")
+      if (pending.want.kind === "proposal") automationMock.decideByAsk(ask, allow)
       settleAgentAsk(conversationId, ask)
       return { outcome: "answered", ask, allow, want: pending.want } as const
     },

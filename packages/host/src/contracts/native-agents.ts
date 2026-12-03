@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { AskReviewSchema } from "./config-proposals.js"
 
 export const NATIVE_AGENT_LIMIT = 256
 const note = z.string().max(8192)
@@ -50,10 +51,10 @@ export const FinAskSchema = z.lazy(() => z.object({
    */
   named: z.literal(true).optional(),
   /**
-   * Approved only where its change is shown (an agent's automation proposal): Automations or the Inbox, never from
-   * this ask. Its options only decline; a surface offers a way to the change, or says where it is.
+   * Approved only where its change is shown (an agent's config proposal): its Inbox card or where its kind lives, never
+   * from this ask. Its options only decline; a surface offers a way to the change, or says where it is.
    */
-  review: z.object({ project: z.string().max(4096), automation: z.string().max(200), proposal: z.string().max(200) }).optional(),
+  review: AskReviewSchema.optional(),
 }))
 export type FinAsk = z.infer<typeof FinAskSchema>
 

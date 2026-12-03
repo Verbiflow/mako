@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { ACCESS_TIER_NAMES } from "./access.js"
 import { sha256Hex } from "./sha256.js"
+import { PROPOSAL_FIELDS } from "./config-proposals.js"
 import { BriefSchema, PlaceSchema, ReportStatusSchema, type Brief } from "./agents.js"
 import { knownTimezone, parseCron } from "./automation-cron.js"
 import { automationClientKey, scheduleOccurrence } from "@mako/protocol/automations-cloud"
@@ -458,23 +459,15 @@ export function branchFor(template: string, input: { id: string; occurrence: str
 /* proposals                                                            */
 /* ------------------------------------------------------------------ */
 
-/** What an agent asks to change. */
-export const AutomationChangeSchema = z.enum(["create", "update", "delete", "enable"])
-export type AutomationChange = z.infer<typeof AutomationChangeSchema>
-
-/** A proposal no one decides on in this long expires. */
-export const AUTOMATION_PROPOSAL_TTL_MS = 3 * 24 * 60 * 60_000
-
 /**
- * An agent's create, update, delete or enable, saved pending until the person decides. Its agent isn't held: the call
- * answers `{ proposal, status: "pending" }` at once, and hears the decision as Mako's note in its Thread. `stale`: the
- * automation changed after it was proposed, so approving it would undo that change; it's never applied.
+ * An agent's create, update, delete or enable of an automation: the first kind of config proposal
+ * (`contracts/config-proposals.ts`), and its lifecycle's. Its `base` is the file's definition's fingerprint when
+ * proposed.
  */
 export const AutomationProposalSchema = z.lazy(() => z.object({
-  id: z.string().min(1).max(80),
+  ...PROPOSAL_FIELDS,
   project: z.string().min(1).max(4096),
   automation: AutomationIdSchema,
-  change: AutomationChangeSchema,
   /**
    * What its card shows the change from (absent for create): the definition the person approved, when there is one, so
    * an edit to the file before the proposal shows in its diff too; else the file's as it stood when proposed.
@@ -482,41 +475,18 @@ export const AutomationProposalSchema = z.lazy(() => z.object({
   before: z.json().optional(),
   /** The definition it would write (absent for delete); for enable, the file's, which turning it on approves. */
   after: z.json().optional(),
-  /** The fingerprint of the file's definition when proposed: one the file no longer has makes the proposal stale. */
-  base: z.string().max(80).optional(),
-  /** The agent's reason, in its words. */
-  why: z.string().max(2000).optional(),
-  by: z.object({
-    /** The proposing agent's conversation, which hears the decision. */
-    conversation: z.string().max(200),
-    /** Its Thread's title, as the card names it. */
-    title: z.string().max(200).optional(),
-    harness: z.string().max(40).optional(),
-  }),
-  /** The ask in the proposer's conversation that carries it to the Inbox. */
-  ask: z.string().max(80).optional(),
-  at: z.number(),
-  expiresAt: z.number(),
-  status: z.enum(["pending", "approved", "declined", "expired", "stale"]),
-  decidedAt: z.number().optional(),
-  /** Why approving it didn't apply, or why it went stale. */
-  note: z.string().max(1000).optional(),
-  /** Whether its agent was told of the decision. */
-  told: z.boolean().optional(),
-  /**
-   * On a cloud machine's host, whose agent proposed it in a cloud run: it's applied on the person's Mac, never in the
-   * machine's clone. `awaiting` once decided here (from the ask's card in its Thread) until the Mac applies it;
-   * `settled` once the Mac said how it went (`mako:automations-forward-settle`).
-   */
-  relay: z.enum(["awaiting", "settled"]).optional(),
-  /** On the person's Mac: forwarded from the cloud Thread whose agent proposed it, which hears the decision. */
-  from: z.object({ thread: z.string().max(200) }).optional(),
 }))
 export type AutomationProposal = z.infer<typeof AutomationProposalSchema>
 
-/** How a forwarded proposal went on the person's Mac, as its cloud Thread's host is told. */
-export const ForwardedOutcomeSchema = z.lazy(() => z.object({ status: z.enum(["approved", "declined", "expired", "stale"]), note: z.string().max(1000).optional() }))
-export type ForwardedOutcome = z.infer<typeof ForwardedOutcomeSchema>
+/**
+ * The fingerprint of a proposal's `before`, when it reads as a definition: the `base` of a proposal kept before `base`
+ * was, or forwarded from a cloud Thread's older build.
+ */
+export function beforeFingerprint(before: JsonValue | undefined): string | undefined {
+  const definition = AutomationDefinitionSchema.safeParse(before).data
+  return definition && automationFingerprint(definition)
+}
+
 
 /** The parts of a definition a proposal's diff names, in the order a card shows them. */
 export const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "result"] as const
