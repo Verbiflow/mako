@@ -153,9 +153,13 @@ const held = { claude: claudeAccounts, codex: codexAccounts }
 let spendLimit!: () => void
 const limitReached = new Promise<void>((resolve) => (spendLimit = resolve))
 const CATALOGS = { claude: [{ id: "claude-opus", label: "Opus", options: [] }], codex: [{ id: "codex-gpt", label: "GPT", options: [] }] }
+// The cloud is open to Fins but its spend ceiling is reached, so no start here goes there: its machines are only read.
+const notHere = async (): Promise<never> => { throw new Error("no cloud start in this test") }
 const world = new AgentsWorld({
   root,
   finLimit: () => 2,
+  cloudFins: { harnesses: notHere, capture: notHere, reserve: notHere, start: notHere, cancel: notHere },
+  cloudLimits: () => ({ atOnce: 3, running: 3, dailySpendCents: 500, spentTodayCents: 500, reservedTodayCents: 0 }),
   later: () => () => {},
   catalogs: CATALOGS,
   defaults: { claude: { model: "claude-opus" }, codex: { model: "codex-gpt" } },
@@ -264,7 +268,7 @@ try {
   assert.equal(row("done"), undefined, "a done Fin is counted, not named")
   assert.equal(status.more, 1)
   assert.equal(row("busy-1")?.on, "codex · GPT")
-  assert.deepEqual(status.room, { tree: { running: 2, of: 32 }, here: { working: 2, of: 2 } })
+  assert.deepEqual(status.room, { tree: { running: 2, of: 32 }, here: { working: 2, of: 2 }, machines: { running: 3, of: 3 } }, "the account's machines as its last reading says them")
   // Spend: the Apex's and the limited Fin's Claude turns at $0.40 each, as Claude reported; each Codex turn's 22,000 tokens at Mako's price.
   const claude = status.spend.models.find((each) => each.harness === "claude")!
   const codex = status.spend.models.find((each) => each.harness === "codex")!
