@@ -85,7 +85,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder } from "./conversations/index.js"
+import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, SkillAccount, RulesAccount, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
@@ -1121,39 +1121,19 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     })
     const ticking = uploads
     // As the account's list changes (`rowsSent`), never two at once, and a look after one that ran meanwhile; a slow
-    // reconcile for what changes without an event (the catalog's progress, the power, a link given late).
-    let looking: Promise<void> | undefined
-    let again = false
-    // A look that left something undone goes again on its own, 5 s after, doubling to the reconcile's minute.
-    let retryMs = UPLOADS_RETRY_MS
-    let retry: ReturnType<typeof setTimeout> | undefined
+    // reconcile for what changes without an event (the catalog's progress, the power, a link given late). A look that
+    // left something undone, or failed, goes again on its own, 5 s after, doubling to the reconcile's minute.
+    const looks = new SessionUploadLooks({
+      look: () => ticking.tick(),
+      needsRetry: () => ticking.needsRetry(),
+      run: (work) => shell.work.run(UPLOADS_WORK, work),
+      warn: (error, repeats) => hostWarn("sync", "this device's Sessions couldn't be looked at", { error, ...(repeats && { repeats }) }),
+      retryMs: UPLOADS_RETRY_MS,
+      mostMs: UPLOADS_RECONCILE_MS,
+    })
     // A retry armed as the host stops never runs.
-    shell.stopping.signal.addEventListener("abort", () => {
-      if (retry) clearTimeout(retry)
-      retry = undefined
-    }, { once: true })
-    const look = (): Promise<void> => {
-      if (looking) {
-        again = true
-        return looking
-      }
-      if (retry) clearTimeout(retry)
-      retry = undefined
-      looking = shell.work.run(UPLOADS_WORK, () => ticking.tick())
-        .catch((error: Error) => hostWarn("sync", "this device's Sessions couldn't be looked at", { error: error.message }))
-        .finally(() => {
-          looking = undefined
-          if (again) {
-            again = false
-            void look()
-          } else if (ticking.needsRetry() && !shell.stopping.signal.aborted) {
-            retry = setTimeout(() => void look(), retryMs)
-            retry.unref()
-            retryMs = Math.min(retryMs * 2, UPLOADS_RECONCILE_MS)
-          } else if (!ticking.needsRetry()) retryMs = UPLOADS_RETRY_MS
-        })
-      return looking
-    }
+    shell.stopping.signal.addEventListener("abort", () => looks.stop(), { once: true })
+    const look = () => looks.look()
     late.uploadsLook = () => void look()
     // The reconcile runs while someone watches or agents work, when something can change unannounced; a host with
     // neither changes nothing to send, and one coming back looks at once. A sign-in looks then too (`emit`).

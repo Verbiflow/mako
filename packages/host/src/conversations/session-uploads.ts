@@ -6,6 +6,7 @@ import { BACKFILL_PROGRESS, BackfillProgressSchema } from "@mako/sessions/record
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { SYNC_TIERS, longestFailing, type CatalogSyncStatus, type SyncFailure, type SyncScope } from "@mako/sessions/scoped-uploads"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { LogFold } from "../base/log-fold.js"
 import type { MethodTable } from "../base/methods.js"
 import type { PowerReading } from "../base/power.js"
 import type { SyncStatus } from "../contracts/sync-status.js"
@@ -353,4 +354,80 @@ export function declareSyncMethods(methods: MethodTable, uploads: Pick<SessionUp
   methods.handle("mako:sync-status", () => uploads?.status() ?? { state: "off", reason: "signed-out" })
   methods.handle("mako:sync-read-again", (harness: string, nativeId: string) => uploads?.readAgain(harness, nativeId) ?? false)
   methods.handle("mako:sync-readings", () => readings.readings())
+}
+
+/** What `SessionUploadLooks` runs and reads: the look, whether it left something undone, and where its failure is said. */
+export type UploadLookOptions = {
+  look(): Promise<void>
+  /** The last look left something undone (`SessionUploads.needsRetry`). */
+  needsRetry(): boolean
+  /** Runs `work` as the host's named work (`shell.work.run`). */
+  run?(work: () => Promise<void>): Promise<void>
+  /** Where a look's failure is said; the same failure is folded (`LogFold`) before it gets here. */
+  warn(message: string, repeats: number): void
+  /** The first retry's wait; each after waits twice as long, up to `mostMs`. */
+  retryMs: number
+  mostMs: number
+  fold?: LogFold
+}
+
+/**
+ * The looks at this device's Sessions (`SessionUploads.tick`), one at a time: a look asked for while one runs goes after
+ * it, and one that left something undone goes again on a backoff, doubling to `mostMs`. A look that failed waits out its
+ * backoff even when more was asked for meanwhile: the catalog's process too busy to answer (its loop held 12 s at a time
+ * on 2026-12-03) was asked again the moment each ask timed out, every 6 to 12 s, and each said so in the log. The same
+ * failure is said once a minute at most, with how many times it came.
+ */
+export class SessionUploadLooks {
+  readonly #options: UploadLookOptions
+  readonly #fold: LogFold
+  #looking: Promise<void> | undefined
+  #again = false
+  #retryMs: number
+  #retry: ReturnType<typeof setTimeout> | undefined
+  #stopped = false
+
+  constructor(options: UploadLookOptions) {
+    this.#options = options
+    this.#fold = options.fold ?? new LogFold()
+    this.#retryMs = options.retryMs
+  }
+
+  look(): Promise<void> {
+    if (this.#looking) {
+      this.#again = true
+      return this.#looking
+    }
+    if (this.#retry) clearTimeout(this.#retry)
+    this.#retry = undefined
+    let failed = false
+    const run = this.#options.run ?? ((work) => work())
+    const looking = run(() => this.#options.look()).catch((error: unknown) => {
+      failed = true
+      const message = error instanceof Error ? error.message : String(error)
+      const said = this.#fold.say(message)
+      if (said) this.#options.warn(message, said.repeats)
+    }).finally(() => {
+      this.#looking = undefined
+      if (this.#again && !failed) {
+        this.#again = false
+        void this.look()
+      } else if ((failed || this.#options.needsRetry()) && !this.#stopped) {
+        // What was asked for meanwhile goes with the retry.
+        this.#again = false
+        this.#retry = setTimeout(() => void this.look(), this.#retryMs)
+        this.#retry.unref?.()
+        this.#retryMs = Math.min(this.#retryMs * 2, this.#options.mostMs)
+      } else this.#retryMs = this.#options.retryMs
+    })
+    this.#looking = looking
+    return looking
+  }
+
+  /** A retry armed never runs, and none is armed after this; a look asked for still goes. */
+  stop(): void {
+    this.#stopped = true
+    if (this.#retry) clearTimeout(this.#retry)
+    this.#retry = undefined
+  }
 }
