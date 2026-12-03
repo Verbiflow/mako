@@ -2105,7 +2105,7 @@ const inputs = {
       z.string(),
       z.string(),
       z.object({
-        reason: z.literal("handed-off"),
+        reason: z.enum(["handed-off", "machine-lost"]),
         continues: z.string(),
         stopped: z.array(z.string()).optional(),
       }),
