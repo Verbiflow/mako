@@ -41,7 +41,7 @@ import { openCodeBinaryTarget } from "./updates.js"
 import { openCodeProcessProbeFor } from "./process-probe.js"
 import type { OpenCodeServers } from "./servers.js"
 import { resolveOpenCodeInstallation, openCodeExecutable, locateOpenCodeSession, verifyOpenCodeSession, OpenCodeVersions } from "./installation.js"
-import { configureOpenCodeAttachments, configureOpenCodePermissions, configureOpenCodeRouting } from "./permissions.js"
+import { configureOpenCodePermissions, configureOpenCodeRouting } from "./permissions.js"
 import { opencodeLayer } from "./layer.js"
 import { applyLayerEnvironment, layerOf } from "../mako-layer.js"
 import {
@@ -175,8 +175,6 @@ export interface OpenCodeDriverDependencies {
   versions?: OpenCodeVersions
   /** Where Mako's plugin's calls that may write wait for their turn's checkpoint (`HarnessContext.writeHolds`). */
   writeHolds?: WriteHolds
-  /** Where a prompt's attachments are staged (`stagedAttachmentsFolder`), which its agents read unasked. */
-  attachments?: string
 }
 
 const ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -783,7 +781,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
     questions: { kind: "request", via: "The `question` tool's form, answered with `form.reply`." },
     attachments: {
       images: { kind: "inline", via: "A file part whose URL is the image as a `data:` URL (`promptFiles`)." },
-      files: { kind: "link", via: "A file part whose URL is the staged file's `file:` URL, which OpenCode reads into the prompt: a text file's words under its name, a PDF as a document beside its path (`promptFiles`). Its folder is an allowed `external_directory`, so a read of it asks nothing." },
+      files: { kind: "link", via: "A file part whose URL is the staged file's `file:` URL, which OpenCode reads into the prompt: a text file's words under its name, a PDF as a document beside its path (`promptFiles`)." },
     },
     contextBreakdown: { kind: "unavailable", reason: "OpenCode reports token totals per message, not what fills the context." },
     modeSwitching: { kind: "native", via: "Each mode is an OpenCode agent, switched on the running session with `session.switchAgent`." },
@@ -871,7 +869,6 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       const launchAccess = openCodeLaunchAccess(options.modeId, options.launchModeId)
       configureOpenCodePermissions(env, launchAccess)
       configureOpenCodeRouting(env, options.conversationId, options.nativeRouting)
-      configureOpenCodeAttachments(env, dependencies.attachments)
       await configureOpenCodePrimer(env, instructionText(layerOf(options)) ?? SHOW_MEDIA_LINE)
       const tools = options.conversationTools
       const gated = Boolean(options.nativeCalls && tools?.makoUrl)

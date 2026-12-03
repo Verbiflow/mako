@@ -1,7 +1,6 @@
 import { installHarness, lacks } from "../harness-definition.js"
 import { createOpenCodeCommands, createOpenCodeMcpEditing, createOpenCodePlugins } from "./authoring.js"
 import { approvalRoot, type ProviderModule } from "../host.js"
-import { stagedAttachmentsFolder } from "../../base/host-environment.js"
 import { byDefault, harnessLacks, implemented } from "../live-capabilities.js"
 import { makosOwn, native, shownAs, TOOL_ROWS } from "../../contracts/harness-features.js"
 import { openCodeAccountCapability } from "./accounts.js"
@@ -85,7 +84,6 @@ export const installOpenCode: ProviderModule = (host, context) => {
       servers,
       versions,
       ...context.writeHolds && { writeHolds: context.writeHolds },
-      attachments: stagedAttachmentsFolder(context.userRoot),
     }),
     decoder: openCodeDecoderSource,
     profile: openCodeProfileLoader(servers, versions),

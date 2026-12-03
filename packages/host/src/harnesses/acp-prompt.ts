@@ -1,5 +1,3 @@
-import { realpathSync } from "node:fs"
-import { isAbsolute, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ContentBlock, PromptCapabilities } from "@agentclientprotocol/sdk"
 import { appendPromptAttachments } from "@mako/sessions/prompt-attachments"
@@ -36,35 +34,4 @@ export const ACP_FILE_LINKS = { kind: "link", via: "A `resource_link` to the sta
 /** Images as an ACP agent takes them inline: an `image` block, `seen` saying where the agent's reading of one was shown. */
 export function acpInlineImages(seen: string) {
   return { kind: "inline", via: `An ACP \`image\` block with the image's bytes (\`acpPromptBlocks\`): ${seen}` } as const
-}
-
-/** A path as the file system names it, symbolic links followed; as written where it doesn't exist. */
-function realPath(path: string): string {
-  try {
-    return realpathSync.native(path)
-  } catch {
-    return resolve(path)
-  }
-}
-
-/** Whether `path`, links followed, is a file in `folder` or below it. */
-function within(folder: string, path: string): boolean {
-  const inside = relative(realPath(folder), realPath(path))
-  return Boolean(inside) && !inside.startsWith("..") && !isAbsolute(inside)
-}
-
-/**
- * The option that allows a read of files Mako staged for the prompt (`stagedAttachmentsFolder`), for an agent whose
- * own rules can't be given that folder at launch (`ProviderAcpSource.stagedReads`): a `read` call each of whose
- * locations is in the folder, links followed, asked with no more than allow and reject. Anything else is the person's.
- */
-export function stagedReadOption(
-  folder: string | undefined,
-  call: { kind?: string | null; locations?: readonly { path: string }[] | null },
-  options: readonly { optionId: string; kind: string }[]
-): string | undefined {
-  if (!folder || call.kind !== "read" || !call.locations?.length) return undefined
-  if (!call.locations.every((location) => isAbsolute(location.path) && within(folder, location.path))) return undefined
-  if (!options.every((option) => /^(allow|reject)_once$/.test(option.kind))) return undefined
-  return options.find((option) => option.kind === "allow_once")?.optionId
 }

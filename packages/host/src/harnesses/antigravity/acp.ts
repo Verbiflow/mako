@@ -61,9 +61,6 @@ export const antigravityAcp: ProviderAcpSource = {
   },
   questions: { kind: "request", via: "`ask_question` asks through ACP `elicitation/create`, a form with each question's options (agy 1.5.22, the question pair)." },
   attachments: { images: acpInlineImages("agy 1.5.22 takes the block and keeps its own copy of the image with the conversation (the `image-prompt` pair)."), files: ACP_FILE_LINKS },
-  // Its permission grants (`read_file(<folder>)`) live only in its own settings files, which are the person's; `agy acp`
-  // takes no `--settings`, and an added workspace would let it write there too.
-  stagedReads: { verified: "agy 1.5.22 against the scripted model, 2026-12-02 (`attached-read`): its model's `read_file` of a staged file asked allow or deny at Ask" },
   approvalEvidence: { kind: "submission-only", reason: "The ACP client submits the selected option." },
   plans: () => ({
     update(update, sessionId) {

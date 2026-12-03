@@ -12,7 +12,7 @@ import { z } from "zod"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 import { query, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import { AcpCompaction, compactionOutcome, STORE_COMPACTED } from "@mako/host/harnesses/acp-compaction"
-import { acpPromptBlocks, stagedReadOption } from "@mako/host/harnesses/acp-prompt"
+import { acpPromptBlocks } from "@mako/host/harnesses/acp-prompt"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { claudeInputContent } from "@mako/host/harnesses/claude/input"
 import { codexInput } from "@mako/host/harnesses/codex/input"
@@ -44,7 +44,7 @@ import { awaitOpenCodePlugins } from "@mako/host/harnesses/opencode/catalog"
 import { openCodeNotice, openCodePluginsActivated } from "@mako/host/harnesses/opencode/decoder"
 import { UNNAMED_TURN } from "@mako/sessions/provider-turn"
 import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
-import { configureOpenCodeAttachments, configureOpenCodePermissions } from "@mako/host/harnesses/opencode/permissions"
+import { configureOpenCodePermissions } from "@mako/host/harnesses/opencode/permissions"
 import { createDevinAcpSource } from "@mako/host/harnesses/devin/acp"
 import { createGrokAcpSource } from "@mako/host/harnesses/grok/acp"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
@@ -113,8 +113,6 @@ interface RecordedPair {
   store: string
   /** Other clients' records of the same session, each with its `storeReader`. */
   others?: { reader: string; path: string }[]
-  /** What the harness asked the person to allow, where its wire keeps no record of it (Claude's `canUseTool`). */
-  asked?: string[]
 }
 
 type Model =
@@ -248,7 +246,7 @@ const grok: Recorder = {
       env.PATH = [bin, env.PATH].filter(Boolean).join(":")
     }
     try {
-      const launch = await grokAcpSource.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: grokAcpSource.access?.default, attachments: stagedFolder(sandbox.project) })
+      const launch = await grokAcpSource.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: grokAcpSource.access?.default })
       if (!launch) throw new Error("Grok's ACP source declined to launch")
       launch.configureEnvironment?.(env)
       const { messages, prompts, openings, drawn } = await acpSession({ command: launch.command, args: launch.args, env, cwd: sandbox.project, source: grokAcpSource, rewind: grokRewind, scriptDone: steps.done }, scenario.turns)
@@ -311,7 +309,6 @@ const claude: Recorder = {
     const messages: JsonValue[] = []
     const prompts: Prompt[] = []
     const openings: Opening[] = []
-    const asked: string[] = []
     let version: string | undefined
     let settled = () => {}
     /** The last turn ended and none was sent since: an `init` now opens a turn Claude started itself, as the driver tells them apart. */
@@ -357,7 +354,7 @@ const claude: Recorder = {
         conversationId, resume: resume ? conversationId : undefined, modeId: claudeMode(turns[0]),
         mcpSnapshot: async () => ({ cwd: sandbox.project, generatedAt: Date.now(), servers: [], providers: [] }),
         accountLaunch: { env, account: { name: "default" }, selection: { kind: "unavailable" } },
-      }, new ProviderLaunchTrace({ provider: "claude", conversation: "decode-pairs" }), stagedFolder(sandbox.project))
+      }, new ProviderLaunchTrace({ provider: "claude", conversation: "decode-pairs" }))
       let results = 0
       // As the driver reads the session's transcript for the notifications the SDK leaves out (`ClaudeTranscriptTail`).
       const transcript = new ClaudeTranscript(join(sandbox.home, ".claude"))
@@ -385,12 +382,9 @@ const claude: Recorder = {
             ...build && { pathToClaudeCodeExecutable: build },
             // A question is answered with each one's first option, keyed by its text as Mako answers it.
             canUseTool: async (name, toolInput) => {
-              const questions = name === "AskUserQuestion" ? ClaudeQuestions.safeParse(toolInput).data : undefined
-              if (!questions) {
-                asked.push(`${name} ${JSON.stringify(toolInput)}`)
-                return { behavior: "allow", updatedInput: toolInput }
-              }
-              return { behavior: "allow", updatedInput: { ...toolInput, answers: Object.fromEntries(questions.questions.map((question) => [question.question, question.options[0]?.label ?? ""])) } }
+              const asked = name === "AskUserQuestion" ? ClaudeQuestions.safeParse(toolInput).data : undefined
+              if (!asked) return { behavior: "allow", updatedInput: toolInput }
+              return { behavior: "allow", updatedInput: { ...toolInput, answers: Object.fromEntries(asked.questions.map((question) => [question.question, question.options[0]?.label ?? ""])) } }
             },
           },
         })
@@ -456,7 +450,7 @@ const claude: Recorder = {
       scripted("Claude Code", scenario, model.requests, steps)
       const file = (await storeReader("claude", sandbox.home).discover()).find((candidate) => candidate.path.endsWith(`${conversationId}.jsonl`))
       if (!file) throw new Error("Claude Code wrote no session to its store")
-      return { version, recording: { harness: "claude", session: { settings: { model: null } }, native: { version, origin: "captured" }, messages, prompts, openings }, store: file.path, asked }
+      return { version, recording: { harness: "claude", session: { settings: { model: null } }, native: { version, origin: "captured" }, messages, prompts, openings }, store: file.path }
     } finally {
       clearTimeout(timer)
       await model.close()
@@ -748,7 +742,6 @@ const opencode: Recorder = {
       OPENCODE_DISABLE_AUTOUPDATE: "1",
     }
     configureOpenCodePermissions(env, launchAccess)
-    configureOpenCodeAttachments(env, stagedFolder(sandbox.project))
     const messages: JsonValue[] = []
     const prompts: Prompt[] = []
     const openings: Opening[] = []
@@ -1011,7 +1004,7 @@ const devin: Recorder = {
       WINDSURF_API_SERVER_URL: model.url, DEVIN_API_URL: model.url, WINDSURF_WEBSITE_URL: model.url, DEVIN_WEBAPP_URL: model.url,
     }
     try {
-      const launch = await devinAcpSource.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: devinAcpSource.access?.default, attachments: stagedFolder(sandbox.project) })
+      const launch = await devinAcpSource.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: devinAcpSource.access?.default })
       if (!launch) throw new Error("Devin's ACP source declined to launch")
       launch.configureEnvironment(env)
       const version = await versionOf(launch.command)
@@ -1132,7 +1125,7 @@ const antigravity: Recorder = {
       env.PATH = [bin, env.PATH].filter(Boolean).join(":")
     }
     try {
-      const launch = await antigravityAcp.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: antigravityAcp.access?.default, attachments: stagedFolder(sandbox.project) })
+      const launch = await antigravityAcp.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: antigravityAcp.access?.default })
       if (!launch) throw new Error("Antigravity's ACP source declined to launch")
       launch.configureEnvironment?.(env)
       const version = await versionOf(launch.command)
@@ -2177,24 +2170,6 @@ for (const name of scenarios)
   if (!SCENARIOS.some((scenario) => scenario.name === name))
     throw new Error(`${name} is neither a harness (${[...RECORDERS.keys()].join(", ")}) nor a scenario (${SCENARIOS.map((scenario) => scenario.name).join(", ")})`)
 
-const StagedReadAsk = z.object({ params: z.object({ toolCall: z.object({ kind: z.string().nullish(), locations: z.array(z.object({ path: z.string() })).nullish() }).loose(), options: z.array(z.object({ optionId: z.string(), kind: z.string() }).loose()) }).loose() }).loose()
-/** The ACP sources whose reads of a staged file Mako answers itself (`stagedReads`), so the person never sees them. */
-const STAGED_READS = new Set([grokAcpSource, devinAcpSource, antigravityAcp].filter((source) => source.stagedReads).map((source) => source.provider))
-
-/**
- * The permission requests a recording's wire carries that reach the person: ACP's, Codex's approvals and OpenCode's,
- * less a read of a staged file Mako's driver answers itself (`stagedReadOption`).
- */
-function permissionRequests(harness: string, messages: readonly JsonValue[], staged: string): string[] {
-  return messages.flatMap((message) => {
-    const record = z.looseObject({ request: z.string().optional(), method: z.string().optional(), type: z.string().optional() }).safeParse(message).data
-    const asking = record && (record.request === "session/request_permission" || /requestApproval$/.test(record.method ?? "") || record.type === "permission.asked")
-    if (!asking) return []
-    const ask = record.request === "session/request_permission" && STAGED_READS.has(harness) ? StagedReadAsk.safeParse(message).data : undefined
-    return ask && stagedReadOption(staged, ask.params.toolCall, ask.params.options) !== undefined ? [] : [JSON.stringify(message)]
-  })
-}
-
 let unexplained = 0
 for (const harness of harnesses.length ? harnesses : [...RECORDERS.keys()]) {
   const recorder = RECORDERS.get(harness)!
@@ -2225,11 +2200,6 @@ for (const harness of harnesses.length ? harnesses : [...RECORDERS.keys()]) {
       if (native && !recorder.takesBuild) throw new Error(`${harness} records only with its installed build`)
       const pair = await recorder.record(sandbox, scenario, native)
       await credentialFree(pair, await recorder.secrets?.() ?? [])
-      const asks = [...pair.asked ?? [], ...permissionRequests(harness, pair.recording.messages, stagedFolder(sandbox.project))]
-      if (scenario.unasked && asks.length) {
-        unexplained += asks.length
-        for (const ask of asks) console.log(`  asked the person (${scenario.unasked}): ${ask.slice(0, 240)}`)
-      }
       const live = liveDrawing(harness, pair.recording)
       console.log(`${harness} ${pair.version} ${scenario.name}: ${pair.recording.messages.length} wire messages; live draws ${live.length} lines`)
       for (const line of live) console.log(`  live   ${line.slice(0, 180)}`)

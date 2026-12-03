@@ -48,22 +48,6 @@ export interface HostEnvironment {
 }
 
 /**
- * Where a prompt's attachments are staged, in a user root: the files the window hands its agent, which each harness
- * lets its agent read unasked (`AcpLaunchOptions.attachments`) and nothing else in the folder holds.
- */
-export function stagedAttachmentsFolder(userRoot: string): string {
-  return join(userRoot, "attachments")
-}
-
-/**
- * `folder` as a harness's permission rule can name it, or undefined where it can't be named literally: a character a
- * rule reads as a glob or as the rule's own syntax would widen it or break it, so no grant is made.
- */
-export function ruleFolder(folder: string | undefined): string | undefined {
-  return folder && !/[*?[\]{}()!,"'\\]/.test(folder) ? folder : undefined
-}
-
-/**
  * `~/.mako` for a profile's host, whose data root sits in `appData`; the data
  * root itself for a host isolated anywhere else, so a test never reads,
  * writes or deletes the user's real state. Where the root is decides it, not

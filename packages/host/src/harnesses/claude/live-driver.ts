@@ -9,7 +9,6 @@ import { prepareClaudePermissionObserver } from "./permission-observer.js"
 import { ClaudeSettingsReader } from "./approval-settings.js"
 import { approvalRoot, type HarnessContext } from "../host.js"
 import { heavy } from "../../base/heavy-packages.js"
-import { stagedAttachmentsFolder } from "../../base/host-environment.js"
 import { KeptOutputs, keptOutputsIn } from "@mako/sessions"
 import type { AccountRoot } from "../accounts-common.js"
 import { claudeConfigDir } from "./accounts.js"
@@ -23,8 +22,8 @@ export function createClaudeLiveDriver(context: Pick<HarnessContext, "dataRoot" 
   const settings = new ClaudeSettingsReader()
   const driver = createClaudeSdkDriver({
     available: () => claudeRuntime() !== null,
-    configure: async (cwd, options, trace) =>
-      (await import("./sdk-options.js")).claudeSdkOptions(cwd, options, trace, stagedAttachmentsFolder(context.userRoot)),
+    configure: async (...args) =>
+      (await import("./sdk-options.js")).claudeSdkOptions(...args),
     loadSdk: async () => void await heavy.claudeAgentSdk.load("claude session"),
     query: async (input) => (await heavy.claudeAgentSdk.load("claude session")).query(input),
     prepareApprovals: input =>

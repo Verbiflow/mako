@@ -43,7 +43,7 @@ import { closeProviderProcess, endProviderProcess, providerProcessGone, spawnPro
 import { CommandGroups } from "../base/command-groups.js"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { acpPromptBlocks, stagedReadOption } from "./acp-prompt.js"
+import { acpPromptBlocks } from "./acp-prompt.js"
 import { acpReadable, acpWritable, inWireOrder, screenSessionUpdates, type LossySessionUpdate, type RefusedSessionUpdate } from "./acp-stream.js"
 import type {
   Client,
@@ -323,8 +323,6 @@ export interface AcpEngineDependencies {
   approvalRoot: string
   /** Mako's data folder (`HarnessContext.dataRoot`), for a launch that keeps files of Mako's own there. */
   dataRoot?: string
-  /** Where a prompt's attachments are staged (`stagedAttachmentsFolder`), for a launch that lets its agent read them unasked. */
-  attachments?: string
   /** Where streams go (`HarnessContext.streams`); without it none are written. */
   streams?: string
   /** Where calls that may write wait for their turn's checkpoint (`HarnessContext.writeHolds`). */
@@ -409,7 +407,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       cwd: workingDir,
       appPath: dependencies.appRoot,
       ...dependencies.dataRoot && { dataRoot: dependencies.dataRoot },
-      ...dependencies.attachments && { attachments: dependencies.attachments },
       execPath: process.execPath,
       resume: options.resume,
       nativePath: options.threadPath,
@@ -601,12 +598,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           native: await approvals?.identify(params).catch(() => undefined),
           sessionId: id,
           ...decoder.permission(params).request,
-        }
-        // A read of a file Mako staged for the prompt, where the agent's own rules can't allow its folder (`stagedReads`).
-        const staged = source.stagedReads ? stagedReadOption(dependencies.attachments, params.toolCall, params.options) : undefined
-        if (staged !== undefined) {
-          hostLog("acp", "allowed a read of a staged attachment", { harness, conversation: id })
-          return { outcome: { outcome: "selected" as const, optionId: staged } }
         }
         // A tier Mako makes true by answering (`AcpAccessPolicy.answered`) approves the call it covers without a card.
         const approved = acpAnsweredRequest(source.access, live.state.currentMode, request, params.toolCall.toolCallId)
