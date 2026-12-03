@@ -25,7 +25,6 @@ import {
 } from "../../base/executable.js"
 import { grokPresentation } from "./presentation.js"
 import { localWords } from "@mako/protocol/computer-words"
-import { grokRuntimeKit } from "./runtime-kit.js"
 
 /** xAI's installer, which takes a version as its argument. */
 const GROK_INSTALLER = "https://x.ai/cli/install.sh"
@@ -96,7 +95,6 @@ export const installGrok: ProviderModule = (host, context) => {
       npmPackage: "@xai-official/grok",
       updateEnvironment: grokUpdateEnvironment,
       versions: GROK_VERSIONS,
-      runtimeKit: grokRuntimeKit,
       pinned: grokPinnedBuild,
       native: {
         label: "Update Grok",

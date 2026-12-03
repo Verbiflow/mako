@@ -491,11 +491,11 @@ export class HarnessAccounts {
   }
 
   /**
-   * What every launch's environment goes through first: on a cloud machine, pointed at the build of the harness the
-   * Thread runs there (`RuntimePins.apply`), so its sessions, discoveries and sign-ins all run that build. `starting`:
-   * a session or run's launch, which waits for its build to be chosen and in place (`RuntimePins.ensure`).
+   * What every launch's environment goes through first: pointed at Mako's own copy of the harness (`PinnedBuilds.launch`),
+   * on the Mac and on a cloud machine alike, so its sessions, discoveries and sign-ins all run that build. `starting`:
+   * a session or run's launch, which waits for a download of the copy under way.
    */
-  pinRuntimes(runtime: (provider: string, env: NodeJS.ProcessEnv, starting: boolean) => Promise<NodeJS.ProcessEnv>): void {
+  launchOwnCopies(runtime: (provider: string, env: NodeJS.ProcessEnv, starting: boolean) => Promise<NodeJS.ProcessEnv>): void {
     this.runtime = runtime
   }
 

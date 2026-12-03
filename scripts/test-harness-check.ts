@@ -97,33 +97,12 @@ const options: Pick<HarnessCheckOptions, "writers" | "installed" | "updates"> = 
   assert.equal(outside.kind === "known" && outside.behind[0]?.here, "0.159.3", "below the span, the way back still needs the update")
 }
 
-// A harness whose build the cloud's machines install (`follows`) runs this Mac's own version there: neither ahead nor
-// behind. One they can't run (older than Mako speaks, or a build its vendor withdrew) is weighed as any other, before
-// the move, with the update that brings it back.
+// An older cloud's record still names the harnesses its machines once installed a device's build for (`follows`):
+// nothing reads it now, and each harness is weighed against the image's as any other.
 {
-  const following = { ...cloud, follows: ["codex", "devin", "opencode"] }
   const threadOf = [{ harness: "codex", path: "/codex/newer.jsonl" }, { harness: "devin", path: "/devin/s1" }, { harness: "opencode", path: "/opencode/s1" }, { harness: "grok", path: "/grok/s1" }]
-  const all = weighHarnesses(following, threadOf, { ...options, installed: (harness) => (harness === "codex" ? { version: "0.165.0", offer: npm("codex") } : options.installed(harness)) })
-  assert.deepEqual(all.kind === "known" && [all.ahead, all.behind.map((each) => each.harness)], [[], ["grok"]], "Codex written past the cloud's, and Devin and OpenCode older than its, all run this Mac's builds there; Grok isn't followed")
-  const withdrawn = weighHarnesses(following, threadOf, { ...options, followed: new Set(["codex", "opencode"]) })
-  assert.deepEqual(withdrawn.kind === "known" && withdrawn.behind.map((each) => each.harness), ["devin", "grok"], "a Devin build the cloud can't install is said before the move")
-}
-{
-  const asks: string[] = []
-  const check = new HarnessCheck({
-    ...options,
-    account: () => ({ cloudHarnesses: async () => ({ ...cloud, follows: ["devin", "opencode"] }) }),
-    reread: async () => undefined,
-    label: (harness) => harness,
-    followable: async (harness, version) => {
-      asks.push(`${harness} ${version}`)
-      return harness !== "devin"
-    },
-  })
-  const checked = await check.check([{ harness: "devin", path: "/devin/s1" }, { harness: "opencode", path: "/opencode/s1" }])
-  assert.deepEqual(checked.kind === "known" && checked.behind.map((each) => each.harness), ["devin"])
-  assert.deepEqual(asks.sort(), ["devin 3000.10.23", "opencode 2.0.1"], "each followed harness asked once, by this Mac's version")
-  assert.deepEqual(await check.follows(), ["devin", "opencode"])
+  const installed: HarnessCheckOptions["installed"] = (harness) => (harness === "codex" ? { version: "0.165.0", offer: npm("codex") } : options.installed(harness))
+  assert.deepEqual(weighHarnesses({ ...cloud, follows: ["codex", "devin", "opencode"] }, threadOf, { ...options, installed }), weighHarnesses(cloud, threadOf, { ...options, installed }))
 }
 
 // What blocks nothing: the same version both sides, a version here that can't be read, a harness the cloud doesn't

@@ -13,11 +13,10 @@ import { z } from "zod"
  * `scripts/bump-harness-versions.ts` while that version is the vendor's
  * current one. A pin landing on main publishes them, checked, as assets of a
  * prerelease of this repository (`keptRelease`, `.github/workflows/harness-builds.yml`),
- * which no expiry drops; CI's cache (`.github/actions/harness-builds`) only
- * saves the download. The Linux host image lays them out as the vendor's
- * installer would (`scripts/linux-host/seed-harnesses.mjs`), so an image
- * build never depends on the vendor still serving the build. The checksum
- * alone decides whether bytes are the build.
+ * which no expiry drops: the copy the pinned-builds manifest names as a
+ * build's `mirror` (`packages/host/harness-builds.json`), which a host
+ * downloads when the vendor no longer serves the build. The checksum alone
+ * decides whether bytes are the build.
  */
 
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex")
@@ -71,8 +70,8 @@ async function fromRelease(build, file) {
 const words = (error) => (error instanceof Error ? error.message : String(error)).split("\n")[0]
 
 /**
- * Each build into `directory`: one already there (from CI's cache) is kept
- * when its checksum matches, else it comes from the vendor's URL, else from
+ * Each build into `directory`: one already there is kept when its checksum
+ * matches, else it comes from the vendor's URL, else from
  * its kept release, each checked. A build in no place fails, naming each
  * place and what to do.
  */
