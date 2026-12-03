@@ -1567,9 +1567,18 @@ Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the fo
 the Apex's own and its Fins' (a Fin reads its Apex's Fin rules each turn, never the Apex's own); the person's rules
 for every Fin, every Thread that starts Fins and every Apex stay their own lines. Each layer is a standing line of Mako's note (`ruleLayerLines`,
 merged in `Agents.ruleLines`), said whole once and again only when it changes, within `RULES_BUDGET_CHARS`, the most
-general cut first (`ruleParts`, which the Overview's context preview shows with what was cut or left out). Lessons an
-agent saves (`memory_save`, scoped you, you-folder or folder, by topic, a repeat confirming it) ride their scope's
-layer. Settings › Memory (`memory-section.tsx`) lists all of it in one place, by who reads it: the account's two
+general cut first (`ruleParts`, which the Overview's context preview shows with what was cut or left out). Past the
+budget the turn's own words choose first (the request about to go, `lessonsForTurn` in `Apexes.standing`): lessons whose topics they
+name stay, and the rest go, the most general layer's and the least recently confirmed first, before any layer's
+words are cut; within the budget nothing changes. Lessons an agent saves (`memory_save`,
+scoped you, you-folder or folder, by topic, a repeat confirming it) ride their scope's layer. Each keeps where it came
+from (`Memory`, `contracts/memory.ts`, apart from `apexes.ts` so a window's first paint carries no schema of it): the
+Thread whose agent saved it (`by`), the person's own words when they said it (`quote`, then
+`saidBy: person`, else `agent`), and whether it's a `decision` (read as "decided"). `replaces` names an older one's
+topic: that one is kept with `supersededBy`, never read, and comes back if the newer is forgotten. Provenance stays on
+the Mac that knows it: the account's lessons keep their shape (`AccountMemory`, strict, so a cloud from before reads
+them), a lesson from the account in the same words keeps this Mac's provenance, and a replaced one leaves the account
+as removed while this Mac keeps it (`RulesAccount`). Settings › Memory (`memory-section.tsx`) lists all of it in one place, by who reads it: the account's two
 (`fins.forFins`, `fins.forLeads`, `fins.forApexes`, the same preferences Settings › Fins edits), the person's layers everywhere and in
 every folder, every lesson with the Thread whose agent saved it (`Memory.by`) and when it was saved or confirmed, and
 each notes keeper's RULES.md (its rules, then each line under "## Learned" on its own, `learnedItems`) and
