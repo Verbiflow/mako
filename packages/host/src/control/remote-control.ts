@@ -548,6 +548,17 @@ const copyMs = (minutes: number | undefined) => {
   return asked <= COPY_MOST_MS ? asked : COPY_MOST_MS
 }
 const TransferAskSchema = z.object({ action: z.literal("transfer"), transfer: z.string().min(1).max(64) })
+/** A command runs at most a day on a device (`JOB_MOST_MS`): one heard running longer ago than that has ended there. */
+const JOB_LEFT_MS = 24 * 3_600_000
+/** A command line as a note names it: its first `max` characters. */
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
+/** What a device's answer to `exec` or `exec-read` says of its command: whether it still runs. */
+const JobStandingSchema = z.object({ job: z.string(), running: z.boolean() })
+/** The job an `exec-stop` names. */
+const JobNamedSchema = z.object({ job: z.string() })
+/** A command a Thread started on a device and hasn't seen end: what it ran, where, and when. */
+type StartedJob = { device: string; cmd: string; at: number }
+
 
 /** How many of a transfer's calls are on their way at once: the link's round trip is hidden behind the others'. */
 const TRANSFER_CALLS_AT_ONCE = 4
@@ -617,6 +628,8 @@ export class RemoteControl {
   readonly #transfers = new Map<string, HeldTransfer>()
   /** The asks Threads' waits read where they stand (`watchAsk`), by Thread, device and ask. */
   readonly #watching = new Set<string>()
+  /** Commands each Thread started on a device and last heard still running (`exec`, `exec-read`), by Thread and job. */
+  readonly #started = new Map<string, Map<string, StartedJob>>()
   #kept: { at: number; listed: Promise<{ devices: readonly AccountDevice[]; current: string }> } | undefined
 
   constructor(deps: RemoteControlDeps) {
@@ -877,7 +890,42 @@ export class RemoteControl {
       }
     }
     const value = await this.#send(conversationId, device, caller, command, signal)
+    this.#heard(conversationId, device.name, command, value)
     return this.#landed(conversationId, device.name, value)
+  }
+
+  /** Follows what a Thread's commands on devices said of themselves: started, still running, ended or stopped. */
+  #heard(conversationId: string, device: string, command: JsonObject, value: JsonValue): void {
+    if (command.action !== "exec" && command.action !== "exec-read" && command.action !== "exec-stop") return
+    const jobs = this.#started.get(conversationId) ?? new Map<string, StartedJob>()
+    const stopped = command.action === "exec-stop" ? JobNamedSchema.safeParse(command).data?.job : undefined
+    const standing = JobStandingSchema.safeParse(value).data
+    if (stopped) jobs.delete(stopped)
+    else if (standing && !standing.running) jobs.delete(standing.job)
+    else if (standing && command.action === "exec") jobs.set(standing.job, { device, cmd: String(command.cmd ?? ""), at: this.#now() })
+    if (jobs.size) this.#started.set(conversationId, jobs)
+    else this.#started.delete(conversationId)
+  }
+
+  /**
+   * What `conversationId`'s Thread left running on devices: each pull or push still under way, and each command it
+   * started that it last heard running, at most a day old (`JOB_LEFT_MS`). Read as its turn ends.
+   */
+  left(conversationId: string): { key: string; words: string }[] {
+    const now = this.#now()
+    const work: { key: string; words: string }[] = []
+    for (const [id, held] of this.#transfers)
+      if (held.owner === conversationId && !held.moved && !held.failed) work.push({ key: `transfer:${id}`, words: `the ${held.what} (d.transfer("${id}") waits on it)` })
+    const jobs = this.#started.get(conversationId)
+    for (const [job, started] of jobs ?? []) {
+      if (now - started.at > JOB_LEFT_MS) {
+        jobs!.delete(job)
+        continue
+      }
+      work.push({ key: `job:${job}`, words: `\`${clip(started.cmd, 80)}\` on ${started.device} (its job's wait() follows it to its end)` })
+    }
+    if (jobs && !jobs.size) this.#started.delete(conversationId)
+    return work
   }
 
   /**
