@@ -302,6 +302,7 @@ const inputs = {
   "mako:accounts": () => z.tuple([]),
   "mako:activate-tab": () => z.tuple([z.string()]),
   "mako:agent-ask-answer": () => z.tuple([z.string(), z.string(), z.boolean()]),
+  "mako:agents-account-room": () => z.tuple([z.string().min(1).max(100), z.string().min(1).max(200).optional()]),
   "mako:agents-answer": () =>
     z.tuple([
       sharedInput1(),
@@ -411,6 +412,7 @@ const inputs = {
       }),
     ]),
   "mako:agents-capabilities": () => z.tuple([]),
+  "mako:agents-continue-at": () => z.tuple([z.string(), z.string(), z.string().min(1).max(1200).optional()]),
   "mako:agents-continue-next": () =>
     z.tuple([
       z.string(),
@@ -454,6 +456,7 @@ const inputs = {
     ]),
   "mako:agents-first": () => z.tuple([z.string(), z.string()]),
   "mako:agents-go-back": () => z.tuple([z.string()]),
+  "mako:agents-limit-places": () => z.tuple([z.string(), z.string().min(1).max(600).optional()]),
   "mako:agents-link": () =>
     z.tuple([
       sharedInput1(),
@@ -1013,6 +1016,7 @@ const inputs = {
       sharedInput1(),
       z.object({ child: z.string(), reason: z.string().optional() }),
     ]),
+  "mako:agents-switch-account": () => z.tuple([z.string(), z.string(), z.string().min(1).max(200)]),
   "mako:agents-wait": () =>
     z.tuple([
       sharedInput1(),
@@ -2161,6 +2165,7 @@ const inputs = {
         })
         .optional(),
     ]),
+  "mako:live-continue-with-history": () => z.tuple([z.string(), z.string()]),
   "mako:live-hold-until": () =>
     z.tuple([
       z.string(),
@@ -4070,15 +4075,18 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:accounts", "harnesses"],
   ["mako:activate-tab", "workspaces"],
   ["mako:agent-ask-answer", "conversations"],
+  ["mako:agents-account-room", "conversations"],
   ["mako:agents-answer", "conversations"],
   ["mako:agents-back-place", "conversations"],
   ["mako:agents-cancel", "conversations"],
   ["mako:agents-capabilities", "conversations"],
+  ["mako:agents-continue-at", "conversations"],
   ["mako:agents-continue-next", "conversations"],
   ["mako:agents-diagnostics", "conversations"],
   ["mako:agents-direct", "conversations"],
   ["mako:agents-first", "conversations"],
   ["mako:agents-go-back", "conversations"],
+  ["mako:agents-limit-places", "conversations"],
   ["mako:agents-link", "conversations"],
   ["mako:agents-list", "conversations"],
   ["mako:agents-move", "conversations"],
@@ -4094,6 +4102,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-start", "conversations"],
   ["mako:agents-status", "conversations"],
   ["mako:agents-stop", "conversations"],
+  ["mako:agents-switch-account", "conversations"],
   ["mako:agents-wait", "conversations"],
   ["mako:apex-act", "conversations"],
   ["mako:apex-belongs", "conversations"],
@@ -4331,6 +4340,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-files-grep", "conversations"],
   ["mako:live-fork", "conversations"],
   ["mako:live-goal", "conversations"],
+  ["mako:live-continue-with-history", "conversations"],
   ["mako:live-hold-until", "conversations"],
   ["mako:live-locate", "conversations"],
   ["mako:live-merge-fork", "conversations"],

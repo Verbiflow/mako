@@ -198,34 +198,45 @@ export interface FinChoicesReading {
   ceiling?: number
   /** The cloud's, once Fins start there: by the person's plan and spend ceiling, never this device's count. */
   cloud?: CloudFinLimits
-  /** When a plan runs out mid-work (`RunOut`), for every Thread, Apex and Fin alike. */
+  /** When a plan runs out mid-work (`RunOut`), for every Thread, Apex and Fin alike: `ask` or `wait`, never `continue`. */
   onRunOut: RunOut
-  /** The person chose it in Settings › Models (or answered the question an older build asked once). Nothing asks when it's absent: continue applies. */
+  /** The person chose it in Settings › Models (or answered the question an older build asked once). Nothing asks when it's absent: ask applies. */
   onRunOutChosen?: true
 }
 
 /**
  * When a harness's plan runs out in the middle of work, for every Thread, Apex and Fin alike (Settings › Models, a
- * setting, never asked): `continue` goes on at the next step of the fallback order (`contracts/fin-fallback.ts`) and comes back at the
- * reset; `wait` holds the work until the plan resets; `ask` holds it and asks the person once per limit episode.
+ * setting, never asked). Mako never moves work by itself (`docs/multiple-accounts.md`): both hold the work and offer the
+ * person's one click to another account, model or harness; `ask` also raises the notice in Needs you, `wait` holds it
+ * quietly until the reset. `continue` stays in the schema only so an older build's value, or the web's, still parses;
+ * it reads as `ask` (`runOutOf`).
  */
 export const RunOutSchema = z.enum(["continue", "wait", "ask"])
 export type RunOut = z.infer<typeof RunOutSchema>
+/** What a host acts on: `continue` is no longer one of them. */
+export type RunOutChoice = Exclude<RunOut, "continue">
 
 /**
  * The choice in effect from what the account holds. Builds before the three-way choice read and write only
- * `fins.moveOnLimit` (off is false), so that one says whether work goes on and `onRunOut` says which of wait or ask
- * holds it: an older build's switch, turned since, still counts.
+ * `fins.moveOnLimit` (off is false); builds before this one moved work on by themselves under `continue`. Wait holds
+ * only where both say so: anything else, an older build's switch turned back on included, is ask.
  */
-/** The choice in effect, and whether the person made one (`FinChoicesReading.onRunOutChosen`). */
 export interface RunOutReading {
-  choice: RunOut
+  choice: RunOutChoice
   chosen: boolean
 }
 
 export function runOutOf(onRunOut: RunOut | undefined, moveOnLimit: boolean | undefined): RunOutReading {
   if (moveOnLimit === false) return { choice: onRunOut === "wait" ? "wait" : "ask", chosen: true }
-  return { choice: "continue", chosen: onRunOut !== undefined }
+  return { choice: "ask", chosen: onRunOut !== undefined && onRunOut !== "continue" }
+}
+
+/**
+ * Whether what the account holds still lets a build before this one move work on by itself: `continue`, nothing, or an
+ * older build's switch turned back on. Such a host writes `ask` with `fins.moveOnLimit: false` once (`FinDefaultsStore.retireContinue`).
+ */
+export function movesOnByItself(onRunOut: RunOut | undefined, moveOnLimit: boolean | undefined): boolean {
+  return moveOnLimit !== false || onRunOut === undefined || onRunOut === "continue"
 }
 
 /**

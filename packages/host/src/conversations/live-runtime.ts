@@ -602,6 +602,8 @@ export interface LiveAccess {
   transfer(id: string, input: TransferInput, actor?: Actor, continues?: TurnContinuation): LiveSnapshot
   /** A hibernated session's queue goes on through its own reconnect, as a resend would (`LiveConversations.reconnectQueued`). */
   reconnectQueued(id: string, first: string, stillDecided: () => boolean): LiveSnapshot | undefined
+  /** A history its harness refused goes on in a new session with the conversation (`LiveConversations.continueWithHistory`). */
+  continueWithHistory(id: string, requestId: string, actor?: Actor, note?: { label: string; detail: string }): LiveSnapshot | undefined
   /** Send the next queued prompt once nothing holds it back. */
   drain(resident: Resident): void
   close(id: string): Promise<void>

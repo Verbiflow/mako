@@ -129,7 +129,7 @@ async function shoot() {
     await evaluate("window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'models' })); true")
     await until("Boolean(document.querySelector('[data-run-out]')) && document.querySelectorAll('[data-model-row]').length > 0", "Settings › Models")
     await evaluate("document.querySelector('[data-run-out]').scrollIntoView({ block: 'center' }); true")
-    assert.match(await text("[data-run-out]"), /When a model runs out.*Continue with the next Wait for the reset Ask me/)
+    assert.match(await text("[data-run-out]"), /When a model runs out.*Ask me Wait for the reset/)
     assert.equal(await evaluate("document.querySelectorAll('[data-fin-move-on-limit]').length"), 0, "the old switch is gone")
     await evaluate("[...document.querySelectorAll('[data-run-out] button')].find((b) => b.innerText === 'Ask me').click(); true")
     await until("document.querySelector('[data-run-out]').dataset.runOut === 'ask'", "ask chosen")
