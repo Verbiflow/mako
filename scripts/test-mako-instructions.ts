@@ -11,6 +11,7 @@ import { makoNote } from "@mako/host/conversations/mako-note"
 import { registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { registerThreadTools } from "@mako/host/conversations/thread-move-tool"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
+import { launchReach } from "@mako/host/harnesses/acp"
 import { claudeLayer } from "@mako/host/harnesses/claude/layer"
 import { codexLayer } from "@mako/host/harnesses/codex/layer"
 import { DEVIN_LAYER } from "@mako/host/harnesses/devin/layer"
@@ -100,6 +101,9 @@ assert.equal((await standing(claudeLayer.capabilities))["server"], undefined, "a
 // Its PreToolUse hook answers its calls as they're made, so it hears no `unchecked` rules.
 assert.equal(antigravityAcp.layer.serverInstructions?.kind, "unread")
 assert.deepEqual(carriedBlocks(antigravityAcp.layer).map((block) => block.id), ["server"])
+// A launch with no hook to answer its calls (one not routing them, or Windows without its curl) hears them as rules.
+assert.deepEqual(carriedBlocks(launchReach(antigravityAcp.layer, { callsUnchecked: true })).map((block) => block.id), ["server", "unchecked"])
+assert.deepEqual(carriedBlocks(launchReach(antigravityAcp.layer, {})).map((block) => block.id), ["server"])
 // Grok shows only the start: its note carries every line past the cut, whole, and nothing it already read.
 assert.equal(GROK_LAYER.serverInstructions?.kind === "cut" && GROK_LAYER.serverInstructions.at, GROK_INSTRUCTIONS_CUT)
 const grokNote = (await standing(GROK_LAYER))["server"]

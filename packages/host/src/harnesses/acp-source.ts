@@ -66,6 +66,11 @@ export interface AcpLaunch {
   accountVariables?: readonly string[]
   /** Shown in the conversation once the session is ready, such as the provider's own permission rules. */
   notices?: TranscriptEvent[]
+  /**
+   * This launch has no hook to answer the agent's calls as they're made, though its source's `layer.interception` is
+   * native: its instructions carry the refused routes as rules (`UNCHECKED_CALLS`), as for a harness with no hook.
+   */
+  callsUnchecked?: true
   /** `holdsWrites`: what this launch's `holdsWrites` answered, for a config that installs its hook to match. */
   prepareMcp?(servers: readonly McpServer[], env: NodeJS.ProcessEnv, holdsWrites?: boolean): Promise<() => Promise<void>>
   /**
