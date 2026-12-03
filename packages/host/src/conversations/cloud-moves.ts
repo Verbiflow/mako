@@ -92,7 +92,7 @@ function named<Value>(what: string, work: Promise<Value>): Promise<Value> {
  * What a machine answers when it's ready for a move: `carry`, that it takes one (`MoveCarry`). `runtimes`: the build of
  * each harness an older machine chose for the Thread, accepted from an older machine, read by nothing.
  */
-const ReadyAnswerSchema = z.object({ folder: z.string(), carry: z.boolean().optional(), promptActor: z.boolean().optional(), runtimes: z.record(z.string(), z.unknown()).optional() }).loose()
+const ReadyAnswerSchema = z.object({ folder: z.string(), carry: z.boolean().optional(), promptActor: z.boolean().optional(), account: z.boolean().optional(), runtimes: z.record(z.string(), z.unknown()).optional() }).loose()
 
 /**
  * How long a move waits on the file system's history before Git reads the checkout instead, as a turn's checkpoint
@@ -234,6 +234,8 @@ export const MovePlanSchema = z.lazy(() => z.object({
   takesCarry: z.boolean().optional(),
   /** Whether the machine's `mako:live-prompt` takes Mako's actor, as its `mako:move-ready` answered: Mako's own note goes only to one that does. */
   takesPromptActor: z.boolean().optional(),
+  /** Whether a session's open on the machine takes the account it's pinned to, as its `mako:move-ready` answered. */
+  takesAccount: z.boolean().optional(),
   handoff: HandoffSchema.optional(),
   /** A move that pauses running turns to take them along (`ThreadHandOff`), and what it paused. */
   handingOff: z.object({
@@ -1026,6 +1028,7 @@ export class CloudMoves {
         const ready = ReadyAnswerSchema.safeParse(decodeRuntimeValue(answer)).data
         plan.takesCarry = ready?.carry === true
         plan.takesPromptActor = ready?.promptActor === true
+        plan.takesAccount = ready?.account === true
         plan.timings.ready = Date.now() - plan.began
       })),
     ])
@@ -1128,9 +1131,10 @@ export class CloudMoves {
     const deviceId = await account.deviceId()
     if (!deviceId) throw new Error(localWords("This Mac isn't signed in to Mako."))
     const calls: Array<{ channel: string; args: unknown[]; key: string }> = []
-    const sessions = plan.sessions.map(({ harness, nativeId, holdings, conversationId, cwd, modeId, tuning }) => ({
+    // A session pinned to an account opens on it there, so its first launch asks for that account's sign-in by name.
+    const sessions = plan.sessions.map(({ harness, nativeId, holdings, conversationId, cwd, modeId, tuning, account }) => ({
       harness, nativeId, ...holdings && { holdings },
-      open: { conversationId, ...cwd !== undefined && { cwd }, ...modeId !== undefined && { modeId }, ...tuning !== undefined && { tuning } },
+      open: { conversationId, ...cwd !== undefined && { cwd }, ...modeId !== undefined && { modeId }, ...tuning !== undefined && { tuning }, ...account !== undefined && plan.takesAccount && { account } },
     }))
     // With the handoff: the machine's store files the Thread under the same IDs as this Mac's. With the carry, to a
     // machine that takes one: the Thread's other repositories, its files outside its folder and its file history.

@@ -2926,6 +2926,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await live.start(session.harness, session.folder, {
         conversationId: session.conversationId, resume: session.nativeId, threadPath: session.path,
         ...session.modeId !== undefined && { modeId: session.modeId },
+        ...session.account !== undefined && { account: session.account },
         ...tuning !== undefined && { tuning },
       })
       await live.opened(session.conversationId)
