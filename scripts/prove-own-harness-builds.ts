@@ -73,7 +73,7 @@ try {
     // agy's turn is its own recorder's (a scripted Gemini endpoint); Devin's recorder runs the build its path setting names.
     const turn = harness === "antigravity"
       ? spawnSync("node", ["scripts/record-antigravity-pair.mjs", copy, join(root, "agy-pair")], { stdio: "inherit" })
-      : spawnSync("npm", ["run", "-s", "harness:decode-pairs", "--", harness, values.scenario, ...harness === "devin" ? [] : ["--native", copy]], { stdio: "inherit", env: { ...process.env, MAKO_HARNESS_BUILDS: "none", ...harness === "devin" && { DEVIN_CLI_PATH: copy } } })
+      : spawnSync(process.execPath, ["--import", "tsx", "scripts/harness-decode-pairs.ts", harness, values.scenario, ...harness === "devin" ? [] : ["--native", copy]], { stdio: "inherit", env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.app.json", MAKO_HARNESS_BUILDS: "none", ...harness === "devin" && { DEVIN_CLI_PATH: copy } } })
     results.push(`${harness} ${version}: ${turn.status === 0 ? "a turn ran on Mako's copy against the scripted model" : `the turn failed (exit ${turn.status})`}`)
   }
   console.log(`\nMako's copies in ${store}:\n${(await placedBuilds(store)).join("\n")}\n\n${results.join("\n")}`)
