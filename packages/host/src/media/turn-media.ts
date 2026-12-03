@@ -38,6 +38,7 @@ const KeptSchema = z.object({
   width: z.number().optional(),
   height: z.number().optional(),
 })
+const VersionRow = z.object({ version: z.number(), files: z.string() })
 const AnswerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("kept"), media: KeptSchema }),
   z.object({ kind: z.literal("dropped"), reason: z.string() }),
@@ -69,6 +70,8 @@ export class TurnMedia {
       "PRAGMA journal_mode=WAL",
       "CREATE TABLE IF NOT EXISTS answers (call TEXT NOT NULL, path TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY (call, path))",
       "CREATE TABLE IF NOT EXISTS shown (path TEXT NOT NULL, at INTEGER NOT NULL, media TEXT NOT NULL, PRIMARY KEY (path, at))",
+      // A table of its own, not columns on `shown`: an older build sharing this file writes `shown` three values a row.
+      "CREATE TABLE IF NOT EXISTS versions (scope TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, files TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (scope, name, version))",
     ].join(";"))
   }
 
@@ -94,6 +97,21 @@ export class TurnMedia {
     const media = await this.keep(path, kind, found.size)
     this.db.prepare("INSERT OR REPLACE INTO shown VALUES (?, ?, ?)").run(path, this.now(), JSON.stringify(media))
     return media
+  }
+
+  /**
+   * Which version of `name` in `scope` (a Thread) a `show` of `files` (each kept copy's digest, or its path when it was
+   * too large to copy) is: the newest again when it shows the same files, so a retried call is the same version, and
+   * otherwise one past it.
+   */
+  version(scope: string, name: string, files: readonly string[]): number {
+    const said = JSON.stringify(files)
+    const row = this.db.prepare("SELECT version, files FROM versions WHERE scope = ? AND name = ? ORDER BY version DESC LIMIT 1").get(scope, name)
+    const newest = row ? VersionRow.parse(row) : undefined
+    if (newest?.files === said) return newest.version
+    const version = (newest?.version ?? 0) + 1
+    this.db.prepare("INSERT OR IGNORE INTO versions VALUES (?, ?, ?, ?, ?)").run(scope, name, version, said, this.now())
+    return version
   }
 
   /**

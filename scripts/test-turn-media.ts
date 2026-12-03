@@ -268,7 +268,7 @@ assert.deepEqual((await readdir(keptFolder, { recursive: true })).sort(), ["char
 // `show` over MCP: validates, keeps, and states what it showed.
 await writeFile(join(shots, "home.png"), PNG)
 const server = new McpServer({ name: "mako", version: "1.0.0" })
-registerShowTool(server, { media, cwd: () => shots }, () => "conversation")
+registerShowTool(server, { media, cwd: () => shots, thread: () => "T-shown" }, () => "conversation")
 const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair()
 await server.connect(serverEnd)
 const client = new Client({ name: "test", version: "1.0.0" })
@@ -277,6 +277,24 @@ const result = await client.callTool({ name: "show", arguments: { files: [{ path
 assert.equal(result.isError, undefined)
 const stated = mediaDetails(z.json().parse(result._meta ?? null))
 assert.deepEqual(stated.map((detail) => detail.type === "media" && detail.files.map((file) => [file.path, file.caption, Boolean(file.digest)])), [[[join(shots, "home.png"), "Home", true]]])
+// A name versions what's shown: the same files again (a retried call) are the same version, changed ones the next,
+// counted by the Thread, and another name starts its own.
+const named = async (name: string) => {
+  const answer = await client.callTool({ name: "show", arguments: { files: [{ path: "home.png" }], name } })
+  const [detail] = mediaDetails(z.json().parse(answer._meta ?? null))
+  return { version: detail?.type === "media" ? [detail.name, detail.version] : undefined, text: z.array(z.object({ text: z.string() })).parse(answer.content)[0]!.text }
+}
+assert.deepEqual((await named("Report")).version, ["Report", 1])
+assert.deepEqual((await named("Report")).version, ["Report", 1], "the same files again are the same version")
+await writeFile(join(shots, "home.png"), Buffer.concat([PNG, Buffer.from("v2")]))
+const second = await named("Report")
+assert.deepEqual(second.version, ["Report", 2], "changed files are the next version")
+assert.match(second.text, /^Shown to the person in your reply as Report v2: home\.png\./)
+assert.deepEqual((await named("Plan")).version, ["Plan", 1], "another name counts on its own")
+assert.equal(media.version("T-other", "Report", ["x"]), 1, "another Thread's versions are its own")
+// A harness that keeps no `_meta` still names it from the call's arguments; its version is the transcript's to count.
+const [fromInput] = callMedia({ id: "c", status: "completed", input: JSON.stringify({ files: [{ path: "/tmp/a.png" }], name: "Report" }) }, identifyTool({ harness: "claude", name: "mcp__mako__show" }))
+assert.deepEqual([fromInput?.name, fromInput?.version], ["Report", undefined])
 const refused = await client.callTool({ name: "show", arguments: { files: [{ path: "/etc/hosts" }] } })
 assert.equal(refused.isError, true, "show refuses anything but media")
 await client.close()
