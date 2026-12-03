@@ -5,6 +5,7 @@ import type { ContractKey } from "@mako/host/harnesses/harness-contract"
 import type { ProviderHost } from "@mako/host/harnesses/host"
 import { decoderFor, FIXTURE_ROOT, readRecording, replayed } from "./native-decoding.ts"
 import { recordedCatalog } from "./model-catalogs.ts"
+import { InstructionsEvidence } from "./instructions-evidence.ts"
 import { HARNESS_BUILDS } from "@mako/host/harnesses/harness-builds"
 
 /**
@@ -108,6 +109,14 @@ const layerVerified = (key: "instructions" | "toolServing" | "environment" | "ho
   return mentions(["test-mako-layer.ts"], harness)
 }
 
+/** `npm run harness:instructions`'s table for the harness, recorded with every file reaching it or declared absent. */
+const instructionsProven: Proof = (harness) => {
+  const file = join(SCRIPTS, "fixtures", "instructions", `${harness}.json`)
+  if (!existsSync(file)) return undefined
+  const recorded = InstructionsEvidence.parse(JSON.parse(readFileSync(file, "utf8")))
+  return recorded.rows.every((row) => (row.mako !== "-" || row.absent !== undefined) && !row.twice) ? `\`harness:instructions\` on ${recorded.version}` : undefined
+}
+
 /** Mako's pinned build of the harness in `harness-builds.ts`, at its tested version. */
 const pinnedAtTested = (harness: string, host: ProviderHost): string | undefined => {
   const tested = host.updateSources.get(harness)?.versions?.tested
@@ -160,6 +169,7 @@ export const CONTRACT_PROOFS = {
   limitDetection: (harness) => mentions(["test-provider-failure.ts", "test-delivery-retry.ts", "test-account-usage.ts"], harness),
   mcp: layerVerified("toolServing"),
   instructions: layerVerified("instructions"),
+  projectInstructions: instructionsProven,
   environment: layerVerified("environment"),
   hooks: layerVerified("hooks"),
   nativeTools: (harness, host, show) => layerVerified("interception")(harness, host, show) ?? layerVerified("removal")(harness, host, show),

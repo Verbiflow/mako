@@ -1,0 +1,138 @@
+{
+ "harness": "antigravity",
+ "version": "1.5.22",
+ "rows": [
+  {
+   "case": "thread",
+   "cell": "parent",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "thread",
+   "cell": "root CLAUDE.md",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "thread",
+   "cell": "root AGENTS.md",
+   "native": "start",
+   "mako": "start"
+  },
+  {
+   "case": "thread",
+   "cell": "@import",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "thread",
+   "cell": "CLAUDE.local.md",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "thread",
+   "cell": ".claude/rules",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "thread",
+   "cell": ".cursor/rules",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "thread",
+   "cell": "sub/AGENTS.md",
+   "native": "-",
+   "mako": "named"
+  },
+  {
+   "case": "thread",
+   "cell": "uncommitted",
+   "native": "start",
+   "mako": "start"
+  },
+  {
+   "case": "thread",
+   "cell": "global",
+   "native": "start",
+   "mako": "start"
+  },
+  {
+   "case": "subfolder",
+   "cell": "root CLAUDE.md",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "subfolder",
+   "cell": "root AGENTS.md",
+   "native": "start",
+   "mako": "start"
+  },
+  {
+   "case": "subfolder",
+   "cell": "@import",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "subfolder",
+   "cell": "sub/AGENTS.md",
+   "native": "start",
+   "mako": "start"
+  },
+  {
+   "case": "fin worktree",
+   "cell": "parent",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "fin worktree",
+   "cell": "root CLAUDE.md",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "fin worktree",
+   "cell": "root AGENTS.md",
+   "native": "start",
+   "mako": "start"
+  },
+  {
+   "case": "fin worktree",
+   "cell": "@import",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "CLAUDE.md only",
+   "cell": "CLAUDE.md",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "project folder",
+   "cell": "folder CLAUDE.md",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "project folder",
+   "cell": "member CLAUDE.md",
+   "native": "-",
+   "mako": "start"
+  },
+  {
+   "case": "project folder",
+   "cell": "member AGENTS.md",
+   "native": "-",
+   "mako": "start"
+  }
+ ]
+}

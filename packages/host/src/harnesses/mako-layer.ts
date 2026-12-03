@@ -1,5 +1,6 @@
 import { applyControlEnvironment } from "../base/control-launch.js"
 import { hostLog } from "../base/host-log.js"
+import { NO_REACH } from "../contracts/instruction-reach.js"
 import { TOOL_FAMILIES, replacement, type LayerServer, type MakoLayer, type Replacement, type ToolFamily } from "../contracts/mako-layer.js"
 import { applyThreadEnvironment } from "../workspaces/index.js"
 import { conversationServers, launchBlocks, type ProviderStartOptions } from "./live-driver.js"
@@ -11,16 +12,18 @@ import { conversationServers, launchBlocks, type ProviderStartOptions } from "./
  * with `agents_start` takes out the harness's own spawning and agent teams,
  * whatever its role: its delegation is Mako's Fins.
  */
-export function layerOf(options: Pick<ProviderStartOptions, "conversationTools" | "nativeRouting" | "primer" | "nativeCalls" | "threadEnvironment">): MakoLayer {
+export function layerOf(options: Pick<ProviderStartOptions, "conversationTools" | "nativeRouting" | "primer" | "nativeCalls" | "threadEnvironment" | "projectInstructions">): MakoLayer {
   const thread = options.nativeRouting?.()
   const tools = options.conversationTools
   const replaces: Replacement[] = []
+  const reach = options.projectInstructions ?? NO_REACH
   if (thread) replaces.push({ native: "spawn-subagent", strength: "remove" }, { native: "agent-team", strength: "remove" })
   return {
     role: thread?.role ?? "thread",
-    instructions: launchBlocks(options),
+    instructions: [...launchBlocks(options), ...reach.block ? [reach.block] : []],
     servers: tools ? conversationServers(tools).map(({ name, url }) => ({ name, url, token: tools.token, families: familiesOf(name) })) : [],
     replaces,
+    projectFiles: { fallbackNames: reach.fallbackNames, paths: reach.paths },
     keepsPersonSetup: true,
   }
 }

@@ -131,7 +131,8 @@ export type ApexStart = z.input<typeof ApexStartSchema>
  * The layers of standing rules, most general first. Each is said whole once to a process and again only when it
  * changes, as Mako's standing lines are (`standingLines`), so nothing is repeated turn to turn; the person's rules for
  * every Apex and every Fin (Settings › Fins, `roleRuleLines`) stay their own lines between them. Repo rule files
- * (AGENTS.md, CLAUDE.md) load as each harness loads them, outside these.
+ * (AGENTS.md, CLAUDE.md) load as each harness loads them, outside these, and Mako hands over the ones it doesn't
+ * (`instructionReach`).
  */
 export const RULE_LAYERS = ["you", "you-folder", "folder", "apex", "apex-fins"] as const
 export type RuleLayer = (typeof RULE_LAYERS)[number]

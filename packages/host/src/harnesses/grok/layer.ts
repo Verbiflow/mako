@@ -1,4 +1,5 @@
 import type { LayerCapabilities } from "../../contracts/mako-layer.js"
+import { GROK_VOCABULARY } from "@mako/sessions/harnesses"
 
 /** How Grok takes the Mako layer, through Mako's ACP driver (`acpLayer`). */
 export const GROK_LAYER: LayerCapabilities = {
@@ -9,6 +10,7 @@ export const GROK_LAYER: LayerCapabilities = {
   interception: { kind: "native", via: "client-hook", how: "ACP client hooks in the session's `_meta`, answered in Mako's process", inUse: true },
   subagents: { kind: "fallback", via: "words", loses: "Grok declares no agents Mako can define; the instructions say when to start a Fin" },
   hooks: { kind: "native", via: "client-hooks", how: "ACP client hooks Mako answers", inUse: true },
+  projectInstructions: { reads: GROK_VOCABULARY.concepts.instructions, via: "block" },
   personSetup: "kept",
   serverInstructions: { kind: "cut", at: 2_047, reason: "Grok shows a server's instructions only up to about 2,047 characters, so the lines past that reach it in Mako's note" },
 }

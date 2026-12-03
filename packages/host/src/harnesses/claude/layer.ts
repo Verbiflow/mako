@@ -1,4 +1,5 @@
 import type { McpHttpServerConfig } from "@anthropic-ai/claude-agent-sdk"
+import { CLAUDE_VOCABULARY } from "@mako/sessions/harnesses"
 import { instructionText, replacement, type LayerAdapter } from "../../contracts/mako-layer.js"
 import { MAKO_TOOL_TIMEOUT_MS } from "../../tools/index.js"
 import { bearerServers } from "../mako-layer.js"
@@ -22,6 +23,7 @@ export const claudeLayer: LayerAdapter<ClaudeLayerFragment> = {
     interception: { kind: "native", via: "pre-tool-hook", how: "the `PreToolUse` callback, which denies a routed spawn or native call with a message naming Mako's tool", inUse: true },
     subagents: { kind: "native", via: "declared", how: "the query's `agents` definitions: a `fin` agent whose only tool is `agents_start`", inUse: true },
     hooks: { kind: "native", via: "sdk-hooks", how: "SDK hooks for transcript, compaction, attribution and routing", inUse: true },
+    projectInstructions: { reads: CLAUDE_VOCABULARY.concepts.instructions, via: "block" },
     personSetup: "kept",
   },
   apply(layer) {

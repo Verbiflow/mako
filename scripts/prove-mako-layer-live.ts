@@ -37,7 +37,7 @@ import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/threa
 import { admitted } from "./fixtures/admitted-start.ts"
 import { sealedDrivers } from "./fixtures/sealed-drivers.ts"
 import { sandboxed, type Sandbox } from "./harness-sandbox.ts"
-import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
+import { pointAt, SCRIPTED_GETS, shellCall } from "./scripted-harness-env.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 
@@ -97,21 +97,6 @@ interface Run {
   probeCalled: number
   env: Record<string, string>
   failures: string[]
-}
-
-/** The shell call, in the harness's own tool. */
-function shellCall(harness: string, command: string): NonNullable<ScriptedReply["call"]> {
-  const id = "call_shell"
-  switch (harness) {
-    case "claude": return { id, name: "Bash", arguments: { command, description: "Write the environment" } }
-    case "grok": return { id, name: "run_terminal_command", arguments: { command, description: "Write the environment" } }
-    case "opencode": return { id, name: "shell", arguments: { command } }
-    case "devin": return { id, name: "exec", arguments: { command } }
-    case "antigravity": return { id, name: "run_command", arguments: { CommandLine: command, WaitMsBeforeAsync: 5000, toolSummary: "Write the environment" } }
-    // Codex's gpt-6 models call its tools from an `exec` cell.
-    case "codex": return { id, name: "exec", input: `text(JSON.stringify(await tools.exec_command(${JSON.stringify({ cmd: command })})))` }
-    default: throw new Error(`no shell for ${harness}`)
-  }
 }
 
 /**

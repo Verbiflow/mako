@@ -84,9 +84,8 @@ import type { LiveDriverEvent } from "../contracts/live-conversations.js"
 import type { McpRegistrySnapshot } from "../contracts/mcp-skills-integrations.js"
 import { createLiveEngine } from "./live-engine.js"
 import { codexLayer } from "./codex/layer.js"
-import { codexCallsConfig, codexRoutingConfig, type CodexCallGate } from "./codex/routing.js"
+import { codexCallsConfig, type CodexCallGate } from "./codex/routing.js"
 import { applyLayerEnvironment, layerOf } from "./mako-layer.js"
-import type { RoutedThread } from "../contracts/native-routing.js"
 import { approvalRoot, type HarnessContext } from "./host.js"
 
 type Live = {
@@ -120,8 +119,8 @@ type Live = {
   /** When those go: only on a turn whose transcript lacks them (`CodexPrimer`), read once the thread opens. */
   primer?: CodexPrimer
   mcpSnapshot: McpRegistrySnapshot
-  /** The Thread as native routing reads it (`ProviderStartOptions.nativeRouting`), read when the thread opens. */
-  nativeRouting?: () => RoutedThread
+  /** What the thread's `config` carries for Mako's layer (`CodexLayerFragment.config`), read when the thread opens. */
+  layerConfig: () => JsonObject
   /** Where Codex's hook posts each gated call, where the launch routes calls (`ProviderStartOptions.nativeCalls`). */
   callGate?: CodexCallGate
   nextRequestId: number
@@ -278,7 +277,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
       makoServers: started.servers,
       instructions: started.instructions,
       mcpSnapshot,
-      nativeRouting: options.nativeRouting,
+      layerConfig: started.config,
       ...options.nativeCalls && options.conversationTools?.makoUrl && { callGate: { url: options.conversationTools.makoUrl.replace(/\/mako$/, "/calls/before"), token: options.conversationTools.token } },
       nextRequestId: 0,
       pending: new Map(),
@@ -757,7 +756,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     const tuning = threadTuning(
       holder.tuning,
       codexMcpConfig(holder.mcpSnapshot, holder.makoServers),
-      { ...codexRoutingConfig(holder.id, holder.nativeRouting), ...codexCallsConfig(holder.id, holder.callGate) }
+      { ...holder.layerConfig(), ...codexCallsConfig(holder.id, holder.callGate) }
     )
     await rpcRequest(holder, "thread/resume", { threadId, cwd: holder.cwd, excludeTurns: true, ...tuning }).catch((error: Error) => {
       hostWarn("codex", "a thread let go for a switch that didn't happen couldn't be taken back; its next message reopens it", { thread: threadId, error: errorMessage({ error }) })
@@ -840,7 +839,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     const tuning = threadTuning(
       live.tuning,
       codexMcpConfig(live.mcpSnapshot, live.makoServers),
-      { ...codexRoutingConfig(live.id, live.nativeRouting), ...codexCallsConfig(live.id, live.callGate) }
+      { ...live.layerConfig(), ...codexCallsConfig(live.id, live.callGate) }
     )
     const open = () => {
       if (fork)

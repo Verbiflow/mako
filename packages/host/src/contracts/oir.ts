@@ -72,7 +72,7 @@ export function oirCarriers(capabilities: LayerCapabilities): OirCarriers {
   const shown = capabilities.serverInstructions
   return {
     turn: { kind: "harness", how: "the person's message" },
-    person: { kind: "harness", how: "the harness loads its own setup; Mako's rules and memories ride in its note" },
+    person: { kind: "harness", how: "the harness loads its own setup, and the project's instruction files it doesn't read go beside Mako's blocks (`instructionReach`); Mako's rules and memories ride in its note" },
     policy: blocks,
     role: { kind: "note", how: "standing lines of Mako's note, and a Fin's brief as its first message" },
     routes: blocks,

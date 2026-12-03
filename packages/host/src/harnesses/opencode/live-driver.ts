@@ -872,7 +872,8 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       const launchAccess = openCodeLaunchAccess(options.modeId, options.launchModeId)
       configureOpenCodePermissions(env, launchAccess)
       configureOpenCodeAttachments(env, dependencies.attachments)
-      await configureOpenCodePrimer(env, instructionText(layerOf(options)) ?? SHOW_MEDIA_LINE)
+      const layer = layerOf(options)
+      await configureOpenCodePrimer(env, instructionText(layer) ?? SHOW_MEDIA_LINE, layer.projectFiles.paths)
       const tools = options.conversationTools
       const gated = Boolean(options.nativeCalls && tools?.makoUrl)
       const pluginFolder = await configureOpenCodeCalls(env, options.conversationId, gated && tools?.makoUrl ? { url: tools.makoUrl.replace(/\/mako$/, "/calls"), token: tools.token } : undefined)

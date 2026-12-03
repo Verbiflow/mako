@@ -1,6 +1,6 @@
 import { hostWarn } from "../base/host-log.js"
 import type { RoutedThread } from "../contracts/native-routing.js"
-import type { LayerCapabilities } from "../contracts/mako-layer.js"
+import type { InstructionBlock, LayerCapabilities } from "../contracts/mako-layer.js"
 import { carriedBlocks, primerBlocks } from "../contracts/primer.js"
 import type { ThreadEnvironment } from "../contracts/thread-environments.js"
 import { CLOUD_MACHINE_INSTRUCTIONS, threadEnvironmentInstructions } from "../workspaces/index.js"
@@ -17,6 +17,8 @@ export interface MakoNoteSources {
   ownSlot(conversationId: string): boolean | undefined
   /** How the conversation's harness takes the Mako layer (`ProviderLiveDriver.layer`): what of its reach Mako's words carry (`carriedBlocks`). */
   layer?(conversationId: string): LayerCapabilities | undefined
+  /** The project's instruction files the conversation's harness doesn't load itself, as Mako's `project-files` block (`instructionReach`). */
+  projectFiles?(conversationId: string): Promise<InstructionBlock | undefined>
   notices(conversationId: string, signal: AbortSignal): string[] | Promise<string[]>
 }
 
@@ -47,15 +49,18 @@ async function promptNotices(sources: MakoNoteSources, conversationId: string): 
  * standing line under its block's id, so they go on the note's cadence
  * (`standingLines`): whole to a process that hasn't heard them, then as they change.
  * One that never shows the model the `mako` server's instructions hears them
- * here too, as the `server` block.
+ * here too, as the `server` block, and the project's instruction files it
+ * doesn't load itself as the `project-files` block.
  */
 export function makoNote(sources: MakoNoteSources) {
   return async (bindingId: string, conversationId: string, thread: Pick<RoutedThread, "role">): Promise<ControlInstructions> => {
     const notices = await promptNotices(sources, conversationId)
     const launched = sources.launchedWith(conversationId)
     const carried = sources.layer?.(conversationId)
-    const blocks = sources.ownSlot(conversationId) === false
-      ? [...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none", computer: true }), ...carried ? carriedBlocks(carried) : []]
+    const ownSlot = sources.ownSlot(conversationId)
+    const projectFiles = ownSlot === false ? await sources.projectFiles?.(conversationId) : undefined
+    const blocks = ownSlot === false
+      ? [...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none", computer: true }), ...carried ? carriedBlocks(carried) : [], ...projectFiles ? [projectFiles] : []]
       : []
     return {
       standing: {
