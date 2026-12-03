@@ -117,6 +117,8 @@ export type NativeResume =
       readTurn?: NativeTurnReader
       locate?(binding: ProviderBinding, cwd: string, env: NodeJS.ProcessEnv): Promise<string | undefined>
       elsewhere?: ResumeElsewhere
+      /** Measured not to go on in another folder: why, and the run that showed it. Left out with `elsewhere`, it's unmeasured. */
+      staysPut?: ResumeStaysPut
     }
   | DriverAbsent
 
@@ -128,6 +130,12 @@ export type NativeResume =
  */
 export interface ResumeElsewhere {
   via: string
+  verified: string
+}
+
+/** A session measured to keep its first folder when resumed in another: a move forks it with its history. */
+export interface ResumeStaysPut {
+  reason: string
   verified: string
 }
 
