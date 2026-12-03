@@ -72,6 +72,15 @@ export const installOpenCode: ProviderModule = (host, context) => {
       imageGeneration: { mako: TOOL_ROWS },
       codeMode: { mako: TOOL_ROWS },
     },
+    severalAccounts: {
+      several: { kind: "unsupported", reason: "OpenCode keeps one login per model provider in its own database and uses them all at once; Mako reads them and never chooses one." },
+      limits: {
+        refusal: "`provider.rate-limit` events, and a refused turn's words.",
+        reading: "Claude's or ChatGPT's OAuth usage for that provider's login; a key has no plan to read.",
+        scopes: "Each model provider's login is its own.",
+        throttle: "Not told apart yet.",
+      },
+    },
     unique: [],
     hooks: createOpenCodePlugins(),
     commands: createOpenCodeCommands(),

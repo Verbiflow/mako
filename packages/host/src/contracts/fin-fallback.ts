@@ -1,4 +1,7 @@
 import { resetWords } from "./account-usage.js"
+import { switchesAccounts, type AccountContinuation } from "./several-accounts.js"
+
+export type { AccountContinuation } from "./several-accounts.js"
 
 /**
  * Where a Fin goes on when its harness's account is at its limit, built from
@@ -11,17 +14,6 @@ import { resetWords } from "./account-usage.js"
  * Settings › Fins' switch off is today's rule: a Fin that named no harness
  * starts on the next harness, and nothing moves mid-run.
  */
-
-/**
- * Whether a harness's session goes on under another of its accounts, declared
- * by its driver in the style of `modelRoutes`: `resumes` reopens the same
- * native session with the other account's credentials; `new-session` only
- * starts one, so a Fin mid-turn moves to the next harness instead. Every
- * installed harness declares it (`test-harness-definitions.ts`).
- */
-export type AccountContinuation =
-  | { kind: "resumes"; via: string }
-  | { kind: "new-session"; reason: string }
 
 /** One of the harness's accounts as the order reads it, in the person's order (Settings › Agents & accounts). */
 export interface FallbackAccount {
@@ -70,7 +62,7 @@ export interface FallbackInput {
   on: boolean
   /** `from.harness`'s accounts, in the person's order. */
   accounts: readonly FallbackAccount[]
-  /** What `from.harness` declares (`AccountContinuation`); a harness that declares nothing only starts new sessions. */
+  /** What `from.harness` declares (`AccountContinuation`): any but `unsupported` offers its other accounts, resumed or handed the conversation. */
   continuation?: AccountContinuation
   connections: readonly FallbackConnection[]
   harnesses: readonly FallbackHarness[]
@@ -101,9 +93,9 @@ export function fallbackOrder(input: FallbackInput): FallbackStep[] {
   const { from } = input
   const steps: FallbackStep[] = []
   if (input.on) {
-    // Mid-run, another account goes on in the same session only where the harness says it can.
-    const accounts = input.when === "start" || input.continuation?.kind === "resumes"
-    if (accounts)
+    // Another account of the harness, at a start or mid-run: its session resumes there where the harness can, and is
+    // handed the conversation where it can't. Only a harness with no other account to go to is passed over.
+    if (switchesAccounts(input.continuation))
       for (const account of input.accounts) {
         if (account.name === (from.account ?? input.accounts.find((each) => each.active)?.name)) continue
         if (account.spent || account.unread || account.unusable) continue

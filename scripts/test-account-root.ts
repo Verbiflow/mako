@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
 import { join, resolve } from "node:path"
 import { mock } from "node:test"
 import { resolveHostEnvironment } from "@mako/host/base/host-environment"
 import { createProviderHost, type ProviderHost } from "@mako/host/harnesses/host"
-import { claudeAccountCapability } from "@mako/host/harnesses/claude/accounts"
+import { CLAUDE_SHARED_ENTRIES, claudeAccountCapability } from "@mako/host/harnesses/claude/accounts"
+import { ensureSharedLinks, shareEntries } from "@mako/host/harnesses/accounts-common"
 import { codexAccountCapability } from "@mako/host/harnesses/codex/accounts"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 
@@ -82,6 +83,62 @@ try {
   await waiting
   assert.equal(profileLaunched, true)
   console.log("Account root: the installed app and a profile read the existing ~/.mako/accounts unchanged; an isolated host reads, writes and leases only its own")
+
+  // Every Claude account shares one session store with the CLI's own folder, whatever the machine had when it was added.
+  {
+    const realHome = join(home, "fresh", ".claude")
+    const account = join(home, "fresh", "accounts", "work")
+    await mkdir(account, { recursive: true })
+    // A fresh machine: no ~/.claude at all yet. Before, nothing was linked and the CLI made a store of its own in the account.
+    await shareEntries(realHome, account, CLAUDE_SHARED_ENTRIES)
+    for (const store of ["projects", "file-history", "todos"]) {
+      assert.ok((await lstat(join(account, store))).isSymbolicLink(), `${store} is linked on a fresh machine`)
+      assert.equal(await realpath(join(account, store)), await realpath(join(realHome, store)))
+    }
+    assert.equal(await lstat(join(account, "settings.json")).catch(() => null), null, "a file the real home lacks is neither made nor linked")
+    assert.equal(await lstat(join(account, "skills")).catch(() => null), null, "nor a folder that isn't a store")
+
+    // An account whose CLI already ran with a store of its own: its sessions join the shared store once, nothing lost.
+    const older = join(home, "fresh", "accounts", "older")
+    await mkdir(join(older, "projects", "-repo"), { recursive: true })
+    await mkdir(join(realHome, "projects", "-repo"), { recursive: true })
+    await writeFile(join(older, "projects", "-repo", "a.jsonl"), "{\"own\":1}\n")
+    await writeFile(join(older, "projects", "-repo", "same.jsonl"), "same\n")
+    await writeFile(join(realHome, "projects", "-repo", "same.jsonl"), "same\n")
+    await writeFile(join(older, "projects", "-repo", "clash.jsonl"), "account's\n")
+    await writeFile(join(realHome, "projects", "-repo", "clash.jsonl"), "shared\n")
+    await mkdir(join(older, "projects", "-other"))
+    await writeFile(join(older, "projects", "-other", "b.jsonl"), "b\n")
+    await shareEntries(realHome, older, CLAUDE_SHARED_ENTRIES)
+    assert.ok((await lstat(join(older, "projects"))).isSymbolicLink(), "its own store became a link")
+    const merged = (await readdir(join(realHome, "projects", "-repo"))).sort()
+    assert.deepEqual(merged.filter((name) => !name.startsWith("clash.jsonl.")), ["a.jsonl", "clash.jsonl", "same.jsonl"])
+    assert.equal(await readFile(join(realHome, "projects", "-repo", "clash.jsonl"), "utf8"), "shared\n", "the shared file is never overwritten")
+    const beside = merged.find((name) => name.startsWith("clash.jsonl.older-"))
+    assert.ok(beside, "the account's different copy is kept beside it, named for the account")
+    assert.equal(await readFile(join(realHome, "projects", "-repo", beside), "utf8"), "account's\n")
+    assert.equal(await readFile(join(realHome, "projects", "-other", "b.jsonl"), "utf8"), "b\n")
+    assert.deepEqual((await readdir(join(home, "fresh", "accounts", "older"))).filter((name) => name.includes("mako-merging")), [], "nothing is left set aside")
+
+    // A dangling link (the real store moved or was deleted) is linked again, and a run with everything in place changes nothing.
+    const dangling = join(home, "fresh", "accounts", "dangling")
+    await mkdir(dangling, { recursive: true })
+    await symlink(join(home, "gone", "projects"), join(dangling, "projects"))
+    await shareEntries(realHome, dangling, CLAUDE_SHARED_ENTRIES)
+    assert.equal(await realpath(join(dangling, "projects")), await realpath(join(realHome, "projects")))
+    await shareEntries(realHome, dangling, CLAUDE_SHARED_ENTRIES)
+    assert.equal(await realpath(join(dangling, "projects")), await realpath(join(realHome, "projects")))
+
+    // A name alone (Codex's entries) keeps its old meaning: only what the real home has, and an entry of the account's own stays.
+    const codexHome = join(home, "fresh", ".codex")
+    const codexAccount = join(home, "fresh", "codex-account")
+    await mkdir(join(codexAccount, "rules"), { recursive: true })
+    await mkdir(join(codexHome, "rules"), { recursive: true })
+    await ensureSharedLinks(codexHome, codexAccount, ["rules", "absent"])
+    assert.ok((await lstat(join(codexAccount, "rules"))).isDirectory(), "a name alone never merges")
+    assert.equal(await lstat(join(codexAccount, "absent")).catch(() => null), null)
+    console.log("Claude's shared store: linked on a fresh machine, an account's own store merged once without overwriting, a dangling link fixed")
+  }
 } finally {
   mock.restoreAll()
   syncBuiltinESMExports()

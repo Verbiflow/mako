@@ -138,7 +138,10 @@ function accountsFrom(credentials: Map<string, OpenCodeCredential>, path: string
       source: "model-provider",
     }
     if (claims.email !== undefined) account.email = claims.email
-    if (accountId !== undefined) account.accountId = accountId
+    if (accountId !== undefined) {
+      account.accountId = accountId
+      account.identity = `${providerId}:${accountId}`
+    }
     return account
   })
 }

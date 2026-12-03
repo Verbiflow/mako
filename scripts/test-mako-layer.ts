@@ -33,7 +33,7 @@ const grants: Array<ConversationTools | undefined> = [
 const routings: Array<(() => RoutedThread) | undefined> = [undefined, () => ({ role: "thread" }), () => ({ role: "apex" })]
 const acpRoutings = [
   { kind: "at-launch", via: "a switch", verified: { version: "1", how: "fixture" } },
-  { kind: "per-call", via: "a hook", verified: { version: "1", how: "fixture" } },
+  { kind: "per-call", via: "a hook", verified: { version: "1", how: "fixture" }, spawns: { start: "agents_start", tools: {} } },
   { kind: "words", reason: "fixture" },
 ] as const
 
