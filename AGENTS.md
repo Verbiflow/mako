@@ -4197,6 +4197,33 @@ steady 20 ms a daemon 2.6 s behind was asked 130 times a read.
 late. Tests that start apps reap them in `finally` and on a signal
 (`scripts/lib/reap-apps.ts`): they're detached, so they outlived failed runs.
 
+## Secrets
+
+Every secret the host keeps (harness sign-ins, saved API keys, Mako's own sign-in) is one record in
+`<userRoot>/secrets` (`base/secrets.ts`), sealed with AES-256-GCM under one 256-bit data key. The data key's file
+(`base/data-key.ts`, format 2) wraps it with AES-256-GCM once for each binary that opens the store, under that
+binary's own 256-bit wrapping key, 32 random bytes in a keychain item it made itself (`<app> Wrapping Key`, account a
+hash of its path: `base/wrapping-keys.ts`). macOS reads an item without asking only for the binary that made it, so
+Mako, Mako Helper, and Electron and Node in development each read their own and never prompt for another's, unless
+they have never held the key any other way; the first time one does, it wraps the key for itself. The desktop opens
+the key and hands it to its host (`/secret-key`), and the host, handed it, wraps it for itself behind the answer, so
+on its own later it reads its own item. Each item is read once per process; a refusal holds for the process. Making a
+binary's key takes a lock in the home (`~/.mako/locks`), since the keychain can't add an item only if it is absent and
+a second writer would replace the first's key; every change to the data key's file is made under its own lock from
+what it holds then, so racing hosts keep each other's wraps and never change the key. A file holds 16 wraps at most.
+
+Format 1, and each domain's older files, are LEGACY: Electron's `safeStorage` (`v10`, AES-128-CBC under a
+PBKDF2-SHA1 key from a keychain password, fixed IV, no MAC), read only to move them (`chromiumSafeStorage`,
+`electronSafeStorage`, which seal nothing). The desktop moves a format 1 store as it first opens it: same data key,
+no record re-sealed, the file replaced so no AES-128 copy stays at rest. A host never moves it: the desktop's
+`safeStorage` reads the old wrap without asking, and a host that moved it would leave the desktop asking for the
+host's item. A build older than format 2 finds the moved store locked: it can't open or replace the key, and every
+record waits for a newer build. Off macOS a host keeps its key in a file of its own (`secretKeyFile`), and the
+desktop's item is the platform's (Credential Manager; the Secret Service on Linux, never the kernel keyring, which a
+reboot clears). `test-data-key.ts`, `test-secrets.ts`, `test-keychain-safe-storage.ts` and
+`test-secret-key-handover.ts` hold this with stand-in keychains, and `npm run test:secrets-keychain` with the real
+one, in a scratch home's own keychain, with two binaries: it fails on any prompt.
+
 ## Files
 
 The Files view (the right sidebar's Files, the web app's Files over a Thread or beside its transcript, and the
@@ -4260,12 +4287,12 @@ Drafting lives in the package too: `draftCommit`, `draftPullRequest` and `commit
 
 `ChangesPanel` stages, commits, and pushes. Commit drafting uses the host-only
 AI SDK connections in `utility-models.ts`, configured in Settings › Git ›
-Commit messages, never a coding-agent session. API keys are encrypted through Electron
-safeStorage; no key is returned in a settings snapshot. Connections are per
+Commit messages, never a coding-agent session. API keys are sealed in the host's secret
+store (Secrets, above); no key is returned in a settings snapshot. Connections are per
 user, not per profile: they live in `~/.mako/utility-models` beside the other
 per-user state, so the installed app, `npm run dev`, and every review or
-sandbox profile read the same files (`utility-model-location.ts`; the keychain
-key `safeStorage` wraps them with was always shared). A host whose data root
+sandbox profile read the same files (`utility-model-location.ts`; the data key
+that seals them was always shared). A host whose data root
 lies outside the platform's application-data directory (a temporary fixture
 root) keeps them inside that root so a test never reads or disconnects the
 user's real connections. The rule is the root's location, never whether
@@ -6292,8 +6319,8 @@ at bind time never matches again once the SDK has written to the store.
 
 Who the SDK runs as is `CursorSdkAuth` (`auth.ts`), one object per host.
 Keys are tried in order: `CURSOR_API_KEY` in the host's environment, the key
-Mako holds (`credentials.ts`: browser-minted or pasted, encrypted with
-`safeStorage` under the state root, never in a snapshot or log), the key
+Mako holds (`credentials.ts`: browser-minted or pasted, sealed in the host's
+secret store, never in a snapshot or log), the key
 `cursor-agent login` left in the keychain (`cli-keychain.ts`, read once), and
 last the SDK's own `~/.cursor/sdk/auth.json`, which the SDK reads itself.
 A child's environment is resolved without the network; the verified state

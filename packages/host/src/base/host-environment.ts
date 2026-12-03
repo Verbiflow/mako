@@ -23,7 +23,8 @@ export interface HostEnvironment {
   readonly appRoot: string
   /**
    * The name Electron gives the app: the manifest's productName, else its
-   * name. Its data folder and its `safeStorage` keychain item are named after it.
+   * name. Its data folder and its keychain items (`safeStorage`'s, and each
+   * binary's wrapping key) are named after it.
    */
   readonly appName: string
   readonly version: string
