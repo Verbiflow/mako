@@ -1214,8 +1214,12 @@ export interface ApexCaller {
   epoch?: number
   /** With a start: its device keeps a record of the Fin with the account (`AgentsPlaceInput.parent.records`). */
   records?: true
-  /** From another device: the grant, runner certificate and signed request this device checks it by (`agent-call-trust.ts`). */
+  /**
+   * From another device: the grant, runner certificate and signed request this device checks it by
+   * (`agent-call-trust.ts`): `auth` P-256 alone, `hybrid` with ML-DSA-65 (`CarriedAuth`).
+   */
   auth?: DeviceCallAuth
+  hybrid?: DeviceCallAuth
 }
 
 /**
@@ -1266,8 +1270,9 @@ export interface AgentsPlaceInput {
   fast?: boolean
   access: AccessTier
   workspace: PlaceWorkspace
-  /** The grant, runner certificate and signed request the target device checks it by (`agent-call-trust.ts`). */
+  /** The grant, runner certificate and signed request the target device checks it by (`agent-call-trust.ts`, `CarriedAuth`). */
   auth?: DeviceCallAuth
+  hybrid?: DeviceCallAuth
   mode?: StartMode
   wake?: WakeOn
   queue?: boolean
@@ -1341,8 +1346,9 @@ export interface AgentsCancelInput {
   op: string
   parent: { device: string; thread: string; session: string; conversation?: string; access: AccessTier }
   reason?: string
-  /** The grant, runner certificate and signed request the target device checks it by (`agent-call-trust.ts`). */
+  /** The grant, runner certificate and signed request the target device checks it by (`agent-call-trust.ts`, `CarriedAuth`). */
   auth?: DeviceCallAuth
+  hybrid?: DeviceCallAuth
 }
 
 /** `fin`: the Fin that start had made here, now stopped. Absent: it made none, and never will. */

@@ -1,6 +1,9 @@
 import type { webcrypto } from "node:crypto"
 import { z } from "zod"
 import type { Json } from "./ids.js"
+import { mlDsa65Key, mlDsa65SpkiOfRaw, mlDsa65Verify, newMlDsa65Pkcs8 } from "./ml-dsa.js"
+
+export { ML_DSA_65_PUBLIC_BYTES, ML_DSA_65_SIGNATURE_BYTES, ML_DSA_65_SPKI_BYTES } from "./ml-dsa.js"
 
 type CryptoKeyPair = webcrypto.CryptoKeyPair
 
@@ -25,8 +28,30 @@ type CryptoKeyPair = webcrypto.CryptoKeyPair
  *   the runner key over the call's digest, the time and a nonce used once (`DeviceCallAuth`).
  *
  * Every object names the cloud it belongs to (`env`, the gateway's origin) and the account, and is refused elsewhere.
- * Signatures are ECDSA P-256 over SHA-256, raw r‖s (IEEE P1363), base64url; keys are SPKI DER, base64url. Each object
- * is signed as `mako-device-trust/1 <kind>` and its canonical JSON (keys sorted at every depth), without its signatures.
+ *
+ * **Signatures.** A key is P-256 alone (every key made before hybrid signatures) or hybrid: a P-256 key and an ML-DSA-65
+ * key (FIPS 204) together (`KeyRecord.mldsa`, a runner's `runnerMldsa`, a pinned `PlatformKey.mldsa`), whose ID is the
+ * hash of both halves, so neither can be dropped from it. What a key signs it signs its own way, and it verifies only
+ * that way (`seal`, `sealed`):
+ *
+ * - P-256 alone: ECDSA over SHA-256, raw r‖s (IEEE P1363), base64url, of `mako-device-trust/1 <kind>\n` and the object's
+ *   canonical JSON (keys sorted at every depth) without its signatures. The `sig` is that string.
+ * - Hybrid: both halves of the same bytes, `mako-device-trust/2 <kind>\n` and the canonical JSON, the ML-DSA half under
+ *   the context `mako-device-trust/2 ecdsa-p256+ml-dsa-65`; the `sig` is `{p256, mldsa}`, and it verifies only when
+ *   both do. A hybrid key's object signed P-256 alone is refused (the downgrade), and neither half verifies in a P-256
+ *   context: its bytes start `/2`, which no P-256 signature here signs.
+ *
+ * So forging anything a hybrid key signs takes breaking both ECDSA P-256 and ML-DSA-65. Keys are SPKI DER, base64url,
+ * both halves. An object that carries any hybrid part (a hybrid key, or a hybrid signature) is `v: 2`, and only such
+ * an object is: one a P-256 key signed about P-256 keys stays `v: 1`, byte for byte as before, so builds from before
+ * read it. A build from before reads no `v: 2` object: its schemas are strict, so a list, grant or certificate holding
+ * one fails to parse whole there. A call carries a hybrid auth in `hybrid` beside `auth` (`CarriedAuth`), which such a
+ * build drops unread, and it reads the call as one from before grants.
+ *
+ * A device on P-256 alone moves to a hybrid key by the list's `rotate`, signed by its old key, with the new key's
+ * hybrid proof of possession (`signKeyEntry`); after it the old key signs nothing the list takes. A hybrid key never
+ * vouches for one without an ML-DSA half (`add`, `rotate`). A cloud whose pinned platform keys include a hybrid one
+ * is held to hybrid certificates on hybrid runners (`verifyDeviceCall`).
  */
 
 /** Where a desktop reads and adds to its account's device trust: the key list, grants, revocations and pairings. */
@@ -63,6 +88,12 @@ export const PAIRING_MS = 5 * 60_000
 /** The most of a list a device reads: keys ever on it, grants and revocations standing. */
 export const TRUST_KEYS_MOST = 256
 export const TRUST_GRANTS_MOST = 1_024
+/**
+ * The most of one object's JSON a device posts to its account (a list entry, a grant, a revocation, a pairing's step).
+ * A hybrid key's entry is the largest: an ML-DSA-65 key (2,632 characters) and two hybrid signatures (about 4,500
+ * each), some 12 KB.
+ */
+export const DEVICE_TRUST_OBJECT_BYTES = 16 * 1024
 
 /**
  * What a grant lets its Thread do on the device: run commands (`run`), read and write files and folders (`files`),
@@ -89,26 +120,51 @@ export type ProtectionMode = z.infer<typeof ProtectionModeSchema>
 const B64U = z.string().regex(/^[A-Za-z0-9_-]+$/)
 const Sig = B64U.min(80).max(100)
 const Spki = B64U.min(80).max(200)
+/** An ML-DSA-65 key's SPKI (1,974 bytes) and signature (3,309 bytes), base64url. */
+const MlDsaSpki = B64U.length(2_632)
+const MlDsaSig = B64U.length(4_412)
 const KeyId = B64U.length(22)
 const Ms = z.number().int().nonnegative().safe()
 const Env = z.string().min(1).max(200)
 const Id = z.string().min(1).max(200)
 const Label = z.string().max(200)
+const Version = z.union([z.literal(1), z.literal(2)])
 
-/** A device's key as the list holds it. */
+/** A hybrid key's signature: its P-256 half's and its ML-DSA-65 half's, of the same bytes. */
+export const HybridSigSchema = z.lazy(() => z.object({ p256: Sig, mldsa: MlDsaSig }).strict())
+export type HybridSig = z.infer<typeof HybridSigSchema>
+/** A signature as an object carries it: P-256 alone, a string, from a key without an ML-DSA half; else hybrid. */
+const TrustSig = z.union([Sig, HybridSigSchema])
+export type TrustSig = z.infer<typeof TrustSig>
+
+/** Whether a value carries any hybrid part: an ML-DSA key, or a hybrid signature. Exactly such an object is `v: 2`. */
+export function carriesHybrid(value: Canonical): boolean {
+  if (Array.isArray(value)) return value.some((each) => carriesHybrid(each))
+  if (!(value instanceof Object)) return false
+  return Object.entries(value).some(([key, each]) => each !== undefined
+    && ((key === "mldsa" || key === "runnerMldsa") || ((key === "sig" || key === "proof") && each instanceof Object) || carriesHybrid(each)))
+}
+
+const VERSION_WORDS = "An object is v2 exactly when it carries an ML-DSA key or a hybrid signature."
+function versioned<T extends { v: 1 | 2 }>(value: T): boolean {
+  return (value.v === 2) === carriesHybrid(value)
+}
+
+/** A device's key as the list holds it; `mldsa`, a hybrid key's ML-DSA-65 half and how it's held. */
 export const KeyRecordSchema = z.lazy(() => z.object({
   id: KeyId,
   spki: Spki,
   device: Id,
   name: Label,
   posture: KeyPostureSchema,
+  mldsa: z.object({ spki: MlDsaSpki, posture: KeyPostureSchema }).strict().optional(),
 }).strict())
 export type KeyRecord = z.infer<typeof KeyRecordSchema>
 
 /** One entry of the person's key list. `proof` is the entered key's own signature of its possession (`possession`). */
 export const KeyEntrySchema = z.lazy(() => z.object({
   kind: z.literal("key-entry"),
-  v: z.literal(1),
+  v: Version,
   env: Env,
   account: Id,
   seq: z.number().int().nonnegative().max(TRUST_KEYS_MOST * 4),
@@ -117,9 +173,9 @@ export const KeyEntrySchema = z.lazy(() => z.object({
   key: KeyRecordSchema,
   by: KeyId,
   at: Ms,
-  sig: Sig,
-  proof: Sig.optional(),
-}).strict())
+  sig: TrustSig,
+  proof: TrustSig.optional(),
+}).strict().refine(versioned, VERSION_WORDS))
 export type KeyEntry = z.infer<typeof KeyEntrySchema>
 
 /** Whom a grant is for: one Thread, or one Apex and every Fin under it. `label` is what the device's person read. */
@@ -132,7 +188,7 @@ export type GrantScope = z.infer<typeof GrantScopeSchema>
 /** A device's grant, signed by its own key (`key`). */
 export const GrantSchema = z.lazy(() => z.object({
   kind: z.literal("grant"),
-  v: z.literal(1),
+  v: Version,
   id: z.uuid(),
   env: Env,
   account: Id,
@@ -144,14 +200,14 @@ export const GrantSchema = z.lazy(() => z.object({
   expires: Ms,
   /** The grant this one renews, which it replaces. */
   renews: z.uuid().optional(),
-  sig: Sig,
-}).strict())
+  sig: TrustSig,
+}).strict().refine(versioned, VERSION_WORDS))
 export type Grant = z.infer<typeof GrantSchema>
 
 /** A grant revoked, signed by any key on the person's list. */
 export const RevokeSchema = z.lazy(() => z.object({
   kind: z.literal("revoke"),
-  v: z.literal(1),
+  v: Version,
   id: z.uuid(),
   env: Env,
   account: Id,
@@ -159,18 +215,19 @@ export const RevokeSchema = z.lazy(() => z.object({
   grant: z.uuid(),
   by: KeyId,
   at: Ms,
-  sig: Sig,
-}).strict())
+  sig: TrustSig,
+}).strict().refine(versioned, VERSION_WORDS))
 export type Revoke = z.infer<typeof RevokeSchema>
 
 /**
  * A runner key's certificate: Mako's cloud's for a cloud machine's Thread (`platform`, naming the Thread, and the Apex
  * it is or runs under when the account knows it), or a trusted device's for itself (`device`), whose word on which of
- * its Threads calls, and under which Apex, the request carries.
+ * its Threads calls, and under which Apex, the request carries. `runnerMldsa`: a hybrid runner key's ML-DSA-65 half,
+ * which a hybrid issuer certifies every runner with.
  */
 export const RunnerCertSchema = z.lazy(() => z.object({
   kind: z.literal("runner"),
-  v: z.literal(1),
+  v: Version,
   env: Env,
   account: Id,
   issuer: z.discriminatedUnion("kind", [
@@ -178,13 +235,14 @@ export const RunnerCertSchema = z.lazy(() => z.object({
     z.object({ kind: z.literal("device"), key: KeyId, device: Id }).strict(),
   ]),
   runner: Spki,
+  runnerMldsa: MlDsaSpki.optional(),
   thread: Id.optional(),
   apex: Id.optional(),
   machine: Id.optional(),
   at: Ms,
   expires: Ms,
-  sig: Sig,
-}).strict())
+  sig: TrustSig,
+}).strict().refine(versioned, VERSION_WORDS))
 export type RunnerCert = z.infer<typeof RunnerCertSchema>
 
 /** What a call's runner signs: the device, who calls, what it does (its action, and the call's digest), when, a nonce. */
@@ -199,15 +257,40 @@ export const DeviceRequestSchema = z.lazy(() => z.object({
 }).strict())
 export type DeviceRequest = z.infer<typeof DeviceRequestSchema>
 
-/** What every call from elsewhere carries for its device to check. */
+/** What every call from elsewhere carries for its device to check: `v: 2` when any part of it is hybrid. */
 export const DeviceCallAuthSchema = z.lazy(() => z.object({
-  v: z.literal(1),
+  v: Version,
   cert: RunnerCertSchema,
   grant: GrantSchema.optional(),
   req: DeviceRequestSchema,
-  sig: Sig,
-}).strict())
+  sig: TrustSig,
+}).strict().refine(versioned, VERSION_WORDS))
 export type DeviceCallAuth = z.infer<typeof DeviceCallAuthSchema>
+
+/**
+ * What a call carries to be checked, by the names builds read it under. `auth` holds a `v: 1` auth alone, P-256 through
+ * and through, as every build since grants reads it; `hybrid` holds a `v: 2` one, which a build from before hybrid
+ * signatures drops unread (its strict schemas would refuse the whole call over it in `auth`), so to it the call is one
+ * from before grants. A call may carry both: a cloud's certificate for older devices beside its hybrid one. A device
+ * checks `hybrid` whenever it's there, and never falls back to `auth` when it fails (`carriedAuth`).
+ */
+export const CarriedAuthSchema = z.lazy(() => z.object({
+  auth: DeviceCallAuthSchema.refine((auth) => auth.v === 1, "auth holds a P-256 auth alone; a hybrid one goes in hybrid").optional(),
+  hybrid: DeviceCallAuthSchema.refine((auth) => auth.v === 2, "hybrid holds a hybrid auth").optional(),
+}).strict())
+export type CarriedAuth = z.infer<typeof CarriedAuthSchema>
+
+/** Each auth under the name a call carries it by: `v: 1` in `auth`, `v: 2` in `hybrid`. */
+export function carry(...auths: ReadonlyArray<DeviceCallAuth | undefined>): CarriedAuth {
+  const carried: CarriedAuth = {}
+  for (const auth of auths) if (auth) carried[auth.v === 2 ? "hybrid" : "auth"] = auth
+  return carried
+}
+
+/** The auth a device checks of what a call carries: its hybrid one when there is one, else its P-256 one. */
+export function carriedAuth(carried: { auth?: DeviceCallAuth | undefined; hybrid?: DeviceCallAuth | undefined }): DeviceCallAuth | undefined {
+  return carried.hybrid ?? carried.auth
+}
 
 /**
  * Why a device refused a call, or would have (`observe`). Each is said to the caller and in the device's audit, so a
@@ -240,13 +323,13 @@ export type DeviceTrustRefusal = z.infer<typeof DeviceTrustRefusalSchema>
 export const PairingStartSchema = z.lazy(() => z.object({
   id: z.uuid(),
   key: KeyRecordSchema,
-  proof: Sig,
+  proof: TrustSig,
   commit: B64U.length(43),
 }).strict())
 export type PairingStart = z.infer<typeof PairingStartSchema>
 
-/** A trusted device's answer: its key and its own nonce. */
-export const PairingAnswerSchema = z.lazy(() => z.object({ by: KeyId, spki: Spki, nonce: B64U.length(43), name: Label }).strict())
+/** A trusted device's answer: its key (both halves of a hybrid one) and its own nonce. */
+export const PairingAnswerSchema = z.lazy(() => z.object({ by: KeyId, spki: Spki, mldsa: MlDsaSpki.optional(), nonce: B64U.length(43), name: Label }).strict())
 export type PairingAnswer = z.infer<typeof PairingAnswerSchema>
 
 /** The new device's nonce, revealed once it has the answer. */
@@ -256,7 +339,7 @@ export type PairingReveal = z.infer<typeof PairingRevealSchema>
 /** A pairing as the account holds it, step by step. */
 export const PairingSchema = z.lazy(() => z.object({
   key: KeyRecordSchema,
-  proof: Sig,
+  proof: TrustSig,
   commit: B64U.length(43),
   id: z.uuid(),
   at: Ms,
@@ -280,8 +363,16 @@ export type DeviceTrust = z.infer<typeof DeviceTrustSchema>
 export const MachineGrantsAnswerSchema = z.lazy(() => z.object({ grants: z.array(GrantSchema).max(TRUST_GRANTS_MOST) }).strict())
 export type MachineGrantsAnswer = z.infer<typeof MachineGrantsAnswerSchema>
 
-export const RunnerCertAskSchema = z.lazy(() => z.object({ runner: Spki }).strict())
-export const RunnerCertAnswerSchema = z.lazy(() => z.object({ cert: RunnerCertSchema }).strict())
+/** A runner key to certify: its P-256 half, and its ML-DSA-65 half when it's hybrid. */
+export const RunnerCertAskSchema = z.lazy(() => z.object({ runner: Spki, mldsa: MlDsaSpki.optional() }).strict())
+export type RunnerCertAsk = z.infer<typeof RunnerCertAskSchema>
+/**
+ * The certificate on it; and, from a cloud that signs hybrid ones, `legacy`: a `v: 1` certificate on the runner's
+ * P-256 half alone, signed by its P-256 platform key, which builds from before hybrid signatures check (`auth`). A
+ * device that pins a hybrid key for the cloud refuses it.
+ */
+export const RunnerCertAnswerSchema = z.lazy(() => z.object({ cert: RunnerCertSchema, legacy: RunnerCertSchema.refine((cert) => cert.v === 1, "legacy is a v1 certificate").optional() }).strict())
+export type RunnerCertAnswer = z.infer<typeof RunnerCertAnswerSchema>
 
 /** Why the account refused an object, said to the device that posted it. */
 export const TrustPostAnswerSchema = z.lazy(() => z.discriminatedUnion("ok", [
@@ -326,33 +417,112 @@ export function sha256OfText(text: string): Promise<string> {
   return sha256Url(new TextEncoder().encode(text))
 }
 
-/** A key's ID: the first 22 characters of its SPKI's SHA-256, base64url (132 bits). */
-export async function keyIdOf(spki: string): Promise<string> {
-  return (await sha256Url(fromBase64Url(spki))).slice(0, 22)
+/** The domain each scheme's signed bytes start with: P-256 alone, and hybrid. */
+const P256_DOMAIN = "mako-device-trust/1"
+const HYBRID_DOMAIN = "mako-device-trust/2"
+/** The context (FIPS 204) every ML-DSA-65 half here signs under: the hybrid scheme's name. */
+export const ML_DSA_CONTEXT = "mako-device-trust/2 ecdsa-p256+ml-dsa-65"
+
+/**
+ * A key's ID, 22 characters of base64url (132 bits): of a P-256 key, its SPKI's SHA-256; of a hybrid one, the SHA-256
+ * of both halves under the hybrid domain, so the same P-256 half with or without an ML-DSA one is two keys.
+ */
+export async function keyIdOf(spki: string, mldsa?: string): Promise<string> {
+  const digest = mldsa === undefined ? await sha256Url(fromBase64Url(spki)) : await sha256OfText(`${HYBRID_DOMAIN} key\n${spki}\n${mldsa}`)
+  return digest.slice(0, 22)
 }
 
-/** The bytes an object is signed as: its kind and its canonical JSON, without the fields that are its signatures. */
+/** The bytes a P-256 key signs an object as: its kind and its canonical JSON, without the fields that are its signatures. */
 export function signedBytes(kind: string, value: { readonly [key: string]: Canonical }, without: readonly string[] = ["sig", "proof"]): Uint8Array<ArrayBuffer> {
-  const rest = Object.fromEntries(Object.entries(value).filter(([key]) => !without.includes(key)))
-  return new TextEncoder().encode(`mako-device-trust/1 ${kind}\n${canonicalJson(rest)}`)
+  return domainBytes(P256_DOMAIN, kind, value, without)
 }
 
-/** What signs: a device's key wherever it's held, or a runner's in memory. */
+/** The bytes both halves of a hybrid key sign an object as: as `signedBytes`, under the hybrid domain. */
+export function hybridBytes(kind: string, value: { readonly [key: string]: Canonical }, without: readonly string[] = ["sig", "proof"]): Uint8Array<ArrayBuffer> {
+  return domainBytes(HYBRID_DOMAIN, kind, value, without)
+}
+
+function domainBytes(domain: string, kind: string, value: { readonly [key: string]: Canonical }, without: readonly string[]): Uint8Array<ArrayBuffer> {
+  const rest = Object.fromEntries(Object.entries(value).filter(([key]) => !without.includes(key)))
+  return new TextEncoder().encode(`${domain} ${kind}\n${canonicalJson(rest)}`)
+}
+
+/** A hybrid key's ML-DSA-65 half, wherever it's held: its SPKI, and its signature of bytes under a context. */
+export interface MlDsaHalf {
+  readonly spki: string
+  sign(bytes: Uint8Array<ArrayBuffer>, context: Uint8Array<ArrayBuffer>): Promise<string>
+}
+
+/** What signs: a device's key wherever it's held, or a runner's in memory. `sign` is its P-256 half's; `mldsa`, a hybrid key's other. */
 export interface TrustSigner {
   readonly id: string
   readonly spki: string
+  readonly mldsa?: MlDsaHalf
   sign(bytes: Uint8Array<ArrayBuffer>): Promise<string>
+}
+
+/** A key as a verifier reads it, as the list holds one (`KeyRecord`): its P-256 SPKI, and its ML-DSA-65 half's when it's hybrid. */
+export type TrustKey = { readonly spki: string; readonly mldsa?: { readonly spki: string } | undefined }
+
+/** A key a verifier names by its ID too: a device's own, as it checks its grants by it. */
+export type NamedTrustKey = TrustKey & { readonly id: string }
+
+/** Whether a key is hybrid. */
+export function isHybrid(key: TrustKey | TrustSigner): boolean {
+  return key.mldsa !== undefined
+}
+
+/** `signer`'s signature of an object, its own way: P-256 alone, or both halves of the same bytes (`HybridSig`). */
+export async function seal(signer: TrustSigner, kind: string, unsigned: { readonly [key: string]: Canonical }): Promise<TrustSig> {
+  if (!signer.mldsa) return signer.sign(signedBytes(kind, unsigned))
+  const bytes = hybridBytes(kind, unsigned)
+  const [p256, mldsa] = await Promise.all([signer.sign(bytes), signer.mldsa.sign(bytes, new TextEncoder().encode(ML_DSA_CONTEXT))])
+  return { p256, mldsa }
+}
+
+/**
+ * Whether `sig` is `key`'s signature of an object, the key's own way: a P-256 key's P-256 alone; a hybrid key's both
+ * halves of the hybrid bytes, each verifying. A hybrid key's object signed P-256 alone is a no, as is anything malformed.
+ */
+export async function sealed(key: TrustKey, sig: TrustSig | undefined, kind: string, value: { readonly [key: string]: Canonical }, without?: readonly string[]): Promise<boolean> {
+  const hybrid = HybridSigSchema.safeParse(sig).data
+  if (!key.mldsa) {
+    const p256 = Sig.safeParse(sig).data
+    return p256 !== undefined && verifySignature(key.spki, p256, signedBytes(kind, value, without))
+  }
+  // A hybrid key's signature is both halves, or none.
+  if (!hybrid) return false
+  const bytes = hybridBytes(kind, value, without)
+  const [p256, pq] = await Promise.all([verifySignature(key.spki, hybrid.p256, bytes), verifyMlDsa(key.mldsa.spki, hybrid.mldsa, bytes)])
+  return p256 && pq
 }
 
 const ECDSA = { name: "ECDSA", namedCurve: "P-256" } as const
 const SIGN = { name: "ECDSA", hash: "SHA-256" } as const
 
-/** A software signer around a WebCrypto key pair: a runner's, or a device's where no enclave holds one. */
-export async function softwareSigner(pair: CryptoKeyPair): Promise<TrustSigner> {
+/** A software ML-DSA-65 half from its PKCS #8, base64url: a device's software key's, a runner's, a platform key's. */
+export async function mlDsaHalf(pkcs8: string): Promise<MlDsaHalf> {
+  const key = await mlDsa65Key(fromBase64Url(pkcs8))
+  return { spki: toBase64Url(key.spki), sign: async (bytes, context) => toBase64Url(await key.sign(bytes, context)) }
+}
+
+/** The SPKI, base64url, of a raw ML-DSA-65 public key (FIPS 204's encoding, as CryptoKit gives it), base64url. */
+export function mlDsaSpkiOfRaw(raw: string): string {
+  return toBase64Url(mlDsa65SpkiOfRaw(fromBase64Url(raw)))
+}
+
+/** A new ML-DSA-65 private key, PKCS #8, base64url: what a store keeps of a software key's ML-DSA half. */
+export async function newMlDsaPkcs8(): Promise<string> {
+  return toBase64Url(newMlDsa65Pkcs8())
+}
+
+/** A software signer around a WebCrypto P-256 key pair, and an ML-DSA-65 half for a hybrid one: a runner's, or a device's where no enclave holds one. */
+export async function softwareSigner(pair: CryptoKeyPair, mldsa?: MlDsaHalf): Promise<TrustSigner> {
   const spki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey)))
   return {
-    id: await keyIdOf(spki),
+    id: await keyIdOf(spki, mldsa?.spki),
     spki,
+    ...(mldsa && { mldsa }),
     sign: async (bytes) => toBase64Url(new Uint8Array(await crypto.subtle.sign(SIGN, pair.privateKey, bytes))),
   }
 }
@@ -362,7 +532,12 @@ export function newKeyPair(extractable = false): Promise<CryptoKeyPair> {
   return crypto.subtle.generateKey(ECDSA, extractable, ["sign", "verify"])
 }
 
-/** Whether `sig` is `spki`'s signature of `bytes`; any malformed part is a no. */
+/** A new runner key in memory: hybrid unless asked for P-256 alone (a runner whose issuer is a P-256 key). */
+export async function newRunnerSigner(hybrid = true): Promise<TrustSigner> {
+  return softwareSigner(await newKeyPair(), hybrid ? await mlDsaHalf(await newMlDsaPkcs8()) : undefined)
+}
+
+/** Whether `sig` is `spki`'s P-256 signature of `bytes`; any malformed part is a no. */
 export async function verifySignature(spki: string, sig: string, bytes: Uint8Array<ArrayBuffer>): Promise<boolean> {
   try {
     const key = await crypto.subtle.importKey("spki", fromBase64Url(spki), ECDSA, false, ["verify"])
@@ -372,11 +547,35 @@ export async function verifySignature(spki: string, sig: string, bytes: Uint8Arr
   }
 }
 
+/** Whether `sig` is `spki`'s ML-DSA-65 signature of `bytes` under the hybrid context; any malformed part is a no. */
+export async function verifyMlDsa(spki: string, sig: string, bytes: Uint8Array<ArrayBuffer>): Promise<boolean> {
+  try {
+    return await mlDsa65Verify(fromBase64Url(spki), fromBase64Url(sig), bytes, new TextEncoder().encode(ML_DSA_CONTEXT))
+  } catch {
+    return false
+  }
+}
+
 // ── The key list ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** What a key signs to say it is held by its device, on the account, in this cloud: an entry's `proof`, a pairing's. */
+/** What a P-256 key signs to say it is held by its device, on the account, in this cloud: an entry's `proof`, a pairing's. */
 export function possession(env: string, account: string, key: KeyRecord): Uint8Array<ArrayBuffer> {
   return signedBytes("key-possession", { env, account, key })
+}
+
+/** A key's proof that it is held by its device, on the account, in this cloud: signed its own way (`seal`). */
+export function possessionProof(env: string, account: string, key: KeyRecord, held: TrustSigner): Promise<TrustSig> {
+  return seal(held, "key-possession", { env, account, key })
+}
+
+/** Whether `proof` is `key`'s own proof of its possession, its own way: both halves of a hybrid key. */
+export function possessionProven(env: string, account: string, key: KeyRecord, proof: TrustSig | undefined): Promise<boolean> {
+  return sealed(key, proof, "key-possession", { env, account, key })
+}
+
+/** An object's version: 2 when any part of it is hybrid. */
+function versionOf(...hybrid: boolean[]): 1 | 2 {
+  return hybrid.some(Boolean) ? 2 : 1
 }
 
 /** An entry's hash: what the next entry names as `prev`, and what a device pins. */
@@ -384,11 +583,15 @@ export function keyEntryHash(entry: KeyEntry): Promise<string> {
   return sha256OfText(canonicalJson(entry))
 }
 
-/** An entry, signed by `by` (and proven by `held`, the entered key, for `genesis`, `add` and `rotate`). */
+/**
+ * An entry, signed by `by` (and proven by `held`, the entered key, for `add` and `rotate`), each its own way. A device
+ * on a P-256 key moves to a hybrid one by `rotate`: signed by its old key, proven by both halves of its new one.
+ */
 export async function signKeyEntry(body: Omit<KeyEntry, "kind" | "v" | "sig" | "proof" | "by">, by: TrustSigner, held?: TrustSigner): Promise<KeyEntry> {
-  const unsigned = { kind: "key-entry" as const, v: 1 as const, ...body, by: by.id }
-  const sig = await by.sign(signedBytes("key-entry", unsigned))
-  const proof = body.op === "add" || body.op === "rotate" ? await held?.sign(possession(body.env, body.account, body.key)) : undefined
+  const proving = body.op === "add" || body.op === "rotate" ? held : undefined
+  const unsigned = { kind: "key-entry" as const, v: versionOf(isHybrid(by), body.key.mldsa !== undefined, proving !== undefined && isHybrid(proving)), ...body, by: by.id }
+  const sig = await seal(by, "key-entry", unsigned)
+  const proof = proving && (await possessionProof(body.env, body.account, body.key, proving))
   return { ...unsigned, sig, ...(proof && { proof }) }
 }
 
@@ -409,12 +612,12 @@ export async function readKeyList(entries: readonly KeyEntry[], expect: { env: s
     const broke = (why: string): KeyListRead => ({ ok: false, seq, why })
     if (entry.seq !== seq || entry.prev !== head) return broke("out of order")
     if (entry.env !== expect.env || entry.account !== expect.account) return broke("of another account or cloud")
-    if (entry.key.id !== (await keyIdOf(entry.key.spki))) return broke("a key whose ID isn't its own")
-    const bytes = signedBytes("key-entry", entry)
+    if (entry.key.id !== (await keyIdOf(entry.key.spki, entry.key.mldsa?.spki))) return broke("a key whose ID isn't its own")
     if ((entry.op === "genesis") !== (seq === 0)) return broke("a list starts once, with its first entry")
     const signer = entry.op === "genesis" ? entry.key : live.get(entry.by)
     if (!signer || (entry.op === "genesis" && entry.by !== entry.key.id)) return broke("signed by a key not on the list")
-    if (!(await verifySignature(signer.spki, entry.sig, bytes))) return broke("a signature that doesn't verify")
+    // A hybrid key's entry carries both halves of its signature: one signed P-256 alone doesn't verify (`sealed`).
+    if (!(await sealed(signer, entry.sig, "key-entry", entry))) return broke("a signature that doesn't verify")
     switch (entry.op) {
       case "genesis":
         live.set(entry.key.id, entry.key)
@@ -422,7 +625,8 @@ export async function readKeyList(entries: readonly KeyEntry[], expect: { env: s
       case "add":
       case "rotate": {
         if (ever.has(entry.key.id) || live.has(entry.key.id)) return broke("a key that was on the list before")
-        if (!entry.proof || !(await verifySignature(entry.key.spki, entry.proof, possession(entry.env, entry.account, entry.key)))) return broke("a key whose holder didn't sign for it")
+        if (!(await possessionProven(entry.env, entry.account, entry.key, entry.proof))) return broke("a key whose holder didn't sign for it")
+        if (signer.mldsa && !entry.key.mldsa) return broke("a key with an ML-DSA half vouching for one without")
         if (entry.op === "rotate") {
           if (signer.device !== entry.key.device) return broke("a device's key rotated by another device")
           live.delete(signer.id)
@@ -456,31 +660,33 @@ export function grantMostMs(scope: GrantScope): number {
 
 export async function signGrant(body: Omit<Grant, "kind" | "v" | "sig" | "key">, device: TrustSigner): Promise<Grant> {
   if (body.expires - body.at > grantMostMs(body.scope) || body.expires <= body.at) throw new Error("A grant's life is longer than its scope's most, or none.")
-  const unsigned = { kind: "grant" as const, v: 1 as const, ...body, key: device.id }
-  return { ...unsigned, sig: await device.sign(signedBytes("grant", unsigned)) }
+  const unsigned = { kind: "grant" as const, v: versionOf(isHybrid(device)), ...body, key: device.id }
+  return { ...unsigned, sig: await seal(device, "grant", unsigned) }
 }
 
 export async function signRevoke(body: Omit<Revoke, "kind" | "v" | "sig" | "by">, by: TrustSigner): Promise<Revoke> {
-  const unsigned = { kind: "revoke" as const, v: 1 as const, ...body, by: by.id }
-  return { ...unsigned, sig: await by.sign(signedBytes("revoke", unsigned)) }
+  const unsigned = { kind: "revoke" as const, v: versionOf(isHybrid(by)), ...body, by: by.id }
+  return { ...unsigned, sig: await seal(by, "revoke", unsigned) }
 }
 
+/** A runner's certificate, signed by `issuer` its own way. A hybrid issuer certifies only a hybrid runner (`runnerMldsa`). */
 export async function signRunnerCert(body: Omit<RunnerCert, "kind" | "v" | "sig">, issuer: TrustSigner): Promise<RunnerCert> {
   if (body.expires - body.at > RUNNER_CERT_MOST_MS || body.expires <= body.at) throw new Error("A runner's certificate lasts at most an hour.")
-  const unsigned = { kind: "runner" as const, v: 1 as const, ...body }
-  return { ...unsigned, sig: await issuer.sign(signedBytes("runner", unsigned)) }
+  if (isHybrid(issuer) && body.runnerMldsa === undefined) throw new Error("A hybrid key certifies only a hybrid runner key.")
+  const unsigned = { kind: "runner" as const, v: versionOf(isHybrid(issuer), body.runnerMldsa !== undefined), ...body }
+  return { ...unsigned, sig: await seal(issuer, "runner", unsigned) }
 }
 
-/** Whether a grant verifies on its own: signed by `key`, the device's, for that device, account and cloud. */
-export async function grantSigned(grant: Grant, expect: { env: string; account: string; device: string; key: { id: string; spki: string } }): Promise<boolean> {
+/** Whether a grant verifies on its own: signed by `key`, the device's, its own way, for that device, account and cloud. */
+export async function grantSigned(grant: Grant, expect: { env: string; account: string; device: string; key: NamedTrustKey }): Promise<boolean> {
   return grant.env === expect.env && grant.account === expect.account && grant.device === expect.device && grant.key === expect.key.id
-    && grant.expires - grant.at <= grantMostMs(grant.scope) && await verifySignature(expect.key.spki, grant.sig, signedBytes("grant", grant))
+    && grant.expires - grant.at <= grantMostMs(grant.scope) && await sealed(expect.key, grant.sig, "grant", grant)
 }
 
-/** Whether a revocation verifies: signed by a key live on the person's list, in this account and cloud. */
+/** Whether a revocation verifies: signed by a key live on the person's list, its own way, in this account and cloud. */
 export async function revokeSigned(revoke: Revoke, expect: { env: string; account: string; live: ReadonlyMap<string, KeyRecord> }): Promise<boolean> {
   const by = expect.live.get(revoke.by)
-  return !!by && revoke.env === expect.env && revoke.account === expect.account && await verifySignature(by.spki, revoke.sig, signedBytes("revoke", revoke))
+  return !!by && revoke.env === expect.env && revoke.account === expect.account && await sealed(by, revoke.sig, "revoke", revoke)
 }
 
 /** A call's digest: SHA-256 of its canonical JSON. */
@@ -493,9 +699,11 @@ export function newNonce(): string {
   return toBase64Url(crypto.getRandomValues(new Uint8Array(16)))
 }
 
-/** A runner's request signed: what `verifyDeviceCall` checks. */
+/** A runner's request signed, its own way: what `verifyDeviceCall` checks. `v: 2` when any part of it is hybrid. */
 export async function signDeviceCall(parts: { cert: RunnerCert; grant?: Grant; req: DeviceRequest }, runner: TrustSigner): Promise<DeviceCallAuth> {
-  return { v: 1, cert: parts.cert, ...(parts.grant && { grant: parts.grant }), req: parts.req, sig: await runner.sign(signedBytes("request", parts.req)) }
+  const sig = await seal(runner, "request", parts.req)
+  const auth = { cert: parts.cert, ...(parts.grant && { grant: parts.grant }), req: parts.req, sig }
+  return { v: versionOf(carriesHybrid(auth)), ...auth }
 }
 
 /** Nonces a device took, each kept until its request couldn't be taken anyway. */
@@ -524,14 +732,20 @@ export class MemoryNonceBook implements NonceBook {
   }
 }
 
+/** A platform key a build pins for a cloud: its P-256 SPKI, and its ML-DSA-65 half's when it's hybrid. */
+export type PlatformKey = { spki: string; mldsa?: { spki: string } }
+
 /** What a device knows to check a call: who it is, its own key, the keys it pinned and the list's, what was revoked. */
 export type DeviceTrustContext = {
   env: string
   account: string
   device: string
-  own: { id: string; spki: string }
-  /** The platform keys this build pins for `env`; none and a cloud runner's call can't be checked. */
-  platform: readonly string[]
+  own: NamedTrustKey
+  /**
+   * The platform keys this build pins for `env`; none and a cloud runner's call can't be checked. Once one of them is
+   * hybrid, the cloud's certificates must be hybrid too, on hybrid runners.
+   */
+  platform: readonly PlatformKey[]
   /** The person's keys live on the list, as this device last read it. */
   live: ReadonlyMap<string, KeyRecord>
   revoked: (grant: string) => boolean
@@ -559,20 +773,26 @@ export async function verifyDeviceCall(auth: DeviceCallAuth | undefined, context
   const named = { thread: req.thread, ...(req.apex && { apex: req.apex }), cert, ...(auth.grant && { grant: auth.grant }) }
   const refuse = (refusal: DeviceTrustRefusal, why: string): DeviceCallVerdict => ({ ok: false, refusal, why, ...named })
   if (cert.env !== context.env || cert.account !== context.account) return refuse("runner-cert-elsewhere", "The runner's certificate is for another account or cloud.")
+  let issuer: TrustKey
   if (cert.issuer.kind === "platform") {
-    const issuer = cert.issuer.key
-    const pinned = await Promise.all(context.platform.map(async (spki) => ({ spki, id: await keyIdOf(spki) })))
+    const named = cert.issuer.key
+    const pinned = await Promise.all(context.platform.map(async (key) => ({ ...key, id: await keyIdOf(key.spki, key.mldsa?.spki) })))
     if (!pinned.length) return refuse("platform-unpinned", `This build of Mako pins no platform key for ${context.env}, so a cloud runner can't be checked.`)
-    const key = pinned.find((each) => each.id === issuer)
-    if (!key || !(await verifySignature(key.spki, cert.sig, signedBytes("runner", cert)))) return refuse("runner-cert-invalid", "The runner's certificate isn't signed by Mako's pinned platform key.")
+    const key = pinned.find((each) => each.id === named)
+    if (!key || !(await sealed(key, cert.sig, "runner", cert))) return refuse("runner-cert-invalid", "The runner's certificate isn't signed by Mako's pinned platform key.")
+    if (!key.mldsa && pinned.some((each) => each.mldsa)) return refuse("runner-cert-invalid", `This build pins a hybrid platform key (ECDSA P-256 and ML-DSA-65) for ${context.env}, and the runner's certificate is signed by P-256 alone.`)
     if (cert.thread === undefined) return refuse("runner-cert-invalid", "The cloud runner's certificate names no Thread.")
+    issuer = key
   } else {
     const key = context.live.get(cert.issuer.key)
     if (!key || key.device !== cert.issuer.device) return refuse("caller-key-unknown", "The calling device's key isn't on the person's device list: pair it in Settings › Devices.")
-    if (!(await verifySignature(key.spki, cert.sig, signedBytes("runner", cert)))) return refuse("runner-cert-invalid", "The runner's certificate isn't signed by the calling device's key.")
+    if (!(await sealed(key, cert.sig, "runner", cert))) return refuse("runner-cert-invalid", "The runner's certificate isn't signed by the calling device's key.")
+    issuer = key
   }
+  // A hybrid chain ends in a hybrid runner: a P-256 runner key would be its one link a quantum computer breaks.
+  if (isHybrid(issuer) && cert.runnerMldsa === undefined) return refuse("runner-cert-invalid", "A hybrid key certified a runner key without an ML-DSA half.")
   if (context.now >= cert.expires || cert.at - REQUEST_SKEW_MS > context.now || cert.expires - cert.at > RUNNER_CERT_MOST_MS) return refuse("runner-cert-expired", "The runner's certificate expired.")
-  if (!(await verifySignature(cert.runner, auth.sig, signedBytes("request", req)))) return refuse("request-signature-invalid", "The request isn't signed by the runner's key.")
+  if (!(await sealed({ spki: cert.runner, ...(cert.runnerMldsa && { mldsa: { spki: cert.runnerMldsa } }) }, auth.sig, "request", req))) return refuse("request-signature-invalid", "The request isn't signed by the runner's key.")
   if (Math.abs(context.now - req.at) > REQUEST_SKEW_MS) return refuse("request-stale", "The request was signed more than five minutes from now.")
   if (req.device !== context.device || req.action !== facts.action || req.digest !== facts.digest || (facts.thread !== undefined && cert.issuer.kind === "device" && req.thread !== facts.thread))
     return refuse("request-mismatch", "The request was signed for another call, device or Thread.")
@@ -632,8 +852,12 @@ export async function pairingRevealed(commit: string, nonce: string): Promise<bo
  * The six digits both devices show: of both keys and both nonces. The new device committed to its nonce before it saw
  * the trusted one's, so whoever sits between can't choose keys that land on the same digits but by a one in a million chance.
  */
-export async function pairingCode(parts: { newSpki: string; trustedSpki: string; newNonce: string; trustedNonce: string }): Promise<string> {
-  const digest = fromBase64Url(await sha256OfText(`mako-device-pairing/1\n${parts.newSpki}\n${parts.trustedSpki}\n${parts.newNonce}\n${parts.trustedNonce}`))
+export async function pairingCode(parts: { newSpki: string; trustedSpki: string; newNonce: string; trustedNonce: string; newMldsa?: string | undefined; trustedMldsa?: string | undefined }): Promise<string> {
+  // A hybrid key's code covers its ML-DSA half too.
+  const keys = parts.newMldsa === undefined && parts.trustedMldsa === undefined
+    ? `mako-device-pairing/1\n${parts.newSpki}\n${parts.trustedSpki}`
+    : `mako-device-pairing/2\n${parts.newSpki}\n${parts.newMldsa ?? ""}\n${parts.trustedSpki}\n${parts.trustedMldsa ?? ""}`
+  const digest = fromBase64Url(await sha256OfText(`${keys}\n${parts.newNonce}\n${parts.trustedNonce}`))
   const number = ((digest[0]! << 24) | (digest[1]! << 16) | (digest[2]! << 8) | digest[3]!) >>> 0
   return String(number % 1_000_000).padStart(6, "0")
 }

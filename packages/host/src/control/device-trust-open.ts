@@ -123,7 +123,7 @@ async function checkedAgentCall(parts: DeviceTrustParts, call: { via: string; th
  * as a control call from elsewhere is, and written down in the same audit.
  */
 export function relayedTrust(parts: DeviceTrustParts, call: ApexFinCall, label: string, cloudThread: string): Promise<{ run: true } | { run: false; refusal: string; why: string }> {
-  return checkedAgentCall(parts, { via: `cloud:${cloudThread}`, thread: call.caller.thread, label, auth: DeviceCallAuthSchema.safeParse(call.caller.auth).data, channel: call.channel, what: `Fin ${call.child}`, digest: () => apexFinCallDigest(call) })
+  return checkedAgentCall(parts, { via: `cloud:${cloudThread}`, thread: call.caller.thread, label, auth: DeviceCallAuthSchema.safeParse(call.caller.hybrid !== undefined ? call.caller.hybrid : call.caller.auth).data, channel: call.channel, what: `Fin ${call.child}`, digest: () => apexFinCallDigest(call) })
 }
 
 /**
