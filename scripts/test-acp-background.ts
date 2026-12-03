@@ -150,21 +150,3 @@ assert.deepEqual(agyCount(agy.sessionUpdate(agyCall("failed", daemon, { output: 
 assert.equal(agy.sessionUpdate(agyCall("in_progress", { CommandLine: "sleep 20", WaitMsBeforeAsync: 500, toolSummary: "Long wait" })), undefined,
   "a command without IsDaemon holds its turn open, so it is the turn's work")
 console.log("PASS: agy's daemon commands count until Stop's cancel fails their call")
-
-// agy 1.5.22's schedule updates (2026-12-02): a cron with `IsDaemon` outlives its turn `in_progress` and fires on its
-// own; Stop's cancel completes it. A timer and a cron without `IsDaemon` hold their turn, so they are the turn's work.
-const scheduled = (id: string, status: ToolCallStatus, rawInput: JsonObject): SessionNotification => {
-  const update = { sessionUpdate: "tool_call" as const, toolCallId: id, name: "schedule", args: rawInput, status, kind: "other" as const, title: "Run schedule", rawInput }
-  return { sessionId: "agy-session", update }
-}
-const cron = { CronExpression: "* * * * *", IsDaemon: true, MaxIterations: 2, Prompt: "The cron fired." }
-const started = agy.sessionUpdate(scheduled("cron", "in_progress", cron))
-assert.deepEqual(agyCount(started), { sessionId: "agy-session", running: 1 })
-assert.deepEqual(started?.items?.map(({ title, work, detail, background, state }) => ({ title, work, detail, background, state })),
-  [{ title: "Schedule * * * * *", work: "task", detail: "The cron fired.", background: true, state: { kind: "working" } }])
-assert.equal(agy.sessionUpdate(scheduled("timer", "in_progress", { DurationSeconds: 8, Prompt: "The timer fired." })), undefined, "a timer holds its turn")
-assert.equal(agy.sessionUpdate(scheduled("plain-cron", "in_progress", { CronExpression: "* * * * *", Prompt: "Fired." })), undefined, "a cron without IsDaemon is the task's")
-const ended = agy.sessionUpdate({ sessionId: "agy-session", update: { sessionUpdate: "tool_call_update", toolCallId: "cron", status: "completed" } })
-assert.deepEqual(agyCount(ended), { sessionId: "agy-session", running: 0 })
-assert.deepEqual(ended?.items?.map((item) => item.state), [{ kind: "completed" }])
-console.log("PASS: agy's standing schedules count until they complete, by Stop's cancel or their last firing")

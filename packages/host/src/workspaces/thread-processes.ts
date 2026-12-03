@@ -18,7 +18,7 @@ import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { ContainerEngine, containersBy, type Container, type ContainerLook } from "./container-runtime.js"
 import { onLinux, onMac, onWindows } from "../base/platform.js"
 import { childInput } from "@mako/sessions/child-input"
-import { parseTable, parseWindowsTable, PS_ARGS, TableIndex, WINDOWS_TABLE_SCRIPT, type Row, type RunLeader } from "../base/process-table.js"
+import { parseTable, parseWindowsTable, PS_ARGS, TableIndex, WINDOWS_TABLE_SCRIPT, type Row, type RunLeader } from "./process-table.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 
 

@@ -98,9 +98,8 @@ export const antigravityAcp: ProviderAcpSource = {
     spend: "Each subagent's and workflow agent's model calls, from the steps of its own conversation in agy's store: agy's prompt reply counts the parent's only.",
     observe: (input) => new AntigravityAgents(input) },
   // Checked 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home (`antigravityBackground`).
-  backgroundStop: { kind: "ends-on-stop", how: "Stop sends `session/cancel`, with or without a running turn, and agy ends what it left running: an `IsDaemon` command (its call fails) and a standing `schedule` (a cron with `IsDaemon`, which completes). A background command without `IsDaemon`, a timer and a `run_workflow` hold their turn, so the cancel ends them; Mako then ends what a cancelled workflow's script left in agy's group. `session/close` ends them too, and Mako ends the commands of an agy that dies without it (`commandGroups`)." },
+  backgroundStop: { kind: "ends-on-stop", how: "Stop sends `session/cancel`, with or without a running turn, and agy ends every command it left running with it: one started with `IsDaemon`, the only kind that outlives its turn, ended at once with no turn running and its call reported failed; one in the background without it holds its turn open until it ends, so cancelling the turn ends it. Closing sends `session/close`, which ends them too; agy's exit alone leaves a daemon running." },
   observeBackground: antigravityBackground,
-  commandGroups: { via: "agy 1.5.22 against a scripted Gemini endpoint in a scratch home, 2026-12-02: each `run_command` leads a process group of its own under the session's worker, and a SIGKILL of `agy acp` ended the worker and left an `IsDaemon` command running under init; a cancelled `run_workflow` ended its script and left the `sleep` it ran under init in agy's own group" },
   compaction: antigravityCompaction,
   goals: { kind: "mako", reason: "Mako drives the goal between turns." },
   review: { kind: "mako", reason: "Mako sends the review prompt." },

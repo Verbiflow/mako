@@ -6,10 +6,7 @@
 // 3000.6.14 reports a background exec call, ends its shell on
 // `_cognition.ai/terminal/killBackgroundShell` or when stdin closes, and has
 // no `session/close`. Both leave their work running on a signal. "stuck"
-// never exits on its own. The prompt "work" runs until cancelled. "antigravity"
-// starts its command as agy 1.5.22 starts an `IsDaemon` one (2026-12-02): in a
-// process group of its own, reported as an `execute` call that stays
-// `in_progress`; `session/close` ends it, and the agent dying leaves it running.
+// never exits on its own. The prompt "work" runs until cancelled.
 import { spawn } from "node:child_process"
 import { Readable, Writable } from "node:stream"
 import { AgentSideConnection, ndJsonStream } from "@agentclientprotocol/sdk"
@@ -32,7 +29,7 @@ const connection = new AgentSideConnection((client) => {
   }
   return {
     async initialize() {
-      return { protocolVersion: 1, agentCapabilities: { loadSession: false, sessionCapabilities: agent === "grok" || agent === "antigravity" ? { close: {}, resume: {} } : {} } }
+      return { protocolVersion: 1, agentCapabilities: { loadSession: false, sessionCapabilities: agent === "grok" ? { close: {}, resume: {} } : {} } }
     },
     async newSession() {
       return { sessionId }
@@ -47,12 +44,7 @@ const connection = new AgentSideConnection((client) => {
         await new Promise((resolve) => { cancelled = resolve })
         return { stopReason: "cancelled" }
       }
-      if (text === "start" && agent === "antigravity") {
-        background = spawn("sleep", ["300"], { stdio: "ignore", detached: true })
-        await client.sessionUpdate({ sessionId, update: { sessionUpdate: "tool_call", toolCallId: "command-1", name: "run_command", title: "sleep 300", kind: "execute", status: "in_progress",
-          rawInput: { CommandLine: "sleep 300", IsDaemon: true, WaitMsBeforeAsync: 500, toolSummary: "Sleep" } } })
-        await chunk(`background ${background.pid}`)
-      } else if (text === "start") {
+      if (text === "start") {
         background = spawn("sleep", ["300"], { stdio: "ignore" })
         if (agent === "grok") await tasks(true)
         if (agent === "devin") await exec("in_progress", { "cognition.ai/background": true, "cognition.ai/backgroundShellId": "shell-1" })

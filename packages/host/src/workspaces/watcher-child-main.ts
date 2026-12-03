@@ -7,7 +7,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import { watchGitMarkersHere } from "./git-marker-native.js"
 import { OTHER_APPS_DATA } from "../base/other-apps-data.js"
 import { onLinux, onWindows } from "../base/platform.js"
-import { membersOnly, parseTable, PS_ARGS, type RunLeader } from "../base/process-table.js"
+import { membersOnly, parseTable, PS_ARGS, type RunLeader } from "./process-table.js"
 import { CanaryTestSchema, HISTORY_SCRATCH, HistoryMarkSchema, MAX_EXCLUDED, WatcherRequestSchema, type CanaryTest, type DropReason, type HistoryMark, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
 
 /*
