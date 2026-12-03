@@ -376,6 +376,8 @@ export type CloudMovesOptions = {
     continueTurn(conversationId: string, input: { requestId: string; reason: "handed-off"; continues: string; stopped?: readonly string[]; stayed?: true; actor: Actor }): void
     waitingPrompts(conversationId: string): Array<{ id: string; text: string; attachments: PromptAttachment[]; tuning?: SessionSettings; displayText?: string }>
     carried(conversationId: string, requestIds: readonly string[], to: "cloud"): void
+    /** Mako's own continuations of a turn in it go no further: the cloud took the Thread (`LiveConversations.leaveContinuations`). */
+    leaveContinuations?(conversationId: string): number
     /**
      * The conversation leaves with this move: its turn waits end here, and each one's note for its agent there is
      * answered, the same for a handover asked again (`since`, the move's start). Absent on a host that keeps none.
@@ -715,6 +717,9 @@ export class CloudMoves {
     }
     if (mine.length !== state.sessions.length || mine.some((each) => !state.sessions.some((carried) => carried.session === each.session)))
       throw new Error("Its Sessions here aren't the ones the account continued.")
+    // The cloud has its turns: a continuation this host scheduled of one (a crash's, held for the account's word) would
+    // run it twice, and holds the Thread here as switching providers. They go no further.
+    for (const each of mine) for (const conversation of each.journals) this.#options.live.leaveContinuations?.(conversation)
     // Its own work alone holds it (`MoveScope`): the account's continue already cut its tree, so the Fins it leads stay
     // here whatever they do. Waited for, one that sits idle would hold the join for ever, the Thread claimed in the
     // cloud and never given up here.

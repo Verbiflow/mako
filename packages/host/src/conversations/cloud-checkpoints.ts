@@ -257,7 +257,7 @@ export class CloudCheckpoints {
     const kept = await this.#load()
     const last = kept[thread]
     const now = this.#now()
-    if (cause === "start" && last) return this.#running(account, thread, found, last)
+    if (cause === "start" && last) return this.#turnRuns(account, thread, found, last)
     if (!urgent && last && now < last.sentAt + spacing(last.bytes)) {
       // Too soon after its last: asked again once its spacing has passed.
       this.#later(thread, last.sentAt + spacing(last.bytes) - now)
@@ -339,7 +339,7 @@ export class CloudCheckpoints {
   }
 
   /** The Thread's last record sent again with its Sessions and the turns running now: no capture, no bundle. */
-  async #running(account: CheckpointAccount, thread: string, found: CheckpointThread, last: Kept): Promise<void> {
+  async #turnRuns(account: CheckpointAccount, thread: string, found: CheckpointThread, last: Kept): Promise<void> {
     const { running: _was, ...rest } = DeviceCheckpointSchema.parse({ ...JSON.parse(last.record), at: 0 })
     const record: DeviceCheckpoint = { ...rest, at: this.#now(), sessions: found.sessions }
     if (found.running.length) record.running = found.running

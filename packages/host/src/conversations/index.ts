@@ -251,6 +251,8 @@ export interface ConversationsDeps {
   controlInstructions: NonNullable<LiveDependencies["controlInstructions"]>
   /** A waiting move may go ahead; the moves are made after the conversations. */
   settled(conversationId: string): void
+  /** A turn started. */
+  turnStarted?(conversationId: string): void
   /** A turn ended in `cwd`, failed or stopped included. */
   turnEnded?(conversationId: string, cwd: string): void
   /** A conversation's work moved (running, waiting, finishing, none), with or without a batch (`LiveConversations.noteWork`). */
@@ -471,7 +473,10 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       deps.settled(id)
       agents?.moved(id)
     },
-    turnStarted: (id) => pullRequestCredit.turnStarted(id),
+    turnStarted: (id) => {
+      pullRequestCredit.turnStarted(id)
+      deps.turnStarted?.(id)
+    },
     turnEnded: (id, cwd) => {
       void pullRequestCredit.turnEnded(id, cwd)
       deps.turnEnded?.(id, cwd)

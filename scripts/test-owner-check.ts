@@ -148,6 +148,8 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
     root: join(folder, "journals"), appPath: root, threads, driver: (provider) => (provider === "codex" ? fx.driver : undefined), history: async () => null, emit: () => {},
     nativePath: (session) => (session.nativeId ? join(root, "native", `${session.nativeId}.jsonl`) : undefined),
     checkpoint: async () => "checkpoint", providerIdleMs: 60_000, providerWarmLimit: 20,
+    // The harness's own record of a session reopens: a turn a crash cut goes on in the same session.
+    resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
     ownerCheck: ownerHold({ account: () => router, moves: () => moves, session: (conversationId) => threads.journalPlacement(conversationId)?.session, away: (session) => options.away?.holds(session) }),
   }
   owner = new LiveConversations(dependencies)
@@ -231,8 +233,9 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
     ownerChecked: () => self().moves.ownerChecked(),
     ownerCheckMs,
   })
-  moves = new CloudMoves({
-    folder: join(folder, "moves"), git, account: () => account, threads: () => threads, moves: owner.moves,
+  /** The host's moves, made with its conversations: a host that starts after a crash makes them again. */
+  const makeMoves = () => new CloudMoves({
+    folder: join(folder, "moves"), git, account: () => account, threads: () => threads, moves: self().moves,
     session: (conversationId) => self().session(conversationId),
     checkout: () => undefined,
     repositoryOf: async () => ({ url: "https://github.com/ana/api", branch: "webhooks" }),
@@ -249,6 +252,7 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
       handOff: async () => undefined, continueTurn: () => undefined,
       waitingPrompts: (conversationId) => self().waitingPrompts(conversationId),
       carried: (conversationId, requestIds, to) => self().carried(conversationId, requestIds, to),
+      leaveContinuations: (conversationId) => self().leaveContinuations(conversationId),
     },
     remembered: () => null,
     step: () => undefined,
@@ -258,6 +262,7 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
     },
     newCloudThread: () => "t-unused",
   })
+  moves = makeMoves()
   opened.push(async () => {
     router.dispose()
     await self().stop()
@@ -277,10 +282,15 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
     crash: () => {
       const dead = owner!
       owner = new LiveConversations(dependencies)
-      opened.push(() => dead.stop())
+      moves = makeMoves()
+      opened.unshift(() => dead.stop())
       return owner
     },
-    fx, router, moves, threads, id, placed, generation, row, op, cloudThread, machine, adopted, ended, request, readings,
+    get moves() {
+      assert.ok(moves)
+      return moves
+    },
+    fx, router, threads, id, placed, generation, row, op, cloudThread, machine, adopted, ended, request, readings,
     reads: () => reads,
     accountProbes,
     reaches: () => reaches,
@@ -540,8 +550,9 @@ for (const kept of [true, false]) scenario(kept ? "a crashed turn of a Thread th
   if (kept) away.hold([{ session: w.placed.session, generation: w.generation }])
   w.router.wake()
   await restarted.continueRestartedInSlices()
-  const continuation = () => restarted.snapshot(w.id)?.requests.find((request) => request.continues?.requestId === cut)
-  await until(() => continuation() !== undefined || w.fx.prompts.length > prompts, "the host continues the turn the crash cut")
+  // The host's own continuation of the turn the crash cut: in the same session, as a reconnect (`continueRestarted`).
+  const continuation = () => restarted.snapshot(w.id)?.control?.transfers.some((transfer) => transfer.continues?.requestId === cut) || restarted.snapshot(w.id)?.requests.some((request) => request.continues?.requestId === cut)
+  await until(() => continuation() === true || w.fx.prompts.length > prompts, "the host continues the turn the crash cut")
   if (!kept) {
     await until(() => w.fx.prompts.length > prompts, "with nothing kept in the account, it runs here once the check gives up", 5_000)
     return
@@ -549,7 +560,7 @@ for (const kept of [true, false]) scenario(kept ? "a crashed turn of a Thread th
   await delay(600)
   assert.equal(w.router.ownerCheck(), undefined, "the owner check gave up: this Mac is offline")
   assert.equal(w.fx.prompts.length, prompts, "and the continuation still waits: the account may have it")
-  assert.equal(continuation()?.status, "queued")
+  assert.equal(continuation(), true, "it waits, held")
   // Back online: the account says the cloud took the Session; the Mac joins that continue and runs none of it.
   w.answer(async () => ({ sessions: [w.row({ continued: w.listed(w.op) })], seq: 2 }))
   owned = { sessions: [{ session: w.placed.session, answer: "departed", generation: w.generation + 2, cloudThread: w.cloudThread, op: w.op, phase: "continued" }] }
