@@ -18,11 +18,12 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
+import { z } from "zod"
 
 const require = createRequire(import.meta.url)
 // The package exports no `package.json`: its entry is `dist/esm/index.js`, three folders down.
 const root = dirname(dirname(dirname(require.resolve("@cursor/sdk"))))
-const version = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version
+const version = z.object({ version: z.string() }).parse(JSON.parse(readFileSync(join(root, "package.json"), "utf8"))).version
 const sdk = readFileSync(join(root, "dist", "esm", "index.js"), "utf8")
 const chunks = ["144.js", "656.js", "856.js", "18.js"].map((file) => readFileSync(join(root, "dist", "esm", file), "utf8")).join("\n")
 const types = readFileSync(join(root, "dist", "esm", "agent", "options.d.ts"), "utf8")

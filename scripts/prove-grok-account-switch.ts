@@ -53,7 +53,7 @@ try {
   // each its key and an auth file of its own (`grokKeyEnvironment`). An xAI sign-in differs only in where its token
   // comes from (its own `GROK_AUTH_PATH`); a stand-in can't issue one, since Grok refreshes it at auth.x.ai.
   const accounts = new AccountRoot(join(root, "mako"))
-  const keyOf: Record<string, string> = { "key.alpha": KEY_A, "key.beta": KEY_B }
+  const keyOf = { "key.alpha": KEY_A, "key.beta": KEY_B }
 
   const bin = join(root, "bin")
   mkdirSync(bin)
@@ -63,9 +63,9 @@ try {
     GROK_XAI_API_BASE_URL: `${model.url}/v1`, GROK_CLI_CHAT_PROXY_BASE_URL: `${model.url}/v1`, GROK_MODELS_BASE_URL: `${model.url}/v1`,
   }
   const version = execFileSync("grok", ["--version"], { env: base, encoding: "utf8" }).trim()
-  const envOf = async (name: string) => grokKeyEnvironment(keyOf[name]!, base, accounts.dir("grok", name))
+  const envOf = async (name: keyof typeof keyOf) => grokKeyEnvironment(keyOf[name], base, accounts.dir("grok", name))
 
-  const agent = async (name: string) => {
+  const agent = async (name: keyof typeof keyOf) => {
     const env = await envOf(name)
     const launch = await source.launch({ appPath: "/app", execPath: process.execPath, cwd: project, env, access: "ask" })
     assert.ok(launch)
