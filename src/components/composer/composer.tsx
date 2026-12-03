@@ -1478,6 +1478,14 @@ export function Composer() {
                 {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
               </IconAction> : null}
               {/*
+               * How full the context is sits beside the send it prices, inside
+               * the box. With the send it is the row's fixed end: short of
+               * room, the model chip scrolls behind its fade before the ring
+               * ever gives way. It once stood under the box at the status
+               * line's end, outside the thing it measures.
+               */}
+              {liveOwnsComposer && !wordsOnly ? <ContextMeter /> : null}
+              {/*
                * What Enter does is said once, by the placeholder, and shown
                * by the button's icon; Cmd+Enter does the other thing. The
                * preference itself is a row in Settings > Conversation. A
@@ -1501,7 +1509,7 @@ export function Composer() {
             </div>
           </div>
         </div>
-        <ComposerStatus trailing={liveOwnsComposer && !wordsOnly ? <ContextMeter /> : null}>{wordsOnly ? null : <ComposerPlace />}</ComposerStatus>
+        <ComposerStatus>{wordsOnly ? null : <ComposerPlace />}</ComposerStatus>
       </div>
     </div>
   )
