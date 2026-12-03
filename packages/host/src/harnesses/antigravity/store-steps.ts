@@ -25,13 +25,19 @@ function readSteps(path: string | undefined, rows: (database: ReturnType<typeof 
     try {
       return rows(database).map((row) => {
         if (row.step_type !== AGY_STEP.errorMessage) return { ...row, payload: null }
-        // What the error says, where the store keeps it; without it the error still fails what it ended.
-        let payload: Uint8Array | null = null
-        try { payload = StepPayload.safeParse(database.prepare("SELECT step_payload FROM steps WHERE idx = ?").get(row.idx)).data?.step_payload ?? null } catch { payload = null }
-        return { ...row, payload }
+        return { ...row, payload: errorPayload(database, row.idx) }
       })
     } finally { database.close() }
   } catch { return [] }
+}
+
+/** What an error step says, where the store keeps it; without it the error still fails what it ended. */
+function errorPayload(database: ReturnType<typeof openReadOnly>["database"], idx: number): Uint8Array | null {
+  try {
+    return StepPayload.safeParse(database.prepare("SELECT step_payload FROM steps WHERE idx = ?").get(idx)).data?.step_payload ?? null
+  } catch {
+    return null
+  }
 }
 
 /** The failure an error step names, worded as the turn's failure is classified: `429 RESOURCE_EXHAUSTED: You exceeded your current quota.` */
