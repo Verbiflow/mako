@@ -24,7 +24,7 @@ const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 
 function world() {
-  const dir = mkdtempSync(join(tmpdir(), "mako-cloud-checkpoints-"))
+  const dir = mkdtempSync(join(tmpdir(), "mako-device-checkpoints-"))
   const remote = join(dir, "remote.git")
   const work = join(dir, "work")
   sh(dir, "init", "--bare", remote)
