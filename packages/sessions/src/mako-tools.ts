@@ -335,18 +335,6 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
       ? { verb: verb("Rerun", "Rerunning", "Found no failed"), what: `checks${inRepository(args)}` }
       : { verb: verb("Rerun", "Rerunning", "Reran"), what: `checks${inRepository(args)}` },
   }],
-  ["diff_comments", {
-    group: "pull-request",
-    say: ({ args }) => {
-      const action = text(args["action"])
-      if (action === "add") {
-        const path = text(args["path"])
-        return { verb: verb("Comment on", "Commenting on", "Commented on"), what: path ? `${baseName(path)}${text(args["line"]) ? `:${text(args["line"])}` : ""}` : "the diff" }
-      }
-      if (action === "resolve") return { verb: verb("Resolve", "Resolving", "Resolved"), what: "a comment" }
-      return { verb: READ, what: "comments on the diff" }
-    },
-  }],
   ["thread_history", {
     group: "history",
     say: ({ args }) => {
