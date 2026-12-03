@@ -4,9 +4,9 @@ import type { SurfaceDefinition } from "@/extend/surfaces"
 import { stage } from "@/state/stage"
 
 /**
- * The right panel's top: one 40px bar of icon tabs, a surface each in a fixed order, the open one on a quiet fill. A
- * tab carries a small count where it asks for the eye (files changed, pull requests open, who needs the person) or a
- * dot (a live control); its name and key (⌘⇧2 onwards, the surfaces' order) are its tooltip. The open surface's few
+ * The right panel's top: one 40px bar of icon tabs, a surface each in a fixed order, the open one on a quiet fill with
+ * its name after its icon. A tab carries a small count where it asks for the eye (files changed, pull requests open,
+ * who needs the person) or a dot (a live control); its name and key (⌘⇧2 onwards, the surfaces' order) are its tooltip. The open surface's few
  * controls (`actions`) stand at the bar's end. What a tab opens fills the panel under it. What's read at length (a diff, a file) opens as a tab, on purpose.
  */
 export function SideRail({ surfaces, activeId }: { surfaces: SurfaceDefinition[]; activeId: string }) {

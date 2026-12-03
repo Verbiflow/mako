@@ -153,8 +153,8 @@ async function shoot() {
   for (const each of ["dark", "light"]) {
     theme = each
     nativeTheme.themeSource = each
-    // The tab bar at the rail's default width (420), its narrowest (340) and a wide one, on a project's rail and an
-    // Apex's: every tab's name where there's room, then the open tab's alone.
+    // The tab bar at the rail's default width (420), its narrowest (340) and a wide one, on a project's rail (Changes
+    // open, Pull requests its icon and count) and an Apex's: the open tab's name alone, every other tab its icon.
     for (const scene of ["project", "apex"]) {
       await open(`&awake=idle:3${scene === "apex" ? "&app=apex&idle=1" : ""}`)
       if (scene === "apex") {
@@ -162,7 +162,7 @@ async function shoot() {
         await until("Boolean(document.querySelector('[data-shiver]'))", "the Apex's Thread")
       }
       await railOpen()
-      await tab(scene === "apex" ? "agents" : "pulls")
+      await tab(scene === "apex" ? "agents" : "changes")
       // The rail slides in when it opens: shot once it stands.
       await pause(700)
       if (scene === "project") await capture("tabs-window", undefined)
