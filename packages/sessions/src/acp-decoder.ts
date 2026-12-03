@@ -8,6 +8,7 @@ import type { ModelOption, SessionSettings } from "./settings.js"
 import { reportedEffects, type ReportedCall } from "./tool-effect-reading.js"
 import type { ToolEffect } from "./tool-effects.js"
 import { isModelStallPrompt, modelStalledEvent, type TranscriptEvent } from "./events.js"
+import { readPromptAttachments } from "./prompt-attachments.js"
 
 const RawSchema = z.json().catch(null)
 type Raw = z.infer<typeof RawSchema>
@@ -32,6 +33,12 @@ export type AcpDecoded =
   | { kind: "unknown"; type: string; reason: "unknown"; raw: Raw }
 
 const content = (update: LiveUpdate): AcpDecoded => ({ kind: "update", update })
+
+/** A person's words as a replay sends them back, with the files Mako named in them as attachments. */
+function userWords(said: string): Extract<LiveUpdate, { kind: "user" }> {
+  const { text, attachments } = readPromptAttachments(said)
+  return attachments.length ? { kind: "user", text, attachments } : { kind: "user", text }
+}
 const state = (patch: AcpSessionPatch): AcpDecoded => ({ kind: "state", patch })
 const unknown = (type: string, raw: Raw): AcpDecoded => ({ kind: "unknown", type, reason: "unknown", raw })
 
@@ -180,8 +187,9 @@ export function decodeAcpUpdate(raw: SessionUpdate, context: AcpUpdateContext = 
       // Replayed history (session/load streams the past back). Live user
       // turns are emitted by livePrompt itself; an agent's echo of one is
       // taken by `AcpUpdateDecoder.sent` before it reaches here.
+      // Files Mako named in a prompt's words (`acpPromptBlocks`) are its attachments again.
       update = raw.content.type === "text"
-        ? { kind: "user", text: raw.content.text }
+        ? userWords(raw.content.text)
         : { kind: "user", text: "", attachments: [acpAttachment(raw.content)] }
       if (raw.messageId) update.messageId = raw.messageId
       break

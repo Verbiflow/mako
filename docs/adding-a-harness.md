@@ -155,7 +155,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Fork | Forking a conversation at any answer. | `live.fork` | session flows `fork`, `steered-fork` | proven | proven | proven | proven | proven | proven | declared |
 | Rewind | Files put back as they were before a turn. | `features.fileRewind` | `scripts/test-native-rewind.ts`; decode pairs `rewound-turn` | proven | proven | proven | proven | proven | proven | proven |
 | Images | An image attached to a prompt, seen by the model. | `live.attachments.images` | session flows `image`; decode pairs `image-prompt` | proven | proven | proven | proven | proven | proven | proven |
-| Files | Any other file attached to a prompt. | `live.attachments.files` | session flows (attachments) | declared | declared | declared | declared | declared | declared | declared |
+| Files | Any other file attached to a prompt. | `live.attachments.files` | session flows `files`; decode pairs `file-prompt`; where the model is a service's own, `test-attachment-pipeline.ts` (what Mako hands the SDK or CLI) | proven | proven | proven | proven | proven | proven | proven |
 
 ### Records and versions
 
@@ -164,7 +164,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Checkpoint | A digest of the session's source that moves when the session does, so a stale reopen is caught. | `live.resume.checkpoint` | `scripts/test-closed-record-handoff.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Session store | Its saved sessions read into Mako's history and carried with a Thread, in every encoding and layout it writes. | the vocabulary's `storage` and the saved-history reader in `@mako/sessions` | `packages/sessions/test/record-storage.mjs`; decode pairs; `test-follow-convergence.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Tested versions | The build the session flows passed on, the oldest proven, and the feed its vendor publishes to. | `updates.versions` | `test-harness-definitions.ts`; `harness:doctor` | proven | proven | proven | proven | proven | proven | proven |
-| Restore across builds | Which builds take each other's records, so a Thread moves between devices on different builds; each record names the build that wrote it. | `updates.versions.interchangeable` | `scripts/measure-cross-version.ts`; `packages/sessions` restore tests | proven | proven | default | proven | proven | proven | default |
+| Restore across builds | Which builds take each other's records, so a Thread moves between devices on different builds; each record names the build that wrote it. | `updates.versions.interchangeable` | `scripts/measure-cross-version.ts`; `packages/sessions` restore tests | proven | proven | default | proven | proven | proven | proven |
 
 ### Install, local and cloud
 

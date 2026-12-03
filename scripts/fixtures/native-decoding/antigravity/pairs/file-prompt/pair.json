@@ -1,0 +1,25 @@
+{
+  "harness": "antigravity",
+  "native": {
+    "version": "1.5.22"
+  },
+  "about": "What do the attached files say? Don't run commands. A prompt that carries a text file, a CSV, a PDF and a source file, answered without a tool.",
+  "stores": [
+    {
+      "reader": "antigravity",
+      "path": ".gemini/mako-antigravity-key/conversations/bee5472f-5e9a-4c52-a251-2493a89719fe.db",
+      "known": [
+        {
+          "side": "-",
+          "line": "user: What do the attached files say? Don't run commands. [notes.txt text/plain] [prices.csv text/csv] [report.pdf application/pdf] [greet.ts text/plain]",
+          "reason": "agy keeps each attached file as an `@[path]` mention after the prompt's words, with no name or type of its own, so its history names each by its file and reads it as a file of unknown type"
+        },
+        {
+          "side": "+",
+          "line": "user: What do the attached files say? Don't run commands. [notes.txt application/octet-stream] [prices.csv application/octet-stream] [report.pdf application/octet-stream] [greet.ts application/octet-stream]",
+          "reason": "agy keeps each attached file as an `@[path]` mention after the prompt's words, with no name or type of its own, so its history names each by its file and reads it as a file of unknown type"
+        }
+      ]
+    }
+  ]
+}

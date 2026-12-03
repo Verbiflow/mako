@@ -1082,7 +1082,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         })
       update(live, { ...verdict, nativePath: live.locateNativePath(), nativeForkId: verdict.status === "ready" ? live.checkpoint?.() : undefined })
     })
-    const prompt = preparePrompt(dispatch, () => acpPromptBlocks(text, attachments, live.promptCapabilities))
+    const prompt = preparePrompt(dispatch, () => acpPromptBlocks(text, attachments, live.promptCapabilities, source.linksRead?.reads))
     handOff(dispatch, { kind: "submitted", source: "transport-call", correlationId: turn.id })
     live.turn = turn
     live.turnReceipt = () => {
@@ -1152,7 +1152,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const attachments = resend ? steers.flatMap((steer) => steer.attachments) : []
     hostWarn("acp", "the model stopped answering; asking again", { ...facts, resumedWith: resend ? "the waiting message" : steers.length ? "a continue, after the message the agent kept" : "a continue" })
     drawMarker(live, modelStalledEvent("retrying"))
-    const prompt = acpPromptBlocks(text, attachments, live.promptCapabilities)
+    const prompt = acpPromptBlocks(text, attachments, live.promptCapabilities, source.linksRead?.reads)
     live.recovering = true
     try {
       await turn.recover(() => connection.cancel({ sessionId }), async () => {
@@ -1222,7 +1222,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.waitingSteers.push({ text: input.text, attachments: input.attachments })
       return { kind: "accepted" }
     }
-    const prompt = acpPromptBlocks(input.text, input.attachments, live.promptCapabilities)
+    const prompt = acpPromptBlocks(input.text, input.attachments, live.promptCapabilities, source.linksRead?.reads)
     // The agent answers a prompt sent into its turn only when the whole turn
     // ends, and reads it at its next step: Mako shows it where it was sent,
     // as the agent's record places it, not after the answer it steered.

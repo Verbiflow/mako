@@ -1,0 +1,25 @@
+{
+  "harness": "opencode",
+  "native": {
+    "version": "2.4.3"
+  },
+  "about": "What do the attached files say? Don't run commands. A prompt that carries a text file, a CSV, a PDF and a source file, answered without a tool.",
+  "stores": [
+    {
+      "reader": "opencode",
+      "path": ".local/share/opencode/opencode.db#v2:ses_dc66c49dfffediWcgOHoLDqrPT",
+      "known": [
+        {
+          "side": "-",
+          "line": "user: What do the attached files say? Don't run commands. [notes.txt text/plain] [prices.csv text/csv] [report.pdf application/pdf] [greet.ts text/plain]",
+          "reason": "OpenCode names an attached file's type itself, from the file (its prompt's file input takes no type), and keeps a CSV as text/plain, so the history reads the type it kept"
+        },
+        {
+          "side": "+",
+          "line": "user: What do the attached files say? Don't run commands. [notes.txt text/plain] [prices.csv text/plain] [report.pdf application/pdf] [greet.ts text/plain]",
+          "reason": "OpenCode names an attached file's type itself, from the file (its prompt's file input takes no type), and keeps a CSV as text/plain, so the history reads the type it kept"
+        }
+      ]
+    }
+  ]
+}

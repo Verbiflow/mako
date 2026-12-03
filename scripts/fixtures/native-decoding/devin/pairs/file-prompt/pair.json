@@ -1,0 +1,33 @@
+{
+  "harness": "devin",
+  "native": {
+    "version": "3000.16.11"
+  },
+  "about": "What do the attached files say? Don't run commands. A prompt that carries a text file, a CSV, a PDF and a source file, answered without a tool.",
+  "stores": [
+    {
+      "reader": "devin",
+      "path": ".local/share/devin/cli/sessions.db#locrian-makemake",
+      "known": [
+        {
+          "side": "-",
+          "line": "user: What do the attached files say? Don't run commands. [notes.txt text/plain] [prices.csv text/csv] [report.pdf application/pdf] [greet.ts text/plain]",
+          "reason": "Devin's CLI keeps each attached file as a `[name](file://path)` link after the prompt's words, which names no type, so its history reads each as a file of unknown type"
+        },
+        {
+          "side": "+",
+          "line": "user: What do the attached files say? Don't run commands. [notes.txt application/octet-stream] [prices.csv application/octet-stream] [report.pdf application/octet-stream] [greet.ts application/octet-stream]",
+          "reason": "Devin's CLI keeps each attached file as a `[name](file://path)` link after the prompt's words, which names no type, so its history reads each as a file of unknown type"
+        }
+      ]
+    },
+    {
+      "reader": "devin-ide",
+      "path": "Library/Application Support/Devin/User/acp-messages/ef86992a-bf6b-43ee-ac4d-49b9ec800782.db",
+      "known": []
+    }
+  ],
+  "replay": {
+    "known": []
+  }
+}

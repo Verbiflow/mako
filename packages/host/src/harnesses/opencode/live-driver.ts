@@ -781,7 +781,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
     questions: { kind: "request", via: "The `question` tool's form, answered with `form.reply`." },
     attachments: {
       images: { kind: "inline", via: "A file part whose URL is the image as a `data:` URL (`promptFiles`)." },
-      files: { kind: "link", via: "A file part whose URL is the staged file's `file:` URL, which OpenCode reads into the prompt (`promptFiles`)." },
+      files: { kind: "link", via: "A file part whose URL is the staged file's `file:` URL, which OpenCode reads into the prompt: a text file's words under its name, a PDF as a document beside its path (`promptFiles`)." },
     },
     contextBreakdown: { kind: "unavailable", reason: "OpenCode reports token totals per message, not what fills the context." },
     modeSwitching: { kind: "native", via: "Each mode is an OpenCode agent, switched on the running session with `session.switchAgent`." },

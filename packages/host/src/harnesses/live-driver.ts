@@ -216,7 +216,7 @@ export type NativeAgentsCapability = { kind: "observed"; via: string } | DriverA
  * How a prompt's attachments reach the agent, each staged as a file first. `images`: `inline` when the model sees the
  * image itself, as the harness's own client sends it; `path` when the agent is only told where the file is. `files`:
  * any other file, by its staged path, as a link the harness reads (`link`) or named in the prompt's words (`text`).
- * Every harness takes both today; the session flows' `image` flow holds `inline` on the real CLI.
+ * Every harness takes both today; the session flows' `image` flow holds `inline` on the real CLI, and `files` holds `files`.
  */
 export interface AttachmentCapability {
   images: { kind: "inline" | "path"; via: string } | DriverAbsent

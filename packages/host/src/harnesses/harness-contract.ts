@@ -348,7 +348,7 @@ export const HARNESS_CONTRACT = {
   fork: { area: "history", label: "Fork", asks: "Forking a conversation at any answer.", declared: "`live.fork`", proof: "session flows `fork`, `steered-fork`", read: ({ capabilities }) => capabilities.fork },
   rewind: { area: "history", label: "Rewind", asks: "Files put back as they were before a turn.", declared: "`features.fileRewind`", proof: "`scripts/test-native-rewind.ts`; decode pairs `rewound-turn`", read: ({ features }) => features.fileRewind.mako },
   images: { area: "history", label: "Images", asks: "An image attached to a prompt, seen by the model.", declared: "`live.attachments.images`", proof: "session flows `image`; decode pairs `image-prompt`", read: ({ definition: { live } }) => attachment(live.attachments.images, "Its model is only told where the image is.") },
-  files: { area: "history", label: "Files", asks: "Any other file attached to a prompt.", declared: "`live.attachments.files`", proof: "session flows (attachments)", read: ({ definition: { live } }) => attachment(live.attachments.files) },
+  files: { area: "history", label: "Files", asks: "Any other file attached to a prompt.", declared: "`live.attachments.files`", proof: "session flows `files`; decode pairs `file-prompt`; where the model is a service's own, `test-attachment-pipeline.ts` (what Mako hands the SDK or CLI)", read: ({ definition: { live } }) => attachment(live.attachments.files) },
 
   // ── Records and versions
   checkpoint: {

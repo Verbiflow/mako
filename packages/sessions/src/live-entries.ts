@@ -14,6 +14,8 @@ type AssistantEntry = Extract<DecodedEntry, { kind: "assistant" }>
 /** A live tool as a saved one, clipped as every store keeps it. */
 export function liveToolEntry(block: Extract<Entry, { type: "tool" }>): ToolEntry {
   const tool: ToolEntry = { type: "tool", id: block.id, name: block.name ?? block.title ?? "", input: block.input }
+  // What the agent said a call does (ACP's `kind`), which names a call that has no name of its own as it did live.
+  if (block.toolKind !== undefined) tool.toolKind = block.toolKind
   const output = normalizeToolOutput(block.output)
   if (output) tool.output = output
   if (block.details?.length) tool.details = block.details

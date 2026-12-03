@@ -233,9 +233,10 @@ function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn
       const input = messageAt(step, 19)
       const said = wordsAt(input, 2)
       // A plan-mode turn's prompt is kept as agy's `/plan` command before what the person wrote.
-      const text = agyPlanCommand(input) ? said.replace(/^\/plan\s+/, "") : said
+      const files = agyPromptFiles(agyPlanCommand(input) ? said.replace(/^\/plan\s+/, "") : said)
+      const text = files.text
       if (text && isModelStallPrompt(text)) return [{ type: "event", id, ...modelStalledEvent("retried") }]
-      const attachments = agyPromptImages(input)
+      const attachments = [...agyPromptImages(input), ...files.attachments]
       if (!text && !attachments.length) return unread("unreadable")
       // A message sent while a turn ran is kept as the step that interrupted it (`is_interrupting_step`, 33): it steers the turn's prompt.
       const steers = numberAt(metadata, 33) === 1 ? turn.prompt : undefined
@@ -350,6 +351,22 @@ function agyPlanCommand(input: ProtoFields): boolean {
 }
 
 /** The images sent with a prompt (19, 9): their type (1) and agy's own copy (5), else its bytes (2). agy keeps no name for one. */
+/** A prompt that attached no file. */
+const NO_FILES: readonly AttachmentContent[] = []
+
+/**
+ * The files a prompt attached, which agy (1.5.22) keeps in the prompt's words: each `resource_link` it was sent becomes
+ * `@[/path]`, written straight after the words and the mention before it, and its model is told each is a file. A
+ * mention the person typed is apart from the words before it, and stays. agy keeps no file's name or type.
+ */
+function agyPromptFiles(text: string) {
+  const run = /(?:@\[\/[^\]\n]+\])+$/.exec(text)
+  if (!run || (run.index > 0 && /\s/.test(text[run.index - 1]!))) return { text, attachments: NO_FILES }
+  const attachments = [...run[0].matchAll(/@\[(\/[^\]\n]+)\]/g)].map(([, path]): AttachmentContent =>
+    ({ type: "attachment", name: basename(path!), mimeType: "application/octet-stream", source: { kind: "file", path: path! } }))
+  return { text: text.slice(0, run.index), attachments }
+}
+
 function agyPromptImages(input: ProtoFields): AttachmentContent[] {
   return (input.bytes.get(9) ?? []).flatMap((item) => {
     const image = messageFields(item)

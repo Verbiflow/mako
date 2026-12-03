@@ -162,7 +162,7 @@ export const CONTRACT_PROOFS = {
   fork: (harness) => script(harness, "fork") ?? mentions(["test-record-forks.ts"], harness),
   rewind: () => "`scripts/test-native-rewind.ts`, Mako's own checkpoint",
   images: (harness) => pair(harness, "image-prompt"),
-  files: () => undefined,
+  files: (harness) => pair(harness, "file-prompt") ?? mentions(["test-attachment-pipeline.ts"], harness),
   checkpoint: (harness) => pair(harness, "resumed-turn", "resumed"),
   sessionStore: (harness) => pairs(harness).size ? "its decode pairs, each live wire beside the store it wrote" : undefined,
   versions: (harness) => pairs(harness).size ? "its current decode pairs, recorded on the tested build" : undefined,
@@ -177,7 +177,7 @@ export const CONTRACT_PROOFS = {
  * Entries a harness can't declare without proof: a declared capability its recordings or decode pairs must show, and,
  * for what recordings show, a declared lack none may contradict.
  */
-export const REQUIRED: readonly ContractKey[] = ["resume", "steer", "interrupt", "roster", "text", "thinking", "tools", "toolOutput", "planning", "questions", "reasoning", "fast", "images", "subagents"]
+export const REQUIRED: readonly ContractKey[] = ["resume", "steer", "interrupt", "roster", "text", "thinking", "tools", "toolOutput", "planning", "questions", "reasoning", "fast", "images", "files", "subagents"]
 /** Of those, the ones a recording would show were the declaration of a lack wrong. */
 export const CONTRADICTED_BY_RECORDINGS: readonly ContractKey[] = ["text", "thinking", "tools", "toolOutput", "reasoning", "fast"]
 

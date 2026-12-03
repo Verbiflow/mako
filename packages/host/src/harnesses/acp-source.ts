@@ -218,6 +218,12 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
    * file link the model would have to open.
    */
   readsUnadvertised?: { image?: { verified: string } }
+  /**
+   * What the agent reads of a file its prompt links to, where that isn't any file: `text` for one that reads a text
+   * file's words into the prompt and drops any other file, with the run that showed it. Such a file is named in the
+   * prompt's words instead (`acpPromptBlocks`).
+   */
+  linksRead?: { reads: "text"; verified: string }
   /** Provider evidence of background commands, and how Stop ends them. Required when Stop ends background work. */
   observeBackground?(): AcpBackgroundObserver
   /**

@@ -16,7 +16,7 @@ import { GROK_CALL_HOOKS } from "./call-hooks.js"
 import { GROK_TRANSCRIPTS, grokSessionSource, relocateGrokSession } from "./session-source.js"
 import { GROK_ACP_HOOKS, GrokSubagentFinished, GrokSubagentSpawned, grokSubagentTurn, GrokTaskSnapshot, grokTaskTurn } from "@mako/sessions/harnesses"
 import type { AcpLaunch, ProviderAcpSource } from "../acp-source.js"
-import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
+import { acpInlineImages } from "../acp-prompt.js"
 import { untilStopped, withEarlierExchanges } from "../../contracts/live-side-questions.js"
 import type { AccessTier } from "../../contracts/access.js"
 import { fileResumeEvidence } from "../native-continuation.js"
@@ -200,7 +200,12 @@ export function createGrokAcpSource(): ProviderAcpSource {
     review: { kind: "mako", reason: "Grok has no review command; a skill can add one." },
     // grok 1.0.46 advertises `image: false`, and read the session-flows image inline, with no tool call.
     readsUnadvertised: { image: { verified: "grok 1.0.46, 2026-10-05: an inline image block, counted correctly" } },
-    attachments: { images: acpInlineImages("its `initialize` doesn't advertise images, but grok 1.0.46 read one sent inline (`readsUnadvertised`), and the `image-prompt` pair shows it."), files: ACP_FILE_LINKS },
+    // grok 1.0.98 read a linked text file's lines into the prompt, and sent nothing at all of a linked PDF: not its words, not its path.
+    linksRead: { reads: "text", verified: "grok 1.0.98, 2026-12-02: the `file-prompt` pair's text, CSV and source files read in, its PDF dropped from a link" },
+    attachments: {
+      images: acpInlineImages("its `initialize` doesn't advertise images, but grok 1.0.46 read one sent inline (`readsUnadvertised`), and the `image-prompt` pair shows it."),
+      files: { kind: "link", via: "A `resource_link` to a text file, whose lines grok reads into the prompt with its path; any other file (a PDF), which grok drops from a link, named with its type and path in the prompt's words (`linksRead`)." },
+    },
     backgroundStop: { kind: "ends-on-stop", how: "While tasks run, Stop closes the session, which ends them, and resumes it in the same process, with or without a running turn. Stop's session/cancel ends a subagent's work with no turn running too, checked on grok 1.0.41. Closing sends session/close too." },
     observeBackground: grokBackground,
     providerTurns: () => {

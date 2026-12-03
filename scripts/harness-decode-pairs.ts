@@ -56,7 +56,7 @@ import { RpcMessage, rpcPeer, sandboxed, stop, strayStores, type Sandbox } from 
 import { FIXTURE_ROOT, readRecording, type Frame, type Opening, type Prompt, type PromptFile, type Recording } from "./native-decoding.ts"
 import { scriptedModel, type ScriptedRequest } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
-import { planFile, SCENARIOS, script, STOP_AFTER_MS, type Call, type Control, type Need, type Scenario, type Script, type ToolVocabulary, type Turn } from "./decode-scenarios.ts"
+import { planFile, SCENARIOS, script, stagedFolder, STOP_AFTER_MS, type Call, type Control, type Need, type Scenario, type Script, type ToolVocabulary, type Turn } from "./decode-scenarios.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
 const nativeStores = new NativeStores(false)
@@ -1407,16 +1407,21 @@ function elicitationAnswer(params: RpcMessage["params"]): JsonObject {
 
 type AcpCall = (method: string, params: JsonObject) => Promise<RpcMessage["result"]>
 
-const ATTACHMENT_TYPES = new Map([[".png", "image/png"]])
+/** Each attachment's type as the window names it: Electron gives a `.ts` file no type, and Mako's own table text/plain. */
+const ATTACHMENT_TYPES = new Map([[".png", "image/png"], [".txt", "text/plain"], [".csv", "text/csv"], [".pdf", "application/pdf"], [".ts", "text/plain"]])
 
-/** A turn's attachments as Mako stages one: the file's bytes beside its path. */
+/**
+ * A turn's attachments as Mako stages one: an image's bytes beside its path, any other file by its path alone (as the
+ * window sends a staged file). A file the scenario attaches is staged outside the project (`stagedFolder`).
+ */
 async function staged(project: string, turn: Turn): Promise<PromptAttachment[]> {
   return Promise.all((turn.attachments ?? []).map(async (file) => {
     const mimeType = ATTACHMENT_TYPES.get(extname(file))
     if (!mimeType) throw new Error(`decode-pairs has no type for the attachment ${file}`)
-    const path = join(project, file)
+    const outside = join(stagedFolder(project), file)
+    const path = existsSync(outside) ? outside : join(project, file)
     const bytes = await readFile(path)
-    return { name: basename(file), mimeType, size: bytes.length, data: bytes.toString("base64"), path }
+    return { name: basename(file), mimeType, size: bytes.length, ...mimeType.startsWith("image/") && { data: bytes.toString("base64") }, path }
   }))
 }
 
@@ -1633,7 +1638,7 @@ async function acpSession(
     }
     const prompt = (text: string, attachments: readonly PromptAttachment[] = []) => {
       const meta = input.promptMeta?.()
-      const reply = peer.call("session/prompt", { sessionId: session.sessionId, prompt: z.array(z.json()).parse(acpPromptBlocks(text, attachments, reads)), ...meta && { _meta: meta } })
+      const reply = peer.call("session/prompt", { sessionId: session.sessionId, prompt: z.array(z.json()).parse(acpPromptBlocks(text, attachments, reads, input.source.linksRead?.reads)), ...meta && { _meta: meta } })
       // As Mako's client records the reply where the source reads usage from it (`promptUsage`).
       if (input.source.promptUsage) void reply.then((result) => { messages.push({ response: "session/prompt", result: PromptResult.parse(result ?? {}) }) }, () => undefined)
       inFlight.add(reply)
@@ -2128,6 +2133,8 @@ for (const harness of harnesses.length ? harnesses : [...RECORDERS.keys()]) {
         await writeFile(join(sandbox.project, file), text)
       }
       for (const [file, bytes] of Object.entries(scenario.images ?? {})) await writeFile(join(sandbox.project, file), bytes)
+      if (scenario.attached) await mkdir(stagedFolder(sandbox.project), { recursive: true })
+      for (const [file, body] of Object.entries(scenario.attached ?? {})) await writeFile(join(stagedFolder(sandbox.project), file), body)
       if (native && !recorder.takesBuild) throw new Error(`${harness} records only with its installed build`)
       const pair = await recorder.record(sandbox, scenario, native)
       await credentialFree(pair, await recorder.secrets?.() ?? [])

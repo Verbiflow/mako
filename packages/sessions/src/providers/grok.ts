@@ -3,6 +3,7 @@ import type { WriterEvidenceLookups } from "../record-evidence.js"
 import type { WriterEvidence } from "../record-writers.js"
 import { AcpSavedTurns, acpSavedNotification, acpSavedRefusal, SavedAcpNotificationSchema } from "../acp-saved-turns.js"
 import { acpAttachments, acpText } from "../acp-tool-details.js"
+import { readPromptAttachments } from "../prompt-attachments.js"
 import { backgroundReminderTurn, GROK_ACP_HOOKS, grokCost, grokHostCommand, grokWrappedSteer, grokLineMillis, GrokTaskSnapshot, grokTokens, grokTurnsBetween, GrokTurnUsage, grokUpdateReading, grokWakingChild, GrokWokenSpend } from "../harnesses/grok.js"
 import type { AttachmentContent } from "../content.js"
 import { UNNAMED_TURN } from "../provider-turn.js"
@@ -437,11 +438,13 @@ function parseSavedLine(raw: string, place?: LinePlace): SavedLine | null {
       const chunk = objectValue(update["_meta"])
       const content = objectValue(update["content"])
       const steered = chunk?.["interjection"] === true ? stringValue(objectValue(content?.["_meta"])?.["displayText"]) : grokWrappedSteer(acpText(update["content"]))
+      // A file Grok reads only as a link when it's text is named in the prompt's words instead (`acpPromptBlocks`).
+      const words = readPromptAttachments(steered ?? acpText(update["content"]))
       return {
         kind: "user",
         at,
-        text: steered ?? acpText(update["content"]),
-        attachments: acpAttachments(update["content"]),
+        text: words.text,
+        attachments: [...words.attachments, ...acpAttachments(update["content"])],
         promptIndex: numberValue(chunk?.["promptIndex"]),
         hostTurn: chunk?.["hostTurn"] === true,
         steered: steered !== undefined,
