@@ -40,8 +40,8 @@ try {
   for (const path of [claudePath, codexPath]) await utimes(path, new Date("2026-12-03T02:10:00Z"), new Date("2026-12-03T02:10:00Z"))
 
   // The accounts' own folders, each linking its harness's session store, as Mako links them (`shareEntries`).
-  const claudeFolder = join(home, ".mako", "accounts", "claude", "work")
-  const codexFolder = join(home, ".mako", "accounts", "codex", "work")
+  const claudeFolder = join(home, "linked", "claude-work")
+  const codexFolder = join(home, "linked", "codex-work")
   await mkdir(claudeFolder, { recursive: true })
   await mkdir(codexFolder, { recursive: true })
   await symlink(join(home, ".claude", "projects"), join(claudeFolder, "projects"))
