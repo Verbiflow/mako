@@ -302,7 +302,8 @@ const inputs = {
   "mako:accounts": () => z.tuple([]),
   "mako:activate-tab": () => z.tuple([z.string()]),
   "mako:agent-ask-answer": () => z.tuple([z.string(), z.string(), z.boolean()]),
-  "mako:agents-account-room": () => z.tuple([z.string().min(1).max(100), z.string().min(1).max(200).optional()]),
+  "mako:agents-account-room": () =>
+    z.tuple([z.string(), z.string().optional()]),
   "mako:agents-answer": () =>
     z.tuple([
       sharedInput1(),
@@ -412,7 +413,8 @@ const inputs = {
       }),
     ]),
   "mako:agents-capabilities": () => z.tuple([]),
-  "mako:agents-continue-at": () => z.tuple([z.string(), z.string(), z.string().min(1).max(1200).optional()]),
+  "mako:agents-continue-at": () =>
+    z.tuple([z.string(), z.string(), z.string().optional()]),
   "mako:agents-continue-next": () =>
     z.tuple([
       z.string(),
@@ -456,7 +458,8 @@ const inputs = {
     ]),
   "mako:agents-first": () => z.tuple([z.string(), z.string()]),
   "mako:agents-go-back": () => z.tuple([z.string()]),
-  "mako:agents-limit-places": () => z.tuple([z.string(), z.string().min(1).max(600).optional()]),
+  "mako:agents-limit-places": () =>
+    z.tuple([z.string(), z.string().optional()]),
   "mako:agents-link": () =>
     z.tuple([
       sharedInput1(),
@@ -1016,7 +1019,8 @@ const inputs = {
       sharedInput1(),
       z.object({ child: z.string(), reason: z.string().optional() }),
     ]),
-  "mako:agents-switch-account": () => z.tuple([z.string(), z.string(), z.string().min(1).max(200)]),
+  "mako:agents-switch-account": () =>
+    z.tuple([z.string(), z.string(), z.string()]),
   "mako:agents-wait": () =>
     z.tuple([
       sharedInput1(),
@@ -2086,6 +2090,7 @@ const inputs = {
         stopped: z.array(z.string()).optional(),
       }),
     ]),
+  "mako:live-continue-with-history": () => z.tuple([z.string(), z.string()]),
   "mako:live-earlier": () => z.tuple([z.string()]),
   "mako:live-edit-queued": () => z.tuple([z.string(), sharedInput4()]),
   "mako:live-files-find": () =>
@@ -2165,7 +2170,6 @@ const inputs = {
         })
         .optional(),
     ]),
-  "mako:live-continue-with-history": () => z.tuple([z.string(), z.string()]),
   "mako:live-hold-until": () =>
     z.tuple([
       z.string(),
@@ -4333,6 +4337,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-context-breakdown", "conversations"],
   ["mako:live-continue", "conversations"],
   ["mako:live-continue-turn", "conversations"],
+  ["mako:live-continue-with-history", "conversations"],
   ["mako:live-earlier", "conversations"],
   ["mako:live-edit-queued", "conversations"],
   ["mako:live-files-find", "conversations"],
@@ -4340,7 +4345,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-files-grep", "conversations"],
   ["mako:live-fork", "conversations"],
   ["mako:live-goal", "conversations"],
-  ["mako:live-continue-with-history", "conversations"],
   ["mako:live-hold-until", "conversations"],
   ["mako:live-locate", "conversations"],
   ["mako:live-merge-fork", "conversations"],

@@ -75,7 +75,7 @@ async function shoot() {
   }
   const reading = () => evaluate("import('/src/state/fin-defaults.ts').then(({ finDefaultsStore }) => { const r = finDefaultsStore.get().reading; return r && { onRunOut: r.onRunOut, chosen: r.onRunOutChosen ?? false } })")
   // Nothing chosen yet, as on a first run after an upgrade: the mock's reading without the choice.
-  const unchosen = "import('/src/state/fin-defaults.ts').then(({ finDefaultsStore }) => { const r = finDefaultsStore.get().reading; const next = { ...r, onRunOut: 'continue' }; delete next.onRunOutChosen; finDefaultsStore.set({ reading: next }); return true })"
+  const unchosen = "import('/src/state/fin-defaults.ts').then(({ finDefaultsStore }) => { const r = finDefaultsStore.get().reading; const next = { ...r, onRunOut: 'ask' }; delete next.onRunOutChosen; finDefaultsStore.set({ reading: next }); return true })"
   const signedIn = "import('/src/state/providers.ts').then(({ providerStore }) => Object.values(providerStore.get().profiles).filter((p) => p.available && !p.signInRequired && !p.pending).length)"
 
   for (const theme of ["dark", "light"]) {
@@ -90,8 +90,8 @@ async function shoot() {
     await until("import('/src/state/fin-defaults.ts').then(({ finDefaultsStore }) => Boolean(finDefaultsStore.get().reading))", "the reading")
     await evaluate(unchosen)
     await pause(800)
-    assert.equal(await evaluate("Boolean(document.querySelector('[role=dialog]'))"), false, "unchosen: no question, continue applies")
-    assert.deepEqual(await reading(), { onRunOut: "continue", chosen: false }, "continue in effect until the person picks another in Settings")
+    assert.equal(await evaluate("Boolean(document.querySelector('[role=dialog]'))"), false, "unchosen: no question, ask applies")
+    assert.deepEqual(await reading(), { onRunOut: "ask", chosen: false }, "ask in effect until the person picks another in Settings")
     await page.reload()
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk again")
     await pause(800)

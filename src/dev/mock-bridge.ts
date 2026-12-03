@@ -1278,7 +1278,7 @@ export function installMockBridge() {
     ...(new URLSearchParams(globalThis.location?.search).has("memory") && { roleRulesAt: { forApexes: Date.now() - 8 * 86_400_000, forFins: Date.now() - 2 * 86_400_000 } }),
     capacity: { atOnce: 17, auto: 17, why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false },
     ceiling: 64,
-    onRunOut: "continue",
+    onRunOut: "ask",
     onRunOutChosen: true,
   }
   let mockTelemetry = { usage: true, errors: true }
