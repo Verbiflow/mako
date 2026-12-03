@@ -16,7 +16,7 @@ import {
   type SkillItem,
   type WrittenItem,
 } from "./kinds"
-import type { SentItem, SentMessage } from "./sent"
+import { attachmentsBesideItems, type SentItem, type SentMessage } from "./sent"
 import { MARKER, marker, writeMessage, type WireItem } from "./wire"
 
 /**
@@ -183,7 +183,7 @@ export function sentDraft(sent: SentMessage, media: readonly AttachmentContent[]
     anchors.set(item.n, attachmentReference(record))
   }
   const paths = new Set(records.flatMap((record) => (record.stagedPath ? [record.stagedPath] : [])))
-  for (const block of media) {
+  for (const block of attachmentsBesideItems(sent.items, media)) {
     if (block.source.kind !== "file" || paths.has(block.source.path)) continue
     paths.add(block.source.path)
     const mimeType = block.mimeType ?? mediaTypeForPath(block.source.path) ?? "application/octet-stream"

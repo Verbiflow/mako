@@ -10,7 +10,7 @@ import {
 } from "../src/lib/attachment-references.ts"
 import { formatBytes, type Attachment } from "../src/lib/attachments.ts"
 import { sentDraft, writeDraft, recordLabel } from "../src/lib/context/draft.ts"
-import { readSent } from "../src/lib/context/sent.ts"
+import { attachmentsBesideItems, readSent } from "../src/lib/context/sent.ts"
 import { chipLabel, draftView, editDraftView } from "../src/lib/draft-view.ts"
 import { SavedAttachmentSchema } from "../src/lib/draft-persistence.ts"
 import { PromptAttachmentSchema } from "@mako/host/contracts/prompt-attachments"
@@ -132,6 +132,14 @@ const withMedia = sentDraft(readSent(writeDraft({ draft: `See ${attachmentRefere
 ])
 assert.deepEqual(withMedia.records.map((item) => item.stagedPath), [text.stagedPath, "/retained/extra.txt"], "media the message carried come back as records")
 assert.equal(attachmentRanges(withMedia.text, withMedia.records).length, 2, "each with a chip")
+// The host keeps a sent file as a copy of its own, so the message's attachment names that copy, not the staged path
+// its item names: it is the same file, by name and type, and comes back once. A second file of that name stays.
+const kept = { type: "attachment" as const, name: text.name, mimeType: text.mimeType, source: { kind: "file" as const, path: `/kept/abc-${text.name}` } }
+const sentOnce = readSent(writeDraft({ draft: `See ${attachmentReference(text)}`, records: [text] }).text)
+assert.deepEqual(sentDraft(sentOnce, [kept]).records.map((item) => item.stagedPath), [text.stagedPath], "a kept copy of an item's file is that item")
+assert.deepEqual(attachmentsBesideItems(sentOnce.items, [kept]), [], "and draws nothing beside it")
+const twin = { ...kept, source: { kind: "file" as const, path: `/kept/def-${text.name}` } }
+assert.deepEqual(attachmentsBesideItems(sentOnce.items, [kept, twin]), [twin], "another file of the same name is its own")
 
 assert.equal(formatBytes(undefined), "Size unknown")
 assert.equal(formatBytes(0), "0 B", "A known empty file remains distinguishable")

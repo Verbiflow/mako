@@ -61,7 +61,7 @@ import { FoldLine } from "./fold-line"
 import { FinReport, ReportBlock, ReportLine } from "./fin-report"
 import { useWakeReports } from "./use-wake-reports"
 import { setTurnFoldOpen, turnFoldKey, useTurnFolds } from "@/state/turn-folds"
-import { readSent } from "@/lib/context/sent"
+import { attachmentsBesideItems, readSent } from "@/lib/context/sent"
 import { sentDraft } from "@/lib/context/draft"
 import { MARKER } from "@/lib/context/wire"
 import type { SentProse } from "@/lib/prompt-markdown"
@@ -762,10 +762,8 @@ function Prompt({ message }: { message: ChatMessage }) {
     () => sent.items.flatMap((item) => (item.kind === "file" && item.file.path && !placed.has(item.n) ? [item] : [])),
     [sent.items, placed]
   )
-  const shownPaths = useMemo(
-    () => new Set(sent.items.flatMap((item) => (item.kind === "file" && item.file.path && placed.has(item.n) ? [item.file.path] : []))),
-    [sent.items, placed]
-  )
+  // A file the words name draws as its chip; a picture, sound or video also draws as itself below.
+  const beside = useMemo(() => new Set(attachmentsBesideItems(sent.items, media)), [sent.items, media])
   const { copied, copy } = useCopy(reused.text, reused.records)
   const note = useContext(PromptNoteContext)
   const { liveId } = useTranscriptSource()
@@ -800,12 +798,7 @@ function Prompt({ message }: { message: ChatMessage }) {
       <div onCopy={event => copyPromptSelection(event, reused.records)} className="max-w-[min(82%,64ch)] bg-raised px-3.5 py-2.5">
         <Prose text={sent.body} sent={prose} className="prompt-prose whitespace-normal" />
         <PlanContextChips plans={reused.plans} />
-        <TranscriptAttachments attachments={media.filter(
-          (block) =>
-            block.source.kind !== "file" ||
-            /^(?:image|audio|video)\//i.test(block.mimeType) ||
-            !shownPaths.has(block.source.path)
-        )} />
+        <TranscriptAttachments attachments={media.filter((block) => beside.has(block) || /^(?:image|audio|video)\//i.test(block.mimeType))} />
         {unplacedFiles.length > 0 ? (
           <div className="mt-2 flex flex-wrap gap-1.5">
             {unplacedFiles.map((item) => (
