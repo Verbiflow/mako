@@ -9,7 +9,7 @@ import { readOnlyCommand } from "../attribution/index.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { CallNotes } from "./call-notes.js"
 import { mcpToolName, routeNativeTool, routeShellCall, scriptFlag, type CallRoute, type CallThread } from "../contracts/native-calls.js"
-import { routeNativeSpawn, type NativeSpawn, type RoutedThread } from "../contracts/native-routing.js"
+import { nativeSpawn, routeNativeSpawn, SpawnArguments, type NativeSpawnTools, type RoutedThread } from "../contracts/native-routing.js"
 
 /** A shell tool's command as one line: argv (`["bash", "-lc", "…"]`) reads as its script. */
 const CommandLine = z.union([
@@ -182,21 +182,17 @@ export interface NamedHookContext {
   holds: Pick<WriteHolds, "beforeWrite">
   /** The words that send a Fin back to report before its turn ends (`Agents.finStop`), or undefined to let it end. */
   finStop?: () => string | undefined
-  /** The Thread as native routing reads it, at each spawn (`routeNativeSpawn`); without it the harness's spawns go. */
-  routing?: () => RoutedThread
+  /**
+   * The Thread as native routing reads it, at each spawn (`routeNativeSpawn`), and the harness's tools that can start
+   * agents, as its `nativeRouting` declares them; without it the harness's spawns go.
+   */
+  routing?: { thread: () => RoutedThread; spawns: NativeSpawnTools }
 }
-
-/**
- * agy's spawn tool, as its hook names it, and Mako's `agents_start` as agy names an MCP tool. `invoke_subagent` holds
- * its turn until the subagent reports (the `subagent` and `subagent-wake` pairs, 1.5.22), so it's an ordinary spawn: an
- * Apex's is refused, an ordinary Thread's goes.
- */
-export const AGY_SPAWN: NativeSpawn = { tool: "invoke_subagent", start: `mcp_${MAKO_THREAD_SERVER}_agents_start` }
 
 /**
  * What a hook that names its event prints, in agy's words, or undefined for nothing, which leaves the call to agy's own
  * permissions and lets its turn end (`{}` would deny the call). Before a call: the routing's refusal as
- * `{decision: "deny", reason}` (an Apex's `invoke_subagent` too, naming `agents_start`), else, for a call that may write, nothing until the turn's checkpoint holds the
+ * `{decision: "deny", reason}` (an Apex's spawn too, naming `agents_start`), else, for a call that may write, nothing until the turn's checkpoint holds the
  * workspace (`heldAnswer`). After a shell or MCP call: its routing note, kept for the model's next request, which
  * PostInvocation adds as a system message. As the main agent's loop ends of itself with nothing running in the
  * background: the Fin's ask to report, `{decision: "continue", reason}`, once a turn (`Agents.finStop`).
@@ -207,10 +203,11 @@ export async function namedHookAnswer(body: JsonValue, context: NamedHookContext
   const agent = `${context.conversation}/${run.conversationId ?? ""}`
   switch (run.hookEventName) {
     case "PreToolUse": {
-      if (run.toolCall?.name === AGY_SPAWN.tool && context.routing) {
-        const route = routeNativeSpawn(context.routing(), AGY_SPAWN)
+      const spawn = context.routing && run.toolCall && nativeSpawn(context.routing.spawns, run.toolCall.name, SpawnArguments.parse(run.toolCall.args))
+      if (spawn && context.routing) {
+        const route = routeNativeSpawn(context.routing.thread(), spawn)
         if (route.kind === "deny") {
-          hostLog("routing", "native spawn denied", { tool: AGY_SPAWN.tool, conversation: context.conversation })
+          hostLog("routing", "native spawn denied", { tool: spawn.tool, conversation: context.conversation, agent: run.conversationId })
           return { decision: "deny", reason: route.message }
         }
       }

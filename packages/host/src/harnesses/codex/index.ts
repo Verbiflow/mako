@@ -68,6 +68,15 @@ export const installCodex: ProviderModule = (host, context) => {
       imageGeneration: { native: native("image generation", "the `image_generation` feature's `imageGeneration` items"), mako: shownAs("The image, in the transcript.") },
       codeMode: { mako: TOOL_ROWS },
     },
+    severalAccounts: {
+      several: { kind: "supported", isolation: { kind: "login-only", via: "A `CODEX_HOME` per account holds its `auth.json` in the file store; every other entry of the person's `~/.codex` is linked, `sessions`, `state_5.sqlite` and the session index among them." } },
+      limits: {
+        refusal: "`usageLimitExceeded` in the turn's error info, its reset from the account's windows.",
+        reading: "`account/rateLimits/read` for each account (5-hour and weekly), amended live by `account/rateLimits/updated`, else ChatGPT's usage endpoint; an API key has no plan to read.",
+        scopes: "The `codex` windows are the account's; any other `limitId` is one model's.",
+        throttle: "Not told apart yet: any 429 reads as the plan's limit.",
+      },
+    },
     unique: [],
     hooks: createCodexHooks(),
     commands: lacks("Codex 0.159 reads no prompt files: ~/.codex/prompts is retired, and its commands are skills, under Skills"),

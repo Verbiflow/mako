@@ -949,9 +949,10 @@ and is offered back ("Back to Claude", `useLimitBack`) under wait or ask. It
 stays if the person moved it since, if the plan it left is at its limit again
 (it waits for that reset), or if the Fin finished (`test-limit-back.ts`). It goes
 on in the same session on another account where its driver declares
-`accountContinuation` `resumes` (Claude; `test-harness-definitions.ts`
-requires every harness to declare it), on a connection's model, or by a
-hand-off to the next harness, each told where it stopped and what moved in
+`accountContinuation` `resumes`, on another account handed the conversation
+where it declares `handoff` (never where `unsupported`;
+`contracts/several-accounts.ts`, `docs/multiple-accounts.md`), on a
+connection's model, or by a hand-off to the next harness, each told where it stopped and what moved in
 its checkout since (`finMovedText`). The logical turn's places, the waits it
 moved for and the host generation taking a move are the store's (`fin_moves`,
 `FinTurn`, cleared when a turn ends without a limit), so a restart never sends
@@ -3592,7 +3593,18 @@ On Claude a background `Agent` (its default: anything but
 `run_in_background: false`) and a `Workflow` are refused on every Thread, not
 only an Apex's, naming `agents_start` and, for an agent, the in-turn form
 (`NativeSpawn.inTurn`); an agent the turn waits for keeps its speed on a
-Thread that isn't an Apex. `npm run test:native-calls` and
+Thread that isn't an Apex. A harness that decides each call declares every
+tool of its that can start an agent once, in its `nativeRouting.spawns`
+(`NativeSpawnTools`: how each call reads, or none for one that starts no
+agent), and its hook reads that table; a tool its vocabulary draws as an agent
+must be in it. agy's are `invoke_subagent`, `swarm` (its `add`; `status`,
+`models`, `model`, `kill` and `title` start none) and `run_workflow` (a Python
+script whose `agent`, `parallel` and `pipeline` start agents; it has no
+`call_tool` on Mako's launch, and the commands it runs reach no hook): an
+Apex's, its subagents', workers' and workflow agents' included, are refused
+with the same work as `agents_start` calls (`NativeSpawn.instead`: a swarm of
+N is N calls in one turn with `touches`), and an ordinary Thread's go, their
+agents in the roster. `npm run test:native-calls` and
 `test:native-routing` hold each rule and each case that must go ahead.
 
 ## Browser and computer control
@@ -4907,8 +4919,11 @@ Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the defau
 open (`prefs.openApexes`, its own per Apex: the chevron, Show Fins / Hide Fins, or ←/→ on the row) its open Fins do,
 those that need the person first (each ask on a line under its name), then at work, then queued and quiet, six at
 most, the rest as "N more", which opens its Overview; with none open, "No open Fins". A finished Fin isn't listed.
-A ring in the trailing slot says its Fins work; their counts are the tip. Wherever it isn't under its project's
-header (Apexes & Threads, Recent, Archived) and the density is Detailed (`prefs.railDensity`), an Apex is two lines:
+One ring, its status dot's, says it or its Fins work, never two side by side (`apexMark`): its own ring while its turn
+runs, the quieter one of a turn done while its Fins run on, and its label and tip say which ("3 Fins working",
+"Working in Mako · 3 Fins working"); a dot asking for the person keeps its fill with their ring beside it. Their counts
+are the tip. Wherever it isn't under its project's header (Apexes & Threads, Recent, Archived) and the density is
+Detailed (`prefs.railDensity`), an Apex is two lines:
 its name with its time, then its project's own square icon and name and, while a Fin asks and the Apex itself isn't at
 work, that ask in the attention hue, else where its Fins stand (`ApexLine`); on one line an asking Apex's dot takes
 the attention hue. The phone's flat lists name the project beside the title. Opening an Apex opens its conversation

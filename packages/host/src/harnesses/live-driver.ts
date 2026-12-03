@@ -28,7 +28,7 @@ import type { InstructionBlock, LayerCapabilities } from "../contracts/mako-laye
 import type { NativeRoutingCapability, RoutedThread } from "../contracts/native-routing.js"
 import type { CallThread } from "../contracts/native-calls.js"
 import type { ModelRouteAdapter } from "./model-routes.js"
-import type { AccountContinuation } from "../contracts/fin-fallback.js"
+import type { AccountContinuation } from "../contracts/several-accounts.js"
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
 import { LaunchEnvironmentCapabilitySchema, NativeIdentityCapabilitySchema, NativeExclusionCapabilitySchema, type LaunchEnvironmentCapability, type NativeIdentityCapability, type NativeExclusionCapability } from "../contracts/execution-context.js"
 import { NativePromptIdentityCapabilitySchema, type NativePromptIdentityCapability } from "../contracts/native-prompt-identity.js"
@@ -713,6 +713,7 @@ function declaredTexts(driver: ProviderLiveDriver): [string, string][] {
   if (steering.kind === "supported") texts.push(["steering's hearing", steering.hears])
   const continuation = driver.accountContinuation
   texts.push(["account continuation", continuation ? continuation.kind === "resumes" ? continuation.via : continuation.reason : ""])
+  if (continuation && continuation.kind !== "unsupported" && continuation.verified !== undefined) texts.push(["account continuation's evidence", continuation.verified])
   const { images, files } = driver.attachments ?? {}
   texts.push(["images", images ? text(images) : ""], ["files", files ? text(files) : ""])
   // A routing control is declared only once it was seen to work: on which build, and how.

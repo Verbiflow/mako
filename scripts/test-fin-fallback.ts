@@ -62,8 +62,9 @@ function harness(name: string, patch: Partial<Harness> = {}): Harness {
   assert.deepEqual(keys({ ...base, from: { ...base.from, model: "gpt-6" } }), ["claude:work", "claude:side", "claude@router", "codex", "opencode"], "a gpt model's family on the connection")
   assert.deepEqual(keys({ ...base, from: { harness: "claude", model: "claude-opus-5-5" } }), ["claude:work", "claude:side", "claude@router", "codex", "opencode"], "the account in use is the active one when none is named")
   assert.deepEqual(keys({ ...base, when: "mid-run" }), keys(base), "mid-run on a harness that resumes under another account: the same order")
-  assert.deepEqual(keys({ ...base, when: "mid-run", continuation: { kind: "new-session", reason: "test" } }), ["claude@router", "codex", "opencode"], "mid-run on one that only starts new sessions: no other account of it")
-  assert.deepEqual(keys({ ...base, when: "mid-run", continuation: undefined }), ["claude@router", "codex", "opencode"], "a harness that declares nothing only starts new sessions")
+  assert.deepEqual(keys({ ...base, when: "mid-run", continuation: { kind: "handoff", reason: "test" } }), keys(base), "mid-run on one that hands the conversation to another account's session: its other accounts all the same")
+  assert.deepEqual(keys({ ...base, when: "mid-run", continuation: undefined }), keys(base), "a harness that declares nothing is handed over too")
+  assert.deepEqual(keys({ ...base, continuation: { kind: "unsupported", reason: "test" } }), ["claude@router", "codex", "opencode"], "a harness with no other account to go to: none of it is offered")
   assert.deepEqual(keys({ ...base, visited: ["claude:work", "codex"] }), ["claude:side", "claude@router", "opencode"], "never back to a place the turn ran on")
   assert.deepEqual(keys({ ...base, harnesses: base.harnesses.map((each) => ({ ...each, fits: each.harness === "claude" })) }), ["claude:work", "claude:side", "claude@router"], "no harness above the Fin's access")
   assert.deepEqual(keys({ ...base, on: false }), ["codex", "opencode"], "switch off at a start: today's next harness alone")
@@ -207,7 +208,7 @@ try {
     const r = await run("mid-run", {
       accounts: held,
       selected: { claude: "personal" },
-      continuation: { codex: { kind: "new-session", reason: "test" } },
+      continuation: { codex: { kind: "handoff", reason: "test" } },
       fin: (turn, end) => {
         if (turn === 1) {
           held.claude[0]!.spentUntil = RESET
@@ -256,14 +257,14 @@ try {
   }
   console.log("mid-run: the same session on the next account, then a hand-off to the next harness, said in its row, transcript and its Apex's digest")
 
-  // A harness that only starts new sessions under another account hands off mid-run instead.
+  // A harness whose session can't go on under another account hands that account the conversation mid-run.
   {
     const held = accounts()
     held.codex.push({ name: "second" })
-    const r = await run("new-session", {
+    const r = await run("handoff", {
       accounts: held,
       selected: { codex: "default" },
-      continuation: { codex: { kind: "new-session", reason: "test" } },
+      continuation: { codex: { kind: "handoff", reason: "test" } },
       start: { harness: "codex" },
       fin: (turn, end) => {
         if (turn === 1) {
@@ -276,10 +277,12 @@ try {
     })
     assert.ok(!("refused" in r))
     await until("its second turn to end", () => r.finTurns().length === 2 && r.world.agents.roster(r.apex.conversation)[0]?.child?.state?.kind === "ended")
-    assert.deepEqual(r.finTurns().map((turn) => turn.harness), ["codex", "claude"], "Codex's other account is skipped mid-run: the next harness")
+    assert.deepEqual(r.finTurns().map((turn) => turn.harness), ["codex", "codex"], "Codex's other account is taken mid-run")
+    const codex = r.world.launches.filter((launch) => launch.harness === "codex")
+    assert.deepEqual(codex.slice(0, 2).map((launch) => [launch.account, launch.resume]), [["default", undefined], ["second", undefined]], "a session of its own on the other account, handed the conversation")
     await r.world.close()
   }
-  console.log("a harness that only starts new sessions: mid-run it hands off to the next harness")
+  console.log("a harness that hands over to another account: mid-run its other account takes the conversation")
 
   // A hand-off with messages queued behind it: the move and its context reach the next harness first, each message once, in order.
   {

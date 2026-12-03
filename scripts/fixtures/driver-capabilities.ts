@@ -38,7 +38,7 @@ export const noCapabilities: Capabilities = {
   sideQuestions: none,
   review: { kind: "mako", reason: FIXTURE },
   layer: quietLayer,
-  accountContinuation: { kind: "new-session", reason: FIXTURE },
+  accountContinuation: { kind: "handoff", reason: FIXTURE },
   attachments: { images: none, files: none },
   startPrefetch: { via: FIXTURE, files: async () => [], run: async () => false },
 }
@@ -57,7 +57,7 @@ export const noAcpCapabilities: Pick<ProviderAcpSource, "resume" | "fork" | "ste
   goals: { kind: "mako", reason: FIXTURE },
   sideQuestions: none,
   review: { kind: "mako", reason: FIXTURE },
-  accountContinuation: { kind: "new-session", reason: FIXTURE },
+  accountContinuation: { kind: "handoff", reason: FIXTURE },
   attachments: { images: none, files: none },
 }
 
