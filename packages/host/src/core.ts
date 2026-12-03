@@ -25,6 +25,7 @@ import type { HostMethods, RoutedCall, startWebHost } from "./transport/index.js
 import type { HostJobs, JobDemand } from "./base/host-jobs.js"
 import type { Foreground } from "./base/foreground.js"
 import { heavy } from "./base/heavy-packages.js"
+import { CommandGroupLedger, endLeftCommandGroups } from "./base/command-groups.js"
 import { stagedAttachmentsFolder } from "./base/host-environment.js"
 import { processKeychain } from "./base/keychain.js"
 import { heldPrintsWriter, redactHeld, VariableValues } from "./base/variable-values.js"
@@ -351,6 +352,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const streams = streamsRoot(records)
   // A turn's checkpoint holds its agent's writes, where the harness waits for Mako before each tool; one for the host.
   const writeHolds = new WriteHolds()
+  // The groups agents' commands lead, kept so the next host ends those an agent left when this one dies (`CommandGroups`).
+  const commandGroups = fixtureDesk ? undefined : new CommandGroupLedger(environment.dataRoot)
   const providerHost = createHarnessHost({
     dataRoot: environment.dataRoot,
     userRoot: environment.userRoot,
@@ -361,6 +364,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     work: shell.work,
     streams,
     writeHolds,
+    ...commandGroups && { commandGroups },
   })
   const unknown = new NativeUnknown(logsRoot(environment.dataRoot))
   const mismatches = new StreamMismatches(logsRoot(environment.dataRoot), streams)
@@ -547,6 +551,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     hostWarn("children", "reap failed", { error: error instanceof Error ? error.message : String(error) })
   })
   trace("earlier agents reaped")
+  if (commandGroups) endLeftCommandGroups(commandGroups, shell.jobs)
   const threads = openThreads({
     environment,
     readOnly: fixtureDesk,

@@ -40,7 +40,7 @@ import { adapters } from "./heavy.js"
 
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { closeProviderProcess, endProviderProcess, providerProcessGone, spawnProviderProcess } from "./provider-process.js"
-import { CommandGroups } from "../base/command-groups.js"
+import { CommandGroups, type CommandGroupLedger } from "../base/command-groups.js"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { acpPromptBlocks, stagedReadOption } from "./acp-prompt.js"
@@ -329,6 +329,8 @@ export interface AcpEngineDependencies {
   streams?: string
   /** Where calls that may write wait for their turn's checkpoint (`HarnessContext.writeHolds`). */
   writeHolds?: WriteHolds
+  /** Where the groups an agent's commands lead are kept for the next host (`HarnessContext.commandGroups`). */
+  commandGroups?: CommandGroupLedger
   /** Hears, once a session's agent answered `initialize`, whether its system prompt holds Mako's blocks (`ProviderAcpSource.systemPrompt`). */
   instructionsHeld?(conversationId: string, held: boolean): void
 }
@@ -501,7 +503,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       pendingPermissions: new Map(),
       stalls: 0,
       openCalls: new Set(),
-      ...source.commandGroups && child.pid && { commandGroups: { groups: new CommandGroups(child.pid), commands: new Set<string>() } },
+      ...source.commandGroups && child.pid && { commandGroups: { groups: new CommandGroups(child.pid, { ...dependencies.commandGroups && { ledger: dependencies.commandGroups } }), commands: new Set<string>() } },
       workingAgents: new Set(),
       waitingSteers: [],
       usage: new SessionUsage(),

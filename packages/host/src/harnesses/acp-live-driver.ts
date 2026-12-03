@@ -23,7 +23,7 @@ export const ACP_NATIVE_IDENTITY = {
 export function createAcpLiveDriver(
   source: ProviderAcpSource,
   host: Pick<ProviderHost, "discovery" | "mcpSources">,
-  context: Pick<HarnessContext, "dataRoot" | "userRoot" | "appRoot" | "streams" | "writeHolds">
+  context: Pick<HarnessContext, "dataRoot" | "userRoot" | "appRoot" | "streams" | "writeHolds" | "commandGroups">
 ): ProviderLiveDriver {
   let loading: Promise<AcpEngine> | undefined
   /** The conversations whose session took Mako's blocks into the agent's system prompt (`ProviderAcpSource.systemPrompt`). */
@@ -37,6 +37,7 @@ export function createAcpLiveDriver(
     attachments: stagedAttachmentsFolder(context.userRoot),
     streams: context.streams,
     ...context.writeHolds && { writeHolds: context.writeHolds },
+    ...source.commandGroups && context.commandGroups && { commandGroups: context.commandGroups },
     ...source.systemPrompt && { instructionsHeld: (conversationId: string, holds: boolean) => void (holds ? held.add(conversationId) : held.delete(conversationId)) },
   })))
   // Observers are pure until a session feeds them, so one made here only reads what it can do.
