@@ -9,7 +9,7 @@ import { getMako } from "@/lib/bridge"
 import { foldRowSession, type FoldRow } from "@/lib/thread-fold"
 import { acp, acpStore, activeAcp, useAcp, type AcpState, type StartFirst } from "@/state/acp"
 import { sameAcpPresence, selectAcpPresence, type AcpPresence } from "@/state/acp-presence"
-import { descriptorFor } from "@/state/descriptors"
+import { currentDescriptor, sayUnavailable } from "@/state/new-thread-start"
 import { prefsStore } from "@/state/prefs"
 import { shallowEqual } from "@/state/store"
 import { tabsStore } from "@/state/tabs"
@@ -446,8 +446,11 @@ export async function startInThread(
   harness: string,
   first: { prompt: string; attachments: PromptAttachment[] } | StartFirst
 ): Promise<boolean> {
-  if (descriptorFor(threadsStore.get(), harness)?.live !== true)
-    throw new Error(`${harnessLabel(harness)} can't start a session inside a Thread. Pick another agent; your message is kept.`)
+  // What the host says now, not what this window heard when it opened (`currentDescriptor`).
+  if ((await currentDescriptor(harness))?.live !== true) {
+    sayUnavailable(harness)
+    return false
+  }
   const session = draft.session ?? (await getMako().threadCreateSession(draft.id, draft.thread)).session
   const placed = { ...draft, session, harness }
   putSessionDraft(placed, false)

@@ -1978,19 +1978,6 @@ const inputs = {
   "mako:harness-order": () => z.tuple([z.array(z.string())]),
   "mako:harness-order-saved": () => z.tuple([]),
   "mako:harness-profiles": () => z.tuple([z.boolean().optional()]),
-  "mako:harness-start": () =>
-    z.tuple([
-      z.string(),
-      z.string(),
-      z
-        .object({
-          model: z.string().optional(),
-          options: z
-            .record(z.string(), z.union([z.boolean(), z.string()]))
-            .optional(),
-        })
-        .optional(),
-    ]),
   "mako:harness-tuning": () =>
     z.tuple([z.string(), z.string().optional(), z.boolean().optional()]),
   "mako:harness-update": () => z.tuple([z.string()]),
@@ -4412,7 +4399,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:harness-order", "git"],
   ["mako:harness-order-saved", "git"],
   ["mako:harness-profiles", "harnesses"],
-  ["mako:harness-start", "conversations"],
   ["mako:harness-tuning", "harnesses"],
   ["mako:harness-update", "harnesses"],
   ["mako:harness-updates", "harnesses"],
