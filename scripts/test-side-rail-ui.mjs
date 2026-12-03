@@ -8,9 +8,9 @@ import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
  * The right rail and the tab model on the mock bridge's Apex (`?mock&app=apex`), the web desk and the phone. The rail
- * is one bar of tabs on the left rail's tone, a tab a surface in a fixed order, its icon and name (the names going as
- * it narrows, the open tab's last), counts after them, needs-you in the attention hue, arrows
- * between tabs, Agents offered only with someone to show; Changes counts its lines in its own header, beside the
+ * is one bar of tabs on the left rail's tone, a tab a surface in a fixed order: its icon, and only the open tab its name
+ * (gone first as the bar narrows, then the counts), counts after them, needs-you in the attention hue, a switch that
+ * keeps the bar still, arrows between tabs, Agents offered only with someone to show; Changes counts its lines in its own header, beside the
  * branch chip that opens push and history. Changes is a list and a diff opens as
  * a tab; a Fin has no tab until it's opened, then one, and giving it up leaves none. In a laptop's browser the rail is
  * Changes and Files the same way, past the shell's gutter with no line, and the phone draws no chip per Fin.
@@ -106,6 +106,8 @@ async function check() {
     assert.deepEqual(fit.clipped, [], `${label}: no tab clipped (${JSON.stringify(fit)})`)
     return fit
   }
+  // The tabs that show their name on screen: only ever the open one.
+  const namedTabs = () => evaluate("[...document.querySelectorAll('[data-side-rail] [role=tab]')].filter((tab) => tab.querySelector('[data-tab-name]')).map((tab) => tab.dataset.surfaceId)")
   const rowIds = () => evaluate("[...document.querySelectorAll('[data-side-rail] [data-surface-id]')].map((row) => row.dataset.surfaceId)")
   const selectedRow = () => evaluate("document.querySelector('[data-side-rail] [aria-selected=true]')?.dataset.surfaceId")
 
@@ -132,7 +134,7 @@ async function check() {
   await until("document.querySelector('[data-side-rail] [aria-selected=true]')?.dataset.surfaceId === 'changes'", "Changes from its row")
   assert.equal(await selectedRow(), "changes", "the rail on Changes once it's picked")
 
-  // Tabs: one 40px bar of 28px tabs, a 16px icon each and the open tab's name; the open one on the selected fill, the rest muted.
+  // Tabs: one 40px bar of 28px tabs, a 16px icon each and only the open tab's name; the open one on the selected fill, the rest muted.
   // Read once the bar's transitions have finished: five runners read Changes' background as `oklab(0 0 0 / 0)`, the
   // first step of a colour easing from transparent, right as it opened. A failure says what was running as it was read.
   const tabs = await evaluate(`(async () => {
@@ -156,6 +158,8 @@ async function check() {
   assert.equal(tabs.files.icons, 1, "Files leads with its icon")
   assert.equal(tabs.changes.icon, 16, "a 16px icon")
   assert.equal(await evaluate("document.querySelector('[data-side-rail] [data-surface-id=changes] [data-tab-name]')?.textContent"), "Changes", "the open tab says its name")
+  assert.deepEqual(await namedTabs(), ["changes"], "and no other tab says its")
+  assert.equal(tabs.files.words, "", "Files is its icon alone")
   assert.equal(tabs.changes.top, tabs.files.top, "on one line")
   assert.equal(tabs.changes.background, tabs.raised, `the open tab on the selected fill (${tabs.easing} transitions running as it was read, its background then ${tabs.caught})`)
   assert.equal(tabs.files.color, tabs.muted, "the others muted")
@@ -195,8 +199,8 @@ async function check() {
   await capture("desk-tab-tooltip.png")
   await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 4, y: 450 })
 
-  // Names go as the bar narrows, all but the open tab's, then that one, then the counts; measured from its width, and the
-  // bar never scrolls or clips.
+  // Only the open tab's name shows, at any width; as the bar narrows it goes, then the counts; measured from the bar's
+  // width, and the bar never scrolls or clips.
   const companion = "document.querySelector('.companion-panel')"
   const widen = async (width) => {
     await evaluate(`${companion}.style.width = '${width}px'; true`)
@@ -207,13 +211,52 @@ async function check() {
   for (const width of [720, 420, 340]) {
     await widen(width)
     fitAt[width] = (await assertFits(`the panel at ${width}`)).fit
-    if (fitAt[width] === "words" || fitAt[width] === "count") assert.equal(await evaluate("document.querySelector('[data-surface-id=agents] [data-tab-reading]')?.textContent"), "2", "needs you is its count after the name")
-    const names = await evaluate("[...document.querySelectorAll('[data-side-rail] [role=tab]')].map((tab) => Boolean(tab.querySelector('[data-tab-name]')))")
-    if (fitAt[width] === "words") assert.ok(names.every(Boolean), `every tab named at ${width}`)
-    if (fitAt[width] === "count") assert.deepEqual(names, await evaluate("[...document.querySelectorAll('[data-side-rail] [role=tab]')].map((tab) => tab.getAttribute('aria-selected') === 'true')"), `the open tab's name alone at ${width}`)
+    if (fitAt[width] !== "tight") assert.equal(await evaluate("document.querySelector('[data-surface-id=agents] [data-tab-reading]')?.textContent"), "2", `needs you is its count after the icon at ${width}`)
+    assert.deepEqual(await namedTabs(), fitAt[width] === "named" ? [await selectedRow()] : [], `the open tab's name alone at ${width}, never another's`)
     await capture(`desk-tabs-${width}.png`)
   }
-  assert.equal(fitAt[720], "words", "a wide panel shows every count")
+  assert.equal(fitAt[720], "named", "a wide panel shows the open tab's name and every count")
+  assert.equal(fitAt[420], "named", "so does the panel at its usual width")
+
+  // Switching keeps the bar still: the name goes with the open tab, every other tab keeps its width and the same room
+  // either side, and the tabs the name moves glide to their places rather than jump. Read once the glides have ended.
+  await widen(420)
+  const bar = () => evaluate(`(async () => {
+    const bar = document.querySelector('[data-side-rail]')
+    await Promise.all(bar.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)))
+    const tabs = [...bar.querySelectorAll('[role=tab]')]
+    const rects = tabs.map((tab) => tab.getBoundingClientRect())
+    const round = (value) => Math.round(value * 10) / 10
+    return {
+      open: bar.querySelector('[aria-selected=true]').dataset.surfaceId,
+      widths: Object.fromEntries(tabs.map((tab, index) => [tab.dataset.surfaceId, round(rects[index].width)])),
+      gaps: rects.slice(1).map((rect, index) => round(rect.left - rects[index].right)),
+      named: tabs.filter((tab) => tab.querySelector('[data-tab-name]')).map((tab) => tab.dataset.surfaceId),
+    }
+  })()`)
+  const closedWidth = {}
+  const holds = (state, label) => {
+    assert.deepEqual(state.named, [state.open], `${label}: the open tab's name alone`)
+    assert.ok(state.gaps.every((gap) => gap === state.gaps[0]), `${label}: the same room between every tab (${state.gaps})`)
+    for (const [id, width] of Object.entries(state.widths)) {
+      if (id === state.open) continue
+      closedWidth[id] ??= width
+      assert.equal(width, closedWidth[id], `${label}: ${id} keeps its width while closed`)
+    }
+  }
+  holds(await bar(), "Changes open")
+  for (const id of ["agents", "files", "setup", "control", "changes"]) {
+    const glided = await evaluate(`(async () => {
+      document.querySelector('[data-side-rail] [data-surface-id=${id}]').click()
+      await new Promise((done) => requestAnimationFrame(done))
+      return document.querySelector('[data-side-rail]').getAnimations({ subtree: true }).some((animation) => animation.id === 'tab-glide')
+    })()`)
+    await until(`document.querySelector('[data-side-rail] [aria-selected=true]')?.dataset.surfaceId === '${id}'`, `${id} from its tab`)
+    assert.equal(glided, true, `opening ${id} glides the tabs rather than jumping them`)
+    holds(await bar(), `${id} open`)
+  }
+  await capture("desk-tabs-switched.png")
+
   assert.equal(await evaluate("document.querySelector('[data-surface-id=agents]').getAttribute('aria-label')"), "Overview, 2 need you", "the count's words in the tab's name")
   // Every reading at once (a live control too), at the narrowest: still no scroll and no clip.
   await evaluate("import('/src/state/control-preview.ts').then(({ controlPreviewStore }) => import('/src/state/acp.ts').then(({ acpStore, activeLiveAcp }) => { const key = activeLiveAcp(acpStore.get())?.key; controlPreviewStore.set({ activities: { ...controlPreviewStore.get().activities, [key]: { kind: 'browser', at: Date.now() } } }); return true }))")
