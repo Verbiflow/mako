@@ -87,8 +87,6 @@ export interface UsageWindow {
    * Claude's weekly Opus cap, "Auto" for Cursor's Auto-model share.
    */
   scope?: string
-  /** Spent, and the account pays for extra usage past it now, as the harness's own stream said (Claude's `isUsingOverage`). */
-  overage?: true
 }
 
 /** Money or credits an account can spend past its windows. */

@@ -485,9 +485,6 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed", rateLimitType: "seve
   { usedPercent: 81.5, windowMinutes: 10_080, resetsAt: 1_900_000_000_000, scope: "Opus" })
 assert.equal(claudeRateLimitWindow({ status: "allowed", rateLimitType: "overage", utilization: 0.5 }), null)
 assert.equal(claudeRateLimitWindow({ status: "allowed", rateLimitType: "five_hour" }), null)
-// Past its five-hour window on extra usage: the window is spent and the account is billing extra, whatever fraction the event gave.
-assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitType: "five_hour", isUsingOverage: true, resetsAt: 1_900_000_000 }),
-  { usedPercent: 100, windowMinutes: 300, resetsAt: 1_900_000_000_000, overage: true })
 
 // A reading stops being true at its soonest reset; a live update amends only the windows it names.
 {
@@ -621,10 +618,6 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
   assert.equal(limitOffer("codex", [{ name: "a", active: true, usage: ok(95) }, { name: "b", usage: { status: "error" } }], now)?.to, undefined, "an unread account may be as spent")
   assert.equal(limitOffer("codex", [{ name: "a", active: true, usage: ok(10) }, { name: "b", usage: ok(5) }], now, true)?.because, "refused", "a refused turn offers whatever the reading says")
   assert.equal(limitOffer("codex", [{ name: "a", active: true, usage: ok(95, [{ ...window(95), resetsAt: now - 1 }]) }, { name: "b", usage: ok(5) }], now), null, "a window past its reset has emptied")
-  // Claude billing extra usage past a spent window: the offer says so, and names the account with room.
-  const extra = limitOffer("claude", [{ name: "personal", active: true, usage: ok(100, [{ ...window(100), overage: true }]) }, { name: "work", usage: ok(20) }], now)
-  assert.equal(extra?.because, "overage", "an account on extra usage offers the one with room")
-  assert.equal(extra?.to?.name, "work")
 
   const capability = providerHost.accountCapabilities.get("devin")!
   const listed: HarnessAccount[] = [{ harness: "devin", name: "default", dir: "", active: true, source: "cli" }]

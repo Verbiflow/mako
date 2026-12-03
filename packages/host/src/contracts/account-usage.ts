@@ -142,7 +142,7 @@ export const LIMIT_HEADROOM_PERCENT = 70
  */
 export interface AccountLimitOffer {
   harness: string
-  because: "near-limit" | "refused" | "overage"
+  because: "near-limit" | "refused"
   from: { name: string; email?: string; window?: UsageWindow }
   /** Absent near a limit with no account to offer: a warning before it, so the limit is no surprise. */
   to?: { name: string; email?: string; window?: UsageWindow }
@@ -179,5 +179,5 @@ export function limitOffer(
     ...account.email !== undefined && { email: account.email },
     ...window && { window },
   })
-  return { harness, because: refused ? "refused" : window?.overage ? "overage" : "near-limit", from: side(active, window), ...(best && { to: side(best.account, best.window) }) }
+  return { harness, because: refused ? "refused" : "near-limit", from: side(active, window), ...(best && { to: side(best.account, best.window) }) }
 }
