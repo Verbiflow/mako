@@ -260,10 +260,12 @@ export class RuntimeUpdates {
       args: [source.provider, offer.version],
       summary: `Downloads Mako's own copy of ${label} ${offer.version} (${megabytes} MB) and checks it. Installs of your own stay as they are.`,
     }
-    const own = (env: NodeJS.ProcessEnv) => source.binary({ ...env, [HARNESS_BUILDS_VARIABLE]: "none" })
-    const installations: RuntimeUpdateSource[] = source.installations?.length
-      ? source.installations.map((installation) => ({ ...installation, theirs: true }))
-      : [{ id: "own", label: `Your ${label}`, binary: own, theirs: true, npmPackage: source.npmPackage, native: source.native, homebrew: source.homebrew, managedBy: source.managedBy }]
+    // Each read where the harness looks when Mako runs no copy of it: the person's own installs.
+    const theirs = (binary: RuntimeUpdateSource["binary"]) => (env: NodeJS.ProcessEnv) => binary({ ...env, [HARNESS_BUILDS_VARIABLE]: "none" })
+    const installations: RuntimeUpdateSource[] = [
+      { id: "own", label: `Your ${label}`, binary: theirs(source.binary), theirs: true, npmPackage: source.npmPackage, native: source.native, homebrew: source.homebrew, managedBy: source.managedBy },
+      ...(source.installations ?? []).map((installation) => ({ ...installation, binary: theirs(installation.binary), theirs: true as const })),
+    ]
     return {
       provider: source.provider,
       ...source.id !== undefined && { id: source.id },

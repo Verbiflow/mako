@@ -41,11 +41,13 @@ export interface PinnedBuildSource {
   environment?: Record<string, string>
 }
 
+const NpmVersionSchema = z.object({ dist: z.object({ tarball: z.url(), integrity: z.string().optional() }) })
+
 /** npm's tarball of `name@version`, as the registry names it: what a per-platform package is fetched from. */
 export async function npmTarball(name: string, version: string, signal: AbortSignal): Promise<{ url: string; integrity?: string }> {
   const response = await fetch(`https://registry.npmjs.org/${name.replace("/", "%2f")}/${encodeURIComponent(version)}`, { signal })
   if (!response.ok) throw new Error(`npm has no ${name}@${version} (${response.status})`)
-  const { dist } = z.object({ dist: z.object({ tarball: z.url(), integrity: z.string().optional() }) }).parse(await response.json())
+  const { dist } = NpmVersionSchema.parse(await response.json())
   return { url: dist.tarball, ...dist.integrity && { integrity: dist.integrity } }
 }
 

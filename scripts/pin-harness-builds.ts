@@ -88,13 +88,15 @@ async function pin(source: (typeof pinned)[number]): Promise<PinnedBuild> {
   return { version, targets: Object.fromEntries(BUILD_TARGETS.flatMap((target) => (targets[target] ? [[target, targets[target]]] : []))) }
 }
 
+const NpmIntegritySchema = z.object({ dist: z.object({ integrity: z.string().optional() }) })
+
 /** npm's integrity for a tarball, read from the version's metadata the tarball URL names. */
 async function integrity(url: string): Promise<string | undefined> {
   const match = /^https:\/\/registry\.npmjs\.org\/((?:@[^/]+\/)?[^/]+)\/-\/[^/]+?-(\d[^/]*)\.tgz$/.exec(url)
   if (!match) return undefined
   const response = await fetch(`https://registry.npmjs.org/${match[1]!.replace("/", "%2f")}/${match[2]}`)
   if (!response.ok) return undefined
-  return z.object({ dist: z.object({ integrity: z.string().optional() }) }).parse(await response.json()).dist.integrity
+  return NpmIntegritySchema.parse(await response.json()).dist.integrity
 }
 
 const builds: HarnessBuilds = { format: 1, builds: { ...HARNESS_BUILDS.builds } }

@@ -1,3 +1,4 @@
+import { pinnedExecutable } from "../pinned-builds.js"
 import { openCodePinnedBuild } from "./pinned-build.js"
 import { closeSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
@@ -32,6 +33,9 @@ export function openCodeUpdateBinary(
       : name === "opencode2"
         ? env.OPENCODE2_BIN_PATH
         : undefined
+  // In a host, Mako's own copy, and only it, unless a path is set (`docs/pinned-harness-builds.md`).
+  const pinned = override ? undefined : pinnedExecutable("opencode", env)
+  if (pinned !== undefined) return name === "opencode" ? pinned : null
   const binary = resolveExecutable(override ?? name, env)
   return binary ? openCodeBinaryTarget(binary) : null
 }
