@@ -128,8 +128,14 @@ async function check() {
     return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
   })()`)
   await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: row.x, y: row.y })
-  await until(`(() => { const b = document.querySelector('button[aria-label="Comment on this line"]'); if (!b) return false; const r = b.getBoundingClientRect(); return Math.abs(r.y + r.height / 2 - ${row.y}) < 8 })()`, "the gutter's control on the hovered line")
-  const gutter = await evaluate("(() => { const r = document.querySelector('button[aria-label=\"Comment on this line\"]').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()")
+  // The control is in the light DOM or the diff's shadow root, whichever slot the renderer gave it: the one on that line.
+  const onLine = `(() => {
+    const roots = [document, ...[...document.querySelectorAll('diffs-container')].map((node) => node.shadowRoot).filter(Boolean)]
+    const near = roots.flatMap((root) => [...root.querySelectorAll('button[aria-label="Comment on this line"]')]).map((b) => b.getBoundingClientRect()).find((r) => r.height > 0 && Math.abs(r.y + r.height / 2 - ${row.y}) < 8)
+    return near ? { x: Math.round(near.x + near.width / 2), y: Math.round(near.y + near.height / 2) } : null
+  })()`
+  await until(`Boolean(${onLine})`, "the gutter's control on the hovered line")
+  const gutter = await evaluate(onLine)
   await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: gutter.x, y: gutter.y })
   for (const type of ["mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type, x: gutter.x, y: gutter.y, button: "left", clickCount: 1 })
   await until("Boolean(document.querySelector('textarea[placeholder=\"What is wrong with this line?\"]'))", "the note's field")
