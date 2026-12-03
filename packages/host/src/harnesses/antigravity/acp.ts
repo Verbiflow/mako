@@ -8,12 +8,17 @@ import { antigravityCompaction } from "./compaction.js"
 import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
 import { agyLastStep, agyStepFailure } from "./store-steps.js"
+import { agyHoldsWrites, prepareAgyHooks, routeAgyCalls } from "./hooks.js"
+import { onWindows } from "../../base/platform.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import type { ProviderAcpSource } from "../acp-source.js"
 import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
 
 /** What picks Antigravity's account and its store: decided with the launch, never by a Thread's Setup values. */
 export const AGY_ACCOUNT_VARIABLES = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_HOME", "MAKO_AGY_DATA_DIRECTORY"] as const
+
+/** How Mako's hooks for agy were proven (`agyHooks`). */
+const AGY_HOOKS_VERIFIED = { version: "1.5.22", how: "`npm run harness:layer -- antigravity` on 1.5.22 and 1.5.15, 2026-12-02: a routed shell call was refused with Mako's words, its routing note reached the next request, a writing call waited for the turn's checkpoint and ran once it let go, and a Fin's turn with no report was sent back once; its hook events probed in a scratch home" }
 
 export function agyArgs(env?: NodeJS.ProcessEnv): string[] {
   return ["acp", "--process-per-session", ...(env?.GEMINI_API_KEY ? ["--app-data-dir", agyDataDirectory(env)] : [])]
@@ -50,6 +55,11 @@ export const antigravityAcp: ProviderAcpSource = {
   nativePromptIdentity: NO_NATIVE_PROMPT_IDENTITY,
   resume: antigravityResume,
   fork: { kind: "transcript", via: "Mako starts a fresh Antigravity session with the retained turns." },
+  hookWrites: {
+    via: "The PreToolUse command hook of Mako's `hooks.json` for every tool of agy's that may write (its shell, file writes, background tasks, timers, workflows, subagents) and every MCP tool, posting to the conversation server, which answers once the turn's checkpoint holds the workspace; agy runs no tool before its hooks exit. Only on a launch that routes calls, off Windows, and where no hook, plugin or process MCP server of the person's runs beside it.",
+    // A slash command runs agy's own code as it's submitted (a workflow, `/compact`), which no hook shows: it waits for the checkpoint.
+    submitRuns: (text) => /^\s*\//.test(text),
+  },
   questions: { kind: "request", via: "`ask_question` asks through ACP `elicitation/create`, a form with each question's options (agy 1.5.22, the question pair)." },
   attachments: { images: acpInlineImages("agy 1.5.22 takes the block and keeps its own copy of the image with the conversation (the `image-prompt` pair)."), files: ACP_FILE_LINKS },
   approvalEvidence: { kind: "submission-only", reason: "The ACP client submits the selected option." },
@@ -75,9 +85,9 @@ export const antigravityAcp: ProviderAcpSource = {
     toolServing: { kind: "native", via: "http-mcp", how: "HTTP MCP servers on each ACP session request, the grant as a bearer header; agy names a server's tools `mcp_<server>_<tool>`", inUse: true, verified: { version: "1.5.22", how: "`npm run harness:layer`, 2026-12-02: its model was offered both servers' tools and its call reached Mako's server" } },
     environment: { kind: "native", via: "process-env", how: "the `agy acp` process's environment, which its per-session workers and their commands inherit", inUse: true },
     removal: { kind: "fallback", via: "words", loses: "Native tools stay available." },
-    interception: { kind: "fallback", via: "words", loses: "The agent decides which tool to call." },
+    interception: { kind: "native", via: "pre-tool-hook", how: "the PreToolUse command hook of Mako's `hooks.json`, posting each shell, MCP and other writing call to Mako: a refusal is the call's error; a note goes to the model's next request through PostInvocation", inUse: true, verified: AGY_HOOKS_VERIFIED },
     subagents: { kind: "fallback", via: "words", loses: "Native subagents choose whether to follow the delegation instructions." },
-    hooks: { kind: "absent", reason: "Mako installs no Antigravity hooks." },
+    hooks: { kind: "native", via: "config-hooks", how: "`.agents/hooks.json` in a folder of Mako's that each launch routing calls adds as a workspace (`--add-dir`), beside the person's own hooks, posting to Mako where the launch's environment says: calls before and after they run, each model request, and the end of the agent's loop (a Fin's ask to report)", inUse: true, verified: AGY_HOOKS_VERIFIED },
     personSetup: "kept",
     serverInstructions: { kind: "unread", reason: "agy lists each MCP server's tools in its system prompt and writes the server's instructions to `<appDataDir>/mcp/<server>/instructions.md`, which its model reads only if it chooses: none of them were in the model's request on 1.5.19 and 1.5.22 (`npm run harness:layer -- antigravity`, 2026-12-02)" },
   },
@@ -117,9 +127,14 @@ export const antigravityAcp: ProviderAcpSource = {
   mirroredUpdateFields: ["args"],
   nativeModes: [{ id: "default", name: "Default" }, { id: "accept-edits", name: "Accept edits" }, { id: "plan", name: "Plan" }],
   available: () => Boolean(agyExecutable()),
-  async launch({ env }) {
+  async launch({ env, routesCalls, dataRoot }) {
     const command = agyExecutable(env)
-    return command ? { command, args: agyArgs(env), configureEnvironment() {}, accountVariables: AGY_ACCOUNT_VARIABLES,
-      ...env?.GEMINI_API_KEY && { authenticateWith: "gemini-api-key" } } : null
+    if (!command) return null
+    // Mako's hooks, on a launch that routes calls (`agyHooks`). Not on Windows: agy runs a hook through `cmd /c`, and
+    // denies the call whose hook fails.
+    const hooks = routesCalls && dataRoot && !onWindows() ? await prepareAgyHooks(dataRoot) : undefined
+    return { command, args: [...agyArgs(env), ...hooks ? ["--add-dir", hooks] : []], configureEnvironment() {}, accountVariables: AGY_ACCOUNT_VARIABLES,
+      ...env?.GEMINI_API_KEY && { authenticateWith: "gemini-api-key" },
+      ...hooks && { holdsWrites: agyHoldsWrites, async prepareMcp(servers, launchEnv) { routeAgyCalls(servers, launchEnv); return async () => {} } } }
   },
 }

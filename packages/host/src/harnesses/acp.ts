@@ -295,6 +295,8 @@ export interface AcpEngineDependencies {
   appRoot: string
   /** Where a launch keeps the native approvals it observed. */
   approvalRoot: string
+  /** Mako's data folder (`HarnessContext.dataRoot`), for a launch that keeps files of Mako's own there. */
+  dataRoot?: string
   /** Where streams go (`HarnessContext.streams`); without it none are written. */
   streams?: string
   /** Where calls that may write wait for their turn's checkpoint (`HarnessContext.writeHolds`). */
@@ -378,6 +380,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const launchOptions: AcpLaunchOptions = {
       cwd: workingDir,
       appPath: dependencies.appRoot,
+      ...dependencies.dataRoot && { dataRoot: dependencies.dataRoot },
       execPath: process.execPath,
       resume: options.resume,
       nativePath: options.threadPath,

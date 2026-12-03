@@ -18,6 +18,7 @@ import "./lib/scratch-git.mjs"
 // tools only when its model asks (`mcp_list_tools`), so its proof is the call. Cursor's model sits behind Cursor's
 // service, so it has no sealed run here.
 import assert from "node:assert/strict"
+import { z } from "zod"
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
@@ -27,6 +28,11 @@ import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
 import { MAKO_SERVER_INSTRUCTIONS } from "@mako/host/contracts/primer"
 import { launchBlocks, type ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
+import { namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { CallNotes } from "@mako/host/harnesses/call-notes"
+import { WriteHolds } from "@mako/host/harnesses/write-holds"
+import { installAntigravity } from "@mako/host/harnesses/antigravity/index"
+import type { CallThread } from "@mako/host/contracts/native-calls"
 import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/thread-environments"
 import { admitted } from "./fixtures/admitted-start.ts"
 import { sealedDrivers } from "./fixtures/sealed-drivers.ts"
@@ -42,6 +48,20 @@ const named = args.filter((arg, index) => !arg.startsWith("--") && (evidenceAt =
 const HARNESSES = ["claude", "codex", "grok", "opencode", "antigravity", "devin"] as const
 const harnesses = named.length ? named : [...HARNESSES]
 
+/** Harnesses whose hooks post to the conversation server, and the calls that show each hook: a refusal, a note, a held write. */
+const HOOKED = new Map<string, { denied: NonNullable<ScriptedReply["call"]>; noted: NonNullable<ScriptedReply["call"]> }>([
+  ["antigravity", {
+    denied: { id: "call_denied", name: "run_command", arguments: { CommandLine: "gh pr merge 1 --squash", WaitMsBeforeAsync: 5000, toolSummary: "Merge" } },
+    noted: { id: "call_noted", name: "run_command", arguments: { CommandLine: "lsof -i :3999", WaitMsBeforeAsync: 5000, toolSummary: "Port" } },
+  }],
+])
+/** The routing's refusal of the merge and its note on the port, as agy hands them to the model; the Fin's ask. */
+const DENIED = "denied by pre-tool hook: Call pull_request_merge instead"
+const NOTED = /injected by a PostInvocation hook:\\n[^"]*port_holder\(\{\\"port\\":3999\}\)/
+const FIN_ASK = "Mako's layer proof: report with agents_report before you end."
+/** How long the writing call must stay unrun while its turn's checkpoint is held. */
+const HELD_FOR_MS = 2_000
+
 const PROBE = "layer_probe"
 const PROBE_REPLY = "Mako's probe answered."
 const ENV_FILE = "layer-env.txt"
@@ -54,8 +74,24 @@ function plainRun(text: string): string {
   return run.trim().slice(0, 60)
 }
 
+/** What each of Mako's hooks did, on a harness whose hooks post to the conversation server. */
+interface Hooked {
+  /** The routed call's refusal reached the model as the call's result. */
+  denied: boolean
+  /** The routing note after a call reached the model's next request. */
+  noted: boolean
+  /** How long the writing call stayed unrun while the turn's checkpoint was held, and whether it ran once let go. */
+  heldMs: number
+  ranAfter: boolean
+  /** The Fin's ask to report reached the model as its loop ended, once. */
+  asked: number
+  /** What the gate heard, by event and tool. */
+  heard: string[]
+}
+
 interface Run {
   harness: string
+  hooks?: Hooked
   /** The model's first conversation request, whole, as text. */
   first?: string
   probeCalled: number
@@ -97,26 +133,49 @@ function probeSteps(harness: string): NonNullable<ScriptedReply["call"]>[] {
 }
 
 let probeCalls = 0
+/** What the gate logs of a hook's run: its event, and its tool and command. */
+const HookHeard = z.object({ hookEventName: z.string(), toolCall: z.object({ name: z.string(), args: z.object({ CommandLine: z.string().optional() }).loose().optional() }).optional() })
+// The host's gate (`core.ts`): a hook's call routed for the Thread, a write held for its turn's checkpoint, a Fin's stop ask.
+const holds = new WriteHolds()
+const callNotes = new CallNotes()
+const pendingNotes = new PendingNotes()
+const gateHeard: string[] = []
+let gateThread: CallThread = { recipe: { kind: "none" } }
+let finStop: () => string | undefined = () => undefined
 const tools = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [(server) => {
   server.registerTool(PROBE, { description: "Mako's layer probe: answers that Mako's tools reached the agent.", inputSchema: {} }, async () => {
     probeCalls += 1
     return { content: [{ type: "text", text: PROBE_REPLY }] }
   })
-}])
+}], async (conversation, event, body, binding) => {
+  if (event !== "hook") return {}
+  const run = HookHeard.safeParse(body).data
+  gateHeard.push(`${run?.hookEventName}${run?.toolCall ? `:${run.toolCall.name}${run.toolCall.args?.CommandLine ? ` ${run.toolCall.args.CommandLine}` : ""}` : ""}`)
+  return namedHookAnswer(body, { thread: gateThread, conversation, binding, notes: callNotes, pending: pendingNotes, holds, finStop })
+})
 
 const drivers = sealedDrivers()
+// Hooked harnesses' drivers as the host gives them write holds.
+const hookedDrivers = sealedDrivers([installAntigravity], { writeHolds: holds })
 const runs: Run[] = []
 
 async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandbox): Promise<Run> {
   const run: Run = { harness, probeCalled: 0, env: {}, failures: [] }
   const shellCommand = `env > ${ENV_FILE}`
-  const steps: NonNullable<ScriptedReply["call"]>[] = [...probeSteps(harness), shellCall(harness, shellCommand)]
+  const hooked = HOOKED.get(harness)
+  // A hooked harness's writing shell comes first, so the probe after it isn't the call its checkpoint holds.
+  const steps: NonNullable<ScriptedReply["call"]>[] = hooked
+    ? [hooked.denied, hooked.noted, shellCall(harness, shellCommand), ...probeSteps(harness)]
+    : [...probeSteps(harness), shellCall(harness, shellCommand)]
+  const bodies: string[] = []
   let kept = 0
   const next = (body: string): ScriptedReply => {
     if (process.env.MAKO_LAYER_KEEP) void writeFile(join(process.env.MAKO_LAYER_KEEP, `${harness}-${++kept}.json`), sandbox.scrub(body))
     run.first ??= body
+    bodies.push(body)
     const call = steps.shift()
-    return call ? { call } : { text: "Done." }
+    if (call) return { call }
+    return { text: hooked && body.includes(FIN_ASK) ? "Reported." : "Done." }
   }
   const env: NodeJS.ProcessEnv = { ...sandbox.env }
   let close: () => Promise<void>
@@ -144,9 +203,19 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     host: "127.0.0.1", port: 45_000, ports: 10, dataDir: join(sandbox.root, "data"), threadDataDir: join(sandbox.root, "thread"),
     commits: { hooks }, variables: { [VARIABLE]: "set" },
   }
-  const options = { conversationTools: grant, threadEnvironment, nativeRouting: () => ({ role: "thread" as const }) }
+  const options = { conversationTools: grant, threadEnvironment, nativeRouting: () => ({ role: "thread" as const }),
+    ...hooked && { nativeCalls: () => gateThread } }
   const events: LiveDriverEvent[] = []
   const before = probeCalls
+  // A hooked harness's turn holds its writes until its checkpoint is let go, and its Fin is asked once to report.
+  const checkpoint = Promise.withResolvers<void>()
+  let asked = 0
+  const unhold = hooked ? holds.hold(id, { until: checkpoint.promise, frozen: () => false, wrote: () => {} }) : () => {}
+  if (hooked) {
+    gateThread = { folder: sandbox.project, recipe: { kind: "none" } }
+    gateHeard.length = 0
+    finStop = () => asked++ === 0 ? FIN_ASK : undefined
+  }
   try {
     await driver.start(sandbox.project, admitted(harness, {
       conversationId: id, modeId: "access:full", ...options,
@@ -162,6 +231,26 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     await driver.prompt(id, "Call Mako's layer probe, then write your environment to a file.", [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
     const deadline = Date.now() + 120_000
     const file = join(sandbox.project, ENV_FILE)
+    if (hooked) {
+      const shell = (heard: string) => heard === `PreToolUse:run_command ${shellCommand}`
+      while (Date.now() < deadline && !gateHeard.some(shell)) await delay(50)
+      const heardBefore = bodies.length
+      const askedAt = Date.now()
+      while (Date.now() < askedAt + HELD_FOR_MS && !existsSync(file) && bodies.length === heardBefore) await delay(50)
+      const heldMs = Date.now() - askedAt
+      checkpoint.resolve()
+      while (Date.now() < deadline && !existsSync(file)) await delay(50)
+      // Its turn ends once the model, asked to report, has answered.
+      while (Date.now() < deadline && !(bodies.at(-1) ?? "").includes(FIN_ASK)) await delay(100)
+      await delay(1_000)
+      run.hooks = {
+        denied: bodies.some((body) => body.includes(DENIED)),
+        noted: bodies.some((body) => NOTED.test(body)),
+        heldMs, ranAfter: existsSync(file) && gateHeard.some(shell),
+        asked: bodies.filter((body, index) => body.includes(FIN_ASK) && !(bodies[index - 1] ?? "").includes(FIN_ASK)).length,
+        heard: [...gateHeard],
+      }
+    }
     while (Date.now() < deadline && !(steps.length === 0 && existsSync(file))) await delay(100)
     await delay(500)
     run.probeCalled = probeCalls - before
@@ -173,6 +262,8 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
       }
     }
   } finally {
+    checkpoint.resolve()
+    unhold()
     await Promise.resolve(driver.close(id)).catch(() => {})
     await close()
     if (process.env.MAKO_LAYER_KEEP) await writeFile(join(process.env.MAKO_LAYER_KEEP, `${harness}-events.json`), sandbox.scrub(JSON.stringify(events, null, 1)))
@@ -193,6 +284,14 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
   // for them; a harness that takes Mako's words in its note and declares them unread or cut hears them there.
   if ((native || !layer.serverInstructions) && !(run.first ?? "").includes(plainRun(MAKO_SERVER_INSTRUCTIONS)))
     run.failures.push(`the mako server's instructions aren't in the model's request (declared ${layer.serverInstructions?.kind ?? "read"})`)
+  if (hooked) {
+    const hooks = run.hooks
+    if (!hooks?.denied) run.failures.push("the routed shell call's refusal never reached the model")
+    if (!hooks?.noted) run.failures.push("the routing note after a call never reached the model")
+    if (!hooks || hooks.heldMs < HELD_FOR_MS) run.failures.push(`the writing call ran or was answered ${hooks?.heldMs ?? 0} ms into its turn's held checkpoint`)
+    if (!hooks?.ranAfter) run.failures.push("the writing call didn't run once its checkpoint let go")
+    if (hooks?.asked !== 1) run.failures.push(`the Fin's ask to report reached the model ${hooks?.asked ?? 0} times, not once`)
+  }
   if (run.env.MAKO_THREAD_PORT !== "45000") run.failures.push("the shell has no MAKO_THREAD_PORT")
   if (run.env[VARIABLE] !== "set") run.failures.push("the shell lacks the Thread's own variable")
   const count = Number(run.env.GIT_CONFIG_COUNT ?? 0)
@@ -203,7 +302,7 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
 
 try {
   for (const harness of harnesses) {
-    const driver = drivers.get(harness)
+    const driver = HOOKED.has(harness) ? hookedDrivers.get(harness) : drivers.get(harness)
     if (!driver) throw new Error(`no driver for ${harness}`)
     if (!driver.available(process.cwd())) {
       console.log(`SKIP ${harness}: not installed here`)
@@ -211,11 +310,12 @@ try {
     }
     const run = await sandboxed("mako-layer", harness, (sandbox) => prove(harness, driver, sandbox))
     runs.push(run)
-    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness}: probe called ${run.probeCalled}x${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
+    const hooks = run.hooks && `; hooks: refused ${run.hooks.denied}, noted ${run.hooks.noted}, write held ${run.hooks.heldMs} ms then ran ${run.hooks.ranAfter}, Fin asked ${run.hooks.asked}x (${run.hooks.heard.join(", ")})`
+    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness}: probe called ${run.probeCalled}x${hooks ?? ""}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
   }
 } finally {
   await tools.close?.()
-  for (const driver of drivers.values()) await driver.stop?.()
+  for (const driver of [...drivers.values(), ...hookedDrivers.values()]) await driver.stop?.()
 }
 if (evidence) await writeFile(evidence, JSON.stringify(runs.map(({ first, ...run }) => ({ ...run, firstBytes: first?.length })), null, 1))
 assert.deepEqual(runs.filter((run) => run.failures.length).map((run) => run.harness), [], "every harness took Mako's layer")

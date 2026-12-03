@@ -329,7 +329,7 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
   const seen: string[] = []
   const servers = await startConversationMcp({ authorizeAgent() {} }, async () => ({}), [() => {}], (conversation, event, body) => {
     seen.push(`${conversation} ${event}`)
-    return callGateAnswer(event, HookCall.safeParse(body).data, inWorktree, conversation)
+    return event === "hook" ? undefined : callGateAnswer(event, HookCall.safeParse(body).data, inWorktree, conversation)
   })
   try {
     const grant = servers.mint("b", "conv")
@@ -347,7 +347,7 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
 
 // OpenCode: Mako's plugin is named after the person's own, and the plugin itself throws a deny and appends a note, from the gate's answers.
 {
-  const servers = await startConversationMcp({ authorizeAgent() {} }, async () => ({}), [() => {}], (conversation, event, body) => callGateAnswer(event, HookCall.safeParse(body).data, inWorktree, conversation))
+  const servers = await startConversationMcp({ authorizeAgent() {} }, async () => ({}), [() => {}], (conversation, event, body) => event === "hook" ? undefined : callGateAnswer(event, HookCall.safeParse(body).data, inWorktree, conversation))
   try {
     const grant = servers.mint("b", "conv")
     const env: NodeJS.ProcessEnv = { OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: ["their-plugin"], agents: {} }) }

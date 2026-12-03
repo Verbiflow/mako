@@ -13,6 +13,7 @@ import { publishFile } from "../../base/published-files.js"
 import type { McpServer } from "@agentclientprotocol/sdk"
 import { removeRetiredMakoMcp } from "../../tools/index.js"
 import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
+import { conversationCallGate } from "../call-gate.js"
 import { devinPersonCodeRuns } from "./person-code.js"
 import { DEVIN_VOCABULARY, type NativeTool } from "@mako/sessions/harnesses"
 import type { ToolKind } from "@mako/sessions/tool-identity"
@@ -40,7 +41,7 @@ export async function prepareDevinMcp(
   routesCalls = false,
   holdsWrites = false
 ) {
-  const gate = routesCalls ? devinCallGate(servers) : undefined
+  const gate = routesCalls ? conversationCallGate(servers) : undefined
   const ownConfig = subagentsOff || gate !== undefined
   const root = await mkdtemp(join(tmpdir(), "mako-devin-mcp-"))
   const source = env.XDG_CONFIG_HOME || join(homedir(), ".config")
@@ -150,23 +151,6 @@ export function devinToolReads(name: string): boolean {
 
 /** Devin's shell tool, the one its hooks are registered for where a launch holds no writes. */
 const DEVIN_SHELL = "exec"
-
-/**
- * Mako's gate for Devin's tool calls: the `mako` server's own address and
- * grant, at the path the conversation server answers hooks on (`/calls`).
- * Absent when the launch has no `mako` server.
- */
-function devinCallGate(servers: readonly McpServer[]): { url: string; authorization: string } | undefined {
-  for (const server of servers) {
-    if (!("type" in server) || server.type !== "http" || server.name !== MAKO_THREAD_SERVER) continue
-    const authorization = server.headers.find(({ name }) => name.toLowerCase() === "authorization")?.value
-    const url = new URL(server.url)
-    url.pathname = url.pathname.replace(/\/mako$/, "/calls")
-    url.search = ""
-    if (authorization) return { url: url.toString(), authorization }
-  }
-  return undefined
-}
 
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
 

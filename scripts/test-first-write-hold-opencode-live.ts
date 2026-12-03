@@ -48,7 +48,7 @@ const gated: string[] = []
 const tools = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [() => {}], async (_conversation, event, body, binding) => {
   const call = HookCall.safeParse(body).data
   gated.push(`${event}:${call?.tool_name ?? "?"}`)
-  return heldAnswer(holds, event, call, {}, binding)
+  return event === "hook" ? undefined : heldAnswer(holds, event, call, {}, binding)
 })
 
 try {

@@ -32,6 +32,8 @@ export interface AcpNativeMode {
 
 export interface AcpLaunchOptions {
   appPath: string
+  /** Mako's data folder, for a launch that keeps files of Mako's own there. */
+  dataRoot?: string
   execPath: string
   resume?: string
   nativePath?: string
