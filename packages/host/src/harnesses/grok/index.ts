@@ -83,7 +83,7 @@ export const installGrok: ProviderModule = (host, context) => {
         refusal: "A `rate_limited` error and a refused turn's words.",
         reading: "`_x.ai/billing` under each account's login: its credit use for the billing period.",
         scopes: "One credit window per account.",
-        throttle: "Not told apart yet: a rate-limit error reads as the plan's limit.",
+        throttle: "A rate-limit error is a throttle unless its words name the usage limit or its reset is five minutes off or more, which make it the plan's (`limitKind`).",
       },
     },
     unique: [

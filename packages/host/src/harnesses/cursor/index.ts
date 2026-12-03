@@ -104,7 +104,7 @@ export const installCursor: ProviderModule = (host, context) => {
         refusal: "A refused turn's usage or plan words, its reset from them (`return on 11/8/2026`).",
         reading: "Cursor's dashboard: each account's included usage for its billing period, read with its key.",
         scopes: "One billing-period window per account, with the Auto models' share where Cursor reports it.",
-        throttle: "Not told apart yet: the SDK's `RateLimitError` is read only by its words.",
+        throttle: "The SDK's `RateLimitError`, or a run's `resource_exhausted` code, is a throttle unless its words or code say usage or quota, which make it the plan's (`cursorLimitEvidence`).",
       },
     },
     unique: [

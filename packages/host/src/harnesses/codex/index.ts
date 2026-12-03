@@ -74,7 +74,7 @@ export const installCodex: ProviderModule = (host, context) => {
         refusal: "`usageLimitExceeded` in the turn's error info, its reset from the account's windows.",
         reading: "`account/rateLimits/read` for each account (5-hour and weekly), amended live by `account/rateLimits/updated`, else ChatGPT's usage endpoint; an API key has no plan to read.",
         scopes: "The `codex` windows are the account's; any other `limitId` is one model's.",
-        throttle: "Not told apart yet: any 429 reads as the plan's limit.",
+        throttle: "`usageLimitExceeded`, or a 429 whose words name the usage limit, is the plan's; a bare 429 or `rateLimitExceeded` is a throttle, waited out on the delivery steps without taking the account out (`codexFailureEvidence`, `limitKind`).",
       },
     },
     unique: [],

@@ -72,7 +72,7 @@ export const installClaude: ProviderModule = (host, context) => installHarness(h
       refusal: "The rate-limit error a refused turn ends with, its reset from the stream's `rate_limit_event` or the error's words.",
       reading: "Anthropic's usage endpoint for each account: its 5-hour, weekly and per-model windows and its extra usage, amended live by `rate_limit_event`; read every five minutes while a window is open, since the person's own Claude spends it too. A `rate_limit_event` on extra usage marks its window spent and billed past it, which offers another account with room (`because: \"overage\"`).",
       scopes: "The 5-hour and weekly windows are the account's; the weekly Opus and Sonnet windows are one model family's.",
-      throttle: "Not told apart yet: a 429 reads as the plan's limit.",
+      throttle: "A refusal in a usage limit's words, the stream's limit event, or a reset five minutes off or more is the plan's; a bare 429 or `rate_limit_error` is a throttle, waited out on the delivery steps without taking the account out (`limitKind`).",
     },
   },
   unique: [],
