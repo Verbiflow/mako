@@ -22,8 +22,6 @@ import { VOCABULARIES as SOURCE_VOCABULARIES } from "../packages/sessions/src/ha
 import { compareVersions } from "@mako/host/contracts/runtime-version"
 import { z } from "zod"
 import { currentPairVersions } from "./native-decoding.ts"
-import { CONTRACT_KEYS, HARNESS_CONTRACT } from "@mako/host/harnesses/harness-contract"
-import { AWAITING_PROOF, CONTRACT_PROOFS, contractCell, contractProofs, CONTRADICTED_BY_RECORDINGS, REQUIRED, UNRECORDABLE } from "./harness-contract-proofs.ts"
 
 // What this reads of @mako/sessions comes from its build (`dist`), the host's from source: a build older than its
 // source names the vocabularies' versions from before, which read as records out of step with `tested` (a worktree's
@@ -102,9 +100,18 @@ for (const { provider, absent } of harnesses) {
   matrix.push(`${provider.padEnd(9)} ${row.map((cell, index) => cell.padEnd(familyNames[index]!.length + 1)).join("")}`)
   assert.ok(readableHarnesses().includes(provider), `${provider} has a saved-history reader in @mako/sessions`)
   assert.ok(registry("live").get(provider), `${provider} has a live driver`)
-  // Its start prefetch, account continuation and layer are required fields, explained (`validateLiveDriver`); the layer
-  // never drops the person's own setup.
-  assert.equal(providerHost.liveDrivers.get(provider)?.layer.personSetup, "kept", `${provider} keeps the person's own setup under the Mako layer`)
+  // A cloud machine runs the start of its Thread's harness ahead as it boots: every harness says how, or why it can't.
+  const prefetch = providerHost.liveDrivers.get(provider)?.startPrefetch
+  assert.ok(prefetch, `${provider} declares what its start runs first (startPrefetch)`)
+  assert.ok(prefetch.via.trim(), `${provider} explains its startPrefetch`)
+  // Every harness takes the Mako layer through its adapter, and says how for each capability.
+  const layer = providerHost.liveDrivers.get(provider)?.layer
+  assert.ok(layer, `${provider} declares how it takes the Mako layer (layer)`)
+  assert.equal(layer.personSetup, "kept", `${provider} keeps the person's own setup under the Mako layer`)
+  // A Fin whose account runs out mid-turn resumes under another only where its harness says the session goes on there.
+  const continuation = providerHost.liveDrivers.get(provider)?.accountContinuation
+  assert.ok(continuation, `${provider} declares whether its session goes on under another account (accountContinuation)`)
+  assert.ok((continuation.kind === "resumes" ? continuation.via : continuation.reason).trim(), `${provider} explains its accountContinuation`)
   // Every harness runs on Mako's cloud machines: its sign-in goes there (or says why it can't), as each checked step
   // of the checklist's "Cloud sign-in" requires, and none ships without.
   const cloudSignIn = providerHost.accountCapabilities.get(provider)?.cloudSignIn
@@ -136,8 +143,6 @@ const definition: HarnessDefinition = {
   presentation: { mark: { viewBox: "0 0 24 24", paths: [{ d: "M0 0h24v24H0z" }], tint: "currentColor" } },
   diagnostics: {},
   usage: { ...providerHost.harnesses.get("codex")!.usage, resetCredits: harnessLacks("test"), limitSwitch: harnessLacks("test") },
-  rendering: { text: harnessLacks("test"), thinking: harnessLacks("test"), tools: harnessLacks("test"), toolOutput: harnessLacks("test") },
-  models: { reasoning: harnessLacks("test"), fast: harnessLacks("test") },
   hooks: lacks("test"),
   commands: lacks("test"),
   toolEditing: lacks("test"),
@@ -187,15 +192,6 @@ assert.throws(() => installHarness(host, { ...definition, live: { ...definition.
 assert.throws(() => installHarness(host, { ...definition, live: { ...definition.live, provider: "example" }, profile: { ...definition.profile, provider: "example" }, unique: [{ name: "Fork", native: "test", mako: harnessLacks("test") }] }),
   /lists Fork as its own, but it's the shared capability Fork/)
 assert.throws(() => installHarness(host, { ...definition, diagnostics: { runsInSdk: true } }), /runs in an SDK it does not name/)
-// The contract's own declarations: a definition without them never installs, and one entry left without words is refused.
-const { rendering: _rendering, ...renderless } = definition
-const { models: _models, ...modelless } = definition
-// SAFETY: definitions the types refuse, as a JavaScript harness could still send them.
-assert.throws(() => installHarness(host, renderless as HarnessDefinition), /doesn't say what its sessions show as a turn streams/)
-// SAFETY: as above.
-assert.throws(() => installHarness(host, modelless as HarnessDefinition), /doesn't say what its model catalog offers beside the models/)
-assert.throws(() => installHarness(host, { ...definition, live: { ...definition.live, provider: "example" }, profile: { ...definition.profile, provider: "example" }, rendering: { ...definition.rendering, thinking: harnessLacks(" ") } }),
-  /doesn't say where it stands on Thinking/)
 // The goal bar drives whichever goal the driver keeps, so the catalog row must say the same.
 const examples = { live: { ...definition.live, provider: "example" }, profile: { ...definition.profile, provider: "example" } }
 assert.throws(() => installHarness(host, { ...definition, ...examples, live: { ...examples.live, review: providerHost.liveDrivers.get("codex")!.review } }),
@@ -371,32 +367,10 @@ for (const { provider } of harnesses) {
   }
 }
 
-// The harness contract: every entry read for every harness, with its words; each required entry proven by the
-// harness's own recordings, decode pairs or tests, or excused by name; and no declared lack a recording contradicts.
-const contractCells = new Map<string, Record<string, string>>()
-for (const { provider, contract } of harnesses) {
-  const proofs = await contractProofs(provider, providerHost)
-  for (const key of CONTRACT_KEYS) {
-    assert.ok(capabilityText(contract[key]).trim(), `${provider} says where it stands on ${HARNESS_CONTRACT[key].label}`)
-    const awaiting = AWAITING_PROOF.get(provider)?.get(key) ?? UNRECORDABLE.get(provider)?.get(key)
-    if (proofs[key] && AWAITING_PROOF.get(provider)?.has(key))
-      assert.fail(`${provider}'s ${HARNESS_CONTRACT[key].label} is proven now (${proofs[key]}); drop it from AWAITING_PROOF`)
-    if (!REQUIRED.includes(key)) continue
-    if (contract[key].state === "implemented")
-      assert.ok(proofs[key] || awaiting, `${provider} declares ${HARNESS_CONTRACT[key].label}, but nothing of its own proves it (${HARNESS_CONTRACT[key].proof}): record it, or say in AWAITING_PROOF why not yet`)
-    else if (CONTRADICTED_BY_RECORDINGS.includes(key))
-      assert.equal(proofs[key], undefined, `${provider} declares no ${HARNESS_CONTRACT[key].label}, but ${proofs[key]}`)
-  }
-  contractCells.set(provider, Object.fromEntries(CONTRACT_KEYS.map((key) => [key, contractCell(contract[key], proofs[key]).replaceAll("*", "")])))
-}
-assert.deepEqual(Object.keys(CONTRACT_PROOFS), [...CONTRACT_KEYS], "every contract entry has its proof rule, in the catalog's order")
-
 // The new-harness checklist is generated from the code, and every installed harness passes its checked steps.
-assert.equal(readFileSync(CHECKLIST_PATH, "utf8"), await renderHarnessChecklist(), "docs/adding-a-harness.md is behind the code; run npm run harness:checklist")
+assert.equal(readFileSync(CHECKLIST_PATH, "utf8"), renderHarnessChecklist(), "docs/adding-a-harness.md is behind the code; run npm run harness:checklist")
 for (const { provider } of harnesses) assert.deepEqual(missingSteps(provider), [], `${provider} misses steps of docs/adding-a-harness.md`)
 
 console.log(`${"".padEnd(10)}${familyNames.join(" ")}`)
 for (const line of matrix) console.log(line)
-console.log(`\n${"".padEnd(20)}${harnesses.map(({ provider }) => provider.slice(0, 11).padEnd(12)).join("")}`)
-for (const key of CONTRACT_KEYS) console.log(`${key.padEnd(20)}${harnesses.map(({ provider }) => (contractCells.get(provider)?.[key] ?? "?").padEnd(12)).join("")}`)
-console.log("PASS: every harness names each capability family and every contract entry, proves what the contract requires, has a live driver and a saved-history reader, and passes the generated checklist")
+console.log("PASS: every harness names each capability family, has a live driver and a saved-history reader, and passes the generated checklist")

@@ -62,7 +62,7 @@ const steered: string[] = []
 const admittedAhead: { id: string; sent: number }[] = []
 const driver: AdmittedLiveDriver = {
   ...noCapabilities,
-  steering: { kind: "supported", hears: "at its next step", lands: "interrupt", landing: "native", via: "Injected driver fixture", steer: async (_id, input) => {
+  steering: { kind: "supported", lands: "interrupt", landing: "native", via: "Injected driver fixture", steer: async (_id, input) => {
     steered.push(input.text)
     return { kind: "accepted" }
   } },

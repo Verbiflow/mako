@@ -9,7 +9,6 @@ import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import type { ProviderAcpSource } from "../acp-source.js"
-import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
 
 /** What picks Antigravity's account and its store: decided with the launch, never by a Thread's Setup values. */
 export const AGY_ACCOUNT_VARIABLES = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_HOME", "MAKO_AGY_DATA_DIRECTORY"] as const
@@ -72,7 +71,6 @@ export const antigravityAcp: ProviderAcpSource = {
   resume: antigravityResume,
   fork: { kind: "transcript", via: "Mako starts a fresh Antigravity session with the retained turns." },
   questions: { kind: "request", via: "`ask_question` asks through ACP `elicitation/create`, a form with each question's options (agy 1.5.22, the question pair)." },
-  attachments: { images: acpInlineImages("agy 1.5.22 takes the block and keeps its own copy of the image with the conversation (the `image-prompt` pair)."), files: ACP_FILE_LINKS },
   approvalEvidence: { kind: "submission-only", reason: "The ACP client submits the selected option." },
   plans: () => ({
     update(update, sessionId) {

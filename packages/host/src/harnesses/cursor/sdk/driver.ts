@@ -588,10 +588,6 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
     modelRoutes: { kind: "absent", reason: "Cursor's SDK runs its models through Cursor's own service and takes no endpoint of the person's." },
     accountContinuation: { kind: "new-session", reason: "An agent's conversation is kept by Cursor's service under the account whose key started it; another account's key starts an agent of its own." },
     questions: { kind: "unavailable", reason: "Cursor doesn't offer its model `askQuestion` in a local SDK run, in agent or Plan mode, even when the run asks for the tool by name. A question that did come would be declined by the SDK itself." },
-    attachments: {
-      images: { kind: "inline", via: "The SDK's `images`, each image's bytes and type (`promptImages`)." },
-      files: { kind: "text", via: "The staged file's name, type and path, appended to the prompt's words (`promptText`)." },
-    },
     contextBreakdown: {
       kind: "itemized",
       via: "Each checkpoint's `token_details.breakdown`: Cursor's own estimate by category (system prompt, tools, rules, skills, MCP, subagents, conversation), summing to its reading.",

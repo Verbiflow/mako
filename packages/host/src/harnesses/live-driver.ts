@@ -168,7 +168,7 @@ export type NativeFork =
  * the person's message reaches the agent within `STEER_LANDS_MS`.
  */
 export type SteerCapability =
-  | { kind: "supported"; lands: LiveSteering; landing?: SteerLanding; answersOnEnd?: true; hears: string; via: string; steer(id: string, input: ProviderSteerInput): Promise<ProviderSteerResult> }
+  | { kind: "supported"; lands: LiveSteering; landing?: SteerLanding; answersOnEnd?: true; hears?: string; via: string; steer(id: string, input: ProviderSteerInput): Promise<ProviderSteerResult> }
   | DriverAbsent
 
 /**
@@ -185,9 +185,9 @@ export type SteerLanding = "native" | "confirm" | "restart"
 /** How long a person's steer may wait for a `confirm` harness to confirm it before the turn is restarted for it. */
 export const STEER_LANDS_MS = 1_000
 
-/** When an agent hears a steer its harness took, as its declaration says. */
+/** When an agent hears a steer its harness took, as `hears` says, or as `lands` implies for one that doesn't. */
 export function steerHeard(steering: Extract<SteerCapability, { kind: "supported" }>): string {
-  return steering.hears
+  return steering.hears ?? (steering.lands === "step" ? "at its next step, once what it's running now returns" : "at once, cutting what it's running now short")
 }
 
 /**
@@ -211,17 +211,6 @@ export type QuestionCapability =
 
 /** Subagents the harness starts, observed with their progress and results. */
 export type NativeAgentsCapability = { kind: "observed"; via: string } | DriverAbsent
-
-/**
- * How a prompt's attachments reach the agent, each staged as a file first. `images`: `inline` when the model sees the
- * image itself, as the harness's own client sends it; `path` when the agent is only told where the file is. `files`:
- * any other file, by its staged path, as a link the harness reads (`link`) or named in the prompt's words (`text`).
- * Every harness takes both today; the session flows' `image` flow holds `inline` on the real CLI.
- */
-export interface AttachmentCapability {
-  images: { kind: "inline" | "path"; via: string } | DriverAbsent
-  files: { kind: "link" | "text"; via: string } | DriverAbsent
-}
 
 /** What fills the running session's context, by category. */
 export type ContextBreakdownCapability =
@@ -534,12 +523,11 @@ export interface ProviderLiveDriver extends ProviderCapability {
   modelRoutes: ModelRouteAdapter
   /**
    * Whether its session goes on under another of the person's accounts of it (`contracts/fin-fallback.ts`): a Fin
-   * whose account runs out mid-turn resumes there only where this says so.
+   * whose account runs out mid-turn resumes there only where this says so. Every installed harness declares it
+   * (`test-harness-definitions.ts`).
    */
-  accountContinuation: AccountContinuation
+  accountContinuation?: AccountContinuation
   contextBreakdown: ContextBreakdownCapability
-  /** How a prompt's images and files reach the agent. */
-  attachments: AttachmentCapability
   compaction: ProviderCompaction
   goals: GoalsCapability
   sideQuestions: SideQuestionsCapability
@@ -562,8 +550,11 @@ export interface ProviderLiveDriver extends ProviderCapability {
    */
   stopNativeAgent?(id: string, nativeId: string): Promise<void>
   turnRecovery: TurnRecovery
-  /** What its start runs first, run ahead while a cloud machine boots (`StartPrefetch`). */
-  startPrefetch: StartPrefetch
+  /**
+   * What its start runs first, run ahead while a cloud machine boots (`StartPrefetch`). Every installed harness
+   * declares it (`test-harness-definitions.ts`); a fixture driver may leave it out.
+   */
+  startPrefetch?: StartPrefetch
   /**
    * What its first launch loads into the host itself, which the host loads once it's ready and idle, for a harness the
    * person has used here (`host-warmup.ts`): packages and readers only, never the harness's process.
@@ -633,7 +624,8 @@ export type ProviderSteerResult =
  * at startup rather than at a call site months later.
  */
 export function validateLiveDriver(driver: ProviderLiveDriver): void {
-  if (!driver.startPrefetch?.via.trim())
+  const prefetch = driver.startPrefetch
+  if (prefetch && !prefetch.via.trim())
     throw new Error(`${driver.provider}: explain its start prefetch`)
   if (driver.hostWarmup && !driver.hostWarmup.via.trim())
     throw new Error(`${driver.provider}: explain what its host warm-up loads`)
@@ -702,11 +694,8 @@ function declaredTexts(driver: ProviderLiveDriver): [string, string][] {
     ["side questions", text(sideQuestions)], ["review", text(review)], ["mode switching", text(modeSwitching)],
   ]
   if (resume.kind === "native") texts.push(["idle wake", resume.wake])
-  if (steering.kind === "supported") texts.push(["steering's hearing", steering.hears])
   const continuation = driver.accountContinuation
-  texts.push(["account continuation", continuation ? continuation.kind === "resumes" ? continuation.via : continuation.reason : ""])
-  const { images, files } = driver.attachments ?? {}
-  texts.push(["images", images ? text(images) : ""], ["files", files ? text(files) : ""])
+  if (continuation) texts.push(["account continuation", continuation.kind === "resumes" ? continuation.via : continuation.reason])
   // A routing control is declared only once it was seen to work: on which build, and how.
   if (nativeRouting.kind !== "words") texts.push(["native routing's version", nativeRouting.verified.version], ["native routing's check", nativeRouting.verified.how])
   return texts

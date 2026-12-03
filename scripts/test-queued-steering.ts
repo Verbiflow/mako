@@ -29,7 +29,7 @@ try {
       const driver: ProviderLiveDriver = {
         ...noCapabilities,
         resume: fixtureResume(),
-        steering: { kind: "supported", hears: "at its next step", lands: "step", via: "Injected driver fixture", steer: async (_id, input) => {
+        steering: { kind: "supported", lands: "step", via: "Injected driver fixture", steer: async (_id, input) => {
           calls++
           assert.equal(input.expectedRunId, state.nativeRunId)
           if (outcome === "accepted") {
@@ -163,7 +163,7 @@ try {
     const driver: ProviderLiveDriver = {
       ...noCapabilities,
       resume: fixtureResume(),
-      steering: { kind: "supported", hears: "at its next step", lands: "interrupt", ...answersOnEnd && { answersOnEnd: true as const }, via: "Injected driver fixture", steer: () => response.promise },
+      steering: { kind: "supported", lands: "interrupt", ...answersOnEnd && { answersOnEnd: true as const }, via: "Injected driver fixture", steer: () => response.promise },
       approvalEvidence: { kind: "submission-only", reason: "Injected driver fixture" },
       launchEnvironment: { kind: "unavailable", reason: "Injected driver fixture" },
       nativeIdentity: { kind: "unavailable", reason: "Injected driver fixture" },

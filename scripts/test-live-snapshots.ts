@@ -56,7 +56,7 @@ const steered: string[] = []
 const driver: ProviderLiveDriver = {
   ...noCapabilities,
   // Heard at once, into the turn it runs: what the person sends while a turn runs goes as a steer.
-  steering: { kind: "supported", hears: "at its next step", lands: "interrupt", landing: "native", via: "Injected driver fixture", steer: async (_id, input) => {
+  steering: { kind: "supported", lands: "interrupt", landing: "native", via: "Injected driver fixture", steer: async (_id, input) => {
     steered.push(input.text)
     return { kind: "accepted" }
   } },

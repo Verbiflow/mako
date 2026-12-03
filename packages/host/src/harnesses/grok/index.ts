@@ -48,16 +48,6 @@ export const installGrok: ProviderModule = (host, context) => {
       limitSwitch: implemented("Each account's credit use for its billing period, from `_x.ai/billing` under that account's login, and a refused turn's rate-limit error."),
       toolSpend: harnessLacks("Grok reports tokens per model call and per turn; its tool calls carry no tokens."),
     },
-    rendering: {
-      text: implemented("ACP `agent_message_chunk`s, as they stream."),
-      thinking: implemented("ACP `agent_thought_chunk`s."),
-      tools: implemented("ACP `tool_call` and `tool_call_update`s, named from its vocabulary."),
-      toolOutput: implemented("A running call's `tool_call_update` content, as it grows."),
-    },
-    models: {
-      reasoning: implemented("The `effort` option, from the session's config options."),
-      fast: harnessLacks("A faster Grok is a model of its own in the list (`grok-4.7-build-fast`), not an option."),
-    },
     features: {
       goals: { native: native("/goal", "`/goal <objective> [--budget <tokens>]` with `status`, `pause`, `resume` and `clear`, when goal mode is on; the `update_goal` tool; `goal_updated` updates"), mako: shownAs("`/goal` and the goal bar send Grok's `/goal` commands, a `--budget` with them, and the bar shows its `goal_updated` reports.") },
       review: { mako: makosOwn("Grok has no review command.") },

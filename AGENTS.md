@@ -349,23 +349,6 @@ ids or branch on all known providers. Provider-specific wire syntax and paths
 belong under that provider's directory. A new provider adds one module to
 `packages/host/src/harnesses/harness-host.ts`; it does not add switches to shared consumers.
 
-Every capability a harness has is an entry of the harness contract
-(`HARNESS_CONTRACT`, `packages/host/src/harnesses/harness-contract.ts`): it
-names the one field of the `HarnessDefinition` that declares it (a family, a
-live driver field, `usage`, `rendering`, `models`, `features`), which is
-implemented with how or absent with why (`lacks`/`notBuilt`,
-`unavailable`/`not-built`, `harnessLacks`/`makoLacks`), never left out. A new
-capability is one entry there and one required field; `installHarness`
-refuses an entry that reads without words. `test-harness-definitions.ts`
-walks every installed harness through the contract: the entries in
-`REQUIRED` (`scripts/harness-contract-proofs.ts`) must be proven by the
-harness's own recordings, decode pairs or tests, or named with why in
-`AWAITING_PROOF`, and a declared lack its recordings contradict fails.
-`docs/adding-a-harness.md` is generated from it (`npm run harness:checklist`):
-the order to build in, every entry with the field that declares it and what
-proves it, and where each harness stands; `npm run harness:doctor -- <harness>`
-prints each entry's words.
-
 Whether a harness is installed is what its driver's `available` says:
 `npx tsx scripts/harnesses-installed.ts`. Never `which`: Devin's CLI ships
 inside `Devin.app` and isn't on PATH, and Cursor runs through its SDK package.
@@ -1713,7 +1696,7 @@ keeps (first of each kind and harness version per host life, with the version
 the launch's handshake reported and the stream line it came in) in
 `native-unknown.jsonl` beside the host log. Every harness is on this contract, and `test-harness-definitions.ts`
 requires a decoder and fixtures of each, so a new harness ships with both
-(build order: `docs/adding-a-harness.md`). A driver keeps
+(build order: `docs/meta-harness/harness-integration.md`). A driver keeps
 what is not the message's own meaning: binding turns, answering requests,
 reading native state back, ordering content behind an async lookup. What it
 must act on comes out of the decoder as an `effect` (OpenCode's `turn`,

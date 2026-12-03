@@ -779,10 +779,6 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
     modelRoutes: openCodeModelRoutes,
     accountContinuation: { kind: "new-session", reason: "Mako reads OpenCode's logins and never chooses one (its accounts are observed), so there is no other account of it to go on under." },
     questions: { kind: "request", via: "The `question` tool's form, answered with `form.reply`." },
-    attachments: {
-      images: { kind: "inline", via: "A file part whose URL is the image as a `data:` URL (`promptFiles`)." },
-      files: { kind: "link", via: "A file part whose URL is the staged file's `file:` URL, which OpenCode reads into the prompt (`promptFiles`)." },
-    },
     contextBreakdown: { kind: "unavailable", reason: "OpenCode reports token totals per message, not what fills the context." },
     modeSwitching: { kind: "native", via: "Each mode is an OpenCode agent, switched on the running session with `session.switchAgent`." },
     backgroundStop: { kind: "ends-on-stop", how: "Stop interrupts every subagent session still executing and then removes every running shell of the conversation's sessions, once the interrupted turn settles, and at once with no turn running; closing does both before the server exits. OpenCode 2.0.1 keeps a background shell and a background subagent through an interrupt, and a shell past its server's exit." },

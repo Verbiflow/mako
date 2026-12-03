@@ -5,7 +5,7 @@ import type { LayerCapabilities } from "@mako/host/contracts/mako-layer"
 const FIXTURE = "Injected driver fixture"
 const none = { kind: "unavailable", reason: FIXTURE } as const
 
-type Capabilities = Pick<ProviderLiveDriver, "resume" | "fork" | "steering" | "questions" | "nativeAgents" | "nativeRouting" | "modelRoutes" | "contextBreakdown" | "compaction" | "modeSwitching" | "goals" | "sideQuestions" | "review" | "layer" | "accountContinuation" | "attachments" | "startPrefetch">
+type Capabilities = Pick<ProviderLiveDriver, "resume" | "fork" | "steering" | "questions" | "nativeAgents" | "nativeRouting" | "modelRoutes" | "contextBreakdown" | "compaction" | "modeSwitching" | "goals" | "sideQuestions" | "review" | "layer">
 
 /** A fake harness's adapter that takes nothing of the Mako layer natively. */
 export const noLayer: LayerCapabilities = {
@@ -38,13 +38,10 @@ export const noCapabilities: Capabilities = {
   sideQuestions: none,
   review: { kind: "mako", reason: FIXTURE },
   layer: quietLayer,
-  accountContinuation: { kind: "new-session", reason: FIXTURE },
-  attachments: { images: none, files: none },
-  startPrefetch: { via: FIXTURE, files: async () => [], run: async () => false },
 }
 
 /** The same for a fake ACP source, whose subagents, steering and resume carry their wire hooks. */
-export const noAcpCapabilities: Pick<ProviderAcpSource, "resume" | "fork" | "steering" | "questions" | "agents" | "nativeRouting" | "layer" | "modelRoutes" | "compaction" | "goals" | "sideQuestions" | "review" | "accountContinuation" | "attachments"> = {
+export const noAcpCapabilities: Pick<ProviderAcpSource, "resume" | "fork" | "steering" | "questions" | "agents" | "nativeRouting" | "layer" | "modelRoutes" | "compaction" | "goals" | "sideQuestions" | "review"> = {
   resume: none,
   fork: none,
   steering: none,
@@ -57,8 +54,6 @@ export const noAcpCapabilities: Pick<ProviderAcpSource, "resume" | "fork" | "ste
   goals: { kind: "mako", reason: FIXTURE },
   sideQuestions: none,
   review: { kind: "mako", reason: FIXTURE },
-  accountContinuation: { kind: "new-session", reason: FIXTURE },
-  attachments: { images: none, files: none },
 }
 
 /**

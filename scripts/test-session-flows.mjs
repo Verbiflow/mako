@@ -942,8 +942,7 @@ const FLOWS = [
     },
   },
   {
-    // Held to the harness's declaration (`attachments.images`): one that says its model sees an image inline is asked about one.
-    name: "image", declared: (driver) => driver.attachments.images.kind === "inline" ? true : "its model isn't sent images inline",
+    name: "image", declared: () => true,
     async run(h) {
       const { id } = await h.conversation("image")
       const data = imageFixture()

@@ -17,8 +17,7 @@ import { makoViews } from "@mako/sessions"
 import { STREAM_MISMATCH_FILE } from "@mako/host/base/stream-mismatches"
 import type { HarnessFamily } from "@mako/host/harnesses/harness-definition"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
-import { capabilityText } from "@mako/host/contracts/harness-capabilities"
-import { CONTRACT_KEYS, HARNESS_CONTRACT, type HarnessContract } from "@mako/host/harnesses/harness-contract"
+import { capabilityText, LIVE_CAPABILITY_KEYS, LIVE_CAPABILITY_LABELS, type LiveCapabilities } from "@mako/host/contracts/harness-capabilities"
 import { HARNESS_FEATURE_KEYS, HARNESS_FEATURES, type HarnessFeatures, type UniqueCapability } from "@mako/host/contracts/harness-features"
 import { featureCell, uniqueCell } from "./harness-checklist.ts"
 import { readRuntimeVersion } from "@mako/host/harnesses/runtime-updates"
@@ -192,8 +191,8 @@ export interface HarnessReport {
   families: FamilyStatus[]
   /** Its hooks, commands and MCP servers as Mako reads them for `cwd`, every source in the harness's order. */
   authoring: AuthoringView[]
-  /** Every entry of the harness contract, as its definition declares it; null for a harness not installed. */
-  contract: HarnessContract | null
+  /** Every live capability as the window shows it; null without a live driver. */
+  live: LiveCapabilities | null
   /** Mako's shared features, each with what this harness calls it and whose implementation runs; null when not installed. */
   features: HarnessFeatures | null
   /** What only this harness has, with where Mako shows it or why it doesn't. */
@@ -282,7 +281,7 @@ export async function doctorReport(options: DoctorOptions): Promise<DoctorReport
       harness,
       families: familyStatus(harness),
       authoring: await authoringViews(harness, options.cwd ?? process.cwd()),
-      contract: providerHost.harnesses.get(harness)?.contract ?? null,
+      live: providerHost.harnesses.get(harness)?.capabilities ?? null,
       features: providerHost.harnesses.get(harness)?.features ?? null,
       unique: providerHost.harnesses.get(harness)?.unique ?? [],
       version: versionReport(await installed(harness), files, providerHost.updateSources.get(harness), await currentPairVersions(harness, options.fixtureRoot ?? FIXTURE_ROOT)),
@@ -629,14 +628,14 @@ function formatHarness(report: HarnessReport): string {
   row("capability", capabilities.join(" "))
   for (const family of report.families.filter((entry) => entry.status !== "capability"))
     more(`${family.status === "lacks" ? "lacks" : "not built"} ${family.family}: ${family.reason}`)
-  if (report.contract) {
-    const contract = report.contract
-    CONTRACT_KEYS.forEach((key, index) => {
-      const capability = contract[key]
+  if (report.live) {
+    const live = report.live
+    LIVE_CAPABILITY_KEYS.forEach((key, index) => {
+      const capability = live[key]
       const state = capability.state === "absent" ? `absent (${capability.by === "mako" ? "Mako gap" : "harness has none"})` : capability.state
-      ;(index ? more : (text: string) => row("contract", text))(`${HARNESS_CONTRACT[key].label}: ${state} · ${capabilityText(capability)}`)
+      ;(index ? more : (text: string) => row("live", text))(`${LIVE_CAPABILITY_LABELS[key]}: ${state} · ${capabilityText(capability)}`)
     })
-  } else row("contract", "not installed")
+  } else row("live", "no live driver")
   const features = report.features
   if (features)
     HARNESS_FEATURE_KEYS.forEach((key, index) =>

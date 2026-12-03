@@ -37,16 +37,6 @@ export const installClaude: ProviderModule = (host, context) => installHarness(h
     limitSwitch: implemented("Each account's 5-hour, weekly and per-model windows from Anthropic's usage endpoint, amended live by the stream's `rate_limit_event`, and a refused turn's rate-limit error."),
     toolSpend: harnessLacks("Claude Code reports tokens per API call, and one call reads every tool result before it, so no call's spend is one tool's. What MCP servers, skills and memory hold in the context is its context breakdown."),
   },
-  rendering: {
-    text: implemented("The Agent SDK's partial messages: each text delta as it streams."),
-    thinking: implemented("Its thinking blocks, as deltas, where the model returns them."),
-    tools: implemented("Each `tool_use` block, its input streamed, and the `tool_result` that answers it."),
-    toolOutput: harnessLacks("Claude Code hands a command's output back only when it returns; its `tool_progress` messages carry the time elapsed, no output."),
-  },
-  models: {
-    reasoning: implemented("The `effort` option on the models that take one."),
-    fast: implemented("Fast mode (`fast`) on the models that offer it."),
-  },
   features: {
     goals: { native: native("/goal", "`/goal <condition>`, which runs without a terminal too; the `ProposeGoal` tool; `active_goal` events for its own goal indicator, which the SDK stream doesn't carry (Claude Code 2.1.290)"), mako: shownAs("`/goal` and the goal bar send Claude's `/goal`, and the bar reads each unmet verdict from Claude's Stop hook feedback as the turn runs, then the transcript's `goal_status` record at its end. Claude has no pause, so pausing clears the goal and resuming sets it again. It has no token budget either: Mako counts the goal's tokens and stops the turn that spends the last of a `--budget`.") },
     review: { native: native("/code-review, /security-review, /ultrareview", "`/code-review` (or `/review`) of a branch, commit or path, which reports through `ReportFindings` when `CLAUDE_CODE_REPORT_FINDINGS` is set; `/security-review` of the branch's pending changes; `/ultrareview` in a cloud session"), mako: shownAs("`/review` opens the review picker above the composer and sends Claude's `/code-review` for the target. Its `ReportFindings` call shows as the review's card.") },

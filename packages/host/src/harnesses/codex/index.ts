@@ -39,16 +39,6 @@ export const installCodex: ProviderModule = (host, context) => {
       limitSwitch: implemented("Each account's 5-hour and weekly windows from `account/rateLimits/read`, amended live by `account/rateLimits/updated`, and a refused turn's usage-limit error."),
       toolSpend: harnessLacks("Codex reports tokens per turn and per request, and a request reads every tool result before it; its tool items carry no tokens."),
     },
-    rendering: {
-      text: implemented("`item/agentMessage/delta`: each delta as it streams."),
-      thinking: implemented("`item/reasoning/summaryTextDelta` and `item/reasoning/textDelta`, where the model returns reasoning."),
-      tools: implemented("Each item it starts and completes: commands, file changes, MCP and dynamic tool calls, web searches."),
-      toolOutput: implemented("`item/commandExecution/outputDelta`: a running command's output as it streams."),
-    },
-    models: {
-      reasoning: implemented("The `effort` option, from each model's supported reasoning efforts."),
-      fast: implemented("The `serviceTier` option where the model lists a faster tier."),
-    },
     features: {
       goals: { native: native("/goal", "`thread/goal/set`, `get` and `clear` with `thread/goal/updated`; the `create_goal`, `get_goal` and `update_goal` tools; it starts the next turn itself while the goal is active"), mako: shownAs("`/goal` and the goal bar set, pause, resume and clear it through `thread/goal/*`; Codex runs each turn toward it. A `--budget` goes as the goal's `tokenBudget`, and Codex stops at it.") },
       review: { native: native("/review", "`review/start` on uncommitted changes, a base branch, a commit or custom instructions; `enteredReviewMode` and `exitedReviewMode` items"), mako: shownAs("`/review` opens the review picker above the composer and starts Codex's review of the target through `review/start`. Its findings show as the review's card, in place of the reply that repeats them.") },

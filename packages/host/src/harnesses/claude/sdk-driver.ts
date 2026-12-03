@@ -727,10 +727,9 @@ async function tune(live: Live, settings?: SessionSettings): Promise<void> {
   }
 }
 
-/** The driver itself; its start prefetch is the live driver's (`createClaudeLiveDriver`), beside the settings reader it warms. */
 export function createClaudeSdkDriver(
   dependencies: ClaudeSdkDependencies
-): Omit<ProviderLiveDriver, "startPrefetch"> {
+): ProviderLiveDriver {
   const engine = createLiveEngine<Live>()
   const sessions = engine.sessions
   const starting = new Map<string, symbol>()
@@ -1227,10 +1226,6 @@ export function createClaudeSdkDriver(
       })
     } },
     // `summary` answers from the last response's usage without a token-count request per category.
-    attachments: {
-      images: { kind: "inline", via: "A base64 `image` block of a PNG, JPEG, GIF or WebP under 20 MB, read from the staged file (`claudeInputContent`)." },
-      files: { kind: "text", via: "The staged file's name, type and path, appended to the prompt's words." },
-    },
     contextBreakdown: { kind: "itemized", via: "The Agent SDK's `getContextUsage`, by category.", async read(id) {
       const { query } = requireLive(id)
       if (!query.getContextUsage) throw new Error("This Claude session cannot itemize its context")

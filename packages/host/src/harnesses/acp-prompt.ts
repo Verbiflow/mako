@@ -17,11 +17,3 @@ export function acpPromptBlocks(text: string, attachments: readonly PromptAttach
   }
   return prompt
 }
-
-/** Any other file, as an ACP agent takes it: a `resource_link` to the staged file (`acpPromptBlocks`). */
-export const ACP_FILE_LINKS = { kind: "link", via: "A `resource_link` to the staged file, which the agent opens with its own tools." } as const
-
-/** Images as an ACP agent takes them inline: an `image` block, `seen` saying where the agent's reading of one was shown. */
-export function acpInlineImages(seen: string) {
-  return { kind: "inline", via: `An ACP \`image\` block with the image's bytes (\`acpPromptBlocks\`): ${seen}` } as const
-}
