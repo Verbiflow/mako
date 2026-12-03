@@ -282,8 +282,7 @@ export class CloudCheckpoints {
         unpushed: taken.unpushed,
         ...(taken.left.length ? { left: taken.left.slice(0, DEVICE_CHECKPOINT_LEFT_MAX) } : {}),
       }
-      const { at: _at, ...stable } = record
-      const same = JSON.stringify(stable)
+      const same = JSON.stringify({ ...record, at: undefined })
       if (last?.record === same) return
       const hashes = [taken.checkpoint.sha256, ...taken.others.map((each) => each.checkpoint.sha256)]
       let bytes = 0
