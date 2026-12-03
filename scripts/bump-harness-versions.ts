@@ -11,7 +11,6 @@ import type { HarnessVersions } from "@mako/host/contracts/harness-versions"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { RuntimeUpdates } from "@mako/host/harnesses/runtime-updates"
-import { pinnedArtifact } from "@mako/host/harnesses/pinned-builds"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { unpublished } from "./lib/pinned-builds.ts"
 
@@ -34,12 +33,9 @@ import { unpublished } from "./lib/pinned-builds.ts"
  *                                                            harness and version, so one set of releases runs once
  *   npx tsx scripts/bump-harness-versions.ts --published     fails when a pinned tested build is no longer published
  *                                                            and its feed names nothing to move to
- *   npx tsx scripts/bump-harness-versions.ts codex --write   move one harness, pin Mako's own build of
- *                                                            it (`pin-harness-builds.ts`), check the
- *                                                            build it replaces still reads a home it
- *                                                            ran in (`measure-shared-home.ts`), install
- *                                                            it through Mako's install plan, rerun its
- *                                                            drift tools and tests (CI, on a fresh runner)
+ *   npx tsx scripts/bump-harness-versions.ts codex --write   move one harness, install it through
+ *                                                            Mako's install plan, rerun its drift
+ *                                                            tools and tests (CI, on a fresh runner)
  *   npx tsx scripts/bump-harness-versions.ts codex --verify  install tested through Mako's plan and
  *                                                            run the sealed flows (the macOS leg)
  *   npx tsx scripts/bump-harness-versions.ts codex --install install tested through Mako's plan only
@@ -438,14 +434,6 @@ if (options.keep) {
     await writeDigests(provider, reading.versions, tested, steps)
     // The package Mako speaks it with is published with each release, and moves with it.
     if (reading.versions.client) moveBundled(reading.versions.client.package, tested, steps)
-    // Mako's own copy moves with tested (docs/pinned-harness-builds.md): its manifest entry, read in a fresh process
-    // that reads the new declaration. This one loaded the manifest before the move, so it still names the build replaced.
-    const replaced = pinnedArtifact(provider)
-    if (run(`${provider} ${tested}'s builds pinned`, "npx", ["tsx", "scripts/pin-harness-builds.ts", provider], steps) && replaced && replaced.version !== tested) {
-      // Mako's copy shares the person's home folders: the build it replaces, as an older install of theirs, must still
-      // read them once the new one has run there.
-      run(`${replaced.version} still reads a home ${tested} ran in`, "npx", ["tsx", "scripts/measure-shared-home.ts", provider, replaced.version, tested], steps, { ...process.env, OLDER_ARTIFACT: JSON.stringify(replaced.artifact) })
-    }
     // The declaration this process loaded is the old one: install through a fresh process that reads the new one.
     run(`install ${provider} ${tested}`, "npx", ["tsx", "scripts/bump-harness-versions.ts", provider, "--install"], steps)
     driftTools(provider, steps)

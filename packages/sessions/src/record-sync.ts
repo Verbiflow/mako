@@ -151,14 +151,7 @@ export const StagedRecordsSchema = SyncReportSchema.extend({ harness: z.string()
 export type StagedRecords = z.infer<typeof StagedRecordsSchema>
 
 /** One session taken from a remote store and written into its harness's store here (`SessionCatalog.receiveRecords`). */
-export const ReceivedRecordsSchema = z.lazy(() => z.object({
-  harness: z.string(), nativeId: z.string(), pulled: SyncReportSchema, restored: KeptRestoreSchema,
-  /**
-   * A session left kept (`outdated`, `keepOutdated`) that no harness here lists: the path of the catalog's row of its
-   * records, which a conversation binds to so its next message goes on from Mako's transcript.
-   */
-  kept: z.string().optional(),
-}))
+export const ReceivedRecordsSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), pulled: SyncReportSchema, restored: KeptRestoreSchema }))
 export type ReceivedRecords = z.infer<typeof ReceivedRecordsSchema>
 
 /** The most versions, and chunk hashes, one push carries: a bundle well under a request's size. */

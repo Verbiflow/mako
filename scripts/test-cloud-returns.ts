@@ -234,12 +234,13 @@ function setup(name: string, options: { worktree?: boolean; branch?: string } = 
       return threads.claim(input)
     },
     ready: (input) => worktrees.readyForReturn(input),
+    updateOffer: (harness) => ({ kind: "update", runtimeId: harness, label: harness }),
     stageRecords: async (_link, sessions) => {
       if (cloud.aheadFails) throw new Error("the network dropped")
       cloud.ahead.push(sessions.map((session) => session.nativeId))
       return sessions.map((session) => ({ harness: session.harness, nativeId: session.nativeId, versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 }))
     },
-    receiveRecords: async (_link, sessions) => receiveHangs ? (receiveHangs(), new Promise<never>(() => undefined)) : receiveFails ? Promise.reject(receiveFails) : sessions.map((session) => ({ harness: session.harness, nativeId: session.nativeId, pulled: { versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 }, restored: restored ?? { kind: "restored", path: `/${session.harness}/${session.nativeId}.jsonl`, files: 1, rows: 0, ms: 1 }, ...restored?.kind === "outdated" && { kept: `/kept/${session.harness}/${session.nativeId}.jsonl` } })),
+    receiveRecords: async (_link, sessions) => receiveHangs ? (receiveHangs(), new Promise<never>(() => undefined)) : receiveFails ? Promise.reject(receiveFails) : sessions.map((session) => ({ harness: session.harness, nativeId: session.nativeId, pulled: { versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 }, restored: restored ?? { kind: "restored", path: `/${session.harness}/${session.nativeId}.jsonl`, files: 1, rows: 0, ms: 1 } })),
     cloud: {
       callThread,
       releaseThread: async (threadId) => {
@@ -672,24 +673,30 @@ try {
     assert.deepEqual(s.cloud.calls.find((call) => call.channel === "mako:move-stay")?.args, [{ move: id, device: s.device, reason: "A Thread goes back between turns: Codex is running a turn." }])
   }
 
-  // Records a newer build wrote than the one here (a Mac on an older Mako release): never refused for its version, as an
-  // arrival isn't. The Thread comes back; its records stay kept and each session goes on from Mako's transcript, the one
-  // that moved bound to its session as before (its kept records name the newer writer, so the stale native copy here
-  // is never resumed), one begun there journaled from the catalog's kept row.
+  // Records this Mac can't take: the worktree put back exactly, the Thread given back, the machine told to keep it.
   {
     const s = setup("outdated")
     s.setRestored({ kind: "outdated", installed: "0.150.0", upTo: "0.159.3" })
-    const tab = s.tab("claude", "n-2")
+    const before = s.files()
     const id = move()
-    assert.deepEqual(await s.returns.bringBack(s.conversation, id), { kind: "back" })
-    assert.deepEqual([s.state()?.state, s.state()?.generation], ["here", 5], "claimed here")
-    assert.equal(s.files()[0], "one, changed in the cloud\n", "the machine's checkout laid here")
-    assert.deepEqual(s.captured, [[tab.conversationId, "/kept/claude/n-2.jsonl"]], "the one begun there from its kept records")
-    assert.ok(!s.cloud.calls.some((call) => call.channel === "mako:move-stay"), "the machine isn't told to keep it")
-    assert.equal(s.cloud.records.get(id)?.phase, "returned")
-    const plan = JSON.parse(readFileSync(join(s.folder, "returns", `${id}.json`), "utf8"))
-    assert.deepEqual(plan.sessions.map((each: { nativeId: string; transcript?: true; path?: string }) => [each.nativeId, each.transcript, each.path]), [["n-1", true, undefined], ["n-2", true, "/kept/claude/n-2.jsonl"]], "each goes on from the transcript; the one that moved keeps its binding")
-    assert.equal(plan.outdated, undefined, "nothing to update first")
+    const outcome = await s.returns.bringBack(s.conversation, id)
+    assert.equal(outcome.kind, "stayed")
+    assert.match(outcome.kind === "stayed" ? outcome.reason : "", /codex here is older than the version that wrote this session/)
+    assert.deepEqual(outcome.kind === "stayed" ? outcome.outdated : undefined, { harness: "codex", installed: "0.150.0", upTo: "0.159.3", offer: { kind: "update", runtimeId: "codex", label: "codex" } }, "with the update that lets it come")
+    assert.deepEqual(s.steps.at(-1), { kind: "stayed", reason: outcome.kind === "stayed" ? outcome.reason : "", outdated: outcome.kind === "stayed" ? outcome.outdated : undefined }, "the window hears the offer too")
+    assert.deepEqual(await s.returns.bringBack(s.conversation, id), outcome, "asked again, the same, offer and all")
+    assert.equal(s.cloud.records.get(id)?.phase, "given-back")
+    assert.deepEqual(s.files(), before, "this Mac's worktree exactly as it was")
+    assert.deepEqual([s.state()?.state, s.state()?.generation], ["elsewhere", 3])
+    assert.ok(s.cloud.calls.some((call) => call.channel === "mako:move-stay"))
+  }
+
+  // A store whose schema has no place for the records' columns: refused as outdated, the columns carried for the window and the log.
+  {
+    const s = setup("lacks")
+    s.setRestored({ kind: "outdated", installed: "0.150.0", lacks: ["threads.memory_mode"] })
+    const outcome = await s.returns.bringBack(s.conversation, move())
+    assert.deepEqual(outcome.kind === "stayed" ? outcome.outdated : undefined, { harness: "codex", installed: "0.150.0", lacks: ["threads.memory_mode"], offer: { kind: "update", runtimeId: "codex", label: "codex" } })
   }
 
   // A write the store failed: the person reads what failed, not the store's own words, which go to the log.

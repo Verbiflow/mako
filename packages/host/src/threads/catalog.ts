@@ -379,7 +379,7 @@ export interface ThreadCatalog {
   /** Sends the sessions at `paths` to a remote store now and through to their newest, as a move hands them on (`SessionCatalog.sendRecords`). */
   sendRecords(link: RecordsLink, paths: string[]): Promise<SentRecords[]>
   /** Takes sessions from a remote store into their harnesses' own stores here, as a move's destination does (`SessionCatalog.receiveRecords`). */
-  receiveRecords(link: RecordsLink, sessions: ReceivingSession[], installed: Record<string, InstalledReading | null>, options?: { keepOutdated?: boolean }): Promise<ReceivedRecords[]>
+  receiveRecords(link: RecordsLink, sessions: ReceivingSession[], installed: Record<string, InstalledReading | null>): Promise<ReceivedRecords[]>
   /** Pulls sessions' records into the record store ahead of a move, writing nothing into the harnesses' stores (`SessionCatalog.stageRecords`). */
   stageRecords(link: RecordsLink, sessions: ReceivingSession[]): Promise<StagedRecords[]>
   /** Every harness version that wrote the session at `path`, as the record store keeps them, read without writing; null when it holds none. */
@@ -1639,10 +1639,10 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     return source.sendRecords(link, paths)
   }
 
-  async function receiveRecords(link: RecordsLink, sessions: ReceivingSession[], installed: Record<string, InstalledReading | null>, options?: { keepOutdated?: boolean }): Promise<ReceivedRecords[]> {
+  async function receiveRecords(link: RecordsLink, sessions: ReceivingSession[], installed: Record<string, InstalledReading | null>): Promise<ReceivedRecords[]> {
     const { source, signal } = await awaitCatalogReady()
     signal.throwIfAborted()
-    return source.receiveRecords(link, sessions, installed, options)
+    return source.receiveRecords(link, sessions, installed)
   }
 
   async function stageRecords(link: RecordsLink, sessions: ReceivingSession[]): Promise<StagedRecords[]> {

@@ -10,9 +10,10 @@ import { RecordStore } from "../dist/record-store.js"
 import { harnessFixtures, sessionIn } from "./harness-fixtures.mjs"
 
 /**
- * A receive asks every session's restore before any is written (`SessionCatalog.receiveRecords`). A session its harness
- * here is older than (`outdated`) refuses nothing: its records stay kept, unwritten into the harness's store, and it
- * goes on from Mako's transcript (docs/pinned-harness-builds.md); the others are written. Taken whole, every session is.
+ * A receive is all or nothing (`SessionCatalog.receiveRecords`): every session's restore is asked before any is
+ * written, so one that can't be taken (its harness here older than the one that wrote it) leaves no other in its
+ * harness's store, where it could run while its Thread runs elsewhere, and what was pulled of sessions this store
+ * never held goes again, so nothing of them is listed here. Taken whole, every session is written.
  */
 const stores = new NativeStores(false)
 const root = await mkdtemp(join(tmpdir(), "mako-receive-all-or-nothing-"))
@@ -57,34 +58,24 @@ const link = { id: base, base, authorization: "Bearer test" }
 
 const macHome = join(root, "mac-home")
 const macRecords = join(root, "mac-records")
-const mac = new SessionCatalog(["claude", "codex"].map((name) => fixtures.get(name).provider(macHome)), { recordsPath: macRecords, recordsHome: macHome, readBack: { readers: ["claude", "codex"].map((name) => (_stores, place) => fixtures.get(name).provider(place?.home ?? macHome)), stores } })
+const mac = new SessionCatalog(["claude", "codex"].map((name) => fixtures.get(name).provider(macHome)), { recordsPath: macRecords, recordsHome: macHome, readBack: { readers: [], stores } })
 const here = async (name, nativeId) => sessionIn(fixtures.get(name).provider(macHome), nativeId)
 try {
-  // Codex here is older than what wrote its session: it refuses nothing. Its records stay kept here, unwritten into
-  // Codex's store, to go on from Mako's transcript; Claude's is written.
-  // A return asks it whole: refused, nothing written, nothing of them kept.
+  // Codex here is older than what wrote its session: refused, and Claude's, asked first, isn't written either.
   const refused = await mac.receiveRecords(link, sessions, { codex: { version: "0.0.1" } })
   assert.deepEqual(refused.map((each) => [each.harness, each.restored.kind]), [["codex", "outdated"], ["claude", "refused"]], JSON.stringify(refused))
-  for (const { harness, nativeId } of sessions) assert.equal(await here(harness, nativeId), undefined, `${harness}: nothing written into its store here`)
-  // An arrival keeps it.
-  const partly = await mac.receiveRecords(link, sessions, { codex: { version: "0.0.1" } }, { keepOutdated: true })
-  assert.deepEqual(partly.map((each) => [each.harness, each.restored.kind]), [["claude", "restored"], ["codex", "outdated"]], JSON.stringify(partly))
-  assert.ok(await here("claude", sessions.find((each) => each.harness === "claude").nativeId), "claude: written into its store here")
-  const codexSession = sessions.find((each) => each.harness === "codex")
-  assert.equal(await here("codex", codexSession.nativeId), undefined, "codex: nothing written into its store here")
-  const kept = partly.find((each) => each.harness === "codex").kept
-  assert.ok(kept?.includes(codexSession.nativeId), `codex: the catalog's kept row of its records is named, for its conversation to bind to (${kept})`)
-  const page = await mac.page(kept)
-  assert.ok(page?.entries.length, "codex: its kept row reads back from the records, as a conversation's journal is made from")
-  assert.equal(page?.ref.archived, true, "codex: as a kept row")
-  const records = new RecordStore(macRecords, stores)
-  assert.notDeepEqual(records.holdings("codex", codexSession.nativeId), {}, "codex: its records are kept here, for the transcript")
-  await records.close()
-  // Taken whole once Codex here reads it: it is written, where Codex reads it; Claude's was already.
+  assert.match(refused[1].restored.reason, /Nothing was written here/)
+  for (const { harness, nativeId } of sessions) {
+    assert.equal(await here(harness, nativeId), undefined, `${harness}: nothing written into its store here`)
+    const records = new RecordStore(macRecords, stores)
+    assert.deepEqual(records.holdings(harness, nativeId), {}, `${harness}: nothing of it kept here, to be listed`)
+    await records.close()
+  }
+  // Taken whole: each is written, where its harness here reads it.
   const taken = await mac.receiveRecords(link, sessions, {})
-  assert.deepEqual(taken.map((each) => [each.harness, each.restored.kind]), [["claude", "present"], ["codex", "restored"]], JSON.stringify(taken))
+  assert.deepEqual(taken.map((each) => [each.harness, each.restored.kind]), [["claude", "restored"], ["codex", "restored"]], JSON.stringify(taken))
   for (const { harness, nativeId } of sessions) assert.ok(await here(harness, nativeId), `${harness}: its reader finds it here`)
-  console.log("PASS: a receive writes every session its harness here reads; one it may not read is kept for the transcript and refuses nothing")
+  console.log("PASS: a receive writes every session or none: one its harness here can't take leaves no other written and nothing of them kept")
 } finally {
   await mac.stop()
   await machine.close()

@@ -46,37 +46,11 @@ The rule every native resume, restore and move already takes (`restoreGate`) now
 
 - Written by the same build, an older one, or one within the span: it resumes natively, as it is. That covers every Mako-run session when both ends run the same release.
 - Written by a newer build outside the span (the person's own newer CLI in a terminal, or a cloud machine on a newer release): Mako doesn't refuse it. The conversation goes on in a new native session of the pinned build, given Mako's transcript of everything before (the `handoff` transport, `ContextManifest`). The Thread says once, plainly, that the history moved without some of the harness's own detail. Nothing offers an update: the build is Mako's, and the next Mako release moves it.
-- The same holds for moves both ways: neither the move check, the arrival nor a return refuses a Session for its version. The destination resumes natively where the span allows and continues from the transcript where it doesn't.
-- What it couldn't read stays in Mako's record store, unwritten into the harness's store (`receiveRecords`' `keepOutdated`). A Session that moved stays bound to its session: on a Mac, the harness still holds the copy from before the move, stale, and the kept records name the newer writer, so the next message goes on from the transcript instead of resuming that copy. A Session begun in the cloud has no copy here: the catalog reads its records back and keeps a row of them where it would be (`keepPulled`), and its conversation is made from that row and goes on from it the same way.
+- The same holds for moves both ways: neither the move check nor the arrival refuses a Session for its version. The destination resumes natively where the span allows and continues from the transcript where it doesn't.
 
 ## Auth and updates
 
-Mako's copy reads the same login as the person's install. HOME, the XDG folders and each harness's own variables (`CODEX_HOME`, `GROK_AUTH_PATH`, `CLAUDE_CONFIG_DIR`) decide where it looks, never the binary's path. Checked on a Mac on 2026-12-02, each copy write-confined to its scratch folder while it read the person's login.
-
-| Harness | Login | Tied to the binary? | Checked live | Its own updater |
-| --- | --- | --- | --- | --- |
-| Claude Code | keychain item `Claude Code-credentials`, `~/.claude`, `~/.claude.json` | No: the item is written and read through `/usr/bin/security`, which its ACL trusts | `claude auth status`: signed in | `DISABLE_AUTOUPDATER=1`; it would write `~/.local/share/claude/versions` |
-| Codex | `~/.codex/auth.json`; in keyring mode, item `Codex Auth`, keyed by the home folder | No: a keyring item's ACL holds Codex's designated requirement and team, which the pinned copy (same signer) meets | `codex login status`: signed in | none replaces the binary; the TUI only names an upgrade command |
-| OpenCode | its database under `$XDG_DATA_HOME/opencode` | No (no keychain) | no read-only command: every run opens its log and database for writing; in a scratch home it reads the login of that home's database | `OPENCODE_DISABLE_AUTOUPDATE=1`; it would reinstall the person's install |
-| Grok | `$GROK_AUTH_PATH`, else `~/.grok/auth.json` | No (no keychain) | ACP `initialize`: `cached_token`, signed in | `GROK_DISABLE_AUTOUPDATER=1`; it updates only from `$GROK_HOME/bin` |
-| Devin | `$XDG_DATA_HOME/devin/credentials.toml` | No (no keychain) | `devin auth status`: signed in | no environment switch: `auto_update: false` in its `config.json`, which Mako writes into each account's config it keeps; a copy outside its installer's layout says auto-update isn't available, and Mako never runs `devin update` |
-| agy | an API key Mako passes (`GEMINI_API_KEY`); a Google sign-in goes through `/usr/bin/security` | No: same as Claude Code | `agy usage --json`: answers for the person's state | `AGY_CLI_DISABLE_AUTO_UPDATE=true`: without it agy replaces its binary in place |
-
-- Mako's own accounts (`~/.mako/accounts/<harness>/<name>`) point the harness at another config or data folder by environment, whichever binary runs.
-- The cloud sign-in export reads the Mac's sign-in from the host, not through the binary.
-- Every launch of Mako's copy sets its updater switch (`updates.pinned.environment`), so a copy never changes itself or anything the person installed.
-
-Mako's copies write to the same home folders as the person's own installs, and can be newer than them: Codex in `~/.codex`, Grok in `~/.grok`, Devin in `~/.local/share/devin`, OpenCode in its database. A newer copy migrates a shared store as it opens it, so whether the person's older build still reads that store is measured, not assumed: `scripts/measure-shared-home.ts <harness> <older> <newer>` runs the older build in a scratch home, then the newer in the same home, then has the older start a session, resume its own and the newer's, and list them. On 2026-12-02, each pinned build against the build this Mac's person runs:
-
-| Harness | Older, newer | What the newer changed | The older after it |
-| --- | --- | --- | --- |
-| Codex | 0.170.0, 0.173.0 | `state_5.sqlite`: migrations 62 to 64 (a `session_model_ids` table, thread listing indexes) | starts, resumes both: it passes over applied migrations it doesn't know |
-| OpenCode | 2.1.4, 2.4.3 | its database: tables and columns of later releases (`session_v2.time_busy` among them, nullable) | starts, resumes both, lists all three |
-| Grok | 1.0.88, 1.0.98 | no schema | starts, resumes both |
-| Devin | 3000.10.23 (Devin.app's CLI), 3000.16.11 | its database's schema | starts, resumes both, lists all three |
-| Claude Code | 2.1.327, 2.1.334 | no schema | starts, resumes both |
-
-agy keeps Mako's conversations apart from its terminal CLI's already: Mako's under `~/.gemini/antigravity-acp` (a Google sign-in) or `mako-antigravity-key` (a key), the CLI's under `antigravity-cli`; its conversations are a database each. A bump runs the measurement for the harness it moves, against the build it replaces (see the bump workflow), so a release that would break an older install is seen before it ships.
+Mako's copy reads the same login as the person's install: the same home, the same files, the same keychain items. Findings per harness, and what Mako sets so a copy never writes outside its own folder, are in the "Auth findings" section below once checked on a Mac. Mako's own accounts (`~/.mako/accounts/<harness>/…`) point the harness at another home or config folder by environment, whichever binary runs, and the cloud sign-in export reads the Mac's sign-in, not the binary.
 
 ## Removing the per-device path
 

@@ -91,26 +91,6 @@ export class RecordReads {
     return this.readerAt(home, within)
   }
 
-  /**
-   * The session restored as it last was, found by its harness's own listing in its home: for one no capture here
-   * named a path of (its records pulled from another machine's store). Null when the store holds none of it, or no
-   * reader finds it there.
-   */
-  async find(harness: string, nativeId: string): Promise<(RestoredSession & { ref: ThreadRef }) | null> {
-    if (!this.holds(harness, nativeId)) return null
-    const home = await this.readNow({ harness, nativeId })
-    if (!home) return null
-    const place = { home, userRoot: makoUserRoot(home), kept: this.kept }
-    for (const provider of this.readers.map((reader) => reader(this.stores, place))) {
-      if (provider.harness !== harness) continue
-      for (const file of await provider.discover()) {
-        const ref = await provider.peek(file).catch(() => null)
-        if (ref?.nativeId === nativeId) return { provider, path: file.path, home, ref }
-      }
-    }
-    return null
-  }
-
   /** Where `path`, read in a home restored at `home`, is on this machine: what a child listed there is opened by. */
   original(path: string, home: string): string {
     const within = relative(home, path)

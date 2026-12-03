@@ -8,7 +8,7 @@ import { request as httpsRequest } from "node:https"
 import { createRequire } from "node:module"
 import type { Duplex } from "node:stream"
 import { homedir } from "node:os"
-import { delimiter, join, sep } from "node:path"
+import { delimiter, join } from "node:path"
 import { createInterface } from "node:readline"
 import { connect as tlsConnect } from "node:tls"
 import { promisify, parseArgs } from "node:util"
@@ -35,9 +35,8 @@ import { ACCESS_TIER_NAMES, accessModeId } from "@mako/host/contracts/access"
  * repository holds a change of the Thread's; then it holds mid-way.
  *
  * With `--opencode <version>`, that version of OpenCode is installed in the root and first on the host's `PATH`, else
- * it runs the person's. With `--pinned`, the host runs Mako's own copy of OpenCode, as a Mac on this release does
- * (docs/pinned-harness-builds.md): its folder of copies is the root's (`MAKO_HARNESS_BUILDS`), and OpenCode is put in
- * place there as Settings installs it, before `READY` names its version.
+ * it runs the person's. Give it the version the cloud's machines run: a Session goes to the cloud only from a version
+ * no newer than theirs, and comes back only into theirs or a newer one, so with any other the Thread stays there.
  *
  * With `--window`, the desktop runs too, as a packaged app's on its own profile (`PackagedApp`, a built checkout), so
  * `shot` can take its window; else the host alone, screenless. Either way its host opens no browser on this Mac: its
@@ -101,7 +100,6 @@ const { values } = parseArgs({
     repository: { type: "string", default: "https://github.com/octocat/Hello-World" },
     branch: { type: "string" },
     opencode: { type: "string" },
-    pinned: { type: "boolean", default: false },
     window: { type: "boolean", default: false },
     keep: { type: "boolean", default: false },
     "sleep-watch": { type: "boolean", default: false },
@@ -110,7 +108,6 @@ const { values } = parseArgs({
   },
 })
 if (!values.root || !values.cloud || !values["relay-port"]) throw new Error("--root, --cloud and --relay-port are required")
-if (values.pinned && values.opencode) throw new Error("--pinned runs Mako's own OpenCode: leave out --opencode")
 const root = values.root
 const cloud = new URL(values.cloud)
 if (cloud.protocol !== "https:") throw new Error("--cloud is a deployed gateway, on https")
@@ -302,11 +299,7 @@ process.stdin.on("end", () => process.exit(0))
 
 // The host: screenless on its own, or the desktop's on a profile of its own, both on the scratch home through the relay.
 const cloudUrl = `http://127.0.0.1:${relayPort}`
-const hostEnv: NodeJS.ProcessEnv = {
-  ...gitEnv, ...opencodeBin && { PATH: [opencodeBin, scratch.env["PATH"]].filter(Boolean).join(delimiter) },
-  ...values.pinned && { MAKO_HARNESS_BUILDS: join(root, "harness-builds") },
-  MAKO_CLOUD_URL: cloudUrl, MAKO_SCREENLESS: "1", OPENCODE_DISABLE_MODELS_FETCH: "1",
-}
+const hostEnv: NodeJS.ProcessEnv = { ...gitEnv, ...opencodeBin && { PATH: [opencodeBin, scratch.env["PATH"]].filter(Boolean).join(delimiter) }, MAKO_CLOUD_URL: cloudUrl, MAKO_SCREENLESS: "1", OPENCODE_DISABLE_MODELS_FETCH: "1" }
 assertScratchEnvironment(hostEnv, "the continue proof's host")
 // SAFETY: the electron package's main export is the path of its executable.
 const electron = createRequire(import.meta.url)("electron") as string
@@ -337,15 +330,6 @@ if (values.window) {
 const client = randomUUID()
 const call = (channel: string, args: unknown[]) => invokeRuntime(runtimeLocation(dataRoot).socket, client, channel, args)
 await assertOwnHarnessStores(call, dataRoot)
-let runs = values.opencode ?? null
-if (values.pinned) {
-  // Mako's own OpenCode, downloaded into the root's folder of copies as Settings installs it.
-  const InstalledSchema = z.object({ installed: z.string().nullish(), binary: z.string().nullish(), result: z.object({ outcome: z.string(), message: z.string().optional() }).loose().optional() }).loose()
-  const placed = InstalledSchema.parse(await call("mako:harness-install", ["opencode"]))
-  if (placed.result && placed.result.outcome !== "installed") throw new Error(`Mako's own OpenCode didn't install: ${placed.result.message ?? placed.result.outcome}`)
-  if (!placed.binary?.includes(`${sep}harness-builds${sep}opencode${sep}`)) throw new Error(`the host runs OpenCode at ${placed.binary ?? "nowhere"}, not Mako's own copy`)
-  runs = placed.installed ?? null
-}
 
 const AccountSchema = z.object({ state: z.object({ status: z.string(), url: z.string().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose() }).loose()
 let account = AccountSchema.parse(await call("mako:cloud-sign-in", []))
@@ -355,7 +339,7 @@ for (const deadline = Date.now() + 5 * 60_000; !(account.state.status === "signe
   await new Promise((resolve) => setTimeout(resolve, 500))
   account = AccountSchema.parse(await call("mako:cloud-account", []))
 }
-say("READY", JSON.stringify({ dataRoot, project, opencode: runs }))
+say("READY", JSON.stringify({ dataRoot, project, opencode: values.opencode ?? null }))
 
 const SnapshotSchema = z.object({
   session: z.object({ cwd: z.string().nullish() }).loose(),

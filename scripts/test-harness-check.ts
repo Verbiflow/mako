@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import type { SessionWriters } from "@mako/sessions/record-writers"
 import type { CloudHarnesses } from "@mako/host/contracts/cloud-harnesses"
 import type { HarnessUpdates } from "@mako/host/contracts/harness-updates"
-import { HarnessCheck, weighHarnesses, type HarnessCheckOptions } from "@mako/host/conversations/harness-check"
+import { aheadRefusal, HarnessCheck, weighHarnesses, type HarnessCheckOptions } from "@mako/host/conversations/harness-check"
 import type { InstalledRuntime } from "@mako/host/conversations/kept-resume"
 import { behindWords } from "@/lib/harness-check"
 
@@ -74,6 +74,9 @@ const options: Pick<HarnessCheckOptions, "writers" | "installed" | "updates"> = 
   if (check.kind !== "known") throw new Error("unreachable")
   assert.deepEqual(check.ahead, [{ harness: "codex", wrote: "0.165.0", cloud: "0.164.0" }, { harness: "claude", wrote: "2.1.320", cloud: "2.1.310" }], "one entry per harness, its newest writer: Claude Code's own CLI here wrote past the cloud's bundled build too")
   assert.deepEqual(check.behind, [], "this Mac's Codex is newer than the cloud's, so nothing holds the way back")
+  const label = (harness: string) => ({ codex: "Codex", claude: "Claude Code" })[harness] ?? harness
+  assert.equal(aheadRefusal(check.ahead.slice(0, 1), label), "The cloud runs Codex 0.164.0, older than the 0.165.0 that wrote this Thread here, so it can't pick up there yet. It can move once the cloud runs 0.165.0 or newer.")
+  assert.equal(aheadRefusal(check.ahead, label), "The cloud runs Codex 0.164.0 and Claude Code 2.1.310, older than the Codex 0.165.0 and Claude Code 2.1.320 that wrote this Thread here, so it can't pick up there yet. It can move once the cloud runs those or newer.")
 }
 
 // Within the span the harness proved interchangeable, the cloud's older build takes what a newer one wrote here, and
@@ -164,7 +167,7 @@ const options: Pick<HarnessCheckOptions, "writers" | "installed" | "updates"> = 
   await check.check([{ harness: "grok" }])
   assert.equal(asked, 1, "held: a check a moment later asks nothing")
   const refused = await check.check([{ harness: "codex", path: "/codex/newer.jsonl" }])
-  assert.equal(refused.kind === "known" && refused.refusal, undefined, "a Session the cloud's build may not read refuses no move: it goes on there from Mako's transcript")
+  assert.equal(refused.kind === "known" && refused.refusal, "The cloud runs codex 0.164.0, older than the 0.165.0 that wrote this Thread here, so it can't pick up there yet. It can move once the cloud runs 0.165.0 or newer.", "a check with something ahead carries the words a move refuses with")
 
   const now = Date.now
   try {
@@ -222,4 +225,4 @@ const options: Pick<HarnessCheckOptions, "writers" | "installed" | "updates"> = 
   assert.equal(behindWords([{ harness: "devin", here: "3000.10.23", cloud: "3000.11.205", offer: { kind: "owner", owner: "Devin" } }], label, "back").update, undefined, "nothing for Mako to update: no update choice")
 }
 
-console.log("PASS: a Thread's harnesses weighed against the cloud's: a Session written here newer than the cloud's moves all the same, to go on there from Mako's transcript; each harness here older than the cloud's named with the offer that reaches it (Mako's update, a newer Mako, or its app); nothing blocked by what's unknown; the cloud asked once and held, and asked again behind what it said last")
+console.log("PASS: a Thread's harnesses weighed against the cloud's: a Session written here newer than the cloud's refused before it moves, with when it can; each harness here older than the cloud's named with the offer that reaches it (Mako's update, a newer Mako, or its app); nothing blocked by what's unknown; the cloud asked once and held, and asked again behind what it said last")

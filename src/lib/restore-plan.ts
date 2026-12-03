@@ -86,14 +86,8 @@ export function updateResolves(outdated: OutdatedRestore): boolean {
 }
 
 /** What the line above a reply that went on from the transcript adds: why the harness didn't resume its own session. */
-export function carriedBecause(label: string, outdated: Versions & Partial<Pick<OutdatedRestore, "offer">>): string {
+export function carriedBecause(label: string, outdated: Versions): string {
   const program = outdated.line ?? label
-  // Mako's own build, which no update here moves: the history came over from Mako's transcript, and says what it lost.
-  if (outdated.offer?.kind === "owner" && outdated.offer.owner === "Mako" && outdated.line === undefined && outdated.reader === undefined) {
-    const runs = outdated.installed === null ? "another build" : outdated.installed
-    const why = outdated.wrote ? `${program} ${outdated.wrote.version} wrote it and Mako runs ${runs}` : `Mako runs ${program} ${runs}`
-    return `${why}; the history moved over without some of ${program}'s own detail`
-  }
   if (outdated.reader !== undefined) return `${outdated.reader}, may not read what ${program} wrote`
   if (outdated.installed === null) return `${program} isn't installed here`
   if (outdated.wrote) return `${program} ${outdated.installed} here is older than ${outdated.wrote.version}`
