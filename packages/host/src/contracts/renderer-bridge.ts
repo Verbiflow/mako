@@ -465,17 +465,6 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<ThreadRef | null>("mako:thread-remember-mode", path, modeId),
     threadRun: (path: string) =>
       invokeTrustedHost<ThreadRunState | null>("mako:thread-run", path),
-    startHarness: (
-      harness: string,
-      prompt: string,
-      options?: SessionSettings
-    ) =>
-      invokeTrustedHost<{ run: ThreadRunState | null; cwd: string }>(
-        "mako:harness-start",
-        harness,
-        prompt,
-        options
-      ),
     harnessTuning: (harness: string, cwd?: string, force?: boolean) =>
       invokeTrustedHost<HarnessProfile>(
         "mako:harness-tuning",

@@ -6,7 +6,8 @@ import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
 import { carriedHistories, promptDelivery, recoveriesByPlace, makoPrompts, turnStops } from "@/state/prompt-delivery"
 import { FailureRow } from "@/components/transcript/failure-row"
 import { FailedRequestsContext } from "@/components/transcript/failed-requests"
-import { agentActivity, startLabel, switchLabel } from "@/state/agent-activity"
+import { agentActivity, copyComing, startLabel, switchLabel } from "@/state/agent-activity"
+import { useProviders } from "@/state/providers"
 import { shallowEqual } from "@/state/store"
 import { ActivityMark } from "@/components/ui/activity-mark"
 import { useLasting } from "@/components/ui/use-lasting"
@@ -359,10 +360,16 @@ function AcpActivity({
   const conversationKey = useAcp((state) => scopedAcp(state, scope)?.key)
   const slowWorktree = useLasting(making, SLOW_WORKTREE_MS)
   const labels = useHarnessLabels()
+  // Mako's copy of the harness, while a start waits for it to come down: its row says how far it got.
+  const startingHarness = useAcp((state) => {
+    const current = scopedAcp(state, scope)
+    return current?.kind === "starting" ? current.harness : current?.kind === "live" ? current.session.harness : undefined
+  })
+  const copy = useProviders((state) => startingHarness ? copyComing(state.runtimeUpdates?.[startingHarness]) : undefined, shallowEqual)
   const startingAs = useAcp((state) => {
     const current = scopedAcp(state, scope)
-    if (current?.kind === "starting") return startLabel(labels[current.harness], current.cloudStep)
-    return current?.kind === "live" ? startLabel(labels[current.session.harness]) : undefined
+    if (current?.kind === "starting") return startLabel(labels[current.harness], current.cloudStep, copy)
+    return current?.kind === "live" ? startLabel(labels[current.session.harness], undefined, copy) : undefined
   })
   const switching = useAcp((state) => {
     const live = scopedLiveAcp(state, scope)

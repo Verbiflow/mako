@@ -22,6 +22,8 @@ export class LiveDrivers {
   private readonly work: HostWork
   private readonly floor: RuntimeFloor | undefined
   private readonly instructions = new InstructionFiles()
+  /** Whether a start fetches Mako's own copy of a harness before it launches (`fetchOwnCopies`); none until bound. */
+  private fetchesOwnCopy: (provider: string) => boolean = () => false
 
   constructor(admission: AccountAdmission, work: HostWork = unwatchedWork, floor?: RuntimeFloor) {
     this.admission = admission
@@ -71,6 +73,24 @@ export class LiveDrivers {
     const began = performance.now()
     await signedIn(env)
     return { ms: Math.round(performance.now() - began) }
+  }
+
+  /**
+   * Binds what a start does where Mako runs its own copy of a harness: it fetches that copy first, or waits for a fetch
+   * under way (`RuntimeUpdates.ready`), so a copy that isn't in place yet never stops a start.
+   */
+  fetchOwnCopies(fetches: (provider: string) => boolean): void {
+    this.fetchesOwnCopy = fetches
+  }
+
+  /**
+   * Whether a new session of `provider` can start here: its driver runs now, or its start fetches Mako's copy of it
+   * first. What a start, a handoff and the window's descriptors are judged by; `available` alone says whether the
+   * harness runs this moment, which a warm-up or a reopen without a start reads.
+   */
+  startable(provider: string, appPath: string): boolean {
+    const driver = this.drivers.get(provider)
+    return driver !== undefined && (driver.available(appPath) || this.fetchesOwnCopy(provider))
   }
 
   get(provider: string): AdmittedLiveDriver | undefined {

@@ -36,11 +36,18 @@ const WORKTREE_STEPS = {
 
 /**
  * What a starting conversation's row says, in words about the person's project and harness: a cloud Thread's
- * project coming up (its machine and its copy of the repository), then the harness starting, as a local one's does.
+ * project coming up (its machine and its copy of the repository), Mako's copy of the harness coming down (`copy`, its
+ * runtime row while that installs, with how far it got), then the harness starting, as a local one's does.
  */
-export function startLabel(harnessName: string | undefined, cloudStep?: { step: CloudStartStep; project: string }): string {
+export function startLabel(harnessName: string | undefined, cloudStep?: { step: CloudStartStep; project: string }, copy?: { progress?: number }): string {
   if (cloudStep?.step === "preparing") return `Getting ${cloudStep.project} ready`
+  if (copy) return `Getting ${harnessName ?? "the agent"} ready…${copy.progress === undefined ? "" : ` ${copy.progress}%`}`
   return harnessName ? `Starting ${harnessName}` : "Starting"
+}
+
+/** A harness's runtime row as `startLabel` reads it: its copy coming down, or undefined when none is. */
+export function copyComing(row: { phase?: string; progress?: number } | undefined): { progress?: number } | undefined {
+  return row?.phase === "installing" ? { ...row.progress !== undefined && { progress: row.progress } } : undefined
 }
 
 /** A conversation as `switchLabel` reads it: its harness, and the switches it has asked for. */

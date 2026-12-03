@@ -193,6 +193,11 @@ export type HostEventBody =
   | { type: "capabilities"; capabilities: Capabilities }
   /** One provider's discovery finished; window-wide, keyed by the workspace it ran in. */
   | { type: "harness-profile"; profile: HarnessProfile; cwd?: string }
+  /**
+   * What each harness can do here changed (Mako's copy of one landed or went, an install came or went); window-wide.
+   * Every window takes these over the ones it read, so none routes a send by what was true before.
+   */
+  | { type: "harness-descriptors"; descriptors: import("./providers-acp.js").HarnessDescriptor[] }
   /** A provider transport's sign-in changed; window-wide. */
   | { type: "provider-connections"; connections: ProviderConnection[] }
   /** This Mac's Mako account or its connection to the cloud changed; window-wide. */
