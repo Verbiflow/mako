@@ -300,6 +300,21 @@ async function check() {
   // The send the composer's own ⌘↩ and annotations use, should Enter have been taken by a menu.
   await evaluate(`document.querySelector("[data-composer] textarea").value.includes("Why did") && window.dispatchEvent(new Event("mako:composer-send")); true`)
   await until(`Boolean(document.querySelector('[data-context-chip="window"]'))`, "the window chip in the sent prompt", 20_000)
+  // The message draws its capture below its words, as the host sends it (`LiveDispatch`), and the reply is long. The
+  // transcript follows its end while the picture loads, which it does once it's scrolled into view: the chip is
+  // brought into view until it stays there, its picture loaded, before it's opened.
+  const chipStays = `(() => {
+    const chip = document.querySelector('[data-context-chip="window"]')
+    const box = chip.getBoundingClientRect()
+    const pictures = [...chip.closest('[class~="group/prompt"]').querySelectorAll('img')]
+    if (box.top >= 0 && box.bottom <= innerHeight && pictures.every(image => image.complete)) return true
+    chip.scrollIntoView({ block: "center" })
+    return false
+  })()`
+  for (let still = 0; still < 3; ) {
+    still = await evaluate(chipStays) ? still + 1 : 0
+    await new Promise((done) => setTimeout(done, 200))
+  }
   await click('[data-context-chip="window"]')
   await until(`Boolean(document.querySelector('[aria-label="Capture of Electron"] img'))`, "the chip's preview")
   await toggleElements()

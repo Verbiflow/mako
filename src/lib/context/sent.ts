@@ -1,4 +1,5 @@
 import type { ProposedPlan } from "@mako/sessions/content"
+import type { AttachmentContent } from "@mako/sessions"
 import type { ContextDetail } from "../context-detail"
 import { parseAttachmentAppendix } from "../attachments"
 import { parsePlanContext } from "../proposed-plan"
@@ -46,6 +47,23 @@ export function itemMarker(item: SentItem): string | null {
     return marker(noun, item.n, item.label)
   }
   return null
+}
+
+/**
+ * The attachments a message carries that none of its file items is: what to draw, or take back as a draft, beside
+ * the items. The host keeps a sent file as a copy of its own (`LiveAssets.retainPrompt`), so the attachment drawn
+ * with a live message names that copy while the item in its words names the staged file. An attachment is its item's
+ * by path, else by name and type, each item taken once, so two files of one name stay two.
+ */
+export function attachmentsBesideItems(items: readonly SentItem[], media: readonly AttachmentContent[]): AttachmentContent[] {
+  const files = items.flatMap((item) => (item.kind === "file" && item.file.path ? [item.file] : []))
+  const pass = (blocks: AttachmentContent[], same: (file: FileItem, block: AttachmentContent, path: string) => boolean) => blocks.filter((block) => {
+    const path = block.source.kind === "file" ? block.source.path : undefined
+    const at = path === undefined ? -1 : files.findIndex((file) => same(file, block, path))
+    if (at >= 0) files.splice(at, 1)
+    return at < 0
+  })
+  return pass(pass([...media], (file, _, path) => file.path === path), (file, block) => file.name === block.name && (!file.mimeType || !block.mimeType || file.mimeType === block.mimeType))
 }
 
 export function readSent(text: string): SentMessage {

@@ -16,8 +16,10 @@ import { build } from "vite"
  * loads with the first anchored file link (`anchorLine`), the whole media type table in the shell's first idle moment
  * (`media-types.ts`; `file-preview.ts` carries only the types that say a preview), and the outbox reads a kept start's
  * arguments without every host call's schema (`message-outbox.ts`).
+ * Raised to 1,166,000 (2026-12-02) for the person's bubble pairing a sent file with its item (`attachmentsBesideItems`,
+ * 361 bytes), which it draws at start.
  */
-const START_BYTES = 1_165_000
+const START_BYTES = 1_166_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 
 const result = await build({ logLevel: "error", build: { write: false, reportCompressedSize: false } })

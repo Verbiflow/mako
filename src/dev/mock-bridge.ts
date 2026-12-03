@@ -44,7 +44,8 @@ import type { NativeRequestInput, NativeRequest } from "@mako/host/contracts/nat
 import type { ForkInput, TransferInput } from "@mako/host/contracts/conversation-control"
 import { PROVIDER_FAILURE_KINDS, type ProviderFailureKind } from "@mako/host/contracts/provider-failure"
 import type { ContextBreakdown, Entry, GitStatus, ThreadRef, LivePermissionRequest, LiveSessionMode, LiveSnapshot, LiveStartOptions, LiveRequest, NativeAgent, PullRequest, UpdateState, UtilityConnection, UtilityProviderInfo } from "@/lib/types"
-import type { LivePermissionResponse } from "@mako/host/contracts/providers-acp"
+import type { LivePermissionResponse, PromptAttachment } from "@mako/host/contracts/providers-acp"
+import type { AttachmentContent } from "@mako/sessions"
 import type { ConversationGoal, GoalCommand } from "@mako/host/contracts/live-goals"
 import type { SideConversation, SideExchange, SideQuestionCommand } from "@mako/host/contracts/live-side-questions"
 import { reviewDisplayText, type ReviewTarget } from "@mako/host/contracts/live-reviews"
@@ -171,6 +172,34 @@ async function mockThreadContexts(paths: string[]): Promise<Array<ThreadFileCont
 /** What the page staged, so a pasted or reloaded attachment reads back the words it was given. */
 const STAGED_TEXT = new Map<string, string>()
 const STAGED_MEDIA = new Map<string, string>()
+
+/**
+ * A sent file as the host keeps it (`LiveAssets.retainPrompt`): a copy of its own named by its content, so the
+ * message's attachments name another path than the staged one its words' context block names, and that copy reads
+ * back as the staged file did.
+ */
+function keptLikeTheHost(attachments: readonly PromptAttachment[]): PromptAttachment[] {
+  return attachments.map((attachment) => {
+    if (!attachment.path || attachment.path.startsWith("/tmp/mako-assets/")) return attachment
+    let hash = 0
+    for (const char of attachment.path) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+    const kept = `/tmp/mako-assets/${hash.toString(16).padStart(8, "0")}-${attachment.name}`
+    const text = STAGED_TEXT.get(attachment.path)
+    if (text !== undefined) STAGED_TEXT.set(kept, text)
+    const media = STAGED_MEDIA.get(attachment.path)
+    if (media !== undefined) STAGED_MEDIA.set(kept, media)
+    return { ...attachment, path: kept }
+  })
+}
+
+/** A message's attachments as the host draws them with its words (`LiveDispatch`'s user update). */
+function drawnAttachments(attachments: readonly PromptAttachment[]): AttachmentContent[] {
+  return attachments.map((attachment) => ({
+    type: "attachment", name: attachment.name, mimeType: attachment.mimeType,
+    source: attachment.path ? { kind: "file", path: attachment.path }
+      : attachment.data ? { kind: "inline", data: attachment.data } : { kind: "unavailable", reason: "Attachment bytes were not retained" },
+  }))
+}
 /** A file staged in pieces (`stageFilePart`), as base64 so far, by its path. */
 const STAGED_PARTS = new Map<string, string>()
 
@@ -2735,7 +2764,7 @@ export function installMockBridge() {
         if (made) session.cwd = made.path
       }
       const request: LiveRequest | undefined = options.initialRequest
-        ? { ...options.initialRequest, status: "completed" }
+        ? { ...options.initialRequest, attachments: keptLikeTheHost(options.initialRequest.attachments), status: "completed" }
         : undefined
       const reply = request ? mockReply(session, request, options.tuning) : null
       const snapshot: LiveSnapshot = {
@@ -3280,7 +3309,7 @@ export function installMockBridge() {
       const request: LiveRequest = {
         id: requestId,
         text,
-        attachments,
+        attachments: keptLikeTheHost(attachments),
         status: "completed",
       }
       const settings = tuning
@@ -4469,7 +4498,7 @@ function mockReply(
   request: LiveRequest,
   tuning: SessionSettings | undefined
 ): MockReply {
-  const user: LiveUpdate = { kind: "user", requestId: request.id, text: request.text }
+  const user: LiveUpdate = { kind: "user", requestId: request.id, text: request.text, ...request.attachments.length && { attachments: drawnAttachments(request.attachments) } }
   if (/ask me some questions/i.test(request.text))
     return { updates: [user, { kind: "text", text: "A few things before I change the retry logic." }], permission: mockQuestions(session, request) }
   if (/ask before running/i.test(request.text))

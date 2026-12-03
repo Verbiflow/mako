@@ -348,6 +348,9 @@ jobs:
           MAKO_SEND_SHOTS: ${{ runner.temp }}/transcript-send
       - run: npm run test:highlight-pool-ui
         timeout-minutes: 4
+      # A sent text file draws once in the person's bubble, though the host keeps it under another path (`test:sent-attachment-ui`).
+      - run: npm run test:sent-attachment-ui
+        timeout-minutes: 4
       # A limit's one notice, in the Inbox, on the phone and in the laptop's browser, and a move on every list.
       - run: npm run test:limit-notice-ui
         timeout-minutes: 4
