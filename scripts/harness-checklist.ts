@@ -137,8 +137,8 @@ export const BUILD_STEPS: readonly Step[] = [
   },
   {
     title: "Pinned build",
-    what: "`updates.pinned` names the vendor's per-target archive of each release, and the environment that keeps Mako's copy from updating itself; `npx tsx scripts/pin-harness-builds.ts <harness>` writes `harness-builds.ts`, and its `--check` in `test:providers` holds it to `tested`. A harness that runs on an SDK Mako bundles has none.",
-    enforcedBy: "`pin-harness-builds.ts --check`, `test-own-harness-builds.ts`",
+    what: "`updates.pinned` names the vendor's per-target archive of each release, and the environment that keeps Mako's copy from updating itself; `npx tsx scripts/pin-harness-builds.ts <harness>` writes `harness-builds.ts`, and its `--check` in `test:providers` holds it to `tested`. A harness that runs on an SDK Mako bundles has none. Its live driver's `available` reads Mako's copy; while that copy is missing the harness is still startable (`LiveDrivers.startable`), since its start fetches it first. A new Thread starts only through the live driver.",
+    enforcedBy: "`pin-harness-builds.ts --check`, `test-own-harness-builds.ts`, `test-startable-before-copy.ts`",
     check: (harness) => {
       const updates = providerHost.updateSources.get(harness)
       if (updates?.pinned) return HARNESS_BUILDS.builds[harness]?.version === updates.versions?.tested ? done : missing("`harness-builds.ts` doesn't pin its tested version")

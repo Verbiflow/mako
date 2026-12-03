@@ -120,7 +120,7 @@ const MEDIA_FRAMES: ReadonlySet<GatewayFrame["type"]> = new Set(["media-watch", 
  * desktop follows its conversations' batches), and they come every few minutes whether or not anything works, so
  * they don't go into the Thread's stream.
  */
-const MACHINE_ONLY_EVENTS: ReadonlySet<string> = new Set(["account-usage", "harness-profile", "runtime-updates"])
+const MACHINE_ONLY_EVENTS: ReadonlySet<string> = new Set(["account-usage", "harness-profile", "harness-descriptors", "runtime-updates"])
 
 /**
  * Passing state: what a reader takes in the moment and is worth nothing after, sent as often as it changes. A Thread's

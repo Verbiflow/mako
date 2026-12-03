@@ -3,7 +3,8 @@ import { HostConnectionNotice } from "./host-connection-notice"
 import { ApexDialogSlot } from "@/components/apexes/apex-dialog-slot"
 import { readDeskPieces } from "@/desk/pieces"
 import { FileEventsNotice } from "./file-events-notice"
-import { ApplicationDialog, ApplicationNotice } from "@/components/settings/application-dialog"
+import { ApplicationDialogSlot } from "@/components/settings/application-dialog-slot"
+import { ApplicationNotice } from "@/components/settings/application-notice"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { CommandPaletteSlot, OpenProjectPaletteSlot } from "@/components/palette/palette-slot"
@@ -226,7 +227,7 @@ export function AppShell() {
         )}
         <Guide />
         <ConversionOverlay />
-        <ApplicationDialog />
+        <ApplicationDialogSlot />
       </WorkspaceFocusProvider>
     </TooltipProvider>
   )

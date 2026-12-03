@@ -111,7 +111,7 @@ try {
   const drain = runs.stop(100)
   const failedDrain = assert.rejects(drain, /ownership was retained/)
   assert.equal(runs.stop(100), drain, "Concurrent shutdown callers join the exact drain")
-  await assert.rejects(runs.startFresh(refs[0]!.harness, root, "late fresh"), /shutting down/)
+  await assert.rejects(runs.resume({ ...refs[0]!, path: join(root, "late") }, "late resume"), /shutting down/)
   await Promise.all(directories.map(directory => until(async () => { try { await readFile(join(directory, "stopping")); return true } catch { return false } })))
   await failedDrain
   assert.equal(releases.length, 0, "SIGTERM and drain timeout cannot release a live child claim")

@@ -2856,7 +2856,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       record: helperRuns.record,
     })
   }
-  declareHarnessMethods(methods, { harnesses, appRoot: environment.appRoot, workspace, emit })
+  declareHarnessMethods(methods, { harnesses, workspace, emit })
   declareSetupMethods(
     methods,
     new SetupViews({
@@ -3008,10 +3008,16 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   if (!fixtureDesk) storage.schedule(shell.jobs)
   declareStorageMethods(methods, storage)
   declareFootprintMethods(methods, () => ({ watching: watchReadings.reading(), rescans: late.attribution?.rescans() ?? null, journalWriter: late.attribution?.writerMemory(), attributionFailure: late.attribution?.failure() }))
-  // Every launch runs Mako's own copy, its vendor's updater off; a start waits for a download of it under way. On the
-  // Mac and on a cloud machine alike: a machine runs what a Mac on the same release runs.
-  harnesses.host.accounts.launchOwnCopies((provider, env, starting) =>
-    pinnedBuilds?.launch(provider, env, starting, harnesses.host.updateSources.get(provider)?.pinned?.environment) ?? Promise.resolve(env))
+  // Every launch runs Mako's own copy, its vendor's updater off; a start gets it ready first: at once when it's in place,
+  // else after the download under way, else after one it begins (`RuntimeUpdates.ready`), so a start never finds no
+  // copy and the harness counts as startable while its copy comes (`LiveDrivers.startable`). On the Mac and on a cloud
+  // machine alike: a machine runs what a Mac on the same release runs.
+  if (pinnedBuilds) harnesses.host.liveDrivers.fetchOwnCopies((provider) => harnesses.updates.fetchesOwnCopy(provider))
+  harnesses.host.accounts.launchOwnCopies(async (provider, env, starting) => {
+    if (!pinnedBuilds) return env
+    if (starting) await harnesses.updates.ready(provider)
+    return pinnedBuilds.launch(provider, env, starting, harnesses.host.updateSources.get(provider)?.pinned?.environment)
+  })
   /** On a cloud machine: what a Thread arriving from a device needs (`mako:move-arrive`), and a lost machine's restore. */
   const arrival: MoveArrivalDeps | undefined = config.machineAgentFd === undefined ? undefined : {
     git,
@@ -3107,6 +3113,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     keptMedia: (conversation, real) => conversationMedia.kept(conversation, real),
     conversations: opened,
     profiles: harnesses.profiles,
+    ownCopyReady: (harness) => harnesses.updates.ready(harness),
     threads,
     workspaces,
     movers: workspaceMovers,
