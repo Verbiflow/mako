@@ -18,6 +18,7 @@ import {
 import { answerFin, type FinAnswer, type PersonAsk } from "@/state/fin-asks"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { AskCard, AskChoice } from "@/components/composer/ask-stepper"
+import { VariablesAskSlot } from "@/components/composer/variables-ask-slot"
 import { automationView, automationsStore } from "@/state/automations"
 import { openAutomations, showAutomation } from "@/state/automations-view"
 
@@ -198,7 +199,10 @@ function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-        {ask.ask.review ? (
+        {ask.ask.provide ? (
+          // Values for its variables: a secure field each, written as Settings writes them, then its allow.
+          <VariablesAskSlot provide={ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => answerFin(apex, ask, { allow })} />
+        ) : ask.ask.review ? (
           // A proposal: approved where its change is shown, never from here. Its way there, or Decline.
           <>
             <AskChoice
@@ -245,7 +249,7 @@ function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
             )
           })
         )}
-        {approval ? null : (
+        {approval || ask.ask.provide ? null : (
           <FinTypedAnswer title={ask.title} options={options.length} disabled={sending} onAnswer={(words) => send({ answer: words })} />
         )}
       </div>

@@ -44,6 +44,29 @@ export function settingValue(name: string, value: boolean | string | string[] | 
 const LegacyProposalSchema = z.lazy(() => z.object({ kind: z.literal("automation-proposal"), proposal: z.string(), change: ProposalChangeSchema, id: z.string(), name: z.string().max(120).optional(), cwd: z.string().min(1) })
   .transform(({ proposal, change, id, name, cwd }) => ({ kind: "proposal" as const, proposal, of: "automation" as const, change, target: id, ...(name && { name }), cwd })))
 
+/** The most names one ask for variables carries. */
+export const VARIABLES_ASKED_MAX = 8
+
+/**
+ * Values for environment variables an agent names (`environment_variables` `request`), for its Thread or its project:
+ * the person's alone, whatever the agent's access. The card takes each value and writes it as Settings does
+ * (`mako:project-variables-write`), where it's hidden from then on; the ask's answer never carries one, and the agent
+ * hears only the names. `cwd`: the folder it applies in; `thread`: the Thread a `thread` variable is for.
+ */
+export const VariablesWantSchema = z.object({
+  kind: z.literal("variables"),
+  names: z.array(z.string().min(1).max(64)).min(1).max(VARIABLES_ASKED_MAX),
+  why: z.string().max(300),
+  scope: z.enum(["thread", "project"]),
+  cwd: z.string().min(1),
+  thread: z.string().max(128).optional(),
+})
+export type VariablesWant = z.infer<typeof VariablesWantSchema>
+
+/** What a card needs to take the values a `variables` ask names, wherever it's drawn: a Fin's ask carries it to its Apex's surfaces. */
+export const VariablesProvideSchema = VariablesWantSchema.pick({ names: true, scope: true, cwd: true, thread: true })
+export type VariablesProvide = z.infer<typeof VariablesProvideSchema>
+
 /**
  * What an agent below full access asks the person to let it do through Mako's tools, kept in its conversation's control
  * (`ConversationControl.asks`), so a restart keeps it and the desk, the web app and the phone read one fact. The person
@@ -73,6 +96,7 @@ export const AgentAskWantSchema = z.lazy(() => z.union([LegacyProposalSchema, z.
    * project it applies in.
    */
   z.object({ kind: z.literal("proposal"), proposal: z.string(), of: ProposalKindSchema, change: ProposalChangeSchema, target: z.string(), name: z.string().max(120).optional(), cwd: z.string().min(1).optional() }),
+  VariablesWantSchema,
 ])]))
 export type AgentAskWant = z.infer<typeof AgentAskWantSchema>
 
@@ -117,15 +141,22 @@ export function agentAskLine(want: AgentAskWant): string {
       return want.action === "run" ? `Wants to run the automation ${want.id}` : `Wants to turn ${want.action} the automation ${want.id}`
     case "proposal":
       return `${PROPOSAL_VERBS[want.change]} the ${PROPOSAL_NOUNS[want.of]} ${want.name ?? want.target}`
+    case "variables":
+      return `Wants ${namesWords(want.names)} for this ${want.scope === "thread" ? "Thread" : "project"}`
   }
 }
 
 const PROPOSAL_VERBS = { create: "Wants to add", update: "Wants to change", delete: "Wants to delete", enable: "Wants to turn on" } as const
 const PROPOSAL_NOUNS = { automation: "automation" } as const satisfies Record<ProposalKind, string>
 
+/** Names in a line: "STRIPE_KEY", "STRIPE_KEY and DATABASE_URL", "A, B and C". */
+export function namesWords(names: readonly string[]): string {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+}
+
 /** Whether only the person may answer an ask: an Apex on full access answers its Fins' other asks. */
 export function personOnlyAsk(want: AgentAskWant): boolean {
-  return want.kind === "proposal"
+  return want.kind === "proposal" || want.kind === "variables"
 }
 
 const RUN_OUT_ASKS = { continue: "continue with the next", wait: "wait for the reset", ask: "ask you" } as const
@@ -223,5 +254,13 @@ export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
       return { title, description: "as one of its Fins", detail: `It becomes one of ${want.name}'s Fins, history and all, and works under its rules. Undo takes it back out.`, allow: "File it", keep: "Keep it on its own" }
     case "unfile":
       return { title, description: "a Thread of its own again", detail: "It leaves its Apex and keeps its history and reports.", allow: "Take it out", keep: "Keep it filed" }
+    case "variables":
+      return {
+        title,
+        description: want.why,
+        detail: `${want.names.length === 1 ? "The value goes" : "Each value goes"} to your account's variables, as in Settings › Projects › Environment, and is hidden in everything Mako keeps. The agent hears only that ${want.names.length === 1 ? "it was" : "they were"} provided.`,
+        allow: "Provide",
+        keep: "Not now",
+      }
   }
 }

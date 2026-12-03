@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { addApexFolder, arrangeApexes, deleteApexFolder, fittedApexPlaces, foldApexFolder, freshFolderName, moveApexFolder, NO_APEX_PLACES, placeApex, readApexPlaces, renameApexFolder, sortApexes, type ApexPlaces } from "@mako/host/contracts/apex-places"
+import { addApexFolder, arrangeApexes, deleteApexFolder, fittedApexPlaces, foldApexFolder, freshFolderName, moveApexFolder, NO_APEX_PLACES, placeApex, promoteFolder, readApexPlaces, renameApexFolder, sortApexes, type ApexPlaces } from "@mako/host/contracts/apex-places"
 import { readPreference } from "@mako/host/contracts/preferences"
 
 /**
@@ -75,5 +75,10 @@ assert.ok(new TextEncoder().encode(JSON.stringify(fitted)).byteLength <= 16 * 10
 assert.ok(readPreference("rail.apexes", fitted), "and the account reads it")
 assert.equal(fitted.folders[0]!.apexes.length, 200, "a folder keeps its Apexes before the top level does")
 assert.ok(fitted.loose.length < 200 && fitted.loose.every((each) => !fitted.folders[0]!.apexes.includes(each)), "the top level gives way, and names none a folder holds")
+
+// Promote folder to Apex: the folder goes, its Threads are the new Apex's Fins, and the Apex stands first at the top.
+const promoted = promoteFolder({ sort: "manual", folders: [{ id: "f", name: "Release", apexes: ["t1", "t2"] }, { id: "g", name: "Web", apexes: ["w"] }], loose: ["c"] }, "f", "new")
+assert.deepEqual(promoted, { sort: "manual", folders: [{ id: "g", name: "Web", apexes: ["w"] }], loose: ["new", "c"] })
+assert.equal(promoteFolder(promoted, "gone", "x"), promoted, "a folder already gone changes nothing")
 
 console.log("Apex places: ok")

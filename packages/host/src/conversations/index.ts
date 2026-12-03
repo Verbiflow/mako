@@ -123,7 +123,7 @@ export { conversationShown, finAsking, ownedSessions, sessionOrderIn, REPORT_WOR
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
-export { SessionUploads, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
+export { SessionUploads, SessionUploadLooks, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
 export { SYNC_WINDOW_MS, syncTier, windowStart } from "./sync-window.js"
 export { CloudReadiness, READY_EVERY_MS, type ReadinessLedger } from "./cloud-readiness.js"
 export { checkpointAccount, CloudCheckpoints, checkpointThreads, keptSessions, SWEEP_EVERY_MS } from "./cloud-checkpoints.js"
@@ -942,7 +942,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust, (value) => redactHeld(value, deps.heldRedaction?.()))
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
-  declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
+  declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router, apexes: () => conversations.apexes })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))
   methods.handle("mako:conversation-settings", () => live.conversationSettings())
   methods.handle("mako:commit-attribution", () => conversations.commitAttribution.settings())

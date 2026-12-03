@@ -369,7 +369,7 @@ export function ApplicationNotice() {
             ? undefined
             : "Saving conversations and closing safely…"
       }
-      className="mx-3 my-2"
+      className="overlay-panel"
       actions={
         operation.kind === "waiting" || operation.kind === "error" ? (
           <NoticeAction disabled={busy} onClick={() => void application.cancel()}>

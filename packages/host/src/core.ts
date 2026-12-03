@@ -50,7 +50,7 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
 import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
@@ -86,7 +86,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, keptSessions, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder } from "./conversations/index.js"
+import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, SkillAccount, RulesAccount, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
@@ -1122,39 +1122,19 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     })
     const ticking = uploads
     // As the account's list changes (`rowsSent`), never two at once, and a look after one that ran meanwhile; a slow
-    // reconcile for what changes without an event (the catalog's progress, the power, a link given late).
-    let looking: Promise<void> | undefined
-    let again = false
-    // A look that left something undone goes again on its own, 5 s after, doubling to the reconcile's minute.
-    let retryMs = UPLOADS_RETRY_MS
-    let retry: ReturnType<typeof setTimeout> | undefined
+    // reconcile for what changes without an event (the catalog's progress, the power, a link given late). A look that
+    // left something undone, or failed, goes again on its own, 5 s after, doubling to the reconcile's minute.
+    const looks = new SessionUploadLooks({
+      look: () => ticking.tick(),
+      needsRetry: () => ticking.needsRetry(),
+      run: (work) => shell.work.run(UPLOADS_WORK, work),
+      warn: (error, repeats) => hostWarn("sync", "this device's Sessions couldn't be looked at", { error, ...(repeats && { repeats }) }),
+      retryMs: UPLOADS_RETRY_MS,
+      mostMs: UPLOADS_RECONCILE_MS,
+    })
     // A retry armed as the host stops never runs.
-    shell.stopping.signal.addEventListener("abort", () => {
-      if (retry) clearTimeout(retry)
-      retry = undefined
-    }, { once: true })
-    const look = (): Promise<void> => {
-      if (looking) {
-        again = true
-        return looking
-      }
-      if (retry) clearTimeout(retry)
-      retry = undefined
-      looking = shell.work.run(UPLOADS_WORK, () => ticking.tick())
-        .catch((error: Error) => hostWarn("sync", "this device's Sessions couldn't be looked at", { error: error.message }))
-        .finally(() => {
-          looking = undefined
-          if (again) {
-            again = false
-            void look()
-          } else if (ticking.needsRetry() && !shell.stopping.signal.aborted) {
-            retry = setTimeout(() => void look(), retryMs)
-            retry.unref()
-            retryMs = Math.min(retryMs * 2, UPLOADS_RECONCILE_MS)
-          } else if (!ticking.needsRetry()) retryMs = UPLOADS_RETRY_MS
-        })
-      return looking
-    }
+    shell.stopping.signal.addEventListener("abort", () => looks.stop(), { once: true })
+    const look = () => looks.look()
     late.uploadsLook = () => void look()
     // The reconcile runs while someone watches or agents work, when something can change unannounced; a host with
     // neither changes nothing to send, and one coming back looks at once. A sign-in looks then too (`emit`).
@@ -2058,6 +2038,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   // What an agent below full access asks the person, for every tool that acts for them.
   late.agentAsks = new AgentAskGate(live.asks)
+  const agentAsks = late.agentAsks
+  // An agent's request for variables: the person's card takes each value, and the agent hears only the names.
+  const variableAsks = projectVariables && new VariableAsks({
+    variables: projectVariables,
+    ask: (conversation, want, same) => agentAsks.ask(conversation, want, same),
+    tell: async (conversation, key, text) => {
+      const agents = late.conversations?.agents
+      if (!agents) throw new Error("This host's agents aren't open.")
+      await agents.noteFromMako(conversation, namedUuid(key), text)
+    },
+  })
   // The same three moves for an agent's `thread_move` and `mako thread move`: its own Thread, or the person's named one.
   // An agent's ask is answered on the path a harness's approval is, by whoever answers: one answer for each.
   live.asks.answering = async (conversation, ask, allow) => { await late.agentAsks?.answer(conversation, ask, allow) }
@@ -2163,8 +2154,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
   })
   // A proposal the person declines from its card is recorded as declined, and its agent hears so.
-  late.agentAsks.declined = async (_id, want) => {
+  late.agentAsks.declined = async (id, want, ask) => {
     if (want.kind === "proposal" && want.of === "automation") await late.automations?.decide(want.proposal, false, "ask")
+    if (want.kind === "variables") await variableAsks?.declined(id, want, ask)
   }
   late.agentAsks.runs = {
     automation: (id, want, ask) => late.automationTool?.allowed(id, want, ask),
@@ -2177,6 +2169,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     restore: async (id, want) => void (await late.threadActs?.run(id, want)),
     file: async (id, want) => void (await late.threadActs?.run(id, want)),
     unfile: async (id, want) => void (await late.threadActs?.run(id, want)),
+    variables: async (id, want, ask) => {
+      if (!variableAsks) throw new Error("This Mako keeps no project variables.")
+      await variableAsks.provided(id, want, ask)
+    },
   }
   // And archives them, from here, whichever device they came from: the cloud ends them and keeps what they ran.
   const cloudArchives = cloudConversations && new CloudArchives({
@@ -2632,7 +2628,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     jobs: shell.jobs,
     person: shell.machineGitHubPerson,
     pullRequestsAs: config.machineAgentFd === undefined ? undefined : () => machinePullRequestsAs(),
-    variables: { projects: projectVariables, onMachine: config.machineAgentFd !== undefined },
+    variables: { projects: projectVariables, asks: variableAsks, onMachine: config.machineAgentFd !== undefined },
     // One lander at a time on a base across the account, on a machine's credential or this device's sign-in; this
     // host's own lease where the account holds none.
     land: new AccountLandLeases({
@@ -2678,7 +2674,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
     (server, conversationId) => registerThreadHistoryTools(server, history, conversationId),
-    (server, conversationId) => registerShowTool(server, { media: turnMedia, cwd: (id) => live.session(id)?.cwd }, conversationId),
+    (server, conversationId) => registerShowTool(server, { media: turnMedia, cwd: (id) => live.session(id)?.cwd, thread: (id) => threads.store?.journalPlacement(id)?.thread }, conversationId),
     // A top-level Thread isn't listed agents_report, which it could never call (`ROLE_HIDES`).
     (server, conversationId, conversation) => registerAgentTools(server, {
       invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))),

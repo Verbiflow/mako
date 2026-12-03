@@ -1590,6 +1590,19 @@ Fins message each other directly (`sendToSibling`: queue or steer, at most three
 `fin_messages`); the Fins of a Thread that only leads hand work through it (`relayed`). A Fin isn't listed `apex`.
 `npm run test:apexes` covers the contract, the store and the service, and the engine's Shiver.
 
+How big an Apex is, said where one is made (`lib/apex-sizing.ts`): every New Apex form (the desk's, the phone's)
+says an Apex owns an ongoing area, with three examples, the person's own projects first, and that a one-off task is
+just a Thread; its description field asks "What area does this own?". Promote folder to Apex, a rail folder's menu,
+opens the same form named for the folder (editable): the new Apex is made, the folder's Threads move in as its Fins
+(`gather`, which says what stayed out), and the Apex stands where the folder stood (`promoteFolder`). The Inbox's
+Proposed suggests, never acts (`Apexes.suggestions`, `mako:apex-suggestions`, read from the edges here): "Make
+<Thread> an Apex?" for a top-level Thread, not an Apex, that started Fins on two or more days of the last two weeks,
+its card carrying the description the utility model drafts for it (the same one Make this an Apex fills in), else its
+newest Fins; and "An Apex for <project>?" when an Apex's Fins of the last two weeks worked in two or more projects,
+three or more in each, with New Apex for the second. × quiets either for good (`RoutingRecords.quiet`, kept with the
+clusters' mutes), and making the Apex does too. `test-apex-suggestions.ts` (in `test:apexes`) holds both, and `node scripts/test-apex-suggestions-ui.mjs <out>` draws the
+cards on the mock desk (`?mock&app=apex&suggest`), light and dark.
+
 Which Apex a new Thread's draft belongs to is judged by the person's utility model, never by waking an Apex
 (`contracts/routing.ts`, `conversations/routing.ts`, `mako:apex-route`): one short call on the connection Settings ›
 Git's commit messages use, its spend under "Mako: Routing" in Settings › Usage. Code keeps the guards: a draft under
@@ -1875,6 +1888,20 @@ keep what they held. `packages/sessions/test/held-redaction.mjs` and
 `scripts/test-project-variables.ts` cover it, and
 `scripts/prove-held-values.ts` runs an agent on the scripted model printing
 one in a scratch home.
+
+An agent that needs a value only the person has asks for it by name
+(`environment_variables` `request {names, why, scope}`, `VariableAsks`): one
+`variables` ask a set of names (`AgentAskGate`, a repeat joins it), the
+person's alone whatever the agent's access (`personOnlyAsk`, so an Apex never
+answers a Fin's). Its card, over the composer, in the Inbox and on a Fin's row
+(`FinAsk.provide`), has a secure field a name (`VariablesAsk`); Provide writes
+each as Settings does (`mako:project-variables-write`, printed at once), turns
+the project on here when it wasn't, and only then allows the ask, whose answer
+carries no value. The allow checks each name is set and tells the agent
+"Provided STRIPE_KEY" through Mako's note; Not now tells it so. The phone and a
+browser can't write a value and say where to; a cloud machine's agent is told
+the names go in Settings, since nothing carries a new value to a machine but
+the account (`test-project-variables.ts`, `test:agent-ask-ui`).
 
 The record store (`~/.mako/records`) holds every session in the rail, not
 only those written since Mako started. Each capture keeps the session's
@@ -3328,6 +3355,17 @@ the captions the program's own source wrote as plain literals
 (`callCaptions`), its last beside the row's words. `packages/control/test/say.mjs`,
 `test-control-hibernation.ts` (a real locator click with one) and
 `test-action-captions.ts` hold it.
+`show` with a `name` versions what it shows: the host counts that name's
+shows by the Thread (`TurnMedia.version`, its own `versions` table in
+`media.db`, since an older build sharing the file writes `shown` three
+values a row), the same files again (a retried call) being the same
+version, and states `name` and `version` in `MEDIA_META`; a harness that
+drops `_meta` keeps the name from the call's arguments and the transcript
+counts its place among the name's shows. Each named card says its name and
+version, and an earlier one "v3 is newer", which jumps to the turn that
+showed it (`shownVersions`, `ShownVersion`, read only by a named card, each
+turn once). `test-turn-media.ts` and `test-show-versions-ui.mjs` (scene
+`versions` of the media shelf fixture) hold it.
 
 Every word Mako gives an agent belongs to one layer of OIR, its instruction
 layering (`docs/oir.md`, `packages/host/src/contracts/oir.ts`): read that map
@@ -4273,7 +4311,10 @@ says it again. A restart answers its episode the same way. A sample every 15 min
 state or daemon, keeps memory, lag and what Mako did since (watches and
 streams, watcher starts, history reads, turns running, wakes) in
 `<data root>/file-events/fseventsd.jsonl` for a week. Degraded, the desk says
-so above the panes (`FileEventsNotice`) with the numbers, and Settings ›
+so in a card floating under the title bar (`FileEventsNotice`, with the host's
+link and update notices in `app-shell.tsx`'s `data-window-notices`: in the
+column, arriving after the first paint, it pushed the whole desk down) with the
+numbers, and Settings ›
 Diagnostics shows the readings and the day's samples (`FileEventsReadout`).
 "Restart it" (`mako:file-events-restart`) runs one privileged step through
 macOS's administrator password dialog (`osascript … with administrator
@@ -4774,6 +4815,18 @@ to is a word (`/tmp` stays a path), and a slash inside a word starts
 nothing. Sentence punctuation after a token stays prose.
 `scripts/test-composer-capabilities.ts` covers the tokens, reach and
 ranking.
+The + menu's "What this agent loads" (`AgentLoadPanel`, `agentLoad` in
+`src/lib/agent-load.ts`) says, for the composer's harness, what the next
+message's agent takes in: Mako's primer and its server's instructions
+(`primerText`, `MAKO_SERVER_INSTRUCTIONS`), the person's rule layers for the
+folder as the note carries them, cut to its budget (`ruleParts` over
+`mako:rule-layers`), the skills it loads itself (its name and description)
+or that are handed over only when used (`skillDelivery`), and the MCP servers
+it reaches (`reachableMcpServers`, the predicate the launch and the `/` menu
+read), each with its size in rough tokens where Mako knows it before the
+launch; a server's tools it can't. It reads the snapshots the composer
+already holds and the host's rule layers on open, nothing on a launch's
+path. `test:agent-load-ui` draws it on the mock desk, light and dark.
 
 A `/skill` reaches whichever provider answers. `packages/host/src/contracts/skill-reach.ts`
 is the one rule: a skill under the provider's own roots is `native` (the
@@ -6257,6 +6310,19 @@ starts (`AwayNotes.hold`, from `keptSessions`), with no timer: the host's own
 continuation of a crashed turn never runs here once the cloud took it.
 `test-cloud-checkpoints.ts` covers the Mac's side, `test-owner-check.ts` the
 crash.
+
+A cloud Thread's machine shows in its Cloud chip's popover (`composer/cloud-machine-section.tsx`): asleep, waking or
+awake, from this Mac's host (`cloud-machine`) and, as the popover opens, the cloud's word
+(`CloudConversations.threadMachine`, `GET /v1/threads/<t>/machine`, which wakes nothing); Keep awake 1 h
+(`PUT …/machine/keep-awake`, at most `KEEP_AWAKE_MS`: an idle machine's lease runs to then, a paused one wakes for the
+press, and the time is running time); its size and machine time this week (`@mako/protocol/machine-time`,
+`GET /v1/usage/machines`); and the recipe's refresh on it (`mako:checkout-refresh*`, `CheckoutRefreshes`, the one path a
+machine's own refresh on open and wake takes too, routed to the machine as its app's calls are), with its log and Run
+setup again where it didn't finish. Settings › Usage › Across your account lists the week's machine time by Thread and
+how many run now, against the plan's most at once when it sets one (none today). A lost machine's notice
+(`machine-notice.tsx`) says the save's age against the loss (`lostAt`) and the step that didn't finish (`running`),
+never naming a machine, and goes by itself once the Thread's next turn has run and ended. `test:cloud-machine-ui` and
+`test:machine-notice-ui` cover them.
 
 A ready provider process is a warm cache, not active work. `LiveConversations`
 keeps as many warm bindings per host as its memory allows and hibernates either

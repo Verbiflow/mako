@@ -57,6 +57,13 @@ import {
   type ApexCreateResult,
   type ApexDigest,
   type ApexEntry,
+  type ApexSuggestions,
+  type LeadSuggestion,
+  type SplitSuggestion,
+  SPLIT_MIN_FINS,
+  SUGGEST_LEAD_DAYS,
+  SUGGEST_WINDOW_MS,
+  suggestionKey,
   type ApexHealth,
   type ApexOwnRules,
   type PersonLayers,
@@ -539,6 +546,60 @@ export class Apexes {
       .flatMap((edge) => store.thread(edge.child)?.title ?? edge.asked.brief?.objective?.split(/[.\n]/, 1)[0] ?? [])
     const folder = this.folderOf(conversation)
     return { title, recent, ...(folder && { folder }) }
+  }
+
+  /**
+   * What the Inbox suggests about Apexes (`ApexSuggestions`), read from the store's edges here: top-level Threads that
+   * keep starting Fins, offered as Apexes; Apexes whose Fins work in several projects, offered a split. `quiet` holds
+   * the keys the person waved off for good.
+   */
+  suggestions(quiet: (key: string) => boolean): ApexSuggestions {
+    const store = this.store()
+    const agents = this.deps.agents()
+    if (!store || !agents) return { leads: [], splits: [] }
+    const since = this.now() - SUGGEST_WINDOW_MS
+    const byParent = new Map<string, ThreadParent[]>()
+    for (const edge of store.edges().all) {
+      if (edge.createdAt < since) continue
+      const edges = byParent.get(edge.parent)
+      if (edges) edges.push(edge)
+      else byParent.set(edge.parent, [edge])
+    }
+    const titleOf = (thread: string) => store.thread(ThreadIdSchema.parse(thread))?.title?.trim()
+    const leads: LeadSuggestion[] = []
+    const splits: SplitSuggestion[] = []
+    for (const [parent, edges] of byParent) {
+      const conversation = agents.conversationFor(parent)
+      if (!conversation || this.deps.archived?.(conversation) || store.edges().of(parent)) continue
+      const profile = store.apex(parent)
+      if (profile) {
+        const split = this.splitOf(parent, profile.name, edges.map((edge) => edge.child))
+        if (split && !quiet(split.key)) splits.push(split)
+        continue
+      }
+      const days = new Set(edges.map((edge) => new Date(edge.createdAt).toDateString())).size
+      const key = suggestionKey({ thread: parent })
+      if (days < SUGGEST_LEAD_DAYS || quiet(key)) continue
+      const title = titleOf(parent) || this.deps.live.session(conversation)?.title?.trim() || "This Thread"
+      const fins = [...edges].sort((a, b) => b.createdAt - a.createdAt).slice(0, 3).map((edge) => titleOf(edge.child) || edge.name)
+      leads.push({ key, thread: parent, conversation, title, days, fins })
+    }
+    return { leads: leads.sort((a, b) => b.days - a.days), splits }
+  }
+
+  /** The projects an Apex's recent Fins worked in, when two or more each took `SPLIT_MIN_FINS`: a split it may want. */
+  private splitOf(apex: string, name: string, fins: readonly string[]): SplitSuggestion | undefined {
+    const agents = this.deps.agents()
+    const counts = new Map<string, number>()
+    for (const fin of fins) {
+      const folder = this.folderOf(agents?.conversationFor(fin))
+      if (folder) counts.set(folder, (counts.get(folder) ?? 0) + 1)
+    }
+    const areas = [...counts].filter(([, count]) => count >= SPLIT_MIN_FINS).sort((a, b) => b[1] - a[1])
+      .map(([folder, count]) => ({ folder, name: basename(folder), fins: count }))
+    if (areas.length < 2) return undefined
+    // Keyed by the second area: the one a new Apex would take, and what × waves off.
+    return { key: suggestionKey({ apex, folder: areas[1]!.folder }), apex, name, areas }
   }
 
   // ── Making one ──

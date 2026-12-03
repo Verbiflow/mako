@@ -145,6 +145,11 @@ export function personsApproval(line: string, tier: string): string {
   return `${line}. Only the person can answer this approval: you're on ${tier}, and only a Thread on full access answers its ${FIN_WORD}s' approvals. Mako asked them in their Inbox and on their devices. Don't answer it; stop it with agents_stop if it's no longer needed.`
 }
 
+/** A Fin's ask only the person answers (a proposal, a value they type), as its Apex hears it. */
+export function personsOwn(line: string): string {
+  return `${line}. Only the person can answer this: Mako asked them in their Inbox and on their devices. Don't answer it; stop it with agents_stop if it's no longer needed.`
+}
+
 /** An answer to a Fin's question, beneath its header: the question it answers, then the answer. */
 export function answerText(question: string, answer: string): string {
   return `Your question: ${question}\nAnswer: ${answer}`

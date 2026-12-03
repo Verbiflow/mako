@@ -164,7 +164,7 @@ import {
   frontDoorNote,
   LEGACY_SHIVER_SCOPE,
 } from "../contracts/agent-tools.js"
-import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, sharingWords, FOCUS_MS, isBrief, apexAsk, apexNote, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, fromApex, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD, type InstructionEdits } from "../contracts/children.js"
+import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, sharingWords, FOCUS_MS, isBrief, apexAsk, apexNote, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, fromApex, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD, type InstructionEdits } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import type { FinAtWork } from "./fin-cost-sampler.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
@@ -4310,7 +4310,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const pending = conversation ? this.deps.live.pendingAsk(conversation) : undefined
     if (!conversation || !pending || pending.request !== ask.id) return { refused: "conflict", why: `${edge.name} no longer waits on that: it was answered.` }
     if (by.kind === "apex" && pending.personOnly)
-      return { refused: "access", why: `${edge.name} proposed a change to the person's automations, which only they approve, from their Inbox. Leave it to them with person: true.` }
+      return { refused: "access", why: `${edge.name} asked for what only the person gives (a change they approve where it's shown, or a value they type), from their Inbox. Leave it to them with person: true.` }
     if (pending.gone) return { refused: "unavailable", why: `${edge.name}'s harness exited while it waited, so no answer reaches it: agents_send gives it a message to go on.` }
     const response = permissionAnswer(pending, input)
     if ("refused" in response) return response
@@ -7514,6 +7514,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * it left the ask to the person, or it hasn't answered in time.
    */
   private personsBecause(edge: ThreadParent, ask: FinAsk | undefined, line: string): string | undefined {
+    if (personOnly(ask)) return "only the person gives it"
     if (reportRoute(edge.asked, "blocked") !== "apex") return `${STARTED_IT} hears only ${edge.asked.wake === "never" ? "what it reads" : "its result"}`
     if (this.passed(edge, ask)) return `${STARTED_IT} left it to you`
     if (this.belowFull(edge, ask)) return `${STARTED_IT} isn't on full access`
@@ -7675,9 +7676,11 @@ export class Agents implements AgentOperations, ConversationChildren {
       ownerGeneration: this.generation,
     }
     if (why) {
-      const tier = this.belowFull(edge, ask)
-      if (tier && reportRoute(edge.asked, "blocked") === "apex" && !this.passed(edge, ask))
-        this.keepReport(edge, { ...asked, id: personsId(edge.child, waiting.line), question: personsApproval(waiting.line, tier), for: "person", told: true, at: this.now() })
+      // What only the person gives (a proposal, a value) is theirs whatever the Apex's access: it hears so, once.
+      const own = personOnly(ask)
+      const tier = own ? undefined : this.belowFull(edge, ask)
+      if ((tier || own) && reportRoute(edge.asked, "blocked") === "apex" && !this.passed(edge, ask))
+        this.keepReport(edge, { ...asked, id: personsId(edge.child, waiting.line), question: tier ? personsApproval(waiting.line, tier) : personsOwn(waiting.line), for: "person", told: true, at: this.now() })
       return
     }
     this.keepReport(edge, { ...asked, id: `report:${edge.child}:waiting:${namedUuid(waiting.line)}`, question: apexAsk(waiting.line, ask?.kind === "approval"), at: this.now() })
@@ -10234,6 +10237,11 @@ function sameWords(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase()
 }
 
+/** What only the person answers, whatever its Apex's access: a proposal approved where it's shown, a value they type. */
+function personOnly(ask: FinAsk | undefined): boolean {
+  return Boolean(ask?.review || ask?.provide)
+}
+
 /** A harness's ask as a Fin's: an approval's options, or its one open question's. */
 function nativeAsk(pending: PendingAsk): FinAsk {
   const options = pending.kind === "approval"
@@ -10241,7 +10249,7 @@ function nativeAsk(pending: PendingAsk): FinAsk {
     : pending.questions.length === 1
       ? pending.questions[0]!.options.map((option) => ({ label: option.label.slice(0, 200), ...(option.description && { detail: option.description.slice(0, 600) }) }))
       : []
-  return { kind: pending.kind, id: pending.request, ...(options.length && { options: options.filter((option) => option.label).slice(0, ASK_OPTIONS) }), ...(pending.named && { named: true as const }), ...(pending.review && { review: pending.review }) }
+  return { kind: pending.kind, id: pending.request, ...(options.length && { options: options.filter((option) => option.label).slice(0, ASK_OPTIONS) }), ...(pending.named && { named: true as const }), ...(pending.review && { review: pending.review }), ...(pending.provide && { provide: pending.provide }) }
 }
 
 /**

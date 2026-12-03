@@ -133,7 +133,7 @@ import type { ProviderResidencySnapshot } from "./provider-residency.js"
 import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
-import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, Remembered, RuleLayer } from "./apexes.js"
+import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, ApexSuggestions, Memory, Remembered, RuleLayer } from "./apexes.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
@@ -356,6 +356,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Unowned work that shares a topic, as proposals for a new Apex. */
     routingClusters: () => invokeTrustedHost<ClusterProposal[]>("mako:routing-clusters"),
     routingMute: (key: string) => invokeTrustedHost<void>("mako:routing-mute", key),
+    /** Threads that keep starting Fins, offered as Apexes, and Apexes whose Fins work in several projects. */
+    apexSuggestions: () => invokeTrustedHost<ApexSuggestions>("mako:apex-suggestions"),
+    /** × on a suggestion: quiet for good. */
+    quietApexSuggestion: (key: string) => invokeTrustedHost<void>("mako:apex-suggestion-quiet", key),
     /** A description for the Apex a cluster proposes, drafted by the utility model; null without one. */
     routingClusterDraft: (key: string) => invokeTrustedHost<string | null>("mako:routing-cluster-draft", key),
     draftApexDescription: (conversation: string) => invokeTrustedHost<string | null>("mako:apex-describe-draft", conversation),

@@ -120,7 +120,11 @@ export function agyExecutorFailure(text: string): TranscriptEvent | undefined {
   return /^\s*⚠ agent executor error: /.test(text) ? agyFailureEvent(text) : undefined
 }
 
-/** A protobuf message's fields by number, its varints apart from its length-delimited values; fixed-width ones skipped. */
+/**
+ * A protobuf message's fields by number, its varints apart from its length-delimited values; fixed-width ones skipped.
+ * A repeated field's values are appended in place: copying the list at each one made a message of n of them cost n²,
+ * 6.3 s for 64,000 on the loop of whatever read the store, and a 38 MB conversation's steps read in 536 ms, not 235.
+ */
 function messageFields(bytes: Uint8Array): ProtoFields {
   const varints = new Map<number, number>()
   const delimited = new Map<number, Uint8Array[]>()
@@ -130,8 +134,12 @@ function messageFields(bytes: Uint8Array): ProtoFields {
     if (type === WireType.Varint) {
       const value = Number(reader.uint64())
       if (!varints.has(number)) varints.set(number, value)
-    } else if (type === WireType.LengthDelimited) delimited.set(number, [...delimited.get(number) ?? [], reader.bytes()])
-    else reader.skip(type, number)
+    } else if (type === WireType.LengthDelimited) {
+      const value = reader.bytes()
+      const values = delimited.get(number)
+      if (values) values.push(value)
+      else delimited.set(number, [value])
+    } else reader.skip(type, number)
   }
   return { varints, bytes: delimited }
 }

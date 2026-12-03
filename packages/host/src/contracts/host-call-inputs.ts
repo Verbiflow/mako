@@ -1332,6 +1332,8 @@ const inputs = {
     z.tuple([z.string(), z.union([z.literal("apex"), z.literal("fin")])]),
   "mako:apex-seen": () => z.tuple([z.string()]),
   "mako:apex-send-back": () => z.tuple([z.string(), z.string()]),
+  "mako:apex-suggestion-quiet": () => z.tuple([z.string()]),
+  "mako:apex-suggestions": () => z.tuple([]),
   "mako:apex-unfile": () => z.tuple([z.string()]),
   "mako:apex-update": () =>
     z.tuple([
@@ -4226,6 +4228,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-rules-read", "conversations"],
   ["mako:apex-seen", "conversations"],
   ["mako:apex-send-back", "conversations"],
+  ["mako:apex-suggestion-quiet", "conversations"],
+  ["mako:apex-suggestions", "conversations"],
   ["mako:apex-unfile", "conversations"],
   ["mako:apex-update", "conversations"],
   ["mako:apexes", "conversations"],
