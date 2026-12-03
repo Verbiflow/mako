@@ -31,6 +31,38 @@
       "files": {
         ".local/share/devin/cli/_versions/3000.16.11/distribution": "curl-bash\n"
       }
+    },
+    {
+      "harness": "devin",
+      "version": "3000.16.11",
+      "target": "aarch64-apple-darwin",
+      "archive": "devin-3000.16.11-aarch64-apple-darwin.tar.gz",
+      "url": "https://static.devin.ai/cli/3000.16.11/devin-3000.16.11-aarch64-apple-darwin.tar.gz",
+      "sha256": "3bd0baf7150ee0205d251ee0e0b8f58958aae2c7b64e0de0b28b1555550dbbea",
+      "unpack": ".local/share/devin/cli/_versions/3000.16.11",
+      "links": {
+        ".local/share/devin/cli/_versions/current": "3000.16.11",
+        ".local/bin/devin": "~/.local/share/devin/cli/_versions/current/bin/devin"
+      },
+      "files": {
+        ".local/share/devin/cli/_versions/3000.16.11/distribution": "curl-bash\n"
+      }
+    },
+    {
+      "harness": "devin",
+      "version": "3000.16.11",
+      "target": "x86_64-apple-darwin",
+      "archive": "devin-3000.16.11-x86_64-apple-darwin.tar.gz",
+      "url": "https://static.devin.ai/cli/3000.16.11/devin-3000.16.11-x86_64-apple-darwin.tar.gz",
+      "sha256": "b07aaa3776eda95d3b65bcf3c79d1459f1f6686746262545543496aca96d660a",
+      "unpack": ".local/share/devin/cli/_versions/3000.16.11",
+      "links": {
+        ".local/share/devin/cli/_versions/current": "3000.16.11",
+        ".local/bin/devin": "~/.local/share/devin/cli/_versions/current/bin/devin"
+      },
+      "files": {
+        ".local/share/devin/cli/_versions/3000.16.11/distribution": "curl-bash\n"
+      }
     }
   ]
 }

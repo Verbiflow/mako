@@ -1,3 +1,4 @@
+import { grokExecutable } from "./executable.js"
 import { grokBackground } from "./background.js"
 import { z } from "zod"
 import { grokHome } from "@mako/sessions"
@@ -14,7 +15,6 @@ import { grokRequests } from "./plans.js"
 import { GROK_CALL_HOOKS } from "./call-hooks.js"
 import { GROK_TRANSCRIPTS, grokSessionSource, relocateGrokSession } from "./session-source.js"
 import { GROK_ACP_HOOKS, GrokSubagentFinished, GrokSubagentSpawned, grokSubagentTurn, GrokTaskSnapshot, grokTaskTurn } from "@mako/sessions/harnesses"
-import { resolveExecutable } from "../../base/executable.js"
 import type { AcpLaunch, ProviderAcpSource } from "../acp-source.js"
 import { untilStopped, withEarlierExchanges } from "../../contracts/live-side-questions.js"
 import type { AccessTier } from "../../contracts/access.js"
@@ -258,7 +258,7 @@ export function createGrokAcpSource(): ProviderAcpSource {
       launch: ["ask", "auto", "full"],
       default: "ask",
     },
-    available: () => resolveExecutable("grok") !== null,
+    available: () => grokExecutable() !== null,
     async launch(options) {
       const permissionMode = options.access ? grokPermissionMode(options.access) : undefined
       const home = options.env?.HOME || homedir()

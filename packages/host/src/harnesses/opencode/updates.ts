@@ -1,3 +1,4 @@
+import { openCodePinnedBuild } from "./pinned-build.js"
 import { closeSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { resolveExecutable } from "../../base/executable.js"
@@ -87,6 +88,7 @@ export const openCodeUpdateSource: ProviderUpdateSource = {
   provider: "opencode",
   versions: OPENCODE_VERSIONS,
   runtimeKit: openCodeRuntimeKit,
+  pinned: openCodePinnedBuild,
   belowOldest,
   // `@opencode/cli` links both names; the retired prerelease package
   // `@opencode-ai/cli` linked only `opencode2`, which is then the one

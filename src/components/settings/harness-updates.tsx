@@ -157,7 +157,7 @@ export function InstallRow({
           className="min-w-0 flex-1 text-label text-muted-foreground"
         >
           {installing ? (
-            <Shimmer text={`Installing ${name}…`} />
+            <Shimmer text={info.progress === undefined ? `Installing ${name}…` : `Installing ${name}… ${info.progress}%`} />
           ) : !info.install ? (
             `Mako can’t install ${name} here. Install it from its website, then refresh.`
           ) : info.installs ? (
@@ -207,7 +207,11 @@ export function InstallRow({
 export function InstallationDetails({ info }: { info: HarnessUpdateInfo }) {
   return (
     <div className="space-y-1 text-label text-faint">
-      {info.managedBy ? (
+      {info.managedBy === "Mako" ? (
+        <p>
+          Mako runs its own copy, which moves with Mako’s updates. Installs of your own stay as they are.
+        </p>
+      ) : info.managedBy ? (
         <p>
           This copy is included with {info.managedBy.replace(/\.app$/, "")}.
           Update that app to update this copy.

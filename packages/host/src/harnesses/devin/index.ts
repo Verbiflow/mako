@@ -1,3 +1,4 @@
+import { devinPinnedBuild } from "./pinned-build.js"
 import { createAcpLiveDriver } from "../acp-live-driver.js"
 import { acpDecoderSource } from "../acp-decoder-source.js"
 import { installHarness, lacks } from "../harness-definition.js"
@@ -80,6 +81,7 @@ export const installDevin: ProviderModule = (host, context) => {
       managedBy: [["external_agents", "Zed"]],
       versions: DEVIN_VERSIONS,
       runtimeKit: devinRuntimeKit,
+      pinned: devinPinnedBuild,
       // The standalone install keeps versions under ~/.local/share/devin and
       // links ~/.local/bin/devin; its versioned setup script installs one. No `args`: Mako's Update is that script
       // at `tested`, never `devin update`.

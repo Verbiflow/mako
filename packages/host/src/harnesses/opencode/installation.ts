@@ -8,6 +8,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { resolveExecutable } from "../../base/executable.js"
+import { pinnedExecutable } from "../pinned-builds.js"
 import { OPENCODE_OLDEST, openCodeVersionProblem } from "./version.js"
 import { openCodeSessionOpening, openCodeStoreHoldsSession } from "./resume.js"
 
@@ -19,6 +20,9 @@ export interface OpenCodeInstallation {
 /** Candidate discovery is not evidence of the executable's generation. */
 function executableCandidates(env: NodeJS.ProcessEnv): string[] {
   if (env.OPENCODE_BIN_PATH) return [env.OPENCODE_BIN_PATH]
+  // In a host, Mako's own copy, and only it (`docs/pinned-harness-builds.md`).
+  const pinned = pinnedExecutable("opencode", env)
+  if (pinned !== undefined) return pinned ? [pinned] : []
   const installed = ["opencode2", "opencode"]
     .map((name) => resolveExecutable(name, env))
     .filter((path) => path !== null)

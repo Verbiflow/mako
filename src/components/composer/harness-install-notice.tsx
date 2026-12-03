@@ -49,7 +49,7 @@ export function useHarnessInstallNotice(): ComposerNotice | null {
       id: "harness-install",
       tone: "progress",
       icon,
-      title: `Installing ${label}…`,
+      title: missing.progress === undefined ? `Installing ${label}…` : `Installing ${label}… ${missing.progress}%`,
       description: missing.installs,
       data: { ...data, "data-harness-install-step": "installing" },
     }

@@ -38,6 +38,7 @@ import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
 import { HostWarmer, prebakedRuntimes, RuntimePins, warmPieces } from "./harnesses/index.js"
+import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, PinnedBuilds, pinnedBuildsRoot } from "./harnesses/pinned-builds.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
@@ -253,6 +254,8 @@ interface LateParts {
   conversations?: Conversations
   /** On a cloud machine: the build of each harness its Thread runs (`RuntimePins`). */
   runtimePins?: RuntimePins
+  /** Mako's own harness builds (`PinnedBuilds`), on a host that runs them. */
+  pinnedBuilds?: PinnedBuilds
   /** On a person's Mac: what the cloud's machines run, which its sign-ins say their harness versions to (`HarnessCheck`). */
   harnessCheck?: HarnessCheck
   /** What tells the account this place's usage (`UsageDigestUpload`). */
@@ -332,6 +335,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const { config, owner, methods, jobs, secrets } = shell
   const { environment, fixtureDesk } = config
   const { crashes } = owner
+  // Mako's own harness builds (`docs/pinned-harness-builds.md`), which every host of the person shares under the user
+  // root; named in the environment before any harness is looked for, so every resolver, worker and child finds the same
+  // copies. An isolated host (a test's, a proof's) runs them only where it's told where they are (`MAKO_HARNESS_BUILDS`,
+  // as a proof, the Linux images and their install do), and otherwise the installs it finds, as tests expect; `none`
+  // says so outright.
+  const pinnedRoot = pinnedBuildsRoot() ?? (environment.isolated || process.env[HARNESS_BUILDS_VARIABLE] === "none" ? undefined : join(environment.userRoot, "harness-builds"))
+  if (pinnedRoot) process.env[HARNESS_BUILDS_VARIABLE] = pinnedRoot
   const web = () => shell.web()
   // Every probe that only reads the machine (`ps`, `lsof`, `sysctl`) runs in this one child from here on (`hostProbe`),
   // so none spawns on the loop; it starts at the first ask and reads the apps' processes too.
@@ -600,6 +610,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     environment,
     git,
     emit,
+    prefetch: async (next) => {
+      await late.pinnedBuilds?.prefetch(next)
+    },
     // Whose each uncommitted file of the update's source is: the person sees another Thread's half-done work before building it.
     writers: (paths) => {
       const threadTitle = (id: string) => {
@@ -623,6 +636,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const makoProcesses = () => readMakoProcesses([environment.dataRoot, ...threads.memory?.hostDataRoots() ?? []])
   const harnesses = openHarnesses({ host: providerHost, appRoot: environment.appRoot, userRoot: environment.userRoot, catalog, live: () => late.conversations?.live, emit, jobs: shell.jobs, subscribed: shell.subscribed, makoProcesses, foreground: shell.foreground })
   const tools = openTools(harnesses.tools, environment.dataRoot, () => shell.foreground.idle(), environment.userRoot, commonDirOf)
+  const pinnedBuilds = pinnedRoot === undefined || fixtureDesk ? undefined : new PinnedBuilds({ root: pinnedRoot, progress: (progress) => harnesses.updates.progressed(progress) })
+  if (pinnedBuilds) harnesses.updates.useBuilds(pinnedBuilds)
+  late.pinnedBuilds = pinnedBuilds
   const conversationsIn = (path: string, status: (value: string) => boolean) => (late.conversations?.live.listed() ?? [])
     .filter(({ session }) => status(session.status) && (session.cwd === path || session.cwd.startsWith(`${path}/`)))
     .map(({ session }) => `“${session.title || "Untitled conversation"}”`)
@@ -2914,14 +2930,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     kit: (harness) => harnesses.host.updateSources.get(harness)?.runtimeKit,
   })
   late.runtimePins = runtimePins
-  if (runtimePins) {
-    harnesses.host.accounts.pinRuntimes(async (provider, env, starting) => {
-      // A start of a Thread that began here waits for the build its account's devices run, chosen at its first start.
-      if (starting) await runtimePins.ensure(provider).catch((error: Error) => hostWarn("runtimes", "a harness build wasn't chosen; the image's runs", { harness: provider, error: error.message }))
-      return runtimePins.apply(provider, env)
-    })
-    harnesses.updates.pinRuntimes((harness) => runtimePins.version(harness))
-  }
+  // Every launch runs Mako's own copy, its vendor's updater off; a start waits for a download of it under way.
+  const ownCopy = (provider: string, env: NodeJS.ProcessEnv, starting: boolean) =>
+    pinnedBuilds?.launch(provider, env, starting, harnesses.host.updateSources.get(provider)?.pinned?.environment) ?? Promise.resolve(env)
+  harnesses.host.accounts.pinRuntimes(async (provider, env, starting) => {
+    const own = await ownCopy(provider, env, starting)
+    if (!runtimePins) return own
+    // A start of a Thread that began here waits for the build its account's devices run, chosen at its first start.
+    if (starting) await runtimePins.ensure(provider).catch((error: Error) => hostWarn("runtimes", "a harness build wasn't chosen; the image's runs", { harness: provider, error: error.message }))
+    return runtimePins.apply(provider, own)
+  })
+  if (runtimePins) harnesses.updates.pinRuntimes((harness) => runtimePins.version(harness))
   /** On a cloud machine: what a Thread arriving from a device needs (`mako:move-arrive`), and a lost machine's restore. */
   const arrival: MoveArrivalDeps | undefined = config.machineAgentFd === undefined ? undefined : {
     ...runtimePins && { runtimes: runtimePins },
@@ -3155,6 +3174,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // A machine reads its harnesses' versions as it warms (`warm`), before its image's snapshot: the next reading is due
   // in an hour, not seconds into a copy's first start.
   if (!fixtureDesk) harnesses.updates.start(shell.jobs, config.machineAgentFd !== undefined ? { firstAfterMs: 60 * 60_000 } : {})
+  // Mako's copy of each harness the person already uses (theirs is installed, or Mako ran an older copy here), put in
+  // place once startup has settled, one at a time; and copies no Mako here runs any more, gone.
+  if (pinnedBuilds) shell.jobs.every("harness-builds", 6 * 60 * 60_000, () => fetchOwnCopies(pinnedBuilds, harnesses.updates), { firstAfterMs: 20_000 })
   void workspaceAutomations.start().catch((error: Error) => hostWarn("automations", "automations couldn't start", { error: error.message }))
   void telemetry.started(shell.jobs, performance.now())
 

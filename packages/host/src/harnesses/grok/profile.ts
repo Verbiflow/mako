@@ -1,3 +1,4 @@
+import { grokExecutable } from "./executable.js"
 import { join } from "node:path"
 import {
   normalizeGrokModels,
@@ -7,7 +8,6 @@ import {
   availableProviderProfile,
   type ProviderProfileLoader,
 } from "../profile-loader.js"
-import { resolveExecutable } from "../../base/executable.js"
 import { readJson, runDiscovery } from "../profile-transport.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
 import { grokHome } from "@mako/sessions"
@@ -22,7 +22,7 @@ export function grokProfileLoader(processes: DiscoveryProcesses): ProviderProfil
     transport: "acp",
     cacheKey: (env) => `${env.GROK_HOME ?? ""}\0${env.GROK_AUTH_PATH ?? ""}`,
     async load(env, cwd, context) {
-      const executable = resolveExecutable("grok", env)
+      const executable = grokExecutable(env)
       if (!executable) throw new Error("Grok is not installed")
       const output = await runDiscovery(
         processes,

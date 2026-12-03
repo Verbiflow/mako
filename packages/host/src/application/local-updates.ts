@@ -412,6 +412,11 @@ export class LocalUpdates {
     return this.state.kind === "ready" && this.candidate !== null
   }
 
+  /** The checkout the ready build was made from, and its build's id: where its harness builds are named. */
+  builtFrom(): { folder: string; build: string } | null {
+    return this.ready && this.checks && this.state.kind === "ready" ? { folder: this.checks.folder, build: this.state.build.id } : null
+  }
+
   async select(path: string): Promise<void> {
     if (this.job)
       throw new Error("Wait for the current build before changing its source.")

@@ -1,6 +1,6 @@
+import { agyExecutable } from "./executable.js"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { resolveExecutable } from "../../base/executable.js"
 import { jsonDocument, jsonMcpRemove, jsonMcpSwitch, parseMcpEntryId, readMcpServers, readOnly, WRITABLE,
   type ProviderMcpEditing, type ProviderMcpSource } from "../../tools/index.js"
 
@@ -8,7 +8,7 @@ const config = (home: string) => join(home, "config", "mcp_config.json")
 const disabled = { key: "disabled", off: true }
 
 export const antigravityMcp: ProviderMcpSource = {
-  provider: "antigravity", readFormat: "named-map", command: (env) => resolveExecutable("agy", env),
+  provider: "antigravity", readFormat: "named-map", command: (env) => agyExecutable(env),
   userFiles: () => [config(process.env.GEMINI_HOME || join(homedir(), ".gemini"))],
   workspaceFiles: () => [], cliList: null,
   write: { kind: "cli", scopes: "user", args(server, _scope, environment) {
