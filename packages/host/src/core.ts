@@ -60,7 +60,7 @@ import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
-import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, callGateAnswer, CallNotes, heldAnswer, HookCall, namedHookAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
+import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, callGateAnswer, CallNotes, heldAnswer, HookCall, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudSignIn, CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
@@ -2543,7 +2543,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   machineArtifacts?.schedule(shell.jobs)
   // Each routing note once per conversation, for the harnesses whose hooks post to the conversation server.
   const callNotes = new CallNotes()
-  const pendingNotes = new PendingNotes()
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
     (server, conversationId) => registerThreadHistoryTools(server, history, conversationId),
@@ -2571,11 +2570,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     }),
   ], async (conversationId, event, body, binding) => {
     const cwd = live.session(conversationId)?.cwd
-    if (!cwd) return event === "hook" ? undefined : {}
+    if (!cwd) return {}
     const thread = callThreadOf(threads.store ?? undefined, conversationId, cwd, workspaces.environments?.launchedWith(conversationId), buildSlots.reading(), late.conversations?.agents?.startRetries(conversationId))
-    // A hook that names its event (agy's): its calls routed and held as below, a note for the model's next request, and
-    // a Fin's turn about to end with no report sent back once to make one.
-    if (event === "hook") return namedHookAnswer(body, { thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId) })
     const call = HookCall.safeParse(body).data
     // A call that goes and may write waits for its turn's checkpoint to hold the workspace, where the turn holds writes.
     return heldAnswer(writeHolds, event, call, callGateAnswer(event, call, thread, conversationId, callNotes), binding)

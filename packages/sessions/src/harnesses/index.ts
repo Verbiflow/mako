@@ -9,7 +9,7 @@ import type { HarnessVocabulary } from "./vocabulary.js"
 import { DIRECT_MESSAGES, SETUP_NOTICES, type StreamDifference } from "../stream-merge.js"
 
 export type { ConceptAbsent, ConceptPath, HarnessConcepts, HarnessVocabulary, NativeTool, McpNaming } from "./vocabulary.js"
-export { ANTIGRAVITY_VOCABULARY, CLAUDE_VOCABULARY, CODEX_VOCABULARY, CURSOR_VOCABULARY, DEVIN_VOCABULARY, GROK_VOCABULARY, OPENCODE_VOCABULARY }
+export { CLAUDE_VOCABULARY, CODEX_VOCABULARY, CURSOR_VOCABULARY, DEVIN_VOCABULARY, GROK_VOCABULARY, OPENCODE_VOCABULARY }
 export { exclusiveTokens, inclusiveTokens, tokenCount, tokenSum, type HarnessTokens, type ReportedTokens } from "./tokens.js"
 export { CLAUDE_ATTACHMENT_TYPES, CLAUDE_HOOK_EVENTS, CLAUDE_RECORD_TYPES, CLAUDE_SYSTEM_SUBTYPES, claudeHourCacheWrites, claudeTaskCause, claudeTaskMarker, claudeTaskReadsOutput, claudeTaskTurn, claudeTokens, ClaudeUsage, parseClaudeTaskNotification, type ClaudeTaskNotification } from "./claude.js"
 export { CODEX_EVENTS, CODEX_EXTENSIONS, CODEX_RESPONSE_ITEMS, CODEX_RETIRED_RESPONSE_ITEMS, CODEX_ROLLOUT_ITEMS, CODEX_TURN_ITEMS, codexRecordReading, CodexRolloutUsage, codexTokens, CodexWireUsage, type CodexRecordReading, type CodexTokenUsage } from "./codex.js"

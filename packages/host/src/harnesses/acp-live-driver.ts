@@ -32,7 +32,6 @@ export function createAcpLiveDriver(
     servesMcp: () => host.mcpSources.get(source.provider) !== undefined,
     appRoot: context.appRoot,
     approvalRoot: approvalRoot(context),
-    dataRoot: context.dataRoot,
     streams: context.streams,
     ...context.writeHolds && { writeHolds: context.writeHolds },
     ...source.systemPrompt && { instructionsHeld: (conversationId: string, holds: boolean) => void (holds ? held.add(conversationId) : held.delete(conversationId)) },

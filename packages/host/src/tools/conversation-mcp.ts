@@ -79,19 +79,14 @@ type Route = "computer" | "mako"
  * call. The answer may wait: the harness holds the tool until it comes, as a
  * turn's checkpoint holds its first write (`WriteHolds`).
  */
-export type CallGate = (conversationId: string, event: CallGateEvent, body: JsonValue, binding: string) => JsonValue | undefined | Promise<JsonValue | undefined>
+export type CallGate = (conversationId: string, event: CallGateEvent, body: JsonValue, binding: string) => JsonValue | Promise<JsonValue>
 
-/**
- * `pre` and `post` hook a call before and after it runs; `before` is a harness that reads a note before the call as
- * well as a deny; `hook` is one command for every event, which names its event in what it posts (agy's), answered
- * with nothing (an empty body) where Mako has nothing to say.
- */
-export type CallGateEvent = "pre" | "post" | "before" | "hook"
-
-const GATE_PATHS: ReadonlyMap<string, CallGateEvent> = new Map([["/calls/pre", "pre"], ["/calls/post", "post"], ["/calls/before", "before"], ["/calls/hook", "hook"]])
+/** `pre` and `post` hook a call before and after it runs; `before` is a harness that reads a note before the call as well as a deny. */
+export type CallGateEvent = "pre" | "post" | "before"
 
 function gatePath(url: string | undefined): CallGateEvent | undefined {
-  return GATE_PATHS.get(url?.split("?", 1)[0] ?? "")
+  const path = url?.split("?", 1)[0]
+  return path === "/calls/pre" ? "pre" : path === "/calls/post" ? "post" : path === "/calls/before" ? "before" : undefined
 }
 
 /** By path alone: OpenCode adds its own query (`?codemode=false`) to every server's address. */
@@ -163,8 +158,7 @@ export async function startConversationMcp(
         const body = z.json().parse(JSON.parse(await readBody(request, 1024 * 1024)))
         authorized()
         const answer = await gate(scope.conversationId, gated, body, scope.bindingId)
-        if (answer === undefined) response.writeHead(200).end()
-        else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
         return
       }
       const route = routeOf(request.url)

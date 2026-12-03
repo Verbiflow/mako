@@ -27,7 +27,7 @@ import type { HostEvent } from "../contracts/host-events-boot.js"
 
 export type { PrefetchOutcome } from "./start-prefetch.js"
 export { createHarnessHost, detachedHarnessContext } from "./harness-host.js"
-export { callGateAnswer, heldAnswer, HookCall, namedHookAnswer, PendingNotes } from "./call-gate.js"
+export { callGateAnswer, heldAnswer, HookCall } from "./call-gate.js"
 export { heldSubmission, WriteHolds } from "./write-holds.js"
 export { CallNotes } from "./call-notes.js"
 export { CliReadings } from "./cli-readings.js"

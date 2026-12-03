@@ -212,7 +212,7 @@ export async function startStubMako(): Promise<StubMako> {
     })],
     (conversation, event, body) => {
       const thread = threads.get(conversation)
-      return thread && event !== "hook" ? callGateAnswer(event, HookCall.safeParse(body).data, thread, conversation) : {}
+      return thread ? callGateAnswer(event, HookCall.safeParse(body).data, thread, conversation) : {}
     },
   )
   const grants = new Map<string, ReturnType<typeof servers.mint>>()

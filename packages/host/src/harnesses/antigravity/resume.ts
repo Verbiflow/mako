@@ -19,13 +19,6 @@ export const antigravityProbe: ProviderProcessProbe = {
   },
 }
 
-/**
- * No `elsewhere`: an agy session doesn't go on in another folder, so a move forks the conversation with its history.
- * `session/load` with another `cwd` reopens it with its turns, but agy keeps the folder it was made in: the next request
- * lists both as workspaces and names the first its "Command Working Directory", and its commands run there, or fail once
- * that folder is gone (1.5.15, 1.5.19 and 1.5.22, `scripts/test-antigravity-relocate-live.ts` against a scripted
- * Gemini endpoint, 2026-12-02).
- */
 export const antigravityResume: AcpResume = {
   kind: "native", via: "ACP session/load reopens the conversation by its ID.",
   wake: "The next message opens the saved Antigravity session.",
