@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { Actor, Operation } from "./envelope.js"
 import { ThreadIdSchema } from "./ids.js"
-import { CONTINUE_REASON_MAX, ContinuePhaseSchema, ContinueRepositorySchema } from "./continue-rows.js"
+import { CONTINUE_REASON_MAX, ContinueCheckpointSchema, ContinuePhaseSchema, ContinueRepositorySchema } from "./continue-rows.js"
 import { MOVE_ARRIVAL_OP, MoveCheckpointSchema, treeCut, type MoveHandOverRequest, type TreeCut } from "./moves.js"
 import { Payload } from "./payload.js"
 import type { ListedSession, QuietDevice } from "./thread-listing.js"
@@ -23,7 +23,7 @@ import { encodeOperation } from "./wire.js"
  * a press repeated, or a client that went away, reaches the same end.
  */
 
-export { CONTINUE_REASON_MAX, ContinuePhaseSchema, ContinueRepositorySchema, ListedContinueSchema, type ContinuePhase, type ContinueRepository, type ListedContinue } from "./continue-rows.js"
+export { CONTINUE_REASON_MAX, ContinueCheckpointSchema, ContinuePhaseSchema, ContinueRepositorySchema, ListedContinueSchema, type ContinueCheckpoint, type ContinuePhase, type ContinueRepository, type ListedContinue } from "./continue-rows.js"
 
 /**
  * How far the device's originals reached before it went quiet, against its reading copy (what the person read), each
@@ -125,6 +125,8 @@ export const ContinueOfferSchema = z.lazy(() => z.discriminatedUnion("offer", [
       folder: z.string(),
       repository: ContinueRepositorySchema,
       sessions: z.array(z.object({ session: z.uuid(), harness: z.string(), title: z.string().optional(), freshness: ContinueFreshnessSchema })).min(1),
+      /** The device's cloud checkpoint it goes on from (`@mako/protocol/device-checkpoints`); absent, the branch as pushed. */
+      checkpoint: ContinueCheckpointSchema.optional(),
     })
     .strip(),
   z.object({ offer: z.literal(false), why: ContinueRefusalSchema, detail: z.string().max(500) }).strip(),
@@ -132,7 +134,7 @@ export const ContinueOfferSchema = z.lazy(() => z.discriminatedUnion("offer", [
 export type ContinueOffer = z.infer<typeof ContinueOfferSchema>
 
 /** A row a continue may take: its owner's Session, on a device. */
-type OfferRow = Pick<ListedSession, "session" | "thread" | "state" | "runsOn" | "move" | "capture" | "nativeId" | "worktree" | "folder" | "repository" | "continued" | "conversation"> & Pick<Partial<ListedSession>, "fins" | "threadTitle" | "title">
+type OfferRow = Pick<ListedSession, "session" | "thread" | "state" | "runsOn" | "move" | "capture" | "nativeId" | "worktree" | "folder" | "repository" | "continued" | "conversation"> & Pick<Partial<ListedSession>, "fins" | "threadTitle" | "title" | "checkpoint">
 
 /**
  * The tree a continue of `row`'s Thread would cut (`treeCut`), read from the account's list alone: its own rows say
@@ -156,6 +158,11 @@ export function continueTreeCut(row: OfferRow, rows: readonly OfferRow[]): TreeC
  * its origin on GitHub has, no move or continue under way, and no tree of agents the continue would cut
  * (`continueTreeCut`): the Fins it leads that haven't ended report to it only on its device, and a Fin's reports reach
  * its Apex only from its own. Undefined when it may; else why not.
+ *
+ * With its device's cloud checkpoint (any of its rows says the account keeps one, `ListedSession.checkpoint`), three of those give way: a Thread at work goes on from it, its
+ * running turn continued as uncertain; one in the project folder goes on on its own branch made from it; and one whose
+ * branch the remote lacks goes on over a clone of the remote's default, its unpushed commits in the bundle. Its
+ * repository's remote is still needed: there's nothing to clone without one.
  */
 export function continueRefusal(row: OfferRow, rows: readonly OfferRow[], quiet: readonly QuietDevice[]): ContinueRefusal | undefined {
   if (row.runsOn.kind === "cloud") return "cloud"
@@ -166,13 +173,14 @@ export function continueRefusal(row: OfferRow, rows: readonly OfferRow[], quiet:
   if (thread.some((each) => each.runsOn.kind !== "device" || each.runsOn.deviceId !== device)) return "moving"
   if (thread.some((each) => each.continued && each.continued.phase !== "failed")) return "continuing"
   if (thread.some((each) => each.move || each.state === "moving")) return "moving"
+  const checkpoint = thread.some((each) => each.checkpoint)
   const cut = continueTreeCut(row, rows)
   if (cut) return cut.kind
-  if (thread.some((each) => each.state === "working")) return "working"
+  if (!checkpoint && thread.some((each) => each.state === "working")) return "working"
   if (thread.some((each) => each.state === "waiting")) return "waiting"
   if (thread.some((each) => each.capture || !each.nativeId || !z.uuid().safeParse(each.conversation).success)) return "not-mako"
-  if (thread.some((each) => !each.worktree || !each.folder)) return "no-worktree"
-  if (thread.some((each) => !each.repository?.branch)) return "no-repository"
+  if (thread.some((each) => !each.folder || (!checkpoint && !each.worktree))) return "no-worktree"
+  if (thread.some((each) => (checkpoint ? !each.repository?.url : !each.repository?.branch))) return "no-repository"
   if (!away.continues) return "older-device"
   return undefined
 }
