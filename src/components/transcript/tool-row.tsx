@@ -28,7 +28,8 @@ import { liveVerb, QUIET_AFTER_MS, quietDuration } from "@/state/agent-activity"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { Ticking } from "@/components/ui/ticking"
-import { RunningStep, StepList } from "./tool-steps"
+import { RunningStep, SaidList, StepList } from "./tool-steps"
+import { callCaptions } from "@/lib/action-captions"
 import { useRunningSteps } from "./use-running-steps"
 import { HarnessContext, TurnRunningContext, useTranscriptSource } from "./source-context"
 import { ToolDetails } from "./tool-details"
@@ -248,11 +249,14 @@ export function ToolWords({ call }: { call: ToolCall }) {
       </>
     )
   const tone = call.isError ? "text-negative" : "text-muted-foreground"
+  // A program's last caption (`say`) is its line once its live steps are gone: what it said it did last.
+  const said = callCaptions(call).at(-1)
   return (
     <span className={cn("min-w-0 truncate", tone)}>
       {label}
       {label && summary ? " " : null}
       {summary ? <span className={label ? "text-faint" : undefined}>{summary}</span> : null}
+      {said ? <span className="text-faint" data-tool-said>{` · ${said}`}</span> : null}
     </span>
   )
 }
@@ -352,8 +356,10 @@ function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
   const args = hasToolArguments(call.arguments) && !bodyIsResult(call.tool.kind)
   const input = args ? formatToolArguments(call.arguments) : ""
 
+  const said = steps ? [] : callCaptions(call)
   return (
     <div className="space-y-2">
+      {said.length ? <SaidList said={said} /> : null}
       {args ? (
         <CopyableBlock label="input" text={input}>
           <pre className="bg-raised px-2 py-1.5 font-mono text-label leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">

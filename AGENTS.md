@@ -3315,6 +3315,19 @@ page reports (`PAGE_FIT_SCRIPT` in `contracts/page-frame.ts`), between
 big to be fitted, it holds 16:10 of the column. A page that loaded and
 drew nothing shows a quiet empty state at the minimum height, never a
 sliver.
+An action of the control SDK may say what it does for the person: `{say}` on
+`click`, `activate`, `setValue`, `pressKey`, `scroll`, `selectOption`,
+`navigate`, `hover` and `drag`, and on a locator's (`Said`, at most
+`SAY_CHARS`, 120). It rides the action's call beside its arguments, never in
+them: the program's runtime takes it off before the call reaches the session
+and gives it to the call's step (`ControlStep.say`, `StepLog`), so the
+running row and its step list read the caption over the call's name, and
+the live view of the tab or app shows the running call's newest caption
+over the picture. Once the call settles its steps are gone, so its row reads
+the captions the program's own source wrote as plain literals
+(`callCaptions`), its last beside the row's words. `packages/control/test/say.mjs`,
+`test-control-hibernation.ts` (a real locator click with one) and
+`test-action-captions.ts` hold it.
 
 Every word Mako gives an agent belongs to one layer of OIR, its instruction
 layering (`docs/oir.md`, `packages/host/src/contracts/oir.ts`): read that map

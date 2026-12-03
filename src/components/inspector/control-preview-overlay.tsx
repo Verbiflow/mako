@@ -14,6 +14,7 @@ import {
   type ControlPreviewRate,
 } from "@/lib/control-preview-painter"
 import { cn } from "@/lib/utils"
+import { useToolSteps } from "@/state/tool-steps"
 
 /** The containing timeline owns its position; this never creates a system window or portal. */
 export function ControlPreviewOverlay({
@@ -118,6 +119,8 @@ function PreviewCard({
   onClose: () => void
 }) {
   const preview = useControlPreview((state) => state.previews[id])
+  // The newest caption (`say`) of the running call, while it runs: what the agent says it is doing, over its live view.
+  const caption = useToolSteps((state) => state.running[id]?.steps.findLast((step) => step.say)?.say)
   useEffect(() => watchControlPreview(id), [id])
   const error = useControlPreview((state) => state.errors[id])
   const [rate, setRate] = useState<ControlPreviewRate | null>(null)
@@ -272,7 +275,15 @@ function PreviewCard({
             <XIcon className="size-3.5" />
           </button>
         )}
-        {rate && !error && !paused && (
+        {caption && working && !error ? (
+          <span
+            role="status"
+            data-control-preview-say
+            className="glass-control pointer-events-none absolute inset-x-2 bottom-2 mx-auto flex h-6 w-fit max-w-[calc(100%_-_1rem)] items-center rounded-full px-2.5 text-label text-foreground"
+          >
+            <span className="min-w-0 truncate">{caption}</span>
+          </span>
+        ) : rate && !error && !paused && (
           <span
             data-control-preview-rate
             title={controlPreviewRateDescription(rate)}

@@ -16,7 +16,7 @@ import {
   spillImage,
   spillJson,
 } from "./artifacts.js"
-import { StepLog, type ControlSteps } from "./steps.js"
+import { StepLog, StepSaySchema, type ControlSteps } from "./steps.js"
 
 const messageSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -519,20 +519,23 @@ export class ControlProgramRuntime {
         const value = parsed.data
         if (value.runId !== runId || finished) return
         if (value.kind === "call") {
-          unfinished.set(value.id, value)
-          stepped((log) => log.start(value.id, stepName(value)))
+          // What the action says it does is the person's to read (its step), never the call's own argument.
+          const { say, ...command } = value.command
+          const call = { ...value, command }
+          unfinished.set(value.id, call)
+          stepped((log) => log.start(value.id, stepName(call), StepSaySchema.safeParse(say).data))
           void Promise.resolve()
             .then(() =>
-              this.options.call(value.command, active, value.namespace)
+              this.options.call(command, active, value.namespace)
             )
             .then(
               (result) => {
                 if (finished) return
                 unfinished.delete(value.id)
                 stepped((log) => log.settle(value.id, true))
-                const name = effect(value)
+                const name = effect(call)
                 if (name) effects.push({ call: name, outcome: "completed" })
-                for (const path of producedMedia(value.command, result)) files.add(path)
+                for (const path of producedMedia(command, result)) files.add(path)
                 worker.postMessage({
                   kind: "reply",
                   id: value.id,
@@ -544,7 +547,7 @@ export class ControlProgramRuntime {
                 unfinished.delete(value.id)
                 stepped((log) => log.settle(value.id, false))
                 const fault = controlFaultData(error)
-                const name = (fault?.outcome ?? "unknown") === "unknown" ? effect(value) : undefined
+                const name = (fault?.outcome ?? "unknown") === "unknown" ? effect(call) : undefined
                 if (name) effects.push({ call: name, outcome: "unknown" })
                 worker.postMessage({
                   kind: "reply",
