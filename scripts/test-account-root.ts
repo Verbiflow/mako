@@ -91,12 +91,16 @@ try {
     await mkdir(account, { recursive: true })
     // A fresh machine: no ~/.claude at all yet. Before, nothing was linked and the CLI made a store of its own in the account.
     await shareEntries(realHome, account, CLAUDE_SHARED_ENTRIES)
-    for (const store of ["projects", "file-history", "todos"]) {
+    for (const store of ["projects", "file-history", "todos", "plans"]) {
       assert.ok((await lstat(join(account, store))).isSymbolicLink(), `${store} is linked on a fresh machine`)
       assert.equal(await realpath(join(account, store)), await realpath(join(realHome, store)))
     }
     assert.equal(await lstat(join(account, "settings.json")).catch(() => null), null, "a file the real home lacks is neither made nor linked")
     assert.equal(await lstat(join(account, "skills")).catch(() => null), null, "nor a folder that isn't a store")
+    // The person's always-on rules reach every account, as their CLAUDE.md does.
+    await mkdir(join(realHome, "rules"), { recursive: true })
+    await shareEntries(realHome, account, CLAUDE_SHARED_ENTRIES)
+    assert.equal(await realpath(join(account, "rules")), await realpath(join(realHome, "rules")), "~/.claude/rules is linked")
 
     // An account whose CLI already ran with a store of its own: its sessions join the shared store once, nothing lost.
     const older = join(home, "fresh", "accounts", "older")
