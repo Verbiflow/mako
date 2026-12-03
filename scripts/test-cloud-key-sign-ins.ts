@@ -219,7 +219,7 @@ try {
   assert.deepEqual(told.at(-1), [{ harness: "claude", account: pinnedTo }], "the machine asks for the account its launch is pinned to")
   const given = machineAccounts.given([claudeOwn], [{ harness: "claude", account: pinnedTo, label: "API key", expiresAt: null, payload: { savedApiKey: CLAUDE_KEY } }])
   assert.deepEqual(given.map((signIn) => signIn.payload), [{ savedApiKey: CLAUDE_KEY }], "the pinned account's sign-in takes the place of the account's one per harness")
-  await installCloudSignIns(pinned.registry, given, machine)
+  machineAccounts.installed(await installCloudSignIns(pinned.registry, given, machine))
   const onPinned = await launching
   assert.equal(onPinned.env.ANTHROPIC_API_KEY, CLAUDE_KEY, "and the launch runs on it")
   assert.equal(onPinned.account.name, pinnedTo, "as the account it's pinned to")

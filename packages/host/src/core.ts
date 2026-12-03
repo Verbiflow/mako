@@ -3321,6 +3321,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (wanted) machineAccounts?.connect(wanted)
       const placed = machineAccounts ? machineAccounts.given(signIns, accounts) : signIns
       const installed = await installCloudSignIns(providerHost.accountCapabilities, placed, place)
+      machineAccounts?.installed(installed)
       machineSignIns = installed
       // What each harness can run as just changed: Settings and new Threads read it again, once no start is waiting.
       // A start reads its own harness's profile under its new sign-in itself. On a machine, sign-ins come as it

@@ -22,6 +22,8 @@ export class MachineAccounts {
   /** Asked for, and not given: whether any of the account's devices was there to send it. */
   readonly #missing = new Map<string, { away: boolean }>()
   readonly #arrivals = new Set<() => void>()
+  /** What the last `given` placed for each harness, until it's written. */
+  #placing = new Map<string, string | null>()
   #tell: ((accounts: CloudWantedAccount[]) => void) | undefined
 
   /** The agent's channel, once the machine runtime has one; what was asked before it is asked again on it. */
@@ -48,10 +50,22 @@ export class MachineAccounts {
     }
     const placed = signIns.map((signIn) => byName.get(signIn.harness) ?? signIn)
     for (const [harness, signIn] of byName) if (!signIns.some((each) => each.harness === harness)) placed.push(signIn)
-    for (const signIn of placed) this.#installed.set(signIn.harness, byName.has(signIn.harness) ? this.#wanted.get(signIn.harness)! : null)
-    for (const harness of this.#installed.keys()) if (!placed.some((signIn) => signIn.harness === harness)) this.#installed.delete(harness)
+    this.#placing = new Map(placed.map((signIn) => [signIn.harness, byName.has(signIn.harness) ? this.#wanted.get(signIn.harness)! : null]))
+    // What's missing is known now; what's given counts once it's written (`installed`).
     for (const arrived of this.#arrivals) arrived()
     return placed
+  }
+
+  /** What `given` placed is written: each harness written runs as its account from now on, and a launch waiting on it goes. */
+  installed(written: readonly { harness: string; status: string }[]): void {
+    const placing = this.#placing
+    this.#placing = new Map()
+    for (const harness of this.#installed.keys()) if (!placing.has(harness)) this.#installed.delete(harness)
+    for (const { harness, status } of written) {
+      if (status === "installed" && placing.has(harness)) this.#installed.set(harness, placing.get(harness)!)
+      else if (status !== "installed") this.#installed.delete(harness)
+    }
+    for (const arrived of this.#arrivals) arrived()
   }
 
   /**
