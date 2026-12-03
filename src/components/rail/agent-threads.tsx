@@ -60,7 +60,7 @@ import { actions, useCanChooseFolder, useSession } from "@/state/session"
 import { useTabs } from "@/state/tabs"
 import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
 import { checkoutSentence, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
-import { finLeaders, useRailAcp } from "@/state/acp-state"
+import { useRailAcp } from "@/state/acp-state"
 import { useApexes } from "@/state/apexes"
 import { runCommand } from "@/extend/commands"
 import { ApexMark } from "@/components/ui/apex-mark"
@@ -214,16 +214,16 @@ function useSought(): string {
 }
 
 /**
- * ← folds and → opens what has focus: an Apex's Fins on its row, a project on its header. A project's row is its
+ * ← folds and → opens what has focus: the Fins on a row that has them, a project on its header. A project's row is its
  * header's button, which says whether it's open (`aria-expanded`), so it's toggled only when it isn't already so.
  */
 function foldByKey(event: ReactKeyboardEvent<HTMLElement>): void {
   if (!(event.target instanceof HTMLElement) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
   const open = event.key === "ArrowRight"
-  const apex = event.target.closest<HTMLElement>("[data-thread-row][data-apex-row]")
-  if (apex === event.target && apex.dataset.threadId) {
+  const row = event.target.closest<HTMLElement>("[data-thread-row][data-apex-row]")
+  if (row === event.target && row.dataset.threadId) {
     event.preventDefault()
-    toggleApexOpen(apex.dataset.threadId, open)
+    toggleApexOpen(row.dataset.threadId, open)
     return
   }
   const header = event.target.closest<HTMLElement>("[data-folder-toggle]")
@@ -292,12 +292,13 @@ export function AgentThreads() {
   const grouping = usePrefs((prefs) => prefs.railGrouping)
   // Projects, each with its rows; a search, Recent and Archived are one list instead, and group nothing.
   const byProject = !searchActive && grouping === "project"
-  // Apexes on top and every other Thread under them, as one list: the default, and with every Apex's Fins shown.
+  // Apexes on top and every other Thread under them, as one list: the default, and with every row's Fins shown.
   const organised = !searchActive && (grouping === "apexes" || grouping === "apex-fins")
-  // Every Thread that leads Fins, and every Apex made on purpose before its first: by value, so a Fin's step draws nothing.
-  const leaders = useRailAcp(finLeaders)
-  const deliberate = useApexes((state) => Object.keys(state.byThread).sort().join("\n"))
-  const apexThreads = useMemo(() => new Set(`${leaders}\n${deliberate}`.split("\n").filter(Boolean)), [leaders, deliberate])
+  // The Apexes the person made, by value; a Thread that only leads Fins stays among the Threads, unless the person
+  // filed it in one of the Apexes' folders, where it stays a Thread's row.
+  const made = useApexes((state) => Object.keys(state.byThread).sort().join("\n"))
+  const apexThreads = useMemo(() => new Set(made.split("\n").filter(Boolean)), [made])
+  const foldered = useMemo(() => new Set(apexPlaces.folders.flatMap((folder) => folder.apexes)), [apexPlaces])
   const [threadPages, setThreadPages] = useState(1)
   const [showSettled, setShowSettled] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
@@ -613,10 +614,10 @@ export function AgentThreads() {
     ].sort((a, b) => b.at.localeCompare(a.at))
     const apexes: OrganisedRow[] = []
     const others: OrganisedRow[] = []
-    for (const row of rows) (row.thread && apexThreads.has(row.thread) ? apexes : others).push(row)
+    for (const row of rows) (row.thread && (apexThreads.has(row.thread) || foldered.has(row.thread)) ? apexes : others).push(row)
     const pinnedFirst = [...others.filter((row) => pinnedAt.has(row.key)).sort((a, b) => pinnedAt.get(a.key)! - pinnedAt.get(b.key)!), ...others.filter((row) => !pinnedAt.has(row.key))]
-    return { apexes, others: pinnedFirst }
-  }, [organised, shownRefs, shownLive, shownRanks, threadActivity, threadOf, apexThreads, pinned, fold])
+    return { apexes, made: apexThreads, others: pinnedFirst }
+  }, [organised, shownRefs, shownLive, shownRanks, threadActivity, threadOf, apexThreads, foldered, pinned, fold])
   // Threads at rest wait under one "N settled" line at the list's foot: Done for three days, as in a project, or quiet
   // for a week with nothing waiting, unread or given a Status. A pinned one stays.
   const settledKeys = useThreadMarks((state) => {
@@ -987,7 +988,7 @@ function RailHeader({
 /** What each way of organising the rail is called, in its view menu and on its header. */
 const GROUPING_WORDS = {
   apexes: "Apexes & Threads",
-  "apex-fins": "Apexes with Fins",
+  "apex-fins": "Show Fins",
   project: "By project",
   recent: "Recent",
   archived: "Archived",
@@ -1583,13 +1584,13 @@ function organisedRow(row: OrganisedRow, fold: ThreadFold, now: number, detailed
 }
 
 /**
- * The rail's default: the Apexes, each two lines (its name, then its project and what its Fins ask or where they
- * stand), its open Fins under it once unfolded; a calm gap; then every other Thread, one line each with its project's
- * icon, pinned ones first, a page at a time, and those at rest (Done for three days, or quiet for a week) under one
- * "N settled" line. With `finsShown` every Apex shows its open Fins.
+ * The rail's default: the Apexes the person made, each two lines (its name, then its project and what its Fins ask or
+ * where they stand), its open Fins under it once unfolded; a calm gap; then every other Thread with its project's icon,
+ * pinned ones first, a page at a time, a Thread that leads Fins two lines with them hung under it, and those at rest
+ * (Done for three days, or quiet for a week) under one "N settled" line. With `finsShown` every row shows its open Fins.
  */
 function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, onShowSettled, pages, onMore }: {
-  sections: { apexes: readonly OrganisedRow[]; others: readonly OrganisedRow[] }
+  sections: { apexes: readonly OrganisedRow[]; made: ReadonlySet<string>; others: readonly OrganisedRow[] }
   fold: ThreadFold
   now: number
   finsShown: boolean
@@ -1607,39 +1608,38 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
   const shown = open.slice(0, pages * THREAD_PAGE)
   const more = open.length - shown.length
   // Every Apex has its Thread (it's how it's known for one); its catalog row is what a pinned tile draws.
-  const apexRows = useMemo(() => sections.apexes.flatMap((row) => (row.thread ? [{ ...row, thread: row.thread, tileRef: row.kind === "native" ? row.ref : undefined }] : [])), [sections.apexes])
+  const apexRows = useMemo(() => sections.apexes.flatMap((row) => (row.thread ? [{ ...row, thread: row.thread, made: sections.made.has(row.thread), tileRef: row.kind === "native" ? row.ref : undefined }] : [])), [sections.apexes, sections.made])
   // An Apex dragged over the title goes to the top level, out of any folder.
   const dropOnTop = useApexDrag((state) => state.drag?.into === "")
   return (
+    <ApexesOpen value={finsShown}>
     <div className="pt-0.5" data-organised={finsShown ? "apex-fins" : "apexes"}>
       <DraftThreads />
       <SectionTitle
         id="apexes"
         label="Apexes"
-        count={sections.apexes.length}
+        count={apexRows.filter((row) => row.made).length}
         className={cn("transition-colors duration-100", dropOnTop && "bg-fill-selected")}
         action={<>
           {routed ? null : <SectionAction label="New Apex" onClick={() => runCommand("apex.new")}><PlusIcon className="size-3.5" /></SectionAction>}
           <ApexesMenu />
         </>}
       />
-      <ApexesOpen value={finsShown}>
-        {apexRows.length ? (
-          <ApexSection rows={apexRows} fold={fold} row={(row) => organisedRow(row, fold, now, true)} />
-        ) : routed ? (
-          <p className="px-2 pb-1 text-label text-faint">No Apexes yet</p>
-        ) : (
-          <button type="button" data-new-apex-row onClick={() => runCommand("apex.new")} className={cn(ROW_SURFACE, "h-11 gap-2.5 text-faint hover:text-foreground")}>
-            <span className="flex size-[22px] shrink-0 items-center justify-center rounded-full border border-dashed border-foreground/25">
-              <ApexMark className="size-2.5" />
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-ui text-foreground/80">New Apex</span>
-              <span className="truncate text-label leading-4 text-faint">Runs Fins and tells you what needs you</span>
-            </span>
-          </button>
-        )}
-      </ApexesOpen>
+      {apexRows.length ? (
+        <ApexSection rows={apexRows} fold={fold} row={(row) => organisedRow(row, fold, now, true)} />
+      ) : routed ? (
+        <p className="px-2 pb-1 text-label text-faint">No Apexes yet</p>
+      ) : (
+        <button type="button" data-new-apex-row onClick={() => runCommand("apex.new")} className={cn(ROW_SURFACE, "h-11 gap-2.5 text-faint hover:text-foreground")}>
+          <span className="flex size-[22px] shrink-0 items-center justify-center rounded-full border border-dashed border-foreground/25">
+            <ApexMark className="size-2.5" />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-ui text-foreground/80">New Apex</span>
+            <span className="truncate text-label leading-4 text-faint">Owns an area, runs Fins, tells you what needs you</span>
+          </span>
+        </button>
+      )}
       <SectionTitle
         id="threads"
         label="Threads"
@@ -1670,5 +1670,6 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
         </>
       ) : null}
     </div>
+    </ApexesOpen>
   )
 }

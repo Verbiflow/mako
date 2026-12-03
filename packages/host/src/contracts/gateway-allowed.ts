@@ -108,6 +108,9 @@ const ALLOWED: readonly string[] = [
   "mako:thread-app-probe",
   "mako:thread-app-make-room",
   "mako:thread-app-take-turn",
+  "mako:checkout-refresh",
+  "mako:checkout-refresh-log",
+  "mako:checkout-refresh-run",
   // A Fin placed on another device (`agent-places`), and its Apex's operations on it, with the Apex as the caller.
   "mako:agents-capabilities",
   "mako:agents-place",

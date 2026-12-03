@@ -1,3 +1,4 @@
+import { MAKO_LIST_PROVIDER, onMakoList } from "../contracts/mcp-reach.js"
 import type { IntegrationCatalogSnapshot, IntegrationCategory, IntegrationConnection, IntegrationRecord, MakoComputerPermissions, McpProvider, McpRegistrySnapshot, McpServerRecord, CuaDriverStatus } from "../contracts/mcp-skills-integrations.js"
 import type { BrowserControlStatus } from "@mako/control-runtime/contracts"
 
@@ -117,7 +118,7 @@ function providers(servers: McpServerRecord[]): McpProvider[] {
     ...new Set(
       servers.flatMap((server) =>
         server.origins.flatMap((origin) =>
-          origin.provider === "mako" ? [] : [origin.provider]
+          origin.provider === MAKO_LIST_PROVIDER ? [] : [origin.provider]
         )
       )
     ),
@@ -139,6 +140,7 @@ function serviceConnection(
     }
   }
   const connected = providers(matches)
+  if (matches.some(onMakoList)) return { kind: "connected", detail: "Every harness", providers: connected }
   if (connected.length > 0) {
     return {
       kind: "connected",

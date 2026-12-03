@@ -53,6 +53,35 @@ export interface HarnessVocabulary<Tool extends string = string> {
 export type ConceptPath = string
 
 /**
+ * How a harness reads a project's instruction files, as proven on its build (`npm run harness:instructions`). Mako
+ * reads it at launch to hand over what the harness won't load itself (`instruction-reach.ts`).
+ */
+export interface InstructionReading {
+  /** Names looked for in each project directory. */
+  files: readonly string[]
+  /** Folders of rule files, in each project directory. */
+  rules: readonly ConceptPath[]
+  /** Files and folders read for every project. */
+  user: readonly ConceptPath[]
+  /** Which directories load and in what order. */
+  order: string
+  /** How far up from the working directory `files` load: to the filesystem's root, to the repository's root, or the working directory alone. */
+  walk: "filesystem" | "repository" | "working-directory"
+  /** A folder's files below the working directory: loaded at the start, once the agent touches the folder, or never. */
+  below: "eager" | "lazy" | "never"
+  /** Whose `@path` imports it expands: every file's, only those of files at or below the working directory, or none. */
+  imports: "every-file" | "at-or-below-working-directory" | "none"
+  /** A name read only where another isn't, in the same folder (Codex's AGENTS.override.md) or anywhere in the project (Claude Code's CLAUDE.md). */
+  onlyWithout?: Readonly<Record<string, { name: string; in: "folder" | "project" }>>
+  /** The bytes it reads of each project file, or of them all together, before it cuts the rest. */
+  limit?: { bytes: number; of: "each" | "all" }
+  /** A file the repository's `.gitignore` ignores isn't read, such as a personal CLAUDE.local.md. */
+  skipsIgnored?: true
+  /** Project files load only in a folder the person trusted in the harness. */
+  trusted?: true
+}
+
+/**
  * What a harness reads and reports beyond its tools, from its own types,
  * docs and binary. `npm run harness:self-report -- <harness>` probes the
  * installed build for the file names and hook events declared here, and
@@ -62,16 +91,8 @@ export type ConceptPath = string
  */
 export interface HarnessConcepts {
   checked: { version: string; on: string; against: string }
-  instructions: {
-    /** Names looked for in each project directory. */
-    files: readonly string[]
-    /** Folders of rule files, in each project directory. */
-    rules: readonly ConceptPath[]
-    /** Files and folders read for every project. */
-    user: readonly ConceptPath[]
-    /** Which directories load and in what order. */
-    order: string
-  }
+  instructions: InstructionReading
+
   hooks: {
     config: readonly ConceptPath[]
     events: readonly string[]

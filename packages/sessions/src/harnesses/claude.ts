@@ -236,7 +236,8 @@ export const CLAUDE_VOCABULARY = defineVocabulary({
       files: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/AGENTS.md"],
       rules: [".claude/rules"],
       user: ["~/.claude/CLAUDE.md", "~/.claude/rules"],
-      order: "Managed policy, then the user's, then every directory from the filesystem root down to the working directory, concatenated, CLAUDE.local.md after CLAUDE.md; a subdirectory's files load when a tool touches it. AGENTS.md is read only where no CLAUDE.md exists (instructionFiles claude-md-or-agents-md). @path imports, four hops deep.",
+      order: "Managed policy, then the user's, then every directory from the filesystem root down to the working directory, concatenated, CLAUDE.local.md after CLAUDE.md; a subdirectory's files load when a tool touches it. AGENTS.md is read only in a project with no CLAUDE.md (instructionFiles claude-md-or-agents-md), so a subfolder's AGENTS.md is skipped beside a root CLAUDE.md. @path imports, four hops deep, but not in a file above the working directory (2.1.335, also on the bare CLI).",
+      walk: "filesystem", below: "lazy", imports: "at-or-below-working-directory", onlyWithout: { "AGENTS.md": { name: "CLAUDE.md", in: "project" } },
     },
     hooks: {
       config: ["~/.claude/settings.json", ".claude/settings.json", ".claude/settings.local.json"],

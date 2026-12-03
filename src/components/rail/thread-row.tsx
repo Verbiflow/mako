@@ -1,7 +1,7 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { useApexWorkedAt } from "@/state/apex-belonging"
 import { threadName } from "@mako/host/contracts/thread-names"
-import { useApexes } from "@/state/apexes"
+import { useApexes, useIsMadeApex } from "@/state/apexes"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
 import { railThreadRowKeys } from "@/components/rail/rail-keys"
 import { memo, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
@@ -19,7 +19,7 @@ import { JumpCap, WorkGlyph } from "@/components/rail/work-status"
 import { WORK_STATUS_WORDS, type WorkStatus } from "@mako/host/contracts/thread-marks"
 import { useThreadMarks } from "@/state/thread-marks"
 import { archivedThread, nativeThreadTarget, useThreadArchives, type ThreadTarget } from "@/state/thread-lifecycle"
-import { useApexFins, useIsApex, useShownApexAsk, type ApexAsk } from "@/state/fin-pips"
+import { useApexFins, useLeadsFins, useShownApexAsk, type ApexAsk } from "@/state/fin-pips"
 import { ApexAsks } from "@/components/rail/apex-asks"
 import {
   foldedThreadState,
@@ -141,8 +141,8 @@ export function HealthMarks({ health }: { health: ApexHealth }) {
 }
 
 /**
- * An Apex's leading mark: its Thread's fin, as any Thread wears, which turns into the fold's chevron under the pointer
- * or focus. A square tile is a project's alone, so the rail's two shapes are its two kinds of row.
+ * The leading mark of a row with Fins under it: an Apex's round avatar, or a Thread's project tile (or, under its
+ * project's header, the chevron itself), which turns into the fold's chevron under the pointer or focus.
  */
 export function ApexFold({ thread, open, label, children }: { thread: string; open: boolean; label: string; children: ReactNode }) {
   return (
@@ -167,9 +167,14 @@ export function ApexFold({ thread, open, label, children }: { thread: string; op
   )
 }
 
+/** What a Thread with Fins under its project's header wears at rest in place of a mark: its fold's chevron. */
+export function FoldChevron({ open }: { open: boolean }) {
+  return <ChevronRightIcon aria-hidden className={cn("size-3.5 text-faint", open && "rotate-90")} />
+}
+
 /**
- * An Apex row's second line, faint: its project's own icon and name, then where its Fins stand in the words every
- * surface uses. The project gives way first, so the counts keep their room.
+ * The second line of a row with Fins, faint: an Apex's project icon and name, then where its Fins stand in the words
+ * every surface uses. The project gives way first, so the counts keep their room.
  */
 export function ApexLine({ project, line, ask }: { project: ApexProject | undefined; line: string | undefined; ask?: ApexAsk | undefined }) {
   return (
@@ -242,13 +247,16 @@ export const ThreadRow = memo(function ThreadRow({
   const purpose = useThreadPurposes((state) => (thread ? state.byThread[thread] : undefined))
   const setup = purpose?.kind === "setup"
   const draftOpen = useThreadGroups((state) => state.open !== null && state.open === thread)
-  const apex = useIsApex(thread)
+  const madeApex = useIsMadeApex(thread)
+  const leads = useLeadsFins(thread)
+  // Fins hang under an Apex and under any Thread that leads them; the avatar, the drop and the drag are an Apex's alone.
+  const withFins = madeApex || leads
   const allOpen = use(ApexesOpen)
-  const shownFins = useApexFins(thread, apex)
-  const fins = allOpen && apex ? { ...shownFins, open: true } : shownFins
-  // An Apex's row says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
-  const promptedAt = useRailAcp((state) => (apex && ref.sessionId ? sessionPromptedAt(state, ref.sessionId) : undefined))
-  const workedAt = useApexWorkedAt(apex ? thread : undefined, promptedAt)
+  const shownFins = useApexFins(thread, withFins)
+  const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
+  // A row with Fins says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
+  const promptedAt = useRailAcp((state) => (withFins && ref.sessionId ? sessionPromptedAt(state, ref.sessionId) : undefined))
+  const workedAt = useApexWorkedAt(withFins ? thread : undefined, promptedAt)
   // What a deliberate Apex holds, owes and queues: a few faint marks on its row, and its tip in words (design §33.4).
   const health = useApexes((state) => (thread ? state.byThread[thread]?.health : undefined))
   // An Apex takes a Thread dragged onto it (Move into Apex), softly lit while one is over it.
@@ -340,28 +348,30 @@ export const ThreadRow = memo(function ThreadRow({
 
   const statusLabel = threadStatusLabel(status, markHarness)
   const projectName = ref.cwd ? (threadFolderKey(ref) ? workspaceName(project ?? ref.cwd) : "tmp") : undefined
-  // An Apex is two lines wherever it isn't under its project's header: its name, then its project and its Fins.
-  const apexProject = useApexProject(apex ? ref : undefined)
+  // A row with Fins is two lines wherever it isn't under its project's header: its name, then (an Apex's project and)
+  // where its Fins stand.
+  const apexProject = useApexProject(madeApex ? ref : undefined)
   const density = usePrefs((prefs) => prefs.railDensity)
-  const twoLines = Boolean(apex && thread && (detailed || showFolder) && density === "detailed")
-  const ask = useShownApexAsk(thread, apex, working)
+  const twoLines = Boolean(withFins && thread && (detailed || showFolder) && density === "detailed")
+  const ask = useShownApexAsk(thread, withFins, working)
   // One working mark: the Apex's own turn and its Fins at work share its dot's ring, and its words say which.
   const mark = apexMark(unreadMark ? "unread" : ask && !twoLines ? "needs" : threadMarkState(status), ask && !twoLines ? `A Fin needs you: ${ask.text}` : statusLabel, fins.counts, waitingCount(status))
   const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
-  const lead = apex && thread ? (
+  const projectMark = showFolder && ref.cwd && projectName ? <ProjectAvatar name={projectName} folder={project ?? ref.cwd} className="size-3.5" /> : null
+  const lead = withFins && thread ? (
     <ApexFold thread={thread} open={fins.open} label={statusLabel}>
-      <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} />
+      {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : projectMark ? <span data-row-project className="flex opacity-85">{projectMark}</span> : <FoldChevron open={fins.open} />}
     </ApexFold>
-  ) : showFolder && ref.cwd && projectName ? (
+  ) : projectMark ? (
     <span data-row-project className="flex size-[18px] shrink-0 items-center justify-center opacity-85">
-      <ProjectAvatar name={projectName} folder={project ?? ref.cwd} className="size-3.5" />
+      {projectMark}
     </span>
   ) : null
 
   const end = (
     <>
       {health ? <HealthMarks health={health} /> : null}
-      <RowEnd status={status} updatedAt={apex && workedAt !== undefined ? new Date(workedAt).toISOString() : ref.updatedAt} finsWorking={mark.fins === "beside"} work={work} dot={dot} />
+      <RowEnd status={status} updatedAt={withFins && workedAt !== undefined ? new Date(workedAt).toISOString() : ref.updatedAt} finsWorking={mark.fins === "beside"} work={work} dot={dot} />
     </>
   )
 
@@ -381,10 +391,10 @@ export const ThreadRow = memo(function ThreadRow({
           // Dragged into the chat, the row opens beside what was there.
           // Dropped on the composer instead, it becomes a chip there.
           if (!thread) return
-          const tab = { thread, title, shown, reference: threadToken(ref.harness, threadReferenceId(ref)), movable: !apex && !archived }
+          const tab = { thread, title, shown, reference: threadToken(ref.harness, threadReferenceId(ref)), movable: !withFins && !archived }
           const source = event.currentTarget
           // An Apex where the rail arranges them moves among them first (`apex-drag.ts`); out of the rail it's this drag.
-          if (!(apex && pressApex(event, { thread, title, project: apexProject }, (press) => pressTab(press, tab, source)))) pressTab(event, tab, source)
+          if (!(madeApex && pressApex(event, { thread, title, project: apexProject }, (press) => pressTab(press, tab, source)))) pressTab(event, tab, source)
         }}
         onClick={(event) => {
           if (pickByClick(pickRow, event, railThreadRowKeys)) return
@@ -442,10 +452,11 @@ export const ThreadRow = memo(function ThreadRow({
         data-flip-key={ref.path}
         data-conversation-id={target.kind === "live" ? target.id : undefined}
         data-thread-indent={indent || undefined}
-        data-apex-row={apex || undefined}
-        data-apex-drop={apex && thread ? thread : undefined}
+        data-apex-row={withFins || undefined}
+        data-made-apex={madeApex || undefined}
+        data-apex-drop={madeApex && thread ? thread : undefined}
         data-apex-dropping={dropping || undefined}
-        data-apex-open={apex ? fins.open : undefined}
+        data-apex-open={withFins ? fins.open : undefined}
         data-fin-counts={fins.label}
         data-thread-purpose={setup ? "setup" : undefined}
         data-thread-worktree={branch}
@@ -509,7 +520,7 @@ export const ThreadRow = memo(function ThreadRow({
         </span>
       </div>
     </ThreadContextMenu>
-    {apex ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
+    {withFins ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
     </>
   )
 })

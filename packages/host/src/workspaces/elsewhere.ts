@@ -60,6 +60,10 @@ export const ELSEWHERE_APP_CALLS: ReadonlySet<string> = new Set([
   "mako:thread-app-probe",
   "mako:thread-app-make-room",
   "mako:thread-app-take-turn",
+  // The recipe's refresh in its checkout, as the machine's controls read it and run it again.
+  "mako:checkout-refresh",
+  "mako:checkout-refresh-log",
+  "mako:checkout-refresh-run",
 ])
 
 /** Whether a window whose folder is `folder`, elsewhere, has this call answered there. */

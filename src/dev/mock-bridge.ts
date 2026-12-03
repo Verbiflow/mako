@@ -105,6 +105,7 @@ import {
   MODELS,
   SKILLS,
   TREE,
+  mockMcpListChange,
   sessions,
 } from "./mock-fixtures"
 import {
@@ -113,6 +114,7 @@ import {
   mockThreads,
 } from "./mock-runtime-fixtures"
 import { automationRefs, automationSnapshots, automationSummaries, mockAutomations, RUN_THREADS } from "./mock-automations"
+import { mockCloudMachine } from "./mock-cloud-machine"
 import { agedGroup, busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE } from "./mock-busy-thread"
 import { openAsk } from "@mako/host/contracts/children"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, placedSnapshot, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
@@ -2020,6 +2022,10 @@ export function installMockBridge() {
       summary: `Add server to ${target.provider}`,
     }),
     applyMcpSync: async () => MCP,
+    changeMcpList: async (change) => {
+      MCP.servers = mockMcpListChange(MCP.servers, change)
+      return MCP
+    },
     discoverSkills: async () => SKILLS,
     resolveSkillReferences: async (names, harness) =>
       names.map((name) => {
@@ -2517,6 +2523,7 @@ export function installMockBridge() {
       return "reset"
     },
     accountUsagePlaces: async () => mockAccountUsage(Date.now()),
+    ...mockCloudMachine(emit),
     accountCooldowns: async (harness: string, name: string) => mockCooldowns.get(`${harness}:${name}`) ?? [],
     accountUsage: async (harness: string, name: string): Promise<AccountUsage> => {
       // Each provider answers at its own pace; Grok starts a process to ask.

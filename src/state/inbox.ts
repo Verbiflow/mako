@@ -276,7 +276,7 @@ function buildModel(acp: AcpState, threads: ThreadsState, setup: SetupStateOf): 
   }
   const apexTitle = (thread: string) => {
     const apex = conversations.find((conversation) => conversation.threadId === thread && conversation.kind === "live")
-    return apex ? liveTitle(apex) : threadTitle(thread) ?? "Apex"
+    return apex ? liveTitle(apex) : threadTitle(thread) ?? "Thread"
   }
   for (const conversation of conversations) {
     if (conversation.kind !== "live" || unread.has(conversation.key)) continue

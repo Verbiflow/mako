@@ -20,6 +20,7 @@ import { existsSync, watch, type FSWatcher } from "node:fs"
 import { stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
 import { homedir, userInfo } from "node:os"
+import { projectKey as accountProjectKey } from "@mako/protocol/account-rules"
 import { join, resolve } from "node:path"
 import { hostLabel, type HostConfig } from "./host-config.js"
 import type { HostMethods, RoutedCall, startWebHost } from "./transport/index.js"
@@ -47,7 +48,7 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, declareEnvironmentSetupMethods, EnvironmentSetups, ProjectVariables, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, elsewhereRefusal, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
 import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
@@ -63,7 +64,7 @@ import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
-import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
+import { createHarnessHost, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
@@ -1212,6 +1213,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     log: (message, fields) => hostLog("preferences", message, fields),
   })
   declarePreferenceMethods(methods, preferences)
+  // A cloud machine reads the person's rules and lessons for each project from their account, never writing them.
+  const machineRules = config.machineAgentFd === undefined ? undefined : new MachineRules({
+    link: () => machineLink,
+    projectOf: async (folder) => {
+      const url = githubRepositoryUrl(await git.output(folder, ["remote", "get-url", "origin"]).catch(() => ""))
+      return url ? accountProjectKey(url, await git.output(folder, ["rev-parse", "--show-prefix"]).catch(() => "")) : undefined
+    },
+  })
   // The MCP servers that carry no secret follow the account: what this Mac has goes up, what it lacks is installed in
   // each harness that takes MCP writes. Never on a cloud machine, whose harnesses come from its image.
   if (config.machineAgentFd === undefined) {
@@ -1392,6 +1401,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       })
   declareCarriedFilesMethods(methods, carriedFiles)
   declareProjectVariablesMethods(methods, projectVariables)
+  // A checkout's recipe refresh, run and read the one way: as a cloud machine opens its checkout or wakes, and from the
+  // machine's controls. The account's newest version first, as a start here reads it.
+  const checkoutRefreshes = new CheckoutRefreshes({
+    recipe: async (checkout) => {
+      const root = workspaces.recipes
+      if (root) await recipes.forRead(await recipePath(git, root, checkout), checkout).catch(() => undefined)
+      return projectRecipe(git, checkout, root)
+    },
+    refresh: workspaces.refresh,
+  })
+  declareCheckoutRefreshMethods(methods, fixtureDesk ? undefined : checkoutRefreshes)
   // Settings › Projects › Environment: the recipe's setup and refresh, and the project's cloud snapshot builds.
   declareEnvironmentSetupMethods(methods, fixtureDesk || config.machineAgentFd !== undefined ? undefined : new EnvironmentSetups({
     app: async (folder) => {
@@ -1590,6 +1610,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.
     ...(!fixtureDesk && config.cloudFinProof && { cloudFinProof: () => late.cloud }),
     finDefaults,
+    ...(machineRules && { accountRules: (folder: string) => machineRules.of(folder) }),
     finCapacity,
     lent: () => lent.count(),
     builds: () => buildSlots.reading(),
@@ -3246,6 +3267,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           return { handled: true, value: encodeRuntimeValue(await keepAwake.set(change)) }
         }
       }
+      if (cloudConversations && (channel === "mako:cloud-thread-machine" || channel === "mako:cloud-keep-awake")) {
+        // SAFETY: the dispatcher parsed this call's arguments with the channel's schema before routing it.
+        const [conversationId, until] = args as [string, number | null | undefined]
+        const machine = channel === "mako:cloud-keep-awake" ? await cloudConversations.keepAwake(conversationId, until ?? null) : await cloudConversations.threadMachine(conversationId)
+        return { handled: true, value: encodeRuntimeValue(machine ?? null) }
+      }
+      if (cloudConversations && channel === "mako:cloud-machine-time") return { handled: true, value: encodeRuntimeValue(await cloudConversations.machineTime()) }
       if (channel === "mako:thread-move" && cloudMoves) {
         // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-move`'s schema before routing it.
         const [conversationId, move, handOff, to] = args as [string, string, ThreadHandOff | undefined, MoveTarget | undefined]
@@ -3365,13 +3393,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       return runBaseSetup(asked)
     },
     refreshMachine: async (path, why) => {
-      const root = workspaces.recipes
-      // The account's newest version first, as a start here reads it.
-      if (root) await recipes.forRead(await recipePath(git, root, path), path).catch(() => undefined)
-      const recipe = await projectRecipe(git, path, root)
-      if (!recipe?.refresh?.length) return undefined
-      // Through bash, whose environment file gives it what the Thread borrows, as every harness's shell has it.
-      const run = await workspaces.refresh.run(path, recipe, process.env, why)
+      const run = await checkoutRefreshes.run(path, why)
       if (!run) return undefined
       const refreshed: MachineRefresh = { at: new Date(run.at).toISOString(), why, ok: run.ok, ms: run.ms }
       const failed = failedWords(run)
@@ -3396,6 +3418,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       machineCarried = files
     },
     openMachineWorkspace: async (path, folder) => {
+      // The person's rules for the project, read before its Thread's first turn.
+      void machineRules?.read(path)
       await workspaceClients.home(path)
       await workspaceAutomations.opened(path)
       machineWorkspace.opened(path, folder)

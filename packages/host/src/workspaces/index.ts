@@ -95,6 +95,7 @@ export { declareSetupMethods, SetupViews, type SetupViewDeps } from "./setup-vie
 export { projectRecipe, readProjectRecipe, recipePath, type ProjectRecipeRead } from "./thread-recipe.js"
 export { failedWords, RecipeRefresh, runBaseSetup, type BaseSetup, type SetupRun } from "./setup-runs.js"
 export { declareEnvironmentSetupMethods, EnvironmentSetups } from "./environment-setup.js"
+export { declareCheckoutRefreshMethods, CheckoutRefreshes } from "./checkout-refresh.js"
 export { answeredElsewhere, elsewhereRefusal, type ElsewhereFolder } from "./elsewhere.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"

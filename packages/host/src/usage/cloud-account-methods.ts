@@ -13,6 +13,7 @@ import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
 import { FileAccountEventCursors, memoryAccountEventCursors } from "./account-event-cursor.js"
 import type { UsageDigest } from "@mako/protocol/account-usage"
+import type { MachineTime, ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_LIMITS_MS, CloudAccounts, cloudLegacyFiles, cloudSignInName, type BorrowArtifact, type CloudAccountOptions, type CloudThreadMaking, type WaitingClaim } from "./cloud-account.js"
 import { isAccountListEvent, type AccountListHeard } from "@mako/protocol/account-sessions"
 import type { SessionListings } from "@mako/protocol/thread-listing"
@@ -78,6 +79,12 @@ export interface CloudAccount {
   sourceProjectControl?(input: SourceProjectCommand): Promise<SourceProjectReceipt>
   /** A cloud machine's GitHub access to a repository, asked before a move boots anything; undefined from a cloud that can't say. */
   githubAccess?(repository: string): Promise<GitHubAccessAnswer | undefined>
+  /** The account's cloud machine time by Thread over the week; null from a cloud that doesn't keep it, or signed out. */
+  machineTime?(): Promise<MachineTime | null>
+  /** A cloud Thread's machine as the cloud knows it now, waking nothing; null from a cloud that doesn't say. */
+  threadMachine?(cloudThread: string): Promise<ThreadMachine | null>
+  /** Keeps a cloud Thread's machine awake until `until`, or no longer (null). */
+  keepAwake?(cloudThread: string, until: number | null): Promise<ThreadMachine>
   /** Who the account's cloud commits are authored as, with Mako's bot as its gateway names it; null from a cloud that keeps none. */
   githubAuthorship?(): Promise<GitHubAuthorship | null>
   /** A connection token while this Mac is signed in to Mako. */

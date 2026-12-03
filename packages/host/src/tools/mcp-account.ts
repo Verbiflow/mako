@@ -3,6 +3,7 @@ import { z } from "zod"
 import { publishFile } from "../base/published-files.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
+import { MAKO_LIST_PROVIDER } from "../contracts/mcp-reach.js"
 import type { McpRegistrySnapshot, McpServerRecord, McpSyncTarget } from "../contracts/mcp-skills-integrations.js"
 import type { AccountMcpServer } from "../contracts/preferences.js"
 import type { McpSync } from "./mcp-sync.js"
@@ -27,10 +28,10 @@ export interface McpAccountDeps {
 
 const SeenSchema = z.object({ version: z.literal(1), names: z.array(z.string()) })
 
-/** This Mac's servers that may follow: user scope, portable, one definition, not Mako's own. */
+/** This Mac's servers that may follow: user scope in a harness's own file, portable, one definition. */
 export function portableUserServers(snapshot: McpRegistrySnapshot): AccountMcpServer[] {
   return snapshot.servers
-    .filter((server) => server.portable && !server.conflict && !server.managed && server.origins.some((origin) => origin.scope === "user" && origin.provider !== "mako"))
+    .filter((server) => server.portable && !server.conflict && server.origins.some((origin) => origin.scope === "user" && origin.provider !== MAKO_LIST_PROVIDER))
     .map((server) => {
       const kept: AccountMcpServer = { name: server.name, transport: server.transport, envNames: [...server.envNames], headerNames: [...server.headerNames] }
       if (server.command !== undefined) kept.command = server.command

@@ -511,8 +511,8 @@ const PLACEHOLDERS = {
   you: "How you like work done, everywhere: tone, reviews, what never to do",
   "you-folder": "How you like work done in this folder",
   folder: "What every Thread here follows: commands, checks, conventions",
-  apex: "What this Apex follows: what to report, what never to do",
-  "apex-fins": "What every Fin of this Apex follows each turn",
+  apex: "What it follows: what to report, what never to do",
+  "apex-fins": "What every Fin it starts follows each turn",
 } as const satisfies Record<RuleLayer, string>
 
 /** Whether a description as typed fits its room: its line and what's below it each within theirs. */

@@ -1,5 +1,5 @@
 import { windowRoutesStore } from "@/state/window-routes"
-import { childGroup, childStateOf, rosterChildren, sameRollup, type Rollup } from "@mako/host/contracts/children"
+import { childGroup, childStateOf, rosterChildren } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import type { AgentsDirected, AgentsRedirected, AgentsRedirectInput } from "@mako/host/contracts/agents"
 import type { ThreadRef } from "@/lib/types"
@@ -46,12 +46,6 @@ export function finOpening(state: AcpState, child: NativeAgent): FinOpening | un
 /** Whether a Fin's row opens anything here (`finOpening`), for the row to draw itself by. */
 export function useFinOpenable(child: NativeAgent): boolean {
   return useAcp((state) => finOpening(state, child) !== undefined)
-}
-
-/** A Thread's Fins counted by group: one selector for the rail's badge, the strip's count and the phone's row. */
-
-export function useThreadRollup(thread: string | undefined): Rollup {
-  return useAcp((state) => threadRollup(state, thread), sameRollup)
 }
 
 export function useThreadChildren(thread: string | undefined): readonly NativeAgent[] {

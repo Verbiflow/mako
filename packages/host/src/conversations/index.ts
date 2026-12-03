@@ -1,4 +1,5 @@
 import { cloudFinLimits } from "./fin-capacity.js"
+import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import { redactHeld } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
@@ -278,6 +279,8 @@ export interface ConversationsDeps {
   invoke: HostMethods["invoke"]
   /** The person's model choices for Fins (Settings › Fins) and what they use on each harness. */
   finDefaults?: Pick<FinDefaultsStore, "reading">
+  /** On a cloud machine: the person's rules and lessons for a folder's project, from their account (`ApexesDeps.accountRules`). */
+  accountRules?(folder: string): ProjectRules | undefined
   /** The person's utility model for routing, and where its spend goes; none on a host with no utility models. */
   routing?: Pick<ApexRouterDeps, "model" | "record">
   /** This host's Threads as its list says them, named (`withThreadNames`): what a Thread's Apex is judged from. */
@@ -680,6 +683,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         const path = live.session(conversation)?.nativePath
         return path ? catalog.ref(path)?.title : undefined
       },
+      ...(deps.accountRules && { accountRules: deps.accountRules }),
       roleRules: (as) => {
         const policy = deps.finDefaults?.reading().policy
         return (as === "apex" ? policy?.forApexes : policy?.forFins) || undefined
@@ -1216,6 +1220,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:thread-continue-offer", offerNoContinue)
   const noContinues: () => ContinueReading[] = () => []
   methods.handle("mako:continue-readings", noContinues)
+  /** A cloud Thread's machine: on a person's Mac `CloudConversations` answers first; elsewhere there's none to say. */
+  const noMachine: (conversationId: string, until?: number | null) => null = () => null
+  methods.handle("mako:cloud-thread-machine", noMachine)
+  methods.handle("mako:cloud-keep-awake", noMachine)
+  methods.handle("mako:cloud-machine-time", () => null)
   /** Handing agents at work to the cloud: on a person's Mac `CloudHandOffs` answers first; elsewhere there's nothing to hand. */
   const nothingToHand: () => HandOffCandidate[] = () => []
   methods.handle("mako:handoff-candidates", nothingToHand)

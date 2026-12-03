@@ -162,6 +162,18 @@ try {
   const backups = await readdir(join(directory, ".grok", ".mako-skill-backups"))
   assert.equal(backups.length > 0, true)
   assert.equal(await hashSkillDirectory(review), selected.hash)
+
+  // Looked at from the home itself, as the account follow does: the home's folders stay user roots.
+  const home = join(directory, "home")
+  await writeSkill(join(home, ".agents", "skills"), "home-skill", "A skill in the home", "Do it.")
+  const homeWas = process.env.HOME
+  process.env.HOME = home
+  try {
+    const fromHome = await skillRegistry(harnesses).discover(home)
+    assert.deepEqual(fromHome.skills.find((skill) => skill.name === "home-skill")?.origins.map((origin) => `${origin.provider}:${origin.scope}`), ["agents:user"])
+  } finally {
+    process.env.HOME = homeWas
+  }
 } finally {
   await rm(directory, { recursive: true, force: true })
 }

@@ -6,15 +6,20 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
-import type { SkillRegistrySnapshot, SkillSyncTarget } from "../contracts/mcp-skills-integrations.js"
+import type { SkillRecord, SkillRegistrySnapshot, SkillSyncTarget } from "../contracts/mcp-skills-integrations.js"
+import { UNIVERSAL_SKILL_PROVIDER } from "../contracts/skill-reach.js"
 import type { SkillSync } from "./skill-sync.js"
 
 /**
  * The skills that follow the person's account (2026-11-30), as MCP servers do (`mcp-account.ts`): each user-scope
  * skill goes up, its files kept once by their SHA-256; a skill the account has and this device lacks is written into
- * `~/.agents/skills`, and into each harness that doesn't read that folder by itself, through Settings' own sync. A
- * skill removed here leaves the account's list, and one another device still has isn't put back. A skill that looks
- * like it holds a secret (a credentials file, a private key, a token's shape) never leaves its device.
+ * `~/.agents/skills`. A skill removed here leaves the account's list, and one another device still has isn't put back.
+ * A skill that looks like it holds a secret (a credentials file, a private key, a token's shape) never leaves its
+ * device.
+ *
+ * Every skill new to `~/.agents/skills`, from the account or made here, is copied into each harness that doesn't read
+ * that folder by itself, through Settings' own sync, once: only where that harness has none of the name, so its own
+ * copy is never replaced, and one the person removed from it isn't put back.
  */
 export interface SkillAccountStore {
   /** The account's list; undefined from a cloud without it, or with no account to follow. */
@@ -49,7 +54,17 @@ const CREDENTIAL_TEXT = /(-----BEGIN [A-Z ]*PRIVATE KEY-----|\bsk-ant-[A-Za-z0-9
 const MAX_FILE_BYTES = 2 * 1024 * 1024
 const MAX_FILES = 200
 
-const SeenSchema = z.object({ version: z.literal(1), names: z.array(z.string()) })
+/**
+ * The names this device last had with the account, and (from 2026-12-03) the skills in `~/.agents/skills` already
+ * copied to the harnesses that don't read it: a file without them copies every one once.
+ */
+const SeenSchema = z.object({ version: z.literal(1), names: z.array(z.string()), spread: z.array(z.string()).optional() })
+type Seen = { names: Set<string>; spread: Set<string> }
+
+/** A skill whose copy in `~/.agents/skills` the harnesses that read that folder load by themselves. */
+function universal(record: SkillRecord): boolean {
+  return record.origins.some((origin) => origin.provider === UNIVERSAL_SKILL_PROVIDER && origin.scope === "user")
+}
 
 type Read = { skill: AccountSkill; contents: Map<string, Uint8Array> }
 
@@ -90,12 +105,27 @@ export class SkillAccount {
     this.#deps = deps
   }
 
-  /** One look: the account's list brought up to this device's, and what this device lacks written. Names what it wrote. */
+  /**
+   * One look: the account's list brought up to this device's, what this device lacks written, and every skill new to
+   * `~/.agents/skills` copied where it isn't read. Names what it wrote from the account.
+   */
   async follow(snapshot: SkillRegistrySnapshot): Promise<string[]> {
-    const account = await this.#deps.store.list()
-    if (!account) return []
     const named = new Set(snapshot.skills.map((skill) => skill.name))
-    const seen = new Set(await this.#seen())
+    const seen = await this.#seen()
+    const here = snapshot.skills.filter(universal).map((record) => record.name)
+    const fresh = here.filter((name) => !seen.spread.has(name))
+    const account = await this.#deps.store.list()
+    const written = account ? await this.#account(snapshot, account, named, seen.names) : []
+    if (!written) return []
+    if (written.length) await this.#spread(await this.#deps.discover(), [...written, ...fresh])
+    else if (fresh.length) await this.#spread(snapshot, fresh)
+    // Without an account the names stay as they were, so what this device has goes up once one is followed.
+    await this.#keep(account ? [...named, ...written] : [...seen.names], [...here, ...written])
+    return written
+  }
+
+  /** The account's list brought up to this device's, and what this device lacks written; undefined when another device wrote first. */
+  async #account(snapshot: SkillRegistrySnapshot, account: AccountSkillList, named: Set<string>, seen: Set<string>): Promise<string[] | undefined> {
     const removed = new Set([...seen].filter((name) => !named.has(name)))
     const list = new Map(account.skills.filter((skill) => !removed.has(skill.name)).map((skill) => [skill.name, skill]))
     for (const record of snapshot.skills) {
@@ -118,7 +148,7 @@ export class SkillAccount {
     const next = [...list.values()].sort((left, right) => left.name.localeCompare(right.name))
     if (JSON.stringify(next) !== JSON.stringify(account.skills) && !(await this.#deps.store.write(next, account.revision))) {
       // Another device wrote the list meanwhile: this look ends here, and the next reads it again.
-      return []
+      return undefined
     }
     const written: string[] = []
     for (const skill of next) {
@@ -129,8 +159,6 @@ export class SkillAccount {
         hostWarn("tools", "an account skill wasn't written", { skill: skill.name, problem: errorMessage({ error }).slice(0, 200) })
       }
     }
-    if (written.length) await this.#spread(written)
-    await this.#keep([...named, ...written])
     if (written.length || removed.size) hostLog("tools", "skills follow the account", { written: written.join(",") || "none", removed: [...removed].join(",") || "none" })
     return written
   }
@@ -152,18 +180,20 @@ export class SkillAccount {
     return true
   }
 
-  /** Each harness that doesn't read `~/.agents/skills` by itself gets the skills written there, through Settings' sync. */
-  async #spread(names: string[]): Promise<void> {
-    const snapshot = await this.#deps.discover()
-    for (const name of names) {
+  /**
+   * Each harness that doesn't read `~/.agents/skills` by itself gets the skills written there, through Settings' sync,
+   * where it has no skill of that name.
+   */
+  async #spread(snapshot: SkillRegistrySnapshot, names: string[]): Promise<void> {
+    for (const name of new Set(names)) {
       const record = snapshot.skills.find((skill) => skill.name === name)
-      if (!record) continue
+      if (!record || !universal(record)) continue
       for (const provider of snapshot.providers) {
-        if (!provider.available || provider.readsUniversalRoot) continue
+        if (!provider.available || provider.readsUniversalRoot || record.origins.some((origin) => origin.provider === provider.id && origin.scope === "user")) continue
         const target: SkillSyncTarget = { provider: provider.id, account: provider.account, scope: "user" }
         try {
           const preview = await this.#deps.sync.preview(snapshot, record.id, target)
-          if (preview.action === "add" || preview.action === "replace") await this.#deps.sync.apply(snapshot, record.id, target)
+          if (preview.action === "add") await this.#deps.sync.apply(snapshot, record.id, target)
         } catch (error) {
           hostWarn("tools", "an account skill wasn't copied to a harness", { skill: name, harness: provider.id, problem: errorMessage({ error }).slice(0, 200) })
         }
@@ -171,18 +201,19 @@ export class SkillAccount {
     }
   }
 
-  async #seen(): Promise<string[]> {
+  async #seen(): Promise<Seen> {
     const text = await readFile(this.#deps.file, "utf8").catch(() => null)
-    if (text === null) return []
+    let parsed: z.infer<typeof SeenSchema> | undefined
     try {
-      const parsed = SeenSchema.safeParse(JSON.parse(text))
-      return parsed.success ? parsed.data.names : []
+      parsed = text === null ? undefined : SeenSchema.safeParse(JSON.parse(text)).data
     } catch {
-      return []
+      parsed = undefined
     }
+    return { names: new Set(parsed?.names), spread: new Set(parsed?.spread) }
   }
 
-  async #keep(names: string[]): Promise<void> {
-    await publishFile(this.#deps.file, JSON.stringify({ version: 1, names: [...new Set(names)].sort() }), { mode: 0o600, dirMode: 0o700 })
+  async #keep(names: string[], spread: string[]): Promise<void> {
+    const sorted = (list: string[]) => [...new Set(list)].sort()
+    await publishFile(this.#deps.file, JSON.stringify({ version: 1, names: sorted(names), spread: sorted(spread) }), { mode: 0o600, dirMode: 0o700 })
   }
 }

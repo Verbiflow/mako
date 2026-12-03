@@ -1,0 +1,89 @@
+import { z } from "zod"
+import { AccountMemorySchema, ProjectKeySchema, type ProjectKey, type ProjectRules } from "@mako/protocol/account-rules"
+import { hostWarn } from "../base/host-log.js"
+import { hostStopping, untilStopped } from "../base/host-stopping.js"
+
+/** The gateway a machine works through: where, as which machine, with which credential (`MachineGatewayLink`). */
+type MachineLink = { gatewayUrl: string; machine: string; credential: string }
+
+/**
+ * Where a cloud machine reads its person's rules and lessons for one project (`rulesForProject` on the account's side,
+ * `docs/agent-abilities.md`): the account it works for only, read-only, on the machine's credential.
+ */
+export const machineRulesPath = (machine: string, project: ProjectKey) => `/v1/machines/${encodeURIComponent(machine)}/rules?${new URLSearchParams({ project })}`
+
+const ProjectRulesAnswerSchema = z.object({
+  you: z.string().optional(),
+  youInProject: z.string().optional(),
+  shared: z.string().optional(),
+  memories: z.array(AccountMemorySchema).catch([]),
+})
+
+/** How long a project's rules as last read stand before a turn's reading asks again, in the background. */
+const FRESH_MS = 60_000
+const READ_MS = 20_000
+
+export interface MachineRulesDeps {
+  link(): MachineLink | null
+  /** The project a folder is, by its GitHub repository and the folder inside it (`projectKey`); none for one with no GitHub origin. */
+  projectOf(folder: string): Promise<ProjectKey | undefined>
+  now?(): number
+}
+
+/**
+ * The person's rules and lessons that follow their account, as a cloud machine reads them (`Apexes`' layers there).
+ * A turn's reading is synchronous, so it takes what was last read for its folder and asks again in the background
+ * once that's a minute old; a folder is read as its workspace opens, so a Thread's first turn has them. A cloud from
+ * before, with no such route, reads as none, as does a folder that's no GitHub project.
+ */
+export class MachineRules {
+  readonly #deps: MachineRulesDeps
+  readonly #read = new Map<string, { at: number; rules: ProjectRules | undefined }>()
+  readonly #reading = new Map<string, Promise<ProjectRules | undefined>>()
+
+  constructor(deps: MachineRulesDeps) {
+    this.#deps = deps
+  }
+
+  #now(): number {
+    return this.#deps.now?.() ?? Date.now()
+  }
+
+  /** What the account held for the folder's project when it was last read; asks again once that's stale. */
+  of(folder: string): ProjectRules | undefined {
+    const held = this.#read.get(folder)
+    if (!held || this.#now() - held.at > FRESH_MS) void this.read(folder)
+    return held?.rules
+  }
+
+  /** Reads the folder's project's rules from the account now: one read a folder at a time. */
+  read(folder: string): Promise<ProjectRules | undefined> {
+    const running = this.#reading.get(folder)
+    if (running) return running
+    const reading = this.#fetch(folder)
+      .then((rules) => {
+        this.#read.set(folder, { at: this.#now(), rules })
+        return rules
+      }, (error: Error) => {
+        hostWarn("apexes", "the account's rules couldn't be read; the ones read before stand", { error: error.message })
+        return this.#read.get(folder)?.rules
+      })
+      .finally(() => this.#reading.delete(folder))
+    this.#reading.set(folder, reading)
+    return reading
+  }
+
+  async #fetch(folder: string): Promise<ProjectRules | undefined> {
+    const link = this.#deps.link()
+    const project = ProjectKeySchema.safeParse(await this.#deps.projectOf(folder)).data
+    if (!link || !project) return undefined
+    const lifetime = hostStopping()?.signal
+    const within = AbortSignal.any([AbortSignal.timeout(READ_MS), ...(lifetime ? [lifetime] : [])])
+    const response = await untilStopped(fetch(new URL(machineRulesPath(link.machine, project), link.gatewayUrl), { headers: { authorization: `Bearer ${link.credential}` }, signal: within }), within)
+    const text = await untilStopped(response.text(), within)
+    if (response.status === 404) return undefined
+    if (response.status !== 200) throw new Error(`Mako's cloud answered ${response.status} for the account's rules`)
+    const answer = ProjectRulesAnswerSchema.parse(JSON.parse(text))
+    return { ...answer.you && { you: answer.you }, ...answer.youInProject && { youInProject: answer.youInProject }, ...answer.shared && { shared: answer.shared }, memories: answer.memories }
+  }
+}

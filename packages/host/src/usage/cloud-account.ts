@@ -3,6 +3,7 @@ import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupReposit
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
 import { AUTOMATIONS_PATH, CloudClaimSchema, CloudHookSchema, CloudRunsSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
 import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
+import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
@@ -836,6 +837,26 @@ export class CloudAccounts {
     if (this.#state.status !== "signed-in") return null
     const response = await this.#call("usage.read", "GET", ACCOUNT_USAGE_PATH, undefined, false, [404])
     return response.status === 404 ? null : AccountUsageAnswerSchema.parse(await response.json())
+  }
+
+  /** The account's cloud machine time by Thread over the last week; null from a cloud that doesn't keep it, or signed out. */
+  async machineTime(): Promise<MachineTime | null> {
+    await this.#ready
+    if (this.#state.status !== "signed-in") return null
+    const response = await this.#call("machine-time.read", "GET", MACHINE_TIME_PATH, undefined, false, [404])
+    return response.status === 404 ? null : MachineTimeSchema.parse(await response.json())
+  }
+
+  /** A cloud Thread's machine as the cloud knows it now; null from a cloud that doesn't say. Wakes nothing. */
+  async threadMachine(cloudThread: string): Promise<ThreadMachine | null> {
+    const response = await this.#call("thread-machine.read", "GET", threadMachinePath(cloudThread), undefined, false, [404])
+    return response.status === 404 ? null : ThreadMachineSchema.parse(await response.json())
+  }
+
+  /** Keeps a cloud Thread's machine awake until `until`, or no longer (null); answers its machine as it stands then. */
+  async keepAwake(cloudThread: string, until: number | null): Promise<ThreadMachine> {
+    const response = await this.#call("thread-machine.keep-awake", "PUT", keepAwakePath(cloudThread), { until } satisfies KeepAwakeRequest)
+    return ThreadMachineSchema.parse(await response.json())
   }
 
   /** The person's access choice per harness, as the account keeps them; null from a cloud that doesn't keep them yet. */
