@@ -35,7 +35,7 @@ export class RepeatedCalls {
   note(client: string, channel: string, args: readonly unknown[], correlationId?: string, now = Date.now()): void {
     const about = subject(channel, args)
     if (about === undefined) return
-    const key = `${client}\n${channel}\n${createHash("sha1").update(JSON.stringify(args)).digest("base64")}`
+    const key = `${client}\n${channel}\n${createHash("sha256").update(JSON.stringify(args)).digest("base64")}`
     const held = this.#calls.get(key)
     const calls = held && now - held.since <= this.#window ? held : { count: 0, since: now, said: held?.said ?? -Infinity }
     calls.count++
