@@ -167,7 +167,7 @@ export class WalPrimer {
     this.closing ??= (async () => {
       await Promise.all([...this.leases].map(lease => this.release(lease)))
       if (this.generation) void this.retire(this.generation)
-      await Promise.all([...this.retiring])
+      await Promise.all(this.retiring)
     })()
     return this.closing
   }

@@ -234,16 +234,14 @@ try {
             filter: [...(entry.filter ?? []), "!**/*.map", "!**/*.d.ts"],
           })),
       ],
-      extraResources: [
-        ...(buildConfig.extraResources ?? []).map((entry) => {
-          const path = z.string().safeParse(entry)
-          // Freeze these notices too. A relative LICENSE resource also
-          // excludes LICENSE from every workspace FileSet in the builder.
-          return path.success && ["LICENSE", "NOTICE"].includes(path.data)
-            ? { from: join(stage, path.data), to: path.data }
-            : entry
-        }),
-      ],
+      extraResources: (buildConfig.extraResources ?? []).map((entry) => {
+        const path = z.string().safeParse(entry)
+        // Freeze these notices too. A relative LICENSE resource also
+        // excludes LICENSE from every workspace FileSet in the builder.
+        return path.success && ["LICENSE", "NOTICE"].includes(path.data)
+          ? { from: join(stage, path.data), to: path.data }
+          : entry
+      }),
       extraFiles: [...(buildConfig.extraFiles ?? []), ...helpers.map((name) => ({ from: join(stage, "build", name), to: `MacOS/${name}` }))],
       mac: {
         ...buildConfig.mac,
