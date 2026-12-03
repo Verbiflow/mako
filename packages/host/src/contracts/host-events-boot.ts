@@ -128,6 +128,8 @@ export type HostEventBody =
    * Thread's conversations this host shows; the newest stands.
    */
   | { type: "cloud-machine-notice"; conversationIds: string[]; notice: import("@mako/protocol/saves").ThreadMachineNotice }
+  /** An owner's diff comments changed, by its window or its agent (`DiffComments`); a window showing them reads them again. */
+  | { type: "diff-comments-changed"; owner: import("./diff-comments.js").DiffCommentOwner }
   /** An agent's tool changed this device's worktrees; windows read them again. */
   | { type: "worktrees-changed" }
   /**

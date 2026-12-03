@@ -2,13 +2,16 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { Action } from "@/components/ui/kit"
 import {
   addReviewToMessage,
+  noteToSend,
   review,
   useReview,
   type ReviewComment,
 } from "@/state/review"
 import { useCommentTarget } from "@/components/inspector/comment-target"
+import { HarnessIcon } from "@/components/ui/provider-icon"
+import { harnessLabel } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
-import { MessageSquarePlusIcon, PencilIcon, Trash2Icon } from "lucide-react"
+import { CheckIcon, MessageSquarePlusIcon, PencilIcon, RotateCcwIcon, Trash2Icon } from "lucide-react"
 
 /**
  * Comments on the diff.
@@ -67,40 +70,67 @@ const SavedComment = memo(function SavedComment({
   comment: ReviewComment
 }) {
   const target = useCommentTarget()
+  const agent = comment.by.kind === "agent" ? comment.by.harness : undefined
+  const resolved = comment.resolved !== undefined
   return (
-    <div className="group flex items-start gap-2 py-0.5">
-      <span className="mt-[3px] size-1.5 shrink-0 rounded-full bg-caution" />
-      <p className="min-w-0 flex-1 text-ui leading-relaxed whitespace-pre-wrap text-foreground/85">
-        {comment.body}
-      </p>
-      <button
-        type="button"
-        aria-label="Add this note to the message"
-        title="Add to message"
-        onClick={() => addReviewToMessage([comment], target.cwd(), target.conversation)}
-        className="pressable shrink-0 p-1 text-faint opacity-0 transition-opacity duration-100 group-hover:opacity-100 focus-visible:opacity-100 hover:text-foreground"
-      >
-        <MessageSquarePlusIcon className="size-3" />
-      </button>
-      <button
-        type="button"
-        aria-label="Edit"
-        onClick={() => review.edit(comment)}
-        className="pressable shrink-0 p-1 text-faint opacity-0 transition-opacity duration-100 group-hover:opacity-100 hover:text-foreground"
-      >
-        <PencilIcon className="size-3" />
-      </button>
-      <button
-        type="button"
-        aria-label="Delete"
-        onClick={() => review.remove(comment.id)}
-        className="pressable shrink-0 p-1 text-faint opacity-0 transition-opacity duration-100 group-hover:opacity-100 hover:text-negative"
-      >
-        <Trash2Icon className="size-3" />
-      </button>
+    <div data-diff-comment={comment.id} data-resolved={resolved || undefined} className={cn("group py-0.5", resolved && "opacity-55")}>
+      <div className="flex items-start gap-2">
+        {agent ? (
+          <HarnessIcon harness={agent} className="mt-[2px] size-3 shrink-0 text-muted-foreground" />
+        ) : (
+          <span className={cn("mt-[3px] size-1.5 shrink-0 rounded-full", resolved ? "bg-faint" : "bg-caution")} />
+        )}
+        <div className="min-w-0 flex-1">
+          {agent ? <p className="text-label text-faint">{harnessLabel(agent)}{resolved ? " · resolved" : ""}</p> : resolved ? <p className="text-label text-faint">Resolved{comment.resolved?.by.kind === "agent" ? ` by ${harnessLabel(comment.resolved.by.harness)}` : ""}</p> : null}
+          <p className={cn("text-ui leading-relaxed whitespace-pre-wrap text-foreground/85", resolved && "line-clamp-2")}>
+            {comment.body}
+          </p>
+          {comment.replies?.map((reply) => (
+            <p key={reply.id} className="mt-0.5 text-ui leading-relaxed whitespace-pre-wrap text-muted-foreground">
+              <span className="text-faint">{reply.by.kind === "agent" ? harnessLabel(reply.by.harness) : "You"} · </span>
+              {reply.body}
+            </p>
+          ))}
+        </div>
+        {noteToSend(comment) ? (
+          <>
+            <Hover label="Add this note to the message" title="Add to message" onClick={() => addReviewToMessage([comment], target.cwd(), target.conversation)}>
+              <MessageSquarePlusIcon className="size-3" />
+            </Hover>
+            <Hover label="Edit" onClick={() => review.edit(comment)}>
+              <PencilIcon className="size-3" />
+            </Hover>
+          </>
+        ) : (
+          <Hover label={resolved ? "Reopen" : "Resolve"} onClick={() => review.resolve(comment, !resolved)}>
+            {resolved ? <RotateCcwIcon className="size-3" /> : <CheckIcon className="size-3" />}
+          </Hover>
+        )}
+        <Hover label="Delete" danger onClick={() => review.remove(comment)}>
+          <Trash2Icon className="size-3" />
+        </Hover>
+      </div>
     </div>
   )
 })
+
+/** An action on a comment, shown while its row is hovered or focused. */
+function Hover({ label, title, danger, onClick, children }: { label: string; title?: string; danger?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={title ?? label}
+      onClick={onClick}
+      className={cn(
+        "pressable shrink-0 p-1 text-faint opacity-0 transition-opacity duration-100 group-hover:opacity-100 focus-visible:opacity-100",
+        danger ? "hover:text-negative" : "hover:text-foreground"
+      )}
+    >
+      {children}
+    </button>
+  )
+}
 
 function Editor({ initial }: { initial: string }) {
   const [body, setBody] = useState(initial)
@@ -203,7 +233,7 @@ export function ReviewBar({ workspace }: { workspace: string }) {
   const target = useCommentTarget()
   const allComments = useReview((state) => state.comments)
   const comments = useMemo(
-    () => allComments.filter((comment) => comment.workspace === workspace),
+    () => allComments.filter((comment) => comment.workspace === workspace && noteToSend(comment)),
     [allComments, workspace]
   )
   const count = comments.length

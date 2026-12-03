@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { DIFF_COMMENT_WRITE_CALL, DIFF_COMMENTS_CALL, diffCommentConversation } from "./diff-comments.js"
 
 /**
  * The calls that go to the host running a conversation, wherever it runs: another host on this Mac, another device or a
@@ -39,5 +40,7 @@ export function conversationCallId(channel: string, args: unknown[]): string | u
   }
   // The host running the Session on screen is the one whose move it would be.
   if (channel === "mako:workspace-move-hold") return moveHoldTarget.safeParse(args[0]).data?.conversation
+  // A conversation's diff comments are kept where it runs; a folder's stay with the window's own host.
+  if (channel === DIFF_COMMENTS_CALL || channel === DIFF_COMMENT_WRITE_CALL) return diffCommentConversation(args)
   return undefined
 }
