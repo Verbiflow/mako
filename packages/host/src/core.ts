@@ -3300,7 +3300,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           const [change] = args as [HandOffChange]
           const settings = await cloudHandOffs.change(change)
           // Turned off: what this Mac kept in the account goes with it.
-          if (change.checkpoints === false) void late.checkpoints?.forgetAll().catch((error: unknown) => hostWarn("checkpoints", "cloud checkpoints weren't all let go as they were turned off", { error: error instanceof Error ? error.message : String(error) }))
+          if (change.checkpoints === false) void late.checkpoints?.forgetAll().catch((error: Error) => hostWarn("checkpoints", "cloud checkpoints weren't all let go as they were turned off", { error: error.message }))
           return { handled: true, value: encodeRuntimeValue(settings) }
         }
         if (channel === "mako:handoff-away-held") return { handled: true, value: encodeRuntimeValue(heldConversations(late.awayNotes?.held() ?? [])) }

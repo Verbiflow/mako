@@ -22,7 +22,7 @@ import { fixtureUsageSummary } from "./usage-fixture"
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
 import type { HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, MoveCarried, ThreadContinueOffer, ThreadContinueOutcome, ThreadContinueStep, ThreadHandOff, ThreadMoveStep, ThreadReturnOptions, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import { ContinueRecorder } from "@mako/host/contracts/cloud-continues"
-import type { ContinueCheckpoint } from "@mako/protocol/continues"
+import type { ContinueOffer } from "@mako/protocol/continues"
 import type { ConversationSettings } from "@mako/host/contracts/turn-continuation"
 import { KEEP_AWAKE_BATTERY_FLOOR, type KeepAwakeHold, type KeepAwakeSettings, type KeepAwakeState } from "@mako/host/contracts/keep-awake"
 import type { TurnUndoScope } from "@mako/host/contracts/turn-review"
@@ -210,7 +210,9 @@ const STAGED_PARTS = new Map<string, string>()
 
 const utilityChoices: UtilityWorkChoices = { commit: "auto" }
 /** Whether a fixture hands agents to the cloud as the Mac sleeps. */
-const mockHandOffOnSleep = { value: true, checkpoints: true, offline: false, off: [] as string[] }
+/** The fixture's hand-off choices: projects kept out of cloud checkpoints by folder. */
+type MockHandOff = { value: boolean; checkpoints: boolean; offline: boolean; off: string[] }
+const mockHandOffOnSleep: MockHandOff = { value: true, checkpoints: true, offline: false, off: [] }
 /** The fixture's hand-off settings: cloud checkpoints on (the account's default) and moving when offline off. */
 const mockHandOffSettings = (): HandOffSettings => ({ onSleep: mockHandOffOnSleep.value, checkpoints: mockHandOffOnSleep.checkpoints, offline: mockHandOffOnSleep.offline, ...mockHandOffOnSleep.off.length && { checkpointsOff: mockHandOffOnSleep.off } })
 /**
@@ -274,7 +276,7 @@ const mockContinues = new ContinueRecorder()
  * `fresh`, taken 40 s before it went quiet; `working`, 8 s before, with a turn running; `older`, 12 min before, two
  * files left on the Mac. Without it, the branch as pushed.
  */
-function mockContinueCheckpoint(since: number): { checkpoint?: ContinueCheckpoint } {
+function mockContinueCheckpoint(since: number): Pick<ContinueOffer & { offer: true }, "checkpoint"> {
   const scene = new URLSearchParams(globalThis.location?.search).get("checkpoint")
   const taken = (before: number) => ({ at: new Date(since - before - 900).toISOString(), heardAt: new Date(since - before).toISOString() })
   if (scene === "fresh") return { checkpoint: { ...taken(40_000), changed: 3, unpushed: 2, left: 0, running: false } }

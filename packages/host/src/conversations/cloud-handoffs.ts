@@ -467,7 +467,7 @@ export async function machineLeaving(source: "suspend" | "shutdown", options: Ma
   const deadline = Date.now() + (options.holdMs ?? SHUTDOWN_HOLD_MS)
   let timer: ReturnType<typeof setTimeout> | undefined
   // Beside the handoff, never ahead of it: Threads at work go by the handoff, the rest by their checkpoints.
-  const flushed = Promise.resolve(options.flush?.(deadline - SHUTDOWN_ANSWER_MS)).catch((error: unknown) => hostWarn("checkpoints", "cloud checkpoints couldn't all be brought up to date as this Mac went off", { source, error: errorMessage({ error }) }))
+  const flushed = Promise.resolve(options.flush?.(deadline - SHUTDOWN_ANSWER_MS)).catch((error: Error) => hostWarn("checkpoints", "cloud checkpoints couldn't all be brought up to date as this Mac went off", { source, error: errorMessage({ error }) }))
   try {
     const { handOffs } = options
     if (source === "shutdown" && handOffs && (await options.enabled())) {

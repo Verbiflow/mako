@@ -417,6 +417,9 @@ const TakenKeySchema = z.object({
   ]),
 })
 
+/** The account's switch to move a quiet device's Threads to the cloud by itself (`/v1/handoff/auto-continue`). */
+const AutoContinueSchema = z.object({ on: z.boolean() })
+
 export class CloudAccountError extends Error {
   constructor(message: string) {
     super(message)
@@ -1364,12 +1367,12 @@ export class CloudAccounts {
   async autoContinue(): Promise<boolean | undefined> {
     const response = await this.#call("handoff.auto", "GET", "/v1/handoff/auto-continue", undefined, false, [404])
     if (response.status === 404) return undefined
-    return z.object({ on: z.boolean() }).parse(await response.json()).on
+    return AutoContinueSchema.parse(await response.json()).on
   }
 
   async setAutoContinue(on: boolean): Promise<boolean> {
     const response = await this.#call("handoff.auto", "PUT", "/v1/handoff/auto-continue", { on })
-    return z.object({ on: z.boolean() }).parse(await response.json()).on
+    return AutoContinueSchema.parse(await response.json()).on
   }
 
   async #ownDevice(): Promise<string> {

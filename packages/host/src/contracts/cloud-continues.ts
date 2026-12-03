@@ -319,7 +319,11 @@ export function checkpointAge(ms: number): string {
   return `${days} day${days === 1 ? "" : "s"}`
 }
 
-const LEFT_WHY: Partial<Record<NonNullable<ContinueCheckpoint["leftWhy"]>[number], string>> = { secret: "named like a secret", "too-large": "over 8 MB", unreadable: "couldn't be read" }
+/** Why a path stayed on the device, as a continue's words say it; the reasons a cloud checkpoint never gives say nothing. */
+const LEFT_WHY = { secret: "named like a secret", "too-large": "over 8 MB", unreadable: "couldn't be read", elsewhere: undefined, folder: undefined, "older-cloud": undefined } as const satisfies Record<NonNullable<ContinueCheckpoint["leftWhy"]>[number], string | undefined>
+
+/** What a continue goes on from, in words (`continueFromWords`): what leads, and what follows when it says anything. */
+export type ContinueFromWords = { from: string; after?: string; left?: string }
 
 /**
  * What a continue goes on from, as every device says it before the press, `device` naming the one that's off and `since`
@@ -327,7 +331,7 @@ const LEFT_WHY: Partial<Record<NonNullable<ContinueCheckpoint["leftWhy"]>[number
  * and what stayed on the device; or, without one, the branch as pushed. `from` leads, `after` and `left` follow when
  * they say anything.
  */
-export function continueFromWords(device: string, checkpoint: ContinueCheckpoint | undefined, since: string): { from: string; after?: string; left?: string } {
+export function continueFromWords(device: string, checkpoint: ContinueCheckpoint | undefined, since: string): ContinueFromWords {
   if (!checkpoint) return { from: continueWords.branch(device) }
   const before = Date.parse(since) - Date.parse(checkpoint.heardAt)
   const when = before >= 1_000 ? `${checkpointAge(before)} before ${device} went quiet` : `as ${device} went quiet`

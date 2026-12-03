@@ -8,6 +8,7 @@ import { Git } from "@mako/git"
 import type { DeviceCheckpoint } from "@mako/protocol/device-checkpoints"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { checkpointAge, continueFromWords } from "@mako/host/contracts/cloud-continues"
+import type { PowerReading } from "@mako/host/base/power"
 import { checkoutWork, CloudCheckpoints, spacing, type CheckpointAccount, type CheckpointThread } from "@mako/host/conversations/cloud-checkpoints"
 import type { ReadyPlan } from "@mako/host/conversations/cloud-readiness"
 
@@ -52,7 +53,7 @@ function world() {
     },
   }
   const clock = { now: 10_000_000 }
-  const power = { lowPower: false, onBattery: false, percent: 100 as number | undefined }
+  const power: PowerReading = { lowPower: false, onBattery: false, percent: 100 }
   const optedOut = new Set<string>()
   const thread: CheckpointThread = { thread: "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", conversation: "5e1f8a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b", sessions: [{ session: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", generation: 2 }], running: [], activityAt: clock.now, project: work }
   const plan: ReadyPlan = { thread: thread.thread, folder: work, repository: { url: "https://github.com/ada/api" }, paths: [], harness: "codex" }

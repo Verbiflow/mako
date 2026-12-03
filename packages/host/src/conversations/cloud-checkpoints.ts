@@ -274,14 +274,17 @@ export class CloudCheckpoints {
         folder: plan.folder,
         repository: plan.repository,
         checkpoint: taken.checkpoint,
-        ...(taken.others.length ? { others: taken.others } : {}),
-        ...(plan.planned ? { project: plan.project ?? plan.folder, projectFrom: plan.projectFrom ?? plan.repositories?.[0]?.root ?? plan.folder } : {}),
         sessions: found.sessions,
-        ...(found.running.length ? { running: found.running } : {}),
         changed: taken.changed,
         unpushed: taken.unpushed,
-        ...(taken.left.length ? { left: taken.left.slice(0, DEVICE_CHECKPOINT_LEFT_MAX) } : {}),
       }
+      if (taken.others.length) record.others = taken.others
+      if (plan.planned) {
+        record.project = plan.project ?? plan.folder
+        record.projectFrom = plan.projectFrom ?? plan.repositories?.[0]?.root ?? plan.folder
+      }
+      if (found.running.length) record.running = found.running
+      if (taken.left.length) record.left = taken.left.slice(0, DEVICE_CHECKPOINT_LEFT_MAX)
       const same = JSON.stringify({ ...record, at: undefined })
       if (last?.record === same) return
       const hashes = [taken.checkpoint.sha256, ...taken.others.map((each) => each.checkpoint.sha256)]
@@ -329,10 +332,10 @@ export class CloudCheckpoints {
   async #projectFolder(plan: ReadyPlan, thread: string, scratch: string): Promise<Taken | undefined> {
     const ledger = this.#options.ledger?.()
     if (!ledger || !plan.repositories?.length) return undefined
-    const taken: Array<Awaited<ReturnType<typeof captureThreadCheckpoint>> & { folder?: string; url?: string }> = []
+    const taken: Array<Awaited<ReturnType<typeof captureThreadCheckpoint>> & { folder: string | undefined; url: string | undefined }> = []
     for (const { root, branch, folder, url } of plan.repositories) {
       const input: ThreadCheckpointInput = { git: this.#options.git, ledger, thread, repoRoot: root, branch, folder: scratch, maxFileBytes: DEVICE_CHECKPOINT_FILE_MAX_BYTES, maxBytes: DEVICE_CHECKPOINT_MAX_BYTES }
-      taken.push({ ...(await captureThreadCheckpoint(input)), ...(folder ? { folder } : {}), ...(url ? { url } : {}) })
+      taken.push({ ...(await captureThreadCheckpoint(input)), folder, url })
     }
     const [first, ...rest] = taken
     if (!first || taken.every((each) => !each.took.length && !each.unpushed)) return undefined
@@ -406,7 +409,7 @@ export function spacing(bytes: number): number {
   return Math.max(SPACING_MS, Math.ceil((bytes / SPACING_BYTES_PER_S) * 1000))
 }
 
-const ORDER: Record<CheckpointCause, number> = { sweep: 0, write: 1, end: 2, flush: 3 }
+const ORDER = { sweep: 0, write: 1, end: 2, flush: 3 } as const satisfies Record<CheckpointCause, number>
 function stronger(held: CheckpointCause | undefined, asked: CheckpointCause): CheckpointCause {
   return held && ORDER[held] > ORDER[asked] ? held : asked
 }
