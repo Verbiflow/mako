@@ -16,10 +16,11 @@ export const GRANTED_AGENT_CHANNELS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * What a grant is checked by in an agents call: its first argument carries `auth` (P-256) or `hybrid` (with ML-DSA-65,
- * `CarriedAuth`), the hybrid one checked when it's there; the Apex is the caller or the parent.
+ * What a grant is checked by in an agents call: its first argument carries `auth` (P-256), `hybrid` (with ML-DSA-65) or
+ * both (`CarriedAuth`), the one checked chosen by what the device pins (`carriedAuth`); the Apex is the caller or the
+ * parent.
  */
-export type AgentCallParts = { thread: string; auth?: DeviceCallAuth; head: { readonly [key: string]: Json }; bare: Json[] }
+export type AgentCallParts = { thread: string; carried: CarriedAuth; head: { readonly [key: string]: Json }; bare: Json[] }
 
 const AuthJson = z.json()
 /** An Apex's call on its Fin: the caller names the Apex's Thread. */
@@ -36,16 +37,24 @@ function objectOf(value: Json | undefined): { readonly [key: string]: Json } | u
   return value !== null && value !== undefined && !Array.isArray(value) && value instanceof Object ? value : undefined
 }
 
-/** The Apex's Thread a call stands for, what it carries to be checked (its hybrid auth, else its P-256 one), and its arguments without either. */
+/** The Apex's Thread a call stands for, what it carries to be checked (each auth `auth` reads), and its arguments without either. */
 export function agentCallParts(args: readonly Json[], auth?: (value: Json | undefined) => DeviceCallAuth | undefined): AgentCallParts | undefined {
   const first = objectOf(args[0])
   if (!first) return undefined
   const thread = ApexThreadSchema.safeParse(first).data?.thread ?? ParentThreadSchema.safeParse(first).data?.parent.thread
   if (thread === undefined) return undefined
   const { auth: legacy, hybrid, ...rest } = first
-  // A hybrid auth that doesn't read is no auth: never the P-256 one beside it.
-  const read = auth?.(hybrid !== undefined ? hybrid : legacy)
-  return { thread, ...(read && { auth: read }), head: rest, bare: [rest, ...args.slice(1)] }
+  const carried = carriedOf({ auth: legacy === undefined ? undefined : auth?.(legacy), hybrid: hybrid === undefined ? undefined : auth?.(hybrid) }, hybrid !== undefined)
+  return { thread, carried, head: rest, bare: [rest, ...args.slice(1)] }
+}
+
+/**
+ * Each auth a call carries, as read. A hybrid one sent that doesn't read leaves nothing to check, never the P-256 one
+ * beside it: the call is refused as one carrying no auth.
+ */
+export function carriedOf(read: { auth?: DeviceCallAuth | undefined; hybrid?: DeviceCallAuth | undefined }, hybridSent: boolean): CarriedAuth {
+  if (hybridSent && !read.hybrid) return {}
+  return { ...(read.auth && { auth: read.auth }), ...(read.hybrid && { hybrid: read.hybrid }) }
 }
 
 /** A call's digest as both devices read it: its channel and its arguments without what's carried to check it. */

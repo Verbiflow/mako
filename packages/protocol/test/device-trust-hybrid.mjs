@@ -176,7 +176,7 @@ describe("objects signed before hybrid signatures", () => {
     assert.equal(DeviceTrustSchema.safeParse({ keys: list, grants: [], revokes: [], pairings: [], revision: 4 }).success, true)
     // Once rotated, the old key signs nothing the list takes; the new one signs both halves or nothing.
     const byOld = await signKeyEntry({ env, account, seq: 4, prev: read.head, op: "remove", key: record(phone, "phone"), at: 5 }, linux)
-    assert.match((await readKeyList([...list, byOld], { env, account })).why, /not on the list/)
+    assert.match((await readKeyList([...list, byOld], { env, account })).why, /rotated out/)
     const byNew = await signKeyEntry({ env, account, seq: 4, prev: read.head, op: "remove", key: record(phone, "phone"), at: 5 }, linux2)
     assert.ok((await readKeyList([...list, byNew], { env, account })).ok)
     assert.match((await readKeyList([...list, { ...byNew, sig: byNew.sig.p256 }], { env, account })).why, /doesn't verify/)
@@ -283,14 +283,93 @@ describe("runners and calls, hybrid", () => {
     assert.deepEqual(RunnerCertAnswerSchema.parse({ cert: s.cert, legacy: legacyCert }), { cert: s.cert, legacy: legacyCert })
     assert.equal(RunnerCertAnswerSchema.safeParse({ cert: s.cert, legacy: s.cert }).success, false)
     const carried = carry(legacyAuth, hybridAuth)
+    const pins = [{ spki: platform.spki, mldsa: { spki: platform.mldsa.spki } }]
     assert.deepEqual(Object.keys(carried).sort(), ["auth", "hybrid"])
-    assert.equal(carriedAuth(carried), hybridAuth)
-    assert.equal(carriedAuth({ auth: legacyAuth }), legacyAuth)
+    assert.equal(carriedAuth(carried, pins), hybridAuth)
+    assert.equal(carriedAuth({ auth: legacyAuth }, pins), legacyAuth)
     assert.equal(CarriedAuthSchema.safeParse(carried).success, true)
     assert.equal(CarriedAuthSchema.safeParse({ auth: hybridAuth }).success, false, "never a hybrid auth where older builds read")
     assert.equal(DeviceControlCallSchema.safeParse({ device: "mac", caller: { thread: "j", label: "l", tier: "full", ...carried }, command: { action: "exec" } }).success, true)
     // Strip `hybrid` and what's left is P-256, which a device pinning a hybrid key refuses.
-    assert.equal((await verifyDeviceCall(carriedAuth({ auth: legacyAuth }), s.context({ platform: [{ spki: old.spki }, { spki: platform.spki, mldsa: { spki: platform.mldsa.spki } }] }), s.facts)).refusal, "runner-cert-invalid")
+    assert.equal((await verifyDeviceCall(carriedAuth({ auth: legacyAuth }, pins), s.context({ platform: [{ spki: old.spki }, { spki: platform.spki, mldsa: { spki: platform.mldsa.spki } }] }), s.facts)).refusal, "runner-cert-invalid")
+  })
+
+  test("mixed trust: a device pinning P-256 alone takes the cloud's P-256 certificate beside a hybrid one; one pinning a hybrid key takes only the hybrid one", async () => {
+    const old = await p256()
+    const platform = await hybrid()
+    const p256Pins = [{ spki: old.spki }]
+    const hybridPins = [{ spki: old.spki }, { spki: platform.spki, mldsa: { spki: platform.mldsa.spki } }]
+    // The device's key and grant are hybrid; its build pins the cloud's P-256 key alone (as production does today), or its hybrid one too.
+    const s = await cloud({ pins: [old], issuer: platform, runner: await newRunnerSigner() })
+    const legacyCert = await signRunnerCert({ env, account, issuer: { kind: "platform", key: old.id }, runner: s.runner.spki, thread: "t-cloud", machine: "m-1", at: now - 60_000, expires: now - 60_000 + RUNNER_CERT_MOST_MS }, old)
+    const p256Runner = { ...s.runner, mldsa: undefined }
+    // With a hybrid grant, the P-256 auth carries no grant (it stays v1); the device takes the grant from the hybrid one.
+    const carried = carry(await signDeviceCall({ cert: legacyCert, req: s.req() }, p256Runner), await signDeviceCall({ cert: s.cert, grant: s.grant, req: s.req() }, s.runner))
+    assert.equal(carried.auth.v, 1)
+    const onOld = await verifyDeviceCall(carriedAuth(carried, p256Pins), s.context(), s.facts)
+    assert.equal(onOld.ok, true, onOld.why)
+    assert.equal(onOld.grant?.id, s.grant.id, "the hybrid auth's grant serves beside the P-256 certificate")
+    const onNew = await verifyDeviceCall(carriedAuth(carried, hybridPins), s.context({ platform: hybridPins }), s.facts)
+    assert.equal(onNew.ok, true, onNew.why)
+    assert.equal(onNew.cert.v, 2, "the hybrid certificate, where a hybrid key is pinned")
+    // Downgrade protection stays: with a hybrid pin, the P-256 auth alone is refused, and never chosen beside a hybrid one.
+    assert.equal((await verifyDeviceCall(carriedAuth({ auth: carried.auth }, hybridPins), s.context({ platform: hybridPins }), s.facts)).refusal, "runner-cert-invalid")
+    const broken = { ...carried.hybrid, sig: { ...carried.hybrid.sig, mldsa: carried.hybrid.cert.sig.mldsa } }
+    assert.equal(carriedAuth({ auth: carried.auth, hybrid: broken }, hybridPins), broken)
+    assert.equal((await verifyDeviceCall(carriedAuth({ auth: carried.auth, hybrid: broken }, hybridPins), s.context({ platform: hybridPins }), s.facts)).refusal, "request-signature-invalid")
+    // A grant the P-256 auth carries itself is the one checked.
+    const v1Grant = await signGrant({ id: crypto.randomUUID(), env, account, device: "mac", scope: { kind: "thread", thread: "t-cloud", label: "Fix it" }, caps: ["run"], at: now - HOUR, expires: now + HOUR }, await p256())
+    assert.equal(carriedAuth(carry(await signDeviceCall({ cert: legacyCert, grant: v1Grant, req: s.req() }, p256Runner), carried.hybrid), p256Pins).grant.id, v1Grant.id)
+    // One carried: that one, whatever is pinned.
+    assert.equal(carriedAuth({ hybrid: carried.hybrid }, p256Pins), carried.hybrid)
+    assert.equal(carriedAuth({ auth: carried.auth }, p256Pins), carried.auth)
+    assert.equal(carriedAuth({}, p256Pins), undefined)
+  })
+
+  test("a device's own runner is checked against the person's list, whatever platform keys are pinned", async () => {
+    const s = await cloud({ pins: [], issuer: await hybrid(), runner: await newRunnerSigner() })
+    const cert = await signRunnerCert({ env, account, issuer: { kind: "device", key: s.linux.id, device: "linux" }, runner: s.runner.spki, runnerMldsa: s.runner.mldsa.spki, at: now, expires: now + HOUR }, s.linux)
+    const hybridAuth = await signDeviceCall({ cert, req: s.req({ thread: "j-9" }) }, s.runner)
+    const p256Key = await p256()
+    const p256Runner = await newRunnerSigner(false)
+    const p256Cert = await signRunnerCert({ env, account, issuer: { kind: "device", key: p256Key.id, device: "linux" }, runner: p256Runner.spki, at: now, expires: now + HOUR }, p256Key)
+    const p256Auth = await signDeviceCall({ cert: p256Cert, req: s.req({ thread: "j-9" }) }, p256Runner)
+    assert.equal(carriedAuth({ auth: p256Auth, hybrid: hybridAuth }, []), hybridAuth)
+  })
+})
+
+describe("keys rotated out", () => {
+  test("a revocation a key signed before it was rotated out still verifies; one it signs after doesn't, nor any list entry", async () => {
+    const mac = await p256()
+    const linux = await hybrid()
+    const genesis = await signKeyEntry({ env, account, seq: 0, prev: "", op: "genesis", key: record(mac, "mac"), at: 1 }, mac)
+    const add = await signKeyEntry({ env, account, seq: 1, prev: await keyEntryHash(genesis), op: "add", key: record(linux, "linux"), at: 2 }, mac, linux)
+    const grant = crypto.randomUUID()
+    // The Mac revokes one of the Linux box's grants with its P-256 key, then moves to a hybrid key.
+    const before = await signRevoke({ id: crypto.randomUUID(), env, account, device: "linux", grant, at: now }, mac)
+    const mac2 = await hybrid()
+    const rotate = await signKeyEntry({ env, account, seq: 2, prev: await keyEntryHash(add), op: "rotate", key: record(mac2, "mac"), at: now + 1_000 }, mac, mac2)
+    const read = await readKeyList([genesis, add, rotate], { env, account })
+    assert.ok(read.ok, read.why)
+    assert.equal(read.live.has(mac.id), false)
+    assert.equal(read.retired.get(mac.id)?.at, now + 1_000, "retired as of its rotation")
+    assert.equal(read.retired.get(mac.id)?.key.id, mac.id)
+    // A device that was offline through both reads the revocation as made: its signer was the Mac's key then.
+    assert.equal(await revokeSigned(before, { env, account, live: read.live, retired: read.retired }), true)
+    // Signed after the rotation, by the key rotated out: refused.
+    const after = await signRevoke({ id: crypto.randomUUID(), env, account, device: "linux", grant, at: now + 2_000 }, mac)
+    assert.equal(await revokeSigned(after, { env, account, live: read.live, retired: read.retired }), false)
+    // Without what was retired, only live keys count (an older caller's view).
+    assert.equal(await revokeSigned(before, { env, account, live: read.live }), false)
+    // A key rotated out never signs a list entry again.
+    const third = await hybrid()
+    const byRetired = await signKeyEntry({ env, account, seq: 3, prev: read.head, op: "add", key: record(third, "phone"), at: now }, mac, third)
+    assert.match((await readKeyList([genesis, add, rotate, byRetired], { env, account })).why, /rotated out/)
+    // A key removed is not retired: what it signed goes with it.
+    const remove = await signKeyEntry({ env, account, seq: 3, prev: read.head, op: "remove", key: record(linux, "linux"), at: now + 3_000 }, mac2)
+    const removed = await readKeyList([genesis, add, rotate, remove], { env, account })
+    assert.ok(removed.ok, removed.why)
+    assert.equal(removed.retired.has(linux.id), false)
   })
 })
 

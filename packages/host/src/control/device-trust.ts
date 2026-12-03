@@ -5,10 +5,10 @@ import { z } from "zod"
 import {
   CAPABILITY_WORDS, DEVICE_CAPABILITIES, DEVICE_TRUST_GRANTS_PATH, DEVICE_TRUST_KEYS_PATH, DEVICE_TRUST_PAIRINGS_PATH, DEVICE_TRUST_REVOKES_PATH,
   GrantSchema, PAIRING_MS, RUNNER_CERT_MOST_MS, STANDING_GRANT_MOST_MS, THREAD_GRANT_MOST_MS,
-  carry, deviceTrustPairingPath, keyEntryHash, newNonce, newRunnerSigner, pairingCode, pairingNonce, pairingRevealed, possessionProof, possessionProven,
+  carriedAuth, carry, deviceTrustPairingPath, keyEntryHash, newNonce, newRunnerSigner, pairingCode, pairingNonce, pairingRevealed, possessionProof, possessionProven,
   readKeyList, revokeSigned, signDeviceCall, signGrant, signKeyEntry, signRevoke, signRunnerCert, verifyDeviceCall,
   type CarriedAuth, type DeviceCallAuth, type DeviceCapability, type DeviceTrust, type DeviceTrustRefusal, type Grant, type KeyEntry, type KeyRecord,
-  type NamedTrustKey, type NonceBook, type Pairing, type PlatformKey, type ProtectionMode, type RunnerCert, type TrustPostAnswer, type TrustSigner,
+  type NamedTrustKey, type NonceBook, type Pairing, type PlatformKey, type ProtectionMode, type RetiredKey, type RunnerCert, type TrustPostAnswer, type TrustSigner,
 } from "@mako/protocol/device-trust"
 import type { DeviceGrantPrompt } from "../contracts/desktop-channel.js"
 import type { DeviceGrantAskView, DeviceGrantView, DevicePairingView, DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "../contracts/device-trust.js"
@@ -96,10 +96,10 @@ export type DeviceTrustDeps = {
 export type TrustCheck = {
   /** How it came: `cloud:<cloud Thread>` from the account, `desktop:<device>` from another device. */
   via: string
-  /** The caller's Thread as it names itself, its label, and what it carried (`DeviceCallAuth`). */
+  /** The caller's Thread as it names itself, its label, and what it carried (`CarriedAuth`): checked by what this device pins (`carriedAuth`). */
   thread: string
   label: string
-  auth?: DeviceCallAuth
+  carried?: CarriedAuth
   action: string
   needs: DeviceCapability | undefined
   /** The call's digest (`callDigest`), worked out only when the mode checks it: a large call's takes a moment. */
@@ -157,7 +157,10 @@ export class FileNonceBook implements NonceBook {
 
 type Pending = { view: DeviceGrantAskView; scope: { thread: string; apex?: string; via: string; label: string }; needs: DeviceCapability; answered: Promise<"thread" | "apex" | "deny" | undefined>; answer: (answer: "thread" | "apex" | "deny" | undefined) => void; until: number }
 type Joining = { id: string; nonce: string; key: KeyRecord; revealed: boolean; code?: string; by?: string; expires: number }
-type Answering = { id: string; nonce: string; tries: number }
+/** A pairing this device answered, and the key it answered with: the code covers that key, whatever this device holds by the time it's typed. */
+type Answering = { id: string; nonce: string; tries: number; key: { spki: string; mldsa?: string } }
+/** The person's acts that run a pairing: no rotation starts while one runs (`#upgrade`). */
+const PAIRING_ACTS: ReadonlySet<DeviceTrustAct["kind"]> = new Set(["pair-start", "pair-answer", "pair-confirm"])
 
 export class DeviceTrustHost {
   readonly #deps: DeviceTrustDeps
@@ -168,6 +171,8 @@ export class DeviceTrustHost {
   #saving: Promise<void> = Promise.resolve()
   #trust: DeviceTrust | undefined
   #live: ReadonlyMap<string, KeyRecord> = new Map()
+  /** Keys rotated out of the list: what each signed before its rotation still stands (`revokeSigned`). */
+  #retired: ReadonlyMap<string, RetiredKey> = new Map()
   #listProblem: string | undefined
   #revision = -1
   #lastAsked = 0
@@ -179,6 +184,12 @@ export class DeviceTrustHost {
   #runner: { signer: TrustSigner; cert: RunnerCert } | undefined
   /** When this device last asked the account to take its hybrid key. */
   #upgradeAsked = Number.NEGATIVE_INFINITY
+  /** A rotation to a hybrid key waits for a pairing to end: it goes on as the pairing does. */
+  #upgradeWaits = false
+  /** A rotation under way: a pairing act waits for it, so it answers with the key the list has. */
+  #rotating: Promise<unknown> | undefined
+  /** The person's pairing acts running now. */
+  #pairingActs = 0
 
   constructor(deps: DeviceTrustDeps) {
     this.#deps = deps
@@ -282,11 +293,12 @@ export class DeviceTrustHost {
     } else {
       this.#listProblem = undefined
       this.#live = read.live
+      this.#retired = read.retired
       this.#state.pin = { seq: read.seq, head: read.head }
       key = await this.#upgrade(facts, key)
     }
     for (const revoke of trust.revokes)
-      if (revoke.device === facts.device && !this.#state.revoked.includes(revoke.grant) && (await revokeSigned(revoke, { env: facts.env, account: facts.account, live: this.#live }))) {
+      if (revoke.device === facts.device && !this.#state.revoked.includes(revoke.grant) && (await revokeSigned(revoke, { env: facts.env, account: facts.account, live: this.#live, retired: this.#retired }))) {
         this.#revoked(revoke.grant)
         this.#log("a grant was revoked", { grant: revoke.grant, by: revoke.by })
       }
@@ -317,10 +329,32 @@ export class DeviceTrustHost {
    * Moves this device from a P-256 key to a hybrid one, once it has read the list. Listed, it rotates on the list: the
    * entry signed by its old key, proven by both halves of the new, which is kept aside (`DeviceKeys.fresh`) until the
    * account takes it, so a stop in between goes on with the same key. Not listed (never paired, or taken off), nothing
-   * vouches for the old key, and the new one simply takes its place. Joining, it waits: the pairing names its key.
+   * vouches for the old key, and the new one simply takes its place. Joining or answering a pairing, it waits until the
+   * pairing ends: the code both devices show covers this device's key.
    */
   async #upgrade(facts: TrustFacts, key: DeviceKey): Promise<DeviceKey> {
-    if (key.mldsa || this.#joining) return key
+    if (key.mldsa) return key
+    if (this.#pairing()) {
+      this.#upgradeWaits = true
+      return key
+    }
+    this.#upgradeWaits = false
+    const rotating = this.#rotate(facts, key)
+    this.#rotating = rotating
+    try {
+      return await rotating
+    } finally {
+      if (this.#rotating === rotating) this.#rotating = undefined
+    }
+  }
+
+  /** Whether a pairing runs here: one this device is joining by, answered, or an act of the person's starting one. */
+  #pairing(): boolean {
+    const now = this.#now()
+    return (this.#joining !== undefined && this.#joining.expires > now) || this.#answering.size > 0 || this.#pairingActs > 0
+  }
+
+  async #rotate(facts: TrustFacts, key: DeviceKey): Promise<DeviceKey> {
     const pending = await this.#deps.keys.pending(facts.device)
     if (pending && this.#live.has(pending.key.id)) {
       // The account took the rotation before this device kept its new key.
@@ -341,6 +375,8 @@ export class DeviceTrustHost {
       return key
     }
     await next.commit()
+    const old = this.#live.get(key.id)
+    if (old) this.#retired = new Map([...this.#retired, [key.id, { key: old, at: entry.at }]])
     this.#live = new Map([...this.#live].filter(([id]) => id !== key.id).concat([[next.key.id, entry.key]]))
     this.#state.pin = { seq: entry.seq, head: await keyEntryHash(entry) }
     this.#log("this device's key is hybrid now (ECDSA P-256 and ML-DSA-65)", { key: next.key.id, listed: true, from: key.id })
@@ -386,18 +422,20 @@ export class DeviceTrustHost {
     }
     const key = await this.#key(facts)
     const digest = await call.digest()
-    const verdict = await verifyDeviceCall(call.auth, {
+    const platform = this.#deps.platform(facts.env)
+    const auth = carriedAuth(call.carried ?? {}, platform)
+    const verdict = await verifyDeviceCall(auth, {
       env: facts.env,
       account: facts.account,
       device: facts.device,
       own: this.#ownKey(key),
-      platform: this.#deps.platform(facts.env),
+      platform,
       live: this.#live,
       revoked: (grant) => this.#state.revoked.includes(grant),
       nonces: this.nonces,
       now: this.#now(),
     }, { action: call.action, digest, needs: call.needs, ...(call.via.startsWith("desktop:") && { thread: call.thread }) })
-    if (this.#deps.replayProof && call.auth) void this.#replayCheck(call.auth, { env: facts.env, account: facts.account, device: facts.device, own: this.#ownKey(key) }, { action: call.action, digest, needs: call.needs })
+    if (this.#deps.replayProof && auth) void this.#replayCheck(auth, { env: facts.env, account: facts.account, device: facts.device, own: this.#ownKey(key) }, { action: call.action, digest, needs: call.needs })
     if (verdict.ok) return { run: true, trust: verdict.grant ? "granted" : "free", ...(verdict.grant && { grant: verdict.grant }) }
     if (mode === "observe") return { run: true, trust: "would-refuse", refusal: verdict.refusal, why: verdict.why, ...(verdict.grant && { grant: verdict.grant }) }
     // No grant that serves (none, one too narrow, one expired or revoked) is the one fault the person can answer.
@@ -598,8 +636,9 @@ export class DeviceTrustHost {
         this.#joining = undefined
       } else if (!pairing || pairing.expires < this.#now()) this.#joining = undefined
       else if (pairing.answer && !joining.revealed) {
-        // Its key must be one the list has live: the code the person types covers it.
-        const by = this.#live.get(pairing.answer.by)
+        // Its key must be one the list has live, or one its device rotated out since it answered: the code the person
+        // types covers it, and the entry that adds this device is signed by that device's key on the list.
+        const by = this.#live.get(pairing.answer.by) ?? this.#rotatedOut(pairing.answer.by)
         if (by && by.spki === pairing.answer.spki && by.mldsa?.spki === pairing.answer.mldsa) {
           const posted = await this.#deps.account.post(deviceTrustPairingPath(joining.id, "reveal"), { nonce: joining.nonce })
           if (posted.ok) {
@@ -611,6 +650,14 @@ export class DeviceTrustHost {
       }
     }
     for (const [id] of this.#answering) if (!pairings.some((each) => each.id === id && each.expires > this.#now())) this.#answering.delete(id)
+    // The pairing over, a rotation that waited for it goes on.
+    if (this.#upgradeWaits && !this.#pairing()) this.#again = true
+  }
+
+  /** A key rotated out whose device still has one on the list. */
+  #rotatedOut(id: string): KeyRecord | undefined {
+    const retired = this.#retired.get(id)?.key
+    return retired && [...this.#live.values()].some((each) => each.device === retired.device) ? retired : undefined
   }
 
   async #pairStart(facts: TrustFacts, key: DeviceKey): Promise<string | undefined> {
@@ -629,7 +676,7 @@ export class DeviceTrustHost {
     const { nonce } = await pairingNonce()
     const posted = await this.#deps.account.post(deviceTrustPairingPath(id, "answer"), { by: key.id, spki: key.spki, ...(key.mldsa && { mldsa: key.mldsa.spki }), nonce, name: facts.name.slice(0, 200) })
     if (!posted.ok) return posted.why
-    this.#answering.set(id, { id, nonce, tries: 0 })
+    this.#answering.set(id, { id, nonce, tries: 0, key: { spki: key.spki, ...(key.mldsa && { mldsa: key.mldsa.spki }) } })
     return undefined
   }
 
@@ -641,7 +688,8 @@ export class DeviceTrustHost {
     if (!pairing.reveal || !(await pairingRevealed(pairing.commit, pairing.reveal.nonce))) return "The other device hasn't shown its code yet."
     if (!(await possessionProven(facts.env, facts.account, pairing.key, pairing.proof))) return "The other device's key didn't prove itself: start again there."
     if (key.mldsa && !pairing.key.mldsa) return "The other device's Mako is from before hybrid device keys: update it, then pair it."
-    const expected = await pairingCode({ newSpki: pairing.key.spki, newMldsa: pairing.key.mldsa?.spki, trustedSpki: key.spki, trustedMldsa: key.mldsa?.spki, newNonce: pairing.reveal.nonce, trustedNonce: answering.nonce })
+    // Of the key this device answered with: the one the joining device's code covers, should this one have rotated since.
+    const expected = await pairingCode({ newSpki: pairing.key.spki, newMldsa: pairing.key.mldsa?.spki, trustedSpki: answering.key.spki, trustedMldsa: answering.key.mldsa, newNonce: pairing.reveal.nonce, trustedNonce: answering.nonce })
     if (expected !== code) {
       answering.tries += 1
       if (answering.tries >= PAIRING_TRIES) {
@@ -726,7 +774,15 @@ export class DeviceTrustHost {
 
   /** One of the person's changes from this device's own windows. */
   async act(act: DeviceTrustAct): Promise<DeviceTrustActed> {
-    const error = await this.#act(act).catch((failure: Error) => failure.message)
+    const pairing = PAIRING_ACTS.has(act.kind)
+    if (pairing) {
+      this.#pairingActs += 1
+      // A rotation under way finishes first, so the pairing names the key the list has.
+      await this.#rotating?.catch(() => undefined)
+    }
+    const error = await this.#act(act).catch((failure: Error) => failure.message).finally(() => {
+      if (pairing) this.#pairingActs -= 1
+    })
     if (act.kind !== "answer" && act.kind !== "mode") await this.refresh().catch(() => undefined)
     return { view: await this.view(), ...(error && { error }) }
   }

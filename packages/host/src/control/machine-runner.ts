@@ -13,7 +13,7 @@ import { hostStopping, untilStopped } from "../base/host-stopping.js"
  *
  * The runner key is hybrid, ECDSA P-256 and ML-DSA-65, and the machine asks for a certificate on both halves. A cloud
  * that signs hybrid certificates answers one, and beside it a P-256 one on the runner's P-256 half (`legacy`) for
- * devices from before hybrid signatures: each call carries both (`CarriedAuth`). A cloud that signs P-256 alone
+ * devices from before hybrid signatures and those pinning its P-256 key alone: each call carries both (`CarriedAuth`). A cloud that signs P-256 alone
  * certifies the P-256 half, and the runner signs with it alone. A cloud from before hybrid runners refuses the ML-DSA
  * half as a malformed ask (400): it's asked again with the P-256 half alone.
  */
@@ -127,10 +127,12 @@ export class MachineRunner {
     const signer = await this.#signer
     const grant = await this.#grantsFor(device, cert)
     const req = { device, thread: cert.thread, ...(cert.apex && { apex: cert.apex }), action: call.action, digest: call.digest, nonce: newNonce(), at: this.#now() }
-    const signed = (each: RunnerCert) => signDeviceCall({ cert: each, ...(grant && { grant }), req }, each.runnerMldsa ? signer : p256Half(signer))
-    // The P-256 auth is for a device from before hybrid signatures, which gives no hybrid grant: with one, its device is newer.
-    const legacy = answer.legacy && (!grant || grant.v === 1) ? await signed(answer.legacy) : undefined
-    return carry(legacy, await signed(cert))
+    const signed = (each: RunnerCert, carrying: Grant | undefined) => signDeviceCall({ cert: each, ...(carrying && { grant: carrying }), req }, each.runnerMldsa ? signer : p256Half(signer))
+    // The P-256 auth is for a device that can't check the hybrid certificate: one from before hybrid signatures, or one
+    // pinning the cloud's P-256 key alone. A hybrid grant can't ride in it (it stays v1, as older builds read it), so it
+    // goes without, and such a device takes the grant from the hybrid auth beside it (`carriedAuth`).
+    const legacy = answer.legacy && (await signed(answer.legacy, grant?.v === 1 ? grant : undefined))
+    return carry(legacy, await signed(cert, grant))
   }
 }
 

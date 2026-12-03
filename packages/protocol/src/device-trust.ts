@@ -49,9 +49,10 @@ type CryptoKeyPair = webcrypto.CryptoKeyPair
  * build drops unread, and it reads the call as one from before grants.
  *
  * A device on P-256 alone moves to a hybrid key by the list's `rotate`, signed by its old key, with the new key's
- * hybrid proof of possession (`signKeyEntry`); after it the old key signs nothing the list takes. A hybrid key never
- * vouches for one without an ML-DSA half (`add`, `rotate`). A cloud whose pinned platform keys include a hybrid one
- * is held to hybrid certificates on hybrid runners (`verifyDeviceCall`).
+ * hybrid proof of possession (`signKeyEntry`); after it the old key signs nothing the list takes, though a revocation it
+ * signed before its rotation still stands (`RetiredKey`). A hybrid key never vouches for one without an ML-DSA half
+ * (`add`, `rotate`). A cloud whose pinned platform keys include a hybrid one is held to hybrid certificates on hybrid
+ * runners (`verifyDeviceCall`); one pinned by P-256 keys alone is checked by its P-256 certificates (`carriedAuth`).
  */
 
 /** Where a desktop reads and adds to its account's device trust: the key list, grants, revocations and pairings. */
@@ -271,8 +272,10 @@ export type DeviceCallAuth = z.infer<typeof DeviceCallAuthSchema>
  * What a call carries to be checked, by the names builds read it under. `auth` holds a `v: 1` auth alone, P-256 through
  * and through, as every build since grants reads it; `hybrid` holds a `v: 2` one, which a build from before hybrid
  * signatures drops unread (its strict schemas would refuse the whole call over it in `auth`), so to it the call is one
- * from before grants. A call may carry both: a cloud's certificate for older devices beside its hybrid one. A device
- * checks `hybrid` whenever it's there, and never falls back to `auth` when it fails (`carriedAuth`).
+ * from before grants. A call may carry both: a cloud's certificate for older devices beside its hybrid one. Which one a
+ * device checks follows what it pins for the cloud (`carriedAuth`): pinning a hybrid platform key, `hybrid` whenever
+ * it's there, never falling back to `auth` when it fails; pinning P-256 keys alone, a cloud's `auth`, as before hybrid
+ * certificates, since it can't check the hybrid platform key's.
  */
 export const CarriedAuthSchema = z.lazy(() => z.object({
   auth: DeviceCallAuthSchema.refine((auth) => auth.v === 1, "auth holds a P-256 auth alone; a hybrid one goes in hybrid").optional(),
@@ -287,9 +290,23 @@ export function carry(...auths: ReadonlyArray<DeviceCallAuth | undefined>): Carr
   return carried
 }
 
-/** The auth a device checks of what a call carries: its hybrid one when there is one, else its P-256 one. */
-export function carriedAuth(carried: { auth?: DeviceCallAuth | undefined; hybrid?: DeviceCallAuth | undefined }): DeviceCallAuth | undefined {
-  return carried.hybrid ?? carried.auth
+/**
+ * The auth a device checks of what a call carries, by the platform keys it pins for the call's cloud (`platform`):
+ *
+ * - Pinning a hybrid key: the hybrid auth whenever there is one, never the P-256 one beside it (the downgrade), and the
+ *   P-256 one alone only to be refused (`verifyDeviceCall`).
+ * - Pinning P-256 keys alone (production's pins before the cloud's hybrid key ships): a cloud's P-256 auth, the
+ *   certificate it can check, as before hybrid certificates. A device's hybrid grant can't ride in a `v: 1` auth, so a
+ *   runner carries it in the hybrid one, and it's taken from there: a grant verifies on its own (`grantSigned`).
+ * - A runner certificate a device signed is checked against the person's list, which says whether its key is hybrid:
+ *   the hybrid auth whenever there is one.
+ *
+ * One carried is that one.
+ */
+export function carriedAuth(carried: { auth?: DeviceCallAuth | undefined; hybrid?: DeviceCallAuth | undefined }, platform: readonly PlatformKey[]): DeviceCallAuth | undefined {
+  const { auth, hybrid } = carried
+  if (!auth || !hybrid || platform.some((key) => isHybrid(key)) || hybrid.cert.issuer.kind === "device") return hybrid ?? auth
+  return auth.grant || !hybrid.grant ? auth : { ...auth, v: hybrid.grant.v, grant: hybrid.grant }
 }
 
 /**
@@ -595,9 +612,15 @@ export async function signKeyEntry(body: Omit<KeyEntry, "kind" | "v" | "sig" | "
   return { ...unsigned, sig, ...(proof && { proof }) }
 }
 
-/** The list read whole: the keys live on it now, its head and its length; or where and why it broke. */
+/**
+ * A key rotated out (`rotate`): it signs nothing new, but what it signed up to its rotation's time (`at`) stands, so a
+ * revocation it signed before reaches a device that was offline through both.
+ */
+export type RetiredKey = { key: KeyRecord; at: number }
+
+/** The list read whole: the keys live on it now, those rotated out, its head and its length; or where and why it broke. */
 export type KeyListRead =
-  | { ok: true; live: ReadonlyMap<string, KeyRecord>; ever: ReadonlySet<string>; head: string; seq: number }
+  | { ok: true; live: ReadonlyMap<string, KeyRecord>; retired: ReadonlyMap<string, RetiredKey>; ever: ReadonlySet<string>; head: string; seq: number }
   | { ok: false; seq: number; why: string }
 
 /** Where a device last read the list: it takes only a list that keeps what it read. */
@@ -606,6 +629,7 @@ export type KeyListPin = { seq: number; head: string }
 /** Reads the person's key list from its start, every entry against the keys live before it, and against `pin`. */
 export async function readKeyList(entries: readonly KeyEntry[], expect: { env: string; account: string; pin?: KeyListPin }): Promise<KeyListRead> {
   const live = new Map<string, KeyRecord>()
+  const retired = new Map<string, RetiredKey>()
   const ever = new Set<string>()
   let head = ""
   for (const [seq, entry] of entries.entries()) {
@@ -615,6 +639,7 @@ export async function readKeyList(entries: readonly KeyEntry[], expect: { env: s
     if (entry.key.id !== (await keyIdOf(entry.key.spki, entry.key.mldsa?.spki))) return broke("a key whose ID isn't its own")
     if ((entry.op === "genesis") !== (seq === 0)) return broke("a list starts once, with its first entry")
     const signer = entry.op === "genesis" ? entry.key : live.get(entry.by)
+    if (!signer && retired.has(entry.by)) return broke("signed by a key rotated out")
     if (!signer || (entry.op === "genesis" && entry.by !== entry.key.id)) return broke("signed by a key not on the list")
     // A hybrid key's entry carries both halves of its signature: one signed P-256 alone doesn't verify (`sealed`).
     if (!(await sealed(signer, entry.sig, "key-entry", entry))) return broke("a signature that doesn't verify")
@@ -630,6 +655,7 @@ export async function readKeyList(entries: readonly KeyEntry[], expect: { env: s
         if (entry.op === "rotate") {
           if (signer.device !== entry.key.device) return broke("a device's key rotated by another device")
           live.delete(signer.id)
+          retired.set(signer.id, { key: signer, at: entry.at })
         } else if ([...live.values()].some((each) => each.device === entry.key.device)) return broke("a second key for one device")
         live.set(entry.key.id, entry.key)
         break
@@ -648,7 +674,7 @@ export async function readKeyList(entries: readonly KeyEntry[], expect: { env: s
   }
   if (expect.pin && entries.length <= expect.pin.seq) return { ok: false, seq: entries.length, why: "a list shorter than the one this device read before" }
   if (!entries.length) return { ok: false, seq: 0, why: "no list yet" }
-  return { ok: true, live, ever, head, seq: entries.length - 1 }
+  return { ok: true, live, retired, ever, head, seq: entries.length - 1 }
 }
 
 // ── Grants, revocations, runners ────────────────────────────────────────────────────────────────────────────────────
@@ -683,9 +709,14 @@ export async function grantSigned(grant: Grant, expect: { env: string; account: 
     && grant.expires - grant.at <= grantMostMs(grant.scope) && await sealed(expect.key, grant.sig, "grant", grant)
 }
 
-/** Whether a revocation verifies: signed by a key live on the person's list, its own way, in this account and cloud. */
-export async function revokeSigned(revoke: Revoke, expect: { env: string; account: string; live: ReadonlyMap<string, KeyRecord> }): Promise<boolean> {
-  const by = expect.live.get(revoke.by)
+/**
+ * Whether a revocation verifies: signed, its own way, in this account and cloud, by a key live on the person's list, or
+ * by one rotated out since (`retired`) as of before its rotation. A device that was offline while another revoked one
+ * of its grants and then moved to a hybrid key still honours the revocation; the old key signs none after it.
+ */
+export async function revokeSigned(revoke: Revoke, expect: { env: string; account: string; live: ReadonlyMap<string, KeyRecord>; retired?: ReadonlyMap<string, RetiredKey> }): Promise<boolean> {
+  const retired = expect.retired?.get(revoke.by)
+  const by = expect.live.get(revoke.by) ?? (retired && revoke.at <= retired.at ? retired.key : undefined)
   return !!by && revoke.env === expect.env && revoke.account === expect.account && await sealed(by, revoke.sig, "revoke", revoke)
 }
 

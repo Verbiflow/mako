@@ -8,7 +8,7 @@ import {
   DEVICE_TRUST_GRANTS_PATH, DEVICE_TRUST_KEYS_PATH, DEVICE_TRUST_OBJECT_BYTES, DEVICE_TRUST_PAIRINGS_PATH, DEVICE_TRUST_REVOKES_PATH, KeyEntrySchema, GrantSchema,
   HybridSigSchema, PairingAnswerSchema, PairingRevealSchema, PairingStartSchema, RevokeSchema, RUNNER_CERT_MOST_MS, THREAD_GRANT_MOST_MS,
   carriedAuth, grantSigned, keyEntryHash, mlDsaHalf, newKeyPair, newMlDsaPkcs8, possessionProven, readKeyList, revokeSigned, sealed, signGrant, signKeyEntry,
-  signRunnerCert, softwareSigner, toBase64Url, verifyMlDsa, verifySignature,
+  signRevoke, signRunnerCert, softwareSigner, toBase64Url, verifyMlDsa, verifySignature,
   type CarriedAuth, type DeviceTrust, type Grant, type KeyEntry, type Pairing, type PlatformKey, type Revoke, type TrustPostAnswer,
 } from "@mako/protocol/device-trust"
 import { z } from "zod"
@@ -145,14 +145,14 @@ async function legacyKey(folder: string, device: string) {
   return softwareSigner(pair)
 }
 
-function device(id: string, name: string, on = account) {
+function device(id: string, name: string, on = account, pinned: readonly PlatformKey[] = pins) {
   const folder = join(root, id)
   const access = new DeviceAccess(folder)
   const trust = new DeviceTrustHost({
     userRoot: folder,
     keys: new DeviceKeys({ userRoot: folder }),
     account: on.link(id),
-    platform: () => pins,
+    platform: () => pinned,
     log: (message) => logged.push(`${id}: ${message}`),
     mode: () => access.protection(),
     setMode: async (mode) => void await access.setProtection(mode),
@@ -182,7 +182,7 @@ function device(id: string, name: string, on = account) {
  * certificate on a hybrid runner, and a P-256 one on its P-256 half beside it (`legacy`). `beforeHybrid`, a gateway from
  * before hybrid runners: its strict ask refuses the ML-DSA half (400), and it certifies the P-256 half alone.
  */
-async function gateway(thread: string, apex?: string, beforeHybrid = false): Promise<string> {
+async function gateway(thread: string, apex?: string, beforeHybrid = false, on = account): Promise<string> {
   const server = createServer((request, response) => {
     let body = ""
     request.on("data", (chunk) => (body += chunk))
@@ -207,8 +207,8 @@ async function gateway(thread: string, apex?: string, beforeHybrid = false): Pro
           return
         }
         if (request.url?.endsWith("/devices/grants")) {
-          const revoked = new Set(account.revokes.map((each) => each.grant))
-          response.end(JSON.stringify({ grants: account.grants.filter((grant) => !revoked.has(grant.id) && grant.expires > clock && (grant.scope.kind === "thread" ? grant.scope.thread === thread : grant.scope.apex === apex)) }))
+          const revoked = new Set(on.revokes.map((each) => each.grant))
+          response.end(JSON.stringify({ grants: on.grants.filter((grant) => !revoked.has(grant.id) && grant.expires > clock && (grant.scope.kind === "thread" ? grant.scope.thread === thread : grant.scope.apex === apex)) }))
           return
         }
         response.statusCode = 404
@@ -233,12 +233,12 @@ const caller: RemoteCaller = { thread: "journal-cloud", label: "Fix the flaky te
 /** A cloud machine's call on `target`, signed by its runner as `machineDeviceReach` signs it; `auth`, what the device checks of it. */
 async function cloudCall(runner: MachineRunner, target: ReturnType<typeof device>, command: JsonObject, via = "cloud:t-cloud") {
   const carried = await runner.authorize(target.id, { action: String(command.action), digest: await remoteCallDigest(caller, command) })
-  return { carried, auth: carried && carriedAuth(carried), run: () => target.host.run(via, { ...caller, ...carried }, command, AbortSignal.timeout(10_000)) }
+  return { carried, auth: carried && carriedAuth(carried, pins), run: () => target.host.run(via, { ...caller, ...carried }, command, AbortSignal.timeout(10_000)) }
 }
 
 /** A call's auth with one part changed, carried where its version goes. */
 function carriedWith(carried: CarriedAuth | undefined, change: Partial<NonNullable<CarriedAuth["hybrid"]>>): CarriedAuth {
-  const auth = carriedAuth(carried ?? {})!
+  const auth = carriedAuth(carried ?? {}, pins)!
   return auth.v === 2 ? { hybrid: { ...auth, ...change } } : { auth: { ...auth, ...change } }
 }
 
@@ -353,9 +353,13 @@ try {
 
   // ── Downgraded: the call's hybrid auth taken off, its P-256 one left, which the Mac, pinning a hybrid key, refuses.
   {
-    // With the Mac's hybrid grant, the call carries its hybrid auth alone: taken off, there's nothing to check.
+    // With the Mac's hybrid grant, the call's P-256 auth carries none (it stays v1), for a device pinning P-256 alone;
+    // the Mac, pinning a hybrid key, refuses it alone, and with both taken off there's nothing to check.
     const granted = await cloudCall(machine, mac, { action: "observe" })
-    assert.deepEqual(Object.keys(granted.carried ?? {}), ["hybrid"])
+    assert.deepEqual(Object.keys(granted.carried ?? {}).sort(), ["auth", "hybrid"])
+    assert.equal(granted.carried?.auth?.v, 1)
+    assert.equal(granted.carried?.auth?.grant, undefined)
+    await assert.rejects(mac.host.run("cloud:t-cloud", { ...caller, auth: granted.carried!.auth! }, { action: "observe" }, AbortSignal.timeout(5_000)), /runner-cert-invalid/)
     await assert.rejects(mac.host.run("cloud:t-cloud", caller, { action: "observe" }, AbortSignal.timeout(5_000)), /auth-missing/)
     // Without a grant, a P-256 auth goes beside it for devices from before; alone, the Mac refuses it.
     const noneUrl = await gateway("t-none")
@@ -554,6 +558,112 @@ try {
     assert.equal((await spare.trust.view()).key?.id, next.key.id, "the key the list has")
     assert.equal((await spare.trust.view()).key?.listed, true)
     assert.equal(existsSync(join(folder, "devices", "key-spare.next.json")), false)
+  }
+
+  // ── Mixed trust: a device whose build pins the cloud's P-256 key alone (production's pins today), on a cloud that
+  // signs hybrid certificates with a P-256 one beside each. It takes the P-256 certificate, as it did before hybrid
+  // ones, with its own hybrid grant carried in the hybrid auth: asked once, then granted.
+  {
+    const office = new Account()
+    const officeDevice = device("office", "Office Mac", office, [{ spki: platform.spki }])
+    await officeDevice.trust.refresh()
+    assert.equal(office.keys.length, 1, "it started its own list, hybrid")
+    await officeDevice.access.setProtection("enforce")
+    const officeUrl = await gateway("t-office", undefined, false, office)
+    const runner = new MachineRunner(() => ({ gatewayUrl: officeUrl, machine: "m-7", credential: "mmc_test" }), fetch, now)
+    const asked = prompts.length
+    const first = await cloudCall(runner, officeDevice, { action: "observe" }, "cloud:t-office")
+    assert.deepEqual(Object.keys(first.carried ?? {}).sort(), ["auth", "hybrid"])
+    assert.deepEqual(await first.run(), { ok: true }, "the P-256 certificate taken")
+    assert.equal(prompts.length, asked + 1, "asked once")
+    assert.equal((await officeDevice.access.recent(1))[0]?.trust, "issued")
+    const granted = office.grants.find((grant) => grant.scope.kind === "thread" && grant.scope.thread === "t-office")
+    assert.equal(granted?.v, 2, "its grant is hybrid")
+    clock += 5_000
+    await (await cloudCall(runner, officeDevice, { action: "observe" }, "cloud:t-office")).run()
+    await settle()
+    const second = await cloudCall(runner, officeDevice, { action: "observe" }, "cloud:t-office")
+    assert.equal(second.carried?.hybrid?.grant?.id, granted.id, "the runner carries the grant in its hybrid auth")
+    assert.equal(second.carried?.auth?.grant, undefined)
+    assert.deepEqual(await second.run(), { ok: true })
+    const audited = (await officeDevice.access.recent(1))[0]
+    assert.equal(audited?.trust, "granted")
+    assert.equal(audited?.grant, granted.id, "granted by the grant the call carried")
+    assert.equal(prompts.length, asked + 1, "not asked again")
+  }
+
+  // ── A revocation signed by a key since rotated out: a device that was offline through both still honours it, and
+  // refuses one that key signs after its rotation.
+  {
+    const away = new Account()
+    const folder = join(root, "rotating")
+    const oldKey = await legacyKey(folder, "rotating")
+    away.keys.push(await signKeyEntry({ env: ENV, account: ACCOUNT, seq: 0, prev: "", op: "genesis", key: { id: oldKey.id, spki: oldKey.spki, device: "rotating", name: "Rotating Mac", posture: "file" }, at: clock }, oldKey))
+    // The offline device's key, listed by the other's old key, and a grant it gave.
+    const laptopFolder = join(root, "laptop")
+    const laptopKey = await new DeviceKeys({ userRoot: laptopFolder }).key("laptop")
+    const laptopRecord = { id: laptopKey.id, spki: laptopKey.spki, device: "laptop", name: "Laptop", posture: laptopKey.posture, mldsa: { spki: laptopKey.mldsa!.spki, posture: laptopKey.mldsa!.posture } }
+    away.keys.push(await signKeyEntry({ env: ENV, account: ACCOUNT, seq: 1, prev: await keyEntryHash(away.keys[0]!), op: "add", key: laptopRecord, at: clock }, oldKey, laptopKey))
+    const given = async (thread: string) => signGrant({ id: randomUUID(), env: ENV, account: ACCOUNT, device: "laptop", scope: { kind: "thread", thread, label: thread }, caps: ["run"], at: clock, expires: clock + THREAD_GRANT_MOST_MS }, laptopKey)
+    const revokedGrant = await given("t-revoked")
+    const laterGrant = await given("t-later")
+    away.grants.push(revokedGrant, laterGrant)
+    writeFileSync(join(laptopFolder, "devices", "trust.json"), JSON.stringify({ issued: [revokedGrant, laterGrant] }))
+    // The other device revokes one with its P-256 key, then moves to a hybrid key.
+    const revoke = await signRevoke({ id: randomUUID(), env: ENV, account: ACCOUNT, device: "laptop", grant: revokedGrant.id, at: clock }, oldKey)
+    assert.equal((await away.post("rotating", DEVICE_TRUST_REVOKES_PATH, revoke, "POST")).ok, true)
+    clock += 1_000
+    const rotating = device("rotating", "Rotating Mac", away)
+    await rotating.trust.refresh()
+    assert.equal(away.keys.at(-1)?.op, "rotate", "rotated to a hybrid key")
+    // The old key, rotated out, signs a revocation after: the account (a stand-in that keeps whatever it's given) has it.
+    clock += 1_000
+    away.revokes.push(await signRevoke({ id: randomUUID(), env: ENV, account: ACCOUNT, device: "laptop", grant: laterGrant.id, at: clock }, oldKey))
+    // The laptop comes back online and reads it all.
+    const laptop = device("laptop", "Laptop", away)
+    await laptop.trust.refresh()
+    const refused = (await laptop.trust.view()).refused
+    assert.ok(refused.some((each) => each.key === "thread:t-revoked" && each.why === "revoked"), `the earlier revocation honoured: ${JSON.stringify(refused)}`)
+    assert.equal(refused.some((each) => each.key === "thread:t-later"), false, "one signed by the retired key after its rotation isn't")
+  }
+
+  // ── A trusted device asked to rotate while it answers a pairing waits until the pairing ends, and the pairing goes
+  // through with the code both devices show.
+  {
+    const desk = new Account()
+    const folder = join(root, "answering")
+    const oldKey = await legacyKey(folder, "answering")
+    desk.keys.push(await signKeyEntry({ env: ENV, account: ACCOUNT, seq: 0, prev: "", op: "genesis", key: { id: oldKey.id, spki: oldKey.spki, device: "answering", name: "Answering Mac", posture: "file" }, at: clock }, oldKey))
+    const trusted = device("answering", "Answering Mac", desk)
+    // A cloud from before hybrid keys refuses its rotation now: it's asked again an hour on.
+    desk.beforeHybrid = true
+    await trusted.trust.refresh()
+    assert.equal(desk.keys.length, 1)
+    desk.beforeHybrid = false
+    clock += 3_600_000 - 60_000
+    const joining = device("joining", "Joining box", desk)
+    await joining.trust.refresh()
+    assert.equal((await joining.trust.act({ kind: "pair-start" })).error, undefined)
+    await trusted.trust.refresh()
+    const pairing = (await trusted.trust.view()).pairings.find((each) => each.role === "trusted")
+    assert.ok(pairing)
+    assert.equal((await trusted.trust.act({ kind: "pair-answer", pairing: pairing.id })).error, undefined)
+    // Past the hour while it answers: the rotation is due, and waits.
+    clock += 120_000
+    await trusted.trust.refresh()
+    await joining.trust.refresh()
+    assert.equal(desk.keys.length, 1, "no rotation while answering")
+    assert.equal((await trusted.trust.view()).key?.id, oldKey.id)
+    const shown = (await joining.trust.view()).pairings.find((each) => each.role === "joining")
+    assert.ok(shown?.role === "joining" && shown.code, "the joining device shows its code")
+    assert.equal((await trusted.trust.act({ kind: "pair-confirm", pairing: pairing.id, code: shown.code })).error, undefined)
+    await joining.trust.refresh()
+    assert.equal((await joining.trust.view()).key?.listed, true, "joined")
+    // The pairing over, the rotation it waited for goes on.
+    await trusted.trust.refresh()
+    assert.equal(desk.keys.at(-1)?.op, "rotate")
+    assert.ok((await trusted.trust.view()).key?.quantum, "hybrid now")
+    assert.equal((await readKeyList(desk.keys, { env: ENV, account: ACCOUNT })).ok, true)
   }
 
   // ── A Mac's key in the Secure Enclave, where this checkout built the helper: both halves there from macOS 26, the

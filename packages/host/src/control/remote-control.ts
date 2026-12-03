@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { z } from "zod"
 import { DEVICE_TRANSFER_BATCH_BYTES } from "@mako/protocol/device-control"
-import { callDigest, capabilityOf, carriedAuth, DeviceCallAuthSchema, type CarriedAuth } from "@mako/protocol/device-trust"
+import { callDigest, capabilityOf, DeviceCallAuthSchema, type CarriedAuth } from "@mako/protocol/device-trust"
 import { deviceFamily, deviceHealth } from "../contracts/account-devices.js"
 import { ACCESS_TIER_NAMES, type AccessTier } from "../contracts/access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
@@ -224,12 +224,11 @@ export class RemoteControlHost {
       throw new Error(refused)
     }
     if (this.#parts.trust) {
-      const auth = carriedAuth(caller)
       trusted = await this.#parts.trust.check({
         via,
         thread: caller.thread,
         label: caller.label,
-        ...(auth && { auth }),
+        carried: { ...(caller.auth && { auth: caller.auth }), ...(caller.hybrid && { hybrid: caller.hybrid }) },
         action,
         needs: capabilityOf(action, command),
         digest: () => remoteCallDigest(caller, command),
