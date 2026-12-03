@@ -1,6 +1,7 @@
 import { useExit } from "@/components/ui/exit-motion"
 import { useHarnessIdentity } from "@/lib/harness-label"
-import { useApex } from "@/state/apexes"
+import { useIsMadeApex } from "@/state/apexes"
+import { useLeadsFins } from "@/state/fin-pips"
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { ChevronDownIcon, GitBranchIcon, HourglassIcon, SquareIcon } from "lucide-react"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
@@ -15,7 +16,7 @@ import { backgroundWork, backgroundWorkText } from "@mako/host/contracts/backgro
 import { isActiveNativeAgent, isProviderWork, type NativeWork } from "@mako/host/contracts/native-agents"
 import { rollup, rollupChip, rollupLabel, rosterChildren } from "@mako/host/contracts/children"
 import { ApexOverview, OverviewHeading, OverviewMore } from "@/components/inspector/apex-overview"
-import { foldKey, OVERVIEW_SHOWN, overviewChildren, toggleOverviewFold, toggleOverviewOpened, useOverviewFolds } from "@/state/apex-overview"
+import { foldKey, OVERVIEW_SHOWN, toggleOverviewFold, toggleOverviewOpened, useOverviewFolds } from "@/state/apex-overview"
 import { apexConversation, openFinInApex, threadRollup, useApexView } from "@/state/apex-fins"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { harnessLabel } from "@/components/rail/harness-meta"
@@ -135,9 +136,10 @@ export function ConversationAgents({
   const roster = useRailAcp((state) => liveConversation(state, conversation)?.nativeAgents)
   const provider = useRailAcp((state) => liveConversation(state, conversation)?.harness)
   const thread = useRailAcp((state) => liveConversation(state, conversation)?.threadId)
-  // Its Thread's Fins, as the newest of its conversations holds them: an older Session hears only how they stand.
-  const leads = useRailAcp((state) => overviewChildren(state, thread, conversation).length > 0)
-  const apex = useApex(thread) !== undefined || leads
+  // An Apex, or a Thread with Fins (as the newest of its conversations holds them), opens on the Overview.
+  const made = useIsMadeApex(thread)
+  const leads = useLeadsFins(thread)
+  const apex = made || leads
   const apexTitle = useApexName(conversation, thread)
   // Stable, so a batch moving one Fin repaints that Fin's row alone.
   const openChild = useCallback(

@@ -53,7 +53,7 @@ function questionOf(item: InboxAsk): string {
   return item.kind === "fin" ? item.ask.question : item.question
 }
 
-/** Where the ask stands, after its Thread's title: the Apex, then the harness. */
+/** Where the ask stands, after its Thread's title: the Thread that started it, then the harness. */
 function contextOf(item: InboxAsk): string {
   const apex = item.kind === "fin" || item.kind === "approval" ? item.apex?.title : undefined
   return [apex, item.harness ? harnessLabel(item.harness) : undefined].filter(Boolean).join(" · ")

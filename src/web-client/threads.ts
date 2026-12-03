@@ -254,7 +254,7 @@ export function foldThreads(list: Pick<AccountListState, "rows" | "devices" | "q
   for (const thread of folded) {
     const apex = thread.sessions.find((session) => session.summary.parent)?.summary.parent?.thread
     if (apex === undefined || apex === thread.id) threads.push(thread)
-    else placed.push({ ...thread, apex: { thread: apex, title: titles.get(apex) ?? "its Apex" } })
+    else placed.push({ ...thread, apex: { thread: apex, title: titles.get(apex) ?? "the Thread that started it" } })
   }
   const archived = list.archived.flatMap((entry) => {
     const sessions = entry.sessions.map((row) => sessionOf(row, list))

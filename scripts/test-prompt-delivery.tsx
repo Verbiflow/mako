@@ -643,7 +643,7 @@ console.log("PASS: explicit access refusal is immediate; exhausted ambiguous aut
 {
   // Up next names a queued message that isn't the person's by who wrote it, in a line, never as raw headers.
   assert.equal(queuedNotThePerson(`${APEX_NOTE_PREFIX}fin:readme (“README overview”) joined your Shiver. The person moved it in with its history. Read it with agents_read.`), "README overview joined the Shiver")
-  assert.equal(queuedNotThePerson(`${fromAgent(YOUR_APEX)}\nCheck the schema first.\nThen the docs.`), "From the Apex: Check the schema first.")
+  assert.equal(queuedNotThePerson(`${fromAgent(YOUR_APEX)}\nCheck the schema first.\nThen the docs.`), "From the Thread that started it: Check the schema first.")
   assert.equal(queuedNotThePerson(`${fromAgent("schema")}\n\nDone with the migration.`), "From schema: Done with the migration.")
   assert.match(queuedNotThePerson(`${FROM_AGENTS}\n1 finished:\n  • "schema" (Codex) done:\n    Done: the schema checked.`) ?? "", /^From the Fins: 1 finished$/)
   assert.equal(queuedNotThePerson("Fix the flaky test please"), undefined, "the person's own words stay theirs")

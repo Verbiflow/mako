@@ -6,16 +6,16 @@ import { WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
 import { useThreadMarks } from "@/state/thread-marks"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { attentionLine } from "@mako/host/contracts/notifications"
-import { useIsApex } from "@/state/fin-pips"
 import { useTabDrag } from "@/state/tab-drag"
 import { useApexWorkedAt } from "@/state/apex-belonging"
 import { ApexAsks } from "@/components/rail/apex-asks"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { ApexesOpen } from "@/components/rail/apexes-open"
-import { ApexFold, ApexLine, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
+import { ApexFold, ApexLine, FoldChevron, ROW_ACTIONS, ROW_SURFACE, RowEnd, TWO_LINE_ACTIONS } from "@/components/rail/thread-row"
 import { purposeWords, titleTone } from "@/lib/rail-marks"
-import { useApexFins, useShownApexAsk } from "@/state/fin-pips"
+import { useApexFins, useLeadsFins, useShownApexAsk } from "@/state/fin-pips"
+import { useIsMadeApex } from "@/state/apexes"
 import { archivedLive, nativeThreadTarget, useThreadArchives, type ThreadTarget } from "@/state/thread-lifecycle"
 import { copyAge, formatRelative, workspaceName } from "@/lib/format"
 import {
@@ -77,15 +77,18 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   // Lit by the same rule as `ThreadRow`: a thread open in the viewer is the
   // selection; otherwise the live conversation on screen is.
   const draftOpen = useThreadGroups((state) => state.open !== null && state.open === thread)
-  const apex = useIsApex(thread)
+  const madeApex = useIsMadeApex(thread)
+  const leads = useLeadsFins(thread)
+  // Fins hang under an Apex and under any Thread that leads them; the avatar, the drop and the drag are an Apex's alone.
+  const withFins = madeApex || leads
   // An Apex here takes a Thread dragged onto it (Move into Apex), softly lit while one is over it.
-  const dropping = useTabDrag((state) => Boolean(apex && thread && state.zone && "apex" in state.zone && state.zone.apex === thread))
+  const dropping = useTabDrag((state) => Boolean(madeApex && thread && state.zone && "apex" in state.zone && state.zone.apex === thread))
   const allOpen = use(ApexesOpen)
-  const shownFins = useApexFins(thread, apex)
-  const fins = allOpen && apex ? { ...shownFins, open: true } : shownFins
-  // An Apex's row says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
-  const workedAt = useApexWorkedAt(apex ? thread : undefined, presence.promptedAt)
-  const rowAt = apex && workedAt !== undefined ? workedAt : presence.movedAt
+  const shownFins = useApexFins(thread, withFins)
+  const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
+  // A row with Fins says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
+  const workedAt = useApexWorkedAt(withFins ? thread : undefined, presence.promptedAt)
+  const rowAt = withFins && workedAt !== undefined ? workedAt : presence.movedAt
   const work = useThreadMarks((state) => (thread ? state.byThread[thread]?.status : undefined)) ?? null
   const markedUnread = useThreadMarks((state) => (thread ? state.byThread[thread]?.unreadAt != null : false))
   const viewedMember = useThreads((state) => {
@@ -165,11 +168,13 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   }
   const markLabel = otherSession ? threadStatusLabel(status, markHarness) : label
   const projectName = threadFolderKey(presence) ? workspaceName(presence.workspace ?? presence.cwd) : "tmp"
-  // An Apex is two lines wherever it isn't under its project's header: its name, then its project and its Fins.
-  const apexProject = useApexProject(apex ? presence : undefined)
+  const projectMark = <ProjectAvatar name={projectName} folder={presence.workspace ?? presence.cwd} className="size-3.5" />
+  // A row with Fins is two lines wherever it isn't under its project's header: its name, then (an Apex's project and)
+  // where its Fins stand.
+  const apexProject = useApexProject(madeApex ? presence : undefined)
   const density = usePrefs((prefs) => prefs.railDensity)
-  const twoLines = Boolean(apex && thread && (detailed || !indent) && density === "detailed")
-  const ask = useShownApexAsk(thread, apex, status.kind === "working")
+  const twoLines = Boolean(withFins && thread && (detailed || !indent) && density === "detailed")
+  const ask = useShownApexAsk(thread, withFins, status.kind === "working")
   const asked = Boolean(ask && !twoLines)
   // One working mark: the Apex's own turn and its Fins at work share its dot's ring, and its words say which.
   const mark = apexMark(!otherSession && presence.status === "starting" ? "starting" : unreadMark ? "unread" : asked ? "needs" : threadMarkState(status), asked && ask ? `A Fin needs you: ${ask.text}` : markLabel, fins.counts, waitingCount(status))
@@ -223,30 +228,31 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         data-picked={picked || undefined}
         aria-selected={picked || undefined}
         aria-current={lit || undefined}
-        onPointerDown={apex && thread ? (event) => pressApex(event, { thread, title, project: apexProject }) : undefined}
+        onPointerDown={madeApex && thread ? (event) => pressApex(event, { thread, title, project: apexProject }) : undefined}
         onClick={(event) => {
           if (pickByClick(pickRow, event, railThreadRowKeys)) return
           clearPicked()
           open()
         }}
-        data-apex-row={apex || undefined}
-        data-apex-drop={apex && thread && !presence.elsewhere ? thread : undefined}
+        data-apex-row={withFins || undefined}
+        data-made-apex={madeApex || undefined}
+        data-apex-drop={madeApex && thread && !presence.elsewhere ? thread : undefined}
         data-apex-dropping={dropping || undefined}
-        data-apex-open={apex ? fins.open : undefined}
+        data-apex-open={withFins ? fins.open : undefined}
         data-fin-counts={fins.label}
         data-thread-purpose={setup ? "setup" : undefined}
         data-work-status={work ?? undefined}
         data-marked-unread={unreadMark || undefined}
         data-row-detailed={twoLines || undefined}
-        className={cn("pressable", ROW_SURFACE, twoLines && "h-11 gap-2.5", !(apex && thread) && indent && "pl-2.5", dropping && "bg-fill-selected hover:bg-fill-selected")}
+        className={cn("pressable", ROW_SURFACE, twoLines && "h-11 gap-2.5", !(withFins && thread) && indent && "pl-2.5", dropping && "bg-fill-selected hover:bg-fill-selected")}
       >
-        {apex && thread ? (
+        {withFins && thread ? (
           <ApexFold thread={thread} open={fins.open} label={markLabel}>
-            <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} />
+            {madeApex ? <ApexAvatar project={apexProject} size={twoLines ? 22 : 16} /> : !indent ? <span data-row-project className="flex opacity-85">{projectMark}</span> : <FoldChevron open={fins.open} />}
           </ApexFold>
         ) : !indent ? (
           <span data-row-project className="flex size-[18px] shrink-0 items-center justify-center opacity-85">
-            <ProjectAvatar name={projectName} folder={presence.workspace ?? presence.cwd} className="size-3.5" />
+            {projectMark}
           </span>
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col">
@@ -270,7 +276,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         </span>
       </div>
     </ThreadContextMenu>
-    {apex ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
+    {withFins ? <ApexAsks apex={thread} apexTitle={title} open={fins.open} /> : null}
     </>
   )
 })

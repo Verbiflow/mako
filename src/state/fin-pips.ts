@@ -1,5 +1,4 @@
 import { finsWord } from "@mako/host/contracts/agents"
-import { useApexes } from "@/state/apexes"
 import { childGroup, childLine, childStateOf, openAsk, rollupLabel, rollupLine, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { threadAsking, threadRollup } from "@/state/fin-rollup"
@@ -37,12 +36,12 @@ export function apexPips(state: AcpState, thread: string | undefined): Pips {
   return pipsOf(threadChildren(state, thread), threadRollup(state, thread))
 }
 
-/** Whether a Thread leads Fins: what turns its row into two lines. True or false until its first Fin starts or its last goes. */
-export function useIsApex(thread: string | undefined): boolean {
-  const leads = useRailAcp((state) => threadRollup(state, thread).total > 0)
-  // A deliberate Apex is one before its first Fin, too.
-  const made = useApexes((state) => (thread ? state.byThread[thread] !== undefined : false))
-  return leads || made
+/**
+ * Whether a Thread leads Fins: any it started or took, ended ones too. Its row hangs them under it, whether or not the
+ * person made it an Apex (`useIsMadeApex`).
+ */
+export function useLeadsFins(thread: string | undefined): boolean {
+  return useRailAcp((state) => threadRollup(state, thread).total > 0)
 }
 
 function sameEntries(left: readonly NativeAgent[], right: readonly NativeAgent[]): boolean {

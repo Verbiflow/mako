@@ -12,7 +12,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * over the Apex's row lights that row softly (`--fill-selected`, no border), Esc puts it back with nothing moved, and
  * dropped it asks the host to move it in; one that only lowers its access goes in without a question, and the toast
  * says it. Dragging the Apex's own row lights nothing. Right-click on a Fin under the Apex offers Remove from it, which
- * asks the host to take it out and offers Undo.
+ * asks the host to take it out and offers Undo. Back to a Thread moves the Apex's row from the Apexes into the Threads,
+ * its avatar gone and its Fins still under it, and its menu then offers Make this an Apex.
  * Screenshots land in the scratch folder, and in `--shots <folder>` too when given. `--url <base>` uses a running Vite
  * server instead of starting one.
  */
@@ -192,7 +193,42 @@ async function check() {
   assert.ok(await evaluate(`[...document.querySelectorAll('[data-sonner-toast]')].some((toast) => /Removed from/.test(toast.innerText) && [...toast.querySelectorAll('button')].some((button) => button.innerText === 'Undo'))`), "with Undo")
   await capture("fin-removed.png")
 
+  // Back to a Thread: the row leaves the Apexes for the Threads, its avatar gone and its Fins still under it. Only a
+  // made Apex is one; a Thread that leads Fins is a Thread, offered Make this an Apex.
+  const placed = () => evaluate(`(() => {
+    const row = document.querySelector('.thread-jump-scope [data-thread-row][data-thread-id="${apex}"]')
+    const threads = document.querySelector('.thread-jump-scope [data-rail-section="threads"]')
+    return { inThreads: Boolean(row && threads && threads.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING), avatar: Boolean(row?.querySelector('[data-apex-avatar]')), made: row?.hasAttribute('data-made-apex') ?? false, drop: row?.hasAttribute('data-apex-drop') ?? false, fins: row?.dataset.finCounts ?? '', fold: Boolean(row?.querySelector('[data-apex-fold]')), twoLines: row?.hasAttribute('data-row-detailed') ?? false, empty: Boolean(document.querySelector('.thread-jump-scope [data-new-apex-row]')) }
+  })()`)
+  assert.deepEqual({ ...(await placed()), fins: "" }, { inThreads: false, avatar: true, made: true, drop: true, fins: "", fold: true, twoLines: true, empty: false }, "a made Apex stands in the Apexes with its avatar")
+  const menuAt = async (selector) => {
+    const spot = await point(selector)
+    await mouse("mouseMoved", spot)
+    await mouse("mousePressed", spot, { button: "right", buttons: 2, clickCount: 1 })
+    await mouse("mouseReleased", spot, { button: "right", clickCount: 1 })
+  }
+  const choose = async (selector) => {
+    const spot = await point(selector)
+    await mouse("mouseMoved", spot)
+    await mouse("mousePressed", spot, { button: "left", buttons: 1, clickCount: 1 })
+    await mouse("mouseReleased", spot, { button: "left", clickCount: 1 })
+  }
+  await key("Escape", "Escape", 27)
+  await menuAt(`.thread-jump-scope [data-thread-row][data-thread-id="${apex}"] [data-row-title]`)
+  await until(`Boolean(document.querySelector('[data-thread-action="demote-apex"]'))`, "Back to a Thread in the Apex's menu")
+  await choose('[data-thread-action="demote-apex"]')
+  await until(`Boolean(document.querySelector('[data-confirm-action]'))`, "Back to a Thread asks first")
+  await choose("[data-confirm-action]")
+  await until(`(() => { const row = document.querySelector('.thread-jump-scope [data-thread-row][data-thread-id="${apex}"]'); return Boolean(row) && !row.hasAttribute('data-made-apex') })()`, "the row a Thread again")
+  const back = await placed()
+  assert.deepEqual({ ...back, fins: "" }, { inThreads: true, avatar: false, made: false, drop: false, fins: "", fold: true, twoLines: true, empty: true }, `back among the Threads, its Fins' fold and two lines, no avatar, no drop target: ${JSON.stringify(back)}`)
+  assert.match(back.fins, /Fin/, "its Fins still counted on its row")
+  await capture("demoted-to-thread.png")
+  await menuAt(`.thread-jump-scope [data-thread-row][data-thread-id="${apex}"] [data-row-title]`)
+  await until(`Boolean(document.querySelector('[data-thread-action="promote-apex"]'))`, "a Thread with Fins offered Make this an Apex")
+  await key("Escape", "Escape", 27)
+
   guard.done()
-  console.log("Apex adopt: drag lights softly, Esc moves nothing, a drop moves in, Remove from Apex from a Fin's menu: ok")
+  console.log("Apex adopt: drag lights softly, Esc moves nothing, a drop moves in, Remove from Apex from a Fin's menu, Back to a Thread moves the row: ok")
   app.exit(0)
 }

@@ -1571,8 +1571,8 @@ terminal's session linked by the person, which `releaseEdge` lets go again), Und
 An Apex says when it was last worked (`apexWorkedAt`: the person's last message to it or a Fin of it starting, never a
 Fin's report waking it; now while a Fin works), on its row on every rail and, once it's been quiet a day, in its
 Overview, which also says "Latest work on this is in <Thread>" for a Thread the router places under it that was worked
-since (`mako:apex-elsewhere`, a few judged a look), with Open and File it here. The phone's Apexes count the ones that
-lead Fins too. The browser and the phone ask the Thread's own Mac (`BELONGING_CALLS`, through the gateway).
+since (`mako:apex-elsewhere`, a few judged a look), with Open and File it here. The phone's Apexes are the ones the
+person made, as the desk's are. The browser and the phone ask the Thread's own Mac (`BELONGING_CALLS`, through the gateway).
 `test-apex-belonging.ts` (in `test:apexes`) holds it; `?mock&app=apex&apexes=none&apex=quiet` and
 `scripts/phone-apex.html?apex=quiet` draw it.
 
@@ -4934,7 +4934,13 @@ project dragged. A project that would draw its header and nothing under it waits
 are all pinned or folded as Done. The window's own project, a pinned one, one with something working, waiting or
 unread, and one the person placed by hand stay listed; a search or a filter lists whatever it found.
 
-An Apex is a captain (Capy's pattern): its avatar is round, in its project's hue (the hue that project's own icon
+Only an Apex the person made (a profile, `useIsMadeApex`) stands in the rail's Apexes, on every surface: the desk, the
+laptop's browser, the phone's glance and its lists. A Thread that leads Fins (`useLeadsFins`) stays a Thread, among
+the Threads or under its project, with the same fold, elbows, asks and Fins count, no avatar, no drop and no Apex
+order, and its menu and Overview offer Make this an Apex; Back to a Thread moves the row back. One the person filed in
+an Apexes folder stays there as a Thread's row (no tile, no drag). Person-facing words name what a Fin reports to as
+"the Thread that started it" (or its title), never as an Apex. An Apex is a captain (Capy's pattern): its avatar is
+round, in its project's hue (the hue that project's own icon
 wears; a chat's Apex is neutral) with the Apex's mark on it, turning into the fold's chevron under the pointer; its
 Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the default) none hang;
 open (`prefs.openApexes`, its own per Apex: the chevron, Show Fins / Hide Fins, or ←/→ on the row) its open Fins do,
@@ -4949,9 +4955,9 @@ its name with its time, then its project's own square icon and name and, while a
 work, that ask in the attention hue, else where its Fins stand (`ApexLine`); on one line an asking Apex's dot takes
 the attention hue. The phone's flat lists name the project beside the title. Opening an Apex opens its conversation
 and leaves the rail as it was: its Fins open as tabs beside it, from its hung rows, its Overview or the composer's
-chip. The header's view menu: Group by (Apexes & Threads, Apexes with Fins, By project), Density (Detailed, Compact),
+chip. The header's view menu: Group by (Apexes & Threads, Show Fins, By project), Density (Detailed, Compact),
 then Recent and Archived; each its glyph, the one in use lit and checked, ⌥1–4 the four views in that order. The `⋯`
-and the filter repeat none of them. In Apexes & Threads and Apexes with Fins, a pinned Apex (Pin in its row's menu)
+and the filter repeat none of them. In Apexes & Threads and Show Fins (every row's Fins open), a pinned Apex (Pin in its row's menu)
 leaves the list for a grid of tiles at the section's top (`ApexTile`: its avatar at 34 px, its name under it, its
 row's dot in the corner giving way to its menu under the pointer; three to a row at the rail's width, ⌘1–9 counting
 them first), and opens as its row does. The Apexes header's `⋯` makes folders (`apex-section.tsx`) in a project's row
