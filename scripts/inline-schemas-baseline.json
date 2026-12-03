@@ -171,7 +171,6 @@
   "scripts/prove-sync-order.ts": 2,
   "scripts/prove-turn-on.ts": 1,
   "scripts/record-attachments.ts": 2,
-  "scripts/scratch-harness-home.ts": 1,
   "scripts/scripted-model.ts": 1,
   "scripts/test-account-profiles.ts": 2,
   "scripts/test-account-threads.ts": 1,
