@@ -4223,7 +4223,10 @@ export function installMockBridge() {
       const refused = cloudOpenRefusal(path)
       if (refused) throw new Error(refused)
     },
-    revealPath: async () => {},
+    revealPath: async (path: string) => {
+      const refused = cloudOpenRefusal(path)
+      if (refused) throw new Error(refused)
+    },
     copy: async () => {},
     // `?notifications=blocked` or `=granted`: what macOS answers for banners; else this desk has none.
     notify: async () => (MOCK_NOTIFICATIONS === "granted" ? { delivered: true } : { delivered: false, reason: MOCK_NOTIFICATIONS === "blocked" ? "denied" : "unsupported" }),

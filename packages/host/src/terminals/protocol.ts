@@ -88,6 +88,7 @@ const terminalSessionSchema = z.object({
   rows: integer,
   sequence: integer,
   exitCode: integer.optional(),
+  foreground: boundedText(256).optional(),
 })
 const terminalSnapshotSchema = z.object({
   session: terminalSessionSchema,
