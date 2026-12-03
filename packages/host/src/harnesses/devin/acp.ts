@@ -21,6 +21,7 @@ import { devinSideQuestions } from "./side-questions.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import { adapters } from "../heavy.js"
 import { DEVIN_LAYER } from "./layer.js"
+import { DEVIN_ROUTING_VERIFIED, DEVIN_SPAWNS } from "./routing.js"
 
 /**
  * The session's running bill as the meter counts it: credits, else ACUs, the
@@ -69,10 +70,10 @@ export function createDevinAcpSource(stores: NativeStores): ProviderAcpSource {
       submitRuns: (text) => /^\s*[/!]/.test(text),
     },
     clientCapabilities: { _meta: { "cognition.ai/subagentSupport": true } },
-    nativeRouting: { kind: "at-launch", via: "`subagents_enabled: false` in the copy of the person's `config.json` its launch's own config folder holds, which removes `run_subagent` and `read_subagent`; leaving out `cognition.ai/subagentSupport` doesn't.", verified: { version: "3000.11.234", how: "harness:native-tools records each mode as a lead without them on 3000.11.234 and 3000.10.23, and with them when the capability is left out (2026-11-01); test:native-routing-live: a lead's call was refused as unavailable, an ordinary Thread's child ran and was observed" } },
+    nativeRouting: { kind: "per-call", via: "The PreToolUse command hook the launch's copy of `config.json` appends refuses `run_subagent` before it runs, with words naming `agents_start` that the model reads as the call's result (`Tool rejected: …`). On a launch with Mako's hooks (one routing calls).", verified: DEVIN_ROUTING_VERIFIED, spawns: DEVIN_SPAWNS },
     layer: DEVIN_LAYER,
     modelRoutes: { kind: "absent", reason: "Devin runs its models through Devin's own service and takes no endpoint of the person's." },
-    accountContinuation: { kind: "new-session", reason: "A session runs on Devin's own service under the seat that started it; Mako hasn't seen one reopened under another seat, so another account starts a session of its own." },
+    accountContinuation: { kind: "resumes", via: "Every account's data folder links Devin's own `sessions.db` (only `credentials.toml` is its own), so `session/load` under another account opens the same session and its next turn sends the whole conversation, signed thinking included, on that account's key.", verified: "Devin 3000.16.11 against the scripted Windsurf server, 2026-12-03 (`scripts/prove-devin-account-switch.ts`): a session made on one account's key loaded under another's, and its next request carried the first account's turns and signed thinking on the second key alone. Devin's service accepting another seat's signed thinking isn't observable there; a refusal hands off with history." },
     agents: { kind: "observed", via: "`run_subagent` calls, whose usage arrives tagged with the subagent's ID.", child: devinChildUpdate, observe: input => new DevinAgents(input) },
     observeBackground: devinBackground,
     providerTurns: devinProviderTurns,
@@ -120,7 +121,7 @@ export function createDevinAcpSource(stores: NativeStores): ProviderAcpSource {
         // launch runs is what Mako stamps the session's records with, which a restore weighs (`restoreGate`).
         versionArgs: ["--version"],
         configureEnvironment: configureDevinEnvironment,
-        prepareMcp: (servers, env, holdsWrites) => prepareDevinMcp(servers, env, options.nativeSpawnsOff === true, options.routesCalls === true, holdsWrites === true),
+        prepareMcp: (servers, env, holdsWrites) => prepareDevinMcp(servers, env, options.routesCalls === true, holdsWrites === true),
         ...options.routesCalls === true && { holdsWrites: devinHoldsWrites },
         async prepareApprovals({ previous, publish }) {
           const { DevinApprovalObserver, readDevinApprovalDecisions } = await adapters.devinApprovals.load("devin approvals")

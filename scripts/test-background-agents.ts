@@ -2257,9 +2257,10 @@ async function finRules(): Promise<void> {
 }
 
 /**
- * A Fin never starts on a harness whose account is at its limit without saying so. Its Apex named no harness: it
- * starts on the person's next harness with room, and the answer and its row say why. Named, or with nowhere to go:
- * refused with the reset and the person's fallbacks. On the code before this, all five started on Claude and stopped.
+ * A Fin never starts on a harness whose account is at its limit without saying so: it starts where it was asked, named
+ * or not, and waits for the reset, its answer saying so and naming another account with room, which the person's click
+ * in its tree's notice takes it to. Mako moves nothing by itself. On the code before limits were heard, all five started
+ * on Claude and stopped.
  */
 async function limitedHarnesses(): Promise<void> {
   const until = Date.now() + 3 * 3_600_000
@@ -2278,18 +2279,16 @@ async function limitedHarnesses(): Promise<void> {
   try {
     const apex = await w.apex("claude", "full", { model: "claude-opus-5-5", options: { effort: "high" } })
     const brief = { objective: "Look" }
-    const moved = await w.agents.start(apex.caller, { brief, name: "moved", clientKey: "m", cwd: w.root })
-    assert.ok(!("refused" in moved), JSON.stringify(moved))
-    assert.equal(w.live.session(moved.conversation!)?.harness, "codex", "past Claude and Cursor, both at their limit, to the person's next harness with room (Grok has no catalog here)")
-    assert.deepEqual(moved.limited, { harness: "claude", until, instead: "ada-team@example.com" })
-    assert.match(moved.note ?? "", /^Claude is at its limit on ada@example\.com until \S.*, so it runs on Codex, the person's next harness\. ada-team@example\.com, another Claude account, has room: the person can switch to it in Settings › Agents & accounts\.$/)
-    await w.settle()
-    assert.match(w.agents.roster(apex.conversation)[0]?.runsOn?.note ?? "", /at its limit on ada@example\.com/, "its row says why it isn't on Claude")
+    // Mako picks no other account or harness by itself (`docs/multiple-accounts.md`): a Fin starts where it was asked and
+    // waits, its start saying so, and its tree's notice offers the person's click.
+    const held = await w.agents.start(apex.caller, { brief, name: "held", clientKey: "m", cwd: w.root })
+    assert.ok(!("refused" in held), JSON.stringify(held))
+    assert.equal(w.live.session(held.conversation!)?.harness, "claude", "where it was asked, at its limit or not")
+    assert.match(held.note ?? "", /^Claude is at its limit on ada@example\.com until \S.*, so this Fin waits for the reset before it runs\. ada-team@example\.com, another Claude account, has room: the person can move it there with one click in its tree's notice\.$/)
     const named = await w.agents.start(apex.caller, { brief, harness: "claude", name: "named", clientKey: "n", cwd: w.root })
-    assert.ok("refused" in named && named.refused === "limited", JSON.stringify(named))
-    assert.match(named.why, /Claude is at its limit on ada@example\.com until .*, so a Fin there would stop at once\. ada-team@example\.com, another Claude account, has room.*Leave harness and model out to start it on Codex, the person's next harness, or name another\. Or wait for the reset/)
+    assert.ok(!("refused" in named), "a start that named the harness waits too")
     const model = await w.agents.start(apex.caller, { brief, model: "opus 5.5", name: "model", clientKey: "o", cwd: w.root })
-    assert.ok("refused" in model && model.refused === "limited", "a model the Apex named is Claude's: it isn't moved to another harness's")
+    assert.ok(!("refused" in model), "and one that named a model")
     const fine = await w.agents.start(apex.caller, { brief, harness: "codex", name: "fine", clientKey: "f", cwd: w.root })
     assert.ok(!("refused" in fine) && fine.limited === undefined && !fine.note, "a harness with room starts as asked, saying nothing")
   } finally {
@@ -2304,8 +2303,8 @@ async function limitedHarnesses(): Promise<void> {
   })
   try {
     const apex = await nowhere.apex("claude", "full")
-    const refused = await nowhere.agents.start(apex.caller, { brief: { objective: "Look" }, name: "stuck", clientKey: "s", cwd: nowhere.root })
-    assert.ok("refused" in refused && refused.refused === "limited" && /No other harness here has room either/.test(refused.why), JSON.stringify(refused))
+    const waits = await nowhere.agents.start(apex.caller, { brief: { objective: "Look" }, name: "stuck", clientKey: "s", cwd: nowhere.root })
+    assert.ok(!("refused" in waits) && /waits for the reset before it runs\. The person can move it with one click/.test(waits.note ?? ""), JSON.stringify(waits))
   } finally {
     await nowhere.close()
   }

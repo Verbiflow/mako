@@ -28,7 +28,7 @@ import type { InstructionBlock, LayerCapabilities } from "../contracts/mako-laye
 import type { NativeRoutingCapability, RoutedThread } from "../contracts/native-routing.js"
 import type { CallThread } from "../contracts/native-calls.js"
 import type { ModelRouteAdapter } from "./model-routes.js"
-import type { AccountContinuation } from "../contracts/fin-fallback.js"
+import type { AccountContinuation } from "../contracts/several-accounts.js"
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
 import { LaunchEnvironmentCapabilitySchema, NativeIdentityCapabilitySchema, NativeExclusionCapabilitySchema, type LaunchEnvironmentCapability, type NativeIdentityCapability, type NativeExclusionCapability } from "../contracts/execution-context.js"
 import { NativePromptIdentityCapabilitySchema, type NativePromptIdentityCapability } from "../contracts/native-prompt-identity.js"
@@ -371,10 +371,9 @@ export interface ProviderStartOptions extends LiveStartOptions {
   /** Set on the agent process with `applyThreadEnvironment`, beside the control environment. */
   threadEnvironment?: ThreadEnvironment
   /**
-   * The Thread as native routing reads it now (`routeNativeSpawn`): read at
-   * launch for a switch the harness takes then, and at each spawn where the
-   * harness asks. Absent where the host serves no `agents_start`: every
-   * native spawn is the harness's own.
+   * Present where the host serves `agents_start`, so the harness's own spawns
+   * go to Mako (`nativeRouting` capability), and the Thread's role as Mako's
+   * instructions read it now. Absent: every native spawn is the harness's own.
    */
   nativeRouting?: () => RoutedThread
   /**
@@ -534,7 +533,7 @@ export interface ProviderLiveDriver extends ProviderCapability {
   steering: SteerCapability
   questions: QuestionCapability
   nativeAgents: NativeAgentsCapability
-  /** How a lead's native spawns go to Mako instead (`contracts/native-routing.ts`). */
+  /** How the harness's own spawns go to Mako instead, on every Thread with `agents_start` (`contracts/native-routing.ts`). */
   nativeRouting: NativeRoutingCapability
   /** How the harness takes the Mako layer (`contracts/mako-layer.ts`): its adapter's capabilities. Every installed harness declares it (`test-harness-definitions.ts`). */
   layer: LayerCapabilities
@@ -713,10 +712,11 @@ function declaredTexts(driver: ProviderLiveDriver): [string, string][] {
   if (steering.kind === "supported") texts.push(["steering's hearing", steering.hears])
   const continuation = driver.accountContinuation
   texts.push(["account continuation", continuation ? continuation.kind === "resumes" ? continuation.via : continuation.reason : ""])
+  if (continuation && continuation.kind !== "unsupported" && continuation.verified !== undefined) texts.push(["account continuation's evidence", continuation.verified])
   const { images, files } = driver.attachments ?? {}
   texts.push(["images", images ? text(images) : ""], ["files", files ? text(files) : ""])
   // A routing control is declared only once it was seen to work: on which build, and how.
-  if (nativeRouting.kind !== "words") texts.push(["native routing's version", nativeRouting.verified.version], ["native routing's check", nativeRouting.verified.how])
+  if (nativeRouting.kind !== "instructions") texts.push(["native routing's version", nativeRouting.verified.version], ["native routing's check", nativeRouting.verified.how])
   return texts
 }
 

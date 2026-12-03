@@ -10,13 +10,13 @@ export const CLAUDE_VERSIONS: HarnessVersions = {
   tested: "2.1.335",
   interchangeable: {
     from: "2.1.200",
-    through: "2.1.334",
-    how: "scripts/measure-cross-version.ts on 2026-12-02: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 2.1.334 into 2.1.200, 2.1.283 and 2.1.300, and 2.1.200 and 2.1.283 into 2.1.334: the transcript's lines read alike",
+    through: "2.1.335",
+    how: "scripts/measure-cross-version.ts on 2026-12-03: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 2.1.335 into 2.1.334 and 2.1.200, and 2.1.334 and 2.1.200 into 2.1.335; on 2026-12-02, 2.1.334 into 2.1.200, 2.1.283 and 2.1.300, and 2.1.200 and 2.1.283 into 2.1.334: the transcript's lines read alike",
   },
   bundled: { package: "@anthropic-ai/claude-agent-sdk", version: "0.3.335" },
   feed: { npm: "@anthropic-ai/claude-agent-sdk" },
   checked: {
     on: "2026-12-03",
-    how: "the Claude Code build @anthropic-ai/claude-agent-sdk 0.3.334 ships, which the vocabulary, native-tools/claude-2.1.334.json and the decode pairs name",
+    how: "the Claude Code build @anthropic-ai/claude-agent-sdk 0.3.335 ships, which the vocabulary, native-tools/claude-2.1.335.json and the decode pairs name",
   },
 }

@@ -38,7 +38,7 @@ import type { ArchivedThread, ListedSession, ReportedSession } from "@mako/proto
 import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
-import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, PinnedBuilds, pinnedBuildsRoot, warmPieces } from "./harnesses/index.js"
+import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, warmPieces } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
@@ -62,8 +62,8 @@ import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
-import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, callGateAnswer, CallNotes, heldAnswer, HookCall, namedHookAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
-import type { CloudSignIn, CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
+import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
+import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
 import { machineOffer, presentMachine, processMachine } from "./base/machine.js"
@@ -183,8 +183,11 @@ export interface Core {
   openControl(): Promise<Control>
   /** A window's call to control whose answer is known before control loads (`HostMethodsOptions.knownUnloaded`). */
   knownWithoutControl(channel: HostChannel, args: unknown[]): EncodedValue | undefined
-  /** On a cloud machine: the sign-ins its agent was given, written where each harness reads them. */
-  installCloudSignIns(signIns: readonly CloudSignIn[], place: CloudSignInPlace): Promise<CloudSignInInstall[]>
+  /**
+   * On a cloud machine: the sign-ins its agent was given, written where each harness reads them, and the accounts its
+   * Thread is pinned to as the agent was given them by name (`MachineAccounts`). `wanted` hears what those accounts are.
+   */
+  installCloudSignIns(signIns: readonly CloudSignIn[], place: CloudSignInPlace, accounts?: readonly CloudAccountSignIn[], wanted?: (accounts: CloudWantedAccount[]) => void): Promise<CloudSignInInstall[]>
   /** On a cloud machine: loads what every start loads, before its image's snapshot; answers what it loaded. */
   warm(): Promise<string[]>
   /** On a cloud machine: the folder its agent prepared, where every client's tabs open. */
@@ -428,9 +431,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const spent = spendWatch(
     (id) => late.conversations?.live.session(id)?.harness,
     (harness, throttle, later) => providerHost.accounts.usage.spent(harness, throttle, later),
-    (harness, refused) => void providerHost.accounts.limitOffer(harness, refused)
-      .then((offer) => { if (offer) emit({ type: "account-limit", offer }) })
-      .catch((error) => hostWarn("accounts", "limit offer failed", { harness, error: error instanceof Error ? error.message : String(error) })),
+    (harness, refused, end) => {
+      void providerHost.accounts.limitOffer(harness, refused)
+        .then((offer) => { if (offer) emit({ type: "account-limit", offer }) })
+        .catch((error) => hostWarn("accounts", "limit offer failed", { harness, error: error instanceof Error ? error.message : String(error) }))
+      // The account's cooldown, for every Thread on it: a refusal on its limit steps it, a turn that ran ends it.
+      const session = late.conversations?.live.session(end.conversation)
+      const launched = session?.executionContext?.account
+      if (launched?.kind === "configured") void noteTurnEnd(providerHost.accounts, harness, launched.name, session?.settings?.model, end)
+    },
     (event) => emit(event),
   )
   function emit(event: HostEvent, client?: string): void {
@@ -846,6 +855,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // while the app was closed), so the wake's work, the shared sign-ins' refresh first, runs before the harness starts;
   // then the sign-ins' own wait, once there are shared sign-ins to wait for.
   let signInsInStep: (() => Promise<void>) | undefined
+  // On a cloud machine, an account a launch is pinned to is the sign-in the machine was given by that name.
+  const machineAccounts = config.machineAgentFd === undefined ? undefined : new MachineAccounts()
+  if (machineAccounts) providerHost.accounts.onMachine(machineAccounts)
   providerHost.accounts.gateLaunches(async () => {
     wake.check()
     await signInsInStep?.()
@@ -1233,7 +1245,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // app. What follows the account comes from it; this device's own number of Fins and last-used models stay here.
   const finDefaults = new FinDefaultsStore(join(environment.userRoot, "fin-defaults.json"), preferences)
   finDefaults.offerFromFile()
-  preferenceListeners.add(() => finDefaults.mirror())
+  // Mako never moves work on at a limit by itself: what an older build left saying it should reads ask, here and there.
+  finDefaults.retireContinue()
+  preferenceListeners.add(() => { finDefaults.retireContinue(); finDefaults.mirror() })
   finDefaults.mirror()
   // How many Fins this device runs at once: from its hardware and what a Fin costs here, unless the person sets a number.
   const finCapacity = new FinCapacity({
@@ -1692,6 +1706,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   trace("conversations opened")
   late.conversations = opened
+  // An account's limit has room again (a reading shows it, or a turn ran on it): what waits on it goes now, not at its reset.
+  providerHost.accounts.cooldowns.onRoom((harness, account, model) => opened.live.roomBack(harness, account, model))
   // Mako's bot as the account's gateway names it, which agents' commits credit (`commit-attribution.ts`); a Mac signed
   // out, or a gateway that can't say, keeps the one the host knows.
   void late.cloud?.githubAuthorship?.().then((read) => { if (read?.bot) opened.commitAttribution.identify(read.bot) }, () => undefined)
@@ -2579,12 +2595,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const cwd = live.session(conversationId)?.cwd
     if (!cwd) return event === "hook" ? undefined : {}
     const thread = callThreadOf(threads.store ?? undefined, conversationId, cwd, workspaces.environments?.launchedWith(conversationId), buildSlots.reading(), late.conversations?.agents?.startRetries(conversationId))
-    // A hook that names its event (agy's): its calls routed and held as below, a note for the model's next request, and
-    // a Fin's turn about to end with no report sent back once to make one.
-    if (event === "hook") return namedHookAnswer(body, { thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), routing: () => ({ role: late.conversations?.agents?.isApex(conversationId) ? "apex" : "thread" }) })
-    const call = HookCall.safeParse(body).data
+    // The harness's tools that start agents, where it decides each call: refused on this Thread, whatever its role.
+    const harness = live.session(conversationId)?.harness
+    const declared = harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)?.nativeRouting
+    const spawns = declared?.kind === "per-call" ? declared.spawns : undefined
     // A call that goes and may write waits for its turn's checkpoint to hold the workspace, where the turn holds writes.
-    return heldAnswer(writeHolds, event, call, callGateAnswer(event, call, thread, conversationId, callNotes), binding)
+    // A hook that names its event (agy's) also gets a note for the model's next request, and a Fin's turn about to end
+    // with no report is sent back once to make one.
+    return conversationGateAnswer(event, body, { thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), ...spawns && { spawns } })
   }, (conversationId, steps) => emit({ type: "tool-steps", conversationId, steps }))
   trace("conversation tools ready")
   /**
@@ -3306,8 +3324,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await tools.mcp.discover(homedir()).catch(() => undefined)
       return [...loaded, "harness versions", "MCP servers"]
     },
-    installCloudSignIns: async (signIns, place) => {
-      const installed = await installCloudSignIns(providerHost.accountCapabilities, signIns, place)
+    installCloudSignIns: async (signIns, place, accounts, wanted) => {
+      if (wanted) machineAccounts?.connect(wanted)
+      const placed = machineAccounts ? machineAccounts.given(signIns, accounts) : signIns
+      const installed = await installCloudSignIns(providerHost.accountCapabilities, placed, place)
+      machineAccounts?.installed(installed)
       machineSignIns = installed
       // What each harness can run as just changed: Settings and new Threads read it again, once no start is waiting.
       // A start reads its own harness's profile under its new sign-in itself. On a machine, sign-ins come as it

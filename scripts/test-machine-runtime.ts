@@ -128,7 +128,7 @@ function machineAgent(options: { dataRoot: string; now?: () => number; work?: ()
   const refreshed: string[] = []
   const prefetched: string[] = []
   const signedIn: string[] = []
-  const installs: Array<{ harnesses: string[]; secrets: string }> = []
+  const installs: Array<{ harnesses: string[]; secrets: string; accounts?: string[] }> = []
   const links: Array<MachineGatewayLink | null> = []
   const carried: string[][] = []
   const runtime = new MachineRuntime({
@@ -175,8 +175,10 @@ function machineAgent(options: { dataRoot: string; now?: () => number; work?: ()
     ...options.saves && { saves: options.saves },
     ...options.artifacts && { artifacts: options.artifacts },
     carriedFiles: (files) => void carried.push(files.flatMap((file) => file.names)),
-    installSignIns: async (signIns, secrets) => {
-      installs.push({ harnesses: signIns.map((signIn) => signIn.harness), secrets })
+    installSignIns: async (signIns, secrets, accounts, wanted) => {
+      installs.push({ harnesses: signIns.map((signIn) => signIn.harness), secrets, ...(accounts && { accounts: accounts.map((one) => `${one.harness}:${one.account}:${"missing" in one ? "missing" : "given"}`) }) })
+      // As the host does once a launch is pinned to an account: it asks the agent for that account's sign-in.
+      if (accounts?.some((one) => "missing" in one)) wanted([{ harness: "claude", account: "work" }])
       await new Promise((resolve) => setTimeout(resolve, 20))
       return signIns.map((signIn) =>
         signIn.harness === "grok"
@@ -699,6 +701,13 @@ test("the sign-ins the agent gives are installed one set at a time, the newest l
   agent.tellRaw(JSON.stringify({ type: "sign-ins", secrets: "relative", signIns: [] }))
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.equal(agent.installs.length, 2, "a folder that isn't absolute is refused")
+
+  // Protocol 14: the accounts the Thread is pinned to come beside the set, and the host asks for them by name.
+  assert.ok(agent.messages.some((message) => message.type === "hello" && message.protocol >= 14))
+  agent.tell({ type: "sign-ins", secrets: "/run/mako/secrets/host", signIns: [signIn("claude")], accounts: [{ harness: "claude", account: "work", missing: true, away: false }] })
+  await agent.until("the host asks for the pinned account", () => agent.messages.some((message) => message.type === "sign-ins-wanted"))
+  assert.deepEqual(agent.installs.at(-1)?.accounts, ["claude:work:missing"])
+  assert.deepEqual(agent.messages.find((message) => message.type === "sign-ins-wanted"), { type: "sign-ins-wanted", accounts: [{ harness: "claude", account: "work" }] })
 })
 
 test("the workspace the agent gives opens once however often it's given, and one that failed is tried again", async () => {

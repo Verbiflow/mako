@@ -135,7 +135,10 @@ function kept<T extends object>(value: T | AgentRefused): T {
   assert.ok(row.resets, "when it resets")
   assert.equal(row.out, undefined)
   const spent = harnessRow("Codex", { route: "subscription", usage: { status: "ok", windows: [{ usedPercent: 100, windowMinutes: 7 * 1440, resetsAt: NOW + MINUTE, scope: "Opus" }] } }, 0, NOW)
-  assert.deepEqual([spent.left, spent.window, spent.out], [0, "7d Opus", true])
+  // A model's own cap spent leaves the account's other models room: the row says the cap, and not that the harness is out.
+  assert.deepEqual([spent.left, spent.window, spent.out], [0, "7d Opus", undefined])
+  const out = harnessRow("Codex", { route: "subscription", usage: { status: "ok", windows: [{ usedPercent: 100, windowMinutes: 7 * 1440, resetsAt: NOW + MINUTE }] } }, 0, NOW)
+  assert.deepEqual([out.left, out.window, out.out], [0, "7d", true], "the account's own window spent is the harness out")
   assert.deepEqual(harnessRow("Cursor", { route: "unknown" }, 1, NOW), { harness: "Cursor", route: "unknown", working: 1 }, "nothing read here yet: no room said")
   console.log("room: the binding window, its reset and how old the reading is")
 }

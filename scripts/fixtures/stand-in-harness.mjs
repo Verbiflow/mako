@@ -116,9 +116,9 @@ export async function installStandIn({ load, providerHost, context, store }) {
     },
     backgroundStop: { kind: "ends-with-turn", evidence: "Its only tool runs in the foreground, and Stop's session/cancel ends it." },
     modelRoutes: { kind: "absent", reason: "The stand-in runs its one scripted model and no connection of the person's." },
-    nativeRouting: { kind: "words", reason: "The stand-in starts no agents of its own to send to Mako." },
+    nativeRouting: { kind: "instructions", reason: "The stand-in starts no agents of its own to send to Mako." },
     steering: { kind: "supported", via: "A prompt sent while a turn runs joins it.", hears: "when its turn ends, which answers it", wire: "concurrent-prompt" },
-    accountContinuation: { kind: "new-session", reason: "The stand-in has one account." },
+    accountContinuation: { kind: "unsupported", reason: "The stand-in has one account." },
     attachments: {
       images: { kind: "inline", via: "An ACP `image` block; its `initialize` advertises `promptCapabilities.image`, and it counts the flows' image." },
       files: { kind: "link", via: "A `resource_link` to the staged file." },
@@ -184,6 +184,7 @@ export async function installStandIn({ load, providerHost, context, store }) {
     updates: none,
     usageHistory: none,
     artifactPreview: none,
+    severalAccounts: { several: { kind: "unsupported", reason: "The stand-in has one account." }, limits: { refusal: "The stand-in is never refused.", reading: "The stand-in has no plan to read.", scopes: "The stand-in has one account.", throttle: "The stand-in is never throttled." } },
     unique: [],
   })
 

@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { sameLogin } from "@mako/host/contracts/accounts"
 import { createServer } from "node:http"
 import { mock } from "node:test"
 import { parse } from "smol-toml"
@@ -106,6 +107,10 @@ else process.exit(1);
     assert.equal(listed[0]?.route, "native")
     assert.equal(listed[0]?.active, true)
   }
+  assert.equal((await codex.listAccounts(null))[0]?.identity, "chatgpt:account-native", "a ChatGPT login is its workspace, not its email")
+  assert.equal(sameLogin({ email: "a@example.invalid", identity: "claude:org-1:u" }, { email: "a@example.invalid", identity: "claude:org-2:u" }), false, "two orgs under one email")
+  assert.equal(sameLogin({ email: "A@example.invalid" }, { email: "a@example.invalid", identity: "claude:org-1:u" }), true, "the email stands in where either names no org")
+  assert.equal(sameLogin({}, {}), false, "nothing known is no match")
 
   // A shell that exports another config home, an API key and another backend
   // changes nothing: Mako's default is the ordinary login a terminal signs in to.
@@ -136,7 +141,7 @@ const signIn=() => {
 if (program==='claude') {
 const raw=JSON.stringify({claudeAiOauth:{accessToken:'independent-native-login'}});
 fs.writeFileSync(credentials,raw);
-fs.writeFileSync(path.join(dir,'.claude.json'),JSON.stringify({oauthAccount:{emailAddress:email}}));
+fs.writeFileSync(path.join(dir,'.claude.json'),JSON.stringify({oauthAccount:{emailAddress:email,...(process.env.FIXTURE_LOGIN_ORG&&{organizationUuid:process.env.FIXTURE_LOGIN_ORG,accountUuid:'user-fixture'})}}));
 const file=${JSON.stringify(storePath)}, stores=JSON.parse(fs.readFileSync(file,'utf8'));
 stores['Claude Code-credentials-'+crypto.createHash('sha256').update(dir.normalize('NFC')).digest('hex').slice(0,8)]=raw;
 fs.writeFileSync(file,JSON.stringify(stores));
@@ -173,9 +178,16 @@ else signIn();
     assert.ok(pendingName, "the profile exists while the CLI signs it in")
     await assert.rejects(readFile(join(accountDir(capability.provider, pendingName), filename)), { code: "ENOENT" }, "preparing a login never copies another account's credentials")
     assert.deepEqual(await managedNames(capability), [], "an unfinished sign-in is never listed or selectable")
+    const staging = join(root, ".mako", "accounts", "codex", `.login-${pendingName}`)
+    if (capability.provider === "codex") {
+      // Codex signs in inside a throwaway home: its own file store, nothing linked, never the person's `~/.codex`.
+      assert.match(await readFile(join(staging, "config.toml"), "utf8"), /cli_auth_credentials_store = "file"/, "the throwaway keeps its sign-in in a file")
+      assert.deepEqual((await readdir(staging)).filter((entry) => !entry.endsWith(".mako-place-lock")), ["config.toml"], "nothing of the person's Codex home is linked into the throwaway")
+    }
     await logins.cancel(pending.id)
     assert.deepEqual(await logins.wait(pending.id), { status: "cancelled" })
     assert.deepEqual(await managedDirs(capability.provider), [], "cancelling removes the half-made profile")
+    if (capability.provider === "codex") await assert.rejects(readdir(staging), { code: "ENOENT" }, "cancelling removes the throwaway home")
 
     loginEnv("fail")
     await assert.rejects(logins.start(capability.provider).then(login => logins.wait(login.id)), /didn't finish/, "a failed CLI login is not an account")
@@ -196,6 +208,14 @@ else signIn();
     const env = await capability.accountEnv(name, process.env)
     assert.equal(env[capability.provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"], dir)
     assert.match(await readFile(join(dir, filename), "utf8"), /independent-native-login/)
+    if (capability.provider === "codex") {
+      assert.deepEqual((await readdir(join(root, ".mako", "accounts", "codex"))).filter((entry) => entry.startsWith(".login-")), [], "a landed sign-in leaves no throwaway home")
+      assert.doesNotMatch(await readFile(join(nativeCodex, "auth.json"), "utf8"), /independent-native-login/, "the person's own Codex login is untouched")
+      // Codex's one-writer-per-thread locks and its databases are the person's home's, so another account resuming a
+      // thread finds its writer and its state (`scripts/prove-codex-account-switch.ts`).
+      for (const shared of ["thread-writer-locks", "state_5.sqlite", "goals_1.sqlite"])
+        assert.equal(await realpath(join(dir, shared)), await realpath(join(nativeCodex, shared)), `${shared} is shared with the person's Codex home`)
+    }
     assert.equal(await realpath(join(dir, capability.provider === "claude" ? "projects" : "sessions")), await realpath(join(capability.provider === "claude" ? nativeClaude : nativeCodex, capability.provider === "claude" ? "projects" : "sessions")), "shell routing changes cannot move the managed profile's store origin")
 
     if (capability.provider === "claude") {
@@ -203,8 +223,29 @@ else signIn();
       const again = await logins.start("claude")
       assert.deepEqual(await logins.wait(again.id), { status: "duplicate", name, email: "separate@example.invalid" }, "signing the same account in twice keeps one")
       assert.deepEqual(await managedDirs("claude"), [name])
+
+      // Two orgs under one email are two accounts, told apart by the org Claude names, never by the email.
+      await writeFile(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "separate@example.invalid", organizationUuid: "org-personal", accountUuid: "user-fixture" } }))
+      process.env.FIXTURE_LOGIN_ORG = "org-team"
+      const team = await logins.wait((await logins.start("claude")).id)
+      assert.equal(team.status, "added", "a Team org under the email of a personal one is another account, kept")
+      const teamName = team.status === "added" ? team.name : ""
+      assert.notEqual(teamName, name)
+      const both = (await claude.listAccounts(null)).filter((account) => account.source === "mako")
+      assert.deepEqual(both.map((account) => account.identity).sort(), ["claude:org-personal:user-fixture", "claude:org-team:user-fixture"], "each lists who it is at the provider")
+      process.env.FIXTURE_LOGIN_ORG = "org-personal"
+      assert.deepEqual(await logins.wait((await logins.start("claude")).id), { status: "duplicate", name, email: "separate@example.invalid" }, "the same org signed in again is the account Mako has")
+      delete process.env.FIXTURE_LOGIN_ORG
+      await claude.removeAccount(teamName)
+      assert.deepEqual(await managedDirs("claude"), [name])
     }
 
+    if (capability.provider === "codex") {
+      // A renewal that doesn't finish leaves the account's own sign-in as it was: Codex wrote only into its throwaway.
+      loginEnv("fail")
+      await assert.rejects(logins.start("codex", name).then(login => logins.wait(login.id)), /didn't finish/)
+      assert.match(await readFile(join(dir, filename), "utf8"), /independent-native-login/, "a failed renewal keeps the account signed in")
+    }
     // The login expires: the profile stays, and signing in again restores it in place.
     await rm(join(dir, filename))
     if (capability.provider === "claude") {

@@ -270,6 +270,8 @@ export async function scriptedWindsurf(options: Pick<ScriptedModelOptions, "repl
    * reply): an empty reply leaves it off, and Devin 3000.10.23 then connects none of the servers it's configured with.
    */
   allowsMcp?: boolean
+  /** Each conversation request's decoded message, whole: what a caller checks beyond the conversation (the key it was signed with). */
+  seen?: (message: Buffer) => void
 }) {
   const requests: ScriptedRequest[] = []
   const heardLog: string[] = []
@@ -298,6 +300,7 @@ export async function scriptedWindsurf(options: Pick<ScriptedModelOptions, "repl
         return void response.end(method === "GetCliModelConfigs" ? modelConfigs() : method === "GetCliTeamSettings" && options.allowsMcp ? Buffer.from([0x08, 0x01]) : undefined)
       }
       const body = connectMessage(Buffer.concat(chunks), requestEncoding(request.headers))
+      options.seen?.(body)
       const { system, messages } = conversation(protoFields(body))
       const titling = system.startsWith(TITLE_ASK)
       const compacting = messages.some((prompted) => prompted.prompt?.includes(COMPACTION_ASK))

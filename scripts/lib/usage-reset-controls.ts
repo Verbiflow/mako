@@ -49,10 +49,8 @@ export async function usageResetControls(root: string): Promise<void> {
         assert.equal(continuation.status, "held")
         assert.equal(continuation.retry?.until, reset)
         assert.equal(continuation.retry.at, reset + RESET_MARGIN_MS)
-        if (moving !== "off") {
-          await until(() => world.store.finTurn(start.child!)?.handled.includes(continuation.id) === true, "the exhausted fallback decision settled")
-          assert.equal(world.store.edges().of(start.child!)?.closedAt, undefined, "exhausted fallback retains the reset wait, not a Stop")
-        }
+        // Nothing moves it by itself, whatever the setting (`docs/multiple-accounts.md`): the wait stands, not a Stop.
+        if (moving !== "off") assert.equal(world.store.edges().of(start.child!)?.closedAt, undefined, "a limit with nowhere to go retains the reset wait, not a Stop")
         world.live.observe({ type: "live-session", session: { ...snapshot().session, status: "ready" } })
         assert.equal(snapshot().requests.filter(request => request.continues?.requestId === cut.request).length, 1, "a duplicate terminal event cannot duplicate the continuation")
         const later = await world.agents.send(apex.caller, { to: "worker", text: "Queued during limit", clientKey: "later" })
@@ -101,7 +99,48 @@ export async function usageResetControls(root: string): Promise<void> {
     }
   }
   await usageGoalResetControls(root)
-  console.log("PASS: with moves off or no eligible fallback, failed/ready native limits hold until reset, preserve queued IDs through restart/crash, ask no question and yield to Stop/Close")
+  await earlyResetControls(root)
+  await throttleMarkerControls(root)
+  console.log("PASS: with moves off or no eligible fallback, failed/ready native limits hold until reset, preserve queued IDs through restart/crash, ask no question and yield to Stop/Close; room shown early sends what waits on that account once")
+}
+
+/**
+ * Room back before the reset (`LiveConversations.roomBack`, told by the account's cooldown when a reading shows room or
+ * a turn ran on it): what waits on that account goes at once, once, and says so; another account's room, or another
+ * model's, sends nothing.
+ */
+export async function earlyResetControls(root: string): Promise<void> {
+  let held = false
+  const reset = Date.now() + 3_600_000
+  const world = new AgentsWorld({ root: join(root, "early-reset"), runOut: () => "wait",
+    accounts: { claude: [{ name: "default" }, { name: "work" }] },
+    selected: { claude: "default" },
+    script: async turn => {
+      if (!held && turn.text.includes("Limit input")) { held = true; await turn.world.hold(turn.conversation) }
+      return "Fixture work completed."
+    } })
+  try {
+    const { conversation: id } = await world.apex("claude")
+    world.say(id, "Limit input")
+    await until(() => world.live.session(id)?.status === "running", "turn runs")
+    world.endWith(id, { limit: { window: "usage limit", resetsAt: reset }, fail: "Reached your usage limit" })
+    world.release(id)
+    const continuation = () => world.live.snapshot(id)!.requests.find(request => request.continues !== undefined && request.retry?.cause === "rate-limited")
+    await until(() => continuation()?.status === "held", "the limit holds a continuation")
+    assert.equal(continuation()!.retry?.until, reset)
+    const count = () => world.prompts.filter(prompt => prompt.conversation === id).length
+    const waiting = count()
+    assert.deepEqual(world.live.roomBack("claude", "work", undefined), [], "another account's room sends nothing")
+    assert.deepEqual(world.live.roomBack("claude", "default", "claude-opus-4-5"), [], "nor another model's")
+    assert.deepEqual(world.live.roomBack("claude", "default", undefined), [id], "the account's own room sends it now")
+    await until(() => count() > waiting, "the continuation goes before its reset")
+    await world.settle(20, 8_000, "ignore")
+    assert.equal(count(), waiting + 1, "once")
+    assert.deepEqual(world.live.roomBack("claude", "default", undefined), [], "a second word of the same room sends nothing more")
+    const said = world.live.snapshot(id)!.blocks.filter((block) => block.type === "event" && block.label.startsWith(WAITED_UNTIL))
+    assert.equal(said.length, 1, "one line says the wait ended")
+    assert.ok(said[0]!.type === "event" && said[0]!.detail === "the account had room again before its reset", "and that it ended early")
+  } finally { await world.close() }
 }
 
 export async function usageGoalResetControls(root: string): Promise<void> {
@@ -124,6 +163,31 @@ export async function usageGoalResetControls(root: string): Promise<void> {
       assert.equal(world.live.snapshot(apex.conversation)!.goal?.status, "active", "a temporary limit does not block the objective")
       world.live.wakeDue(reset + RESET_MARGIN_MS + 1)
       await until(() => world.live.snapshot(apex.conversation)!.goal?.status === "complete", "the resumed goal can finish without Resume")
+    } finally { await world.close() }
+  }
+}
+
+/**
+ * A limit marker with nothing else to go on (agy's Gemini 429, which its turn reports only as words): a per-minute quota
+ * is a throttle, waited out on the delivery steps with no other account offered; a daily one is the plan's.
+ */
+export async function throttleMarkerControls(root: string): Promise<void> {
+  for (const [window, kind] of [["Per-minute limit", "throttle"], ["Daily limit", "plan"]] as const) {
+    let held = false
+    const world = new AgentsWorld({ root: join(root, `marker-${kind}`), runOut: () => "wait",
+      script: async turn => {
+        if (!held && turn.text.includes("Limit input")) { held = true; await turn.world.hold(turn.conversation) }
+        return "Fixture work completed."
+      } })
+    try {
+      const { conversation: id } = await world.apex("claude")
+      world.say(id, "Limit input")
+      await until(() => world.live.session(id)?.status === "running", "turn runs")
+      world.endWith(id, { limit: { window }, fail: "You exceeded your current quota. (429 RESOURCE_EXHAUSTED)", failureEvidence: { kind: "unknown", source: "provider-error" } })
+      world.release(id)
+      const continuation = () => world.live.snapshot(id)!.requests.find(request => request.continues !== undefined && request.retry?.cause === "rate-limited")
+      await until(() => continuation()?.status === "held", `${window}: the limit holds a continuation`)
+      assert.equal(continuation()!.retry?.limit, kind, `${window}: a ${kind}`)
     } finally { await world.close() }
   }
 }

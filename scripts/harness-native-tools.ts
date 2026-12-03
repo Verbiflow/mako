@@ -26,7 +26,7 @@ import { OpenCodeMessageIds } from "@mako/host/harnesses/opencode/live-driver"
 import { startOpenCodeApi } from "@mako/host/harnesses/opencode/native-api"
 import { openCodeCatalogChange } from "@mako/host/harnesses/opencode/decoder"
 import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
-import { configureOpenCodePermissions, configureOpenCodeRouting } from "@mako/host/harnesses/opencode/permissions"
+import { configureOpenCodePermissions } from "@mako/host/harnesses/opencode/permissions"
 import { codexRoutingConfig } from "@mako/host/harnesses/codex/routing"
 import type { RoutedThread } from "@mako/host/contracts/native-routing"
 import {
@@ -72,11 +72,11 @@ const servers = new OpenCodeServers()
  * Windsurf API, whose URL it takes from `WINDSURF_API_SERVER_URL`; a stand-in
  * answers its account calls empty and reads the tools out of the request.
  *
- * Each harness whose spawning an Apex switches off at launch is also recorded
- * as one, a configuration named `lead`, through the same adapter Mako
- * launches it with (`ProviderLiveDriver.nativeRouting`): its spawn tool
- * should be gone. Claude decides each spawn as it's called, so its tools
- * don't change.
+ * Each harness whose spawning a Thread with Mako's tools switches off at
+ * launch (`nativeRouting` `at-launch`) is also recorded as one, a
+ * configuration named `lead`, through the same adapter Mako launches it with:
+ * its spawn tool should be gone. Claude, agy, Devin and OpenCode refuse each
+ * spawn as it's called, so their tools don't change.
  */
 
 const run = promisify(execFile)
@@ -211,7 +211,7 @@ const sandboxed = <T>(harness: string, work: (sandbox: Sandbox) => Promise<T>) =
 const emptyMcp = (cwd: string) => async () => ({ cwd, generatedAt: Date.now(), servers: [], providers: [] })
 const trace = (provider: string) => new ProviderLaunchTrace({ provider, conversation: "native-tools" })
 const APEX: RoutedThread = { role: "apex" }
-/** A configuration's name, as an Apex's when it is one: recorded with `, lead`, the word the fixtures keep. */
+/** A configuration's name, as a routed launch's when it is one: recorded with `, lead`, the word the fixtures keep. */
 const named = (name: string, apex: boolean) => apex ? `${name}, lead` : name
 
 /** A peer that refuses every request the child makes and hears its notifications. */
@@ -492,7 +492,7 @@ async function devinDefinitions(): Promise<Captures> {
   if (!version) throw new Error("Devin reported no version")
   const configurations: Configuration[] = []
   const withheld: string[] = []
-  for (const mode of driver.modes ?? []) for (const apex of [false, true]) {
+  for (const mode of driver.modes ?? []) {
     const configuration = await sandboxed("devin", async (sandbox): Promise<Configuration | undefined> => {
       const endpoint = await windsurfEndpoint()
       // The sandbox's data home holds no credentials.toml, so Devin signs in with this key, to the stand-in only.
@@ -501,21 +501,21 @@ async function devinDefinitions(): Promise<Captures> {
         WINDSURF_API_SERVER_URL: endpoint.url, DEVIN_API_URL: endpoint.url, WINDSURF_WEBSITE_URL: endpoint.url, DEVIN_WEBAPP_URL: endpoint.url,
       }
       try {
-        const launch = await devinAcpSource.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: devinAcpSource.access?.default, nativeSpawnsOff: apex })
+        const launch = await devinAcpSource.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: devinAcpSource.access?.default })
         if (!launch) throw new Error("Devin's ACP source declined to launch")
         launch.configureEnvironment(env)
-        // As Mako launches it: the launch's own config folder, where an Apex's config switches subagents off.
+        // As Mako launches it: the launch's own config folder.
         await mkdir(join(sandbox.home, ".config"), { recursive: true })
         const disposeConfig = await launch.prepareMcp?.([], env)
         try {
           const tools = await acpCapture({ harness: "Devin", source: devinAcpSource, command: launch.command, args: launch.args, env, cwd: sandbox.project, mode: mode.id, endpoint })
-          return { name: named(mode.id, apex), tools: definedTools("chat", tools, sandbox.scrub) }
+          return { name: mode.id, tools: definedTools("chat", tools, sandbox.scrub) }
         } finally {
           await disposeConfig?.()
         }
       } catch (error) {
         if (!String(error).includes(`Mode '${mode.id}' is not available`)) throw error
-        if (!apex) withheld.push(mode.id)
+        withheld.push(mode.id)
         return undefined
       } finally {
         await endpoint.close()
@@ -524,7 +524,7 @@ async function devinDefinitions(): Promise<Captures> {
     if (configuration) configurations.push(configuration)
   }
   const unoffered = withheld.length ? `; not ${withheld.join(", ")}, which Devin offers only to an account whose settings allow it` : ""
-  return { version, source: `the tools in Devin's GetChatMessage request to a stand-in Windsurf API, devin acp launched as Mako's ACP source launches it, once per Mako mode and as a lead (nativeSpawnsOff)${unoffered}`, configurations }
+  return { version, source: `the tools in Devin's GetChatMessage request to a stand-in Windsurf API, devin acp launched as Mako's ACP source launches it, once per Mako mode${unoffered}`, configurations }
 }
 
 const GeminiDeclaration = z.object({ name: z.string(), description: z.string().optional(), parameters: z.unknown().optional(), parametersJsonSchema: z.unknown().optional() }).loose()
@@ -599,7 +599,7 @@ async function openCodeDefinitions(): Promise<Captures> {
       const agent = openCodeAgentForMode(mode.id, openCodeLaunchAccess(mode.id))
       if (!agents.has(agent)) agents.set(agent, mode.id)
     }
-    for (const [agent, mode] of agents) for (const apex of [false, true]) {
+    for (const [agent, mode] of agents) {
       configurations.push(await sandboxed("opencode", async (sandbox) => {
         const endpoint = await modelEndpoint()
         const env: NodeJS.ProcessEnv = {
@@ -607,7 +607,6 @@ async function openCodeDefinitions(): Promise<Captures> {
           OPENCODE_CONFIG_CONTENT: JSON.stringify({ provider: { [providerID]: { options: { baseURL: `${endpoint.url}/v1`, apiKey: CAPTURE_KEY } } } }),
         }
         configureOpenCodePermissions(env, openCodeLaunchAccess(mode))
-        configureOpenCodeRouting(env, "native-tools", apex ? () => APEX : undefined)
         const api = await startOpenCodeApi({ servers, command: installation.command, cwd: sandbox.project, env, conversationId: randomUUID(), trace: trace("opencode") })
         try {
           version = api.info.version
@@ -620,7 +619,7 @@ async function openCodeDefinitions(): Promise<Captures> {
           const prompt = api.client.session.prompt({ sessionID: session.id, id: messageIds.next(), text: "hi" })
           void prompt.catch(() => {})
           const { tools } = await captured("OpenCode", endpoint, api.exited)
-          return { name: named(`${providerID}, ${agent}`, apex), tools: definedTools(wire, tools, sandbox.scrub) }
+          return { name: `${providerID}, ${agent}`, tools: definedTools(wire, tools, sandbox.scrub) }
         } finally {
           await api.close()
           await endpoint.close()
@@ -629,7 +628,7 @@ async function openCodeDefinitions(): Promise<Captures> {
     }
   }
   if (!version) throw new Error("OpenCode reported no version")
-  return { version, source: "the tools in the model request of OpenCode's native API as Mako starts it (startOpenCodeApi), per agent Mako's modes use, on an Anthropic and an OpenAI model, and as a lead (configureOpenCodeRouting)", configurations }
+  return { version, source: "the tools in the model request of OpenCode's native API as Mako starts it (startOpenCodeApi), per agent Mako's modes use, on an Anthropic and an OpenAI model", configurations }
 }
 
 /** Zod 3 keeps an object schema's fields under this name. */

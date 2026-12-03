@@ -8,7 +8,7 @@ import { cutOffTurn, DIRECT_MESSAGES, RETRY_MARKERS, SETUP_NOTICES, STOP_MARKER 
 /** Claude Code's hook events, held to the SDK's `HOOK_EVENTS` by `packages/host/src/harnesses/claude/vocabulary-check.ts`. */
 export const CLAUDE_HOOK_EVENTS = [
   "PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "Notification", "UserPromptSubmit", "UserPromptExpansion",
-  "SessionStart", "SessionEnd", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact",
+  "SessionStart", "SessionEnd", "Stop", "StopFailure", "Interrupt", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact",
   "PreModelSwitch", "PostModelSwitch", "PermissionRequest", "PermissionDenied", "Setup", "TeammateIdle", "TaskCreated", "TaskCompleted",
   "Elicitation", "ElicitationResult", "ConfigChange", "WorktreeCreate", "WorktreeRemove", "InstructionsLoaded",
   "CwdChanged", "FileChanged", "DirectoryAdded", "MessageDisplay", "PreSkillShellCommand",
@@ -174,9 +174,9 @@ const CLAUDE_REFUSALS = [
 export const CLAUDE_VOCABULARY = defineVocabulary({
   harness: "claude",
   checked: {
-    version: "2.1.334",
-    on: "2026-12-02",
-    against: "the model request of the SDK's Claude Code 2.1.334, which Mako runs, in every Mako mode (scripts/fixtures/native-tools; the same tools since 2.1.283, AskUserQuestion's, Bash's and DesignSync's descriptions reworded in 2.1.314, DesignSync's again and PushNotification's status optional in 2.1.319, none changed in 2.1.322, Agent's, AskUserQuestion's, ExitWorktree's, Monitor's, Skill's, ToolSearch's and Workflow's descriptions reworded in 2.1.326 with the same parameters, and AskUserQuestion's, Bash's and ListAgents' descriptions reworded in 2.1.327, ListAgents taking an optional page `cursor`, and CronCreate's, DesignSync's, ListAgents' and SendMessage's descriptions reworded in 2.1.334, ToolSearch's max_results optional), its print-run tools (scripts/fixtures/native-vocabulary/claude-init.json), and ~/.claude/projects through audit:tools as of 2026-10-06",
+    version: "2.1.335",
+    on: "2026-12-03",
+    against: "the model request of the SDK's Claude Code 2.1.335, which Mako runs, in every Mako mode (scripts/fixtures/native-tools; the same tools since 2.1.283, AskUserQuestion's, Bash's and DesignSync's descriptions reworded in 2.1.314, DesignSync's again and PushNotification's status optional in 2.1.319, none changed in 2.1.322, Agent's, AskUserQuestion's, ExitWorktree's, Monitor's, Skill's, ToolSearch's and Workflow's descriptions reworded in 2.1.326 with the same parameters, and AskUserQuestion's, Bash's and ListAgents' descriptions reworded in 2.1.327, ListAgents taking an optional page `cursor`, and CronCreate's, DesignSync's, ListAgents' and SendMessage's descriptions reworded in 2.1.334, ToolSearch's max_results optional, and none changed in 2.1.335), its print-run tools (scripts/fixtures/native-vocabulary/claude-init.json), and ~/.claude/projects through audit:tools as of 2026-10-06",
   },
   mcp: [],
   refusals: CLAUDE_REFUSALS,
@@ -228,9 +228,9 @@ export const CLAUDE_VOCABULARY = defineVocabulary({
   },
   concepts: {
     checked: {
-      version: "2.1.334",
-      on: "2026-12-02",
-      against: "SDK 0.3.334 types (HOOK_EVENTS, unchanged from 0.3.283 to 0.3.327, adds PreSkillShellCommand in 0.3.334, a skill's shell command before it runs, which Mako sets no hook for; mcpServersDelivery defaults to `initialize` from 0.3.334, which Mako sets itself; AgentDefinition's observer may name up to four agents in 0.3.326; Settings adds a plugin's `engines` and a sandbox auto-approval in 0.3.326 and a runner host's allowNestedModelAccessUnderForceLogin in 0.3.327, and AgentDefinition ignores an in-process MCP server in its mcpServers from 0.3.327, none of them where Mako reads or sets), code.claude.com docs (memory, hooks, skills, sub-agents, mcp, settings) as read on 2026-10-06, and the build the SDK bundles through harness:self-report",
+      version: "2.1.335",
+      on: "2026-12-03",
+      against: "SDK 0.3.335 types (HOOK_EVENTS, unchanged from 0.3.283 to 0.3.327, adds PreSkillShellCommand in 0.3.334, a skill's shell command before it runs, and Interrupt in 0.3.335, once when an interrupt ends the main turn, its output ignored, neither of which Mako sets a hook for; mcpServersDelivery defaults to `initialize` from 0.3.334, which Mako sets itself; AgentDefinition's observer may name up to four agents in 0.3.326; Settings adds a plugin's `engines` and a sandbox auto-approval in 0.3.326 and a runner host's allowNestedModelAccessUnderForceLogin in 0.3.327, and AgentDefinition ignores an in-process MCP server in its mcpServers from 0.3.327, none of them where Mako reads or sets), code.claude.com docs (memory, hooks, skills, sub-agents, mcp, settings) as read on 2026-10-06, and the build the SDK bundles through harness:self-report",
     },
     instructions: {
       files: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/AGENTS.md"],

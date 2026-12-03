@@ -161,8 +161,8 @@ try {
   assert.ok(audit.some((entry) => entry.action === "secret-credential" && entry.outcome === "refused" && entry.why === "switched off"))
 
   // Forget deletes one; the host's stop deletes the rest and the vault itself.
+  // Its answer comes once the files are gone.
   assert.deepEqual(await onMac({ action: "forget", name: "gh:github.com" }), { forgot: 1 })
-  await new Promise((resolve) => setTimeout(resolve, 50))
   assert.equal(existsSync(gh.files.token!), false)
   assert.equal(holding(vaultRoot).length, 3, "the cookie jar, its storage state and the AWS credentials stay until their time")
   await vault.wipe()

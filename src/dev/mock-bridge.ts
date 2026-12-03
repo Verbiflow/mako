@@ -1,7 +1,7 @@
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
 import { mockBoard, mockPullDetail } from "@/dev/mock-board"
-import type { LimitNoticeChoice } from "@mako/host/contracts/agents"
+import type { LimitNoticeChoice, LimitWaitChoice, LimitWaitUntil } from "@mako/host/contracts/agents"
 import { fixtureHarnesses } from "./harness-fixtures"
 import type { ToolStep } from "@mako/host/contracts/tool-steps"
 import type { HarnessUpdateInfo, HarnessUpdates } from "@mako/host/contracts/harness-updates"
@@ -514,6 +514,7 @@ export function installMockBridge() {
   let refuseNextAgentAnswer = false
   const continueCalls: string[] = []
   const shiverContinueCalls: { conversation: string; request: string; choice: LimitNoticeChoice }[] = []
+  const waitUntilCalls: { conversation: string; request: string; until: LimitWaitUntil; choice: LimitWaitChoice }[] = []
   let shiverLimitRoom = true
   /** A Thread a limit moved, offered back at its reset (`agentsBackPlace`), as a test sets it. */
   const mockBacks = new Map<string, { label: string; at: number }>()
@@ -757,6 +758,7 @@ export function installMockBridge() {
         pushLive(conversation, [{ kind: "event", label, detail }])
       },
       shiverContinues: () => [...shiverContinueCalls],
+      waitChoices: () => [...waitUntilCalls],
       shiverReads: () => shiverNextCalls,
       shiverLimitRoom(value: boolean) {
         shiverLimitRoom = value
@@ -1278,7 +1280,7 @@ export function installMockBridge() {
     ...(new URLSearchParams(globalThis.location?.search).has("memory") && { roleRulesAt: { forApexes: Date.now() - 8 * 86_400_000, forFins: Date.now() - 2 * 86_400_000 } }),
     capacity: { atOnce: 17, auto: 17, why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false },
     ceiling: 64,
-    onRunOut: "continue",
+    onRunOut: "ask",
     onRunOutChosen: true,
   }
   let mockTelemetry = { usage: true, errors: true }
@@ -3060,6 +3062,7 @@ export function installMockBridge() {
       return next
     },
     // As the host does: a failed message's words, held until the time asked for.
+    liveContinueWithHistory: async (id: string) => liveSnapshots.get(id) ?? null,
     liveHoldUntil: async (id, requestId, input) => {
       const snapshot = liveSnapshots.get(id)
       const failed = snapshot?.requests.find((request) => request.id === input.after && request.status === "failed")
@@ -4014,12 +4017,25 @@ export function installMockBridge() {
       const agent = liveSnapshots.get(conversation)?.nativeAgents?.agents.find(agent => agent.child?.limitNotice?.id === notice && agent.child.limitNotice.waiting)
       return shiverLimitRoom && agent?.child ? { label: "Codex", harness: "codex", choice: { notice, place: "codex", waits: [{ thread: agent.child.thread, request: agent.child.limitNotice!.waiting!.version ?? shiverWait }] } } : null
     },
+    // The host's places from a limit, as the mock's one alternative (Codex) says them; the desk's limit work fills these in.
+    agentsLimitPlaces: async (conversation: string, notice?: string) => {
+      const next = await window.mako!.agentsNextPlace(conversation, notice)
+      return next ? { harness: "claude", places: [{ place: next.harness, label: next.label, why: "harness" as const, harness: next.harness }], ...(next.choice && { waits: next.choice.waits.map(wait => ({ ...wait, name: "Fin" })) }) } : null
+    },
+    agentsContinueAt: async (conversation: string) => { continueCalls.push(conversation); return true },
+    agentsSwitchAccount: async () => true,
+    agentsAccountRoom: async () => null,
     agentsBackPlace: async (conversation: string) => mockBacks.get(conversation) ?? null,
     agentsGoBack: async (conversation: string) => {
       const back = mockBacks.get(conversation)
       if (!back || back.at > Date.now()) return false
       backCalls.push(conversation)
       mockBacks.delete(conversation)
+      return true
+    },
+    // The limit card's Wait menu: kept for the scene to read (`apexScene.waitChoices`), the wait itself left as it shows.
+    agentsWaitUntil: async (conversation: string, request: string, until: LimitWaitUntil, choice: LimitWaitChoice) => {
+      waitUntilCalls.push({ conversation, request, until, choice })
       return true
     },
     agentsContinueNext: async (conversation: string, request: string, choice?: LimitNoticeChoice) => {

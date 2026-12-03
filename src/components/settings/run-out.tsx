@@ -6,8 +6,8 @@ import { RUN_OUT_OPTIONS, RUN_OUT_TITLE, runOutWords } from "@/lib/run-out-words
 
 /**
  * Settings › Models, under Your models: when a harness's plan runs out mid-work, for every Thread, Apex and Fin
- * (`RunOut`). "The next" is the next harness in the list above it. A setting, never a question: continue applies until
- * the person picks another here; the web's Models page has the same control.
+ * (`RunOut`). Either way the work waits for the person's click: Ask me (the default) also asks in Needs you, Wait for
+ * the reset holds it quietly. The web's Models page has the same control.
  */
 export function RunOutRow() {
   useEffect(() => {

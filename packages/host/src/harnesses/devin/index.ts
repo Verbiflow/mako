@@ -66,6 +66,15 @@ export const installDevin: ProviderModule = (host, context) => {
       imageGeneration: { mako: harnessLacks("Devin has no image generation tool.") },
       codeMode: { mako: harnessLacks("Devin has no code mode; each tool is its own call.") },
     },
+    severalAccounts: {
+      several: { kind: "supported", isolation: { kind: "login-only", via: "`XDG_DATA_HOME` per account holds its `credentials.toml`; every other entry of Devin's data links the person's, one `sessions.db` among them." } },
+      limits: {
+        refusal: "`quota_exhausted`, which ends a turn without failing it, so the reading at its limit is what holds work.",
+        reading: "Each account's daily and weekly quota from its plan status, read with its key.",
+        scopes: "The daily and weekly windows are both the account's.",
+        throttle: "`quota_exhausted` is the plan's; a 429 without a usage limit's words is a throttle, waited out on the delivery steps (`limitKind`).",
+      },
+    },
     unique: [],
     hooks: createDevinHooks(),
     commands: lacks("Devin's slash commands are its skills, under Skills; 3000.10.23 reads no command folder"),

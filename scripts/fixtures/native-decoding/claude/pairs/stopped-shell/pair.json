@@ -7,7 +7,7 @@
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/0b516611-c305-4e0d-9d40-975bd3889472.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/908ec938-cbdb-4f1b-bc14-38a4365e8893.jsonl",
       "known": [
         {
           "side": "+",

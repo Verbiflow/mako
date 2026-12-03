@@ -37,7 +37,7 @@ export const installAntigravity: ProviderModule = (host, context) => {
       missedCalls: harnessLacks("agy's usage updates and prompt replies never say they left a call out."),
       resetCredits: makoLacks("Mako does not read Google reset credits."),
       balance: makoLacks("Mako does not read the Google billing balance."),
-      limitSwitch: implemented("The Google sign-in's five-hour and weekly quota for each model group from `agy usage --json` (its shape read from agy 1.5.22's binary, not yet from a signed-in run), and a refused turn's quota or rate-limit error, with its window and reset where the error names them. A Gemini API key has no quota for agy to read."),
+      limitSwitch: implemented("Each Google sign-in's five-hour and weekly quota for each model group from `agy usage --json` (its shape read from agy 1.5.22's binary, not yet from a signed-in run), a sign-in Mako keeps read in a home of its own that links its sign-in; and a refused turn's quota or rate-limit error, with its window and reset where the error names them. A Gemini API key has no quota for agy to read."),
       toolSpend: harnessLacks("agy reports tokens per model call (`usage_update`, the prompt reply's `usage`, each step's usage in its store); its tool calls carry no tokens."),
     },
     rendering: {
@@ -64,6 +64,15 @@ export const installAntigravity: ProviderModule = (host, context) => {
       webSearch: { mako: TOOL_ROWS },
       imageGeneration: { mako: byDefault("The agent can report image generation as ACP tool calls.") },
       codeMode: { mako: makoLacks("Mako does not decode a separate code mode.") },
+    },
+    severalAccounts: {
+      several: { kind: "supported", isolation: { kind: "login-only", via: "The terminal's Google sign-in in agy's default app data dir (`antigravity-cli`), and each Google sign-in or Gemini API key added in Mako in an `--app-data-dir` of its own (`MAKO_AGY_DATA_DIRECTORY`), where agy keeps that sign-in (`antigravity-oauth-token`, with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`) and its state; its `conversations`, `brain`, `annotations` and `implicit` link `antigravity-cli`'s (`ensureAgyAccountDirectory`)." } },
+      limits: {
+        refusal: "A 429, `RESOURCE_EXHAUSTED` or `QUOTA_EXHAUSTED` error, its reset from `quotaResetTimeStamp`.",
+        reading: "`agy usage --json` for each Google sign-in, per model group: a sign-in Mako keeps read in a home of its own whose `antigravity-cli` links its sign-in; a key has no plan to read.",
+        scopes: "Each model group's quota is its own.",
+        throttle: "A per-minute quota (its `quotaId`), or a reset only minutes off, is a throttle: waited out on the delivery steps with no other account offered, and the plan's once it outlives five minutes; an hourly or daily quota is the plan's (`limitKind`).",
+      },
     },
     unique: [],
     acp, live: createAcpLiveDriver(acp, host, context), decoder: acpDecoderSource(acp),

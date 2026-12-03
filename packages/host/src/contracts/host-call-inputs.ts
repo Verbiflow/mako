@@ -302,6 +302,8 @@ const inputs = {
   "mako:accounts": () => z.tuple([]),
   "mako:activate-tab": () => z.tuple([z.string()]),
   "mako:agent-ask-answer": () => z.tuple([z.string(), z.string(), z.boolean()]),
+  "mako:agents-account-room": () =>
+    z.tuple([z.string(), z.string().optional()]),
   "mako:agents-answer": () =>
     z.tuple([
       sharedInput1(),
@@ -411,6 +413,8 @@ const inputs = {
       }),
     ]),
   "mako:agents-capabilities": () => z.tuple([]),
+  "mako:agents-continue-at": () =>
+    z.tuple([z.string(), z.string(), z.string().optional()]),
   "mako:agents-continue-next": () =>
     z.tuple([
       z.string(),
@@ -454,6 +458,8 @@ const inputs = {
     ]),
   "mako:agents-first": () => z.tuple([z.string(), z.string()]),
   "mako:agents-go-back": () => z.tuple([z.string()]),
+  "mako:agents-limit-places": () =>
+    z.tuple([z.string(), z.string().optional()]),
   "mako:agents-link": () =>
     z.tuple([
       sharedInput1(),
@@ -1013,6 +1019,8 @@ const inputs = {
       sharedInput1(),
       z.object({ child: z.string(), reason: z.string().optional() }),
     ]),
+  "mako:agents-switch-account": () =>
+    z.tuple([z.string(), z.string(), z.string()]),
   "mako:agents-wait": () =>
     z.tuple([
       sharedInput1(),
@@ -1020,6 +1028,24 @@ const inputs = {
         children: z.array(z.string()).optional(),
         timeoutMs: z.number().optional(),
         after: z.number().optional(),
+      }),
+    ]),
+  "mako:agents-wait-until": () =>
+    z.tuple([
+      z.string(),
+      z.string(),
+      z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("reset") }),
+        z.object({ kind: z.literal("at"), at: z.number().int().positive() }),
+      ]),
+      z.object({
+        notice: z.string().min(1).max(600),
+        waits: z
+          .array(
+            z.object({ thread: z.string().uuid(), request: z.string().uuid() })
+          )
+          .min(1)
+          .max(64),
       }),
     ]),
   "mako:apex-act": () =>
@@ -2082,6 +2108,7 @@ const inputs = {
         stopped: z.array(z.string()).optional(),
       }),
     ]),
+  "mako:live-continue-with-history": () => z.tuple([z.string(), z.string()]),
   "mako:live-earlier": () => z.tuple([z.string()]),
   "mako:live-edit-queued": () => z.tuple([z.string(), sharedInput4()]),
   "mako:live-files-find": () =>
@@ -4070,15 +4097,18 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:accounts", "harnesses"],
   ["mako:activate-tab", "workspaces"],
   ["mako:agent-ask-answer", "conversations"],
+  ["mako:agents-account-room", "conversations"],
   ["mako:agents-answer", "conversations"],
   ["mako:agents-back-place", "conversations"],
   ["mako:agents-cancel", "conversations"],
   ["mako:agents-capabilities", "conversations"],
+  ["mako:agents-continue-at", "conversations"],
   ["mako:agents-continue-next", "conversations"],
   ["mako:agents-diagnostics", "conversations"],
   ["mako:agents-direct", "conversations"],
   ["mako:agents-first", "conversations"],
   ["mako:agents-go-back", "conversations"],
+  ["mako:agents-limit-places", "conversations"],
   ["mako:agents-link", "conversations"],
   ["mako:agents-list", "conversations"],
   ["mako:agents-move", "conversations"],
@@ -4094,7 +4124,9 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-start", "conversations"],
   ["mako:agents-status", "conversations"],
   ["mako:agents-stop", "conversations"],
+  ["mako:agents-switch-account", "conversations"],
   ["mako:agents-wait", "conversations"],
+  ["mako:agents-wait-until", "conversations"],
   ["mako:apex-act", "conversations"],
   ["mako:apex-belongs", "conversations"],
   ["mako:apex-belongs-dismiss", "conversations"],
@@ -4324,6 +4356,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-context-breakdown", "conversations"],
   ["mako:live-continue", "conversations"],
   ["mako:live-continue-turn", "conversations"],
+  ["mako:live-continue-with-history", "conversations"],
   ["mako:live-earlier", "conversations"],
   ["mako:live-edit-queued", "conversations"],
   ["mako:live-files-find", "conversations"],

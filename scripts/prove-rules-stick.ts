@@ -239,7 +239,7 @@ try {
     const whole = entries.map((entry) => entry.text).join("\n")
     await found("Codex's rollout holds Mako's instructions whole, an entry per block", "codex", entries.length >= 3 && entries.every((entry) => !entry.truncated && entry.bytes <= 4_100) && whole.includes(POLICY.split("\n")[0]!) && whole.includes("call `agents_report`") && whole.includes("never gh --watch"), {
       rollout: rollout ?? null, entries: entries.map(({ key, bytes, truncated }) => ({ key, bytes, truncated })),
-      holds: { policy: whole.includes(POLICY.split("\n")[0]!), finReport: whole.includes("call `agents_report`"), prWait: whole.includes("never gh --watch"), subagents: whole.includes("not your harness's own subagent tool") },
+      holds: { policy: whole.includes(POLICY.split("\n")[0]!), finReport: whole.includes("call `agents_report`"), prWait: whole.includes("never gh --watch"), subagents: whole.includes("never your harness's own subagent tools") },
     })
   }
 
@@ -263,7 +263,7 @@ try {
     await settled(conversation, "Grok's quote")
     const said = (await history(conversation)).filter((line) => line.kind === "text").map((line) => line.text ?? "").join("\n")
     await writeFile(join(out, "grok-cut.txt"), said)
-    await found("Grok's model reads the wait rule and the agents_start rule inside its cut", "grok", said.includes("Never poll or sleep.") && said.includes("not your harness's own subagent tool"), { said: said.slice(0, 1200) })
+    await found("Grok's model reads the wait rule and the agents_start rule inside its cut", "grok", said.includes("Never poll or sleep.") && said.includes("never your harness's own subagent tools"), { said: said.slice(0, 1200) })
   }
 
   // ── report ──

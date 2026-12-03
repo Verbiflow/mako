@@ -17,7 +17,7 @@ import { activeBinding, type LiveAccess, type Resident } from "./live-runtime.js
 import { turnReply } from "./live-goals.js"
 import { waitsForProvider } from "../contracts/request-hold.js"
 
-type AutoContinueAccess = Pick<LiveAccess, "dependencies" | "admission" | "resident" | "flush" | "pending" | "admit" | "transfer" | "reopens" | "wake" | "restartAllowed" | "restartContinued">
+type AutoContinueAccess = Pick<LiveAccess, "dependencies" | "admission" | "resident" | "flush" | "pending" | "admit" | "transfer" | "reopens" | "wake" | "restartAllowed" | "restartContinued" | "continueWithHistory">
 
 /**
  * A turn that just ended on the provider's dropped connection or exited
@@ -188,21 +188,23 @@ export class LiveAutoContinue {
   continueFailed(resident: Resident, settled: string): void {
     const failed = resident.snapshot.requests.find((request) => request.id === settled)
     if (!failed || this.access.admission.closed) return
+    if (this.historyRefusedAfterSwitch(resident, failed)) return
     const dropped = failed.status === "interrupted" && (failed.interruption?.reason === "connection-lost" || failed.interruption?.reason === "provider-exited")
     if (failed.status !== "failed" && !dropped) return
     // A turn a Stop latched isn't picked up again by itself (`LiveRequest.pause`).
     if (failed.pause === "stop") return
     const cause = transientCause(failed.error ?? "", failed.failure ?? "unknown", false, failed.failureEvidence)
-    // Fins' news the turn carried waits with it: until the time its retry says (a limit's reset), not into the same limit.
-    this.carryFoldedNews(resident, failed, cause ? waitsAgain(failed, cause, failed.error ?? "", Date.now(), turnReply(resident, failed.id).limit?.resetsAt)?.retry : undefined)
+    // Fins' news the turn carried waits with it: until the time its retry says (a limit's reset), not into the same limit,
+    // and to the millisecond its continuation's, so neither goes ahead of the other.
+    const now = Date.now()
+    this.carryFoldedNews(resident, failed, cause ? waitsAgain(failed, cause, failed.error ?? "", now, turnReply(resident, failed.id).limit?.resetsAt, false, failed.failureEvidence)?.retry : undefined)
     // Only a turn its harness ran is continued: one it never took has nothing to pick up. A digest no model answered is
     // the exception, whatever ended it: it stays until one does.
     const ran = failed.nativeRun !== undefined || failed.nativeDelivery?.evidence.kind === "accepted"
     const unheard = unheardDigest(failed) ? failed.digest : undefined
     if ((!cause || !ran) && !unheard) return
     if (resident.snapshot.requests.some((request) => request.continues?.requestId === failed.id)) return
-    const now = Date.now()
-    const waits = cause || unheard ? waitsAgain(failed, cause, failed.error ?? "", now, turnReply(resident, failed.id).limit?.resetsAt) : undefined
+    const waits = cause || unheard ? waitsAgain(failed, cause, failed.error ?? "", now, turnReply(resident, failed.id).limit?.resetsAt, false, failed.failureEvidence) : undefined
     if (!waits) {
       // The retry budget is over, so neither the old deadline nor the one-shot drop timer promises another go.
       if (failed.retry) {
@@ -242,6 +244,27 @@ export class LiveAutoContinue {
     }
     this.access.flush(resident)
     hostLog("live", "a turn its harness failed for now continues by itself", { conversation: resident.snapshot.session.id, request: request.id, continues: failed.id, ...(cause && { cause }), ...(retry && { attempt: retry.attempt, at: new Date(retry.at).toISOString() }) })
+  }
+
+  /**
+   * A session the person switched to another account whose provider then refused its history (`transcript-rejected`:
+   * a thinking signature or encrypted reasoning another account issued) goes on in a new session with the conversation,
+   * once, by itself: the person chose the account already, and nothing else would get past it (the switch rule,
+   * `docs/multiple-accounts.md`). Any other refused history offers "Continue with history" on its card instead.
+   */
+  private historyRefusedAfterSwitch(resident: Resident, failed: LiveRequest): boolean {
+    const binding = activeBinding(resident)
+    if (failed.status !== "failed" || failed.failure !== "transcript-rejected" || failed.pause === "stop" || binding?.accountFrom === undefined) return false
+    if (failed.nativeRun && failed.nativeRun.bindingId !== binding.id) return false
+    try {
+      return this.access.continueWithHistory(resident.snapshot.session.id, failed.id, undefined, {
+        label: `Started a new session on ${binding.account ?? "this account"} with this conversation`,
+        detail: `${binding.accountFrom}'s history couldn't continue there`,
+      }) !== undefined
+    } catch (error) {
+      hostWarn("live", "a refused history couldn't go on in a new session; its card offers it", { conversation: resident.snapshot.session.id, error: error instanceof Error ? error.message : String(error) })
+      return false
+    }
   }
 
   /**

@@ -3247,8 +3247,9 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 /*
- * An Apex's Fins at work: a neutral 9 px ring in its trailing slot, turned by `.spinner` on its gate
- * (`observeVisibleAnimation`), so it rests off screen and stands still under reduced motion.
+ * A row's working ring (`StatusDot`): a neutral 9 px ring, turned by `.spinner` on its gate (`observeVisibleAnimation`),
+ * so it rests off screen and stands still under reduced motion. An Apex's Fins at work turn the same one, never a
+ * second (`apexMark`); only beside a dot that asks for the person does their ring stand on its own.
  */
 .rail-spin {
   width: 9px;

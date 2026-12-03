@@ -1,6 +1,6 @@
 import "./lib/scratch-git.mjs"
 import { execFile, execFileSync, spawn } from "node:child_process"
-import { randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { existsSync, renameSync } from "node:fs"
 import { appendFile, copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { createServer, type IncomingMessage } from "node:http"
@@ -38,6 +38,17 @@ import { ACCESS_TIER_NAMES, accessModeId } from "@mako/host/contracts/access"
  * it runs the person's. With `--pinned`, the host runs Mako's own copy of OpenCode, as a Mac on this release does
  * (docs/pinned-harness-builds.md): its folder of copies is the root's (`MAKO_HARNESS_BUILDS`), and OpenCode is put in
  * place there as Settings installs it, before `READY` names its version.
+ *
+ * With `--claude-accounts <url>`, Claude Code runs too, two accounts of it on this Mac: the scratch home's own login
+ * (`default`) and one Mako keeps by the name `work`, captured as Settings captures one. Each is a stand-in sign-in made
+ * for the run (an access token alone, no refresh token, so nothing reaches a provider), and the project folder's
+ * `.claude/settings.local.json` points Claude at the stand-in model at `<url>` (`stand-in-model.mjs`), which records a
+ * digest of each request's token. `READY` gives each account's digest (`claude.default`, `claude.work`), never a token,
+ * and the version of the Claude Code the host runs (its Agent SDK's own). Its Threads run in the project folder itself:
+ * - `start-claude <account> <title> <word>`: a Thread on Claude Code pinned to that account, its first turn that word,
+ *   waited for. `STARTED {conversation, thread, folder, …}`
+ * - `move-cloud <conversation>`: Move to the cloud, as the person asks it from the Thread. `MOVED-CLOUD {outcome, ms}`
+ * - `cloud-sign-ins`: what this Mac's sync says of its sign-ins with Mako Cloud. `CLOUD-SIGN-INS {...}`
  *
  * With `--window`, the desktop runs too, as a packaged app's on its own profile (`PackagedApp`, a built checkout), so
  * `shot` can take its window; else the host alone, screenless. Either way its host opens no browser on this Mac: its
@@ -107,10 +118,12 @@ const { values } = parseArgs({
     "sleep-watch": { type: "boolean", default: false },
     other: { type: "string" },
     private: { type: "boolean", default: false },
+    "claude-accounts": { type: "string" },
   },
 })
 if (!values.root || !values.cloud || !values["relay-port"]) throw new Error("--root, --cloud and --relay-port are required")
 if (values.pinned && values.opencode) throw new Error("--pinned runs Mako's own OpenCode: leave out --opencode")
+if (values["claude-accounts"] && values.window) throw new Error("--claude-accounts runs the host alone: leave out --window")
 const root = values.root
 const cloud = new URL(values.cloud)
 if (cloud.protocol !== "https:") throw new Error("--cloud is a deployed gateway, on https")
@@ -170,6 +183,28 @@ const model = await scriptedModel({
 })
 await mkdir(join(home, ".config", "opencode"), { recursive: true })
 await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "continue-proof" } } } }, null, 2))
+/**
+ * `--claude-accounts`: the two accounts' stand-in sign-ins, made for this run and never printed, and their digests as
+ * the stand-in model records them. Who each is names a reserved domain, never a person's.
+ */
+const claudeStandIn = values["claude-accounts"] ? new URL(values["claude-accounts"]) : undefined
+const claudeLogin = (role: "default" | "work") => {
+  const token = `sk-ant-oat01-proof-${role}-${randomBytes(18).toString("hex")}`
+  const accountUuid = randomUUID()
+  return {
+    token, digest: createHash("sha256").update(token).digest("hex").slice(0, 16),
+    credentials: JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt: Date.now() + 7 * 24 * 3_600_000, scopes: ["user:inference", "user:profile"], subscriptionType: "max" } }),
+    state: JSON.stringify({ hasCompletedOnboarding: true, oauthAccount: { accountUuid, organizationUuid: randomUUID(), emailAddress: `${role}-${accountUuid.slice(0, 8)}@proof.invalid` } }),
+  }
+}
+const claudeLogins = claudeStandIn ? { default: claudeLogin("default"), work: claudeLogin("work") } : undefined
+const writeClaudeLogin = async (login: ReturnType<typeof claudeLogin>) => {
+  await mkdir(join(home, ".claude"), { recursive: true, mode: 0o700 })
+  await writeFile(join(home, ".claude", ".credentials.json"), login.credentials, { mode: 0o600 })
+  await writeFile(join(home, ".claude.json"), login.state, { mode: 0o600 })
+}
+// `work` is the home's login first, so Mako captures it as Settings does; the home's own login becomes `default` after.
+if (claudeLogins) await writeClaudeLogin(claudeLogins.work)
 /** Git reaching a private repository as the person's does, through their own `gh` sign-in, read for each call. */
 function privateGit(): NodeJS.ProcessEnv {
   const gh = execFileSync("/usr/bin/which", ["gh"], { encoding: "utf8" }).trim()
@@ -190,6 +225,13 @@ const defaultBranch = (await run("git", ["-C", first, "symbolic-ref", "--short",
 const remoteBranches = (await run("git", ["-C", first, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"])).stdout.split("\n").filter((name) => name.startsWith("origin/") && name !== "origin/HEAD" && name !== defaultBranch)
 const branchOnGitHub = values.branch ? `origin/${values.branch}` : undefined
 if (branchOnGitHub && !remoteBranches.includes(branchOnGitHub)) throw new Error(`${values.repository} has no branch on GitHub besides ${defaultBranch} named ${values.branch}`)
+// Claude Code in the project folder answers from the stand-in: the project's own local settings, kept out of Git so a
+// move doesn't carry them as the Thread's change (the cloud's copy is a carried file of the same content).
+if (claudeStandIn) {
+  await mkdir(join(first, ".claude"), { recursive: true })
+  await writeFile(join(first, ".claude", "settings.local.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: claudeStandIn.origin, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } }))
+  await appendFile(join(first, ".git", "info", "exclude"), "\n.claude/settings.local.json\n")
+}
 
 const opencodeBin = values.opencode ? join(root, "opencode", "bin") : undefined
 if (opencodeBin) {
@@ -323,6 +365,12 @@ if (values.window) {
   await desktop.start()
 } else {
   dataRoot = join(home, "Library", "Application Support", "mako-continue-proof", "profile")
+  // With `--claude-accounts`, each sign-in goes to the cloud as access alone, as `prove-cloud-moves.ts` shares them: the
+  // run's stand-in sign-ins carry no refresh token, and no cloud is ever given one to refresh.
+  if (claudeLogins) {
+    await mkdir(join(dataRoot, "cloud"), { recursive: true, mode: 0o700 })
+    await writeFile(join(dataRoot, "cloud", "sign-ins.json"), JSON.stringify({ version: 2, sharing: true, accessOnly: true, inStep: {} }), { mode: 0o600 })
+  }
   const command = hostCommand({ executable: electron, args: [process.cwd()], env: { ...hostEnv, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: runtimeLocation(dataRoot).socket } })
   // A host in Node mode reads its data key from the scratch keychain but never makes it, so without this it keeps no
   // secret, its cloud sign-in included ("Nothing can be kept securely on this host"). The desktop makes its own.
@@ -347,6 +395,14 @@ if (values.pinned) {
   runs = placed.installed ?? null
 }
 
+let claudeRuns: string | null = null
+if (claudeLogins) {
+  await call("mako:account-capture", ["claude", "work"])
+  await writeClaudeLogin(claudeLogins.default)
+  // The host runs the Claude Code its Agent SDK carries (Settings has nothing to install): that build's version.
+  claudeRuns = z.object({ claudeCodeVersion: z.string() }).loose().parse(JSON.parse(await readFile(join(process.cwd(), "node_modules", "@anthropic-ai", "claude-agent-sdk", "package.json"), "utf8"))).claudeCodeVersion
+}
+
 const AccountSchema = z.object({ state: z.object({ status: z.string(), url: z.string().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose() }).loose()
 let account = AccountSchema.parse(await call("mako:cloud-sign-in", []))
 if (account.state.status === "signing-in") say(`SIGN IN ${(account.state.url ?? "").replace(cloudUrl, cloud.origin)}`)
@@ -355,7 +411,7 @@ for (const deadline = Date.now() + 5 * 60_000; !(account.state.status === "signe
   await new Promise((resolve) => setTimeout(resolve, 500))
   account = AccountSchema.parse(await call("mako:cloud-account", []))
 }
-say("READY", JSON.stringify({ dataRoot, project, opencode: runs }))
+say("READY", JSON.stringify({ dataRoot, project, opencode: runs, ...claudeLogins && { claude: { version: claudeRuns, default: claudeLogins.default.digest, work: claudeLogins.work.digest } } }))
 
 const SnapshotSchema = z.object({
   session: z.object({ cwd: z.string().nullish() }).loose(),
@@ -424,7 +480,30 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (!branchOnGitHub) await run("git", ["-C", folder, "branch", "--quiet", `--set-upstream-to=${defaultBranch}`])
       const upstream = (await run("git", ["-C", folder, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])).stdout.trim()
       say("STARTED", JSON.stringify({ conversation: conversationId, thread: shot.threadId, folder, branch: (await run("git", ["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim(), upstream, ...await read(conversationId) }))
-    } else if (command === "start-here") {
+    } else if (command === "start-claude") {
+      if (!claudeLogins) {
+        say("UNKNOWN", JSON.stringify({ line, reason: "started without --claude-accounts" }))
+        continue
+      }
+      const pinnedTo = rest.shift()!
+      const word = rest.pop()!
+      const title = rest.join(" ")
+      const conversationId = randomUUID()
+      const request = randomUUID()
+      await call("mako:live-start", ["claude", project, { conversationId, title, account: pinnedTo, initialRequest: { id: request, text: `Reply with the single word ${word}.`, attachments: [] } }])
+      for (const deadline = Date.now() + 5 * 60_000; ; await new Promise((resolve) => setTimeout(resolve, 500))) {
+        const status = (await snapshot(conversationId)).requests.find((entry) => entry.id === request)?.status
+        if (status && !["queued", "held", "dispatching"].includes(status)) break
+        if (Date.now() > deadline) throw new Error(`the first turn didn't end within five minutes: ${JSON.stringify(await read(conversationId))}`)
+      }
+      const shot = await snapshot(conversationId)
+      say("STARTED", JSON.stringify({ conversation: conversationId, thread: shot.threadId, folder: shot.session.cwd ?? "", ...await read(conversationId) }))
+    } else if (command === "move-cloud") {
+      const began = Date.now()
+      const outcome = await call("mako:thread-move", [rest[0]!, randomUUID(), { why: "asked" }])
+      say("MOVED-CLOUD", JSON.stringify({ outcome, ms: Date.now() - began }))
+    } else if (command === "cloud-sign-ins") say("CLOUD-SIGN-INS", JSON.stringify(await call("mako:cloud-sign-ins", [])))
+    else if (command === "start-here") {
       const word = rest.pop()!
       const title = rest.join(" ")
       const conversationId = randomUUID()
