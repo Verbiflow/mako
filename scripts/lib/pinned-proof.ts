@@ -38,7 +38,7 @@ export interface PinnedProof {
  * Runs this proof's `harnesses` on Mako's own pinned builds (`harness-builds.ts`), never the person's installs: each is
  * downloaded and sha256-checked into a scratch home's `.mako/harness-builds` (`PinnedBuilds.install`), or taken from
  * the folder `MAKO_PROOF_BUILDS` names, a scratch home's kept from an earlier run. That folder is named in
- * `MAKO_HARNESS_BUILDS`, PATH is held to Node and the system, and every executable override is unset, but Claude's,
+ * `MAKO_HARNESS_BUILDS`, PATH is held to Node and the system's folders, and every executable override is unset, but Claude's,
  * pointed at its copy there (the SDK's own build is the same version, but not in the folder). Every harness's
  * resolver must then find its copy in the folder (`isPinnedBuild`).
  */
@@ -48,7 +48,8 @@ export async function pinnedProof(harnesses: readonly string[]): Promise<PinnedP
   await mkdir(folder, { recursive: true })
   const store = new PinnedBuilds({ root: folder })
   process.env[HARNESS_BUILDS_VARIABLE] = folder
-  process.env.PATH = `${dirname(process.execPath)}:/usr/bin:/bin`
+  // The system's own folders too: a sandbox's teardown asks `lsof` (in /usr/sbin) what still holds it. None holds a harness.
+  process.env.PATH = `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`
   for (const name of OVERRIDES) if (process.env[name] && !isPinnedBuild(process.env[name]!)) delete process.env[name]
   const builds: PinnedProof["builds"] = {}
   for (const harness of harnesses) {
