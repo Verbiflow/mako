@@ -32,6 +32,23 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  *   CODEX_EXECUTABLE=<codex> PROCESSES=3 npx tsx --tsconfig tsconfig.app.json scripts/prove-codex-account-switch.ts refresh
  *
  * No account is used: the tokens are made up and every request goes to the stand-in.
+ *
+ * What it showed on 0.173.0 (2026-12-03), every case:
+ *   - Beta's app-server resumes alpha's thread and runs its turn on beta's own token. Its request carries the whole
+ *     conversation, alpha's reasoning item with its sealed `encrypted_content` among it; the `previous_response_id`
+ *     it names is its own connection's warm-up, not alpha's. Nothing on the client refuses another account's sealed
+ *     reasoning; whether OpenAI's service takes it is the service's to say, and a refusal hands the conversation
+ *     over with its history (`transcript-rejected`).
+ *   - While alpha's process has the thread loaded, beta's resume is refused: "thread … already has an active writer"
+ *     (Codex's one writer per thread, a file lock in `thread-writer-locks`). `thread/unsubscribe` alone leaves it
+ *     loaded for Codex's default minute; launched with `thread_unload_delay_secs=0`, as Mako launches it, the thread
+ *     unloads at once, `thread/closed` comes, and beta resumes. Before the writer locks were shared, an account
+ *     whose home was new kept its own lock folder, and both accounts wrote one rollout at once.
+ *   - With the databases shared, an account keeps nothing of Codex's own but its sign-in, config and scratch.
+ *
+ *   refresh   Three processes on one account, its token inside the refresh window, each starting a turn at once:
+ *             three refreshes, each with the newest refresh token (1, 2, 3), never one sent twice. Codex
+ *             serializes refreshes across processes on one home.
  */
 
 const executable = process.env.CODEX_EXECUTABLE
