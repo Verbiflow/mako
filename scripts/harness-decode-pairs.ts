@@ -42,7 +42,7 @@ import type { SdkEvent, SdkImage } from "@mako/host/harnesses/cursor/sdk/wire"
 import { startOpenCodeApi } from "@mako/host/harnesses/opencode/native-api"
 import { awaitOpenCodePlugins } from "@mako/host/harnesses/opencode/catalog"
 import { openCodeNotice, openCodePluginsActivated } from "@mako/host/harnesses/opencode/decoder"
-import { UNNAMED_TURN } from "@mako/sessions/provider-turn"
+import { UNNAMED_TURN, type ProviderTurnCause } from "@mako/sessions/provider-turn"
 import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
 import { configureOpenCodeAttachments, configureOpenCodePermissions } from "@mako/host/harnesses/opencode/permissions"
 import { createDevinAcpSource } from "@mako/host/harnesses/devin/acp"
@@ -1545,6 +1545,48 @@ async function acpSession(
   }
   /** A prompt in flight: its turn's end is the prompt's, not the agent's own. */
   let waitingOn = false
+  /** Output with no turn running waits for the store to name its cause (`AcpStoredTurns`). */
+  let storedPending = false
+  /**
+   * As Mako's client takes output while no turn runs and none was announced, from an agent whose store says which run
+   * it came from (`awaitsStoredCause` in `acp.ts`): a run the agent started itself opens a turn before that output, which
+   * ends, with what it spent recorded, when the store says it did.
+   */
+  const ownFromStore = () => {
+    const stored = agentWork.observer?.stored
+    if (!stored || !opened || loading || agentWork.opening || agentWork.running || storedPending) return
+    storedPending = true
+    const at = messages.length
+    // Read once the line's handling is over: a prompt answered on a line before it in the same read is over, as the
+    // client, which takes each message on a turn of its own (`inWireOrder`), has it.
+    setImmediate(() => {
+      if (waitingOn || agentWork.running) {
+        storedPending = false
+        return
+      }
+      agentWork.announced = true
+      void stored.unannounced().then((cause) => settle(cause))
+    })
+    const settle = (cause: ProviderTurnCause | undefined) => {
+      storedPending = false
+      if (!cause) {
+        agentWork.announced = false
+        ownMoved()
+        return
+      }
+      const before = sent.findIndex((prompt) => prompt.at > at)
+      sent.splice(before < 0 ? sent.length : before, 0, { at, turn: { reason: cause.reason, ...cause.cause && { cause: cause.cause }, ...cause.body && { body: cause.body } } })
+      agentWork.running = true
+      stored.watch((end) => {
+        for (const tokens of end.spent) messages.push(ObservedSpend.parse({ observed: "spent", tokens }))
+        agentWork.running = false
+        agentWork.announced = false
+        ownMoved()
+      })
+    }
+  }
+  /** The store a source that reads its own turns from it reads, as Mako's client finds it (`locateNativePath` in `acp.ts`). */
+  const storeOf = (sessionId: string) => () => input.source.resume.kind === "native" ? input.source.resume.locate({ nativeId: sessionId, cwd: input.cwd, env: input.env }) : undefined
   /**
    * The source's agent observer, as Mako's client runs one for each launch once its session is open (`acp.ts`): it
    * hears each of the session's updates, and what it reads of a child's spend is recorded where it read it, as the
@@ -1595,6 +1637,7 @@ async function acpSession(
       }
       // As the client opens a turn the agent announced: at its first content while no turn runs, the cause drawn before it.
       const kind = message.method === "session/update" ? AcpUpdateKind.safeParse(message.params).data?.update.sessionUpdate : undefined
+      if (kind && TURN_CONTENT.has(kind)) ownFromStore()
       if (kind && TURN_CONTENT.has(kind) && agentWork.opening && !waitingOn && !agentWork.running) {
         sent.push({ at: messages.length, turn: agentWork.opening })
         agentWork.opening = undefined
@@ -1662,6 +1705,7 @@ async function acpSession(
     messages.push({ response: "session/new", result: z.record(z.string(), z.json()).parse(created) })
     const session = AcpNewSession.parse(created)
     opened = session.sessionId
+    agentWork.observer?.stored?.opened(storeOf(session.sessionId))
     await observeAgents(session.sessionId)
     if (input.mode) await peer.call("session/set_mode", { sessionId: session.sessionId, modeId: input.mode })
     const own = input.mode ?? session.modes?.currentModeId
@@ -1694,6 +1738,9 @@ async function acpSession(
       const loaded = AcpLoadedSession.parse(reply)
       opening.opened = messages.length
       loads.push(loaded)
+      // A new launch's observer, as Mako's client opens one for each.
+      agentWork.observer = input.source.providerTurns?.()
+      agentWork.observer?.stored?.opened(storeOf(session.sessionId))
       await observeAgents(session.sessionId)
       if (mode && loaded.modes?.currentModeId && loaded.modes.currentModeId !== mode)
         await peer.call("session/set_mode", { sessionId: session.sessionId, modeId: mode })

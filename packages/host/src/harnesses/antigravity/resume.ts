@@ -28,9 +28,10 @@ export const antigravityProbe: ProviderProcessProbe = {
  * restart tasks as needed", with each dead task's exit, and asks it twice. `session/load`, `session/resume` and even a
  * `session/close` of the unloaded conversation each set it off; `agy acp` has no flag that stops it, and a
  * `session/cancel` right after the load stopped the second request but not the first. agy announces none of it over
- * ACP and reports no end, so it can't be a turn the harness started (`providerTurns`); its summary row's status
- * flaps while it runs. The message that opens the session is sent at once, and agy folds it into what it started: the
- * model request in flight is dropped, and the person's turn carries the notice and ends with their prompt's reply.
+ * ACP and reports no end, but its store does: the first run, inside the load, is history saved history draws as a
+ * turn of agy's own; the second, after it, is one live (`antigravityOwnTurns`). The message that opens the session is
+ * sent at once, and agy folds it into what it started: the model request in flight is dropped, and the person's turn
+ * carries the notice and ends with their prompt's reply.
  */
 export const antigravityResume: AcpResume = {
   kind: "native", via: "ACP session/load reopens the conversation by its ID.",

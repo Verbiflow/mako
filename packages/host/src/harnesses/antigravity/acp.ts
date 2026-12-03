@@ -5,6 +5,7 @@ import { AGY_STEP, agyDataDirectory, agyExecutorFailure } from "@mako/sessions"
 import { AntigravityAgents } from "./agents.js"
 import { antigravityBackground } from "./background.js"
 import { antigravityCompaction } from "./compaction.js"
+import { antigravityOwnTurns } from "./own-turns.js"
 import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
 import { agyLastStep, agyStepFailure } from "./store-steps.js"
@@ -100,8 +101,10 @@ export const antigravityAcp: ProviderAcpSource = {
     spend: "Each subagent's and workflow agent's model calls, from the steps of its own conversation in agy's store: agy's prompt reply counts the parent's only.",
     observe: (input) => new AntigravityAgents(input) },
   // Checked 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home (`antigravityBackground`).
-  backgroundStop: { kind: "ends-on-stop", how: "Stop sends `session/cancel`, with or without a running turn, and agy ends what it left running: an `IsDaemon` command (its call fails) and a standing `schedule` (a cron with `IsDaemon`, which completes). A background command without `IsDaemon`, a timer and a `run_workflow` hold their turn, so the cancel ends them; Mako then ends what a cancelled workflow's script left in agy's group. `session/close` ends them too, and Mako ends the commands of an agy that dies without it (`commandGroups`), the next host those of one that outlived its host or died with it." },
+  backgroundStop: { kind: "ends-on-stop", how: "Stop sends `session/cancel`, with or without a running turn, and agy ends what it left running: an `IsDaemon` command (its call fails) and a standing `schedule` (a cron with `IsDaemon`, which completes). A background command without `IsDaemon`, a timer and a `run_workflow` hold their turn, so the cancel ends them; Mako then ends what a cancelled workflow's script left in agy's group. `session/close` ends them too, and Mako ends the commands of an agy that dies without it (`commandGroups`), the next host those of one that outlived its host or died with it. Each firing of a standing schedule, and the run agy starts on its own as a conversation opens after it died, is a turn of agy's own, read from its store (`antigravityOwnTurns`)." },
   observeBackground: antigravityBackground,
+  // agy announces none of the turns it starts itself and says nothing of their end over ACP: its store does both.
+  providerTurns: () => antigravityOwnTurns(),
   commandGroups: { via: "agy 1.5.22 against a scripted Gemini endpoint in a scratch home, 2026-12-02: each `run_command` leads a process group of its own under the session's worker, and a SIGKILL of `agy acp` ended the worker and left an `IsDaemon` command running under init; a cancelled `run_workflow` ended its script and left the `sleep` it ran under init in agy's own group; a command runs on a terminal of its own, so one that ignores SIGHUP outlives agy; a host SIGKILLed alone (agy exits on its stdin's end) or with its agy left such an `IsDaemon` command under init, which the next host on that data root ended (`scripts/prove-command-groups-host-kill.ts`)" },
   compaction: antigravityCompaction,
   goals: { kind: "mako", reason: "Mako drives the goal between turns." },

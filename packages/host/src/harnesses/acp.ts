@@ -83,7 +83,7 @@ import { AcpStallWatch } from "./acp-stall.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
 import { deliverDecoded } from "../contracts/native-decoding.js"
 import { normalizeAcpOptions } from "@mako/sessions/model-catalog"
-import type { AcpBackgroundObserver, AcpBackgroundReport, AcpLaunch, AcpNotificationDecoding, AcpProviderTurnCause, AcpSidePeer, AcpTuning, ProviderAcpSource } from "./acp-source.js"
+import type { AcpBackgroundObserver, AcpBackgroundReport, AcpLaunch, AcpNotificationDecoding, AcpProviderTurnCause, AcpSidePeer, AcpStoredTurnEnd, AcpTuning, ProviderAcpSource } from "./acp-source.js"
 import type { DiscoveryProcesses } from "./discovery-process.js"
 import { historyOnly, SessionUsage, type UsageObservation } from "./session-usage.js"
 import { AcpModelWindow, acpNotificationUsage, acpUsageReading } from "./acp-usage.js"
@@ -173,6 +173,12 @@ interface Live {
    * The turn ending never clears it; the next prompt Mako sends does.
    */
   heldCause?: ProviderTurnCause
+  /** The announced cause is the store's (`AcpStoredTurns`): the turn it opens ends when the store says so. */
+  storedCause?: boolean
+  /** Stops following the store for the end of the turn the agent started itself (`AcpStoredTurns.watch`). */
+  storedEnd?: () => void
+  /** Updates wait behind one that waits on the store for its cause, so they're taken in wire order. */
+  ordering?: Promise<void>
   /** The agent advertised `session/close`. */
   closesSession?: boolean
   background?: AcpBackgroundObserver
@@ -547,6 +553,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         ? ((source.resume.kind === "native" ? source.resume.locate({ nativeId: live.sessionId, cwd: workingDir, env }) : undefined) ?? live.state.nativePath)
         : live.state.nativePath
     child.on("exit", (code, signal) => {
+      live.storedEnd?.()
+      live.storedEnd = undefined
       live.agents?.dispose()
       live.liveFiles?.dispose()
       live.stall?.dispose()
@@ -650,69 +658,23 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       },
       async sessionUpdate(params: SessionNotification) {
         if (live.sessionId && params.sessionId !== live.sessionId) return
-        // Recorded after what the host drew for it (a turn it opens, a marker), so a replay draws those first, as live did.
-        let recorded = false
-        try {
-          // Before everything else: a side answer is neither transcript nor a turn the agent started.
-          if (side?.chain?.(params)) {
-            live.sideListener?.(params)
-            return
-          }
-          live.stall?.progress()
-          reportBackground(background?.sessionUpdate?.(params))
-          followCommandGroups(live, params.update)
-          announceProviderTurn(providerTurns?.updateCause?.(params))
-          // Before the child filter: a subagent's reading is never transcript, and its spend is the conversation's.
-          if (params.update.sessionUpdate === "usage_update") {
-            const read = acpUsageReading(source, params.update)
-            observeUsage(read.observations ?? [])
-            return
-          }
-          live.liveFiles?.files.observe(params.update)
-          if (live.agents?.observe(params) === "child") return
-          followCalls(live, params.update)
-          approvals?.observe?.(params)
-          live.compaction?.observe(params.update)
-          if (params.update.sessionUpdate === "config_option_update") {
-            live.configOptions = params.update.configOptions
-            const native = acpNativeModes(live.configOptions)
-            if (native) acpObserveNativeMode(id, native.currentModeId)
-          }
-          if (params.update.sessionUpdate === "current_mode_update") {
-            acpObserveNativeMode(id, params.update.currentModeId)
-            return
-          }
-          if (params.update.sessionUpdate === "available_commands_update") {
-            update(live, {
-              commands: params.update.availableCommands.map((command) => ({
-                name: command.name,
-                description: command.description || undefined,
-                hint: command.input?.hint ? String(command.input.hint) : undefined,
-              })),
-            })
-            return
-          }
-          const cause = live.providerTurnCause ?? live.heldCause
-          if (cause !== undefined && !live.compaction && TURN_CONTENT.has(params.update.sessionUpdate) &&
-            (live.state.status === "ready" || live.state.status === "failed")) {
-            live.providerTurn = true
-            update(live, { status: "running", nativeRunId: undefined, error: undefined, lastStop: undefined })
-            // The observer read the cause from several notifications and timed it by the host's clock, which a replay can't.
-            const frame = live.stream?.prompted({ turn: JSON.parse(JSON.stringify(cause)) })
-            withFrame(frame, () => engine.emitUpdate(live, { kind: "provider-turn", ...cause }))
-            live.providerTurnCause = undefined
-            live.heldCause = undefined
-          }
-          if (live.turn && !live.providerTurn && !live.compaction && TURN_CONTENT.has(params.update.sessionUpdate))
-            live.turnReceipt?.()
-          // The agent went on past what the person sent: it had it.
-          if (TURN_CONTENT.has(params.update.sessionUpdate)) live.waitingSteers = []
-          const frame = record({ method: "session/update", params })
-          recorded = true
-          withFrame(frame, () => deliverDecoded(decoder.update(params, live.turn?.stopping === true), sink))
-        } finally {
-          if (!recorded) record({ method: "session/update", params })
+        // Before everything else: a side answer is neither transcript nor a turn the agent started.
+        if (side?.chain?.(params)) {
+          live.sideListener?.(params)
+          record({ method: "session/update", params })
+          return
         }
+        return inOrder(() => {
+          if (!awaitsStoredCause(params.update.sessionUpdate)) return takeUpdate(params)
+          return (async () => {
+            const cause = await stored!.unannounced().catch(() => undefined)
+            if (cause && awaitsStoredCause(params.update.sessionUpdate)) {
+              live.providerTurnCause = cause
+              live.storedCause = true
+            }
+            takeUpdate(params)
+          })()
+        })
       },
       async extNotification(method: string, params: JsonObject) {
         live.stall?.progress()
@@ -726,6 +688,100 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         if (decoded) withFrame(frame, () => applyNotification(decoded, { method, params }))
         else if (!observed && !report) engine.unknown(live, method, "unknown", { method, params })
       },
+    }
+    /** Updates are taken in wire order: one waiting on the store holds those after it. */
+    function inOrder(take: () => Promise<void> | void): Promise<void> | void {
+      const next = live.ordering ? live.ordering.catch(() => undefined).then(take) : take()
+      if (!next) return
+      live.ordering = next
+      void next.finally(() => { if (live.ordering === next) live.ordering = undefined }).catch(() => undefined)
+      return next
+    }
+    /**
+     * Output while no turn runs and none was announced, from an agent whose store says which run it came from
+     * (`AcpStoredTurns`): it waits for the store to name the run's cause, so a run the agent started itself opens a turn.
+     */
+    function awaitsStoredCause(kind: string): boolean {
+      return Boolean(stored && live.sessionId && TURN_CONTENT.has(kind) && live.providerTurnCause === undefined && live.heldCause === undefined &&
+        !live.providerTurn && !live.compaction && (live.state.status === "ready" || live.state.status === "failed"))
+    }
+    /** The store says the turn the agent started itself ended: it settles, with what it spent. */
+    function endStoredTurn(end: AcpStoredTurnEnd): void {
+      live.storedEnd = undefined
+      for (const tokens of end.spent) record({ observed: "spent", tokens })
+      observeUsage(end.spent.map((tokens) => ({ kind: "spent" as const, tokens })))
+      if (!live.providerTurn) return
+      live.providerTurn = false
+      if (live.state.status !== "running") return
+      const nativePath = located()
+      update(live, end.failure
+        ? { status: "failed", lastStop: "failed", error: end.failure, failureEvidence: providerTextEvidence(end.failure), nativePath }
+        : { status: "ready", nativePath, lastStop: end.interrupted ? "interrupted" : "completed" })
+    }
+    function takeUpdate(params: SessionNotification): void {
+      // Recorded after what the host drew for it (a turn it opens, a marker), so a replay draws those first, as live did.
+      let recorded = false
+      try {
+        live.stall?.progress()
+        reportBackground(background?.sessionUpdate?.(params))
+        followCommandGroups(live, params.update)
+        announceProviderTurn(providerTurns?.updateCause?.(params))
+        // Before the child filter: a subagent's reading is never transcript, and its spend is the conversation's.
+        if (params.update.sessionUpdate === "usage_update") {
+          const read = acpUsageReading(source, params.update)
+          observeUsage(read.observations ?? [])
+          return
+        }
+        live.liveFiles?.files.observe(params.update)
+        if (live.agents?.observe(params) === "child") return
+        followCalls(live, params.update)
+        approvals?.observe?.(params)
+        live.compaction?.observe(params.update)
+        if (params.update.sessionUpdate === "config_option_update") {
+          live.configOptions = params.update.configOptions
+          const native = acpNativeModes(live.configOptions)
+          if (native) acpObserveNativeMode(id, native.currentModeId)
+        }
+        if (params.update.sessionUpdate === "current_mode_update") {
+          acpObserveNativeMode(id, params.update.currentModeId)
+          return
+        }
+        if (params.update.sessionUpdate === "available_commands_update") {
+          update(live, {
+            commands: params.update.availableCommands.map((command) => ({
+              name: command.name,
+              description: command.description || undefined,
+              hint: command.input?.hint ? String(command.input.hint) : undefined,
+            })),
+          })
+          return
+        }
+        const cause = live.providerTurnCause ?? live.heldCause
+        if (cause !== undefined && !live.compaction && TURN_CONTENT.has(params.update.sessionUpdate) &&
+          (live.state.status === "ready" || live.state.status === "failed")) {
+          live.providerTurn = true
+          update(live, { status: "running", nativeRunId: undefined, error: undefined, lastStop: undefined })
+          // The observer read the cause from several notifications and timed it by the host's clock, which a replay can't.
+          const frame = live.stream?.prompted({ turn: JSON.parse(JSON.stringify(cause)) })
+          withFrame(frame, () => engine.emitUpdate(live, { kind: "provider-turn", ...cause }))
+          live.providerTurnCause = undefined
+          live.heldCause = undefined
+          if (live.storedCause && stored) {
+            live.storedEnd?.()
+            live.storedEnd = stored.watch(endStoredTurn)
+          }
+          live.storedCause = undefined
+        }
+        if (live.turn && !live.providerTurn && !live.compaction && TURN_CONTENT.has(params.update.sessionUpdate))
+          live.turnReceipt?.()
+        // The agent went on past what the person sent: it had it.
+        if (TURN_CONTENT.has(params.update.sessionUpdate)) live.waitingSteers = []
+        const frame = record({ method: "session/update", params })
+        recorded = true
+        withFrame(frame, () => deliverDecoded(decoder.update(params, live.turn?.stopping === true), sink))
+      } finally {
+        if (!recorded) record({ method: "session/update", params })
+      }
     }
     /**
      * A notification for another session is not this conversation's; an unknown one is logged either way.
@@ -780,6 +836,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const background = source.observeBackground?.()
     live.background = background
     const providerTurns = source.providerTurns?.()
+    const stored = providerTurns?.stored
     const side = source.sideQuestions.kind === "native" ? source.sideQuestions : undefined
     function announceProviderTurn(cause: AcpProviderTurnCause | undefined): void {
       if (!cause || cause.sessionId !== live.sessionId) return
@@ -923,6 +980,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.sessionId = session.sessionId
       if (live.child.pid) bindProviderPid(live.child.pid, session.sessionId)
       open(session.sessionId)
+      stored?.opened(located)
       observeUsage(live.models.opened(session.reply))
       for (const { decoded, line } of opening.splice(0))
         if ((decoded.sessionId ?? session.sessionId) === session.sessionId)
@@ -1147,6 +1205,9 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     live.providerTurn = false
     live.providerTurnCause = undefined
     live.heldCause = undefined
+    live.storedCause = undefined
+    live.storedEnd?.()
+    live.storedEnd = undefined
     live.stalls = 0
     live.waitingSteers = []
     update(live, { status: "running", nativeRunId: turn.id, nativeForkId: undefined, error: undefined, lastStop: undefined, settings: applied.settings, configOptions: normalizeAcpOptions(applied.options) })
@@ -1434,6 +1495,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.agents?.dispose()
       live.stall?.dispose()
       live.compaction?.dispose()
+      live.storedEnd?.()
+      live.storedEnd = undefined
       update(live, { status: "closed" })
       live.startup.abort()
       live.stream?.closed()

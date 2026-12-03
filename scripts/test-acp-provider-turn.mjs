@@ -81,6 +81,13 @@ async function check() {
   fixture("provider-turn-devin", createDevinAcpSource(nativeStores))
   fixture("provider-turn-modes", grokAcpSource)
   fixture("provider-turn-grok-load", grokAcpSource, { access: grokAcpSource.access })
+  // A store's account of the agent's own turns (`AcpStoredTurns`, agy's `antigravityOwnTurns`), played by the test.
+  const store = { opened: 0, causes: [], ends: [] }
+  fixture("provider-turn-stored", { providerTurns: () => ({ cause: () => undefined, ended: () => undefined, stored: {
+    opened: () => { store.opened += 1 },
+    unannounced: async () => { await delay(60); return store.causes.shift() },
+    watch: (ended) => { store.ends.push(ended); return () => {} },
+  } }) })
 
   async function conversation(provider, start = {}) {
     const id = randomUUID()
@@ -136,6 +143,32 @@ async function check() {
   assert.deepEqual(woken.session()?.usage?.tokens, { input: 24523, cacheRead: 33152, cacheWrite: 0, output: 610 }, "a subagent that woke its parent is counted with the turn it woke")
   await woken.close()
   console.log("PASS: Grok subagent spend counted once, in its parent's turn or the turn it woke")
+
+  // Output while no turn runs waits for the store to say whose run it is: one of the agent's own opens a turn before it,
+  // the output after it taken in order behind it, and the turn ends, its spend counted, when the store says so.
+  const stored = await conversation("provider-turn-stored")
+  assert.equal(store.opened, 1, "the store is told the session opened")
+  store.causes.push({ reason: "cron (every minute): Cron trigger #1", cause: { kind: "task", outcome: "progress", name: "cron (every minute): Cron trigger #1" }, body: "Check the build now. (iteration 1)" })
+  await stored.prompt("stored-own-turn")
+  await stored.until("the store's turn to open", () => stored.opened().length === 1)
+  await stored.until("its words", () => stored.updates().filter((update) => update.kind === "text").map((update) => update.text).join("").includes("two."))
+  const ownDrawn = stored.updates()
+  const ownOpener = ownDrawn.findIndex((update) => update.kind === "provider-turn")
+  assert.equal(ownDrawn[ownOpener].reason, "cron (every minute): Cron trigger #1")
+  assert.deepEqual(ownDrawn.slice(ownOpener + 1).filter((update) => update.kind === "text").map((update) => update.text), ["Own words one.", " Own words two."], "both chunks after the turn it opened, in order")
+  assert.equal(stored.session()?.status, "running", "the turn runs until the store says it ended")
+  const ownBefore = stored.session()?.usage?.tokens?.output ?? 0
+  store.ends.shift()({ interrupted: false, spent: [{ input: 1200, output: 40, cacheRead: 0, cacheWrite: 0 }] })
+  await stored.until("the turn to end", () => stored.session()?.status === "ready")
+  assert.equal(stored.session()?.lastStop, "completed")
+  assert.equal((stored.session()?.usage?.tokens?.output ?? 0) - ownBefore, 40, "its spend is counted")
+  // Output the store names no run of the agent's own for stays with the turn before it.
+  await stored.prompt("stored-trailing")
+  await stored.until("the trailing words", () => stored.updates().some((update) => update.kind === "text" && update.text === " Trailing."))
+  assert.equal(stored.opened().length, 1, "no turn opens without the store's cause")
+  assert.equal(stored.session()?.status, "ready")
+  await stored.close()
+  console.log("PASS: a turn the agent's store says it started opens, holds its output in order and ends when the store says so")
 
   await assert.rejects(engines.get("provider-turn-modes").setMode("missing-session", "plan"), /no longer connected/)
   const modes = await conversation("provider-turn-modes")

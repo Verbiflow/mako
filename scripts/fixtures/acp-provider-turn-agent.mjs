@@ -51,6 +51,14 @@ new AgentSideConnection((connection) => {
     await chunk("agent_thought_chunk", "The subagent finished; I should report it.")
   }
   const sequences = {
+    // agy 1.5.22 says nothing over ACP of a run it starts itself but its output: a schedule's firing, after the turn.
+    async "stored-own-turn"() {
+      await chunk("agent_message_chunk", "Own words one.")
+      await chunk("agent_message_chunk", " Own words two.")
+    },
+    async "stored-trailing"() {
+      await chunk("agent_message_chunk", " Trailing.")
+    },
     async "devin-self-started"() {
       await subagentFinishes()
       await chunk("agent_message_chunk", "The checks passed.")
