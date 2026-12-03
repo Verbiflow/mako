@@ -58,6 +58,8 @@ export const UsageTotalsSchema = z.object({
   pricedTokens: z.number().optional(),
   /** Tokens whose model has no matching price. */
   unpricedTokens: z.number().optional(),
+  /** What harnesses billed in units of their own (Devin's credits, ACUs), by unit: never in `cost`, which is USD. */
+  billed: z.object({ credits: z.number().optional(), ACUs: z.number().optional() }).optional(),
 })
 export type UsageTotals = z.infer<typeof UsageTotalsSchema>
 

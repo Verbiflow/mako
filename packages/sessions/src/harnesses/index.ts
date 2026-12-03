@@ -14,8 +14,8 @@ export { exclusiveTokens, inclusiveTokens, tokenCount, tokenSum, type HarnessTok
 export { CLAUDE_ATTACHMENT_TYPES, CLAUDE_HOOK_EVENTS, CLAUDE_RECORD_TYPES, CLAUDE_SYSTEM_SUBTYPES, claudeHourCacheWrites, claudeTaskCause, claudeTaskMarker, claudeTaskReadsOutput, claudeTaskTurn, claudeTokens, ClaudeUsage, parseClaudeTaskNotification, type ClaudeTaskNotification } from "./claude.js"
 export { CODEX_EVENTS, CODEX_EXTENSIONS, CODEX_RESPONSE_ITEMS, CODEX_RETIRED_RESPONSE_ITEMS, CODEX_ROLLOUT_ITEMS, CODEX_TURN_ITEMS, codexRecordReading, CodexRolloutUsage, codexTokens, CodexWireUsage, type CodexRecordReading, type CodexTokenUsage } from "./codex.js"
 export {
-  DEVIN_ACP_HOOKS, DEVIN_AGENT_STARTS, DEVIN_QUESTION_TOOLS, DEVIN_TOOL_READING, DevinCallMetrics, devinCompactionRecord, DevinStoredCall, devinStoredTokens, DevinUsageMeta, devinUsageReading,
-  type DevinUsageReading,
+  DEVIN_ACP_HOOKS, DEVIN_AGENT_STARTS, DEVIN_QUESTION_TOOLS, DEVIN_TOOL_READING, DevinCallMetrics, devinCompactionRecord, DevinStoredCall, devinStoredBill, devinStoredTokens, DevinUsageMeta, devinUsageReading,
+  type DevinBilled, type DevinUsageReading,
 } from "./devin.js"
 export {
   backgroundReminderTurn, GROK_ACP_HOOKS, GROK_TICKS_PER_USD, GrokCallUsage, grokCallTokens, grokCommandFailed, grokCost, grokPlanId, grokProposedPlan,

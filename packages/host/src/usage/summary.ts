@@ -11,6 +11,7 @@ import { USAGE_WINDOWS, type UsageAmount, type UsagePeriod, type UsageTotals, ty
 import { HELPER_RUNS } from "./helper-runs.js"
 import { JOURNALS, UsageLedger } from "./ledger.js"
 import { priceEstimate } from "./pricing.js"
+import { addBilled, BILLING_UNITS, type BilledUnits } from "../contracts/usage-ledger.js"
 import {
   DAYS,
   discover,
@@ -33,6 +34,7 @@ interface Bucket extends UsageTotals {
   estimatedCost: number
   pricedTokens: number
   unpricedTokens: number
+  billed?: BilledUnits
 }
 
 /** A harness the usage table counts, under the name Settings shows for it. */
@@ -282,6 +284,7 @@ const RecordedSpendSchema = z.object({
     tokens: z.object({ input: z.number(), cacheRead: z.number(), cacheWrite: z.number(), output: z.number() }).optional(),
     cost: z.number().optional(),
     estimate: z.object({ amount: z.number().nonnegative(), currency: z.literal("USD"), table: z.string() }).optional(),
+    billed: z.object({ amount: z.number().nonnegative(), unit: z.enum(BILLING_UNITS) }).optional().catch(undefined),
     unrecorded: z.enum(["tokens", "cost"]).optional(),
   }),
 })
@@ -350,6 +353,7 @@ function readJournal(scan: UsageScan, path: string, conversation: string, record
       }
       if (spend.cost !== undefined && spend.cost >= 0) event.reportedCost = spend.cost
       else if (spend.estimate) event.estimate = spend.estimate
+      if (spend.billed) event.billed = spend.billed
       if (spend.unrecorded) event.incomplete = true
       scan.record(event)
     }
@@ -495,6 +499,10 @@ function merge(target: Bucket, bucket: Bucket): void {
   target.messages += bucket.messages
   target.pricedTokens += bucket.pricedTokens
   target.unpricedTokens += bucket.unpricedTokens
+  for (const unit of BILLING_UNITS) {
+    const amount = bucket.billed?.[unit]
+    if (amount) target.billed = addBilled(target.billed, { amount, unit })
+  }
 }
 
 function empty(key: string): Bucket {
@@ -530,6 +538,7 @@ function add(bucket: Bucket, event: UsageEvent, tokens: number, estimate: number
   bucket.cacheRead += event.cacheRead
   bucket.cacheWrite += event.cacheWrite
   bucket.messages += 1
+  if (event.billed) bucket.billed = addBilled(bucket.billed, event.billed)
 }
 
 function addTo(buckets: Map<string, Bucket>, key: string, event: UsageEvent, tokens: number, estimate: number | null): void {
@@ -550,6 +559,7 @@ function totalsOf(bucket: Bucket): UsageTotals {
     messages: bucket.messages,
     pricedTokens: bucket.pricedTokens,
     unpricedTokens: bucket.unpricedTokens,
+    ...bucket.billed && { billed: { ...bucket.billed } },
   }
 }
 

@@ -2,7 +2,7 @@ import type { RequestPermissionRequest, SessionNotification } from "@agentclient
 import { z } from "zod"
 import { AcpDecoder } from "./acp-decoder.js"
 import { AcpModelWindow, acpNotificationUsage, acpUsageReading } from "./acp-usage.js"
-import { SessionUsage, type UsageObservation } from "./session-usage.js"
+import { historyOnly, SessionUsage, type UsageObservation } from "./session-usage.js"
 import { manualCompaction } from "@mako/sessions/events"
 import { decoded, decodedNotices, type Decoded } from "../contracts/native-decoding.js"
 import type { AcpAsk, ProviderAcpSource } from "./acp-source.js"
@@ -87,7 +87,7 @@ export function acpDecoderSource(source: ProviderAcpSource): ProviderDecoderSour
       // As the live client while a compaction Mako asked for runs (`live.compaction`): its marker is the person's.
       let compacting = false
       const metered = (observations: UsageObservation[]): Decoded<DecoderEffect>[] => {
-        const counted = opening ? observations.filter((observation) => observation.kind !== "spent" && observation.kind !== "costSpent") : observations
+        const counted = opening ? historyOnly(observations) : observations
         const reading = counted.length ? usage.observe(...counted) : undefined
         return reading ? [decoded.state({ usage: reading })] : []
       }
@@ -144,7 +144,7 @@ export function acpDecoderSource(source: ProviderAcpSource): ProviderDecoderSour
           if (update.update.sessionUpdate !== "usage_update")
             return source.agents.kind === "observed" && source.agents.child?.(update) ? [] : decoder.update(update)
           const read = acpUsageReading(source, update.update)
-          return read.of === "repeat" ? [] : metered(read.observations)
+          return metered(read.observations ?? [])
         },
       }
     },

@@ -2,7 +2,7 @@
 // The usage surfaces as the production components draw them, from fixture
 // stores: the composer meter's popover for each kind of harness reading, the
 // line that offers another account at a plan limit, and Settings › Usage with
-// reported cost, Mako's estimate, its own helper runs and the changes agents made. `?theme=dark` draws
+// reported cost, Mako's estimate, Devin's credits, its own helper runs and the changes agents made. `?theme=dark` draws
 // the dark theme, anything else the light one. No host, account or harness is touched.
 import { createRoot } from "react-dom/client"
 import { ContextMeter, UsageDetails } from "@/components/composer/context-meter"
@@ -77,6 +77,11 @@ const codexTurns = [
   turn({ provider: "codex", model: "gpt-6.1-sol", at: now - 900_000, tokens: tokens(9_000, 310_000, 0, 4_100, 1_900), estimate: { amount: 0.1, currency: "USD", table: "2026-10-06" } }, 2),
 ]
 const devinTurns = [turn({ provider: "devin", model: "swe-2", at: now - 1_800_000, tokens: tokens(3_700, 92_000, 0, 1_600) }, 1)]
+// A seat billed in credits: each turn's credits as Devin billed them, in no dollar figure.
+const devinCreditTurns = [
+  turn({ provider: "devin", model: "claude-opus-5-5", at: now - 2_400_000, tokens: tokens(2_400, 0, 0, 80), billed: { amount: 3, unit: "credits" } }, 1),
+  turn({ provider: "devin", model: "claude-opus-5-5", at: now - 600_000, tokens: tokens(1_200, 0, 0, 40), billed: { amount: 1.5, unit: "credits" } }, 2),
+]
 const cursorTurns = [turn({ provider: "cursor", model: "claude-opus-5-5", at: now - 1_200_000, tokens: tokens(92, 10_500_000, 69_000, 29_000), estimate: { amount: 6.03, currency: "USD", table: "2026-10-06" } }, 1)]
 
 // What a Cursor checkpoint itemized, from a stored agent's root (`token_details.breakdown`).
@@ -155,6 +160,8 @@ function Fixture() {
             usage={{ used: 124_000, size: 200_000, native: { tokens: tokens(4_100, 3_900_000, 120_000, 61_000), cost: 5.82 } }} />
           <Popover title="Devin right after a compaction it didn't measure" harness="devin" requests={devinTurns}
             usage={{ compactedFrom: 15_856, size: 262_000 }} />
+          <Popover title="Devin on a seat billed in credits: credits, never dollars" harness="devin" requests={devinCreditTurns}
+            usage={{ used: 1_240, size: 256_000 }} />
           <Popover title="Codex: Mako's estimate, marked, with its table" harness="codex" requests={codexTurns}
             usage={{ used: 61_000, size: 400_000 }} />
           <Popover title="Cursor: its checkpoint's reading, itemized, spend estimated" harness="cursor" requests={cursorTurns}

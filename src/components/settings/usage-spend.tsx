@@ -2,8 +2,9 @@ import { RefreshCwIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { useEffect, useState, type ReactNode } from "react"
 import { usageWindow, type UsageAmount, type UsageSummary, type UsageTotals, type UsageWindow, type UsageWindowId } from "@mako/host/contracts/automations-usage-updates"
-import { PRICE_TABLES } from "@mako/host/contracts/usage-ledger"
-import { Eyebrow, IconAction, Segmented } from "@/components/ui/kit"
+import { BILLING_UNITS, PRICE_TABLES, type BillingUnit } from "@mako/host/contracts/usage-ledger"
+import { Eyebrow, Field, IconAction, Segmented } from "@/components/ui/kit"
+import { billedWithDollars, billedWords } from "@/lib/billed-units"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatTokens, formatUsd } from "@/lib/format"
@@ -136,6 +137,7 @@ function WindowSpend({ window, metric, truncated }: { window: UsageWindow; metri
             const value = valueOf(amountOf(source), metric)
             const outside = source.harness ? descriptorFor({ descriptors }, source.harness)?.usage.outsideMako : undefined
             const unpriced = metric === "cost" && !source.cost && (source.unpricedTokens ?? 0) > 0
+            const billed = billedWords(source.billed)
             return (
               <li
                 key={source.source}
@@ -149,11 +151,12 @@ function WindowSpend({ window, metric, truncated }: { window: UsageWindow; metri
                 <span className="shrink-0 text-label text-faint tabular-nums">
                   {source.sessions ? plural(source.sessions, "session") : plural(source.messages, "call")}
                   {outside?.state === "absent" ? " · only what ran in Mako" : ""}
+                  {billed && !unpriced ? ` · ${billed}` : ""}
                 </span>
                 <span className="flex-1" />
                 <span className="w-12 shrink-0 text-right text-label text-faint tabular-nums">{unpriced ? "" : share(value, total)}</span>
                 <span className="w-24 shrink-0 text-right text-ui tabular-nums">
-                  {unpriced ? <span className="text-label text-faint">Unpriced</span> : metric === "cost" ? cost(source) : formatTokens(value)}
+                  {unpriced ? <span className="text-label text-faint">{billed || "Unpriced"}</span> : metric === "cost" ? cost(source) : formatTokens(value)}
                 </span>
               </li>
             )
@@ -162,6 +165,7 @@ function WindowSpend({ window, metric, truncated }: { window: UsageWindow; metri
       </div>
 
       <Totals window={window} />
+      <Billed window={window} />
       <Breakdowns window={window} metric={metric} />
 
       <p className="text-label leading-relaxed text-faint" data-estimate-policy>
@@ -194,6 +198,63 @@ function Totals({ window }: { window: UsageWindow }) {
       />
       <Figure label="Total" value={cost(total)} strong />
     </div>
+  )
+}
+
+/** Singular names of the units, for a price "per credit". */
+const UNIT_ONE = { credits: "credit", ACUs: "ACU" } satisfies Record<BillingUnit, string>
+
+/**
+ * What harnesses billed in units of their own (Devin's credits), which no
+ * dollar figure above holds, and the price per unit the person pays, at
+ * which each is shown in dollars too. No price is read from the account: its
+ * plan status names none.
+ */
+function Billed({ window }: { window: UsageWindow }) {
+  const prices = usePrefs((prefs) => prefs.unitPrices)
+  const sources = window.sources.filter((source) => billedWords(source.billed))
+  const units = BILLING_UNITS.filter((unit) => window.total.billed?.[unit])
+  if (!sources.length) return null
+  return (
+    <section aria-labelledby="usage-billed" className="flex flex-col gap-2" data-usage-billed>
+      <Eyebrow id="usage-billed" className="px-0">
+        Billed in {NAMES.format(units)}
+      </Eyebrow>
+      <ul className="flex flex-col">
+        {sources.map((source) => (
+          <li key={source.source} className="flex items-center gap-2 px-1.5 py-1 text-ui">
+            {source.harness ? <HarnessIcon harness={source.harness} className="size-3.5" /> : <span aria-hidden className="size-3.5 shrink-0" />}
+            <span className="min-w-0 truncate">{source.source}</span>
+            <span className="flex-1" />
+            <span className="tabular-nums" data-billed-source>{billedWithDollars(source.billed, prices)}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1.5">
+        {units.map((unit) => (
+          <label key={unit} className="flex items-center gap-2 text-label text-faint">
+            Your price per {UNIT_ONE[unit]}, USD
+            <Field
+              aria-label={`Your price per ${UNIT_ONE[unit]} in USD`}
+              className="w-20"
+              type="number"
+              min={0}
+              step="any"
+              placeholder="Not set"
+              value={prices[unit] ?? ""}
+              onChange={(event) => {
+                const price = event.target.valueAsNumber
+                setPref("unitPrices", { ...prices, [unit]: Number.isFinite(price) && price >= 0 ? price : undefined })
+              }}
+              data-unit-price={unit}
+            />
+          </label>
+        ))}
+      </div>
+      <p className="text-label leading-relaxed text-faint">
+        {NAMES.format(sources.map((source) => source.source))} {sources.length === 1 ? "bills" : "bill"} in {NAMES.format(units)}, not dollars, so {sources.length === 1 ? "these are" : "they are"} in no dollar figure above. They show in dollars only at the price you set from your plan.
+      </p>
+    </section>
   )
 }
 

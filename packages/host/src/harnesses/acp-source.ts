@@ -389,7 +389,8 @@ export interface AcpBackgroundObserver {
 export type AcpUsageReading =
   | { of: "agent"; observations: UsageObservation[] }
   | { of: "subagent"; observations: UsageObservation[] }
-  | { of: "repeat" }
+  /** A reading that restates a call already counted; what it carries besides (a running bill) still counts. */
+  | { of: "repeat"; observations?: UsageObservation[] }
 
 export interface AcpNotificationDecoding {
   /** The session the notification names; notices for another session are not applied. */

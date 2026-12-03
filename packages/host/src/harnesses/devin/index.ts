@@ -31,7 +31,7 @@ export const installDevin: ProviderModule = (host, context) => {
       window: implemented("The same `usage_update`'s `size`."),
       compaction: byDefault("Devin doesn't say what a compaction left: its notice carries only the summary, and its store counts the summary's own tokens, not the context around it. The next reply measures it."),
       tokens: implemented("The tokens in each `usage_update`'s `_meta`."),
-      cost: makoLacks("Devin prices a turn in credits or ACUs (`totalCreditCost`, `totalAcuCost` on the reading that ends it), and every account recorded is billed by quota and reports 0, so Mako doesn't read them yet."),
+      cost: implemented("What Devin billed, in credits or ACUs, never dollars: the session's running `totalCreditCost` (hundredths of a credit) or `totalAcuCost` on its usage updates, and each call's `committed_credit_cost` in its store. Dollars only at a price per unit you set. A seat billed by quota reports 0 of both, so it shows no charge rather than $0."),
       missedCalls: harnessLacks("Devin's usage updates never say they left a call out."),
       resetCredits: harnessLacks("Devin's usage report has no reset credits."),
       balance: implemented("Extra usage left beyond the plan, in Devin's plan status."),

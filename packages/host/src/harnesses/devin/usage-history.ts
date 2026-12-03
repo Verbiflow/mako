@@ -2,9 +2,10 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { devinCliDirectory } from "@mako/sessions"
-import { DevinStoredCall, devinStoredTokens } from "@mako/sessions/harnesses"
+import { DevinStoredCall, devinStoredBill, devinStoredTokens } from "@mako/sessions/harnesses"
 import type { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
+import type { UnitSpend } from "../../contracts/usage-ledger.js"
 import { tokenTotal, usageCounts, yieldToMain, type UsageEvent, type UsageScan, type ProviderUsageHistory } from "../../usage/index.js"
 
 /** Devin's usage, read from its CLI store as `stores` opens it. */
@@ -22,7 +23,7 @@ const SessionSchema = z.object({ id: z.string(), model: z.string().nullable(), w
  */
 const ROWS_PER_READ = 2_048
 /** `json_extract`'s array of the call's fields, in the order the query asks for them. */
-const CallFields = z.tuple([z.unknown(), z.unknown(), z.unknown(), z.unknown()])
+const CallFields = z.tuple([z.unknown(), z.unknown(), z.unknown(), z.unknown(), z.unknown(), z.unknown()])
 
 /**
  * Devin's CLI store keeps each call's metrics in its chat message; on this
@@ -34,7 +35,9 @@ const CallFields = z.tuple([z.unknown(), z.unknown(), z.unknown(), z.unknown()])
  * the table, which a deleted session doesn't lower. The first read finds the
  * window's first row by binary search on `row_id` (rows are added in time
  * order), and each read after continues past the mark the one before saw.
- * Only rows whose message mentions `"input_tokens"` are decoded.
+ * Only rows whose message mentions `"input_tokens"` are decoded. A call billed
+ * in credits or ACUs keeps them beside its metrics (`committed_credit_cost`,
+ * `committed_acu_cost`).
  */
 async function scan(stores: NativeStores, scan: UsageScan): Promise<void> {
   const path = join(devinCliDirectory(scan.env, scan.homeRoot), "sessions.db")
@@ -54,7 +57,8 @@ async function scan(stores: NativeStores, scan: UsageScan): Promise<void> {
       const calls = db.prepare(
         `SELECT session_id, node_id, created_at,
                 CASE WHEN json_valid(chat_message) THEN json_extract(chat_message,
-                  '$.metadata.request_id', '$.metadata.created_at', '$.metadata.generation_model', '$.metadata.metrics') END AS call
+                  '$.metadata.request_id', '$.metadata.created_at', '$.metadata.generation_model', '$.metadata.metrics',
+                  '$.metadata.committed_credit_cost', '$.metadata.committed_acu_cost') END AS call
          FROM message_nodes
          WHERE row_id BETWEEN ? AND ? AND instr(chat_message, '"input_tokens"') > 0`
       )
@@ -100,11 +104,13 @@ function firstRowSince(db: DatabaseSync, since: number, last: number): number {
 
 function devinEvent(source: string, row: z.infer<typeof RowSchema>, sessions: ReadonlyMap<string, z.infer<typeof SessionSchema>>): UsageEvent | undefined {
   const fields = row.call === null ? undefined : CallFields.safeParse(JSON.parse(row.call)).data
-  const [request, written, model, metrics] = fields ?? []
-  const call = DevinStoredCall.safeParse({ request_id: request, created_at: written, generation_model: model, metrics }).data
+  const [request, written, model, metrics, credits, acus] = fields ?? []
+  const call = DevinStoredCall.safeParse({ request_id: request, created_at: written, generation_model: model, metrics, committed_credit_cost: credits, committed_acu_cost: acus }).data
   if (!call) return undefined
   const counts = usageCounts(devinStoredTokens(call.metrics))
   if (tokenTotal(counts) === 0) return undefined
+  const bill = devinStoredBill(call)
+  const billed: UnitSpend | undefined = bill?.credits ? { amount: bill.credits, unit: "credits" } : bill?.acus ? { amount: bill.acus, unit: "ACUs" } : undefined
   const session = sessions.get(row.session_id)
   const writtenAt = Date.parse(call.created_at ?? "")
   return {
@@ -117,5 +123,6 @@ function devinEvent(source: string, row: z.infer<typeof RowSchema>, sessions: Re
     timestamp: new Date(Number.isFinite(writtenAt) ? writtenAt : (row.created_at ?? 0) * 1000).toISOString(),
     model: call.generation_model ?? session?.model ?? "unknown",
     cwd: session?.working_directory ?? "unknown",
+    ...billed && { billed },
   }
 }

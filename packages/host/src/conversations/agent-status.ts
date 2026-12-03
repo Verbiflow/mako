@@ -5,7 +5,7 @@ import { queuedWords, reportWord, type ChildState, type FinPullRequest } from ".
 import { CHILD_GROUPS, childGroup, type ChildGroup, type Rollup } from "../contracts/children.js"
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import type { LiveSessionState, TokenCounts } from "../contracts/providers-acp.js"
-import { contextOf, spendBetween, type TurnSpend } from "../contracts/usage-ledger.js"
+import { addBilled, BILLING_UNITS, contextOf, spendBetween, type BilledUnits, type TurnSpend } from "../contracts/usage-ledger.js"
 import { age } from "./agent-tool-compact.js"
 
 /**
@@ -100,6 +100,11 @@ function finRow(fin: StatusFinFacts, detail: boolean, now: number, oneRepository
 /** Dollars to the hundredth of a cent: a scripted or cheap model's turns are fractions of a cent, never $0. */
 const round = (usd: number) => Math.round(usd * 10_000) / 10_000
 
+/** Billed units to the hundredth, as Devin shows its credits. */
+function roundedUnits(billed: BilledUnits): BilledUnits {
+  return Object.fromEntries(Object.entries(billed).map(([unit, amount]) => [unit, Math.round(amount * 100) / 100]))
+}
+
 /** One model's spend on one route, as conversations add to it. */
 export interface SpendBucket {
   model: string
@@ -108,6 +113,7 @@ export interface SpendBucket {
   usd: number
   tokens: number
   unpriced: number
+  billed?: BilledUnits
 }
 
 /** Prices tokens Mako measured no cost for: the harness's own word, else Mako's table (`priceEstimate`). */
@@ -129,8 +135,8 @@ export function conversationBuckets(
 ): SpendBucket[] | undefined {
   const buckets = new Map<string, SpendBucket>()
   const model = (held?.session ?? session)?.settings?.model ?? sentWith
-  const add = (spend: Pick<TurnSpend, "provider" | "model" | "tokens" | "cost" | "estimate" | "at">) => {
-    if (!spend.tokens && spend.cost === undefined && !spend.estimate) return
+  const add = (spend: Pick<TurnSpend, "provider" | "model" | "tokens" | "cost" | "estimate" | "billed" | "at">) => {
+    if (!spend.tokens && spend.cost === undefined && !spend.estimate && !spend.billed) return
     const named = spend.model ?? model ?? "unknown"
     const key = `${spend.provider}\u0000${named}`
     const bucket = buckets.get(key) ?? { model: named, harness: spend.provider, route: route(spend.provider), usd: 0, tokens: 0, unpriced: 0 }
@@ -138,6 +144,7 @@ export function conversationBuckets(
     if (usd !== undefined) bucket.usd += usd
     else if (spend.tokens) bucket.unpriced += 1
     if (spend.tokens) bucket.tokens += contextOf(spend.tokens)
+    if (spend.billed) bucket.billed = addBilled(bucket.billed, spend.billed)
     buckets.set(key, bucket)
   }
   if (held) {
@@ -162,15 +169,19 @@ export function spendOf(each: readonly (readonly SpendBucket[])[]): StatusModelS
   for (const buckets of each)
     for (const bucket of buckets) {
       const key = `${bucket.harness}\u0000${bucket.model}\u0000${bucket.route}`
-      const sum = sums.get(key) ?? { ...bucket, usd: 0, tokens: 0, unpriced: 0 }
+      const sum = sums.get(key) ?? { ...bucket, usd: 0, tokens: 0, unpriced: 0, billed: undefined }
       sum.usd += bucket.usd
       sum.tokens += bucket.tokens
       sum.unpriced += bucket.unpriced
+      for (const unit of BILLING_UNITS) {
+        const amount = bucket.billed?.[unit]
+        if (amount) sum.billed = addBilled(sum.billed, { amount, unit })
+      }
       sums.set(key, sum)
     }
   return [...sums.values()]
     .sort((left, right) => right.usd - left.usd || right.tokens - left.tokens)
-    .map(({ unpriced, usd, ...rest }) => ({ ...rest, usd: round(usd), ...(unpriced && { unpriced }) }))
+    .map(({ unpriced, usd, billed, ...rest }) => ({ ...rest, usd: round(usd), ...(unpriced && { unpriced }), ...(billed && { billed: roundedUnits(billed) }) }))
 }
 
 /** A window's length as a person says it: "5h", "7d", "30d", and its scope after it ("7d Opus"). */

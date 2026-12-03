@@ -1,9 +1,10 @@
 import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
 import type { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { DEVIN_ACP_HOOKS, devinUsageReading } from "@mako/sessions/harnesses"
+import { DEVIN_ACP_HOOKS, devinUsageReading, type DevinBilled } from "@mako/sessions/harnesses"
 import { devinHoldsWrites, prepareDevinMcp } from "./session-mcp.js"
 import { devinResumePolicy } from "./resume.js"
 import type { ProviderAcpSource } from "../acp-source.js"
+import type { UsageObservation } from "../session-usage.js"
 import { devinExecutable } from "./executable.js"
 import { devinPermissionTitle } from "./permissions.js"
 import { configureDevinEnvironment } from "./environment.js"
@@ -20,6 +21,17 @@ import { devinSideQuestions } from "./side-questions.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import { adapters } from "../heavy.js"
 import { DEVIN_LAYER } from "./layer.js"
+
+/**
+ * The session's running bill as the meter counts it: credits, else ACUs, the
+ * one unit a seat is billed in. A seat billed by quota reports 0 of both,
+ * which is no charge Mako can show, so it reads as none rather than as $0.
+ */
+function devinBill(billed: DevinBilled | undefined): UsageObservation[] {
+  if (billed?.credits) return [{ kind: "costTotal", amount: billed.credits, currency: "credits" }]
+  if (billed?.acus) return [{ kind: "costTotal", amount: billed.acus, currency: "ACUs" }]
+  return []
+}
 
 /** Devin's ACP source, reading Devin's store as `stores` opens it. */
 export function createDevinAcpSource(stores: NativeStores): ProviderAcpSource {
@@ -67,7 +79,10 @@ export function createDevinAcpSource(stores: NativeStores): ProviderAcpSource {
     decodeNotification: devinNotification,
     usageUpdate: (meta) => {
       const reading = devinUsageReading(meta)
-      return reading.of === "repeat" ? reading : { of: reading.of, observations: reading.tokens ? [{ kind: "spent", tokens: reading.tokens }] : [] }
+      const billed = devinBill(reading.billed)
+      if (reading.of === "repeat") return { of: "repeat", observations: billed }
+      const spent: UsageObservation[] = reading.tokens ? [{ kind: "spent", tokens: reading.tokens }] : []
+      return { of: reading.of, observations: [...spent, ...billed] }
     },
     mcpStartup: devinMcpStartup,
     plans: () => new DevinPlans(),

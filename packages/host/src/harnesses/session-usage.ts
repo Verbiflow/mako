@@ -30,6 +30,13 @@ export type UsageObservation =
   | { kind: "cost"; amount: number; currency: string }
   /** Spend for one turn, added to what the meter has counted. */
   | { kind: "costSpent"; amount: number; currency: string }
+  /**
+   * The native session's running bill, which outlives the process (Devin's
+   * credits): what it adds over the last one this meter saw counts as spent.
+   * One read while the session opens is history the harness restates
+   * (`historyOnly`), and only marks where counting starts.
+   */
+  | { kind: "costTotal"; amount: number; currency: string; history?: true }
   /** The harness's own totals for the native session, kept for the next process that may restore them. */
   | { kind: "native"; totals: NativeTotals }
   /**
@@ -57,6 +64,8 @@ export class SessionUsage {
   private window?: number
   /** What the context held before a compaction that said nothing of what it left; cleared by the next measurement. */
   private compactedFrom?: number
+  /** The last running bill read (`costTotal`), by currency. */
+  private readonly billTotals = new Map<string, number>()
 
   get current(): LiveSessionUsage | undefined {
     return empty(this.reading) ? undefined : this.reading
@@ -102,6 +111,15 @@ export class SessionUsage {
         if (!next.cost || next.cost.currency === observation.currency)
           next.cost = { amount: (next.cost?.amount ?? 0) + observation.amount, currency: observation.currency }
         break
+      case "costTotal": {
+        const before = this.billTotals.get(observation.currency) ?? 0
+        this.billTotals.set(observation.currency, observation.amount)
+        // A total below the last is another session's, or one started over: it only marks where counting starts.
+        const added = observation.amount - before
+        if (!observation.history && added > 0 && (!next.cost || next.cost.currency === observation.currency))
+          next.cost = { amount: (next.cost?.amount ?? 0) + added, currency: observation.currency }
+        break
+      }
       case "native":
         next.native = observation.totals
         break
@@ -156,6 +174,18 @@ function sameTokens(left: TokenCounts | undefined, right: TokenCounts | undefine
     left.cacheWrite === right.cacheWrite &&
     left.output === right.output &&
     left.reasoning === right.reasoning
+}
+
+/**
+ * What reports read while a session opens still tell the meter: they are the
+ * history the harness restates (`session/load`), already counted when it
+ * happened, so spend goes and a running bill only marks where counting starts.
+ */
+export function historyOnly(observations: readonly UsageObservation[]): UsageObservation[] {
+  return observations.flatMap((observation): UsageObservation[] => {
+    if (observation.kind === "spent" || observation.kind === "costSpent") return []
+    return observation.kind === "costTotal" ? [{ ...observation, history: true }] : [observation]
+  })
 }
 
 /**

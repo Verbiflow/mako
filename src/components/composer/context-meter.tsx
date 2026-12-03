@@ -8,8 +8,10 @@ import { formatUsd, formatTokens } from "@/lib/format"
 import { harnessLabel } from "@/lib/harness-label"
 import type { Capability, ContextBreakdown, ContextCategory, HarnessUsage, LiveRequest, LiveSessionUsage, TokenCounts } from "@/lib/types"
 import { settledTurns, useThreadChanges } from "@/state/thread-changes"
-import { conversationSpend, PRICE_TABLES, type ChangeCounts, type ConversationSpend, type TurnSpend } from "@mako/host/contracts/usage-ledger"
+import { conversationSpend, PRICE_TABLES, type ChangeCounts, type ConversationSpend, type TurnSpend, type UnitPrices } from "@mako/host/contracts/usage-ledger"
 import { cn } from "@/lib/utils"
+import { billedWithDollars } from "@/lib/billed-units"
+import { usePrefs } from "@/state/prefs"
 import { acp, useAcp } from "@/state/acp"
 import { descriptorFor } from "@/state/descriptors"
 import { useThreads } from "@/state/threads"
@@ -381,6 +383,8 @@ function absentReason(capability: Capability): string | undefined {
 function Spent({ spend, declared, harness, sideQuestions, changes }: { spend: ConversationSpend; declared: HarnessUsage; harness: string; sideQuestions: number; changes?: ChangeCounts }) {
   const tokens = reports(declared.tokens) ? spend.tokens : undefined
   const cost = reports(declared.cost) && spend.cost ? spend.cost : undefined
+  const prices = usePrefs((prefs) => prefs.unitPrices)
+  const billed = reports(declared.cost) ? billedWithDollars(spend.billed, prices) : ""
   const estimate = spend.estimate && spend.estimate.amount > 0 ? spend.estimate : undefined
   const unrecorded = reports(declared.missedCalls) ? spend.unrecorded : undefined
   const missed = tokens && unrecorded?.tokens
@@ -409,6 +413,7 @@ function Spent({ spend, declared, harness, sideQuestions, changes }: { spend: Co
         </>
       ) : null}
       {cost ? <Row label={`Cost, as ${harnessLabel(harness)} priced it`} value={formatUsd(cost)} strong /> : null}
+      {billed ? <Row label={`Billed by ${harnessLabel(harness)}`} value={billed} title="In the unit the harness bills in; in dollars only at a price per unit you set in Settings › Usage." strong={!cost} data-billed-units /> : null}
       {estimate ? (
         <Row
           label="Cost at API list prices"
@@ -418,7 +423,7 @@ function Spent({ spend, declared, harness, sideQuestions, changes }: { spend: Co
           data-cost-estimate
         />
       ) : null}
-      {spend.last && spend.turns > 1 ? <LastTurn spend={spend.last} declared={declared} /> : null}
+      {spend.last && spend.turns > 1 ? <LastTurn spend={spend.last} declared={declared} prices={prices} /> : null}
       {spend.since?.tokens && tokens ? (
         <span className="mt-0.5 text-label text-faint" data-spend-since>
           Includes {formatTokens(total(spend.since.tokens))} tokens a subagent or background work spent since the last turn; the next turn counts them.
@@ -435,7 +440,7 @@ function Spent({ spend, declared, harness, sideQuestions, changes }: { spend: Co
           {[changes.commands ? `${changes.commands} ${changes.commands === 1 ? "command" : "commands"} run` : "", changes.outside ? `${changes.outside} ${changes.outside === 1 ? "path" : "paths"} touched outside its checkouts` : ""].filter(Boolean).join(" · ")}
         </span>
       ) : null}
-      {!tokens && !cost && !estimate ? <span className="text-label text-faint">Counted after the first reply.</span> : null}
+      {!tokens && !cost && !billed && !estimate ? <span className="text-label text-faint">Counted after the first reply.</span> : null}
       {missed ? <span className="mt-0.5 text-label text-faint" data-unrecorded-spend>{missed}</span> : null}
       {sideQuestions ? (
         <span className="mt-0.5 text-label text-faint" data-side-spend>
@@ -452,10 +457,11 @@ function Spent({ spend, declared, harness, sideQuestions, changes }: { spend: Co
 }
 
 /** The newest turn's spend in one line, so a costly turn stands out from the sum. */
-function LastTurn({ spend, declared }: { spend: TurnSpend; declared: HarnessUsage }) {
+function LastTurn({ spend, declared, prices }: { spend: TurnSpend; declared: HarnessUsage; prices: UnitPrices }) {
   const parts = [
     reports(declared.tokens) && spend.tokens ? `${formatTokens(total(spend.tokens))} tokens` : undefined,
     reports(declared.cost) && spend.cost !== undefined ? formatUsd(spend.cost) : spend.estimate ? `≈ ${formatUsd(spend.estimate.amount)}` : undefined,
+    reports(declared.cost) && spend.billed ? billedWithDollars({ [spend.billed.unit]: spend.billed.amount }, prices) : undefined,
   ].filter(Boolean)
   return parts.length ? <Row label="Last turn" value={parts.join(" · ")} faint /> : null
 }
@@ -504,6 +510,7 @@ function Row({
   children?: ReactNode
   "data-cost-estimate"?: boolean
   "data-changes"?: boolean
+  "data-billed-units"?: boolean
 }) {
   return (
     <div className="flex min-w-0 items-center gap-2 text-label tabular-nums" title={title} {...data}>

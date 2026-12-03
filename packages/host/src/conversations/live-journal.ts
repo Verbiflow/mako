@@ -37,6 +37,7 @@ import { RequestChangesSchema } from "../contracts/turn-changes.js"
 import { TurnUndoneSchema } from "../contracts/turn-review.js"
 import { ACCOUNT_SWITCH_WAITS, INTERRUPTION_REASONS, JOINED_MAX, MAX_INTERRUPTED_CALLS, savedReason, type LiveRequest, type LiveSnapshot } from "../contracts/live-conversations.js"
 import { cutLast, type CutFacts } from "../contracts/turn-continuation.js"
+import { BILLING_UNITS } from "../contracts/usage-ledger.js"
 import { ActorSchema } from "../contracts/thread-identity.js"
 import { laterPrompt, personPromptedAt, type PromptedRequest } from "../contracts/worked-at.js"
 import { ACCESS_TIER_NAMES } from "../contracts/access.js"
@@ -94,6 +95,8 @@ const TurnSpendSchema = z.object({
   tokens: TokenCountsSchema.optional(),
   cost: z.number().nonnegative().optional(),
   estimate: z.object({ amount: z.number().nonnegative(), currency: z.literal("USD"), table: z.string() }).optional(),
+  // A unit this build doesn't know drops the figure, not the turn.
+  billed: z.object({ amount: z.number().nonnegative(), unit: z.enum(BILLING_UNITS) }).optional().catch(undefined),
   unrecorded: z.enum(["tokens", "cost"]).optional(),
 })
 /** A turn Mako didn't send, or what was spent after the last; see `HarnessTurn`. */
