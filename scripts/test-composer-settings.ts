@@ -14,6 +14,7 @@ Object.assign(globalThis, {
 
 const {
   composerModelLabel,
+  composerProfile,
   currentSettingsTarget,
   resolveComposerSettingsInput,
   resolveSettingsTarget,
@@ -195,6 +196,23 @@ assert.equal(
   }),
   "Model unavailable"
 )
+
+// Until the folder's own reading lands, the chip reads the harness's held catalog: the model already known shows at
+// once, never "Loading model…" for as long as the folder's read waits on the host. The folder's reading wins once it
+// lands, and a folder that answered (even unavailable) is never covered by another's.
+{
+  const pending: HarnessProfile = { ...profile, available: false, pending: true, models: [] }
+  assert.equal(composerProfile(undefined, profile), profile, "an unread folder reads the harness's held catalog")
+  assert.equal(composerProfile(pending, profile), profile, "a pending folder reads the harness's held catalog")
+  assert.equal(composerProfile(undefined, undefined), undefined, "nothing held anywhere stays unread")
+  const own: HarnessProfile = { ...profile, models: [{ id: "sonnet", label: "Sonnet 5", options: [] }], settings: { model: "sonnet" } }
+  assert.equal(composerProfile(own, profile), own, "the folder's own reading wins")
+  const failed: HarnessProfile = { ...profile, available: false, models: [], error: "not installed" }
+  assert.equal(composerProfile(failed, profile), failed, "a folder that answered unavailable says so")
+  // A live session that has not reported its model, with the folder's read still out: the held catalog's default.
+  const { resolved, model } = resolveComposerSettingsInput({ target: thread, profile: composerProfile(undefined, profile), session: {} })
+  assert.equal(model?.label ?? (resolved.model.kind === "known" ? resolved.model.value : undefined), "Opus 5")
+}
 
 console.log("composer settings: starting conversations keep their send target")
 

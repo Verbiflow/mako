@@ -241,9 +241,13 @@ async function checkWindow() {
   await click('.thread-jump-scope [data-folder-done]')
   await until(`document.querySelector('.thread-jump-scope [data-folder-done]')?.getAttribute('aria-expanded') === 'true'`, "the done line open")
   await until(`document.querySelector('.thread-jump-scope [data-flip-key=${JSON.stringify(statusRow)}]')?.dataset.workStatus === 'done'`, "the done line opens them")
-  await click('.thread-jump-scope [data-folder-done]')
-  // Folded again, its Thread has left the list: a row still folding away would be counted among the rows ⌘ numbers.
-  await until(`document.querySelector('.thread-jump-scope [data-folder-done]')?.getAttribute('aria-expanded') === 'false' && !document.querySelector('.thread-jump-scope [data-flip-key=${JSON.stringify(statusRow)}]')`, "the done line folded again")
+  // Folded again, its Thread has left the list, or the ⌘ step below numbers a row on its way out. The pointer's click
+  // opened it above; this one is the button's own. A second pointer click on the same spot a moment later left the
+  // line open, or its Thread listed, for 30 s in one of three runs of CI's runner (main at 83d8dabd99); the two waits
+  // say which if it comes back.
+  await evaluate("document.querySelector('.thread-jump-scope [data-folder-done]').click(); true")
+  await until(`document.querySelector('.thread-jump-scope [data-folder-done]')?.getAttribute('aria-expanded') === 'false'`, "the done line folded again")
+  await until(`!document.querySelector('.thread-jump-scope [data-flip-key=${JSON.stringify(statusRow)}]')`, "its Thread left the list")
   console.log("PASS: Done for three days folds into N done")
 
   // 6. ⌘ held 200 ms shows ⌘1–9 where the times were; ⌘2 opens the second row.
