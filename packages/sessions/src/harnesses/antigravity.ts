@@ -132,6 +132,8 @@ export const ANTIGRAVITY_ACP_HOOKS = {
     const name = agyToolName(tool)
     return name && agyMcpName(name)
   },
+  // agy replays its `/compact` as the command, whether it compacted or failed; Mako draws the compaction where it completed.
+  replayedUser: (update) => update.content.type === "text" && update.content.text.trim() === "/compact" ? null : undefined,
   restated: (update) => {
     if (agyToolName(update) !== "update_steps" || (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update")) return undefined
     if (update.sessionUpdate === "tool_call_update") return null
