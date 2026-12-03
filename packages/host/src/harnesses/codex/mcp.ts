@@ -12,6 +12,7 @@ export const codexMcpSource: ProviderMcpSource = {
   workspaceFiles: () => [],
   // A trusted project's `.codex/config.toml` is found from any folder below it.
   cliList: {
+    declared: { table: "mcp_servers", user: (env) => join(codexHome(env), "config.toml") },
     inputs: (env, cwd) => [join(codexHome(env), "config.toml"), ...inEveryAncestor(cwd, ".codex/config.toml")],
   },
   // Codex gives Mako's own servers fifteen minutes (mcp-runtime.ts).

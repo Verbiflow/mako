@@ -13,6 +13,7 @@ export const grokMcpSource: ProviderMcpSource = {
   userFiles: () => [],
   workspaceFiles: () => [],
   cliList: {
+    declared: { table: "mcp_servers", user: (env) => join(grokHome(env), "config.toml") },
     inputs: (env, cwd) => [join(grokHome(env), "config.toml"), ...inEveryAncestor(cwd, ".grok/config.toml")],
   },
   write: { kind: "cli", scopes: "both", args: scopedMcpWriteArgs },

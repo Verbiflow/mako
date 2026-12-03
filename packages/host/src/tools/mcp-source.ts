@@ -72,9 +72,12 @@ export interface ProviderMcpSource {
   workspaceFiles(cwd: string): string[]
   /**
    * Set when the harness's own CLI is what reads its MCP config (`<command> mcp list --json`).
-   * `inputs` names every file that listing reads; Mako reuses the listing until one of them changes.
+   * `inputs` names every file that listing reads; Mako reuses the listing until one of them changes. A listing says
+   * nothing of where a server is declared, so `declared` names the TOML table each input declares servers under and
+   * which input is the person's own (`user`): a server only that file declares is user scope, and follows the account
+   * as a user file's server does; one another input declares (a project's) is workspace scope; any other, `effective`.
    */
-  cliList: { inputs(env: NodeJS.ProcessEnv, cwd: string): string[] } | null
+  cliList: { inputs(env: NodeJS.ProcessEnv, cwd: string): string[]; declared?: { table: string; user(env: NodeJS.ProcessEnv): string } } | null
   /** How long Mako waits on one of its own MCP calls the harness makes, when the harness allows longer than a minute. */
   callWaitMs?: number
   write:
