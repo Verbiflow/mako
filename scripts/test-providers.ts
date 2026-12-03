@@ -783,6 +783,17 @@ assert.deepEqual(
   assert.equal(queued?.type === "tool" ? queued.endedAt : "missing", undefined, "a call that never ran has no end")
   assert.deepEqual(agyStepEntries(9, 15, new Uint8Array([0xff, 0xff])), [{ type: "unread", id: "agy-step-9", kind: "Antigravity step 15", reason: "unreadable" }], "a payload a newer build changed stays where it stood")
   assert.deepEqual(agyStepEntries(3, AGY_STEP.plannerResponse, step(15, 3, () => {})), [{ type: "unread", id: "agy-step-3", kind: "Antigravity step 15", reason: "unreadable" }], "a reply with nothing in it")
+  {
+    // A message of many repeated fields reads in time linear in them: each appended in place. Copied at each one, 64,000
+    // took 6.3 s on the loop of whatever read the store.
+    const repeated = new BinaryWriter().uint32(8).int32(AGY_STEP.conversationHistory)
+    for (let at = 0; at < 64_000; at += 1) repeated.uint32(58).string("a".repeat(40))
+    const payload = repeated.finish()
+    const started = performance.now()
+    agyStepEntries(1, AGY_STEP.conversationHistory, payload)
+    const ms = performance.now() - started
+    assert.ok(ms < 1_000, `a step of 64,000 repeated fields read in ${Math.round(ms)} ms`)
+  }
 
   // A whole conversation as Mako reads it from disk: the person's stopped session's shape, 26 steps, nothing unread.
   const home = await mkdtemp(join(tmpdir(), "mako-agy-records-"))

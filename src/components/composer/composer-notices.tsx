@@ -278,11 +278,15 @@ function NoticeRow({
         {notice.icon ?? <Glyph />}
       </span>
       {notice.keepTitle ? (
-        <p ref={line} className="flex min-w-0 flex-1 items-baseline gap-1" title={words}>
-          <span className="shrink-0 whitespace-nowrap text-foreground">{notice.title}</span>
+        <>
+          {/* The title (a limit's "Out until Fri 12:59 PM PST") is never what gives way: short of room, the
+              description goes first, then an action's own words (`NoticeAction`'s `yields`), never the title. */}
+          <span className="shrink-0 whitespace-nowrap text-foreground" title={words}>{notice.title}</span>
           {/* Short of room, the description goes whole rather than leave a dot: the line's tip says it. */}
-          {notice.description ? <span className="hidden min-w-0 truncate text-muted-foreground @md:inline">· {notice.description}</span> : null}
-        </p>
+          <p ref={line} className="-ml-1 min-w-0 flex-1 shrink-[100] truncate text-muted-foreground" title={words}>
+            {notice.description ? <span className="hidden @md:inline">· {notice.description}</span> : null}
+          </p>
+        </>
       ) : (
         <p ref={line} className="min-w-0 flex-1 truncate" title={clipped ? undefined : words}>
           <span className="text-foreground">{notice.title}</span>
@@ -298,7 +302,7 @@ function NoticeRow({
           {more} more
         </button>
       ) : null}
-      {notice.actions?.map((action) => <NoticeAction key={action.label} action={action} />)}
+      {notice.actions?.map((action) => <NoticeAction key={action.label} action={action} yields={notice.keepTitle} />)}
       {clipped || notice.detail ? (
         <NoticeDetail notice={notice} open={detailOpen} onOpenChange={onDetail} />
       ) : null}
@@ -323,13 +327,13 @@ const ACTION = "pressable h-6 shrink-0 px-2 text-label transition-colors duratio
  * One of a line's actions: a button, or a button that opens its choices ("Wait ▾", and the line's "⋯" for what's
  * rarely wanted). The menu opens above the line, as the stack opens its other notices, so it never covers the composer.
  */
-function NoticeAction({ action }: { action: ComposerNoticeAction }) {
+function NoticeAction({ action, yields }: { action: ComposerNoticeAction; /** Its words give way before a kept title's (`keepTitle`). */ yields?: boolean }) {
   const look = action.primary
     ? "bg-fill-selected font-medium text-foreground hover:bg-foreground/15"
     : "text-muted-foreground hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground"
   if (!action.menu)
     return (
-      <button type="button" disabled={action.disabled} title={action.title} onClick={action.onClick} className={cn(ACTION, look)}>
+      <button type="button" disabled={action.disabled} title={action.title ?? (yields ? action.label : undefined)} onClick={action.onClick} className={cn(ACTION, look, yields && "min-w-12 shrink truncate")}>
         {action.label}
       </button>
     )

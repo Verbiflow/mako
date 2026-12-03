@@ -86,7 +86,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder } from "./conversations/index.js"
+import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, SkillAccount, RulesAccount, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
@@ -1126,39 +1126,19 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     })
     const ticking = uploads
     // As the account's list changes (`rowsSent`), never two at once, and a look after one that ran meanwhile; a slow
-    // reconcile for what changes without an event (the catalog's progress, the power, a link given late).
-    let looking: Promise<void> | undefined
-    let again = false
-    // A look that left something undone goes again on its own, 5 s after, doubling to the reconcile's minute.
-    let retryMs = UPLOADS_RETRY_MS
-    let retry: ReturnType<typeof setTimeout> | undefined
+    // reconcile for what changes without an event (the catalog's progress, the power, a link given late). A look that
+    // left something undone, or failed, goes again on its own, 5 s after, doubling to the reconcile's minute.
+    const looks = new SessionUploadLooks({
+      look: () => ticking.tick(),
+      needsRetry: () => ticking.needsRetry(),
+      run: (work) => shell.work.run(UPLOADS_WORK, work),
+      warn: (error, repeats) => hostWarn("sync", "this device's Sessions couldn't be looked at", { error, ...(repeats && { repeats }) }),
+      retryMs: UPLOADS_RETRY_MS,
+      mostMs: UPLOADS_RECONCILE_MS,
+    })
     // A retry armed as the host stops never runs.
-    shell.stopping.signal.addEventListener("abort", () => {
-      if (retry) clearTimeout(retry)
-      retry = undefined
-    }, { once: true })
-    const look = (): Promise<void> => {
-      if (looking) {
-        again = true
-        return looking
-      }
-      if (retry) clearTimeout(retry)
-      retry = undefined
-      looking = shell.work.run(UPLOADS_WORK, () => ticking.tick())
-        .catch((error: Error) => hostWarn("sync", "this device's Sessions couldn't be looked at", { error: error.message }))
-        .finally(() => {
-          looking = undefined
-          if (again) {
-            again = false
-            void look()
-          } else if (ticking.needsRetry() && !shell.stopping.signal.aborted) {
-            retry = setTimeout(() => void look(), retryMs)
-            retry.unref()
-            retryMs = Math.min(retryMs * 2, UPLOADS_RECONCILE_MS)
-          } else if (!ticking.needsRetry()) retryMs = UPLOADS_RETRY_MS
-        })
-      return looking
-    }
+    shell.stopping.signal.addEventListener("abort", () => looks.stop(), { once: true })
+    const look = () => looks.look()
     late.uploadsLook = () => void look()
     // The reconcile runs while someone watches or agents work, when something can change unannounced; a host with
     // neither changes nothing to send, and one coming back looks at once. A sign-in looks then too (`emit`).
@@ -2866,7 +2846,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       record: helperRuns.record,
     })
   }
-  declareHarnessMethods(methods, { harnesses, appRoot: environment.appRoot, workspace, emit })
+  declareHarnessMethods(methods, { harnesses, workspace, emit })
   declareSetupMethods(
     methods,
     new SetupViews({
@@ -3018,10 +2998,16 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   if (!fixtureDesk) storage.schedule(shell.jobs)
   declareStorageMethods(methods, storage)
   declareFootprintMethods(methods, () => ({ watching: watchReadings.reading(), rescans: late.attribution?.rescans() ?? null, journalWriter: late.attribution?.writerMemory(), attributionFailure: late.attribution?.failure() }))
-  // Every launch runs Mako's own copy, its vendor's updater off; a start waits for a download of it under way. On the
-  // Mac and on a cloud machine alike: a machine runs what a Mac on the same release runs.
-  harnesses.host.accounts.launchOwnCopies((provider, env, starting) =>
-    pinnedBuilds?.launch(provider, env, starting, harnesses.host.updateSources.get(provider)?.pinned?.environment) ?? Promise.resolve(env))
+  // Every launch runs Mako's own copy, its vendor's updater off; a start gets it ready first: at once when it's in place,
+  // else after the download under way, else after one it begins (`RuntimeUpdates.ready`), so a start never finds no
+  // copy and the harness counts as startable while its copy comes (`LiveDrivers.startable`). On the Mac and on a cloud
+  // machine alike: a machine runs what a Mac on the same release runs.
+  if (pinnedBuilds) harnesses.host.liveDrivers.fetchOwnCopies((provider) => harnesses.updates.fetchesOwnCopy(provider))
+  harnesses.host.accounts.launchOwnCopies(async (provider, env, starting) => {
+    if (!pinnedBuilds) return env
+    if (starting) await harnesses.updates.ready(provider)
+    return pinnedBuilds.launch(provider, env, starting, harnesses.host.updateSources.get(provider)?.pinned?.environment)
+  })
   /** On a cloud machine: what a Thread arriving from a device needs (`mako:move-arrive`), and a lost machine's restore. */
   const arrival: MoveArrivalDeps | undefined = config.machineAgentFd === undefined ? undefined : {
     git,
@@ -3117,6 +3103,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     keptMedia: (conversation, real) => conversationMedia.kept(conversation, real),
     conversations: opened,
     profiles: harnesses.profiles,
+    ownCopyReady: (harness) => harnesses.updates.ready(harness),
     threads,
     workspaces,
     movers: workspaceMovers,

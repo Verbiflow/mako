@@ -17,6 +17,12 @@ export const openProjectCode = chunk(() => import("@/components/palette/open-pro
 export const identityMenuCode = chunk(() => import("@/components/identity/identity-menu"))
 /** New Apex and Make this an Apex (`apex-dialog-slot.tsx`). */
 export const apexDialogCode = chunk(() => import("@/components/apexes/apex-dialog"))
+/** The + menu's "What this agent loads" (`composer-additions.tsx`). */
+export const agentLoadCode = chunk(() => import("@/components/composer/agent-load"))
+/** The update, restart and quit sheet (`application-dialog-slot.tsx`). */
+export const applicationDialogCode = chunk(() => import("@/components/settings/application-dialog"))
+/** `/review`'s choices (`review-picker-slot.tsx`). */
+export const reviewPickerCode = chunk(() => import("@/components/composer/review-picker"))
 /** An automation run's line and its calendar words (`automation-run-line.tsx`). */
 export const runWordsCode = chunk(() => import("@/components/automations/automation-run-words"))
 
@@ -25,6 +31,6 @@ export const variablesAskCode = chunk(() => import("@/components/composer/variab
 
 /** Reads every piece; each one already here or on its way is handed back, not read again. */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode]
+  const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode]
   for (const code of pieces) void code.read().catch(() => undefined)
 }

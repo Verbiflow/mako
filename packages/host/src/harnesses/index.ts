@@ -24,6 +24,7 @@ import type { ModelConnectionCheckInput, ModelConnectionInput } from "../contrac
 import type { ProviderBinding, ResumeVerdict } from "../contracts/conversation-control.js"
 import type { MakoProcesses, ThreadCatalog } from "../threads/index.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
+import type { HarnessDescriptor } from "../contracts/providers-acp.js"
 
 export type { PrefetchOutcome } from "./start-prefetch.js"
 export { createHarnessHost, detachedHarnessContext } from "./harness-host.js"
@@ -88,6 +89,8 @@ export interface Harnesses {
   assessResume(binding: ProviderBinding): Promise<ResumeVerdict>
   /** The harnesses this machine can run, live or headless. */
   installed(): string[]
+  /** What each harness can do here now, as every window is told it (`harness-descriptors`). */
+  descriptors(): HarnessDescriptor[]
   /** Where each harness keeps its MCP servers, skills and native configuration. */
   tools: ToolHarnesses
 }
@@ -112,15 +115,23 @@ export interface HarnessesDeps {
 
 export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jobs, subscribed, makoProcesses, foreground }: HarnessesDeps): Harnesses {
   const profiles = new HarnessProfiles(host, new ProviderProfileCache(providerProfilesPath(userRoot)), foreground)
+  const descriptors = () => describeHarnesses(host, {
+    live: (provider) => host.liveDrivers.startable(provider, appRoot),
+    resumable: new Set(nativeHarnesses(host.nativeRunners)),
+  })
   const updates = new RuntimeUpdates({
     sources: () => host.updateSources.list(),
     processes: host.discovery,
     path: makoRuntimeReadings(userRoot),
     emit: (state) => emit({ type: "runtime-updates", updates: state }),
     // A new binary lists new models: the account's list is read again, so
-    // the picker shows what the updated CLI offers without a restart.
+    // the picker shows what the updated CLI offers without a restart. What
+    // the harness can do here moved with it, and every window hears that at
+    // once: a window that read it before Mako's copy landed routed a new
+    // Thread by what was no longer true.
     onRuntimeChanged: ({ provider }) => {
       void profiles.refresh(provider).catch(() => undefined)
+      emit({ type: "harness-descriptors", descriptors: descriptors() })
     },
     label: (provider) => harnessLabel(host, provider),
   })
@@ -151,6 +162,7 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
       if (closed?.resumeUnavailable) return { kind: "closed", reason: closed.resumeUnavailable }
       return assessProviderResume(binding, host.liveDrivers.get(binding.provider), makoProcesses)
     },
+    descriptors,
     installed: () => [
       ...new Set([
         ...nativeHarnesses(host.nativeRunners),
@@ -166,14 +178,13 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
 
 export interface HarnessMethodsDeps {
   harnesses: Harnesses
-  appRoot: string
   /** The folder of the tab in front, where a tuning asked without one is read. */
   workspace(): Promise<string>
   emit(event: HostEvent): void
 }
 
 /** Sign-ins, accounts, profiles and versions of every harness. */
-export function declareHarnessMethods(methods: MethodTable, { harnesses, appRoot, workspace, emit }: HarnessMethodsDeps): void {
+export function declareHarnessMethods(methods: MethodTable, { harnesses, workspace, emit }: HarnessMethodsDeps): void {
   const { host } = harnesses
   /* Provider transports with their own sign-in (Cursor's SDK). */
   const listConnections = (refresh = false) =>
@@ -242,12 +253,7 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, appRoot
   methods.handle("mako:harness-updates", (refresh?: boolean) => harnesses.updates.read(refresh === true))
   methods.handle("mako:harness-update", (provider: string) => harnesses.updates.update(provider))
   methods.handle("mako:harness-install", (provider: string) => harnesses.updates.install(provider))
-  methods.handle("mako:harness-descriptors", () =>
-    describeHarnesses(host, {
-      live: (provider) => host.liveDrivers.get(provider)?.available(appRoot) === true,
-      resumable: new Set(nativeHarnesses(host.nativeRunners)),
-    })
-  )
+  methods.handle("mako:harness-descriptors", () => harnesses.descriptors())
   methods.handle("mako:harness-tuning", async (harness: string, cwd?: string, force?: boolean) =>
     harnesses.profiles.get(harness, force, cwd ?? (await workspace()))
   )
