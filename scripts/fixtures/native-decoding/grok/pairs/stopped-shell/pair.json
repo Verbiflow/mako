@@ -1,13 +1,13 @@
 {
   "harness": "grok",
   "native": {
-    "version": "1.0.98"
+    "version": "1.0.100"
   },
   "about": "Run `tail -f notes.md` in the shell. A long shell command the person stops while it runs.",
   "stores": [
     {
       "reader": "grok",
-      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a23495-e42f-7d21-989b-c1e1e0f199e4/updates.jsonl",
+      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a23ac7-5644-7751-a0fc-3162f8412d95/updates.jsonl",
       "known": [
         {
           "side": "-",

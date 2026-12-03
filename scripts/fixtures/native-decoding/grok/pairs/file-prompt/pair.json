@@ -1,22 +1,17 @@
 {
   "harness": "grok",
   "native": {
-    "version": "1.0.98"
+    "version": "1.0.100"
   },
   "about": "What do the attached files say? Don't run commands. A prompt that carries a text file, a CSV, a PDF and a source file, answered without a tool.",
   "stores": [
     {
       "reader": "grok",
-      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a239a6-505b-7620-be03-2d4ad0baa75f/updates.jsonl",
+      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a23ac7-5325-74f1-b976-4b0b16b6da93/updates.jsonl",
       "known": [
         {
           "side": "-",
           "line": "user: What do the attached files say? Don't run commands. [notes.txt text/plain] [prices.csv text/csv] [report.pdf application/pdf] [greet.ts text/plain]",
-          "reason": "Grok keeps the PDF Mako named in the prompt's words (it drops a link to a file it can't read as text) in the words' chunk, before the links' chunks, so its history lists it first"
-        },
-        {
-          "side": "+",
-          "line": "user: What do the attached files say? Don't run commands. [report.pdf application/pdf] [notes.txt text/plain] [prices.csv text/csv] [greet.ts text/plain]",
           "reason": "Grok keeps the PDF Mako named in the prompt's words (it drops a link to a file it can't read as text) in the words' chunk, before the links' chunks, so its history lists it first"
         },
         {
@@ -33,6 +28,11 @@
           "side": "-",
           "line": "tool #3 read read {\"file_path\":\"/tmp/mako-pair/attachments/greet.ts\"} ->  details=[{\"path\":\"/tmp/mako-pair/attachments/greet.ts\",\"type\":\"location\"}]",
           "reason": "Grok reads each linked text file itself before the model's first request (`x.ai/hostInitiated`), a read with no tool name: live it's named by its kind, read, and the store's reader names it by its title"
+        },
+        {
+          "side": "+",
+          "line": "user: What do the attached files say? Don't run commands. [report.pdf application/pdf] [notes.txt text/plain] [prices.csv text/csv] [greet.ts text/plain]",
+          "reason": "Grok keeps the PDF Mako named in the prompt's words (it drops a link to a file it can't read as text) in the words' chunk, before the links' chunks, so its history lists it first"
         },
         {
           "side": "+",
