@@ -379,14 +379,18 @@ async function checkWindow() {
   await click("[data-rail-options]")
   await until(`document.querySelector('[data-customize="setup"]') !== null`, "Customize sidebar")
   await capture("calm-customize.png")
-  await click('[data-customize="setup"]')
+  await click('[role="menu"][data-state="open"] [data-customize="setup"]')
   await until(`document.querySelector('[data-rail-top-row="setup"]') !== null`, "Setup shown")
-  await click('[data-customize="pulls"]')
+  // Each choice is pressed in the menu that's open: a menu on its way out still holds its items, under nothing.
+  const choice = (id) => `[role="menu"][data-state="open"] [data-customize="${id}"]`
+  await click(choice("pulls"))
   await until(`document.querySelector('[data-rail-top-row="pulls"]') === null`, "Pull requests hidden")
   await press("Escape", "Escape", 27)
+  await until(`document.querySelector('[role="menu"]') === null`, "the header's menu closed")
   await click('[data-rail-top-row="inbox"]', 0, "right")
-  await until(`document.querySelector('[data-customize="pulls"]') !== null`, "the same choices from the top rows")
-  await click('[data-customize="pulls"]')
+  await until(`document.querySelector(${JSON.stringify(choice("pulls"))}) !== null`, "the same choices from the top rows")
+  await click(choice("pulls"))
+  await until(`document.querySelector('[data-rail-top-row="pulls"]') !== null`, "Pull requests shown again")
   await press("Escape", "Escape", 27)
   console.log("PASS: Customize sidebar")
 

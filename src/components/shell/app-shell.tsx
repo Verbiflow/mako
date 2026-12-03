@@ -145,9 +145,15 @@ export function AppShell() {
       <WorkspaceFocusProvider>
         <div className="relative flex h-svh flex-col overflow-hidden bg-shell text-foreground">
           <TitleBar />
-          <HostConnectionNotice />
-          <ApplicationNotice />
-          <FileEventsNotice />
+          {/* What the window says of itself (the host's link, an update or quit, macOS's file-change service) floats
+              under the title bar as the toasts do, narrow enough to leave theirs clear at the top right. It comes with
+              the host's first answers, after the first paint, and in the column it pushed the whole desk 110 px down as
+              the window loaded. */}
+          <div data-window-notices className="pointer-events-none absolute inset-x-0 top-[38px] z-40 flex flex-col items-center gap-2 px-3 pt-2 [&>*]:pointer-events-auto [&>*]:w-full [&>*]:max-w-[clamp(20rem,calc(100vw-47rem),36rem)]">
+            <HostConnectionNotice />
+            <ApplicationNotice />
+            <FileEventsNotice />
+          </div>
           <div className="relative z-10 flex min-h-0 flex-1">
             {rail.present ? (
               <div

@@ -48,7 +48,7 @@ export { threadArchived } from "./thread-scratch.js"
 export { DEFAULT_WORKTREE_RETENTION } from "./worktree-retention.js"
 import { WatchReadings } from "./watch-readings.js"
 import { commandEnvironment, environmentTools, registerEnvironmentTools, type EnvironmentTools } from "./environment-tools.js"
-import { registerVariableTools, type ProjectVariables } from "./project-variables.js"
+import { registerVariableTools, type ProjectVariables, type VariableAsks } from "./project-variables.js"
 import { spareInstaller } from "./spare-install.js"
 import { isSpareCheckout } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
@@ -91,7 +91,7 @@ export { captureCarry, cloneRepository, openCarry, placeOutside, planOutsideRetu
 export { mergeReturned, sameCheckout, unchangedSince } from "./move-merge.js"
 export { ProjectMissingError } from "./worktree-reattach.js"
 export { CloudCarriedFiles, declareCarriedFilesMethods } from "./cloud-carried-files.js"
-export { ProjectVariables, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "./project-variables.js"
+export { ProjectVariables, VariableAsks, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "./project-variables.js"
 export { declareSetupMethods, SetupViews, type SetupViewDeps } from "./setup-view.js"
 export { projectRecipe, readProjectRecipe, recipePath, type ProjectRecipeRead } from "./thread-recipe.js"
 export { failedWords, RecipeRefresh, runBaseSetup, type BaseSetup, type SetupRun } from "./setup-runs.js"
@@ -565,7 +565,8 @@ export interface WorkspaceMoversDeps {
   /** The turns at each base, the account's where it holds them (`AccountLandLeases`); this host's own when absent. */
   land?: LandBook
   /** A project's variables, for the agents' `environment_variables` tool: names only. `onMachine`: a cloud machine's host. */
-  variables?: { projects: ProjectVariables | undefined; onMachine: boolean }
+  /** `asks`: an agent's request for values only the person gives. */
+  variables?: { projects: ProjectVariables | undefined; asks: VariableAsks | undefined; onMachine: boolean }
   /** Text an agent gives Mako to publish (a pull request's title and body) with the values this host holds hidden. */
   hidden?(text: string): string
 }
@@ -733,7 +734,7 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     (server, conversationId) => registerWorkspaceTools(server, workspace, conversationId),
     ...(appTools ? [(server, conversationId) => registerEnvironmentTools(server, appTools, conversationId)] satisfies MakoTools[] : []),
     (server, conversationId) => registerPullRequestTools(server, pulls, conversationId, (id) => sessionAccessTier(live.session(id)) === "full"),
-    ...(variables ? [(server, conversationId) => registerVariableTools(server, { onMachine: variables.onMachine, cwd, variables: variables.projects }, conversationId)] satisfies MakoTools[] : []),
+    ...(variables ? [(server, conversationId) => registerVariableTools(server, { onMachine: variables.onMachine, cwd, thread: (id) => store?.journalPlacement(id)?.thread, variables: variables.projects, asks: variables.asks }, conversationId)] satisfies MakoTools[] : []),
   ]
 }
 

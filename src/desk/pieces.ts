@@ -17,11 +17,16 @@ export const openProjectCode = chunk(() => import("@/components/palette/open-pro
 export const identityMenuCode = chunk(() => import("@/components/identity/identity-menu"))
 /** New Apex and Make this an Apex (`apex-dialog-slot.tsx`). */
 export const apexDialogCode = chunk(() => import("@/components/apexes/apex-dialog"))
+/** The + menu's "What this agent loads" (`composer-additions.tsx`). */
+export const agentLoadCode = chunk(() => import("@/components/composer/agent-load"))
 /** An automation run's line and its calendar words (`automation-run-line.tsx`). */
 export const runWordsCode = chunk(() => import("@/components/automations/automation-run-words"))
 
+/** An agent's ask for values: its secure fields (`variables-ask.tsx`), drawn over the composer when one asks. */
+export const variablesAskCode = chunk(() => import("@/components/composer/variables-ask"))
+
 /** Reads every piece; each one already here or on its way is handed back, not read again. */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode]
+  const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode]
   for (const code of pieces) void code.read().catch(() => undefined)
 }
