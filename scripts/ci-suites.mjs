@@ -48,6 +48,7 @@ const SUITES = [
   "test:phone-scroll-ui",
   "test:account-devices-ui",
   "test:account-threads-ui",
+  "test:run-out-ui",
   "test:animations-ui",
   "test:workspace-ui",
   "test:appshot-ui",
