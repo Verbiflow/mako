@@ -58,8 +58,8 @@ export function createCodexLiveDriver(probe: ProviderProcessProbe, context: Pick
     layer: codexLayer.capabilities,
     modelRoutes: { kind: "planned", wires: ["openai-chat", "openai-responses"], via: "A provider in `config.model_providers` (its `base_url`, `wire_api` and `env_key`) and `modelProvider` on `thread/start`; no adapter uses it yet." },
     accountContinuation: {
-      kind: "resumes",
-      via: "Every account's `CODEX_HOME` shares the sessions, `state_5.sqlite` and the index with `~/.codex`, so the other account's app-server resumes the same thread once the first lets go of it (`thread/unsubscribe`, then `thread/closed`). Its next request sends back the first account's sealed reasoning (`encrypted_content`); if OpenAI's service refuses it from another account, the message goes on once by itself in a new thread on that account with the conversation handed over (`continueWithHistory`).",
+      kind: "handoff",
+      reason: "The thread resumes under another account on Codex's side, but its next request sends back the first account's sealed reasoning (`encrypted_content`), and whether OpenAI's service takes reasoning another ChatGPT account was issued isn't shown; until a refused transcript hands the conversation over by itself, another account starts a thread of its own with the history.",
       verified: "`scripts/prove-codex-account-switch.ts` on 0.173.0 against the scripted model, 2026-12-03: the other account's app-server resumed the thread once the first let go of it (`thread/unsubscribe`, `thread/closed`; refused while it held it: “already has an active writer”), and its turn ran on its own token, carrying the whole conversation with the first account's sealed reasoning.",
     },
     attachments: {
