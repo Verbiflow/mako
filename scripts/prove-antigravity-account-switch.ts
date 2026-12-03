@@ -46,7 +46,9 @@ async function agyBuild(): Promise<{ executable: string; builds?: string }> {
   const named = values.agy ?? process.env.MAKO_AGY
   if (named) return { executable: named, ...existsSync(join(dirname(named), "build.json")) && { builds: dirname(dirname(dirname(named))) } }
   const builds = new PinnedBuilds({ root: join(root, "builds") })
-  const placed = await builds.install("antigravity")
+  // A download of the archive the manifest names into the scratch folder, held to its sha256: no installer runs.
+  const harness = "antigravity"
+  const placed = await builds.install(harness)
   console.log(`  Mako's pinned agy ${placed.version} for this machine: ${placed.executable}`)
   return { executable: placed.executable, builds: builds.root }
 }
