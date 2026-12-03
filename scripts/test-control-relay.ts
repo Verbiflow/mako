@@ -14,7 +14,7 @@ import { once } from "node:events"
 import { connect, createServer, type Socket } from "node:net"
 import { setTimeout as delay } from "node:timers/promises"
 import { relayConnection } from "../packages/control-runtime/src/control-workers.ts"
-import { TableIndex, type Row } from "@mako/host/workspaces/process-table"
+import { TableIndex, type Row } from "@mako/host/base/process-table"
 
 process.on("uncaughtException", (error) => {
   console.error("FAIL: an unheard error", error)

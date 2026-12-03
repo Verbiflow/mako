@@ -11,7 +11,7 @@ import { SLOW_DELIVERY_MS, WatcherReplySchema, type DropReason, type HistoryMark
 import { headlessNodeExecutable } from "../base/headless-node.js"
 import { onLinux, onMac } from "../base/platform.js"
 import { WatchReadings, type ChildStart } from "./watch-readings.js"
-import type { Row, RunLeader } from "./process-table.js"
+import type { Row, RunLeader } from "../base/process-table.js"
 import { sendToChild } from "@mako/sessions/child-input"
 
 export interface WatchListener {

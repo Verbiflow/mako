@@ -1976,7 +1976,7 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
       },
       "backgroundStop": {
         "state": "implemented",
-        "via": "Stop sends `session/cancel`, with or without a running turn, and agy ends every command it left running with it: one started with `IsDaemon`, the only kind that outlives its turn, ended at once with no turn running and its call reported failed; one in the background without it holds its turn open until it ends, so cancelling the turn ends it. Closing sends `session/close`, which ends them too; agy's exit alone leaves a daemon running."
+        "via": "Stop sends `session/cancel`, with or without a running turn, and agy ends what it left running: an `IsDaemon` command (its call fails) and a standing `schedule` (a cron with `IsDaemon`, which completes). A background command without `IsDaemon`, a timer and a `run_workflow` hold their turn, so the cancel ends them; Mako then ends what a cancelled workflow's script left in agy's group. `session/close` ends them too, and Mako ends the commands of an agy that dies without it (`commandGroups`)."
       },
       "contextBreakdown": {
         "state": "absent",

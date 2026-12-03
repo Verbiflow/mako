@@ -40,6 +40,7 @@ import { adapters } from "./heavy.js"
 
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { closeProviderProcess, endProviderProcess, providerProcessGone, spawnProviderProcess } from "./provider-process.js"
+import { CommandGroups } from "../base/command-groups.js"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { acpPromptBlocks } from "./acp-prompt.js"
@@ -120,6 +121,8 @@ interface Live {
   recovering?: boolean
   /** The session's calls the agent reported starting and hasn't ended: a command, a subagent, a search. */
   openCalls: Set<string>
+  /** The groups the agent's commands lead apart from its own, for a source whose commands outlive it (`commandGroups`). */
+  commandGroups?: { groups: CommandGroups; commands: Set<string> }
   /** The subagents the agent's evidence says are working. */
   workingAgents: Set<string>
   /** What the person sent into the running turn that the agent hasn't said anything after yet. */
@@ -279,6 +282,21 @@ function followCalls(live: Pick<Live, "openCalls">, update: SessionNotification[
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return
   if (update.status === "completed" || update.status === "failed") live.openCalls.delete(update.toolCallId)
   else if (update.sessionUpdate === "tool_call" || update.status) live.openCalls.add(update.toolCallId)
+}
+
+/**
+ * Has the agent's table read again while one of its commands may be starting or running: a command call that is
+ * open, or background work it reports running.
+ */
+function followCommandGroups(live: Pick<Live, "commandGroups" | "state">, update: SessionNotification["update"]): void {
+  const watch = live.commandGroups
+  if (!watch) return
+  if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+    if (update.status === "completed" || update.status === "failed") watch.commands.delete(update.toolCallId)
+    else if (update.kind === "execute") watch.commands.add(update.toolCallId)
+    if (watch.commands.has(update.toolCallId)) return watch.groups.note()
+  }
+  if ((live.state.backgroundTasks ?? 0) > 0) watch.groups.note()
 }
 
 /** A compaction that ends while one Mako asked for is pending is that one. */
@@ -472,6 +490,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       pendingPermissions: new Map(),
       stalls: 0,
       openCalls: new Set(),
+      ...source.commandGroups && child.pid && { commandGroups: { groups: new CommandGroups(child.pid), commands: new Set<string>() } },
       workingAgents: new Set(),
       waitingSteers: [],
       usage: new SessionUsage(),
@@ -520,6 +539,10 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.stall?.dispose()
       live.compaction?.dispose()
       live.startup.abort()
+      // Its commands' own groups, which its exit leaves running when it didn't close its session (`commandGroups`).
+      void live.commandGroups?.groups.end().then((groups) => {
+        if (groups.length) hostLog("acp", "ended the commands the agent left running", { harness, conversation: id, pid: child.pid, groups: groups.join(",") })
+      })
       hostLog("acp", "exited", {
         harness,
         conversation: id,
@@ -618,6 +641,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           }
           live.stall?.progress()
           reportBackground(background?.sessionUpdate?.(params))
+          followCommandGroups(live, params.update)
           announceProviderTurn(providerTurns?.updateCause?.(params))
           // Before the child filter: a subagent's reading is never transcript, and its spend is the conversation's.
           if (params.update.sessionUpdate === "usage_update") {
@@ -1375,6 +1399,9 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     } catch (error) {
       hostWarn("acp", "Background work was not ended", { harness: live.harness, conversation: live.id, error: errorMessage({ error }) })
     }
+    // What the agent ran and stopped holding when its turn was cancelled, left under init in its group (`commandGroups`).
+    const orphans = await live.commandGroups?.groups.endOrphans().catch(() => [])
+    if (orphans?.length) hostLog("acp", "ended what the stopped turn left running", { harness: live.harness, conversation: live.id, processes: orphans.join(",") })
   }
 
   async function liveClose(id: string): Promise<void> {

@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { mock } from "node:test"
 import { setTimeout as wait } from "node:timers/promises"
 import { AppKeySchema, type AppKey } from "@mako/host/contracts/thread-environments"
-import { membersOnly, parseTable, PS_ARGS, type RunLeader } from "@mako/host/workspaces/process-table"
+import { membersOnly, parseTable, PS_ARGS, type RunLeader } from "@mako/host/base/process-table"
 import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
 import { childProcessReader } from "@mako/host/workspaces/watch-backend"
 

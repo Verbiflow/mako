@@ -19,7 +19,19 @@ export const antigravityProbe: ProviderProcessProbe = {
   },
 }
 
-/** An agy session doesn't go on in another folder (`staysPut`), so a move forks the conversation with its history. */
+/**
+ * An agy session doesn't go on in another folder (`staysPut`), so a move forks the conversation with its history.
+ *
+ * Opening a conversation whose agy died while a turn or background work ran (a crash, a kill) makes agy run its model
+ * by itself at once, checked 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home: it tells
+ * the model "All your background tasks have been stopped due to server restart ... Please resume your work and
+ * restart tasks as needed", with each dead task's exit, and asks it twice. `session/load`, `session/resume` and even a
+ * `session/close` of the unloaded conversation each set it off; `agy acp` has no flag that stops it, and a
+ * `session/cancel` right after the load stopped the second request but not the first. agy announces none of it over
+ * ACP and reports no end, so it can't be a turn the harness started (`providerTurns`); its summary row's status
+ * flaps while it runs. The message that opens the session is sent at once, and agy folds it into what it started: the
+ * model request in flight is dropped, and the person's turn carries the notice and ends with their prompt's reply.
+ */
 export const antigravityResume: AcpResume = {
   kind: "native", via: "ACP session/load reopens the conversation by its ID.",
   staysPut: {
