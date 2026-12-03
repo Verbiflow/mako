@@ -17,7 +17,7 @@ const until = async (predicate: () => boolean) => {
   while (!predicate()) { assert.ok(Date.now() < end, "scripted dispatch timeout"); await new Promise(resolve => setTimeout(resolve, 10)) }
 }
 let rule = "Keep the original rule and every owed action."
-const world = new AgentsWorld({ root, policy: () => ({ rules: [], forApexes: rule }), script: async turn => {
+const world = new AgentsWorld({ root, policy: () => ({ rules: [], forLeads: rule }), script: async turn => {
   if (turn.text.includes("JOINT_FAIL_REVIEW")) {
     await turn.world.hold(turn.conversation)
     turn.world.endWith(turn.conversation, { fail: "Exact review failed; outcome still owed." })
@@ -76,7 +76,7 @@ try {
   assert.ok(failed.includes(`ask ${nextQuestion.id}`))
   assert.equal(world.store.edges().children(receiver.child!).length, 0)
   const receiverPrompt = await emit(receiver.conversation!, "service", "JOINT no-child receiver", false)
-  assert.ok(receiverPrompt.includes(`source Apex ${parent}`) && receiverPrompt.includes("request failed"))
+  assert.ok(receiverPrompt.includes(`source lead ${parent}`) && receiverPrompt.includes("request failed"))
   assert.ok(!receiverPrompt.includes(`ask ${nextQuestion.id}`), "custody projection grants no sibling question access")
   assert.ok("refused" in await world.agents.read(world.caller(receiver.conversation!), { child: source.child! }), "routing cadence grants no sibling transcript access")
   rule = "Replacement rule applies; all exact obligations still persist."

@@ -236,7 +236,7 @@ try {
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
   declareAgentMethods(methods, () => world.agents)
   const server = new McpServer({ name: "mako", version: "1.0.0" })
-  registerAgentTools(server, { invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))), caller: () => apex.caller, filled: () => ({ cwd: root }) }, "apex")
+  registerAgentTools(server, { invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))), caller: () => apex.caller, filled: () => ({ cwd: root }) }, "lead")
   const [serverSide, clientSide] = InMemoryTransport.createLinkedPair()
   await server.connect(serverSide)
   const client = new Client({ name: "apex", version: "1.0.0" })

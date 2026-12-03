@@ -1246,7 +1246,7 @@ test("a move whose answer the network lost is not confirmed, asked again under t
   const ended = { ...apex, fins: [fin(1, "ended"), fin(2, "ended")] }
   assert.equal(moveKept(ended, [ended], "Studio"), undefined, "its last Fin ended: the list says so, and the sheet offers the move")
   const placed = row(71, { thread: uuid(7001), runsOn: { kind: "device", deviceId: STUDIO } })
-  assert.equal(moveKept(placed, [placed, apex], "Studio"), 'This Thread is one of "Ship the importer"\'s Fins. It reports to its Apex on Studio, so it stays where its Apex is.')
+  assert.equal(moveKept(placed, [placed, apex], "Studio"), 'This Thread is one of "Ship the importer"\'s Fins. It reports to the Thread that started it on Studio, so it stays where that Thread is.')
   assert.equal(moveKept(row(72, { runsOn: { kind: "device", deviceId: STUDIO } }), [apex], "Studio"), undefined, "a Thread in no tree moves")
   // One the Mac refuses for its tree all the same (a Fin started since) ends with its reason and no Retry to offer.
   putMove({ thread, conversation: "c1", way: "cloud", mac, move: "m5", step: "packing", stepAt: 0, handOff: false, ours: true })
@@ -1680,7 +1680,7 @@ test("a terminal's session its own app has open on a Mac wears that Mac's hollow
 test("a Fin's finished report says who decides: the person's in the attention hue, its Apex's quietly", () => {
   const card = { report: "report:fin:merge", fin: "fin", name: "swipe", status: "done" as const, line: "Merge #371 into main?" }
   assert.deepEqual(said({ ...card, decides: "person" }), { word: "finished · needs you", tone: "text-attention" })
-  assert.deepEqual(said({ ...card, decides: "lead" }), { word: "finished · asks its Apex", tone: "text-muted-foreground" }, "its Apex's decision waits on no one the person sees")
+  assert.deepEqual(said({ ...card, decides: "lead" }), { word: "finished · asks the Thread that started it", tone: "text-muted-foreground" }, "its Apex's decision waits on no one the person sees")
   assert.deepEqual(said(card), { word: "finished", tone: "text-positive" })
 })
 

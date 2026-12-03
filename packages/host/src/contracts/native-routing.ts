@@ -14,10 +14,10 @@ import type { JsonObject } from "./json.js"
  * (`NativeAgentRoster`).
  */
 
-/** What Mako's instructions read of a Thread: whether it's an Apex. Routing itself reads nothing of it. */
+/** What Mako's instructions read of a Thread: whether it leads Fins. Routing itself reads nothing of it. */
 export interface RoutedThread {
-  /** `apex`: it has Fins, or it's a Fin started to be an Apex of its own; `thread`: any other. */
-  role: "apex" | "thread"
+  /** `lead`: it has Fins, or it's a Fin started as a lead; `thread`: any other. */
+  role: "lead" | "thread"
 }
 
 /** One call of a harness's tool that starts an agent, as its harness's table reads it. */

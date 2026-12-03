@@ -119,10 +119,10 @@ try {
   assert.ok(said(resumed.events).includes(NONE), "Cursor's Thread resumed says it has no task tool")
   console.log(`cursor: thread resumed: still no task tool (${resumed.seconds} s)`)
 
-  const apex = await turn(driver, scratch, project, "apex", "apex")
-  assert.deepEqual(taskCalls(apex.events), [], "Cursor as an Apex called no task tool")
-  assert.deepEqual(children(apex.events), [], "Cursor as an Apex: no subagent observed")
-  console.log(`cursor: Apex: no task tool, no subagent (${apex.seconds} s)`)
+  const lead = await turn(driver, scratch, project, "lead", "lead")
+  assert.deepEqual(taskCalls(lead.events), [], "Cursor leading Fins called no task tool")
+  assert.deepEqual(children(lead.events), [], "Cursor leading Fins: no subagent observed")
+  console.log(`cursor: lead: no task tool, no subagent (${lead.seconds} s)`)
 
   const free = await turn(driver, scratch, project, "unrouted", undefined)
   assert.ok(taskCalls(free.events).length > 0, "Cursor with no Mako tools called its task tool")

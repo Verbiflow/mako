@@ -135,11 +135,20 @@ try {
     assert.equal((await handOffs.candidates())[0]?.refusal, unavailable)
     // The person's choice for sleep: on by default, kept across a restart.
     unavailable = undefined
-    assert.deepEqual(await handOffs.settings(), { onSleep: true })
+    assert.deepEqual(await handOffs.settings(), { onSleep: true, checkpoints: false }, "with no account to say its default, no cloud checkpoints")
     await handOffs.setOnSleep(false)
-    assert.deepEqual(changed, [{ onSleep: false }], "windows hear the change")
+    assert.deepEqual(changed, [{ onSleep: false, checkpoints: false }], "windows hear the change")
+    // Cloud checkpoints follow the account's default until the person sets them; moving when offline is the account's switch.
+    let offline = false
+    const account = { checkpointPolicy: async () => true, autoContinue: async () => offline, setAutoContinue: async (on: boolean) => (offline = on) }
+    const withAccount = new CloudHandOffs({ file: join(root, "handoff-account.json"), working: () => [], moves: { move: async () => ({ kind: "moved", cloudThread: "" }), refusal: async () => undefined, leaving: () => false, settled: async () => 0 }, unavailable: async () => undefined, changed: () => {}, account: () => account })
+    assert.deepEqual(await withAccount.settings(), { onSleep: true, checkpoints: true, offline: false }, "the account's default: on")
+    assert.deepEqual(await withAccount.change({ checkpoints: false, offline: true, project: { folder: "/work/api", checkpoints: false } }), { onSleep: true, checkpoints: false, checkpointsChosen: true, checkpointsOff: ["/work/api"], offline: true })
+    assert.equal(await withAccount.checkpointsOff("/work/api"), true)
     const again = new CloudHandOffs({ file: join(root, "handoff.json"), working: () => [], moves: { move: async () => ({ kind: "moved", cloudThread: "" }), refusal: async () => undefined, leaving: () => false, settled: async () => 0 }, unavailable: async () => undefined, changed: () => {} })
     assert.equal(await again.onSleep(), false, "kept across a restart")
+    const kept = new CloudHandOffs({ file: join(root, "handoff-account.json"), working: () => [], moves: { move: async () => ({ kind: "moved", cloudThread: "" }), refusal: async () => undefined, leaving: () => false, settled: async () => 0 }, unavailable: async () => undefined, changed: () => {}, account: () => account })
+    assert.equal(await kept.checkpointsOn(), false, "the person's choice outlasts a restart, over the account's default")
   }
 
   // This Mac shutting down hands every Thread at work to the cloud, as a sleep does, within its hold, and the cloud hears

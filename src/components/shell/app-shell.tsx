@@ -3,7 +3,8 @@ import { HostConnectionNotice } from "./host-connection-notice"
 import { ApexDialogSlot } from "@/components/apexes/apex-dialog-slot"
 import { readDeskPieces } from "@/desk/pieces"
 import { FileEventsNotice } from "./file-events-notice"
-import { ApplicationDialog, ApplicationNotice } from "@/components/settings/application-dialog"
+import { ApplicationDialogSlot } from "@/components/settings/application-dialog-slot"
+import { ApplicationNotice } from "@/components/settings/application-notice"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { CommandPaletteSlot, OpenProjectPaletteSlot } from "@/components/palette/palette-slot"
@@ -145,9 +146,15 @@ export function AppShell() {
       <WorkspaceFocusProvider>
         <div className="relative flex h-svh flex-col overflow-hidden bg-shell text-foreground">
           <TitleBar />
-          <HostConnectionNotice />
-          <ApplicationNotice />
-          <FileEventsNotice />
+          {/* What the window says of itself (the host's link, an update or quit, macOS's file-change service) floats
+              under the title bar as the toasts do, narrow enough to leave theirs clear at the top right. It comes with
+              the host's first answers, after the first paint, and in the column it pushed the whole desk 110 px down as
+              the window loaded. */}
+          <div data-window-notices className="pointer-events-none absolute inset-x-0 top-[38px] z-40 flex flex-col items-center gap-2 px-3 pt-2 [&>*]:pointer-events-auto [&>*]:w-full [&>*]:max-w-[clamp(20rem,calc(100vw-47rem),36rem)]">
+            <HostConnectionNotice />
+            <ApplicationNotice />
+            <FileEventsNotice />
+          </div>
           <div className="relative z-10 flex min-h-0 flex-1">
             {rail.present ? (
               <div
@@ -220,7 +227,7 @@ export function AppShell() {
         )}
         <Guide />
         <ConversionOverlay />
-        <ApplicationDialog />
+        <ApplicationDialogSlot />
       </WorkspaceFocusProvider>
     </TooltipProvider>
   )

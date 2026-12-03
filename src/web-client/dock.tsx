@@ -409,6 +409,7 @@ function AgentAskCard({ ask, conversation, harness }: { ask: AgentAsk; conversat
       </p>
       <div className="web-ask-scroll">
         <p className="web-ask-hint">{card.detail}</p>
+        {card.note ? <p className="web-ask-hint">{card.note}</p> : null}
       </div>
       <div className="web-ask-options" role="group" aria-label="Answers">
         {card.choices.map((choice) => (

@@ -13,7 +13,8 @@ import {
   type Remembered,
 } from "@mako/host/contracts/apexes"
 import { APEX_WORD, FIN_WORD } from "@mako/host/contracts/agents"
-import { ROLE_RULES_CHARS, type RoleRules } from "@mako/host/contracts/fin-tuning"
+import { ROLE_READERS, ROLE_RULES, ROLE_RULES_CHARS, type RoleRules } from "@mako/host/contracts/fin-tuning"
+import { capitalized } from "@mako/host/contracts/children"
 import { localWords } from "@mako/protocol/computer-words"
 import { Action, FIELD, Field } from "@/components/ui/kit"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -330,8 +331,8 @@ function rememberedGroups(kept: Remembered, policy: Partial<Record<RoleRules, st
       forget: async () => ((await save("")) ? () => void save(text) : undefined),
     }]
   }
-  const account = [...role("forApexes", `Every ${APEX_WORD}`, `also in Settings › ${FIN_WORD}s`), ...role("forFins", `Every ${FIN_WORD}`, `also in Settings › ${FIN_WORD}s`)]
-  if (account.length) groups.push({ key: "account", label: "Your account", readers: `Every ${APEX_WORD} and ${FIN_WORD}, on every device`, entries: account })
+  const account = ROLE_RULES.flatMap((key) => role(key, capitalized(ROLE_READERS[key]), `also in Settings › ${FIN_WORD}s`))
+  if (account.length) groups.push({ key: "account", label: "Your account", readers: "Every Thread and Fin, on every device", entries: account })
 
   const you = kept.layers.find((layer) => layer.layer === "you")
   groups.push({

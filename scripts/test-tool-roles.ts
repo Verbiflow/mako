@@ -6,8 +6,8 @@ import { AgentsWorld } from "./lib/agents-world.ts"
 
 /**
  * Which role the engine reads for each Thread, as its `mako` server's agents_* tools are listed (`Agents.toolRole`,
- * `ROLE_HIDES`; `test-tool-budget.ts` holds each role's tool set): a Thread with no Fins, then an Apex once it starts
- * one, a worker Fin, a lead Fin (an Apex of its own from its start), and a worker Fin once it starts a Fin of its own.
+ * `ROLE_HIDES`; `test-tool-budget.ts` holds each role's tool set): a Thread with no Fins, then a lead once it starts
+ * one, a worker Fin, a lead Fin (leading from its start), and a worker Fin once it starts a Fin of its own.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-tool-roles-"))
 const world = new AgentsWorld({ root, script: () => "ok" })
@@ -21,16 +21,16 @@ try {
     return answer.conversation
   }
   const worker = await start(apex.caller, "worker")
-  assert.equal(world.agents.toolRole(apex.conversation), "apex", "a Thread that started a Fin")
+  assert.equal(world.agents.toolRole(apex.conversation), "lead", "a Thread that started a Fin")
   assert.equal(world.agents.toolRole(worker), "fin", "a worker Fin")
 
   const lead = await start(apex.caller, "lead", "lead")
-  assert.equal(world.agents.toolRole(lead), "fin-apex", "a lead Fin is an Apex of its own from its start")
+  assert.equal(world.agents.toolRole(lead), "fin-lead", "a lead Fin leads from its start")
 
   await start(world.caller(worker), "helper")
-  assert.equal(world.agents.toolRole(worker), "fin-apex", "a worker Fin that starts a Fin of its own")
+  assert.equal(world.agents.toolRole(worker), "fin-lead", "a worker Fin that starts a Fin of its own")
   await world.settle(300, 30_000, "ignore")
-  console.log("tool roles: thread, apex, fin, fin-apex read as each Thread stands")
+  console.log("tool roles: thread, lead, fin, fin-lead read as each Thread stands")
 } finally {
   await world.close()
   rmSync(root, { recursive: true, force: true })

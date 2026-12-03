@@ -167,7 +167,7 @@ const live = new LiveConversations({
   historyHolds: (key) => reader.holds(key),
   agents: () => ({
     roster: (id) => (id === quiet ? [fin] : []),
-    stopChild: async () => false, settled: () => {}, isApex: () => true, frontDoor: () => [], ruleLines: () => ({}),
+    stopChild: async () => false, settled: () => {}, leadsFins: () => true, frontDoor: () => [], ruleLines: () => ({}),
   }),
   resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
 })

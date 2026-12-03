@@ -20,8 +20,9 @@ import { TREE_BUDGET, type AgentRefused, type AgentsDirected, type AgentsDirectI
 import type { AgentsAnswered } from "@mako/host/contracts/agent-tools"
 import { fixtureUsageSummary } from "./usage-fixture"
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
-import type { HandOffCandidate, HandOffResult, HandOffSettings, MoveCarried, ThreadContinueOffer, ThreadContinueOutcome, ThreadContinueStep, ThreadHandOff, ThreadMoveStep, ThreadReturnOptions, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
+import type { HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, MoveCarried, ThreadContinueOffer, ThreadContinueOutcome, ThreadContinueStep, ThreadHandOff, ThreadMoveStep, ThreadReturnOptions, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import { ContinueRecorder } from "@mako/host/contracts/cloud-continues"
+import type { ContinueOffer } from "@mako/protocol/continues"
 import type { ConversationSettings } from "@mako/host/contracts/turn-continuation"
 import { KEEP_AWAKE_BATTERY_FLOOR, type KeepAwakeHold, type KeepAwakeSettings, type KeepAwakeState } from "@mako/host/contracts/keep-awake"
 import type { TurnUndoScope } from "@mako/host/contracts/turn-review"
@@ -212,7 +213,11 @@ const STAGED_PARTS = new Map<string, string>()
 
 const utilityChoices: UtilityWorkChoices = { commit: "auto" }
 /** Whether a fixture hands agents to the cloud as the Mac sleeps. */
-const mockHandOffOnSleep = { value: true }
+/** The fixture's hand-off choices: projects kept out of cloud checkpoints by folder. */
+type MockHandOff = { value: boolean; checkpoints: boolean; offline: boolean; off: string[] }
+const mockHandOffOnSleep: MockHandOff = { value: true, checkpoints: true, offline: false, off: [] }
+/** The fixture's hand-off settings: cloud checkpoints on (the account's default) and moving when offline off. */
+const mockHandOffSettings = (): HandOffSettings => ({ onSleep: mockHandOffOnSleep.value, checkpoints: mockHandOffOnSleep.checkpoints, offline: mockHandOffOnSleep.offline, ...mockHandOffOnSleep.off.length && { checkpointsOff: mockHandOffOnSleep.off } })
 /**
  * Keeping the fixture's Mac awake: on, as on a new Mac. `?awake=3` has three agents at work, `?awake=lid:3` with the lid
  * held too, `?awake=battery:3` on a battery below the floor, `?awake=failed:3` with nothing held; nothing works without it.
@@ -263,11 +268,25 @@ const MOCK_CONTINUE_OFFER = () => ({
   thread: MOCK_CONTINUE_THREAD,
   from: MOCK_CONTINUE_DEVICE,
   since: new Date(Date.now() - 25 * 60_000).toISOString(),
+  ...mockContinueCheckpoint(Date.now() - 25 * 60_000),
   folder: "/Users/ada/src/payments",
   repository: { url: "https://github.com/ada/payments", branch: "mako/retry-backoff" },
   sessions: [{ session: MOCK_CONTINUE_SESSION, harness: "codex", title: "Retry failed charges with backoff", freshness: { originalsAt: new Date(Date.now() - 26 * 60_000).toISOString(), behind: new URLSearchParams(globalThis.location?.search).get("continue") === "behind" } }],
 })
 const mockContinues = new ContinueRecorder()
+/**
+ * `?checkpoint=`: the Mac keeps a cloud checkpoint the continue goes on from (`@mako/protocol/device-checkpoints`):
+ * `fresh`, taken 40 s before it went quiet; `working`, 8 s before, with a turn running; `older`, 12 min before, two
+ * files left on the Mac. Without it, the branch as pushed.
+ */
+function mockContinueCheckpoint(since: number): Pick<ContinueOffer & { offer: true }, "checkpoint"> {
+  const scene = new URLSearchParams(globalThis.location?.search).get("checkpoint")
+  const taken = (before: number) => ({ at: new Date(since - before - 900).toISOString(), heardAt: new Date(since - before).toISOString() })
+  if (scene === "fresh") return { checkpoint: { ...taken(40_000), changed: 3, unpushed: 2, left: 0, running: false } }
+  if (scene === "working") return { checkpoint: { ...taken(8_000), changed: 5, unpushed: 0, left: 0, running: true } }
+  if (scene === "older") return { checkpoint: { ...taken(12 * 60_000), changed: 1, unpushed: 4, left: 2, leftWhy: ["secret", "too-large"], running: false } }
+  return {}
+}
 /**
  * `?harnesses=`: this Mac's harnesses against a cloud on Codex 0.164.0, OpenCode 2.1.4, Devin 3000.11.205 and Grok
  * 1.0.70, as production met them. `behind`: Codex here is older, and Mako updates it; `several`: Codex and OpenCode
@@ -1318,9 +1337,10 @@ export function installMockBridge() {
         { id: "rule-quick", when: "Quick lookups, renames and one-line fixes", target: { harness: "cursor", settings: { model: "composer-2.5", options: { fast: true } } } },
       ],
       otherwise: { harness: "claude" },
-      // Settings › Memory's scene (`&memory`): the person's rules for every Apex and every Fin, as their account keeps them.
+      // Settings › Memory's scene (`&memory`): the person's rules for each role, as their account keeps them.
       ...(new URLSearchParams(globalThis.location?.search).has("memory") && {
         forApexes: "Keep the plan short. Say what needs me in one line, first.",
+        forLeads: "Ask me before starting more than four Fins.",
         forFins: "Open pull requests as drafts. Never merge.",
       }),
     },
@@ -1570,8 +1590,8 @@ export function installMockBridge() {
       return finChoices
     },
     saveFinPolicy: async ({ rules, otherwise }) => {
-      const { forFins, forApexes } = finChoices.policy
-      finChoices = { ...finChoices, policy: { rules, ...(otherwise && { otherwise }), ...(forFins && { forFins }), ...(forApexes && { forApexes }) } }
+      const { forFins, forLeads, forApexes } = finChoices.policy
+      finChoices = { ...finChoices, policy: { rules, ...(otherwise && { otherwise }), ...(forFins && { forFins }), ...(forLeads && { forLeads }), ...(forApexes && { forApexes }) } }
       return finChoices
     },
     saveRoleRules: async (role, text) => {
@@ -3724,11 +3744,20 @@ export function installMockBridge() {
       emit({ type: "keep-awake", state })
       return state
     },
-    handOffSettings: async (): Promise<HandOffSettings> => ({ onSleep: mockHandOffOnSleep.value }),
+    handOffSettings: async (): Promise<HandOffSettings> => mockHandOffSettings(),
     setHandOffOnSleep: async (onSleep: boolean): Promise<HandOffSettings> => {
       mockHandOffOnSleep.value = onSleep
-      emit({ type: "handoff-settings", settings: { onSleep } })
-      return { onSleep }
+      const settings = mockHandOffSettings()
+      emit({ type: "handoff-settings", settings })
+      return settings
+    },
+    changeHandOffSettings: async (change: HandOffChange): Promise<HandOffSettings> => {
+      if (change.checkpoints !== undefined) mockHandOffOnSleep.checkpoints = change.checkpoints
+      if (change.offline !== undefined) mockHandOffOnSleep.offline = change.offline
+      if (change.project) mockHandOffOnSleep.off = change.project.checkpoints ? mockHandOffOnSleep.off.filter((folder) => folder !== change.project!.folder) : [...mockHandOffOnSleep.off, change.project.folder]
+      const settings = mockHandOffSettings()
+      emit({ type: "handoff-settings", settings })
+      return settings
     },
     /** A Thread held for the account's word since this Mac went away runs here: nothing waits any more. */
     awayHeldConversations: async (): Promise<string[]> => [],
@@ -3816,10 +3845,6 @@ export function installMockBridge() {
       acpSessions.delete(id)
     },
     threadRun: async () => null,
-    startHarness: async (harness: string) => ({
-      run: { path: `fresh:${harness}:1`, harness, status: "running" as const },
-      cwd: "/Users/you/mako",
-    }),
     harnessTuning: async (harness: string) =>
       profiles().find((profile) => profile.id === harness) ?? {
         id: harness,

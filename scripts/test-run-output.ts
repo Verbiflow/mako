@@ -18,7 +18,7 @@ const long = Array.from({ length: 10_000 }, (_, index) =>
 ).join("\n")
 const shown = presentOutput(long, "/tmp/run.log")
 const lines = shown.split("\n")
-assert.match(lines[0]!, /^10000 lines of output; shown are every line naming an error .* All of it is in \/tmp\/run\.log\.$/)
+assert.match(lines[0]!, /^10000 lines, \d+ characters; shown are every line naming an error .* All of it is in \/tmp\/run\.log: read the part you need from there\.$/)
 assert.ok(shown.includes("passed case 1232\npassed case 1233\nsrc/app.ts:12:5 - error TS2345: wrong type\npassed case 1235\npassed case 1236"))
 assert.ok(shown.includes("FAIL test/b.test.ts"))
 assert.ok(shown.includes("[1232 lines with no error left out]"))
@@ -28,7 +28,7 @@ assert.ok(lines.length < 120)
 // More errors than a reply holds: the first ones, and how many more are in the log.
 const errors = Array.from({ length: 50_000 }, (_, index) => `src/f${index}.ts:1:1 error TS1005`).join("\n")
 const capped = presentOutput(errors, "/tmp/run.log")
-assert.match(capped.split("\n")[0]!, /^50000 lines of output, more errors than fit in a reply: these are the first; \d+ more lines naming errors or the run's end are in \/tmp\/run\.log\.$/)
+assert.match(capped.split("\n")[0]!, /^50000 lines, \d+ characters; more errors than fit in a reply: these are the first, and \d+ more lines naming errors or the run's end are left out\. All of it is in \/tmp\/run\.log: read the part you need from there\.$/)
 assert.ok(capped.length <= OUTPUT_BUDGET.chars + 400)
 
 // A smaller budget, as when failed steps share one reply, holds to its share and still ends with the run's end.

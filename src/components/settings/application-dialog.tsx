@@ -12,7 +12,6 @@ import {
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Action, IconAction, Toggle } from "@/components/ui/kit"
 import { MakoTile } from "@/components/ui/mako-mark"
-import { Notice, NoticeAction } from "@/components/ui/notice"
 import { application, useApplication } from "@/state/application"
 import { useCloudMoves } from "@/state/cloud-moves"
 import { useHandOff } from "@/state/handoff"
@@ -338,45 +337,5 @@ export function ApplicationDialog() {
         </div>
       </DialogContent>
     </Dialog>
-  )
-}
-
-export function ApplicationNotice() {
-  const lifecycle = useApplication((state) => state.lifecycle)
-  const busy = useApplication((state) => state.busy)
-  if (!lifecycle || lifecycle.operation.kind === "idle") return null
-  const { operation, work } = lifecycle
-  const label =
-    operation.action === "install"
-      ? "Update"
-      : operation.action === "restart"
-        ? "Restart"
-        : "Quit"
-  return (
-    <Notice
-      tone={operation.kind === "error" ? "danger" : operation.kind === "waiting" ? "info" : "progress"}
-      title={
-        operation.kind === "waiting"
-          ? `${label} will begin when ${work.length ? "active work finishes" : "Mako is ready"}`
-          : operation.kind === "error"
-            ? operation.message
-            : `${label} in progress`
-      }
-      description={
-        operation.kind === "waiting"
-          ? "You can keep working."
-          : operation.kind === "error"
-            ? undefined
-            : "Saving conversations and closing safely…"
-      }
-      className="mx-3 my-2"
-      actions={
-        operation.kind === "waiting" || operation.kind === "error" ? (
-          <NoticeAction disabled={busy} onClick={() => void application.cancel()}>
-            {operation.kind === "waiting" ? `Cancel ${label.toLowerCase()}` : "Dismiss"}
-          </NoticeAction>
-        ) : null
-      }
-    />
   )
 }

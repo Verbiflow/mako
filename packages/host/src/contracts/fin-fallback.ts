@@ -295,7 +295,7 @@ export function limitNoticeWords(facts: LimitFacts, label: (harness: string) => 
       ...[...by].filter(([to]) => to !== facts.apex).map(([to, n]) => `you continued ${count(n, "Fin", "Fins")} on ${to}`),
       ...(facts.stopped ? [`${count(facts.stopped, "Fin has", "Fins have")} nowhere to go`] : []),
       ...(facts.paused ? [count(facts.paused, "Fin waits", "Fins wait")] : []),
-      ...(facts.waiting ? [count(facts.waiting, "report waits for its Apex", "reports wait for their Apex")] : []),
+      ...(facts.waiting ? [count(facts.waiting, "report waits for the Thread that started it", "reports wait for the Threads that started them")] : []),
     ].join(NOTICE_JOIN),
   }
 }

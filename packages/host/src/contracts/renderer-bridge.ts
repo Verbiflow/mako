@@ -111,7 +111,7 @@ import type { CloudAccessAnswer, CloudAccessTest, CloudConnection, CloudConnecti
 import type { CommitAuthor, GitHubAuthorship } from "./github-authorship.js"
 import type { GitHubAccessAnswer } from "./cloud-threads.js"
 import type { ThreadHarnessCheck } from "./cloud-harnesses.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
+import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
 import type { ContinueReading } from "./cloud-continues.js"
 import type { TelemetryChoice, TelemetryState } from "./telemetry.js"
 import type { HarnessUpdateInfo } from "./harness-updates.js"
@@ -133,7 +133,7 @@ import type { ProviderResidencySnapshot } from "./provider-residency.js"
 import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
-import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, Remembered, RuleLayer } from "./apexes.js"
+import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, ApexSuggestions, Memory, Remembered, RuleLayer } from "./apexes.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
@@ -356,6 +356,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Unowned work that shares a topic, as proposals for a new Apex. */
     routingClusters: () => invokeTrustedHost<ClusterProposal[]>("mako:routing-clusters"),
     routingMute: (key: string) => invokeTrustedHost<void>("mako:routing-mute", key),
+    /** Threads that keep starting Fins, offered as Apexes, and Apexes whose Fins work in several projects. */
+    apexSuggestions: () => invokeTrustedHost<ApexSuggestions>("mako:apex-suggestions"),
+    /** × on a suggestion: quiet for good. */
+    quietApexSuggestion: (key: string) => invokeTrustedHost<void>("mako:apex-suggestion-quiet", key),
     /** A description for the Apex a cluster proposes, drafted by the utility model; null without one. */
     routingClusterDraft: (key: string) => invokeTrustedHost<string | null>("mako:routing-cluster-draft", key),
     draftApexDescription: (conversation: string) => invokeTrustedHost<string | null>("mako:apex-describe-draft", conversation),
@@ -461,17 +465,6 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<ThreadRef | null>("mako:thread-remember-mode", path, modeId),
     threadRun: (path: string) =>
       invokeTrustedHost<ThreadRunState | null>("mako:thread-run", path),
-    startHarness: (
-      harness: string,
-      prompt: string,
-      options?: SessionSettings
-    ) =>
-      invokeTrustedHost<{ run: ThreadRunState | null; cwd: string }>(
-        "mako:harness-start",
-        harness,
-        prompt,
-        options
-      ),
     harnessTuning: (harness: string, cwd?: string, force?: boolean) =>
       invokeTrustedHost<HarnessProfile>(
         "mako:harness-tuning",
@@ -642,6 +635,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Whether agents at work go to the cloud as this Mac sleeps, and whether it can. */
     handOffSettings: () => invokeTrustedHost<HandOffSettings>("mako:handoff-settings"),
     setHandOffOnSleep: (onSleep: boolean) => invokeTrustedHost<HandOffSettings>("mako:handoff-settings-set", onSleep),
+    /** Cloud checkpoints of every Thread with unpushed work, and moving Threads to the cloud when this Mac goes offline, turned on or off. */
+    changeHandOffSettings: (change: HandOffChange) => invokeTrustedHost<HandOffSettings>("mako:handoff-settings-change", change),
     /** The Thread of a conversation held since this Mac went away runs here now, whatever the account did meanwhile; answers how many of its Sessions it let go. */
     runHandedOffHere: (conversationId: string) => invokeTrustedHost<number>("mako:handoff-run-here", conversationId),
     /** The conversations whose Thread waits for the account's word since this Mac went away, as `away-held` says them. */

@@ -3,6 +3,7 @@ import { toast } from "sonner"
 import { descriptionRefusal, type ApexCreateResult } from "@mako/host/contracts/apexes"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { DescriptionField } from "@/components/apexes/description-field"
+import { AREA_LABEL, sizingLine } from "@/lib/apex-sizing"
 import { cn } from "@/lib/utils"
 import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
@@ -16,7 +17,7 @@ type Mac = Extract<Place, { kind: "mac" }>
 const PLACEHOLDER = "The iOS and Android apps: features, TestFlight builds and crash fixes.\nCovers: apps/mobile, the release lanes, App Store review.\nNot: the API (Backend), web (Web)."
 
 /**
- * New Apex on the phone and in the browser: Name, What it handles and Folder, from the projects of the Mac it's made
+ * New Apex on the phone and in the browser: how big an Apex is, Name, What area does this own? and Folder, from the projects of the Mac it's made
  * on. No device field: an Apex reaches every device. It starts on the harness last started there; that changes later
  * through its chip. Making one runs no turn.
  */
@@ -42,6 +43,7 @@ export function NewApexSheet({ open, onDismiss }: { open: boolean; onDismiss: ()
   // What the account lists of that Mac's projects until it answers; its worktrees, once it does, refine them.
   const listed = projects ?? (deviceId ? macProjects(list.rows, deviceId, undefined) : undefined)
   const remembered = mac ? readStartMemory().loadouts[placeKey(mac)] : undefined
+  const sizing = useMemo(() => sizingLine(listed?.map((project) => project.name) ?? []), [listed])
   const chosen = folder ?? listed?.find((project) => project.id === remembered?.project)?.id ?? listed?.[0]?.id
   const refusal = description.trim() ? descriptionRefusal(description) : undefined
   const ready = Boolean(mac && name.trim() && chosen && !refusal && !busy)
@@ -64,14 +66,17 @@ export function NewApexSheet({ open, onDismiss }: { open: boolean; onDismiss: ()
   return (
     <Sheet open={open} onDismiss={onDismiss} label="New Apex">
       <SheetScroll className="flex flex-col gap-5 px-5 pt-2 pb-[calc(env(safe-area-inset-bottom)+20px)]">
-        <h2 className="text-title font-semibold">New Apex</h2>
+        <div className="flex flex-col gap-1">
+          <h2 className="text-title font-semibold">New Apex</h2>
+          <p data-new-apex-sizing className="text-label text-muted-foreground">{sizing.line}</p>
+        </div>
         <label className="flex flex-col gap-1.5">
           <span className="text-label text-muted-foreground">Name</span>
-          <input data-new-apex-name value={name} maxLength={60} placeholder="Mobile" onChange={(event) => setName(event.target.value)} className="h-11 bg-raised px-3 text-ui text-foreground placeholder:text-faint focus:outline-none" />
+          <input data-new-apex-name value={name} maxLength={60} placeholder={sizing.first} onChange={(event) => setName(event.target.value)} className="h-11 bg-raised px-3 text-ui text-foreground placeholder:text-faint focus:outline-none" />
         </label>
         <div className="flex flex-col gap-1.5">
-          <span className="text-label text-muted-foreground">What it handles</span>
-          <DescriptionField value={description} onChange={setDescription} placeholder={PLACEHOLDER} />
+          <span className="text-label text-muted-foreground">{AREA_LABEL}</span>
+          <DescriptionField value={description} onChange={setDescription} placeholder={PLACEHOLDER} label={AREA_LABEL} />
           {refusal ? <p className="text-label text-caution">{refusal}</p> : null}
         </div>
         <div className="flex flex-col gap-1.5">

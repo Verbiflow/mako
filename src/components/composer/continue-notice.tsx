@@ -1,6 +1,6 @@
 import { CloudIcon, CloudOffIcon } from "lucide-react"
 import { toast } from "sonner"
-import { continueLostDetail, continueRefusalShown, continueStepDetail, continueStepWords, CONTINUE_STEPS, continueTitle, continueWords } from "@mako/host/contracts/cloud-continues"
+import { checkpointAge, continueFromWords, continueLostDetail, continueRefusalShown, continueStepDetail, continueStepWords, CONTINUE_STEPS, continueTitle, continueWords } from "@mako/host/contracts/cloud-continues"
 import type { ListedContinueChoice } from "@mako/host/contracts/live-conversations"
 import type { ThreadContinueStep } from "@mako/host/contracts/cloud-threads"
 import { continueRefusalText } from "@mako/protocol/continues"
@@ -129,15 +129,18 @@ export async function confirmContinue(key: string, device: string): Promise<void
     return
   }
   const behind = offer.sessions.some((each) => each.freshness.behind)
+  const from = continueFromWords(device, offer.checkpoint, offer.since)
   const confirmed = await confirmAction({
     title: "Continue in the cloud?",
     body: continueWords.carried(device),
     confirm: "Continue in the cloud",
     subjects: [
-      { kind: "branch", name: offer.repository.branch ?? "Its branch", detail: "As pushed" },
+      offer.checkpoint
+        ? { kind: "branch", name: offer.repository.branch ?? "Its branch", detail: `Checkpoint ${checkpointAge(Date.now() - Date.parse(offer.checkpoint.heardAt))} old` }
+        : { kind: "branch", name: offer.repository.branch ?? "Its branch", detail: "As pushed" },
       ...offer.sessions.map((each) => ({ kind: "session" as const, id: each.session, name: each.title ?? harnessLabel(each.harness), ...(each.freshness.originalsAt && { detail: `Sent ${copyAge(Date.parse(each.freshness.originalsAt))}` }) })),
     ],
-    note: [continueWords.branch(device), waiting ? continueWords.waiting(waiting) : undefined, continueWords.letsGo(device), behind ? continueWords.behind(device) : undefined].filter(Boolean).join(" "),
+    note: [from.from, from.after, from.left, waiting ? continueWords.waiting(waiting) : undefined, continueWords.letsGo(device), behind ? continueWords.behind(device) : undefined].filter(Boolean).join(" "),
   })
   if (confirmed) await continueInCloud(key)
 }

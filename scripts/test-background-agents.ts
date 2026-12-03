@@ -205,7 +205,7 @@ async function startsAndWakes(): Promise<void> {
     assert.ok(!("refused" in again) && again.deduped && again.child === answers[0]!.child, "the same key answers the same child")
     const childConversation = answers[0]!.conversation!
     const first = w.live.snapshot(childConversation)?.requests[0]
-    assert.ok(first?.text.startsWith("[mako · from your Apex (agent), not the person]"), "a child's brief says it's an agent's words")
+    assert.ok(first?.text.startsWith("[mako · from your lead (agent), not the person]"), "a child's brief says it's an agent's words")
     assert.equal(first?.actor?.kind, "agent", "and is the Apex's request, not the person's")
     await w.settle()
     assert.equal(childTurns, 3)
@@ -1743,7 +1743,7 @@ async function stoppedApexHolds(): Promise<void> {
     await waitFor(() => working === 0 || w.store.queuedSpawns().length === 0, "both places free")
     await w.settle()
     assert.equal(w.store.queuedSpawns().length, 1, "a stopped Apex's queued Fin doesn't start in the room its stop left")
-    assert.deepEqual(waiting(), ["Waiting: its Apex was stopped"])
+    assert.deepEqual(waiting(), ["Waiting: the Thread that started it was stopped"])
 
     const sent = await w.agents.send(person.caller, { to: "lead", text: "Carry on.", clientKey: "resume" })
     assert.ok(!("refused" in sent), JSON.stringify(sent))

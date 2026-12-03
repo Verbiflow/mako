@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { CheckIcon, ChevronRightIcon, MinusIcon, PlusIcon } from "lucide-react"
 import { errorMessage } from "@mako/host/contracts/error-message"
-import { cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULES_LIMIT, finTuningLine, finTuningWords, resolveFinTuning, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
-import { ROLE_FIELDS, roughTokens } from "@/lib/role-rules"
+import { ROLE_PREFERENCE } from "@mako/host/contracts/preferences"
+import { cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULES_LIMIT, finTuningLine, finTuningWords, resolveFinTuning, ROLE_READERS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
+import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
 import { modelByIdentity, optionDefault, settingsWithVariant, type ModelOption, type SessionSettings, type SettingValue } from "@mako/sessions/settings"
 import { cn } from "@/lib/utils"
@@ -44,15 +45,16 @@ const NO_MAC: FinChoicesReading = { chosen: {}, used: {}, policy: { rules: [] },
 /** `local` (a Mac's reading, or none) with what the account holds of the Fin settings laid over it. */
 function withAccount(local: FinChoicesReading, { values, held }: WebPreferencesState): FinChoicesReading {
   const rules = held.has("fins.rules") ? values["fins.rules"] : undefined
-  const forFins = held.has("fins.forFins") ? values["fins.forFins"] : local.policy.forFins
-  const forApexes = held.has("fins.forApexes") ? values["fins.forApexes"] : local.policy.forApexes
+  const roles = Object.fromEntries(ROLE_RULES.flatMap((role) => {
+    const text = held.has(ROLE_PREFERENCE[role]) ? values[ROLE_PREFERENCE[role]] : local.policy[role]
+    return text ? [[role, text]] : []
+  }))
   return {
     ...local,
     chosen: held.has("fins.chosen") ? values["fins.chosen"] ?? {} : local.chosen,
     policy: {
       ...(held.has("fins.rules") ? { rules: rules?.rules ?? [], ...(rules?.otherwise && { otherwise: rules.otherwise }) } : { rules: local.policy.rules, ...(local.policy.otherwise && { otherwise: local.policy.otherwise }) }),
-      ...(forFins && { forFins }),
-      ...(forApexes && { forApexes }),
+      ...roles,
     },
     ceiling: held.has("fins.ceiling") ? values["fins.ceiling"] ?? FIN_CEILING : local.ceiling ?? FIN_CEILING,
     ...runOutWith(local, values, held),
@@ -107,7 +109,7 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
     void preferences.set("fins.chosen", Object.keys(chosen).length ? chosen : null)
   }
   const savePolicy = ({ rules, otherwise }: FinPolicy) => void preferences.set("fins.rules", rules.length || otherwise ? { rules, ...(otherwise && { otherwise }) } : null)
-  const saveRoleRules = (role: RoleRules, text: string) => void preferences.set(role === "forFins" ? "fins.forFins" : "fins.forApexes", text.trim() || null)
+  const saveRoleRules = (role: RoleRules, text: string) => void preferences.set(ROLE_PREFERENCE[role], text.trim() || null)
   const setCeiling = (ceiling: number) => void preferences.set("fins.ceiling", ceiling === FIN_CEILING ? null : ceiling)
 
   // A Mac's own number of Fins at once is its own, changed on it.
@@ -154,7 +156,7 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
       {reading ? <RoleRulesGroups policy={reading.policy} target={(target) => targetWords(target, profiles)} onSave={saveRoleRules} /> : null}
       <Group
       title="Fins, per harness"
-      footer={failure ?? (mac ? `Once a harness is picked, the model it runs on when your rule or your words name none. Same as you: the Apex's model on its own harness, else the one you last used there.` : "These follow your account. Turn on a Mac to pick a model from what it can run.")}
+      footer={failure ?? (mac ? `Once a harness is picked, the model it runs on when your rule or your words name none. Same as you: the model of the Thread that starts it, on that Thread's harness, else the one you last used there.` : "These follow your account. Turn on a Mac to pick a model from what it can run.")}
     >
       {mac && signedIn.length === 0 ? <Row label="Asking your Mac…" /> : null}
       {!mac
@@ -262,8 +264,8 @@ function FinSheet({ harness, profile, chosen, used, onDismiss, onChoose }: {
 }
 
 /**
- * The person's standing rules for every Fin and every Apex on the phone, one group each: their words, saved to their
- * account when the field loses focus (`fins.forFins`, `fins.forApexes`; every Mac hears them, as the desk's Settings ›
+ * The person's standing rules for each role on the phone (`ROLE_RULES`), one group each: their words, saved to their
+ * account when the field loses focus (`ROLE_PREFERENCE`; every Mac hears them, as the desk's Settings ›
  * Fins writes them through its host), and the same toggle with what they add to an agent's note (`roleRulesPreview`).
  */
 export function RoleRulesGroups({ policy, target, onSave }: { policy: FinPolicy; target: (target: FinTarget) => string; onSave: (role: RoleRules, text: string) => void }) {
@@ -276,7 +278,7 @@ export function RoleRulesGroups({ policy, target, onSave }: { policy: FinPolicy;
   )
 }
 
-function RoleRulesGroup({ role, label, description, placeholder, reads, policy, target, onSave }: (typeof ROLE_FIELDS)[number] & {
+function RoleRulesGroup({ role, description, placeholder, policy, target, onSave }: (typeof ROLE_FIELDS)[number] & {
   policy: FinPolicy
   target: (target: FinTarget) => string
   onSave: (role: RoleRules, text: string) => void
@@ -285,6 +287,7 @@ function RoleRulesGroup({ role, label, description, placeholder, reads, policy, 
   const [text, setText] = useState(saved)
   const [open, setOpen] = useState(false)
   const shown = roleRulesPreview(role, { ...policy, [role]: text.trim() || undefined }, target).join("\n")
+  const label = roleLabel(role)
   return (
     <Group title={label} footer={description}>
       <textarea
@@ -300,7 +303,7 @@ function RoleRulesGroup({ role, label, description, placeholder, reads, policy, 
       />
       {shown ? (
         <button type="button" aria-expanded={open} onClick={() => setOpen((was) => !was)} className="web-row flex h-11 w-full items-center gap-3 px-4 text-left text-label text-faint">
-          <span className="flex-1">{reads}</span>
+          <span className="flex-1">What {ROLE_READERS[role]} reads</span>
           <ChevronRightIcon className={cn("size-4 shrink-0 transition-transform duration-150", open && "rotate-90")} />
         </button>
       ) : null}
@@ -319,7 +322,7 @@ const STARTERS = ["Anything that isn't frontend", "UI, CSS and visual polish", "
 
 /**
  * The person's rules on the phone: one row each, top first, its words and where it sends a Fin; a tap opens it in a
- * sheet to edit, move or remove; "When no rule fits" last. The desk's "How your Apex picks", in the touch layout.
+ * sheet to edit, move or remove; "When no rule fits" last. The desk's "How Fins are picked", in the touch layout.
  */
 function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
   policy: FinPolicy
@@ -335,7 +338,7 @@ function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
   const firstHarness = policy.otherwise?.harness ?? webDefaultHarness(signedIn)
   const close = () => setOpen(undefined)
   return (
-    <Group title="How your Apex picks" footer="Rules in your own words, top first. When an Apex starts a Fin, it follows the first one that fits and names it on the Fin. A harness or model you name in chat still wins.">
+    <Group title="How Fins are picked" footer="Rules in your own words, top first. When a Thread starts a Fin, it follows the first one that fits and names it on the Fin. A harness or model you name in chat still wins.">
       {policy.rules.map((rule, at) => (
         <button key={rule.id} type="button" data-fin-rule={at + 1} onClick={() => setOpen({ id: rule.id })} className="web-row flex min-h-14 w-full items-start gap-3 px-4 py-3 text-left">
           <span aria-hidden className="mt-0.5 flex size-5 shrink-0 items-center justify-center bg-fill-selected text-label font-medium tabular">{at + 1}</span>

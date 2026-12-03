@@ -203,7 +203,7 @@ async function startsOnAnotherDevice(): Promise<void> {
 
     await until("the Fin's turn on Studio", () => studio.world.prompts.some((prompt) => isBrief(prompt.text)))
     const brief = studio.world.prompts.find((prompt) => isBrief(prompt.text))!
-    assert.ok(brief.text.startsWith("[mako · from your Apex (agent), not the person]"), "its brief is its Apex's words, there")
+    assert.ok(brief.text.startsWith("[mako · from your lead (agent), not the person]"), "its brief is its Apex's words, there")
     assert.equal(mac.world.prompts.filter((prompt) => isBrief(prompt.text)).length, 0, "and nothing of it ran on the Apex's device")
 
     await until("the Apex's wake", () => wakesOf(mac, apex.conversation).length > 0)
@@ -328,7 +328,7 @@ async function operationsAreRouted(): Promise<void> {
     await studio.world.settle()
     const followUps = studio.world.prompts.filter((prompt) => prompt.text.includes("Also check the README"))
     assert.equal(followUps.length, 1, "the message reached the Fin once")
-    assert.ok(followUps[0]!.text.startsWith("[mako · from your Apex (agent), not the person]"))
+    assert.ok(followUps[0]!.text.startsWith("[mako · from your lead (agent), not the person]"))
     assert.match(wakesOf(mac, apex.conversation)[1]!.text, /The README is right\./)
 
     // A question: the Fin asks on its device, its Apex hears it here and answers it there.

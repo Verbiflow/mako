@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 // The Apex surfaces on the mock bridge: Between Apexes in an Apex's Overview (below its Fins, a row a message, which
 // way, with whom, the kind, its first words or task and where it stands, no borders and no Retry); a message from
 // another Apex in its recipient's transcript as one divider line and its words; and on the phone, the Apexes first
-// (Needs you, Running, Done today) and the New Apex sheet (Name, What it handles, Folder; no device field). Light and
+// (Needs you, Running, Done today) and the New Apex sheet (how big an Apex is; Name, What area does this own?, Folder; no device field). Light and
 // dark, into <out>.
 //
 //   node scripts/test-surfaces-ui.mjs <out> [--port 20035]
@@ -119,7 +119,7 @@ async function shoot() {
     await evaluate("document.querySelector('[data-new-apex]').click(); true")
     await until("Boolean(document.querySelector('[data-new-apex-name]'))", "the New Apex sheet")
     const sheet = await evaluate("document.querySelector('[data-new-apex-name]').closest('[data-sheet-scroll]').innerText")
-    for (const field of ["Name", "What it handles", "Folder"]) assert.ok(sheet.includes(field), `the sheet has ${field}`)
+    for (const field of ["Name", "What area does this own?", "Folder"]) assert.ok(sheet.includes(field), `the sheet has ${field}`)
     assert.ok(!/device|Runs on|Its Fins run/.test(sheet.replace("any of your devices", "")), `no device field: ${sheet}`)
     await capture(`phone-new-apex-${theme}.png`)
   }

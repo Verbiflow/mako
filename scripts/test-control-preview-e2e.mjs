@@ -67,11 +67,17 @@ async function run() {
     const deadline = Date.now() + 25_000
     let outcome
     let pausedCapture = false
+    let saidCapture = false
     while (Date.now() < deadline) {
       outcome = await viewer.webContents.executeJavaScript(
-        "({status:document.getElementById('result')?.dataset.status,text:document.getElementById('result')?.textContent,paused:Boolean(document.querySelector('[aria-label=\"Control preview, last view\"]'))})"
+        "({status:document.getElementById('result')?.dataset.status,text:document.getElementById('result')?.textContent,paused:Boolean(document.querySelector('[aria-label=\"Control preview, last view\"]')),said:Boolean(document.querySelector('[data-control-preview-say]'))})"
       )
       if (outcome.status) break
+      // The caption over a running action, for review as the paused card is.
+      if (outcome.said && !saidCapture) {
+        saidCapture = true
+        await writeFile(join(root, "said.png"), (await viewer.webContents.capturePage()).toPNG())
+      }
       // The paused card is evidence for review; its look is a design decision.
       if (outcome.paused && !pausedCapture) {
         pausedCapture = true

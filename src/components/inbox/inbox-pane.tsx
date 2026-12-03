@@ -14,7 +14,8 @@ import { showAutomation } from "@/state/automations-view"
 import { forgetRead, readToday, useInboxRead, type ReadEntry } from "@/state/inbox-read"
 import { inboxListStore, useInboxList } from "@/state/inbox-view"
 import { usePrefs } from "@/state/prefs"
-import { loadClusters, useRouting } from "@/state/routing"
+import { loadApexSuggestions, loadClusters, useRouting } from "@/state/routing"
+import { LeadSuggestionRow, SplitSuggestionRow } from "@/components/inbox/apex-suggestion-rows"
 import { markThreadReviewed, setThreadAttention } from "@/state/threads"
 import { useThreads } from "@/state/thread-store"
 import { threadTitle } from "@/state/thread-titles"
@@ -102,11 +103,16 @@ export function InboxPane() {
   const planAsks = useApexPlanAsks()
   const failedAutomations = useFailedAutomations()
   const clusters = useRouting((state) => state.clusters)
+  const suggestions = useRouting((state) => state.suggestions)
   const proposing = useApexList().filter((apex) => apex.proposed)
   // Unowned work that proposes a new Apex: counted on the host, read as the Inbox shows and every few minutes after.
   useEffect(() => {
     void loadClusters()
-    return everyWhileShown(5 * 60_000, () => void loadClusters())
+    void loadApexSuggestions()
+    return everyWhileShown(5 * 60_000, () => {
+      void loadClusters()
+      void loadApexSuggestions()
+    })
   }, [])
   const today = useReadToday(model.toRead, now)
   const selected = useInboxList((state) => state.selected)
@@ -194,7 +200,7 @@ export function InboxPane() {
 
   const needs = inboxCount(model, planAsks)
   const toRead = model.toRead.length + failedAutomations.length
-  const proposed = clusters.length + proposing.length
+  const proposed = clusters.length + proposing.length + suggestions.leads.length + suggestions.splits.length
   const empty = !needs && !toRead && !today.length && !proposed
   return (
     <section data-inbox aria-label="Inbox" className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
@@ -221,6 +227,12 @@ export function InboxPane() {
             ))}
             {clusters.map((proposal) => (
               <ClusterRow key={proposal.key} proposal={proposal} now={now} selected={selected === `cluster:${proposal.key}`} onSelect={select} />
+            ))}
+            {suggestions.leads.map((suggestion) => (
+              <LeadSuggestionRow key={suggestion.key} suggestion={suggestion} selected={selected === suggestion.key} onSelect={select} />
+            ))}
+            {suggestions.splits.map((suggestion) => (
+              <SplitSuggestionRow key={suggestion.key} suggestion={suggestion} selected={selected === suggestion.key} onSelect={select} />
             ))}
           </ListSection>
         ) : null}

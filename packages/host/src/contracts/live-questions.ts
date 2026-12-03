@@ -2,6 +2,7 @@ import { z } from "zod"
 import type { ConversationControl } from "./conversation-control.js"
 import type { LiveRequest } from "./live-conversations.js"
 import type { AskReview } from "./config-proposals.js"
+import type { VariablesProvide } from "./agent-asks.js"
 
 export const LiveInputQuestionSchema = z.lazy(() => z.object({
   id: z.string(),
@@ -46,6 +47,8 @@ export interface PendingAsk {
    * lives (Automations), by the fingerprint that showed. Its options here only decline.
    */
   review?: AskReview
+  /** Values for environment variables (`FinAsk.provide`): taken on its card before its allow. */
+  provide?: VariablesProvide
 }
 
 

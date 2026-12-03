@@ -48,6 +48,7 @@ Reading a page
 
 Acting
 - Pass refs to tab.click(ref), setValue(ref,text), pressKey(key,{ref}) or selectOption(ref,{label}).
+- Optional on any action, {say:'Open the billing page'}: a few words the person reads over their live view and in the transcript, as in click(ref,{say}), setValue(ref,text,{say}), navigate(url,{say}).
 - A page ref names one element of the current document. Reads keep it valid: observe, screenshot, inspect, expect and waitFor. Anything that can change the page expires the tab's refs: actions, and also evaluate, hover, scroll and navigate. Then observe again or use a locator.
 - Native window refs (n12) belong to that window's latest observation only.
 - A locator reads fresh and needs exactly one match: await tab.locator({role:'button',name:'Save'}).click().

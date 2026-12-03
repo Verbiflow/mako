@@ -74,7 +74,7 @@ export async function answerFin(apexConversation: string, ask: PersonAsk, answer
   } catch {
     // The host settles one answer to an ask once, so trying again can't answer it twice.
     toast.error(`${ask.title} didn't get your answer`, {
-      description: "Mako couldn't reach the Apex's host, so nothing was sent.",
+      description: "Mako couldn't reach the host of the Thread that started it, so nothing was sent.",
       duration: ACTION_TOAST_MS,
       action: { label: "Try again", onClick: () => void answerFin(apexConversation, ask, answer) },
     })

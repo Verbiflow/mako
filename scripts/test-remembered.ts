@@ -65,7 +65,7 @@ try {
       submit: () => {},
       held: () => undefined,
     },
-    agents: () => ({ roster: () => [], isApex: () => false, conversationFor: (thread: string) => conversationOf.get(thread), membersChanged: () => {} }),
+    agents: () => ({ roster: () => [], leadsFins: () => false, conversationFor: (thread: string) => conversationOf.get(thread), membersChanged: () => {} }),
     startLive: async (harness: string, cwd: string, options: LiveStartOptions) => {
       const facts: JournalFacts = { conversationId: options.conversationId, createdAt: clock++, harness, bindings: [{ provider: harness, nativeId: randomUUID(), path: `/${harness}/${randomUUID()}` }] }
       const placed = store.registerJournal(facts, migration)

@@ -85,7 +85,7 @@ import { ReviewTargetSchema, type ReviewTarget } from "../contracts/live-reviews
 import type { ForkInput, TransferInput } from "../contracts/conversation-control.js"
 import { REWIND_CUT_SHORT, type HostEvent } from "../contracts/host-events-boot.js"
 import type { LivePermissionResponse, PromptAttachment } from "../contracts/providers-acp.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
+import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyInput, type MoveStageInput } from "./move-arrival.js"
 import type { SlotFolders } from "./slot-folders.js"
@@ -123,9 +123,10 @@ export { conversationShown, finAsking, ownedSessions, sessionOrderIn, REPORT_WOR
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
-export { SessionUploads, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
+export { SessionUploads, SessionUploadLooks, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
 export { SYNC_WINDOW_MS, syncTier, windowStart } from "./sync-window.js"
-export { CloudReadiness, READY_EVERY_MS } from "./cloud-readiness.js"
+export { CloudReadiness, READY_EVERY_MS, type ReadinessLedger } from "./cloud-readiness.js"
+export { checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS } from "./cloud-checkpoints.js"
 export { AwayNotes } from "./away-notes.js"
 export { SleepHandOff, sleepWatchHelper } from "./sleep-handoff.js"
 export { KeepAwake, recountsWork, windowsKeepAwakeHelper } from "./keep-awake.js"
@@ -499,6 +500,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     revokeTools: deps.revokeTools,
     suspendTools: deps.suspendTools,
     driver: (provider) => host.liveDrivers.get(provider),
+    startable: (provider) => host.liveDrivers.startable(provider, environment.appRoot),
     accountRemoving: harnesses.accountRemoval.removing,
     history: catalog.page,
     historyPaged: (id) => history.paged(id),
@@ -684,10 +686,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         return path ? catalog.ref(path)?.title : undefined
       },
       ...(deps.accountRules && { accountRules: deps.accountRules }),
-      roleRules: (as) => {
-        const policy = deps.finDefaults?.reading().policy
-        return (as === "apex" ? policy?.forApexes : policy?.forFins) || undefined
-      },
+      roleRules: (role) => deps.finDefaults?.reading().policy[role] || undefined,
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.pausedAutomations && { pausedAutomations: deps.pausedAutomations }),
       ...(away && {
@@ -806,7 +805,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ref: async (path) => catalog.list().find((ref) => ref.path === path) ?? (await catalog.readRef(path)) ?? undefined,
     live: (provider) => {
       const driver = host.liveDrivers.get(provider)
-      return driver ? { available: driver.available(environment.appRoot), canResume: resumes(driver) } : null
+      // A start that fetches Mako's copy first still goes live: a copy not in place yet never routes a reply headless.
+      return driver ? { available: host.liveDrivers.startable(provider, environment.appRoot), canResume: resumes(driver) } : null
     },
     nativeInstalled: (provider) => host.nativeRunners.get(provider)?.available() ?? false,
     running: (path) => runs.state(path)?.status === "running",
@@ -907,6 +907,11 @@ export interface ConversationMethodsDeps {
   accessMode?(harness: string): string | undefined
   /** The person started or sent on `harness` with `settings`: what their Fins there run on until they choose otherwise. */
   used?(harness: string, settings: SessionSettings | undefined): void
+  /**
+   * Mako's copy of `harness` in place for a start (`RuntimeUpdates.ready`): its models are read from it and it's what
+   * launches, so a start waits for it, downloading it when nothing else is. Throws why it couldn't be put in place.
+   */
+  ownCopyReady?(harness: string): Promise<void>
   /** On a cloud machine: what a Thread arriving from a device needs (`mako:move-arrive`). */
   arrival?: MoveArrivalDeps
   /** On a cloud machine: what a Thread going back to its device needs (`mako:move-depart`). */
@@ -939,7 +944,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust, (value) => redactHeld(value, deps.heldRedaction?.()))
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
-  declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
+  declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router, apexes: () => conversations.apexes })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))
   methods.handle("mako:conversation-settings", () => live.conversationSettings())
   methods.handle("mako:commit-attribution", () => conversations.commitAttribution.settings())
@@ -1012,7 +1017,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     }
     const startCwd = worktree?.cwd ?? chat ?? landed
     // A conversation already open (a move's, opened as it arrived) answers as it stands: its start reads nothing again.
-    const tuning = live.snapshot(options.conversationId) ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings)
+    const opened = Boolean(live.snapshot(options.conversationId))
+    // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
+    if (!opened) await deps.ownCopyReady?.(harness)
+    trace("copy")
+    const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings)
     trace("profile")
     // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
     if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
@@ -1230,10 +1239,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:handoff-candidates", nothingToHand)
   const handNothing: (handOff: string, why: "quit") => HandOffResult[] = () => []
   methods.handle("mako:handoff", handNothing)
-  const noHandOffs: HandOffSettings = { onSleep: false, unavailable: "This Mako doesn't hand agents to the cloud." }
+  const noHandOffs: HandOffSettings = { onSleep: false, checkpoints: false, unavailable: "This Mako doesn't hand agents to the cloud." }
   methods.handle("mako:handoff-settings", () => noHandOffs)
   const setNoHandOffs: (onSleep: boolean) => HandOffSettings = () => noHandOffs
   methods.handle("mako:handoff-settings-set", setNoHandOffs)
+  const changeNoHandOffs: (change: HandOffChange) => HandOffSettings = () => noHandOffs
+  methods.handle("mako:handoff-settings-change", changeNoHandOffs)
   const holdsNothing: () => string[] = () => []
   methods.handle("mako:handoff-away-held", holdsNothing)
   const runNothingHere: (conversationId: string) => number = () => 0
@@ -1293,12 +1304,6 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const departure = deps.departure
     if (!departure) throw new Error("Only a cloud machine's host takes a Thread back.")
     return stayMove(departure, MoveStayInputSchema.parse(input))
-  })
-  /** A new conversation on another harness, from the main composer. */
-  methods.handle("mako:harness-start", async (harness: string, prompt: string, options?: SessionSettings) => {
-    const cwd = await deps.workspace()
-    const tuning = await profiles.resolveNativeLaunch(harness, cwd, options)
-    return { run: await runs.startFresh(harness, cwd, prompt, tuning), cwd }
   })
   methods.handle("mako:thread-run", (path: string) => runs.state(path))
   methods.handle("mako:thread-abort-run", async (path: string) => {

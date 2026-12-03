@@ -1332,6 +1332,8 @@ const inputs = {
     z.tuple([z.string(), z.union([z.literal("apex"), z.literal("fin")])]),
   "mako:apex-seen": () => z.tuple([z.string()]),
   "mako:apex-send-back": () => z.tuple([z.string(), z.string()]),
+  "mako:apex-suggestion-quiet": () => z.tuple([z.string()]),
+  "mako:apex-suggestions": () => z.tuple([]),
   "mako:apex-unfile": () => z.tuple([z.string()]),
   "mako:apex-update": () =>
     z.tuple([
@@ -1865,11 +1867,16 @@ const inputs = {
           .optional(),
         forFins: z.string().optional(),
         forApexes: z.string().optional(),
+        forLeads: z.string().optional(),
       }),
     ]),
   "mako:fin-role-rules-save": () =>
     z.tuple([
-      z.union([z.literal("forFins"), z.literal("forApexes")]),
+      z.union([
+        z.literal("forFins"),
+        z.literal("forApexes"),
+        z.literal("forLeads"),
+      ]),
       z.string(),
     ]),
   "mako:folders-browse": () =>
@@ -1954,6 +1961,16 @@ const inputs = {
   "mako:handoff-candidates": () => z.tuple([]),
   "mako:handoff-run-here": () => z.tuple([z.string()]),
   "mako:handoff-settings": () => z.tuple([]),
+  "mako:handoff-settings-change": () =>
+    z.tuple([
+      z.object({
+        checkpoints: z.boolean().optional(),
+        project: z
+          .object({ folder: z.string(), checkpoints: z.boolean() })
+          .optional(),
+        offline: z.boolean().optional(),
+      }),
+    ]),
   "mako:handoff-settings-set": () => z.tuple([z.boolean()]),
   "mako:harness-availability": () => z.tuple([]),
   "mako:harness-descriptors": () => z.tuple([]),
@@ -1961,19 +1978,6 @@ const inputs = {
   "mako:harness-order": () => z.tuple([z.array(z.string())]),
   "mako:harness-order-saved": () => z.tuple([]),
   "mako:harness-profiles": () => z.tuple([z.boolean().optional()]),
-  "mako:harness-start": () =>
-    z.tuple([
-      z.string(),
-      z.string(),
-      z
-        .object({
-          model: z.string().optional(),
-          options: z
-            .record(z.string(), z.union([z.boolean(), z.string()]))
-            .optional(),
-        })
-        .optional(),
-    ]),
   "mako:harness-tuning": () =>
     z.tuple([z.string(), z.string().optional(), z.boolean().optional()]),
   "mako:harness-update": () => z.tuple([z.string()]),
@@ -4211,6 +4215,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-rules-read", "conversations"],
   ["mako:apex-seen", "conversations"],
   ["mako:apex-send-back", "conversations"],
+  ["mako:apex-suggestion-quiet", "conversations"],
+  ["mako:apex-suggestions", "conversations"],
   ["mako:apex-unfile", "conversations"],
   ["mako:apex-update", "conversations"],
   ["mako:apexes", "conversations"],
@@ -4385,6 +4391,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:handoff-candidates", "conversations"],
   ["mako:handoff-run-here", "conversations"],
   ["mako:handoff-settings", "conversations"],
+  ["mako:handoff-settings-change", "conversations"],
   ["mako:handoff-settings-set", "conversations"],
   ["mako:harness-availability", "harnesses"],
   ["mako:harness-descriptors", "harnesses"],
@@ -4392,7 +4399,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:harness-order", "git"],
   ["mako:harness-order-saved", "git"],
   ["mako:harness-profiles", "harnesses"],
-  ["mako:harness-start", "conversations"],
   ["mako:harness-tuning", "harnesses"],
   ["mako:harness-update", "harnesses"],
   ["mako:harness-updates", "harnesses"],

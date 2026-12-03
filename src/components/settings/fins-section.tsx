@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from "react"
+import { STARTED_IT } from "@mako/host/contracts/agents"
 import { notSaved } from "@/lib/quiet-retry"
 import { targetLine } from "./agent-reads"
 import { FinRules } from "./fin-rules"
@@ -44,7 +45,8 @@ export function FinsSection() {
         <h3 className="text-ui font-medium">What Fins run on, per harness</h3>
         <p className="mt-0.5 text-label text-muted-foreground">
           Once a harness is picked, the model it runs on when your rule or your words name none. Same as you: on the
-          Apex's own harness, the Apex's model and reasoning; on another, the model you last chose there.
+          harness of the Thread that starts it, that Thread's model and reasoning; on another, the model you last chose
+          there.
         </p>
       </div>
       <div>
@@ -145,7 +147,7 @@ const SOURCE_WORDS = {
   asked: () => "as asked",
   rule: () => "your rule",
   fins: () => "your choice for Fins",
-  apex: () => "your Apex's",
+  apex: () => STARTED_IT,
   used: () => "your last here",
   mako: () => "Mako's recommendation",
   harness: (harness) => `${harnessLabel(harness)}'s own default`,
@@ -177,7 +179,7 @@ function FinRow({ harness, profile }: { harness: string; profile: HarnessProfile
               : gone
                 ? `${gone} isn't listed by ${harnessLabel(harness)} anymore, so its Fins run as you do`
                 : chosen
-                  ? "Every Fin here starts on this, whatever its Apex runs on"
+                  ? "Every Fin here starts on this, whatever the Thread that starts it runs on"
                   : `Your Apex's model, or ${words && elsewhere ? `${finTuningLine(words)} (${SOURCE_WORDS[elsewhere.source](harness)})` : `${harnessLabel(harness)}'s own default`}`}
         </p>
       </div>
