@@ -9,7 +9,6 @@ import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
 import { agyLastStep, agyStepFailure } from "./store-steps.js"
 import { agyHoldsWrites, prepareAgyHooks, routeAgyCalls } from "./hooks.js"
-import { onWindows } from "../../base/platform.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import type { ProviderAcpSource } from "../acp-source.js"
 import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
@@ -18,7 +17,7 @@ import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
 export const AGY_ACCOUNT_VARIABLES = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_HOME", "MAKO_AGY_DATA_DIRECTORY"] as const
 
 /** How Mako's hooks for agy were proven (`agyHooks`). */
-const AGY_HOOKS_VERIFIED = { version: "1.5.22", how: "`npm run harness:layer -- antigravity` on 1.5.22 and 1.5.15, 2026-12-02: a routed shell call was refused with Mako's words, its routing note reached the next request, a writing call waited for the turn's checkpoint and ran once it let go, and a Fin's turn with no report was sent back once; its hook events probed in a scratch home" }
+const AGY_HOOKS_VERIFIED = { version: "1.5.22", how: "`npm run harness:layer -- antigravity` on 1.5.22 and 1.5.15, 2026-12-02: a routed shell call was refused with Mako's words, its routing note reached the next request, a writing call waited for the turn's checkpoint and ran once it let go, and a Fin's turn with no report was sent back once; its hook events probed in a scratch home; on Windows, the Host on Windows job, 2026-12-03: Mako's batch file run by `cmd /c` as agy runs it, and Mako's pinned agy 1.5.22 for Windows refusing a routed shell call with Mako's words against a scripted Gemini endpoint (`scripts/prove-antigravity-hooks-live.ts`)" }
 
 export function agyArgs(env?: NodeJS.ProcessEnv): string[] {
   return ["acp", "--process-per-session", ...(env?.GEMINI_API_KEY ? ["--app-data-dir", agyDataDirectory(env)] : [])]
@@ -56,12 +55,15 @@ export const antigravityAcp: ProviderAcpSource = {
   resume: antigravityResume,
   fork: { kind: "transcript", via: "Mako starts a fresh Antigravity session with the retained turns." },
   hookWrites: {
-    via: "The PreToolUse command hook of Mako's `hooks.json` for every tool of agy's that may write (its shell, file writes, background tasks, timers, workflows, subagents) and every MCP tool, posting to the conversation server, which answers once the turn's checkpoint holds the workspace; agy runs no tool before its hooks exit. Only on a launch that routes calls, off Windows, and where no hook, plugin or process MCP server of the person's runs beside it.",
+    via: "The PreToolUse command hook of Mako's `hooks.json` for every tool of agy's that may write (its shell, file writes, background tasks, timers, workflows, subagents) and every MCP tool, posting to the conversation server, which answers once the turn's checkpoint holds the workspace; agy runs no tool before its hooks exit; on Windows a batch file beside it that agy's `cmd /c` runs, with Windows's own curl. Only on a launch that routes calls, and where no hook, plugin or process MCP server of the person's runs beside it.",
     // A slash command runs agy's own code as it's submitted (a workflow, `/compact`), which no hook shows: it waits for the checkpoint.
     submitRuns: (text) => /^\s*\//.test(text),
   },
   questions: { kind: "request", via: "`ask_question` asks through ACP `elicitation/create`, a form with each question's options (agy 1.5.22, the question pair)." },
   attachments: { images: acpInlineImages("agy 1.5.22 takes the block and keeps its own copy of the image with the conversation (the `image-prompt` pair)."), files: ACP_FILE_LINKS },
+  // Its permission grants (`read_file(<folder>)`) live only in its own settings files, which are the person's; `agy acp`
+  // takes no `--settings`, and an added workspace would let it write there too.
+  stagedReads: { verified: "agy 1.5.22 against the scripted model, 2026-12-02 (`attached-read`): its model's `read_file` of a staged file asked allow or deny at Ask" },
   approvalEvidence: { kind: "submission-only", reason: "The ACP client submits the selected option." },
   plans: () => ({
     update(update, sessionId) {
@@ -74,7 +76,7 @@ export const antigravityAcp: ProviderAcpSource = {
   }),
   planning: { via: "mode", mode: "plan", proposal: "A completed implementation_plan.md artifact that requests feedback.",
     feedback: { kind: "next-message", reason: "An ACP permission answer carries the selected option." } },
-  nativeRouting: { kind: "words", reason: "Mako's instructions direct delegation to its Fins." },
+  nativeRouting: { kind: "per-call", via: "The PreToolUse command hook of Mako's `hooks.json` refuses an Apex's `invoke_subagent` (its subagents' too) with a message naming `agents_start`, read by the model as the call's error; an ordinary Thread's, which holds its turn until the subagent reports, goes. On a launch with Mako's hooks (one routing calls).", verified: { version: "1.5.22", how: "test:native-routing-live (2026-12-02), against a scripted Gemini endpoint in a scratch home: as an Apex the call was refused by the hook and the model read the agents_start message next, no subagent observed; as an ordinary Thread the subagent ran and was observed" } },
   systemPrompt: {
     via: "`_meta.antigravity.systemPrompt.append` on `session/new` and `session/load`, where `initialize` offers it (`agentCapabilities._meta.antigravity.systemPrompt.append`, Antigravity 1.5.16); else Mako's note.",
     offered: (capabilities) => SystemPromptOffer.safeParse(capabilities).success,
@@ -86,7 +88,7 @@ export const antigravityAcp: ProviderAcpSource = {
     environment: { kind: "native", via: "process-env", how: "the `agy acp` process's environment, which its per-session workers and their commands inherit", inUse: true },
     removal: { kind: "fallback", via: "words", loses: "Native tools stay available." },
     interception: { kind: "native", via: "pre-tool-hook", how: "the PreToolUse command hook of Mako's `hooks.json`, posting each shell, MCP and other writing call to Mako: a refusal is the call's error; a note goes to the model's next request through PostInvocation", inUse: true, verified: AGY_HOOKS_VERIFIED },
-    subagents: { kind: "fallback", via: "words", loses: "Native subagents choose whether to follow the delegation instructions." },
+    subagents: { kind: "fallback", via: "words", loses: "Mako declares no agy subagent of its own: its Fins are named in its instructions, and an Apex's `invoke_subagent` is refused by Mako's hook pointing at them (`nativeRouting`)." },
     hooks: { kind: "native", via: "config-hooks", how: "`.agents/hooks.json` in a folder of Mako's that each launch routing calls adds as a workspace (`--add-dir`), beside the person's own hooks, posting to Mako where the launch's environment says: calls before and after they run, each model request, and the end of the agent's loop (a Fin's ask to report)", inUse: true, verified: AGY_HOOKS_VERIFIED },
     personSetup: "kept",
     serverInstructions: { kind: "unread", reason: "agy lists each MCP server's tools in its system prompt and writes the server's instructions to `<appDataDir>/mcp/<server>/instructions.md`, which its model reads only if it chooses: none of them were in the model's request on 1.5.19 and 1.5.22 (`npm run harness:layer -- antigravity`, 2026-12-02)" },
@@ -132,10 +134,11 @@ export const antigravityAcp: ProviderAcpSource = {
   async launch({ env, routesCalls, dataRoot }) {
     const command = agyExecutable(env)
     if (!command) return null
-    // Mako's hooks, on a launch that routes calls (`agyHooks`). Not on Windows: agy runs a hook through `cmd /c`, and
-    // denies the call whose hook fails.
-    const hooks = routesCalls && dataRoot && !onWindows() ? await prepareAgyHooks(dataRoot) : undefined
+    // Mako's hooks, on a launch that routes calls (`agyHooks`; on Windows a batch file that agy's `cmd /c` runs). Without
+    // them nothing answers its calls as they're made, so its instructions carry the refused routes as rules.
+    const hooks = routesCalls && dataRoot ? await prepareAgyHooks(dataRoot) : undefined
     return { command, args: [...agyArgs(env), ...hooks ? ["--add-dir", hooks] : []], configureEnvironment() {}, accountVariables: AGY_ACCOUNT_VARIABLES,
+      ...!hooks && { callsUnchecked: true },
       ...env?.GEMINI_API_KEY && { authenticateWith: "gemini-api-key" },
       ...hooks && { holdsWrites: agyHoldsWrites, async prepareMcp(servers, launchEnv) { routeAgyCalls(servers, launchEnv); return async () => {} } } }
   },

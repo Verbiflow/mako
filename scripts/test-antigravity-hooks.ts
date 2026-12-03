@@ -1,4 +1,4 @@
-// Mako's hooks for agy, sealed: the `hooks.json` a launch adds, its one command run as agy runs it (`sh -c`) against
+// Mako's hooks for agy, sealed: the `hooks.json` a launch adds, its one command run as agy runs it (`sh -c`, and on Windows `cmd /c` of Mako's batch file) against
 // Mako's real conversation server, the gate's answers in agy's words (a deny, a held write, a note for the next
 // request, a Fin's stop ask), when the person's own code keeps a launch from holding writes, and the launch's
 // arguments. The live proof is `npm run harness:layer -- antigravity`.
@@ -9,11 +9,13 @@ import { readdirSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
-import { namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { AGY_SPAWN, namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { routedMessage, type RoutedThread } from "@mako/host/contracts/native-routing"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
 import { WriteHolds } from "@mako/host/harnesses/write-holds"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
-import { AGY_CALLS_AUTHORIZATION, AGY_CALLS_VARIABLE, AGY_WRITE_MATCHER, AGY_WRITING_TOOLS, agyHooks, agyHooksFolder, agyPersonCodeRuns, agyToolReads, prepareAgyHooks, routeAgyCalls } from "@mako/host/harnesses/antigravity/hooks"
+import { AGY_CALLS_AUTHORIZATION, AGY_CALLS_VARIABLE, AGY_WINDOWS_HOOK, AGY_WINDOWS_HOOK_SCRIPT, AGY_WRITE_MATCHER, AGY_WRITING_TOOLS, agyHooks, agyHooksFolder, agyHooksRun, agyPersonCodeRuns, agyToolReads, prepareAgyHooks, routeAgyCalls } from "@mako/host/harnesses/antigravity/hooks"
+import { pinnedArtifact } from "@mako/host/harnesses/pinned-builds"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import type { CallThread } from "@mako/host/contracts/native-calls"
 import { onWindows } from "@mako/host/base/platform"
@@ -104,14 +106,63 @@ function stop(extra: RunFields = {}) {
   assert.equal(await namedHookAnswer(stop(), context()), undefined, "without a Fin's ask its turn ends")
   assert.equal(await namedHookAnswer({ hookEventName: "SessionStart" }, context()), undefined)
   assert.equal(await namedHookAnswer("garbage", context()), undefined)
+
+  // A spawn, routed by the Thread's role as it stands at the call: an Apex's `invoke_subagent` is refused with the
+  // words naming `agents_start` as agy names it; an ordinary Thread's goes, a subagent's own spawn the same way.
+  let role: RoutedThread["role"] = "apex"
+  const routed = { ...context(), routing: () => ({ role }) }
+  const spawn = (conversationId = "agy-1") => ({ hookEventName: "PreToolUse", conversationId, rootConversationId: "agy-1", cwd: worktree, toolCall: { id: "s", name: "invoke_subagent", args: { TypeName: "self", Role: "Reviewer", Prompt: "Review the diff." } } })
+  const refusal = Deny.parse(await namedHookAnswer(spawn(), routed)).reason
+  assert.equal(refusal, routedMessage(AGY_SPAWN.start))
+  assert.match(refusal, /`agents_start` \(mcp_mako_agents_start\)/)
+  assert.ok(Deny.safeParse(await namedHookAnswer(spawn("agy-child"), routed)).success, "a subagent of an Apex's is refused too")
+  role = "thread"
+  assert.equal(await namedHookAnswer(spawn(), routed), undefined, "an ordinary Thread's subagent holds its turn, so it goes")
+  role = "apex"
+  assert.equal(await namedHookAnswer(spawn(), context()), undefined, "a launch with no routing leaves spawns to agy")
+  assert.equal(await namedHookAnswer({ ...spawn(), hookEventName: "PostToolUse" }, routed), undefined, "after the call there's nothing to refuse")
+  assert.ok(Deny.safeParse(await namedHookAnswer(pre("gh pr merge 1"), routed)).success, "the shell's routes stand beside it")
 }
 
-// The command itself, as agy runs it: nothing without the launch's address, nothing when Mako can't be reached or the
-// grant is gone, and Mako's answer when it can. It always succeeds: agy denies a call whose hook fails.
-if (!onWindows()) {
+// Windows's form, read on any machine: a batch file beside `hooks.json` named by a relative path, so nothing on the
+// command line `cmd /c` runs needs quoting, and only where Windows's own curl is there to run it.
+{
+  const command = z.array(z.object({ command: z.string() })).parse(agyHooks(true).mako.Stop)[0]!.command
+  assert.equal(command, `.\\${AGY_WINDOWS_HOOK}`)
+  assert.doesNotMatch(command, /["\s%^&|<>()]/, "nothing cmd would read as quoting, a separator or a variable")
+  const lines = AGY_WINDOWS_HOOK_SCRIPT.split("\r\n")
+  assert.equal(lines.at(-1), "", "CRLF to its last line")
+  assert.ok(lines.every((line) => !line.includes("\n")))
+  assert.ok(lines.includes(`if not defined ${AGY_CALLS_VARIABLE} goto drain`) && lines.includes("more >nul"), "a launch that posts nowhere drains stdin and says nothing")
+  assert.equal(lines.filter((line) => line === "exit /b 0").length, 2, "it always succeeds")
+  const root = await mkdtemp(join(tmpdir(), "mako-agy-hooks-windows-"))
+  try {
+    assert.equal(agyHooksRun({}, true), false, "no Windows folder: no curl to run")
+    assert.equal(agyHooksRun({ SystemRoot: root }, true), false)
+    await mkdir(join(root, "System32"))
+    await writeFile(join(root, "System32", "curl.exe"), "")
+    assert.equal(agyHooksRun({ SystemRoot: root }, true), true, "Windows's own curl")
+    assert.equal(agyHooksRun({}, false), true, "elsewhere `sh` and curl run it")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+// The command itself, as agy runs it in the folder of its `hooks.json`: `sh -c`, or on Windows `cmd /c` with the
+// command as written (1.5.8 on). Nothing without the launch's address, nothing when Mako can't be reached or the grant
+// is gone, and Mako's answer when it can. It always succeeds: agy denies a call whose hook fails. The folder has a space
+// in its path, as a Windows user's folder may.
+{
+  const root = await mkdtemp(join(tmpdir(), "mako agy hooks "))
+  const folder = await prepareAgyHooks(join(root, "data root"))
+  assert.ok(folder, "the hooks run here")
+  if (onWindows()) assert.equal(await readFile(join(folder, ".agents", AGY_WINDOWS_HOOK), "utf8"), AGY_WINDOWS_HOOK_SCRIPT)
   const command = z.array(z.object({ command: z.string() })).parse(agyHooks().mako.Stop)[0]!.command
+  const base: NodeJS.ProcessEnv = onWindows() ? { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot } : { PATH: process.env.PATH }
   const run = (env: NodeJS.ProcessEnv, input: JsonObject) => new Promise<{ code: number; stdout: string }>((resolve) => {
-    const child = execFile("/bin/sh", ["-c", command], { env: { PATH: process.env.PATH, ...env } }, (error, stdout) => resolve({ code: error === null ? 0 : Number(error.code ?? 1), stdout }))
+    const done = (error: (Error & { code?: unknown }) | null, stdout: string) => resolve({ code: error === null ? 0 : Number(error.code ?? 1), stdout })
+    const options = { cwd: join(folder, ".agents"), env: { ...base, ...env } }
+    const child = onWindows() ? execFile("cmd.exe", ["/c", command], { ...options, windowsVerbatimArguments: true }, done) : execFile("/bin/sh", ["-c", command], options, done)
     child.stdin!.end(JSON.stringify(input))
   })
   assert.deepEqual(await run({}, pre("gh pr merge 1")), { code: 0, stdout: "" }, "without the launch's address it says nothing")
@@ -133,6 +184,7 @@ if (!onWindows()) {
     assert.deepEqual(none, {}, "a launch without Mako's server posts nowhere")
   } finally {
     servers.close()
+    await rm(root, { recursive: true, force: true })
   }
 }
 
@@ -176,22 +228,26 @@ if (!onWindows()) {
     assert.equal(await prepareAgyHooks(dataRoot), agyHooksFolder(dataRoot))
     const file = join(agyHooksFolder(dataRoot), ".agents", "hooks.json")
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), agyHooks())
-    const agy = join(root, "bin")
-    await mkdir(agy)
-    await writeFile(join(agy, "agy"), "#!/bin/sh\n", { mode: 0o755 })
-    const launchEnv = { PATH: agy, HOME: home }
+    // A stand-in for Mako's own copy, as a host finds it (`MAKO_HARNESS_BUILDS`), on any platform.
+    const builds = join(root, "builds")
+    const pinned = pinnedArtifact("antigravity")
+    assert.ok(pinned, "Mako pins agy for this machine")
+    const copy = join(builds, "antigravity", pinned.version)
+    await mkdir(copy, { recursive: true })
+    await writeFile(join(copy, pinned.artifact.executable), "#!/bin/sh\n", { mode: 0o755 })
+    await writeFile(join(copy, "build.json"), "{}")
+    const launchEnv = { PATH: "", HOME: home, MAKO_HARNESS_BUILDS: builds }
     const routed = await antigravityAcp.launch({ cwd: project, appPath: root, execPath: process.execPath, env: launchEnv, routesCalls: true, dataRoot })
     const plain = await antigravityAcp.launch({ cwd: project, appPath: root, execPath: process.execPath, env: launchEnv, dataRoot })
     assert.ok(routed && plain)
-    if (onWindows()) assert.ok(!routed.args.includes("--add-dir"), "no hooks on Windows")
-    else {
-      assert.deepEqual(routed.args.slice(-2), ["--add-dir", agyHooksFolder(dataRoot)])
-      assert.ok(routed.prepareMcp && routed.holdsWrites)
-      const env: NodeJS.ProcessEnv = {}
-      await (await routed.prepareMcp([{ type: "http", name: "mako", url: "http://127.0.0.1:5/b/mako", headers: [{ name: "Authorization", value: "Bearer g" }] }], env))()
-      assert.deepEqual(env, { [AGY_CALLS_VARIABLE]: "http://127.0.0.1:5/b/calls/hook", [AGY_CALLS_AUTHORIZATION]: "Bearer g" })
-    }
+    assert.deepEqual(routed.args.slice(-2), ["--add-dir", agyHooksFolder(dataRoot)], "Mako's hooks, on Windows too")
+    assert.equal(routed.callsUnchecked, undefined, "its hook answers its calls")
+    assert.ok(routed.prepareMcp && routed.holdsWrites)
+    const routedEnv: NodeJS.ProcessEnv = {}
+    await (await routed.prepareMcp([{ type: "http", name: "mako", url: "http://127.0.0.1:5/b/mako", headers: [{ name: "Authorization", value: "Bearer g" }] }], routedEnv))()
+    assert.deepEqual(routedEnv, { [AGY_CALLS_VARIABLE]: "http://127.0.0.1:5/b/calls/hook", [AGY_CALLS_AUTHORIZATION]: "Bearer g" })
     assert.ok(!plain.args.includes("--add-dir") && !plain.prepareMcp && !plain.holdsWrites, "a launch that doesn't route calls gets no hooks")
+    assert.equal(plain.callsUnchecked, true, "and its instructions carry the refused routes as rules")
   } finally {
     await rm(root, { recursive: true, force: true })
   }

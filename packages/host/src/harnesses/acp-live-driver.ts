@@ -1,6 +1,7 @@
 import { acpDefaultMode, acpSessionModes } from "./acp-access.js"
 import { acpClientCapabilities, type ProviderAcpSource } from "./acp-source.js"
 import { heavy } from "../base/heavy-packages.js"
+import { stagedAttachmentsFolder } from "../base/host-environment.js"
 import { realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { answersId, prefetchProcess, type PrefetchLaunch } from "./start-prefetch.js"
@@ -22,7 +23,7 @@ export const ACP_NATIVE_IDENTITY = {
 export function createAcpLiveDriver(
   source: ProviderAcpSource,
   host: Pick<ProviderHost, "discovery" | "mcpSources">,
-  context: Pick<HarnessContext, "dataRoot" | "appRoot" | "streams" | "writeHolds" | "commandGroups">
+  context: Pick<HarnessContext, "dataRoot" | "userRoot" | "appRoot" | "streams" | "writeHolds" | "commandGroups">
 ): ProviderLiveDriver {
   let loading: Promise<AcpEngine> | undefined
   /** The conversations whose session took Mako's blocks into the agent's system prompt (`ProviderAcpSource.systemPrompt`). */
@@ -33,6 +34,7 @@ export function createAcpLiveDriver(
     appRoot: context.appRoot,
     approvalRoot: approvalRoot(context),
     dataRoot: context.dataRoot,
+    attachments: stagedAttachmentsFolder(context.userRoot),
     streams: context.streams,
     ...context.writeHolds && { writeHolds: context.writeHolds },
     ...source.commandGroups && context.commandGroups && { commandGroups: context.commandGroups },

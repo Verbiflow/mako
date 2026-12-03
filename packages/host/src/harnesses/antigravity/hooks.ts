@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -6,6 +7,7 @@ import type { McpServer } from "@agentclientprotocol/sdk"
 import { agyDataDirectory } from "@mako/sessions"
 import { ANTIGRAVITY_VOCABULARY, type NativeTool } from "@mako/sessions/harnesses"
 import type { ToolKind } from "@mako/sessions/tool-identity"
+import { onWindows } from "../../base/platform.js"
 import { publishFile } from "../../base/published-files.js"
 import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
 import { foldersDown, gitRoot } from "../../tools/index.js"
@@ -70,9 +72,31 @@ const AGY_ROUTED = "run_command|mcp_.*"
  */
 const HOOK_COMMAND = `if [ -n "$${AGY_CALLS_VARIABLE}" ]; then curl -sf -m 8 -X POST --data-binary @- -H "Authorization: $${AGY_CALLS_AUTHORIZATION}" "$${AGY_CALLS_VARIABLE}"; else cat >/dev/null; fi; exit 0`
 
+/**
+ * On Windows agy runs a hook's command with `cmd /c`, as written (1.5.8 on), in the folder that holds its
+ * `hooks.json` (its hooks docs). So the command is Mako's batch file beside it, by its relative path: no path of the
+ * person's (a user folder with a space in it) is ever on the command line to be quoted. The batch does what
+ * `HOOK_COMMAND` does with Windows's own curl (in `System32` since Windows 10 1803), and drains stdin with `more`
+ * when the launch posts nowhere.
+ */
+export const AGY_WINDOWS_HOOK = "mako-hook.cmd"
+const WINDOWS_HOOK_COMMAND = `.\\${AGY_WINDOWS_HOOK}`
+export const AGY_WINDOWS_HOOK_SCRIPT = [
+  "@echo off",
+  "rem Mako's hook for agy, run by the hooks.json beside it. It posts the event on stdin to Mako where the launch's",
+  "rem environment says, and prints Mako's answer, or nothing. It always succeeds: agy denies a call whose hook fails.",
+  `if not defined ${AGY_CALLS_VARIABLE} goto drain`,
+  `"%SystemRoot%\\System32\\curl.exe" -sf -m 8 -X POST --data-binary @- -H "Authorization: %${AGY_CALLS_AUTHORIZATION}%" "%${AGY_CALLS_VARIABLE}%"`,
+  "exit /b 0",
+  ":drain",
+  "more >nul",
+  "exit /b 0",
+  "",
+].join("\r\n")
+
 /** Mako's `hooks.json`, named `mako` among the person's: the call bounds, the routing note after a call, and the Fin's stop ask. */
-export function agyHooks() {
-  const handler = [{ type: "command", command: HOOK_COMMAND, timeout: 10 }]
+export function agyHooks(windows = onWindows()) {
+  const handler = [{ type: "command", command: windows ? WINDOWS_HOOK_COMMAND : HOOK_COMMAND, timeout: 10 }]
   return { mako: {
     PreToolUse: [{ matcher: AGY_WRITE_MATCHER, hooks: handler }],
     PostToolUse: [{ matcher: AGY_ROUTED, hooks: handler }],
@@ -86,12 +110,24 @@ export function agyHooksFolder(dataRoot: string): string {
   return join(dataRoot, "antigravity-hooks")
 }
 
-/** Writes Mako's hooks where a launch reads them, when they aren't there already, and returns the folder to add. */
-export async function prepareAgyHooks(dataRoot: string): Promise<string> {
+/** Whether Mako's hook can run here: on Windows, only where Windows's own curl is, which the batch runs. */
+export function agyHooksRun(env: NodeJS.ProcessEnv = process.env, windows = onWindows()): boolean {
+  if (!windows) return true
+  const system = env.SystemRoot ?? env.SYSTEMROOT ?? env.windir
+  return system !== undefined && existsSync(join(system, "System32", "curl.exe"))
+}
+
+/**
+ * Writes Mako's hooks where a launch reads them, when they aren't there already, and returns the folder to add; none
+ * where the hook can't run (`agyHooksRun`), and then the launch's instructions carry the refused routes as rules.
+ */
+export async function prepareAgyHooks(dataRoot: string, windows = onWindows()): Promise<string | undefined> {
+  if (!agyHooksRun(process.env, windows)) return undefined
   const folder = agyHooksFolder(dataRoot)
-  const path = join(folder, ".agents", "hooks.json")
-  const text = JSON.stringify(agyHooks(), null, 2) + "\n"
-  if (await readFile(path, "utf8").catch(() => undefined) !== text) await publishFile(path, text, { mode: 0o644 })
+  const files = [{ path: join(folder, ".agents", "hooks.json"), text: JSON.stringify(agyHooks(windows), null, 2) + "\n" }]
+  if (windows) files.push({ path: join(folder, ".agents", AGY_WINDOWS_HOOK), text: AGY_WINDOWS_HOOK_SCRIPT })
+  for (const { path, text } of files)
+    if (await readFile(path, "utf8").catch(() => undefined) !== text) await publishFile(path, text, { mode: 0o644 })
   return folder
 }
 

@@ -26,6 +26,7 @@ import type { HostJobs, JobDemand } from "./base/host-jobs.js"
 import type { Foreground } from "./base/foreground.js"
 import { heavy } from "./base/heavy-packages.js"
 import { CommandGroupLedger, endLeftCommandGroups } from "./base/command-groups.js"
+import { stagedAttachmentsFolder } from "./base/host-environment.js"
 import { processKeychain } from "./base/keychain.js"
 import { heldPrintsWriter, redactHeld, VariableValues } from "./base/variable-values.js"
 import type { HostWork } from "./base/event-loop.js"
@@ -522,7 +523,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const answer = await proofLink.call({ kind: "device", device, name: device }, channel, [{ kind: "apex", device: self, thread: apex, session: apex, access: "full" }, channel === "mako:agents-list" ? { scope: "children" } : { child: apex }])
     return ProofAnswer.parse(answer ?? null)
   }))
-  const workspaceClients = new WorkspaceClients(emit, { git, previews, watch: watchBackend, attachments: join(environment.userRoot, "attachments") })
+  const workspaceClients = new WorkspaceClients(emit, { git, previews, watch: watchBackend, attachments: stagedAttachmentsFolder(environment.userRoot) })
   /** Start the first tab once, however many callers race for it. */
   const ready = (): Promise<HostPool> => workspaceClients.ready(hostClient())
   /**
@@ -2580,7 +2581,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const thread = callThreadOf(threads.store ?? undefined, conversationId, cwd, workspaces.environments?.launchedWith(conversationId), buildSlots.reading(), late.conversations?.agents?.startRetries(conversationId))
     // A hook that names its event (agy's): its calls routed and held as below, a note for the model's next request, and
     // a Fin's turn about to end with no report sent back once to make one.
-    if (event === "hook") return namedHookAnswer(body, { thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId) })
+    if (event === "hook") return namedHookAnswer(body, { thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), routing: () => ({ role: late.conversations?.agents?.isApex(conversationId) ? "apex" : "thread" }) })
     const call = HookCall.safeParse(body).data
     // A call that goes and may write waits for its turn's checkpoint to hold the workspace, where the turn holds writes.
     return heldAnswer(writeHolds, event, call, callGateAnswer(event, call, thread, conversationId, callNotes), binding)

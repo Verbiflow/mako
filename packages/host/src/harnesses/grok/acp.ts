@@ -204,8 +204,9 @@ export function createGrokAcpSource(): ProviderAcpSource {
     linksRead: { reads: "text", verified: "grok 1.0.98, 2026-12-02: the `file-prompt` pair's text, CSV and source files read in, its PDF dropped from a link" },
     attachments: {
       images: acpInlineImages("its `initialize` doesn't advertise images, but grok 1.0.46 read one sent inline (`readsUnadvertised`), and the `image-prompt` pair shows it."),
-      files: { kind: "link", via: "A `resource_link` to a text file, whose lines grok reads into the prompt with its path; any other file (a PDF), which grok drops from a link, named with its type and path in the prompt's words (`linksRead`)." },
+      files: { kind: "link", via: "A `resource_link` to a text file, whose lines grok reads into the prompt with its path; any other file (a PDF), which grok drops from a link, named with its type and path in the prompt's words (`linksRead`). Grok asks before it reads a linked file outside the project, whatever its rules allow, so Mako answers that read of a staged file (`stagedReads`); its model's own read of one asks nothing at Ask." },
     },
+    stagedReads: { verified: "grok 1.0.98 against the scripted model, 2026-12-02 (`attached-read`): its read of each linked file (`link-read-…`, `x.ai/hostInitiated`) asked allow or reject at Ask, an `--allow Read(<folder>/**)` rule at launch notwithstanding; its model's `read_file` of a staged PDF asked nothing with or without the rule" },
     backgroundStop: { kind: "ends-on-stop", how: "While tasks run, Stop closes the session, which ends them, and resumes it in the same process, with or without a running turn. Stop's session/cancel ends a subagent's work with no turn running too, checked on grok 1.0.41. Closing sends session/close too." },
     observeBackground: grokBackground,
     providerTurns: () => {
