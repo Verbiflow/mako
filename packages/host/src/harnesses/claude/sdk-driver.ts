@@ -51,7 +51,7 @@ import { CallBounds } from "../call-bounds.js"
 import type { WriteHolds } from "../write-holds.js"
 import { claudeSubmitRunsServer } from "./person-code.js"
 import { claudeCallHooks } from "./call-hooks.js"
-import { claudeFinStop, claudeSubagentStart } from "./routing.js"
+import { CLAUDE_SPAWNS, claudeFinStop, claudeSubagentStart } from "./routing.js"
 import { CallNotes } from "../call-notes.js"
 import { ClaudeRequests, ClaudeTranscriptTail, openedTurnLines, takenIn, TASK_PROMPT_WAIT_MS, transcriptNotification, type TranscriptNotification, type TranscriptTailStats } from "./transcript-tail.js"
 import { claudeGoalFeedback, claudeGoalLine, readClaudeGoal } from "./goals.js"
@@ -773,7 +773,7 @@ export function createClaudeSdkDriver(
     fork: { kind: "native", point: "checkpoint", via: "The Agent SDK's `forkSession` at a checkpoint (`resumeSessionAt`)." },
     questions: { kind: "request", via: "AskUserQuestion reaches Mako as a tool approval carrying its questions; the answers return as the tool's input." },
     nativeAgents: { kind: "observed", via: "Agent and Workflow tool calls and their sidechain messages." },
-    nativeRouting: { kind: "per-call", via: "The PreToolUse callback Mako registers denies a routed `Agent` or `Workflow` call with a message naming `agents_start`; SubagentStart adds the native-child paragraph.", verified: { version: "2.1.314", how: "test:native-routing-live (2026-11-01): as a lead the scripted model's `Agent` call was denied and the model read the message next, no subagent observed; as an ordinary Thread the child ran, was observed and heard the paragraph" } },
+    nativeRouting: { kind: "per-call", via: "The PreToolUse callback Mako registers denies a routed `Agent` or `Workflow` call with a message naming `agents_start`; SubagentStart adds the native-child paragraph.", verified: { version: "2.1.314", how: "test:native-routing-live (2026-11-01): as a lead the scripted model's `Agent` call was denied and the model read the message next, no subagent observed; as an ordinary Thread the child ran, was observed and heard the paragraph" }, spawns: CLAUDE_SPAWNS },
     layer: claudeLayer.capabilities,
     modelRoutes: { kind: "planned", wires: ["anthropic"], via: "`ANTHROPIC_BASE_URL` and a key in one launch's environment, the account profile's own sign-in left as it is; no adapter uses it yet." },
     accountContinuation: { kind: "resumes", via: "Every account's profile links the CLI's own `projects` store, so `resume` under another account opens the same session file, and its next turn sends the transcript to the API on that account's credentials; nothing of the session is kept on Anthropic's side." },

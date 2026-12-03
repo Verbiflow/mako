@@ -1,8 +1,8 @@
 import { z } from "zod"
 import type { AgentsStarted } from "@mako/host/contracts/agent-tools"
 import type { JsonValue } from "@mako/host/contracts/json"
-import { NATIVE_CHILD_INSTRUCTIONS, routeNativeSpawn, type RoutedThread } from "@mako/host/contracts/native-routing"
-import { ClaudeAgentInput, claudeSpawn } from "@mako/host/harnesses/claude/routing"
+import { NATIVE_CHILD_INSTRUCTIONS, routeNativeSpawn, SpawnArguments, type RoutedThread } from "@mako/host/contracts/native-routing"
+import { claudeSpawn } from "@mako/host/harnesses/claude/routing"
 import { priorTurns, ToolArgs, turnText, type OrchCase, type Sample } from "./cases.ts"
 import { bareName, isShell, makoTool, shellCommand } from "./names.ts"
 import { startedAlready, stubAnswer, type StubMako } from "./stub-mako.ts"
@@ -52,7 +52,7 @@ function answerer(harness: ReplayHarness, orchCase: OrchCase, routing: Routing) 
     if (makoTool(tool)) return JSON.stringify(stubAnswer(tool, args, started))
     if (tool === "native_spawn") {
       if (harness === "claude" && routing === "on") {
-        const spawn = claudeSpawn(raw, ClaudeAgentInput.parse(args), false)
+        const spawn = claudeSpawn(raw, SpawnArguments.parse(args), false)
         const route = spawn && routeNativeSpawn(thread, spawn)
         if (route?.kind === "deny") return route.message
       }
