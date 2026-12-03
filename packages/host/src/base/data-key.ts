@@ -463,14 +463,16 @@ export function wrappedKey(path: string, { wrapping, safeStorage, migrate, check
   }
 
   const guarded = async <T>(work: () => Promise<T>, expected: Buffer | null): Promise<Guarded<T>> => {
-    const usable = (file: KeyFile | null) => file !== null && !pending(file) && (expected === null || file.id === keyId(expected))
+    // A change that needs no key (a delete) goes ahead in a store with no key file yet: there is nothing to rotate.
+    const usable = (file: KeyFile | null) => file === null ? expected === null : !pending(file) && (expected === null || file.id === keyId(expected))
     if (!heldLock.getStore()) {
       const before = await keyFile.read()
       if (!usable(before)) return { done: false }
       const identity = keyFile.identity()
       const value = await work()
       // Unchanged throughout: no rotation began, so nothing it moved can have crossed this change.
-      if ((await keyFile.read()) !== null && keyFile.identity() === identity) return { done: true, value }
+      const after = await keyFile.read()
+      if ((after === null) === (before === null) && keyFile.identity() === identity) return { done: true, value }
     }
     // The key file changed while it ran (a rotation, a wrap added): made again under the lock, from what's there now.
     return locked(async () => usable(await keyFile.read()) ? { done: true, value: await work() } : { done: false })

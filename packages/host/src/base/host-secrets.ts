@@ -52,9 +52,9 @@ export interface SecretKeyHandover {
   offer(key: Buffer): Promise<void>
   /**
    * Calls `listener` when a key this host was handed goes stale (another process changed the store), so a desktop
-   * waiting to be asked is asked at once. Returns its removal.
+   * waiting to be asked is asked at once. Returns its removal. A handover whose key never goes stale leaves it out.
    */
-  onWanted(listener: () => void): () => void
+  onWanted?(listener: () => void): () => void
 }
 
 export interface HostSecrets {
@@ -132,6 +132,8 @@ export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, hando
       // Never wait for a desktop handover, or the keychain, holding the lock the desktop needs to open/rotate its key.
       const result = await wrapped.guarded(work, await key.key(true))
       if (result.done) return result.value
+      // The key changed under it: look again rather than trust a recent check.
+      key.refresh?.()
     }
   }
   return {
@@ -197,7 +199,7 @@ export function hostSecretStore({ userRoot, appName }: Pick<HostEnvironment, "us
     handover: {
       wanted: () => host().handover.wanted(),
       offer: (key) => host().handover.offer(key),
-      onWanted: (listener) => host().handover.onWanted(listener),
+      onWanted: (listener) => host().handover.onWanted?.(listener) ?? (() => false),
     },
     borrowing: async () => {
       const { secrets } = host()

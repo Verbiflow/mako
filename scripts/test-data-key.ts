@@ -386,6 +386,9 @@ try {
     assert.equal((await again.read("mako-sign-in", "cloud/device"))?.value, "device-credential")
     assert.equal(Buffer.from((await readFile(keyFile, "utf8")).trim(), "base64").length, 32)
     await assert.rejects(readFile(join(userRoot, "secrets", "data-key")), { code: "ENOENT" })
+    // A delete with no data key file at all (signing out) finishes, and promptly.
+    await Promise.race([again.delete("mako-sign-in", "cloud/device"), delay(3_000).then(() => { throw new Error("a delete with no data key file never finished") })])
+    assert.equal(await again.read("mako-sign-in", "cloud/device"), null)
   }
 
   console.log("Data key: a fresh store wraps its key with AES-256-GCM under a 256-bit key of its maker's own; an older store moves on the desktop's first open with every secret readable after and safeStorage read once; a host leaves the move to the desktop and wraps a handed key for itself; a newcomer binary asks another's item once and its own after; a refusal asks once; tampering with a wrap, its IV, tag or holder, or the wrapping key is refused; 16 wraps at most; racers in one process and in their own processes end with one key and every wrap; a keyless machine keeps its key file")

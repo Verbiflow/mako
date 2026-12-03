@@ -172,7 +172,7 @@ export async function startWebHost(
       if (!response.headersSent) response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ wanted: true }))
     keyWaiters.clear()
   }
-  const stopAsking = secretKey?.onWanted(askWaiters)
+  const stopAsking = secretKey?.onWanted?.(askWaiters)
   const secretKeyRoute = async (request: IncomingMessage, response: ServerResponse, handover: SecretKeyHandover) => {
     if (request.method === "GET") {
       const waits = new URL(request.url ?? "/", "http://localhost").searchParams.get("wait") === "1"
