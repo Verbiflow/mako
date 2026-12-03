@@ -14,23 +14,26 @@ import { CommittedFinSourceSchema, type CommittedFinSource } from "./fin-source.
 export { CHILDREN_BINDING, WAITING_ON_LIMIT, WaitingOnSchema, type WaitingOn }
 
 /**
- * What every person-facing string and every agent's instructions call a
- * Thread that others work for, and a Thread that works for another: an Apex
- * and its Fins. The two together are a Shiver, as sharks are. Identifiers say
- * `apex` and `shiver`; the edge's data keeps the `lead` every build reads (`ChildRole`, a
- * question's `on`), and the tree's records keep `parent` and `child`.
+ * The words for the tree (AGENTS.md, Glossary): a Thread another started or took is a Fin, a Thread and its Fins
+ * together a Shiver, as sharks are. An Apex is only one the person made to own an area (`ApexProfile`); any Thread
+ * leads its Fins, which agents' words call their lead (`LEAD_WORD`), never a person-facing noun. Identifiers say
+ * `apex` and `shiver`; the edge's data keeps the `lead` every build reads (`ChildRole`, a question's `on`), and the
+ * tree's records keep `parent` and `child`.
  */
 export const APEX_WORD = "Apex"
 export const FIN_WORD = "Fin"
 export const SHIVER_WORD = "Shiver"
+
+/** A Fin's lead as the person reads it, an Apex or not. */
+export const STARTED_IT = "the Thread that started it"
 
 /** "1 Fin", "3 Fins". */
 export function finsWord(count: number): string {
   return `${count} ${FIN_WORD}${count === 1 ? "" : "s"}`
 }
 
-/** How the transcripts of builds before the names called an Apex (`from your lead`): they still read as its words. */
-export const LEGACY_APEX_WORD = "lead"
+/** What agents' words call the Thread that started a Fin (`from your lead`), whatever it is to the person. */
+export const LEAD_WORD = "lead"
 
 /**
  * How a child came to be one: `started` through a door (`agents_start`),
@@ -41,11 +44,11 @@ export const LEGACY_APEX_WORD = "lead"
 export const ChildOriginSchema = z.enum(["started", "discovered", "linked", "attached"])
 export type ChildOrigin = z.infer<typeof ChildOriginSchema>
 
-/** What a Fin is to its Apex; `lead` makes it an Apex of its own, which digests its own Fins. */
+/** What a Fin is to the Thread that started it; `lead` starts and coordinates Fins of its own, and hears their digests. */
 export const ChildRoleSchema = z.enum(["worker", "reviewer", "verifier", "researcher", "lead"])
 export type ChildRole = z.infer<typeof ChildRoleSchema>
-/** The role of a Fin that is an Apex of its own, as stored edges, rosters and the tools' `role` keep the word. */
-export const APEX_ROLE = "lead" satisfies ChildRole
+/** The role of a Fin that leads Fins of its own, as stored edges, rosters and the tools' `role` keep the word. */
+export const LEAD_ROLE = "lead" satisfies ChildRole
 
 /**
  * Where a child runs: this Mac (`here`), another of the person's devices by
@@ -1058,8 +1061,8 @@ const NOTE_LIMIT = 8192
 /** A queued Fin's row: what it starts after, else the place it waits for. */
 export function queuedWords(state: Extract<ChildState, { kind: "queued" }>): string {
   if (state.refused) return `Not started: ${state.refused.replace(/^It didn't start: /, "")}`
-  if (state.held) return `Not started: ${state.held} didn't finish, so its ${APEX_WORD} decides`
-  if (state.apexStopped) return `Waiting: its ${APEX_WORD} was stopped`
+  if (state.held) return `Not started: ${state.held} didn't finish, so ${STARTED_IT} decides`
+  if (state.apexStopped) return `Waiting: ${STARTED_IT} was stopped`
   if (state.after?.length) return `Starts after ${state.after.join(", ")} ${state.after.length === 1 ? "finishes" : "finish"}`
   if (state.reason === "tree-running") return `Queued: ${state.ahead} ahead, the tree's running budget is in use`
   if (state.reason === "place-full") return `Queued: ${state.ahead} ahead, your limit of Fins at once is in use`

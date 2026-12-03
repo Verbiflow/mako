@@ -1,3 +1,4 @@
+import { STARTED_IT } from "@mako/host/contracts/agents"
 import type { ArchivedThread, ListedSession, ListedState } from "@mako/protocol/thread-listing"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { WaitingFor } from "@mako/protocol/attention"
@@ -254,7 +255,7 @@ export function foldThreads(list: Pick<AccountListState, "rows" | "devices" | "q
   for (const thread of folded) {
     const apex = thread.sessions.find((session) => session.summary.parent)?.summary.parent?.thread
     if (apex === undefined || apex === thread.id) threads.push(thread)
-    else placed.push({ ...thread, apex: { thread: apex, title: titles.get(apex) ?? "the Thread that started it" } })
+    else placed.push({ ...thread, apex: { thread: apex, title: titles.get(apex) ?? STARTED_IT } })
   }
   const archived = list.archived.flatMap((entry) => {
     const sessions = entry.sessions.map((row) => sessionOf(row, list))

@@ -171,7 +171,7 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
   // A Thread in a tree stays with it: a Fin's own move, on any access and from either checkout, and the person's move
   // of an Apex whose Fins haven't ended, are refused at once in the tree's words; nobody is asked, nothing waits for
   // a turn, and nothing moves. A Thread in no tree moves as before.
-  const fin = 'This Thread is one of "Ship the importer"\'s Fins. It reports to its Apex on this Mac, so it stays where its Apex is.'
+  const fin = 'This Thread is one of "Ship the importer"\'s Fins. It reports to the Thread that started it on this Mac, so it stays where that Thread is.'
   const apex = "This Thread leads 2 Fins that haven't ended, and their reports reach it only on this Mac. It can move once they finish or are stopped."
   const { tool, calls, kept } = world({
     fin: { session: "s-fin", place: "here", tier: "full", worktree: true, busy: true },

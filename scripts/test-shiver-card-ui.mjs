@@ -872,7 +872,7 @@ async function checkPage({ window, page, shots, base }) {
   await evaluate(`${WAKE}.querySelector('[data-turn-fold] > button').click(); true`)
   await until(`${WAKE}.querySelectorAll(':is([data-fin-report], [data-report-line])').length === 6`, "the line opens every report")
   // A decision left to the Apex isn't the person's to pick: its options aren't drawn as buttons that do nothing.
-  const settled = await evaluate(`[...${WAKE}.querySelectorAll('[data-fin-report]')].filter((node) => node.innerText.includes('asks its Apex')).map((node) => node.querySelectorAll('[data-fin-report-option]').length)`)
+  const settled = await evaluate(`[...${WAKE}.querySelectorAll('[data-fin-report]')].filter((node) => node.innerText.includes('asks the Thread that started it')).map((node) => node.querySelectorAll('[data-fin-report-option]').length)`)
   assert.deepEqual(settled, [0], `an Apex's decision shows no inert options: ${JSON.stringify(settled)}`)
   await capture("shiver-update-shown")
   // Answered in the card, its line says it was asked and what the answer was, with nothing left to press.
@@ -1039,7 +1039,7 @@ async function checkPage({ window, page, shots, base }) {
   const leadUpdate = await evaluate(READ)
   console.log("LEAD UPDATE", JSON.stringify(leadUpdate))
   assert.equal(leadUpdate.open.length, 2, `the person's ask and the Apex's open decision stay open: ${JSON.stringify(leadUpdate.open)}`)
-  assert.ok(leadUpdate.open.some((text) => text.includes("Pull to refresh") && text.includes("asks its Apex")), "the Apex's decision is one of them")
+  assert.ok(leadUpdate.open.some((text) => text.includes("Pull to refresh") && text.includes("asks the Thread that started it")), "the Apex's decision is one of them")
   assert.match(leadUpdate.line ?? "", /^4 Fins finished/, `the finished ones fold without it: ${leadUpdate.line}`)
   await page.sendInputEvent({ type: "mouseWheel", x: 800, y: 400, deltaX: 0, deltaY: 1200 })
   await new Promise((done) => setTimeout(done, 200))

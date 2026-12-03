@@ -23,7 +23,7 @@ import {
   SquareIcon,
 } from "lucide-react"
 import { CHILD_GROUPS, askWords, childGroup, childLine, childStateOf, openAsk, rollup, rollupLabel, rollupLine, stoodFor, timeWords, type ChildGroup, type Rollup } from "@mako/host/contracts/children"
-import { APEX_WORD, FIN_WORD, finsWord } from "@mako/host/contracts/agents"
+import { APEX_WORD, FIN_WORD, finsWord, STARTED_IT } from "@mako/host/contracts/agents"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { buildRows, waitsOutside, type ShiverRow } from "@/lib/shiver-rows"
@@ -292,7 +292,7 @@ const ShiverLineRow = memo(function ShiverLineRow({
             <Shimmer text={line} className="min-w-0 truncate" />
           ) : (
             <span className="min-w-0 truncate" title={line}>
-              {lead ? `Asking its Apex: ${line}` : line}
+              {lead ? `Asks ${STARTED_IT}: ${line}` : line}
             </span>
           )}
         </span>
@@ -454,7 +454,7 @@ function ShiverCardBody({
           <button
             type="button"
             onClick={compact ? () => setConfirmingStop((open) => !open) : stopAll}
-            title={`Stop ${finsWord(stoppable)} under ${apexTitle}; the ${APEX_WORD} keeps running`}
+            title={`Stop ${finsWord(stoppable)} under ${apexTitle}; ${apexTitle} keeps running`}
             aria-expanded={compact ? confirmingStop : undefined}
             data-stop-all
             className={cn("pressable flex shrink-0 items-center gap-1.5 px-2 text-label text-faint hover:bg-fill-hover hover:text-foreground", "h-7", ASK_TOUCH)}

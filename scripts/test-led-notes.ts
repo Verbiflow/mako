@@ -1,16 +1,15 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /*
- * A Thread that leads Fins keeps notes files from its first Fin (`npm run test:apexes`), without being made an Apex:
- * the person's coordinating Threads on a real Mac led 139, 65, 16 and 15 Fins and none was ever promoted, so none kept
- * a plan or rules. Before its first Fin it keeps none and the tools say so; from it, its turns are told to write
- * PLAN.md from its roster and read it back, it keeps RULES.md and FIN-RULES.md with rules_write and rules_edit, and its
- * Fins read FIN-RULES.md. A Fin that starts Fins of its own keeps them too, and still follows its Apex's FIN-RULES.md.
- * No empty files: no placeholder plan, no emptied layer's file, no placement lock beside each.
+ * Notes files (PLAN.md, RULES.md, FIN-RULES.md) are an Apex's (`npm run test:apexes`). A Thread that starts leading Fins
+ * now keeps none, and the tools say so. One that led Fins when builds kept notes for any lead (a real Mac had six such
+ * folders) keeps what it wrote: read at its turns, kept up with the same tools, its Fins reading its FIN-RULES.md, and
+ * Make this an Apex adopts them where they are. No empty files: no placeholder plan, no emptied layer's file, no
+ * placement lock beside each.
  */
 
 const root = mkdtempSync(join(tmpdir(), "mako-led-notes-"))
@@ -20,49 +19,44 @@ try {
     texts.set(turn.conversation, [...(texts.get(turn.conversation) ?? []), turn.text])
     return "ok"
   }
-  const world = new AgentsWorld({ root, script, ledNotes: true })
+  const world = new AgentsWorld({ root, script })
   const lead = await world.apex("claude", "full")
-  const apexes = world.apexes
   const thread = world.store.journalPlacement(lead.conversation)!.thread
+  const folderOf = (thread: string) => join(root, "user", "apexes", thread)
 
-  // No Fin yet: a plain Thread, nothing kept, and the tools say why.
-  assert.equal(apexes.keeperOf(thread), undefined)
-  assert.deepEqual(apexes.turnLines(lead.conversation), [])
-  const early = apexes.planAct(lead.caller, { action: "write", text: "# Plan\n", clientKey: "early" })
-  assert.ok("refused" in early && /from its first Fin/.test(early.why), JSON.stringify(early))
-
+  // Leading Fins keeps no notes: the Thread stays a Thread, and the tools say an Apex keeps them.
   const started = await world.agents.start(lead.caller, { brief: { objective: "Measure the Simulator baseline under load" }, harness: "codex", name: "baselines", clientKey: "b", cwd: world.root })
   assert.ok(!("refused" in started) && started.conversation)
   await world.settle(300)
+  assert.equal(world.apexes.keeperOf(thread), undefined)
+  assert.deepEqual(world.apexes.turnLines(lead.conversation), [])
+  assert.equal(world.apexes.standing(lead.conversation, new Set())["apex-role"], undefined, "no notes role line")
+  const refused = world.apexes.planAct(lead.caller, { action: "write", text: "# Plan\n", clientKey: "early" })
+  assert.ok("refused" in refused && /an Apex keeps them\. apex promote makes this one an Apex, when the person asks\./.test(refused.why), JSON.stringify(refused))
+  assert.equal(existsSync(folderOf(thread)), false, "and nothing was written")
 
-  // Its first Fin: it keeps notes, and is told so in its standing lines and its turn's.
+  // Notes an earlier build kept for it are still its own, read as the host opens.
+  mkdirSync(folderOf(thread), { recursive: true })
+  writeFileSync(join(folderOf(thread), "PLAN.md"), "# Baselines\n\n## Now\n\n- [ ] fin:baselines measure the Simulator baseline under load\n")
+  await world.restart()
+  const apexes = world.apexes
   assert.equal(apexes.keeperOf(thread)?.led, true)
   const standing = apexes.standing(lead.conversation, new Set())
-  assert.match(standing["apex-role"]!, /^You lead Fins, so Mako keeps notes files for .+ as it does for an Apex/)
-  assert.match(standing["apex-role"]!, /Your files are your memory across turns and sessions/)
+  assert.match(standing["apex-role"]!, /^You lead Fins, and .+ kept notes files from before: read them with apex plan and apex rules/)
+  assert.match(standing["apex-role"]!, /If the person makes this Thread an Apex, they become its own\./)
   assert.match(standing["apex-role"]!, /one dated line under "## Learned" in RULES\.md, never also as a rule above it/)
-  assert.match(standing["apex-role"]!, /apex rules_edit/)
-  assert.ok(!standing["apex-role"]!.includes("an Apex the person keeps"), "it isn't told it's a deliberate Apex")
-  assert.equal(standing["apex-system"], undefined, "no peers briefing: that's a deliberate Apex's")
-  const first = apexes.turnLines(lead.conversation)
-  assert.equal(first.length, 1)
-  assert.match(first[0]!, /^You lead Fins now, so Mako keeps a plan and rules for this Thread; both are empty\. Before the task, write your plan \(apex plan_write\): Now with each Fin at work as "- \[ \] fin:<name> what it does"/)
-
-  // End to end: its next turn's words carry them.
+  assert.ok(!standing["apex-role"]!.includes("an Apex the person keeps"), "it isn't told it's an Apex")
+  assert.equal(standing["apex-system"], undefined, "no peers briefing: that's an Apex's")
+  assert.match(apexes.turnLines(lead.conversation).join("\n"), /fin:baselines measure the Simulator baseline under load/, "its plan heard whole at its turn")
   world.say(lead.conversation, "How is the baseline going?")
   await world.settle(300)
-  const heard = texts.get(lead.conversation)!.at(-1)!
-  assert.match(world.agents.ruleLines(lead.conversation)["apex-role"] ?? "", /You lead Fins, so Mako keeps notes files/, "the standing line is among those its note carries")
-  assert.match(heard, /both are empty\. Before the task, write your plan/, "and the first-turn line")
+  assert.match(world.agents.ruleLines(lead.conversation)["apex-role"] ?? "", /kept notes files from before/, "the standing line is among those its note carries")
 
-  // It writes its plan from its roster: read back at the next turn's start, the first-turn line gone.
   const plan = "# Baselines\n\n## Now\n\n- [ ] fin:baselines measure the Simulator baseline under load\n\n## Waiting on you\n\n## Blocked\n\n## Decided\n\n## Files\n\n## Revisit\n"
   const wrote = apexes.planAct(lead.caller, { action: "write", text: plan, clientKey: "plan" })
   assert.ok(!("refused" in wrote), JSON.stringify(wrote))
-  assert.equal(readFileSync(join(root, "user", "apexes", thread, "PLAN.md"), "utf8"), plan)
-  const next = apexes.turnLines(lead.conversation)
-  assert.ok(!next.some((line) => line.includes("both are empty")), "once it wrote them, it isn't told again")
-  assert.match(next.join("\n"), /Your plan, .*PLAN\.md, is as you last read or wrote it/, "a plan it wrote itself is named, not sent again")
+  assert.equal(readFileSync(join(folderOf(thread), "PLAN.md"), "utf8"), plan)
+  assert.match(apexes.turnLines(lead.conversation).join("\n"), /Your plan, .*PLAN\.md, is as you last read or wrote it/, "a plan it wrote itself is named, not sent again")
   assert.match(apexes.turnLines(lead.conversation, true).join("\n"), /fin:baselines measure the Simulator baseline under load/, "its plan opens a turn whose transcript lost it")
 
   // Its rules: written whole, then a correction folded in place with rules_edit, in one place only.
@@ -80,40 +74,23 @@ try {
   const viaTool = await apexes.act(lead.caller, { action: "rules_edit", layer: "fins", old: "one heavy suite", new: "one heavy suite or simulator", clientKey: "tool-edit" })
   assert.equal("outcome" in viaTool && viaTool.outcome, "edited", JSON.stringify(viaTool))
 
-  // Its Fin reads FIN-RULES.md, without the Shiver words a deliberate Apex's Fin reads.
+  // Its Fin reads FIN-RULES.md, without the Shiver words an Apex's Fin reads.
   const finLines = apexes.standing(started.conversation!, new Set())
   assert.match(Object.values(finLines).join("\n"), /Run one heavy suite or simulator at a time\./)
   assert.equal(finLines["apex-fin-role"], undefined)
   // Only the notes in the folder the person opens: no placement lock beside each file, which read as empty files.
-  const folderOf = (thread: string) => join(root, "user", "apexes", thread)
   assert.deepEqual(readdirSync(folderOf(thread)).sort(), ["FIN-RULES.md", "PLAN.md", "RULES.md"])
 
-  // A Fin keeps no notes until it leads a Fin of its own. On a real Mac two of the four busiest coordinating Threads,
-  // with 139 and 16 Fins, were Fins themselves, and kept none.
+  // A Fin that leads Fins of its own keeps none either, and still follows the Fin rules of the Thread above it.
   const finThread = world.store.journalPlacement(started.conversation!)!.thread
-  assert.equal(apexes.keeperOf(finThread), undefined)
   const fin = { conversation: started.conversation!, caller: world.caller(started.conversation!) }
   const sub = await world.agents.start(fin.caller, { brief: { objective: "Count the Simulator runtimes" }, harness: "claude", name: "runtimes", clientKey: "r", cwd: world.root })
   assert.ok(!("refused" in sub) && sub.conversation)
   await world.settle(300)
-  const nested = apexes.keeperOf(finThread)
-  assert.equal(nested?.led, true, "from its first Fin it keeps notes, as a top-level Thread does")
-  const nestedLines = apexes.standing(fin.conversation, new Set())
-  assert.match(nestedLines["apex-role"]!, /^You lead Fins, so Mako keeps notes files for/)
-  assert.match(nestedLines["rules:apex-fins"] ?? "", /Run one heavy suite or simulator at a time\./, "and it still follows its own Apex's Fin rules")
-  assert.match(apexes.turnLines(fin.conversation)[0]!, /^You lead Fins now, so Mako keeps a plan and rules for this Thread; both are empty/)
-  assert.ok(!("refused" in apexes.planAct(fin.caller, { action: "write", text: "## Now\n- [ ] fin:runtimes count the Simulator runtimes\n", clientKey: "fin-plan" })))
-  assert.ok(!("refused" in apexes.rulesAct(fin.caller, { action: "write", layer: "fins", text: "Name each runtime by its build.", clientKey: "fin-fins" })))
-  assert.equal(readFileSync(join(folderOf(finThread), "PLAN.md"), "utf8"), "## Now\n- [ ] fin:runtimes count the Simulator runtimes\n")
-  assert.match(Object.values(apexes.standing(sub.conversation!, new Set())).join("\n"), /Name each runtime by its build\./, "its own Fin reads its FIN-RULES.md")
-  const preview = apexes.rules(finThread, "apex")
-  assert.ok(!("refused" in preview) && !preview.parts.some((part) => part.layer === "apex-fins"), "the Overview edits only its own layers")
-
-  // An emptied layer leaves no empty file; nor does a blank one saved where there was none.
-  assert.ok(!("refused" in apexes.rulesAct(fin.caller, { action: "write", layer: "fins", text: "", clientKey: "fin-fins-clear" })))
-  assert.equal(existsSync(join(folderOf(finThread), "FIN-RULES.md")), false)
-  assert.ok(!("refused" in apexes.saveRule("apex", "  ", { thread: finThread })))
-  assert.deepEqual(readdirSync(folderOf(finThread)), ["PLAN.md"])
+  assert.equal(apexes.keeperOf(finThread), undefined, "a lead Fin keeps no notes")
+  assert.ok("refused" in apexes.planAct(fin.caller, { action: "write", text: "## Now\n", clientKey: "fin-plan" }))
+  assert.match(Object.values(apexes.standing(fin.conversation, new Set())).join("\n"), /Run one heavy suite or simulator at a time\./, "it still follows its lead's Fin rules")
+  assert.equal(existsSync(folderOf(finThread)), false)
 
   // Learned stays last and holds only lessons. A real model folded its first correction into the file's first rule, so
   // the heading landed between that rule and the next two, which then read as lessons: they go back above it.
@@ -127,15 +104,15 @@ try {
   // and a Learned section holding rules.
   writeFileSync(join(folderOf(thread), "PLAN.md.mako-place-lock"), "")
   writeFileSync(join(folderOf(thread), "RULES.md.mako-place-lock"), "")
-  writeFileSync(join(folderOf(finThread), "RULES.md"), "")
   apexes.migrate()
   assert.deepEqual(readdirSync(folderOf(thread)).sort(), ["FIN-RULES.md", "PLAN.md", "RULES.md"])
   assert.equal(readFileSync(join(folderOf(thread), "RULES.md"), "utf8"), placed)
-  assert.deepEqual(readdirSync(folderOf(finThread)), ["PLAN.md"])
 
   // A move carries the notes and the Apex's profile (`carriedNotes`), and where it lands they are its notes (`adoptNotes`):
   // on a machine that had neither, its plan is heard whole at its next turn and it is the same Apex.
   assert.ok(!("refused" in apexes.promote(lead.conversation, { name: "Baselines" }, "person")))
+  assert.equal(apexes.keeperOf(thread)?.led, false, "Make this an Apex adopts its notes where they are")
+  assert.equal(readFileSync(join(folderOf(thread), "RULES.md"), "utf8"), placed, "and keeps what it wrote")
   const carried = apexes.carriedNotes(thread)!
   assert.deepEqual(Object.keys(carried.files).sort(), ["FIN-RULES.md", "PLAN.md", "RULES.md"])
   const before = Object.fromEntries(Object.keys(carried.files).map((name) => [name, readFileSync(join(folderOf(thread), name), "utf8")]))
@@ -151,7 +128,7 @@ try {
   assert.deepEqual(readdirSync(folderOf(thread)), ["PLAN.md"])
 
   await world.close()
-  console.log("led Thread notes: kept from its first Fin (a Fin's too), written from its roster, rules folded with rules_edit, no empty files: ok")
+  console.log("led Thread notes: none kept from leading alone; an earlier build's read, kept up and adopted by Make this an Apex; no empty files: ok")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

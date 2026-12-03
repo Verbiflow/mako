@@ -141,7 +141,7 @@ export async function verifiedSignInControls(root: string): Promise<void> {
         return host.accounts.onSignedIn(receipt => { lastReceipt = receipt; listener(receipt) })
       },
       signInAllowed: () => allowed,
-      agents: () => ({ mayWake: () => room, roster: () => [], stopChild: async () => false, settled: () => {}, isApex: () => false, frontDoor: () => [], ruleLines: () => ({}) }),
+      agents: () => ({ mayWake: () => room, roster: () => [], stopChild: async () => false, settled: () => {}, leadsFins: () => false, frontDoor: () => [], ruleLines: () => ({}) }),
     }
     const load = LiveRecords.prototype.loadSliced
     let replace = control === "readmission"

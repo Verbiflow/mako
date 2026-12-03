@@ -1865,11 +1865,16 @@ const inputs = {
           .optional(),
         forFins: z.string().optional(),
         forApexes: z.string().optional(),
+        forLeads: z.string().optional(),
       }),
     ]),
   "mako:fin-role-rules-save": () =>
     z.tuple([
-      z.union([z.literal("forFins"), z.literal("forApexes")]),
+      z.union([
+        z.literal("forFins"),
+        z.literal("forApexes"),
+        z.literal("forLeads"),
+      ]),
       z.string(),
     ]),
   "mako:folders-browse": () =>

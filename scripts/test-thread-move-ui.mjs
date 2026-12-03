@@ -349,7 +349,7 @@ async function checkMoveState() {
     const leads = (count) => count === 1
       ? "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped."
       : `This Thread leads ${count} Fins that haven't ended, and their reports reach it only on this Mac. It can move once they finish or are stopped.`
-    const led = 'This Thread is one of "Ship the importer"\'s Fins. It reports to its Apex on this Mac, so it stays where its Apex is.'
+    const led = 'This Thread is one of "Ship the importer"\'s Fins. It reports to the Thread that started it on this Mac, so it stays where that Thread is.'
     // An Apex: the roster alone decides, as it stands, whatever an earlier check said.
     assert.equal(treeKept({ fins: fins("idle", "working", "ended") }, undefined), leads(2))
     assert.equal(treeKept({ fins: fins("idle", "ended") }, known), leads(1))
@@ -358,10 +358,10 @@ async function checkMoveState() {
     assert.equal(treeKept({}, known), undefined, "a Thread in no tree is offered its move")
     // A Fin: by the Apex the window files it under until its host has answered, then by its host's word.
     assert.equal(treeKept({ apex: { title: "Ship the importer" } }, undefined), led)
-    assert.equal(treeKept({ apex: {} }, undefined), "This Thread is a Fin. It reports to its Apex on this Mac, so it stays where its Apex is.")
+    assert.equal(treeKept({ apex: {} }, undefined), "This Thread is a Fin. It reports to the Thread that started it on this Mac, so it stays where that Thread is.")
     assert.equal(treeKept({ apex: { title: "Ship the importer" } }, { kind: "kept", tree: { kind: "fin", apex: "Ship the importer" }, refusal: led }), led)
     assert.equal(treeKept({ apex: { title: "Ship the importer" } }, known), undefined, "its host says its Apex was archived: it moves as any Thread")
-    const away = "This Thread is a Fin of an Apex on another device. Its reports reach its Apex from this Mac, so it stays here."
+    const away = "This Thread is a Fin of a Thread on another device. Its reports reach that Thread from this Mac, so it stays here."
     assert.equal(treeKept({}, { kind: "kept", tree: { kind: "fin", away: true }, refusal: away }), away, "a Fin of an Apex on another device, which only its host knows")
   })
   await check("a move its tree refuses leaves no notice with a Retry, only its reason said once", async (make) => {

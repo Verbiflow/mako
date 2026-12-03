@@ -12,7 +12,8 @@ import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 /**
- * The person's standing rules for every Fin and every Apex (Settings › Fins), `npm run test:person-rules`: each saved
+ * The person's standing rules for every Fin, every Thread that starts Fins and every Apex (Settings › Fins),
+ * `npm run test:person-rules`: each saved
  * alone into the Fin policy, which keeps everything else in the file as it was; each a standing line of Mako's note
  * (`standingLines`), so a process hears it whole once and then as it changes, whoever's message starts the turn; a
  * conversation that read rules the person cleared is told they no longer apply, after a restart too; and with both
@@ -20,11 +21,14 @@ import { AgentsWorld } from "./lib/agents-world.ts"
  */
 const root = mkdtempSync(join(tmpdir(), "mako-person-rules-"))
 const FIN_RULES = "Run the tests you touch before you report.\nNever push to main."
-const APEX_RULES = "Ask me before starting more than four Fins."
+const LEAD_RULES = "Ask me before starting more than four Fins."
+const APEX_RULES = "Keep your plan to what needs me this week."
 const FIN_HEAD = "The person's rules for every Fin:"
-const APEX_HEAD = "The person's rules for you as an Apex:"
-const FIN_NONE = "The person has no rules for every Fin now: any they gave you before no longer apply."
-const APEX_NONE = "The person has no rules for you as an Apex now: any they gave you before no longer apply."
+const LEAD_HEAD = "The person's rules for every Thread that starts Fins:"
+const APEX_HEAD = "The person's rules for every Apex:"
+const FIN_NONE = "The person's rules for every Fin no longer apply to you."
+const LEAD_NONE = "The person's rules for every Thread that starts Fins no longer apply to you."
+const APEX_NONE = "The person's rules for every Apex no longer apply to you."
 const BRIEF = { objective: "Fix the Android build.", boundaries: ["Stay out of ios/."], output: "The PR link." }
 
 // ── The store: each role's words saved alone, and nothing else in the file dropped by any save.
@@ -40,6 +44,7 @@ const BRIEF = { objective: "Fix the Android build.", boundaries: ["Stay out of i
   const saved = new FinDefaultsStore(file)
   assert.deepEqual(saved.saveRoleRules("forFins", `  ${FIN_RULES}  `).policy, { rules: [rule], otherwise: { harness: "codex" }, forFins: FIN_RULES }, "trimmed, and the model rules kept")
   saved.saveRoleRules("forApexes", APEX_RULES)
+  saved.saveRoleRules("forLeads", LEAD_RULES)
   saved.savePolicy({ rules: [], otherwise: { harness: "claude" } })
   saved.use("cursor", { model: "composer-2.5" })
   const after = JSON.parse(readFileSync(file, "utf8"))
@@ -48,7 +53,8 @@ const BRIEF = { objective: "Fix the Android build.", boundaries: ["Stay out of i
   assert.deepEqual(after.chosen, { codex: { model: "gpt-6.1-sol" } }, "the model choices are kept")
   assert.deepEqual(after.policy.forFins, FIN_RULES, "saving the model rules keeps the standing rules")
   assert.deepEqual(after.policy.forApexes, APEX_RULES)
-  assert.deepEqual(saved.saveRoleRules("forFins", "   ").policy, { rules: [], otherwise: { harness: "claude" }, forApexes: APEX_RULES }, "blank is none, and only that role changes")
+  assert.deepEqual(after.policy.forLeads, LEAD_RULES)
+  assert.deepEqual(saved.saveRoleRules("forFins", "   ").policy, { rules: [], otherwise: { harness: "claude" }, forLeads: LEAD_RULES, forApexes: APEX_RULES }, "blank is none, and only that role changes")
   assert.throws(() => saved.saveRoleRules("forApexes", "x".repeat(ROLE_RULES_CHARS + 1)), "at most the limit")
   // @ts-expect-error a role that isn't one is refused
   assert.throws(() => saved.saveRoleRules("forEveryone", "x"))
@@ -60,11 +66,16 @@ const BRIEF = { objective: "Fix the Android build.", boundaries: ["Stay out of i
 
 // ── The lines: one per role, under its head; the line that says they went, once a conversation read some; else none.
 {
-  const reader = { fin: true, apex: true, read: new Set<string>() }
-  assert.deepEqual(roleRuleLines({ forFins: FIN_RULES, forApexes: APEX_RULES }, reader), { "fin-rules": `${FIN_HEAD}\n${FIN_RULES}`, "apex-rules": `${APEX_HEAD}\n${APEX_RULES}` })
-  assert.deepEqual(roleRuleLines({}, reader), { "fin-rules": undefined, "apex-rules": undefined }, "nothing to say, nothing said")
-  assert.deepEqual(roleRuleLines({}, { ...reader, read: new Set([ROLE_RULE_LINES.forFins, ROLE_RULE_LINES.forApexes]) }), { "fin-rules": FIN_NONE, "apex-rules": APEX_NONE }, "read and cleared: they no longer apply")
-  assert.deepEqual(roleRuleLines({ forFins: FIN_RULES, forApexes: APEX_RULES }, { ...reader, fin: false, apex: false }), { "fin-rules": undefined, "apex-rules": undefined }, "each only to its role")
+  const every = { forFins: true, forLeads: true, forApexes: true }
+  const none = { forFins: false, forLeads: false, forApexes: false }
+  const reader = { takes: every, read: new Set<string>() }
+  const all = { forFins: FIN_RULES, forLeads: LEAD_RULES, forApexes: APEX_RULES }
+  assert.deepEqual(roleRuleLines(all, reader), { "fin-rules": `${FIN_HEAD}\n${FIN_RULES}`, "lead-rules": `${LEAD_HEAD}\n${LEAD_RULES}`, "apex-rules": `${APEX_HEAD}\n${APEX_RULES}` })
+  assert.deepEqual(roleRuleLines({}, reader), { "fin-rules": undefined, "lead-rules": undefined, "apex-rules": undefined }, "nothing to say, nothing said")
+  const read = new Set(Object.values(ROLE_RULE_LINES))
+  assert.deepEqual(roleRuleLines({}, { ...reader, read }), { "fin-rules": FIN_NONE, "lead-rules": LEAD_NONE, "apex-rules": APEX_NONE }, "read and cleared: they no longer apply")
+  assert.deepEqual(roleRuleLines(all, { takes: none, read: new Set() }), { "fin-rules": undefined, "lead-rules": undefined, "apex-rules": undefined }, "each only to its role")
+  assert.deepEqual(roleRuleLines(all, { takes: none, read }), { "fin-rules": FIN_NONE, "lead-rules": LEAD_NONE, "apex-rules": APEX_NONE }, "read, and no longer its role's: they no longer apply to it")
 }
 
 // ── Delivery, through the host's own engine and the note's own cadence.
@@ -86,7 +97,7 @@ function apexNote(world: AgentsWorld, conversation: string, guidance: boolean, s
   const lines = text.split("\n")
   // `added`: the guidance is a line its transcript doesn't hold yet beside the note it does, so it goes as a change.
   const standing = guidance ? [...added ? [CHANGED_LINE] : [], "For messages from the person:", ...FRONT_DOOR_GUIDANCE] : []
-  assert.deepEqual(lines.slice(0, -1), [...standing, "You're this Thread's Apex: the person writes to you, and you decide who handles it. Your Fins now:"])
+  assert.deepEqual(lines.slice(0, -1), [...standing, "You lead these Fins: the person writes to you, and you decide who handles it. Your Fins now:"])
   for (const line of FRONT_DOOR_GUIDANCE) assert.equal(text.split(line).length - 1, Number(guidance), "each exact routing paragraph appears only when due")
   assert.match(lines.at(-1)!, /^- fin:android · Claude · done [^\n]* · asked: Fix the Android build\.$/, "the current Fin stays in the note")
   return lines.at(-1)!
@@ -189,32 +200,45 @@ async function finRules(): Promise<void> {
   }
 }
 
-/** Every Thread that may lead hears the Apex rules once, changed ones whoever starts its turn, and that they went when cleared. */
-async function apexRules(): Promise<void> {
-  policy = { rules: [], forApexes: APEX_RULES }
+/**
+ * Every Thread that may start Fins hears the rules for them once, changed ones whoever starts its turn, and that they
+ * went when cleared; a Fin started as a lead reads them with its brief. The rules for every Apex are a made Apex's
+ * alone: a Thread hears them once the person makes it one, and that they no longer apply once it's a Thread again.
+ */
+async function leadAndApexRules(): Promise<void> {
+  policy = { rules: [], forLeads: LEAD_RULES, forApexes: APEX_RULES }
   const world = new AgentsWorld({ root: join(root, "apex"), script: () => "ok", policy: () => policy })
   try {
-    const apex = await world.apex("codex")
-    world.say(apex.conversation, "Plan the release.")
+    const thread = await world.apex("codex")
+    world.say(thread.conversation, "Plan the release.")
     await world.settle()
-    assert.equal(promptsOf(world, apex.conversation).at(-1), `<mako-local-control>\n${APEX_HEAD}\n${APEX_RULES}\n</mako-local-control>\n\nPlan the release.`)
-    world.say(apex.conversation, "And the notes.")
+    assert.equal(promptsOf(world, thread.conversation).at(-1), `<mako-local-control>\n${LEAD_HEAD}\n${LEAD_RULES}\n</mako-local-control>\n\nPlan the release.`, "an ordinary Thread: the rules for starting Fins, never an Apex's")
+    world.say(thread.conversation, "And the notes.")
     await world.settle()
-    assert.equal(promptsOf(world, apex.conversation).at(-1), "And the notes.", "once")
+    assert.equal(promptsOf(world, thread.conversation).at(-1), "And the notes.", "once")
+    assert.ok(!("refused" in world.apexes.promote(thread.conversation, { name: "Releases" }, "person")))
+    world.say(thread.conversation, "Now as an Apex.")
+    await world.settle()
+    assert.ok(note(promptsOf(world, thread.conversation).at(-1))!.includes(`${APEX_HEAD}\n${APEX_RULES}`), "made an Apex: the Apex rules too")
+    assert.ok(!("refused" in world.apexes.demote(world.store.journalPlacement(thread.conversation)!.thread)))
+    world.say(thread.conversation, "A Thread again.")
+    await world.settle()
+    assert.ok(note(promptsOf(world, thread.conversation).at(-1))!.includes(APEX_NONE), "a Thread again: they no longer apply")
     policy = { rules: [] }
-    world.say(apex.conversation, "Go.")
+    world.say(thread.conversation, "Go.")
     await world.settle()
-    assert.equal(last(world, apex.conversation), `${CHANGED_LINE}\n${APEX_NONE}`, "cleared: told they no longer apply")
+    assert.equal(last(world, thread.conversation), `${CHANGED_LINE}\n${LEAD_NONE}`, "cleared: told they no longer apply")
   } finally {
     await world.close()
   }
-  policy = { rules: [], forApexes: APEX_RULES }
+  policy = { rules: [], forLeads: LEAD_RULES, forApexes: APEX_RULES }
   const { world: led, apex, fin } = await team("lead", "lead")
   try {
-    assert.ok(note(promptsOf(led, fin)[0])!.includes(`${APEX_HEAD}\n${APEX_RULES}`), "a Fin started as an Apex reads them with its brief")
-    policy = { rules: [], forApexes: "Start at most two Fins at once." }
+    const brief = note(promptsOf(led, fin)[0])!
+    assert.ok(brief.includes(`${LEAD_HEAD}\n${LEAD_RULES}`) && !brief.includes(APEX_HEAD), "a Fin started as a lead reads the lead rules with its brief, never an Apex's")
+    policy = { rules: [], forLeads: "Start at most two Fins at once.", forApexes: APEX_RULES }
     await tell(led, apex, "Carry on.")
-    assert.equal(last(led, fin), `${CHANGED_LINE}\n${APEX_HEAD}\nStart at most two Fins at once.`, "a change reaches it on a turn its parent started")
+    assert.equal(last(led, fin), `${CHANGED_LINE}\n${LEAD_HEAD}\nStart at most two Fins at once.`, "a change reaches it on a turn its parent started")
   } finally {
     await led.close()
   }
@@ -224,7 +248,7 @@ try {
   await emptyIsUnchanged()
   await routingIsStanding()
   await finRules()
-  await apexRules()
+  await leadAndApexRules()
   console.log("person rules: saved alone, kept with everything else, said once and on change whoever starts the turn, told when cleared and after a restart, nothing when empty")
 } finally {
   rmSync(root, { recursive: true, force: true })

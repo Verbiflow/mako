@@ -5,7 +5,7 @@ import { DIGEST_HEADINGS, PLAN_NEEDS_HEADING } from "@mako/host/contracts/apexes
 import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
 import { openPromoteApex, promoteOffered, useApex, usePlanNeedsCount } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon, ListTreeIcon } from "lucide-react"
-import { APEX_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
+import { LEAD_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice, STARTED_IT } from "@mako/host/contracts/agents"
 import { askWords, childGroup, childLine, childStateOf, childWord, openAsk, rollup, rollupLabel, rollupLine, sameRollup } from "@mako/host/contracts/children"
 import { finTuningLine } from "@mako/host/contracts/fin-tuning"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -287,7 +287,7 @@ const FinRow = memo(function FinRow({
   const ticked = useTickingText(ticking, (now) => (ticking ? (childLine(state, now) ?? "") : ""))
   const said = needs ? askWords(ask) : ticking ? ticked : childLine(state)
   const lead = ask?.on === "lead"
-  const line = (lead && said ? `Asks the Thread that started it: ${said}` : said) || childWord(state)
+  const line = (lead && said ? `Asks ${STARTED_IT}: ${said}` : said) || childWord(state)
   const where = agent.child?.place === "cloud" ? "cloud" : placeDevice(agent.child?.place)
   const tip = [
     childWord(state),
@@ -335,7 +335,7 @@ const FinRow = memo(function FinRow({
         </button>
       </FinContextMenu>
       {needs && ask.ask && conversation ? <FinAnswers agent={agent} conversation={conversation} apexTitle={apexTitle} /> : null}
-      {agent.role === APEX_ROLE && agent.child ? <FinsOfFin thread={agent.child.thread} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} /> : null}
+      {agent.role === LEAD_ROLE && agent.child ? <FinsOfFin thread={agent.child.thread} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} /> : null}
     </div>
   )
 })

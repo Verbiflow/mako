@@ -171,7 +171,7 @@ assert.equal(routedMessage("x", "A swarm of 2 is 2 agents_start calls."), routed
 }
 
 // The switches the at-launch harnesses take: on every Thread with agents_start, an Apex's or not.
-assert.deepEqual(codexRoutingConfig("c", () => ({ role: "apex" })), { "agents.enabled": false, "features.multi_agent_v2": false })
+assert.deepEqual(codexRoutingConfig("c", () => ({ role: "lead" })), { "agents.enabled": false, "features.multi_agent_v2": false })
 assert.deepEqual(codexRoutingConfig("c", () => ({ role: "thread" })), { "agents.enabled": false, "features.multi_agent_v2": false })
 assert.deepEqual(codexRoutingConfig("c", undefined), {})
 
@@ -240,7 +240,7 @@ for (const harness of atLaunch.filter((each) => each !== "cursor")) {
     updateSources: { get: (harness) => harness === "shipped" ? { versions: { tested: "2.0.0", bundled: { package: "a-sdk", version: "0.2.0" } } } : undefined },
     launchReadings: { read: async (harness) => installed.get(harness) },
   }
-  assert.equal(spawnsRemoved(layerOf({ nativeRouting: () => ({ role: "apex" }) }), "same", "a switch", "conversation"), true)
+  assert.equal(spawnsRemoved(layerOf({ nativeRouting: () => ({ role: "lead" }) }), "same", "a switch", "conversation"), true)
   assert.equal(spawnsRemoved(layerOf({ nativeRouting: () => ({ role: "thread" }) }), "same", "a switch", "conversation"), true, "an ordinary Thread's harness launches with its spawning off too")
   assert.equal(spawnsRemoved(layerOf({}), "same", "a switch", "conversation"), false)
   const readings = new Map((await nativeRoutingReadings(host)).map((reading) => [reading.harness, reading]))

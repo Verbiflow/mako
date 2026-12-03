@@ -232,7 +232,7 @@ export function noteStartedWith(resident: Resident, bindingId: string, cwd: stri
 export function launchRouting(dependencies: Pick<Dependencies, "agents">, session: string, tools: ConversationTools | undefined): (() => RoutedThread) | undefined {
   const agents = dependencies.agents
   if (!tools || !agents) return undefined
-  return () => ({ role: agents()?.isApex(session) ? "apex" : "thread" })
+  return () => ({ role: agents()?.leadsFins(session) ? "lead" : "thread" })
 }
 
 /** A launch's ask before its turn ends (`ProviderStartOptions.finStop`): only a Thread given Mako's tools has `agents_report` to call. */
@@ -293,8 +293,8 @@ export interface ConversationChildren {
   active?(conversation: string): void
   /** Its harness took input: a message as its turn, or a steer into the turn it runs. */
   inputDelivered?(conversation: string, input: Pick<LiveRequest, "id" | "text" | "actor"> & Partial<Pick<LiveRequest, "digest" | "continues" | "goal">>, delivery: "turn" | "steer"): void
-  /** Whether the conversation's Thread is an Apex: it has Fins or queued spawns, or was started as one. */
-  isApex(conversation: string): boolean
+  /** Whether the conversation's Thread leads Fins (`Agents.leadsFins`). */
+  leadsFins(conversation: string): boolean
   /** The person's front door, or the precedence of newer instructions that overtook an agent's queued message. */
   frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean): string[]
   /** The person's standing rules the conversation reads, as standing lines of Mako's note by name (`roleRuleLines`). */

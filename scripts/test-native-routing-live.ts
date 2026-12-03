@@ -276,7 +276,7 @@ async function check(harness: string, driver: ProviderLiveDriver): Promise<strin
   const { tool, others = [] } = SPAWNS.get(harness)!
   const lines: string[] = []
   await sandboxed("mako-native-routing", harness, async (sandbox) => {
-    for (const launch of ["thread", "apex"] as const) {
+    for (const launch of ["thread", "lead"] as const) {
       const run = await turn(harness, sandbox, driver, launch)
       lines.push(assertRefused(harness, driver, run, launch, tool, others))
       if (harness === "codex" && launch === "thread") {
@@ -299,7 +299,7 @@ async function check(harness: string, driver: ProviderLiveDriver): Promise<strin
     // run with no Mako tools with each agent they start asking the model and reaching the roster.
     for (const extra of SPAWNS.get(harness)!.also ?? []) {
       const agents = extra.agents ?? 1
-      for (const launch of ["thread", "apex"] as const) {
+      for (const launch of ["thread", "lead"] as const) {
         const refused = await turn(harness, sandbox, driver, launch, undefined, extra)
         assertRefused(harness, driver, refused, launch, extra.tool, [])
       }

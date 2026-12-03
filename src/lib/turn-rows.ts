@@ -154,7 +154,7 @@ function partsOf(hidden: readonly TurnEntry[]): FoldPart[] {
   const sent = hidden.flatMap((entry) => (entry.kind === "section" && entry.section.kind === "routed" ? [entry.section.routed.to] : []))
   if (sent.length) parts.push({ kind: "sent", text: sent.length === 1 ? `Sent a message to ${sent[0]}` : `Sent ${sent.length} messages` })
   const toApexes = hidden.flatMap((entry) => (entry.kind === "section" && entry.section.kind === "apex-sent" ? [entry.section.sent] : []))
-  if (toApexes.length) parts.push({ kind: "sent", text: toApexes.length === 1 ? sentTitle(toApexes[0]!.kind, toApexes[0]!.to) : `Wrote to ${toApexes.length} Apexes` })
+  if (toApexes.length) parts.push({ kind: "sent", text: toApexes.length === 1 ? sentTitle(toApexes[0]!.kind, toApexes[0]!.to) : `Wrote to ${toApexes.length} Threads` })
   const notices = hidden.flatMap((entry) => {
     const note = entry.kind === "section" && entry.section.kind === "note" ? entry.section.message.note : undefined
     return note ? [eventWords(note).title] : []

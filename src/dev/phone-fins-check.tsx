@@ -4,7 +4,7 @@ import { SessionSettingsSchema } from "@mako/sessions/settings"
 import { Toaster } from "@/components/ui/sonner"
 import { getMako } from "@/lib/bridge"
 import { threadsStore } from "@/state/thread-store"
-import { FinPolicySchema } from "@mako/host/contracts/fin-tuning"
+import { FinPolicySchema, ROLE_RULES } from "@mako/host/contracts/fin-tuning"
 import { FinsGroup, type MacCall } from "@/web-client/fins"
 import { applyTheme } from "@/web-client/theme"
 import { webPreferencesStore, type WebPreferences } from "@/web-client/account-preferences"
@@ -37,7 +37,7 @@ const call: MacCall = async <Result,>(channel: string, args: readonly unknown[])
       : channel === "mako:fin-ceiling-set"
         ? await mako.setFinCeiling(Number(args[0]))
       : channel === "mako:fin-role-rules-save"
-        ? await mako.saveRoleRules(args[0] === "forApexes" ? "forApexes" : "forFins", String(args[1]))
+        ? await mako.saveRoleRules(ROLE_RULES.find((role) => role === args[0]) ?? "forFins", String(args[1]))
       : channel === "mako:harness-tuning"
         ? await mako.harnessTuning(String(args[0]))
         : undefined

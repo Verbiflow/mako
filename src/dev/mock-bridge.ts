@@ -1318,9 +1318,10 @@ export function installMockBridge() {
         { id: "rule-quick", when: "Quick lookups, renames and one-line fixes", target: { harness: "cursor", settings: { model: "composer-2.5", options: { fast: true } } } },
       ],
       otherwise: { harness: "claude" },
-      // Settings › Memory's scene (`&memory`): the person's rules for every Apex and every Fin, as their account keeps them.
+      // Settings › Memory's scene (`&memory`): the person's rules for each role, as their account keeps them.
       ...(new URLSearchParams(globalThis.location?.search).has("memory") && {
         forApexes: "Keep the plan short. Say what needs me in one line, first.",
+        forLeads: "Ask me before starting more than four Fins.",
         forFins: "Open pull requests as drafts. Never merge.",
       }),
     },
@@ -1570,8 +1571,8 @@ export function installMockBridge() {
       return finChoices
     },
     saveFinPolicy: async ({ rules, otherwise }) => {
-      const { forFins, forApexes } = finChoices.policy
-      finChoices = { ...finChoices, policy: { rules, ...(otherwise && { otherwise }), ...(forFins && { forFins }), ...(forApexes && { forApexes }) } }
+      const { forFins, forLeads, forApexes } = finChoices.policy
+      finChoices = { ...finChoices, policy: { rules, ...(otherwise && { otherwise }), ...(forFins && { forFins }), ...(forLeads && { forLeads }), ...(forApexes && { forApexes }) } }
       return finChoices
     },
     saveRoleRules: async (role, text) => {

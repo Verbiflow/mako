@@ -85,7 +85,7 @@ try {
   const interrupt = await world.agents.send(world.caller(crash.conversation!), { to: "icons", text: "Stop.", deliver: "interrupt", clientKey: "i" })
   assert.ok("refused" in interrupt && interrupt.refused === "conflict", "a sibling's turn is its own to end")
   world.release(crash.conversation!)
-  await until("the sibling to hear it", () => world.prompts.some((prompt) => prompt.conversation === crash.conversation && prompt.text.includes("Which asset catalog did you touch?") && prompt.text.includes("fin:icons, another Fin of your Apex")))
+  await until("the sibling to hear it", () => world.prompts.some((prompt) => prompt.conversation === crash.conversation && prompt.text.includes("Which asset catalog did you touch?") && prompt.text.includes("fin:icons, another Fin of your Shiver")))
 
   // What needs the person reaches the Apex's note at its next turn, and says it changed.
   world.release(icons.conversation!)

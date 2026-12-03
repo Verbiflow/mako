@@ -684,10 +684,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         return path ? catalog.ref(path)?.title : undefined
       },
       ...(deps.accountRules && { accountRules: deps.accountRules }),
-      roleRules: (as) => {
-        const policy = deps.finDefaults?.reading().policy
-        return (as === "apex" ? policy?.forApexes : policy?.forFins) || undefined
-      },
+      roleRules: (role) => deps.finDefaults?.reading().policy[role] || undefined,
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.pausedAutomations && { pausedAutomations: deps.pausedAutomations }),
       ...(away && {

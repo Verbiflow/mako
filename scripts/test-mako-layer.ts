@@ -30,7 +30,7 @@ const grants: Array<ConversationTools | undefined> = [
   { token: "grant-a", computerUrl: "http://127.0.0.1:1/computer" },
   { token: "grant-b", computerUrl: "http://127.0.0.1:1/computer", makoUrl: "http://127.0.0.1:1/mako" },
 ]
-const routings: Array<(() => RoutedThread) | undefined> = [undefined, () => ({ role: "thread" }), () => ({ role: "apex" })]
+const routings: Array<(() => RoutedThread) | undefined> = [undefined, () => ({ role: "thread" }), () => ({ role: "lead" })]
 const acpRoutings = [
   { kind: "at-launch", via: "a switch", verified: { version: "1", how: "fixture" } },
   { kind: "per-call", via: "a hook", verified: { version: "1", how: "fixture" }, spawns: { start: "agents_start", tools: {} } },

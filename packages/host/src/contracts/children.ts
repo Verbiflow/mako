@@ -1,18 +1,20 @@
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import { z } from "zod"
 import { LISTED_AFTER, LISTED_FINS, LISTED_WAITING_ON, type ListedFin, type ListedFinState } from "@mako/protocol/thread-listing"
-import { APEX_ROLE, APEX_WORD, entryState, FIN_WORD, finsWord, SHIVER_WORD, LEGACY_APEX_WORD, UNFINISHED_WORDS, waitingStateWords, type Brief, type ChildRole, type ChildState } from "./agents.js"
+import { LEAD_ROLE, LEAD_WORD, APEX_WORD, entryState, FIN_WORD, finsWord, SHIVER_WORD, STARTED_IT, UNFINISHED_WORDS, waitingStateWords, type Brief, type ChildRole, type ChildState } from "./agents.js"
 import type { Block } from "./conversation-session.js"
 import { CHILDREN_BINDING, isProviderWork, type FinAnswered, type FinAsk, type NativeAgent, type NativeAgentRoster, type WaitingOn } from "./native-agents.js"
 import type { Waiting } from "@mako/protocol/attention"
 import { isLimitAsk } from "./fin-fallback.js"
 import { readFinReports, type FinReportCard } from "./fin-reports.js"
 
-/** Who an agent's words in a Thread are from, as their header names them: a Fin's Apex, or an Apex's Fins (a digest of their reports). */
-export const YOUR_APEX = `your ${APEX_WORD}`
+/** Who an agent's words in a Thread are from, as their header names them: a Fin's lead, or a lead's Fins (a digest of their reports). */
+export const YOUR_LEAD = `your ${LEAD_WORD}`
 export const YOUR_FINS = `your ${FIN_WORD}s`
-/** How the headers of builds before the names said the same two: read, never written. */
-const LEGACY_FROM: ReadonlyMap<string, string> = new Map([[`your ${LEGACY_APEX_WORD}`, YOUR_APEX], ["your agents", YOUR_FINS]])
+/** How builds that called every lead an Apex named a Fin's lead: read, never written. */
+const YOUR_APEX_THEN = `your ${APEX_WORD}`
+/** How the headers of earlier builds said the same two: read, never written. */
+const LEGACY_FROM: ReadonlyMap<string, string> = new Map([[YOUR_APEX_THEN, YOUR_LEAD], ["your agents", YOUR_FINS]])
 
 /** The header every delivery an agent wrote starts with: the model reads it as an agent's words, never the person's. */
 /** What a digest's hold for its burst's window names as the message it follows (`RequestWake.after`): none, it's Mako's. */
@@ -77,10 +79,10 @@ export function collisionLine(collision: CollisionSaid, also = false): string {
   return `and ${collision.with ?? "you"} ${also ? "also both" : "both"} changed ${collision.files.join(", ")}${collision.more ? ` and ${collision.more} more` : ""}.`
 }
 
-/** A collision on a Fin's row: "Also editing agents.ts with tests", "Also editing agents.ts and 3 more with its Apex". */
+/** A collision on a Fin's row: "Also editing agents.ts with tests", "Also editing agents.ts and 3 more with the Thread that started it". */
 export function sharingWords(collision: CollisionSaid): string {
   const others = collision.files.length - 1 + collision.more
-  return `Also editing ${shortPath(collision.files[0] ?? "")}${others ? ` and ${others} more` : ""} with ${collision.with ?? `its ${APEX_WORD}`}`
+  return `Also editing ${shortPath(collision.files[0] ?? "")}${others ? ` and ${others} more` : ""} with ${collision.with ?? STARTED_IT}`
 }
 
 export const FROM_AGENTS = `[mako · from ${YOUR_FINS}, not the person]`
@@ -140,16 +142,16 @@ export function apexAsk(line: string, approval: boolean, asked?: string): string
 
 /** What an Apex below full access hears of its Fin's approval: the person's alone, who was asked. */
 export function personsApproval(line: string, tier: string): string {
-  return `${line}. Only the person can answer this approval: you're on ${tier}, and only an ${APEX_WORD} on full access answers its ${FIN_WORD}s' approvals. Mako asked them in their Inbox and on their devices. Don't answer it; stop it with agents_stop if it's no longer needed.`
+  return `${line}. Only the person can answer this approval: you're on ${tier}, and only a Thread on full access answers its ${FIN_WORD}s' approvals. Mako asked them in their Inbox and on their devices. Don't answer it; stop it with agents_stop if it's no longer needed.`
 }
 
 /** An answer to a Fin's question, beneath its header: the question it answers, then the answer. */
 export function answerText(question: string, answer: string): string {
   return `Your question: ${question}\nAnswer: ${answer}`
 }
-/** Between the person's words an Apex passed on and what it added. */
-export const PASSED_ON_NOTE = `[mako · what ${YOUR_APEX} adds]`
-const PASSED_ON_NOTES = [PASSED_ON_NOTE, `[mako · what your ${LEGACY_APEX_WORD} adds]`]
+/** Between the person's words a lead passed on and what it added. */
+export const PASSED_ON_NOTE = `[mako · what ${YOUR_LEAD} adds]`
+const PASSED_ON_NOTES = [PASSED_ON_NOTE, `[mako · what ${YOUR_APEX_THEN} adds]`]
 /** Beneath a message that reached a Fin by stopping the headless run it was in and resuming its session in Mako. */
 export const HANDED_OVER_NOTE = "[mako · to deliver this, Mako stopped your run and resumed your session here: your last step may have been cut off mid-way. Check what you had in flight (a command half-finished, a file half-written), then carry on with this message taken into account.]"
 
@@ -165,27 +167,32 @@ export function sentByMako(text: string): boolean {
 export function briefIntro(name: string): string {
   return `You're fin:${name}${INTRO_TAIL}`
 }
-const INTRO_TAIL = `, a ${FIN_WORD}: another Thread, ${YOUR_APEX}, started you for one piece of work. It reads your reports, not this conversation. agents_list with scope shiver shows your ${SHIVER_WORD}: ${YOUR_APEX} and the other ${FIN_WORD}s it started.`
-/** The intro's tail as builds before the Shiver wrote it, its scope then named crew: kept briefs still hold it. */
-const CREW_INTRO_TAIL = `, a ${FIN_WORD}: another Thread, ${YOUR_APEX}, started you for one piece of work. It reads your reports, not this conversation. agents_list with scope crew shows it and the other ${FIN_WORD}s it started.`
-/** The intro's tail before a Fin could read its Shiver. */
-const EARLIER_INTRO_TAIL = `, a ${FIN_WORD}: another Thread, ${YOUR_APEX}, started you for one piece of work. It reads your reports, not this conversation.`
-export const BRIEF_CLOSE = `When you finish, are blocked, or need a decision, call agents_report (from a shell, \`mako agents report\`). Ending your turn without one tells ${YOUR_APEX} how it ended.`
+const introTail = (lead: string) => `, a ${FIN_WORD}: another Thread, ${lead}, started you for one piece of work. It reads your reports, not this conversation.`
+const INTRO_TAIL = `${introTail(YOUR_LEAD)} agents_list with scope shiver shows your ${SHIVER_WORD}: ${YOUR_LEAD} and the other ${FIN_WORD}s it started.`
+/** The intro's tails as kept briefs still hold them: with the lead called an Apex, the scope named crew, and before a Fin could read its Shiver. */
+const EARLIER_INTRO_TAILS = [
+  `${introTail(YOUR_APEX_THEN)} agents_list with scope shiver shows your ${SHIVER_WORD}: ${YOUR_APEX_THEN} and the other ${FIN_WORD}s it started.`,
+  `${introTail(YOUR_APEX_THEN)} agents_list with scope crew shows it and the other ${FIN_WORD}s it started.`,
+  introTail(YOUR_APEX_THEN),
+]
+const briefClose = (lead: string) => `When you finish, are blocked, or need a decision, call agents_report (from a shell, \`mako agents report\`). Ending your turn without one tells ${lead} how it ended.`
+export const BRIEF_CLOSE = briefClose(YOUR_LEAD)
 /**
  * What a Fin hears once when a turn of its ends with no report that stands and nothing that wakes it: as its harness's
  * Stop hook's reason where the harness asks one before the turn ends (`FIN_STOP_ASK`), else as Mako's note, its next
  * turn (`FIN_REPORT_ASK`). Its end after that is its report, as it was before it was asked.
  */
-const REPORT_ASK_TAIL = `Your ${APEX_WORD} hears how your work stands only from it. Call agents_report now: done with what you did (and its pull request), failed with why, or blocked or needs-input with your question; waiting on a pull request's checks, progress with waitingOn. Then end your turn.`
+const REPORT_ASK_TAIL = `Your ${LEAD_WORD} hears how your work stands only from it. Call agents_report now: done with what you did (and its pull request), failed with why, or blocked or needs-input with your question; waiting on a pull request's checks, progress with waitingOn. Then end your turn.`
 export const FIN_STOP_ASK = `You haven't called agents_report this turn. ${REPORT_ASK_TAIL}`
 export const FIN_REPORT_ASK = `Mako: your turn ended without agents_report. ${REPORT_ASK_TAIL}`
 /** A brief's lines as builds before the names wrote them, still left out of its card. */
 const LEGACY_INTRO = { head: "You're child:", tail: ", a Thread another Thread started to do one piece of work. It reads your reports, not this conversation." }
-const LEGACY_BRIEF_CLOSE = `When you finish, are blocked, or need a decision, call agents_report (from a shell, \`mako agents report\`). Ending your turn without one tells your ${LEGACY_APEX_WORD} how it ended.`
+/** `BRIEF_CLOSE` as builds that called the lead an Apex wrote it. */
+const APEX_THEN_BRIEF_CLOSE = briefClose(YOUR_APEX_THEN)
 
 /**
  * When an Apex splits work into Fins, and how, said where it decides: `agents_start`'s description and a lead Fin's
- * brief (`APEX_BRIEF`). Apexes ran independent pieces one after another (none of 23 Fins in the 14 days to 2026-11-26
+ * brief (`LEAD_BRIEF`). Apexes ran independent pieces one after another (none of 23 Fins in the 14 days to 2026-11-26
  * started with `after`), and split one feature into Fins that edited the same file or read the same design whole,
  * each loading the same context and meeting the others at merge. So it says when not to split as well as how, and
  * asks for `touches`, which `agents_start` checks against the Fins already at work (`startOverlap`).
@@ -193,7 +200,7 @@ const LEGACY_BRIEF_CLOSE = `When you finish, are blocked, or need a decision, ca
 const EARLIER_SPLIT_WORK = "Split only what's independent and big: pieces that don't need each other's decisions, each worth 15+ minutes. Breadth splits (separate questions, repos, modules, harness proofs, reviews); depth doesn't (one feature, one bug or one refactor is one Fin, or yours). Smaller than its brief would be: do it yourself. Start independent pieces in the same turn, never one after another; use after only when one needs another's output. Name the files each will edit in touches: two pieces on the same files are one piece. When the person asks for Fins, start them as asked."
 /**
  * How a piece of work splits, and how it comes back together: where the Apex decides it (`APEX_DECIDE`), a lead
- * Fin's brief (`APEX_BRIEF`) and, shorter, `agents_start`'s description (`START`). Independent pieces in one turn,
+ * Fin's brief (`LEAD_BRIEF`) and, shorter, `agents_start`'s description (`START`). Independent pieces in one turn,
  * dependent ones with after, same-file ones together or stacked; then merged in order and checked as a whole.
  */
 export const SPLIT_WORK = `Independent means different files, no decision one needs from another, and separately testable: start those in the same turn, each in its own worktree, naming each one's files in touches. A piece that needs another's output waits with after; one on the same files as another goes in that ${FIN_WORD}, or stacks on its branch (workspace base: its branch) and merges after it. Depth doesn't split: one feature, bug or refactor is one ${FIN_WORD} however long. Breadth does: separate repos, modules, questions, reviews, platforms. When results come back, merge them in after-order, one at a time, running the checks that cover what both touched; after the last, run the whole affected suite yourself or with a verifier ${FIN_WORD}, and only then tell the person it's done. When the person asks for ${FIN_WORD}s, start them as asked.`
@@ -203,10 +210,11 @@ export const APEX_DECIDE = `Before acting on a task, decide who does it. Another
 
 /** How an Apex answers its Fins' reports: the person hears what needs them, together, and nothing else. */
 export const APEX_QUIET = "On a report that changes nothing for the person, end your turn without a word; tell them what needs them in one message."
-/** Beneath a lead Fin's brief, for it alone: it's an Apex of its own. */
-export const APEX_BRIEF = `You're an ${APEX_WORD} too: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`
-/** `APEX_BRIEF` as earlier builds wrote it: kept briefs still hold it, and a card leaves it out as it leaves out this one. */
-const EARLIER_APEX_BRIEFS: ReadonlySet<string> = new Set([
+/** Beneath a lead Fin's brief, for it alone: it leads Fins of its own. */
+export const LEAD_BRIEF = `You lead ${FIN_WORD}s of your own: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`
+/** `LEAD_BRIEF` as earlier builds wrote it: kept briefs still hold it, and a card leaves it out as it leaves out this one. */
+const EARLIER_LEAD_BRIEFS: ReadonlySet<string> = new Set([
+  `You're an ${APEX_WORD} too: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`,
   `You're an ${APEX_WORD} too: with agents_start, start a ${FIN_WORD} for each piece of this work worth one, and do the rest yourself. ${EARLIER_SPLIT_WORK} ${APEX_QUIET}`,
   `You're an ${APEX_WORD} too: start ${FIN_WORD}s for the pieces of this work with agents_start. To split work, first map the files each piece touches. Start every independent piece in the same turn, never one after another; a piece that needs another's result waits for it with after, and one that edits the same lines as another goes on that Fin's branch (workspace base: its branch) and merges after it. ${APEX_QUIET}`,
 ])
@@ -238,7 +246,7 @@ export function instructionEditsLine(edits: InstructionEdits): string {
 /** What a Fin's first turn reads: who asked, as an agent's words, and everything it knows of the work; a lead's, how it splits its work. */
 export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: InstructionEdits): string {
   const lines = [
-    fromAgent(YOUR_APEX),
+    fromAgent(YOUR_LEAD),
     briefIntro(name),
     "",
     brief.objective,
@@ -247,20 +255,20 @@ export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: 
   if (brief.boundaries?.length) lines.push("", "Boundaries:", ...brief.boundaries.map((item) => `- ${item}`))
   if (edits?.files.length) lines.push("", instructionEditsLine(edits))
   lines.push("", brief.output ? `Your report carries: ${brief.output}` : FINAL_REPORT, PROOF_OF_DONE)
-  if (role === APEX_ROLE) lines.push("", APEX_BRIEF)
+  if (role === LEAD_ROLE) lines.push("", LEAD_BRIEF)
   lines.push("", BRIEF_CLOSE, REPORT_FOLLOW_UP_INSTRUCTIONS)
   return lines.join("\n")
 }
 
 /** Whether `text` is a brief: it carries the line every brief ends on, as this build or an earlier one wrote it. */
 export function isBrief(text: string): boolean {
-  return text.includes(BRIEF_CLOSE) || text.includes(LEGACY_BRIEF_CLOSE)
+  return text.includes(BRIEF_CLOSE) || text.includes(APEX_THEN_BRIEF_CLOSE)
 }
 
 /**
  * Words an agent wrote into a Thread (`fromAgent`, `FROM_AGENTS`), read from
  * their own header, so a saved transcript and a live one say the same: who
- * wrote them as the header names them (`YOUR_APEX`, `YOUR_FINS`, an earlier
+ * wrote them as the header names them (`YOUR_LEAD`, `YOUR_FINS`, an earlier
  * build's words for either read as them), and the words after it, less a
  * brief's lines for its Fin alone and Mako's line beneath another Apex's
  * message (`apexNote`); for the person's own message an Apex passed
@@ -288,7 +296,7 @@ export function agentWords(text: string): AgentWords | undefined {
   const body = words
     .slice(header[0].length)
     .split("\n")
-    .filter((line) => line !== BRIEF_CLOSE && line !== REPORT_FOLLOW_UP_INSTRUCTIONS && line !== LEGACY_BRIEF_CLOSE && line !== FINAL_REPORT && line !== PROOF_OF_DONE && line !== APEX_BRIEF && !EARLIER_APEX_BRIEFS.has(line) && !briefIntroLine(line) && !line.startsWith(INSTRUCTION_EDITS_HEAD) && !(line.startsWith(APEX_NOTE_HEAD) && (line.endsWith(APEX_NOTE_TAIL) || line.endsWith(LEGACY_APEX_NOTE_TAIL))))
+    .filter((line) => line !== BRIEF_CLOSE && line !== REPORT_FOLLOW_UP_INSTRUCTIONS && line !== APEX_THEN_BRIEF_CLOSE && line !== FINAL_REPORT && line !== PROOF_OF_DONE && line !== LEAD_BRIEF && !EARLIER_LEAD_BRIEFS.has(line) && !briefIntroLine(line) && !line.startsWith(INSTRUCTION_EDITS_HEAD) && !(line.startsWith(APEX_NOTE_HEAD) && (line.endsWith(APEX_NOTE_TAIL) || line.endsWith(LEGACY_APEX_NOTE_TAIL))))
     .join("\n")
     .trim()
   return { from: spoken(header[1]!), body, ...(reports.length && { reports }) }
@@ -299,7 +307,7 @@ function spoken(from: string): string {
 }
 
 function briefIntroLine(line: string): boolean {
-  return (line.startsWith("You're fin:") && (line.endsWith(INTRO_TAIL) || line.endsWith(CREW_INTRO_TAIL) || line.endsWith(EARLIER_INTRO_TAIL))) || (line.startsWith(LEGACY_INTRO.head) && line.endsWith(LEGACY_INTRO.tail))
+  return (line.startsWith("You're fin:") && (line.endsWith(INTRO_TAIL) || EARLIER_INTRO_TAILS.some((tail) => line.endsWith(tail)))) || (line.startsWith(LEGACY_INTRO.head) && line.endsWith(LEGACY_INTRO.tail))
 }
 
 /** A Fin's name as an agent may write it: `fin:<name>`, `child:<name>` as builds before the names taught it, or bare. */
@@ -330,15 +338,20 @@ export interface Routed {
 export function routedCall(block: ToolCallBlock): Routed | undefined {
   if (block.tool?.kind !== "mcp" || block.tool.server !== "mako" || block.tool.tool !== "agents_send") return undefined
   const call = RoutedCallSchema.safeParse(block.arguments)
-  if (!call.success || call.data.to.startsWith(APEX_TO)) return undefined
+  if (!call.success || peerOf(call.data.to) !== undefined) return undefined
   const { to, forward, text } = call.data
   return { to: finName(to), forward: forward === true, ...(text?.trim() && { text: text.trim() }) }
 }
 const RoutedArgsSchema = z.looseObject({ to: z.string().min(1), forward: z.boolean().optional(), text: z.string().optional(), kind: z.enum(["ask", "answer", "handoff", "fyi"]).optional(), re: z.string().optional(), task: z.string().optional() })
-const APEX_TO = "apex:"
+/** Whom an `agents_send` to another top-level Thread names, after its `apex:` or `thread:`; undefined for a Fin. */
+function peerOf(to: string): string | undefined {
+  const prefix = ["apex:", "thread:"].find((each) => to.startsWith(each))
+  return prefix && to.slice(prefix.length)
+}
 
 /**
- * A message an Apex sent another Apex (`agents_send` to `apex:<name>`), as its sender's transcript keeps the call: to
+ * A message a Thread sent an Apex or another top-level Thread (`agents_send` to `apex:<name>` or `thread:<handle>`),
+ * as its sender's transcript keeps the call: to
  * whom, what kind (as the host reads one with no kind: an answer when it names what it follows, else an ask), its task
  * and its words. The answer's `request` is the key its Between Apexes row goes by.
  */
@@ -353,9 +366,10 @@ export interface ApexSent {
 export function apexSentCall(block: ToolCallBlock): ApexSent | undefined {
   if (block.tool?.kind !== "mcp" || block.tool.server !== "mako" || block.tool.tool !== "agents_send") return undefined
   const call = RoutedCallSchema.safeParse(block.arguments)
-  if (!call.success || !call.data.to.startsWith(APEX_TO)) return undefined
-  const { to, kind, re, task, text } = call.data
-  return { to: to.slice(APEX_TO.length), kind: kind ?? (re !== undefined ? "answer" : "ask"), ...(task?.trim() && { task: task.trim() }), ...(text?.trim() && { text: text.trim() }) }
+  const to = call.success ? peerOf(call.data.to) : undefined
+  if (!call.success || to === undefined) return undefined
+  const { kind, re, task, text } = call.data
+  return { to, kind: kind ?? (re !== undefined ? "answer" : "ask"), ...(task?.trim() && { task: task.trim() }), ...(text?.trim() && { text: text.trim() }) }
 }
 
 /** An object's JSON, as a harness keeps a call's arguments and Mako writes its answers. */
@@ -470,12 +484,13 @@ export function finAskWaiting(ask: Pick<FinAsk, "id" | "kind">, name: string, li
 }
 
 /**
- * Who answered a Fin's question, while it works on the answer: "You answered: Merge", "Apex answered: Merge". Answers
- * kept before their header was left off lose it here, and one with nothing else in it says nothing.
+ * Who answered a Fin's question, while it works on the answer: "You answered: Merge", "The Thread that started it
+ * answered: Merge". Answers kept before their header was left off lose it here, and one with nothing else in it says
+ * nothing.
  */
 export function answeredWords(answered: FinAnswered): string | undefined {
   const answer = (agentWords(answered.answer)?.body ?? answered.answer).trim()
-  return answer ? `${answered.by === "person" ? "You" : APEX_WORD} answered: ${answer}` : undefined
+  return answer ? `${answered.by === "person" ? "You" : capitalized(STARTED_IT)} answered: ${answer}` : undefined
 }
 
 type ListedWaitingOn = NonNullable<Extract<ListedFinState, { kind: "idle" }>["waitingOn"]>[number]
@@ -818,7 +833,7 @@ export function childWord(state: ChildState): string {
     case "working":
       return state.quiet ? "Quiet" : "Working"
     case "blocked":
-      return state.on === "lead" ? `Asks its ${APEX_WORD}` : state.on === "approval" ? "Needs approval" : "Needs your answer"
+      return state.on === "lead" ? `Asks ${STARTED_IT}` : state.on === "approval" ? "Needs approval" : "Needs your answer"
     case "idle":
       return state.waitingOn?.length ? "Waiting" : "Idle"
     case "ended":
@@ -835,7 +850,7 @@ export function endedUnfinished(state: ChildState): boolean {
   return state.kind === "ended" && state.outcome === "failed" && state.unfinished === true
 }
 
-function capitalized(words: string): string {
+export function capitalized(words: string): string {
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`
 }
 export const DIGEST_RESTART_HINT = "Fin reports may have arrived around the restart; agents_list shows each Fin's latest."

@@ -253,33 +253,19 @@ export interface AgentsShiver {
 export type ShiverMate = Omit<FrontDoorChild, "direct">
 
 /**
- * The person's Apexes (`agents_list` with `scope: apexes`), outside the caller's own tree: every deliberate Apex on
- * this host, on the person's other devices and in the cloud, each with what it handles (its description's line,
- * Covers and Not) and where it runs, and each top-level Thread here that leads a Fin still open (`apexes`); of the
- * rest here, those the person wrote in last, in a line each (`others`), and how many more there are (`more`), which
- * `agents_send` reaches by handle all the same. Typed facts the host holds, never a transcript, and reading them
- * never wakes or messages one.
+ * The person's Apexes (`agents_list` with `scope: apexes`), outside the caller's own tree: every one on this host, on
+ * the person's other devices and in the cloud, each with what it handles (its description's line, Covers and Not) and
+ * where it runs. Typed facts the host holds, never a transcript, and reading them never wakes or messages one.
  */
 export interface AgentsApexes {
   apexes: OtherApex[]
-  others?: OtherThread[]
-  more?: number
-}
-/** A top-level Thread leading no open Fin, as `scope: apexes` lists it: `agents_send` takes it as `apex:<handle>`. */
-export interface OtherThread {
-  handle: string
-  title?: string
-  harness?: string
-  working: boolean
-  folder?: string
-  branch?: string
 }
 export interface OtherApex {
   /** Its Thread, which `agents_send` takes as `apex:<thread>`. */
   thread: string
   /** Its handle (`threadHandle`), which `agents_send` takes as `apex:<handle>`: as many characters as name it alone here. */
   handle: string
-  /** A deliberate Apex's name, which `agents_send` takes as `apex:<name>` too. */
+  /** Its name, which `agents_send` takes as `apex:<name>` too. */
   name?: string
   /** What it handles: its description's first line, and its Covers and Not lines, as the person wrote them. */
   line?: string
@@ -444,7 +430,7 @@ export interface AgentsSettleInput {
 export type AgentsSettleResult = { action: ReportAction; deduped?: true } | AgentRefused
 
 export interface AgentsSendInput {
-  /** Your own Fin's name or Thread ID, or another of the person's top-level Threads as `apex:<handle, title or Thread ID>`. or another Fin of your own Apex by its name. */
+  /** Your own Fin's name or Thread ID; another Fin of your lead by its name; an Apex as `apex:<name, handle or Thread ID>`; or another top-level Thread as `thread:<handle>` (`apex:` still takes one too). */
   to: string
   /** Pass on the person's message this turn answers, word for word, as theirs: the host fills it in, so the call stays short. */
   forward?: boolean
@@ -799,8 +785,8 @@ export function afterStart(wake: WakeOn, waited?: StartWaited): string {
  * in its brief and `agents_report`.
  */
 export const ORCHESTRATION_INSTRUCTIONS = [
-  `agents_*: other Threads this Thread starts, its ${FIN_WORD}s; it is their ${APEX_WORD}.`,
-  `If you're a ${FIN_WORD}, call \`agents_report\` when you finish, are blocked, or need a decision; finished work that leaves a decision is done with its question, options and \`decides\`. Ready for review, or waiting on your ${APEX_WORD} or the person, is done with an \`action\`, never progress: progress is for a turn that goes on; a turn ending on progress nothing will wake tells your ${APEX_WORD} it ended unfinished.`,
+  `agents_*: Threads this Thread starts are its ${FIN_WORD}s, and it leads them.`,
+  `If you're a ${FIN_WORD}, call \`agents_report\` when you finish, are blocked, or need a decision; finished work that leaves a decision is done with its question, options and \`decides\`. Ready for review, or waiting on your lead or the person, is done with an \`action\`, never progress: progress is for a turn that goes on; a turn ending on progress nothing will wake tells your lead it ended unfinished.`,
   "Parallel, background, cross-harness or remote work goes through `agents_start`, never your harness's own subagent tools, which Mako refuses, nor an agent CLI with nohup, which can't report or ask; behind a tool search, search for it. Several independent reviews, modules or repos: one Fin each, this turn; nothing under 15 minutes, and one feature or bug is one Fin, or yours. A one-file change or a question is faster in your turn.",
   `After starting, end your turn: reports wake you. Don't poll \`agents_list\` or wait in a loop; when your next step needs a ${FIN_WORD}'s result, start it with \`mode: "wait"\`.`,
   "To wait on a pull request, call `wait` on it (a Fin may report progress with `waitingOn` instead) and end your turn: Mako wakes you. Read PR and CI status with pull_request_status, never gh --watch. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
@@ -838,7 +824,7 @@ export const FRONT_DOOR_LISTED = 16
 export const FRONT_DOOR_GUIDANCE = [
   "If the message is for one of them (its work, its branch, what it asked or reported), call agents_send {to, forward: true} first, adding text only for what it can't know, and end your turn. A finished one takes it as its next task, in its own Thread; a working one, after its turn unless the message corrects what it's doing now (deliver: steer).",
   "If it's for you, or about how they stand, answer from this list (agents_status adds spend and each harness's room). If none fits and it's work worth a Thread, use agents_start; otherwise do it yourself.",
-  "If it's another Apex's area (agents_list scope apexes says what each covers and doesn't), hand it to that Apex with agents_send to apex:<name> kind handoff, everything it needs in one message, and tell the person in one line, rather than doing it.",
+  "If it's an Apex's area (agents_list scope apexes says what each covers and doesn't), hand it to that Apex with agents_send to apex:<name> kind handoff, everything it needs in one message, and tell the person in one line, rather than doing it.",
 ] as const
 
 /**
@@ -858,7 +844,7 @@ export function frontDoorNote(fins: readonly FrontDoorChild[], now: number, incl
   const more = changed.length - listed.length
   const named = unchanged.slice(0, FRONT_DOOR_LISTED).map((fin) => `fin:${fin.name} (${fin.state.kind === "ended" ? fin.state.outcome : fin.state.kind})`)
   return [
-    `You're this Thread's ${APEX_WORD}: the person writes to you, and you decide who handles it. Your ${FIN_WORD}s now:`,
+    `You lead these ${FIN_WORD}s: the person writes to you, and you decide who handles it. Your ${FIN_WORD}s now:`,
     ...listed.map((fin) => frontDoorLine(fin, now)),
     ...(more > 0 ? [`… and ${more} more (agents_list).`] : []),
     ...(unchanged.length ? [`Unchanged since the last note (${ago(seenAt!, now)}): ${named.join(", ")}${unchanged.length > named.length ? ` and ${unchanged.length - named.length} more` : ""} (agents_list has each).`] : []),
@@ -918,7 +904,7 @@ const START = [
   `To replace a ${FIN_WORD} whose harness ran out or should change, use agents_move instead.`,
   "It returns at once and its reports wake you; don't wait or poll after. Use mode wait only when your next step can't go on without its result: you get it here within " + WAIT_WORDS + ", else your turn ends and the result starts your next.",
   `Split only what's independent and big: different files, no decision one needs from another, each worth 15+ minutes; start those in the same turn, with touches. after for a piece that needs another's output; same files: one ${FIN_WORD}, or stacked on its branch. One feature, bug or refactor is one ${FIN_WORD}. Merge results in after-order, check the whole, then tell the person.`,
-  `Split: "Add dark mode to web, iOS and Android" → three ${FIN_WORD}s (web/, ios/, android/) in one turn, then a verifier on the three branches. Serial: "A refunds API, then refunds in the dashboard" → api/ first, the dashboard with after, since it needs the API's shape. Don't split: "Refactor the auth middleware and its call sites" → one ${FIN_WORD}: one change. Yourself: "Bump lodash and fix what breaks" in one package. Another ${APEX_WORD}'s: agents_send to apex:<handle>. Same file: two fixes in invoice.ts → one ${FIN_WORD}, or the second stacked on the first's branch.`,
+  `Split: "Add dark mode to web, iOS and Android" → three ${FIN_WORD}s (web/, ios/, android/) in one turn, then a verifier on the three branches. Serial: "A refunds API, then refunds in the dashboard" → api/ first, the dashboard with after, since it needs the API's shape. Don't split: "Refactor the auth middleware and its call sites" → one ${FIN_WORD}: one change. Yourself: "Bump lodash and fix what breaks" in one package. An ${APEX_WORD}'s area: agents_send to apex:<name>. Same file: two fixes in invoice.ts → one ${FIN_WORD}, or the second stacked on the first's branch.`,
   `Don't: start a ${FIN_WORD} for a one-file change; start independent pieces one per turn; split one bug; run two ${FIN_WORD}s on the same files at once; start a ${FIN_WORD} and then do its work; wait on one when you could start the others; merge in finish order when one built on another; say "done" before the combined result passed.`,
   APEX_QUIET,
   "Pass model, reasoning or fast only from a rule or the person's words (\"Codex on high\", \"the fast one\").",
@@ -927,24 +913,24 @@ const START = [
 
 /**
  * What a Thread is in its tree, for the `agents_*` tools its `mako` server lists: a top-level Thread with no Fins
- * (`thread`), one with Fins (`apex`), a Fin (`fin`), or a Fin with Fins of its own, started as a lead or since
- * (`fin-apex`). Read as the server is built for a launch; a harness lists tools once and Mako never says the list
+ * (`thread`), one that leads Fins (`lead`), a Fin (`fin`), or a Fin with Fins of its own, started as a lead or since
+ * (`fin-lead`). Read as the server is built for a launch; a harness lists tools once and Mako never says the list
  * changed, so a role's tools hold for the whole launch, however its Thread changes meanwhile.
  */
-export const AGENT_TOOL_ROLES = ["thread", "apex", "fin", "fin-apex"] as const
+export const AGENT_TOOL_ROLES = ["thread", "lead", "fin", "fin-lead"] as const
 export type AgentToolRole = (typeof AGENT_TOOL_ROLES)[number]
 
 /**
  * The verbs a role's listing leaves out: only one the host would refuse it for the rest of the launch. A top-level
- * Thread never gets an Apex, so it never reports. Nothing else goes, since a Thread's own start or link can make it an
- * Apex mid-launch: a Thread that starts its first Fin then settles, and a Fin that does answers, links, moves and
+ * Thread has nobody above it, so it never reports. Nothing else goes, since a Thread's own start or link can make it a
+ * lead mid-launch: a Thread that starts its first Fin then settles, and a Fin that does answers, links, moves and
  * settles, with the tools listed when it launched. The `mako agents` command and `mako mcp` keep every verb.
  */
 export const ROLE_HIDES = {
   thread: ["report"],
-  apex: ["report"],
+  lead: ["report"],
   fin: [],
-  "fin-apex": [],
+  "fin-lead": [],
 } as const satisfies Record<AgentToolRole, readonly AgentVerb[]>
 
 export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
@@ -968,7 +954,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         place: "here, device:<name> or cloud. Absent: here while this device has room; when it has none, another of the person's online devices that has the harness and room, the most room first, else the cloud once it's open to you; the answer says where and why (placedBecause). Name one only when the work needs that place: its hardware or apps (a simulator, Windows), the person's open session, or it must keep running while this device sleeps (cloud); or the person or your Fin rules said. To move this Thread's own work to the cloud, use thread_move.",
         workspace: "Its own worktree on branch (taken if it exists, else made from base), the same branch in every repository of a project folder. Absent: your folder and branch, shared with you: for reading, or one writer. A Fin that edits while you do, or on a branch of its own, needs it; a verifier reads the branches it verifies.",
         title: "A few words the person sees for it.",
-        role: `worker (default), reviewer, verifier, researcher, or lead: an ${APEX_WORD} that starts its own ${FIN_WORD}s.`,
+        role: `worker (default), reviewer, verifier, researcher, or lead: a ${FIN_WORD} that starts and coordinates ${FIN_WORD}s of its own.`,
         mode: "background (default): returns at once. wait: only when your next step needs its result. Never wait on work that can run while you do other things.",
         wake: "decisions (default): its result, a block or a question wakes you. finish: only its result. never: nothing; read it with agents_read. With finish or never, its questions go to the person.",
         timeoutMs: `For wait: how long to hold here, at most ${WAIT_LIMIT_MS} (the default).`,
@@ -989,7 +975,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_link",
-      description: `Make an agent CLI run your shell started one of this Thread's ${FIN_WORD}s, as agents_start's are, so it reports here and the person can open it: its harness and session ID, and its pid while it runs (leave pid out for one that ended). Link it again with another pid to follow it there. Runs a shell started are usually found on their own; link one that wasn't. Refused for this Thread itself or an ${APEX_WORD} above it.`,
+      description: `Make an agent CLI run your shell started one of this Thread's ${FIN_WORD}s, as agents_start's are, so it reports here and the person can open it: its harness and session ID, and its pid while it runs (leave pid out for one that ended). Link it again with another pid to follow it there. Runs a shell started are usually found on their own; link one that wasn't. Refused for this Thread itself or a Thread above it.`,
       fields: { session: "Its harness's ID for its session.", harness: "Its harness.", pid: "Its process, while it runs.", name: `A short name for it: its name and title as a ${FIN_WORD}.`, role: "What it is to this Thread." },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -1004,12 +990,12 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_list",
       description: [
         `How this Thread's ${FIN_WORD}s stand: name, harness, state, last step and last report. Reports wake you on their own, so read this for the whole picture, never to wait. Each answer carries a mark: pass it as since next time to list only the ${FIN_WORD}s that changed.`,
-        `scope apexes: the person's ${APEX_WORD}es on every device and in the cloud, each with what it handles (line, covers, not), where it runs, whether it's working, and what of yours it holds unread (held) or hasn't answered (owes). Read it before work that may be another ${APEX_WORD}'s, and before editing files or branches another may own. Reading wakes nobody.`,
-        `scope shiver, from a ${FIN_WORD}: your ${SHIVER_WORD}, your ${APEX_WORD} and the other ${FIN_WORD}s it started, before work one of them may be doing. scope threads: the conversations on this device, with the refs context and thread_history take.`,
+        `scope apexes: the person's ${APEX_WORD}es on every device and in the cloud, each with what it handles (line, covers, not), where it runs, whether it's working, and what of yours it holds unread (held) or hasn't answered (owes). Read it before work that may be an ${APEX_WORD}'s, and before editing files or branches one may own. Reading wakes nobody.`,
+        `scope shiver, from a ${FIN_WORD}: your ${SHIVER_WORD}, your lead (the Thread that started you) and the other ${FIN_WORD}s it started, before work one of them may be doing. scope threads: the conversations on this device, with the refs context and thread_history take.`,
         "Pull requests: Every PR fact stays inline by default. presentation summary replaces large PR arrays with counts (open and draft are known open; reported means its current state is unknown) and a read object: pass it to agents_read with view pulls, and follow pulls.next as offset. Those pages last until expiresAt, at most 30 minutes, or a host restart, for the same Session and access; after that the original facts cannot be recovered, and a new list gives current facts. Use full for evidence you'll need later.",
       ].join(" "),
       fields: {
-        scope: `children (default): your ${FIN_WORD}s at work, waiting or needing a decision, and those that ended or went idle in the last day; what needs you is always listed, older ones counted in folded. all: every one. tree: adds every ${FIN_WORD} below them, folded the same way. shiver (from a ${FIN_WORD}): your ${APEX_WORD} and the other ${FIN_WORD}s it started, what each was asked and last reported. apexes: the person's ${APEX_WORD}es everywhere, with their descriptions, and other top-level Threads here. threads: this device's conversations, with refs.`,
+        scope: `children (default): your ${FIN_WORD}s at work, waiting or needing a decision, and those that ended or went idle in the last day; what needs you is always listed, older ones counted in folded. all: every one. tree: adds every ${FIN_WORD} below them, folded the same way. shiver (from a ${FIN_WORD}): your lead and the other ${FIN_WORD}s it started, what each was asked and last reported. apexes: the person's ${APEX_WORD}es everywhere, with their descriptions. threads: this device's conversations, with refs.`,
         query: `With scope threads: words of a title, a Thread ID or a ${FIN_WORD}'s name.`,
         since: "The mark an earlier list answered: only the Fins that changed since (state, report, open questions or pull requests) are listed, the rest counted in unchanged. One waiting on you is always listed. A mark from another host or an earlier host life lists every Fin.",
         ended: `With children, tree or shiver: also list the ${FIN_WORD}s that ended or went idle over a day ago, which folded counts.`,
@@ -1074,15 +1060,15 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_report",
-      description: `Tell your ${APEX_WORD}, the Thread that started you, how your work stands. done, failed, blocked and needs-input wake it; progress doesn't, unless it hands work to another ${FIN_WORD} (handoff, or fin:<name> in its summary). Progress is only for a turn that goes on: "ready for review", or waiting on your ${APEX_WORD} or the person, is done with an action. Its first sentence is the line your ${APEX_WORD} reads, so make it the outcome. Anything for another ${APEX_WORD} goes through yours: say it here. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
+      description: `Tell your lead, the Thread that started you, how your work stands. done, failed, blocked and needs-input wake it; progress doesn't, unless it hands work to another ${FIN_WORD} (handoff, or fin:<name> in its summary). Progress is only for a turn that goes on: "ready for review", or waiting on your lead or the person, is done with an action. Its first sentence is the line your lead reads, so make it the outcome. Anything for an ${APEX_WORD} goes through your lead: say it here. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
       fields: {
         status: "done, failed, blocked, needs-input or progress.",
         summary: "What happened, first sentence first; where to read more.",
         artifacts: "What it made, each by ref.",
         question: "blocked or needs-input: the decision you need. done: the decision your work leaves (a merge, a pick), with options.",
-        decides: "With a done question: apex (default) or person, who decides it. Only for a choice that changes the outcome (design, scope, ship or not). Never to ask permission: your access mode already decides what you may do.",
-        handoff: "{to}: another Fin of your Apex you hand work to. Progress with it, or fin:<name> in the summary, wakes your Apex to pass it on; a bare mention doesn't.",
-        answers: "Request IDs (as a reminder names them) of your Apex's messages this answers. Any result settles them; progress with this wakes your Apex.",
+        decides: "With a done question: apex (default: your lead) or person, who decides it. Only for a choice that changes the outcome (design, scope, ship or not). Never to ask permission: your access mode already decides what you may do.",
+        handoff: "{to}: another Fin of your lead you hand work to. Progress with it, or fin:<name> in the summary, wakes your lead to pass it on; a bare mention doesn't.",
+        answers: "Request IDs (as a reminder names them) of your lead's messages this answers. Any result settles them; progress with this wakes your lead.",
         waitingOn: "Only pull-request waits (ref owner/repo#412 or its URL, until checks, review or merge) wake you. person and other only record it: nothing watches them, nor Actions runs or main-commit CI. Check subscriptions in the result; one unsupported or unavailable needs an outside notification or an owner who verifies it.",
         options: "A decision's answers: each a label of a few words and what it does (detail); the person can tap one.",
         recommended: "The option you recommend, by its place in options, from 0.",
@@ -1137,22 +1123,22 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     mcp: {
       name: "agents_send",
       description: [
-        `Message one of your ${FIN_WORD}s, or another of the person's ${APEX_WORD}es.`,
+        `Message one of your ${FIN_WORD}s, or one of the person's ${APEX_WORD}es.`,
         `To a ${FIN_WORD} (fin:<name>): forward: true passes on the person's message this turn answers, word for word, so don't retype it; or write your own. An idle or finished ${FIN_WORD} takes it as its next task, in its own Thread. A working one takes it as deliver says: queue (default) after its turn; steer into the turn it's running, when the message changes what it's doing now; interrupt, stopping that turn first, when what it's running is wrong. One running in an agent CLI your shell started is stopped and resumed here with the message, its last step maybe cut short. It returns at once, saying when the ${FIN_WORD} hears it; what the ${FIN_WORD} does comes back in its reports.`,
-        `To another ${APEX_WORD} (apex:<name or handle>, as agents_list scope apexes lists them, on any device or in the cloud), pick kind. handoff: work its description covers and yours doesn't; put everything it needs in text, the task's reference in task, and what you'll do meanwhile; its reply says what it took on. ask (default): a question only it can answer; its answer wakes you once; give by when it blocks you. fyi: news that changes its work, such as a merge it depends on; it wakes nobody and is read at the start of its next turn.`,
+        `To an ${APEX_WORD} (apex:<name or handle>, as agents_list scope apexes lists them, on any device or in the cloud), or a Thread here the person named to you (thread:<handle>), pick kind. handoff: work its description covers and yours doesn't; put everything it needs in text, the task's reference in task, and what you'll do meanwhile; its reply says what it took on. ask (default): a question only it can answer; its answer wakes you once; give by when it blocks you. fyi: news that changes its work, such as a merge it depends on; it wakes nobody and is read at the start of its next turn.`,
         `It hears an ask or a handoff after its current turn; steer only with why, when its current work will break yours. One whose device is asleep hears it when the device wakes, wherever the ${APEX_WORD} runs by then, and the answer says it's held: don't send it again.`,
         `One message with everything; never for status, thanks or acknowledgement, and never reply to an answer. At most 3 an hour and 12 a day to one ${APEX_WORD}, 20 an hour in all; a task passes through at most 3 ${APEX_WORD}es, then it's yours or the person's, and handing one back to the ${APEX_WORD} it came from is the person's call.`,
       ].join(" "),
       fields: {
-        to: `fin:<name> or a ${FIN_WORD}'s Thread ID; or apex:<name or handle> for another ${APEX_WORD}.`,
+        to: `fin:<name> or a ${FIN_WORD}'s Thread ID; apex:<name or handle> for an ${APEX_WORD}; thread:<handle> for a Thread named to you.`,
         forward: `true: pass on the person's message this turn answers, as their words (to a ${FIN_WORD}).`,
-        text: `Your own words: beneath the person's with forward, else the whole message. To an ${APEX_WORD}, at most 4,000 characters; attach longer material with context.`,
-        deliver: `queue (default), steer or interrupt for a ${FIN_WORD}. For an ${APEX_WORD}: queue, or steer with why.`,
-        kind: `To an ${APEX_WORD}: ask (default), handoff or fyi. A ${FIN_WORD}'s message has none.`,
+        text: `Your own words: beneath the person's with forward, else the whole message. To an ${APEX_WORD} or a thread:, at most 4,000 characters; attach longer material with context.`,
+        deliver: `queue (default), steer or interrupt for a ${FIN_WORD}. For an ${APEX_WORD} or a thread:, queue, or steer with why.`,
+        kind: `To an ${APEX_WORD} or a thread:, ask (default), handoff or fyi. A ${FIN_WORD}'s message has none.`,
         re: "The message ID from the header of the message this answers or follows (m:…): with no kind, it's the answer. Your turn's reply answers by itself; use re only to answer later.",
         task: "handoff: the task's reference as you were given it (github:org/app#412, automation:…), so ownership goes with it.",
         by: "ask: when you need the answer, an ISO time or a span such as 2h. Absent: within 4 hours.",
-        why: `steer to an ${APEX_WORD}: what in its current work breaks yours, in a sentence.`,
+        why: `steer to an ${APEX_WORD} or a thread:, what in its current work breaks yours, in a sentence.`,
         reply: "none: information that needs no reply; failures, questions and explicit reports still reach you.",
         expects: `answer: a question you need a ${FIN_WORD} to answer, not only a result. Its report settles it, or progress that names it in answers; else it's reminded once, then you hear it went unanswered.`,
         context: `Threads this message refers to, as [{ thread }], each a thread:<harness>:<id> ref, a Thread ID or a ${FIN_WORD}'s name: attached as the person's @ chip attaches one, and read on demand.`,

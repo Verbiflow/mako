@@ -210,7 +210,7 @@ const sandboxed = <T>(harness: string, work: (sandbox: Sandbox) => Promise<T>) =
 
 const emptyMcp = (cwd: string) => async () => ({ cwd, generatedAt: Date.now(), servers: [], providers: [] })
 const trace = (provider: string) => new ProviderLaunchTrace({ provider, conversation: "native-tools" })
-const APEX: RoutedThread = { role: "apex" }
+const APEX: RoutedThread = { role: "lead" }
 /** A configuration's name, as a routed launch's when it is one: recorded with `, lead`, the word the fixtures keep. */
 const named = (name: string, apex: boolean) => apex ? `${name}, lead` : name
 
