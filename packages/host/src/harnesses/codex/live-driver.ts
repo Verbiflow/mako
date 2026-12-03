@@ -57,7 +57,11 @@ export function createCodexLiveDriver(probe: ProviderProcessProbe, context: Pick
     nativeRouting: { kind: "at-launch", via: "`agents.enabled = false` in the config `thread/start`, `thread/resume` and `thread/fork` carry, which removes `spawn_agent` and the other multi-agent tools whatever the model declares.", verified: { version: "0.166.0", how: "harness:native-tools records every model as a lead without them (2026-11-01); test:native-routing-live: a lead, and that lead resumed in a new app-server, offered no `spawn_agent`, an ordinary Thread's child ran and was observed" } },
     layer: codexLayer.capabilities,
     modelRoutes: { kind: "planned", wires: ["openai-chat", "openai-responses"], via: "A provider in `config.model_providers` (its `base_url`, `wire_api` and `env_key`) and `modelProvider` on `thread/start`; no adapter uses it yet." },
-    accountContinuation: { kind: "handoff", reason: "Every account's `CODEX_HOME` links the person's `sessions` and `state_5.sqlite`, so the thread is readable under another account, but a resumed thread sends back its encrypted reasoning, and that hasn't been shown accepted from another ChatGPT account." },
+    accountContinuation: {
+      kind: "handoff",
+      reason: "The thread resumes under another account on Codex's side, but its next request sends back the first account's sealed reasoning (`encrypted_content`), and whether OpenAI's service takes reasoning another ChatGPT account was issued isn't shown; until a refused transcript hands the conversation over by itself, another account starts a thread of its own with the history.",
+      verified: "`scripts/prove-codex-account-switch.ts` on 0.173.0 against the scripted model, 2026-12-03: the other account's app-server resumed the thread once the first let go of it (`thread/unsubscribe`, `thread/closed`; refused while it held it: “already has an active writer”), and its turn ran on its own token, carrying the whole conversation with the first account's sealed reasoning.",
+    },
     attachments: {
       images: { kind: "inline", via: "A `localImage` input item naming the staged file, which Codex reads and sends to the model (`codexInput`)." },
       files: { kind: "text", via: "The staged file's name, type and path, appended to the prompt's words." },
