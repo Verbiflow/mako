@@ -48,11 +48,6 @@ export const ProviderBindingSchema = z.object({
   modeId: z.string().optional(),
   /** The account this binding runs on whatever is selected, for a Thread moved to it: a Fin's or an Apex's alike (`LiveConversations.pinnedAccount`). */
   account: z.string().optional(),
-  /**
-   * The account its native session ran on before the person's switch re-pinned it (`LiveConversations.moveOn`): a
-   * history the provider then refuses goes on once in a new session with the conversation (`continueWithHistory`).
-   */
-  accountFrom: z.string().optional(),
   coveredBlocks: z.number().int().nonnegative(),
   includesBase: z.boolean(),
   /**

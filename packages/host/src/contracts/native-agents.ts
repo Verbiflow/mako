@@ -194,8 +194,6 @@ export const NativeAgentObservationSchema = z.object({
         id: z.string().min(1).max(600), line: z.string().max(512), harness: z.string().min(1).max(100),
         /** Current local held work, never inferred from the notice's prose. */
         waiting: z.object({ count: z.number().int().positive(), at: z.number(), resets: z.boolean(), version: z.string().uuid().optional() }).optional(),
-        /** The person chose wait (`RunOut`): the tree's row offers the click, and the notice asks nothing in Needs you. */
-        quiet: z.literal(true).optional(),
       }).optional(),
     })
     .optional(),

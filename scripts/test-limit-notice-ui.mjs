@@ -187,7 +187,7 @@ async function check() {
   await until("Boolean(document.querySelector('[data-account-limit]'))", "the warning before the wall")
   const warned = await text("[data-account-limit]")
   console.log("WARNING", warned)
-  assert.match(warned, /When it runs out, Mako asks you/)
+  assert.match(warned, /When it runs out, work goes on with your next harness/)
   await evaluate("import('/src/state/fin-defaults.ts').then(({ chooseRunOut }) => chooseRunOut('wait'))")
   await until("document.querySelector('[data-account-limit]')?.innerText.includes('work waits until it resets')", "the warning under wait")
   assert.doesNotMatch(await text("[data-account-limit]"), /goes on/, "under wait, work doesn't go on")

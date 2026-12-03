@@ -2,18 +2,19 @@ import type { RunOut } from "@mako/host/contracts/fin-tuning"
 
 /**
  * When a plan runs out mid-work (`RunOut`): one control under Your models in Settings › Models, on the desk and the
- * web, in the same words. Mako never moves work by itself: either way the work waits, and the person's one click takes
- * it to another account, model or harness (`docs/multiple-accounts.md`).
+ * web, in the same words. "The next" is the next harness in that list.
  */
 export const RUN_OUT_TITLE = "When a model runs out"
 
 export const RUN_OUT_OPTIONS: Array<{ value: RunOut; label: string }> = [
-  { value: "ask", label: "Ask me" },
+  { value: "continue", label: "Continue with the next" },
   { value: "wait", label: "Wait for the reset" },
+  { value: "ask", label: "Ask me" },
 ]
 
-/** What each choice does, for Threads, Apexes and Fins alike. An older build's `continue` reads as ask. */
+/** What each choice does, for Threads, Apexes and Fins alike. */
 export function runOutWords(choice: RunOut): string {
-  if (choice === "wait") return "Work waits quietly until the plan resets. One click still moves it to another account or harness."
-  return "Work waits, and Mako asks you: one click moves it to another account or harness, or it goes on at the reset."
+  if (choice === "wait") return "Work pauses until the plan resets. You can still move a Thread on yourself."
+  if (choice === "ask") return "Work pauses and Mako asks you once: move on to the next, or wait for the reset."
+  return "Work moves to the next harness in your models, and comes back once the plan resets."
 }

@@ -68,7 +68,7 @@ export function ModelsGroup({ call, preferences }: { call?: MacCall; preferences
   // With a Mac on, a harness it read as not signed in waits out of sight; one it hasn't answered for yet shows.
   const shown = yours.filter((entry) => !call || !profiles[entry.harness] || profiles[entry.harness]!.available)
   const away = call ? WEB_HARNESSES.filter((harness) => profiles[harness] && !profiles[harness]!.available) : []
-  const runOut: RunOut = held.has("limits.onRunOut") || held.has("fins.moveOnLimit") ? runOutOf(values["limits.onRunOut"], values["fins.moveOnLimit"]).choice : (reading?.onRunOut ?? "ask")
+  const runOut: RunOut = held.has("limits.onRunOut") || held.has("fins.moveOnLimit") ? runOutOf(values["limits.onRunOut"], values["fins.moveOnLimit"]).choice : (reading?.onRunOut ?? "continue")
 
   const save = (next: readonly ModelEntry[]) => {
     const kept = savedModelOrder(next, WEB_HARNESSES)
@@ -83,9 +83,9 @@ export function ModelsGroup({ call, preferences }: { call?: MacCall; preferences
     void preferences.set("models.defaults", Object.keys(next).length ? next : null)
   }
   const setRunOut = (choice: RunOut) => {
-    void preferences.set("limits.onRunOut", choice === "wait" ? "wait" : "ask")
-    // Beside it, the switch builds before the choice read (`runOutOf`): off, so they hold work too.
-    void preferences.set("fins.moveOnLimit", false)
+    void preferences.set("limits.onRunOut", choice)
+    // Beside it, the switch builds before the choice read (`runOutOf`).
+    void preferences.set("fins.moveOnLimit", choice === "continue" ? null : false)
   }
   const ready = shown.some((entry) => profiles[entry.harness]?.available)
 
@@ -93,7 +93,7 @@ export function ModelsGroup({ call, preferences }: { call?: MacCall; preferences
     <>
       <Group
         title="Your models"
-        footer={call ? footerWords(away) : "The order Mako picks them in, and what a limit offers you next. Turn on a Mac to see which are signed in."}
+        footer={call ? footerWords(away) : "The order Mako picks them in, and where work goes next when one runs out. Turn on a Mac to see which are signed in."}
       >
         {shown.map((entry, at) => (
           <ModelRowButton key={`${entry.harness}:${entry.model ?? ""}`} entry={entry} place={at + 1} profile={profiles[entry.harness]} defaults={defaults} onOpen={() => setOpen(entry)} />
@@ -154,7 +154,7 @@ export function ModelsGroup({ call, preferences }: { call?: MacCall; preferences
 }
 
 function footerWords(away: readonly string[]): string {
-  const base = "The order Mako picks them in, and what a limit offers you next."
+  const base = "The order Mako picks them in, and where work goes next when one runs out."
   if (!away.length) return base
   const names = away.map(webHarnessLabel)
   const listed = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`

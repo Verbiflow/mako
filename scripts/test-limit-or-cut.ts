@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -9,8 +8,8 @@ import { AgentsWorld, HARNESSES, TESTED_HARNESSES, type Script, type WorldAccoun
 
 /**
  * A Fin's turn that stops early is either cut or at a limit, on each of the six harnesses (`npm run test:fin-fallback`).
- * A cut that wasn't a limit goes to its Apex, unless a Stop came first. A limit holds the Fin on its tree's notice, the
- * person's click there moves it on, and it never also reads as a cut, whichever comes first. A decision that everything's spent stands only while what it was made on does.
+ * A cut that wasn't a limit goes to its Apex, unless a Stop came first. A limit moves the Fin on, and never also reads
+ * as a cut, whichever comes first. A decision that everything's spent stands only while what it was made on does.
  */
 
 const root = mkdtempSync(join(tmpdir(), "mako-limit-or-cut-"))
@@ -37,8 +36,6 @@ interface Run {
   spent: WorldAccount
   /** Its harness refuses what it's sent, on this limit, from now on. */
   refusing: { words?: string }
-  harness: string
-  apex: string
 }
 
 /** An Apex on `harness` and one Fin at work there, its first turn held, or `first` deciding how it ends. */
@@ -64,7 +61,7 @@ async function fin(name: string, harness: string, first?: (spent: WorldAccount, 
   const apex = await world.apex(harness, "auto")
   const started = await world.agents.start(apex.caller, { brief: { objective: "Label the snippets" }, harness, name: "labels", clientKey: "labels", cwd: world.root })
   assert.ok(!("refused" in started) && started.conversation, JSON.stringify(started))
-  return { world, fin: started.conversation!, child: ThreadIdSchema.parse(started.child), caller: apex.caller, spent, refusing, harness, apex: apex.conversation }
+  return { world, fin: started.conversation!, child: ThreadIdSchema.parse(started.child), caller: apex.caller, spent, refusing }
 }
 
 /**
@@ -129,24 +126,6 @@ async function outOfAccountsLate(name: string, harness: string): Promise<void> {
   }
 }
 
-/** The person's click on the tree's notice: every waiting Fin to its first place, as Mako never moves one by itself. */
-async function press(run: Run, apex: string): Promise<void> {
-  let done = false
-  await until("the tree's notice to offer a place", () => {
-    const tree = run.world.store.journalPlacement(apex)?.thread
-    const notice = tree ? run.world.store.limitNotice(tree) : undefined
-    if (notice && !done) {
-      done = true
-      void run.world.agents.limitPlaces(apex, notice.id).then((places) => {
-        const place = places?.places[0]?.place
-        if (!place || !places.waits?.length) { done = false; return }
-        return run.world.agents.continueNext(apex, randomUUID(), { notice: notice.id, place, waits: places.waits.map(({ thread, request }) => ({ thread, request })) }).then((went) => { if (!went) done = false })
-      }, () => { done = false })
-    }
-    return elsewhere(run, run.harness).length > 0
-  })
-}
-
 const cutReports = (run: Run) => run.world.store.reportsOf(run.child, 0).filter((report) => report.summary.startsWith("Its turn was cut short"))
 const elsewhere = (run: Run, harness: string) => run.world.prompts.filter((prompt) => prompt.conversation === run.fin && prompt.harness !== harness)
 const moved = (run: Run) => run.world.store.edges().of(run.child)?.tuned?.rerouted?.to
@@ -164,13 +143,12 @@ try {
       await run.world.close()
     }
 
-    // A turn that ended on a limit waits for the person's click, which moves it on, and is no cut.
+    // A turn that ended on a limit moves on, and is no cut.
     {
       const run = await fin(`${harness}-limit`, harness, (spent, end) => {
         spent.spentUntil = RESET
         end(LIMIT)
       })
-      await press(run, run.apex)
       await until(`${harness} limit: it to go on`, () => elsewhere(run, harness).length === 1)
       assert.ok(moved(run), `${harness} limit: it moved`)
       await pause(SETTLED_MS)
@@ -186,7 +164,6 @@ try {
       run.spent.spentUntil = RESET
       run.refusing.words = LIMIT
       await run.world.agents.send(run.caller, { to: "labels", text: "Carry on.", clientKey: "go-on" })
-      await press(run, run.apex)
       await until(`${harness} both: it to go on`, () => elsewhere(run, harness).length === 1)
       assert.ok(moved(run), `${harness} both: it moved`)
       await pause(SETTLED_MS)
@@ -207,7 +184,7 @@ try {
     }
     // What decided "out of accounts" no longer stands: the person's newer turn goes on.
     await outOfAccountsLate(`${harness}-late`, harness)
-    console.log(`${harness}: a cut reaches its Apex, a limit waits for the click that moves it and raises no cut, a cut then a limit moves, a Stop wins over both, and a stale "out of accounts" stops nothing`)
+    console.log(`${harness}: a cut reaches its Apex, a limit moves and raises no cut, a cut then a limit moves, a Stop wins over both, and a stale "out of accounts" stops nothing`)
   }
   console.log("limit or cut: ok")
 } finally {

@@ -39,7 +39,7 @@ export function Fins() {
 }
 
 /** What a Fins reading holds before a Mac answers, or with none on: Mako's defaults, under the account's. */
-const NO_MAC: FinChoicesReading = { chosen: {}, used: {}, policy: { rules: [] }, ceiling: FIN_CEILING, onRunOut: "ask" }
+const NO_MAC: FinChoicesReading = { chosen: {}, used: {}, policy: { rules: [] }, ceiling: FIN_CEILING, onRunOut: "continue" }
 
 /** `local` (a Mac's reading, or none) with what the account holds of the Fin settings laid over it. */
 function withAccount(local: FinChoicesReading, { values, held }: WebPreferencesState): FinChoicesReading {

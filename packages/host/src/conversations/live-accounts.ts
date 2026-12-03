@@ -404,18 +404,6 @@ export class LiveAccounts {
     resident.accountSwitching = true
     hostLog("live", "a session lets go of an account being removed", { conversation })
     try {
-      // A Thread pinned to the account being removed goes back to the one selected: its pin would only refuse it now.
-      const control = conversationControl(resident)
-      if (activeBinding(resident)?.account !== undefined) {
-        const unpinned = (binding: (typeof control.bindings)[number]) => {
-          const next = { ...binding }
-          delete next.account
-          return next
-        }
-        resident.snapshot = { ...resident.snapshot, control: { ...control, bindings: control.bindings.map((binding) =>
-          binding.id === control.activeBindingId ? unpinned(binding) : binding) } }
-        this.access.flush(resident)
-      }
       // Input waiting to switch is carried by this reopen, not a second one.
       if (resident.snapshot.requests.some((request) => request.accountSwitch)) {
         resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((request) =>

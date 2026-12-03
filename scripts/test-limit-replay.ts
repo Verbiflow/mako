@@ -11,11 +11,10 @@ import { AgentsWorld, HARNESSES, type Script, type WorldAccount, type WorldOptio
 
 /**
  * The outage of 2026-11-05, replayed on each of the six harnesses (`npm run test:limit-replay`): a plan runs out mid-turn
- * under a tree. Mako moves nothing by itself (`docs/multiple-accounts.md`). Somewhere to go: the Fins wait on their
- * tree's notice, the person's Switch all moves each with what was queued for it, the idle one stays, the person's click
- * moves the Apex and their next message goes there, every report reaches the Apex once, nothing knocks at the harness
- * that ran out more than once, and the person is told once. Nowhere to go: the reports wait as one digest with no failing
- * try per report, and the first turn after the limit clears carries each of them once. A Stop outlasts all of it.
+ * under a tree. Somewhere to go: the Fin at work moves with what was queued for it, the idle one and the Apex go with it,
+ * the person's next message goes there, every report reaches the Apex once, nothing knocks at the harness that ran out,
+ * and the person is told once. Nowhere to go: the reports wait as one digest with no failing try per report, and the first
+ * turn after the limit clears carries each of them once. A Stop outlasts all of it.
  */
 
 const root = mkdtempSync(join(tmpdir(), "mako-limit-replay-"))
@@ -97,38 +96,6 @@ async function tree(name: string, harness: string, accounts: Record<string, Worl
 /** How often a report reached the Apex, as a turn or a step of one. */
 const reached = (world: AgentsWorld, conversation: string, name: string) => [...heardBy(world, conversation), ...world.steers.filter((steer) => steer.conversation === conversation)].filter((heard) => heard.text.includes(FROM_AGENTS) && heard.text.includes(`"${name}"`)).length
 
-/** The person's Switch all on the tree's notice: every Fin waiting on it, to its first place. */
-async function switchAll(world: AgentsWorld, apex: string): Promise<void> {
-  let went = false
-  let pressing = false
-  await until("the person's Switch all", () => {
-    const tree = world.store.journalPlacement(apex)?.thread
-    const notice = tree ? world.store.limitNotice(tree) : undefined
-    if (notice && !pressing && !went) {
-      pressing = true
-      void world.agents.limitPlaces(apex, notice.id).then(async (places) => {
-        const place = places?.places[0]?.place
-        if (place && places.waits?.length) went = await world.agents.continueNext(apex, randomUUID(), { notice: notice.id, place, waits: places.waits.map(({ thread, request }) => ({ thread, request })) })
-      }).catch(() => undefined).finally(() => { pressing = false })
-    }
-    return went
-  })
-}
-
-/** The person's click on a Thread a limit holds: its first place. */
-async function clickOn(world: AgentsWorld, conversation: string): Promise<void> {
-  await until("its wait", () => rows(world, conversation).some((request) => request.status === "held" && request.retry?.cause === "rate-limited"))
-  let went = false
-  let pressing = false
-  await until("the person's click", () => {
-    if (!pressing && !went) {
-      pressing = true
-      void world.agents.continueAt(conversation, randomUUID()).then((done) => { went = done }).catch(() => undefined).finally(() => { pressing = false })
-    }
-    return went
-  })
-}
-
 const said = (world: AgentsWorld, conversation: string, words: string) => heardBy(world, conversation).filter((prompt) => prompt.text.includes(words))
 
 async function somewhereToGo(harness: string): Promise<void> {
@@ -144,32 +111,31 @@ async function somewhereToGo(harness: string): Promise<void> {
     accounts[harness]![0]!.spentUntil = reset
     state.out = true
     world.release(working)
-    await switchAll(world, apex.conversation)
     await until(`${harness}: the Fin at work on ${next}`, () => world.live.session(working)?.harness === next && heardBy(world, working).some((prompt) => prompt.harness === next))
     assert.ok(heardBy(world, working).at(-1)!.text.includes("[mako · moved after a usage limit]"), `${harness}: it's told it moved`)
-    assert.equal(world.live.session(idle)?.harness, harness, `${harness}: the idle Fin stays where it is: nothing moves by itself`)
+    await until(`${harness}: the idle Fin gone with it`, () => world.live.session(idle)?.harness !== harness)
+    await until(`${harness}: the Apex gone with it`, () => world.live.session(apex.conversation)?.harness !== harness)
     world.release(queued)
-    await switchAll(world, apex.conversation)
     await until(`${harness}: what was queued for it`, () => ["row-one", "row-two"].every((words) => said(world, queued, words).length > 0))
     await world.settle(40, 20_000, "ignore")
     assert.equal(said(world, queued, "row-one").length, 1, `${harness}: a queued message goes once`)
     assert.equal(said(world, queued, "row-two").length, 1, `${harness}: and so does the next`)
     assert.ok(said(world, queued, "row-one").every((prompt) => prompt.harness !== harness), `${harness}: not on the harness that ran out`)
     const person = world.say(apex.conversation, "Then this.")
-    await clickOn(world, apex.conversation)
     await until(`${harness}: the person's message`, () => rows(world, apex.conversation).find((request) => request.id === person)?.status === "completed")
     assert.notEqual(heardBy(world, apex.conversation).at(-1)!.harness, harness, `${harness}: their message went on`)
+    assert.ok(rows(world, apex.conversation).every((request) => request.status !== "failed"), `${harness}: nothing of the Apex's failed`)
     // Its gathering window over, the digest goes.
     world.live.wakeDue(Date.now() + 60 * 60_000)
     await until(`${harness}: the digest`, () => !rows(world, apex.conversation).some((request) => request.digest && (request.status === "held" || request.status === "queued" || request.status === "dispatching")))
     await world.settle(40, 20_000, "ignore")
-    assert.ok(state.knocks.filter((conversation) => conversation === apex.conversation).length <= 1, `${harness}: the Apex knocked at most once, with the person's message`)
+    assert.deepEqual(state.knocks.filter((conversation) => conversation === apex.conversation), [], `${harness}: nothing knocked for the Apex`)
     for (const name of ["working", "queued"]) assert.equal(reached(world, apex.conversation, name), 1, `${harness}: ${name}'s report reached the Apex once`)
-    // The tree's notice is a line of the Apex's transcript, said once, and asks the person nothing.
+    // Under continue the tree's notice is a line of the Apex's transcript, said once, and asks the person nothing.
     const told = () => (world.live.snapshot(apex.conversation)?.blocks ?? []).flatMap((block) => (block.type === "event" && block.label.includes("ran out") ? [`${block.label}. ${block.detail}`] : []))
     await until(`${harness}: the notice`, () => told().length > 0)
     assert.equal(told().length, 1, `${harness}: the person is told once`)
-    assert.match(told()[0]!, /ran out until .*Fins? waits? for the reset/, `${harness}: and what happened: ${told()[0]}`)
+    assert.match(told()[0]!, /ran out until .*This Thread and [23] Fins moved to /, `${harness}: and what happened: ${told()[0]}`)
     assert.equal(world.agents.personAsk(apex.conversation), undefined, `${harness}: and nothing asks them`)
     assert.equal(world.agents.roster(apex.conversation).filter((agent) => agent.child?.limitNotice).length, 0, `${harness}: no card`)
     const left = world.store.finTurn(world.store.journalPlacement(apex.conversation)!.thread)
@@ -250,7 +216,6 @@ async function digestFirst(harness: string): Promise<void> {
     failing = true
     world.release(started.conversation!)
     world.live.wakeDue(Date.now() + 60 * 60_000)
-    await clickOn(world, apex.conversation)
     await until(`${harness}: the Apex gone on`, () => world.live.session(apex.conversation)?.harness !== harness, 20_000)
     await until(`${harness}: the report heard`, () => heard.length > 0, 20_000)
     await new Promise((resolve) => setTimeout(resolve, 300))
@@ -261,7 +226,7 @@ async function digestFirst(harness: string): Promise<void> {
   }
 }
 
-/** The person's own message meets the limit first, in an Apex over a Fin at rest, and in a Thread with no Fins: each waits, and the person's click takes it on. */
+/** The person's own message meets the limit first, in an Apex over a Fin at rest, and in a Thread with no Fins: under continue both go on. */
 async function personFirst(harness: string): Promise<void> {
   const refusal = REFUSALS.get(harness)
   const accounts = everyAccount()
@@ -270,17 +235,16 @@ async function personFirst(harness: string): Promise<void> {
   try {
     state.out = true
     const said = world.say(apex.conversation, "The person's words.")
-    await clickOn(world, apex.conversation)
     await until(`${harness}: their message on the next place`, () => rows(world, apex.conversation).find((request) => request.id === said)?.status === "completed")
-    assert.notEqual(world.live.session(apex.conversation)?.harness, harness, `${harness}: the person's click moved the Apex`)
+    assert.notEqual(world.live.session(apex.conversation)?.harness, harness, `${harness}: with Fins open the Apex moved by itself`)
     assert.equal(heardBy(world, apex.conversation).filter((prompt) => prompt.text.includes("The person's words.")).length, 1, `${harness}: their words, once and as they wrote them`)
     assert.equal(await world.agents.nextPlace(apex.conversation), undefined, `${harness}: no card: nothing is waiting`)
     const alone = await world.apex(harness, "full")
     const words = world.say(alone.conversation, "No Fins here.")
-    await clickOn(world, alone.conversation)
+    // Under continue, the person's choice, a Thread with no Fins goes on by itself as an Apex does: no card to press.
     await until(`${harness}: their message there`, () => rows(world, alone.conversation).find((request) => request.id === words)?.status === "completed")
-    assert.notEqual(world.live.session(alone.conversation)?.harness, harness, `${harness}: a Thread with no Fins went on where the person clicked`)
-    assert.equal(await world.agents.nextPlace(alone.conversation), undefined, `${harness}: no card: nothing is waiting`)
+    assert.notEqual(world.live.session(alone.conversation)?.harness, harness, `${harness}: a Thread with no Fins went on by itself`)
+    assert.equal(await world.agents.nextPlace(alone.conversation), undefined, `${harness}: no card under continue`)
     assert.notEqual(heardBy(world, alone.conversation).at(-1)!.harness, harness)
   } finally {
     world.release(fins.working!)
@@ -312,8 +276,79 @@ async function switchOff(harness: string): Promise<void> {
   }
 }
 
-/** A Stop with no row to pause, while the card reads the accounts: the card yields to it. */
+/** A Stop lands after a move has reworded what waits, while it reads its history: the move goes no further, and leaves no trace. */
+async function stopDeclines(harness: string, edit: boolean): Promise<void> {
+  const accounts = everyAccount()
+  const reset = Date.now() + 3 * 3_600_000
+  const { world, apex, fins, state } = await tree(`${harness}-declines${edit ? "-edit" : ""}`, harness, accounts, reset)
+  const idle = fins.idle!
+  let release!: () => void
+  const history = new Promise<void>((resolve) => (release = resolve))
+  const reading = mock.method(world.live, "historyReady", async () => { await history })
+  try {
+    accounts[harness]![0]!.spentUntil = reset
+    state.out = true
+    const row = randomUUID()
+    world.live.submit(idle, row, "Also this.", [], undefined, undefined, undefined, { kind: "agent", session: world.store.journalPlacement(apex.conversation)!.session })
+    await until(`${harness}: the move to say so on it`, () => rows(world, idle).find((request) => request.id === row)?.text.includes("[mako · moved after a usage limit]") === true)
+    world.live.stopHolds(idle)
+    await until(`${harness}: the Stop to hold it`, () => rows(world, idle).find((request) => request.id === row)?.pause === "stop")
+    if (edit) {
+      const words = rows(world, idle).find((request) => request.id === row)!.text
+      world.live.editQueued(idle, { requestId: row, expectedText: words, change: { kind: "edit", text: "The person's own words." } })
+      await until(`${harness}: their edit`, () => rows(world, idle).find((request) => request.id === row)?.text === "The person's own words.")
+    }
+    release()
+    const words = edit ? "The person's own words." : "Also this."
+    await until(`${harness}: the move retired`, () => world.store.finTurn(world.agents.roster(apex.conversation).find((agent) => agent.child?.name === "idle")!.child!.thread)?.moving === undefined)
+    assert.equal(rows(world, idle).find((request) => request.id === row)?.text, words, `${harness}: the words it should have, an edit standing over the move's`)
+    assert.equal(world.live.session(idle)?.harness, harness, `${harness}: it stayed`)
+    assert.equal(world.store.edges().of(world.agents.roster(apex.conversation).find((agent) => agent.child?.name === "idle")!.child!.thread)?.tuned?.rerouted, undefined, `${harness}: and nothing says it moved`)
+  } finally {
+    release()
+    reading.mock.restore()
+    world.release(fins.working!)
+    world.release(fins.queued!)
+    await world.close()
+  }
+}
+
+/** A Stop with no row to pause, while the move reads the accounts: an idle Apex, and the card, both yield to it. */
 async function stopInTheRead(harness: string): Promise<void> {
+  let reads = 0
+  let reached = false
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const hold = async (_harness: string, all: boolean) => {
+    if (!all || (reads += 1) === 1) return
+    reached = true
+    await gate
+  }
+  const accounts = everyAccount()
+  const reset = Date.now() + 3 * 3_600_000
+  const { world, apex, fins, state } = await tree(`${harness}-read`, harness, accounts, reset, LIMIT, true, hold)
+  try {
+    // What the idle Fin said goes first, so the Apex is at rest with an empty queue.
+    world.live.wakeDue(Date.now() + 60 * 60_000)
+    await until(`${harness}: an empty queue`, () => world.live.session(apex.conversation)?.status === "ready" && !rows(world, apex.conversation).some((request) => request.status === "queued" || request.status === "held" || request.status === "dispatching"))
+    accounts[harness]![0]!.spentUntil = reset
+    state.out = true
+    // Its report would be a row for the Stop to pause, which would hide what this is here to show.
+    state.holdMoved = true
+    world.release(fins.working!)
+    await until(`${harness}: the tree's move at the accounts`, () => reached)
+    assert.deepEqual(rows(world, apex.conversation).filter((request) => request.status === "queued" || request.status === "held"), [], `${harness}: nothing for the Stop to pause`)
+    world.live.stopHolds(apex.conversation)
+    release()
+    await until(`${harness}: the Fin at work moved`, () => world.live.session(fins.working!)?.harness !== harness)
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert.equal(world.live.session(apex.conversation)?.harness, harness, `${harness}: a Stop in the read holds an idle Apex where it is`)
+  } finally {
+    release()
+    world.release(fins.working!)
+    world.release(fins.queued!)
+    await world.close()
+  }
   let reachedCard = false
   let releaseCard!: () => void
   const gateCard = new Promise<void>((resolve) => (releaseCard = resolve))
@@ -339,7 +374,7 @@ async function stopInTheRead(harness: string): Promise<void> {
     const row = single.say(alone.conversation, "Keep this.")
     await until(`${harness}: it to wait`, () => rows(single, alone.conversation).some((request) => request.id === row && request.retry))
     gating = true
-    const pressed = single.agents.continueAt(alone.conversation, randomUUID())
+    const pressed = single.agents.continueNext(alone.conversation, randomUUID())
     await until(`${harness}: the card at the accounts`, () => reachedCard)
     single.live.stopHolds(alone.conversation)
     releaseCard()
@@ -367,9 +402,8 @@ async function stopWins(harness: string): Promise<void> {
     accounts[harness]![0]!.spentUntil = reset
     state.out = true
     world.release(fins.working!)
-    await switchAll(world, apex.conversation)
     await until(`${harness}: the Fin moved`, () => world.live.session(fins.working!)?.harness !== harness)
-    // Time for whatever would have moved it: its Fins' reports.
+    // Time for whatever would have moved it: the tree's move and its Fins' reports.
     await new Promise((resolve) => setTimeout(resolve, 400))
     assert.equal(world.live.session(apex.conversation)?.harness, harness, `${harness}: a stopped Apex stays`)
     assert.equal(rows(world, apex.conversation).find((request) => request.id === held)?.pause, "stop", `${harness}: and what it holds waits for its Resume`)
@@ -387,9 +421,11 @@ try {
     await digestFirst(harness)
     await personFirst(harness)
     await switchOff(harness)
+    await stopDeclines(harness, false)
+    await stopDeclines(harness, true)
     await stopInTheRead(harness)
     await stopWins(harness)
-    console.log(`${harness}: the person's clicks took the tree on, every report heard once and nothing knocking; with nowhere to go one digest waited and went once; the person's message went on, or their card took it; a Stop held`)
+    console.log(`${harness}: the tree went on, every report heard once and nothing knocking; with nowhere to go one digest waited and went once; the person's message went on, or their card took it; a Stop held`)
   }
   console.log("limit replay: ok")
 } finally {

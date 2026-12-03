@@ -8,19 +8,17 @@ import { AgentsWorld, type ScriptedTurn, type WorldAccount } from "./lib/agents-
 
 /**
  * When a plan runs out mid-work (`RunOut`), for a Thread with no Fins and for a Fin (`npm run test:fin-fallback`):
- * Mako never moves work by itself, whatever the setting says, an older build's continue included
- * (`docs/multiple-accounts.md`). The work waits; the person's click takes it to another account of its harness first
- * ("Switched to work"), or another harness; once the place it left has room, "Back to personal" is offered between
- * turns, never taken by itself. A Fin's tree gets one notice, quiet under wait, from which one Fin or all go. The way
- * back goes if the person moved it meanwhile or the Fin finished, and waits if the plan it left is at its limit again.
+ * continue moves it on by itself and back at the reset, at a turn boundary and never mid-turn; wait and ask hold a Fin
+ * with one quiet notice of the reset and the next place, and ask nothing. It doesn't go back if the person moved it meanwhile, if the
+ * plan it left is at its limit again, or if the Fin finished.
  */
 
 const root = mkdtempSync(join(tmpdir(), "mako-limit-back-"))
 const LIMIT = "You've hit your usage limit"
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-async function until(what: string, done: () => boolean | Promise<boolean>, timeoutMs = 15_000): Promise<void> {
+async function until(what: string, done: () => boolean, timeoutMs = 15_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
-  while (!(await done())) {
+  while (!done()) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`)
     await pause(10)
   }
@@ -29,41 +27,38 @@ const CATALOGS = Object.fromEntries(["claude", "codex", "grok"].map((harness) =>
 
 /** One of the person's accounts, with room until a test spends it. */
 const account = (name: string): WorldAccount => ({ name })
-let ids = 0
-const id = () => `b0b0b0b0-0000-4000-8000-${String(++ids).padStart(12, "0")}`
 
-/** A world whose Claude accounts are personal (selected) and work, with Codex and Grok after it. */
+/** A world whose Claude account runs out on the first turn of `limited`, until `reset` ms from now. */
 function world(name: string, runOut: RunOut, reply: (turn: ScriptedTurn, n: number) => string | Promise<string>) {
-  const accounts = { claude: [account("personal"), account("work")], codex: [account("default")], grok: [account("default")] }
+  const accounts = { claude: [account("personal")], codex: [account("default")], grok: [account("default")] }
   const turns = new Map<string, number>()
+  let choice = runOut
   const made = new AgentsWorld({
     root: join(root, name),
     catalogs: CATALOGS,
     order: ["claude", "codex", "grok"],
     accounts,
     selected: { claude: "personal" },
-    runOut: () => runOut,
+    runOut: () => choice,
     script: (turn) => {
       const n = (turns.get(turn.conversation) ?? 0) + 1
       turns.set(turn.conversation, n)
       return reply(turn, n)
     },
   })
-  return { world: made, accounts }
+  return { world: made, accounts, choose: (next: RunOut) => { choice = next } }
 }
 const events = (w: AgentsWorld, conversation: string) => (w.live.snapshot(conversation)?.blocks ?? []).flatMap((block) => block.type === "event" ? [block.label] : [])
 const harnessOf = (w: AgentsWorld, conversation: string) => w.live.session(conversation)?.harness
 const prompts = (w: AgentsWorld, conversation: string) => w.prompts.filter((prompt) => prompt.conversation === conversation).map((prompt) => prompt.harness)
-const accountOf = (w: AgentsWorld, conversation: string) => w.launches.filter((launch) => launch.conversation === conversation).at(-1)?.account
-const held = (w: AgentsWorld, conversation: string, reset?: number) => w.live.snapshot(conversation)?.requests.some((request) => request.status === "held" && request.retry?.cause === "rate-limited" && (reset === undefined || request.retry.until === reset)) === true
 
 try {
-  // Every setting, an older build's continue included: a Thread with no Fins waits, and the person's click moves it.
-  for (const choice of ["continue", "ask", "wait"] as const) {
+  // Continue, a Thread with no Fins: it goes on with the next harness by itself, and back once the plan resets.
+  {
     let reset = 0
-    const { world: w, accounts } = world(`thread-${choice}`, choice, (turn, n) => {
+    const { world: w, accounts } = world("continue-thread", "continue", (turn, n) => {
       if (n === 1) {
-        reset = Date.now() + 1_000
+        reset = Date.now() + 1_500
         accounts.claude[0]!.spentUntil = reset
         turn.world.endWith(turn.conversation, { limit: { resetsAt: reset }, fail: LIMIT })
         return "Half of it."
@@ -72,131 +67,61 @@ try {
     })
     const thread = await w.apex("claude")
     w.say(thread.conversation, "Fix the flaky test")
-    await until("its wait", () => held(w, thread.conversation, reset))
-    await pause(400)
-    assert.deepEqual(prompts(w, thread.conversation), ["claude"], `${choice}: nothing moves by itself`)
-    assert.ok(!w.continued.some((move) => move.by === "service"), `${choice}: Mako made no move`)
-    // The places the person can click to: the other account first, then the next harnesses.
-    const places = await w.agents.limitPlaces(thread.conversation)
-    assert.deepEqual(places?.places.map((place) => place.place), ["claude:work", "codex", "grok"], JSON.stringify(places))
-    assert.deepEqual(places?.places[0], { place: "claude:work", label: "Claude (work)", why: "account", harness: "claude", account: "work" })
-    assert.equal(places?.from, "personal")
-    assert.equal(places?.until, reset)
-    // "Continue on work": the same harness, the other account, the message that waited goes now.
-    assert.ok(await w.agents.continueAt(thread.conversation, id(), "claude:work"), "the person continues on work")
-    await until("its turn on work", () => prompts(w, thread.conversation).length === 2)
-    assert.equal(harnessOf(w, thread.conversation), "claude")
-    assert.equal(accountOf(w, thread.conversation), "work", "it runs on work")
-    assert.equal(w.live.pinnedAccount(thread.conversation, "claude"), "work", "and stays there")
-    assert.ok(events(w, thread.conversation).includes("Switched to work"), JSON.stringify(events(w, thread.conversation)))
-    // The way back: offered once personal has room, never taken by itself.
-    assert.deepEqual(await w.agents.backPlace(thread.conversation), { label: "personal", at: reset }, "offered at the reset, which is ahead")
+    await until("it to go on with Codex", () => prompts(w, thread.conversation).length === 2)
+    assert.deepEqual(prompts(w, thread.conversation), ["claude", "codex"], "a Thread with no Fins goes on by itself under continue")
+    assert.ok(events(w, thread.conversation).includes("Moved to Codex"), JSON.stringify(events(w, thread.conversation)))
+    const placed = w.store.journalPlacement(thread.conversation)!.thread
+    assert.equal(w.store.finTurn(placed)?.back?.harness, "claude", "it keeps where it came from")
+    assert.equal(await w.agents.backPlace(thread.conversation), undefined, "under continue nothing is offered: it goes by itself")
+    // The plan resets: back at the boundary it's at (idle), with a line in its transcript.
     delete accounts.claude[0]!.spentUntil
-    await pause(1_200)
-    assert.equal(accountOf(w, thread.conversation), "work", `${choice}: Mako doesn't take it back by itself`)
-    assert.deepEqual(await w.agents.backPlace(thread.conversation), { label: "personal", at: reset })
-    assert.ok(await w.agents.goBackNow(thread.conversation), "Back to personal")
-    assert.ok(events(w, thread.conversation).includes("Back on personal"), JSON.stringify(events(w, thread.conversation)))
-    assert.equal(w.live.pinnedAccount(thread.conversation, "claude"), "personal")
-    assert.equal(await w.agents.backPlace(thread.conversation), undefined, "nothing more to offer")
+    await until("it to go back to Claude", () => harnessOf(w, thread.conversation) === "claude", 10_000)
+    assert.ok(events(w, thread.conversation).includes("Back on Claude"), JSON.stringify(events(w, thread.conversation)))
+    assert.equal(w.store.finTurn(placed)?.back, undefined, "the way back is used once")
+    assert.ok(w.continued.some((move) => move.conversation === thread.conversation && move.to === "claude" && move.by === "service"))
     w.say(thread.conversation, "And the other one")
     await until("its next turn", () => prompts(w, thread.conversation).length === 3)
-    assert.equal(accountOf(w, thread.conversation), "personal", "the next turn runs on personal again")
+    assert.equal(prompts(w, thread.conversation)[2], "claude", "the next turn runs on Claude again")
     await w.close()
   }
-  console.log("every setting: a Thread waits; the person's click switches it to work, and Back to personal is theirs to press")
+  console.log("continue: a Thread with no Fins goes on with the next harness, and back once its plan resets")
 
-  // The switch rule: work's provider refuses the history personal's session made, so the message goes on once in a new
-  // session on work with the conversation handed over, by itself, rather than dead-ending.
-  {
-    const REFUSED = "400 invalid_request_error: reasoning encrypted_content was not issued to this caller"
-    const { world: w, accounts } = world("refused-history", "ask", (turn, n) => {
-      if (n === 1) {
-        accounts.claude[0]!.spentUntil = Date.now() + 60_000
-        turn.world.endWith(turn.conversation, { limit: { resetsAt: Date.now() + 60_000 }, fail: LIMIT })
-        return "Half."
-      }
-      if (n === 2) {
-        turn.world.endWith(turn.conversation, { fail: REFUSED })
-        return ""
-      }
-      return `Turn ${n}, fresh session.`
-    })
-    const thread = await w.apex("claude")
-    w.say(thread.conversation, "Tidy the imports")
-    await until("its wait", () => held(w, thread.conversation))
-    assert.ok(await w.agents.continueAt(thread.conversation, id(), "claude:work"))
-    await until("the new session's turn", () => prompts(w, thread.conversation).length === 3, 20_000)
-    const launches = w.launches.filter((launch) => launch.conversation === thread.conversation)
-    assert.equal(launches.at(-1)?.account, "work", "still on work")
-    assert.equal(launches.at(-1)?.resume, undefined, "in a session of its own")
-    assert.ok(events(w, thread.conversation).includes("Started a new session on work with this conversation"), JSON.stringify(events(w, thread.conversation)))
-    assert.ok(w.prompts.filter((prompt) => prompt.conversation === thread.conversation).at(-1)!.text.length > 0)
-    await w.close()
-  }
-  console.log("the switch rule: a history work's provider refuses goes on once in a new session with the conversation")
-
-  // No reset known: the way back is offered at the first reading with room.
-  {
-    const { world: w, accounts } = world("no-reset", "ask", (turn, n) => {
-      if (n === 1) {
-        accounts.claude[0]!.spentUntil = null
-        turn.world.endWith(turn.conversation, { limit: {}, fail: LIMIT })
-        return "Half."
-      }
-      return "ok"
-    })
-    const thread = await w.apex("claude")
-    w.say(thread.conversation, "Count the warnings")
-    await until("its wait", () => held(w, thread.conversation))
-    assert.ok(await w.agents.continueAt(thread.conversation, id(), "claude:work"))
-    await until("work", () => prompts(w, thread.conversation).length === 2)
-    assert.equal(await w.agents.backPlace(thread.conversation), undefined, "personal names no reset and has no room: nothing yet")
-    delete accounts.claude[0]!.spentUntil
-    assert.equal((await w.agents.backPlace(thread.conversation))?.label, "personal", "a reading with room offers it")
-    await w.close()
-  }
-  console.log("no reset known: Back to personal comes with the first reading that has room")
-
-  // Mid-turn: the way back waits for the turn's end.
+  // Continue, a reset that passes mid-turn: it goes back only once that turn has ended.
   {
     let reset = 0
     let release = () => {}
     const holding = new Promise<void>((done) => { release = done })
-    const { world: w, accounts } = world("mid-turn", "ask", async (turn, n) => {
+    const { world: w, accounts } = world("continue-mid-turn", "continue", async (turn, n) => {
       if (n === 1) {
-        reset = Date.now() + 500
+        reset = Date.now() + 1_000
         accounts.claude[0]!.spentUntil = reset
         turn.world.endWith(turn.conversation, { limit: { resetsAt: reset }, fail: LIMIT })
         return "Half."
       }
       if (n === 2) {
         await holding
-        return "Long turn on work."
+        return "Long turn on Codex."
       }
       return "ok"
     })
     const thread = await w.apex("claude")
     w.say(thread.conversation, "Refactor the parser")
-    await until("its wait", () => held(w, thread.conversation, reset))
-    assert.ok(await w.agents.continueAt(thread.conversation, id(), "claude:work"))
-    await until("its turn on work", () => prompts(w, thread.conversation).length === 2)
+    await until("its Codex turn", () => prompts(w, thread.conversation).length === 2)
     delete accounts.claude[0]!.spentUntil
-    await pause(800)
-    assert.equal(await w.agents.goBackNow(thread.conversation), false, "never mid-turn")
+    await pause(1_600)
+    assert.equal(harnessOf(w, thread.conversation), "codex", "never mid-turn")
     release()
-    await until("the turn's end", async () => (await w.agents.backPlace(thread.conversation)) !== undefined)
-    assert.ok(await w.agents.goBackNow(thread.conversation))
+    await until("it to go back after the turn", () => harnessOf(w, thread.conversation) === "claude", 10_000)
     await w.close()
   }
-  console.log("a reset during a turn: Back to personal waits for that turn's end")
+  console.log("continue: a reset during a turn goes back at that turn's end, never mid-turn")
 
-  // The plan it left at its limit again: it waits for that reset; the person moved it meanwhile: the way back goes.
+  // The person moved it meanwhile: it stays where they put it.
   {
     let reset = 0
-    const { world: w, accounts } = world("person-moved", "ask", (turn, n) => {
+    const { world: w, accounts } = world("person-moved", "continue", (turn, n) => {
       if (n === 1) {
-        reset = Date.now() + 300
+        reset = Date.now() + 1_000
         accounts.claude[0]!.spentUntil = reset
         turn.world.endWith(turn.conversation, { limit: { resetsAt: reset }, fail: LIMIT })
       }
@@ -204,27 +129,74 @@ try {
     })
     const thread = await w.apex("claude")
     w.say(thread.conversation, "Look at the logs")
-    await until("its wait", () => held(w, thread.conversation, reset))
-    assert.ok(await w.agents.continueAt(thread.conversation, id(), "codex"), "the person continues on Codex")
     await until("Codex", () => harnessOf(w, thread.conversation) === "codex" && prompts(w, thread.conversation).length === 2)
-    assert.ok(events(w, thread.conversation).includes("Moved to Codex"), JSON.stringify(events(w, thread.conversation)))
-    const later = Date.now() + 60_000
-    accounts.claude[0]!.spentUntil = later
-    await pause(500)
-    const placed = w.store.journalPlacement(thread.conversation)!.thread
-    assert.equal(await w.agents.backPlace(thread.conversation), undefined, "at its limit again: nothing offered")
-    assert.equal(w.store.finTurn(placed)?.back?.until, later, "it waits for that plan's next reset")
-    await w.continueOn(thread.conversation, { kind: "move", move: { id: id(), to: { harness: "grok" } } })
+    await w.continueOn(thread.conversation, { kind: "move", move: { id: "b0b0b0b0-0000-4000-8000-000000000001", to: { harness: "grok" } } })
     await until("the person's move", () => harnessOf(w, thread.conversation) === "grok")
     delete accounts.claude[0]!.spentUntil
-    w.store.setFinBack(placed, { ...w.store.finTurn(placed)!.back!, until: Date.now() - 1 })
-    assert.equal(await w.agents.backPlace(thread.conversation), undefined)
-    assert.equal(w.store.finTurn(placed)?.back, undefined, "the person's own move stands: the way back goes")
+    const placed = w.store.journalPlacement(thread.conversation)!.thread
+    await until("the way back to go", () => w.store.finTurn(placed)?.back === undefined, 10_000)
+    assert.equal(harnessOf(w, thread.conversation), "grok", "the person's own move stands")
     await w.close()
   }
-  console.log("the plan it left at its limit again waits for that reset; the person's own move drops the way back")
+  console.log("the person moved it since: it stays where they put it")
 
-  // A Fin under ask or wait: it holds; its tree's one notice offers each Fin's click, quiet under wait.
+  // The plan it left is at its limit again at the reset: it waits for the next reset instead.
+  {
+    let reset = 0
+    const { world: w, accounts } = world("limit-again", "continue", (turn, n) => {
+      if (n === 1) {
+        reset = Date.now() + 1_000
+        accounts.claude[0]!.spentUntil = reset
+        turn.world.endWith(turn.conversation, { limit: { resetsAt: reset }, fail: LIMIT })
+      }
+      return "ok"
+    })
+    const thread = await w.apex("claude")
+    w.say(thread.conversation, "Count the warnings")
+    await until("Codex", () => prompts(w, thread.conversation).length === 2)
+    const later = Date.now() + 60_000
+    accounts.claude[0]!.spentUntil = later
+    await pause(1_600)
+    const placed = w.store.journalPlacement(thread.conversation)!.thread
+    assert.equal(harnessOf(w, thread.conversation), "codex", "still at its limit: it doesn't go back")
+    assert.equal(w.store.finTurn(placed)?.back?.until, later, "it waits for that plan's next reset")
+    await w.close()
+  }
+  console.log("the plan it left is at its limit again: it stays, and waits for that reset")
+
+  // Wait: it never leaves, and nothing asks; the person's own "Use Codex now" is offered back at the reset.
+  {
+    let reset = 0
+    const { world: w, accounts } = world("wait-thread", "wait", (turn, n) => {
+      if (n === 1) {
+        reset = Date.now() + 1_000
+        accounts.claude[0]!.spentUntil = reset
+        turn.world.endWith(turn.conversation, { limit: { resetsAt: reset }, fail: LIMIT })
+      }
+      return "ok"
+    })
+    const thread = await w.apex("claude")
+    w.say(thread.conversation, "Rename the module")
+    await until("its wait", () => w.live.snapshot(thread.conversation)?.requests.some((request) => request.status === "held" && request.retry?.until === reset) === true)
+    await pause(300)
+    assert.deepEqual(prompts(w, thread.conversation), ["claude"], "wait: nothing moves by itself")
+    const next = await w.agents.nextPlace(thread.conversation)
+    assert.equal(next?.label, "Codex", "its line offers the next tool")
+    assert.ok(await w.agents.continueNext(thread.conversation, "b0b0b0b0-0000-4000-8000-000000000002"), "the person continues on Codex")
+    await until("Codex", () => harnessOf(w, thread.conversation) === "codex")
+    assert.deepEqual(await w.agents.backPlace(thread.conversation), { label: "Claude", at: reset }, "offered back at the reset, which is ahead")
+    delete accounts.claude[0]!.spentUntil
+    await pause(1_400)
+    assert.equal(harnessOf(w, thread.conversation), "codex", "under wait, Mako doesn't take it back by itself")
+    assert.deepEqual(await w.agents.backPlace(thread.conversation), { label: "Claude", at: reset })
+    assert.ok(await w.agents.goBackNow(thread.conversation), "Back to Claude")
+    await until("Claude", () => harnessOf(w, thread.conversation) === "claude")
+    assert.equal(await w.agents.backPlace(thread.conversation), undefined, "nothing more to offer")
+    await w.close()
+  }
+  console.log("wait: nothing moves or asks; a move the person made is offered back at the reset")
+
+  // A Fin under ask: it holds, and its tree's one notice asks; under wait it holds and nothing asks.
   for (const choice of ["ask", "wait"] as const) {
     let reset = 0
     let fin = ""
@@ -242,52 +214,32 @@ try {
     const apex = await w.apex("claude")
     const started = await w.agents.start(apex.caller, { brief: { objective: "Label the snippets" }, name: "labels", clientKey: "labels", cwd: w.root })
     assert.ok(!("refused" in started), JSON.stringify(started))
-    await until("its reset wait", () => fin !== "" && held(w, fin, reset))
-    await pause(1_000)
+    await until("its reset wait", () => fin !== "" && w.live.snapshot(fin)?.requests.some((request) => request.status === "held" && request.retry?.until === reset) === true)
+    await pause(1_500)
     assert.deepEqual(prompts(w, fin), ["claude"], `${choice}: the Fin stays`)
-    const tree = w.store.journalPlacement(apex.conversation)!.thread
-    await until("the episode's notice, once gathered", () => w.store.limitNotice(tree) !== undefined, 10_000)
-    const notice = w.store.limitNotice(tree)!
+    const root = w.store.journalPlacement(apex.conversation)!.thread
+    // Wait and ask alike: one quiet notice with the reset, its card offering the next place; nothing else is asked.
+    await until("the episode's notice, once gathered", () => w.store.limitNotice(root) !== undefined, 10_000)
+    const notice = w.store.limitNotice(root)!
     assert.match(notice.line, /1 Fin waits for the reset/, `${choice}: ${notice.line}`)
+    // Its Fin waits for the reset by itself: the notice's own card offers the next place, and the row's ask line says
+    // no question, as the desk's rail line does (`finAskLine`).
     assert.equal(w.agents.personAsk(apex.conversation), undefined, `${choice}: no question in the row's line`)
-    const shown = w.agents.roster(apex.conversation).find((agent) => agent.child?.limitNotice?.waiting)?.child?.limitNotice
-    assert.ok(shown, `${choice}: the notice stands, waiting, for its card`)
-    assert.equal(shown.quiet, choice === "wait" ? true : undefined, `${choice}: quiet only under wait`)
-    const places = await w.agents.limitPlaces(apex.conversation, notice.id)
-    assert.equal(places?.places[0]?.place, "claude:work")
-    assert.deepEqual(places?.waits?.map((wait) => wait.name), ["labels"], "each Fin waiting, by name, for its own click")
-    // One Fin's "Continue on work".
-    assert.ok(await w.agents.continueNext(apex.conversation, id(), { notice: notice.id, place: "claude:work", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }))
-    await until("the Fin's turn on work", () => prompts(w, fin).length === 2)
-    assert.equal(accountOf(w, fin), "work")
-    assert.ok(events(w, fin).includes("Switched to work"), JSON.stringify(events(w, fin)))
+    assert.ok(w.agents.roster(apex.conversation).some((agent) => agent.child?.limitNotice?.waiting), `${choice}: the notice stands, waiting, for its card`)
+    assert.equal((await w.agents.nextPlace(apex.conversation, notice.id))?.label, "Codex", `${choice}: with the next tool to continue on`)
     await w.close()
   }
-  console.log("a Fin: ask and wait both hold it, one notice (quiet under wait) offers its own click, and it goes on work")
+  console.log("a Fin: wait and ask both hold it, with one quiet notice of the reset and the next place, and ask nothing")
 
-  // A Fin started on an account that's out starts there and waits: Mako picks no other account or harness for it.
-  {
-    const { world: w, accounts } = world("fin-start-out", "ask", () => "ok")
-    accounts.claude[0]!.spentUntil = Date.now() + 60_000
-    const apex = await w.apex("claude")
-    const started = await w.agents.start(apex.caller, { brief: { objective: "Label the snippets" }, name: "labels", clientKey: "labels", cwd: w.root })
-    assert.ok(!("refused" in started), JSON.stringify(started))
-    await until("its launch", () => w.launches.some((launch) => launch.conversation !== apex.conversation))
-    assert.deepEqual(w.launches.filter((launch) => launch.conversation !== apex.conversation).map((launch) => `${launch.harness}:${launch.account}`), ["claude:personal"], "it starts where it was asked")
-    assert.ok(!w.continued.some((move) => move.by === "service"), "no move of Mako's")
-    await w.close()
-  }
-  console.log("a Fin's start on an account that's out stays on it and waits")
-
-  // A Fin that finished stays where it ended: its way back goes.
+  // A Fin that finished before the reset stays where it ended.
   {
     let reset = 0
     let fin = ""
-    const { world: w, accounts } = world("fin-finished", "ask", (turn, n) => {
+    const { world: w, accounts } = world("fin-finished", "continue", (turn, n) => {
       if (!turn.text.includes("You're fin:") && turn.conversation !== fin) return "ok"
       fin = turn.conversation
       if (n === 1) {
-        reset = Date.now() + 60_000
+        reset = Date.now() + 1_500
         accounts.claude[0]!.spentUntil = reset
         turn.world.endWith(turn.conversation, { limit: { resetsAt: reset }, fail: LIMIT })
         return "Half."
@@ -296,21 +248,13 @@ try {
     })
     const apex = await w.apex("claude")
     await w.agents.start(apex.caller, { brief: { objective: "Label the snippets" }, name: "labels", clientKey: "labels", cwd: w.root })
-    await until("its reset wait", () => fin !== "" && held(w, fin, reset))
-    const tree = w.store.journalPlacement(apex.conversation)!.thread
-    await until("the notice", () => w.store.limitNotice(tree) !== undefined, 10_000)
-    const notice = w.store.limitNotice(tree)!
-    const places = await w.agents.limitPlaces(apex.conversation, notice.id)
-    assert.ok(await w.agents.continueNext(apex.conversation, id(), { notice: notice.id, place: "codex", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }))
     await until("it to finish on Codex", () => prompts(w, fin).length === 2 && w.agents.roster(apex.conversation)[0]?.child?.state?.kind === "ended")
     const child = ThreadIdSchema.parse(w.agents.roster(apex.conversation)[0]!.child!.thread)
     assert.equal(w.store.finTurn(child)?.back?.harness, "claude")
     await w.agents.stop(apex.caller, { child: "labels" })
     await until("it closed", () => w.store.edges().of(child)?.closedAt !== undefined)
     delete accounts.claude[0]!.spentUntil
-    w.store.setFinBack(child, { ...w.store.finTurn(child)!.back!, until: Date.now() - 1 })
-    assert.equal(await w.agents.backPlace(fin), undefined)
-    assert.equal(w.store.finTurn(child)?.back, undefined, "a finished Fin's way back goes")
+    await until("the way back to go", () => w.store.finTurn(child)?.back === undefined, 10_000)
     assert.equal(harnessOf(w, fin), "codex", "a finished Fin stays where it ended")
     await w.close()
   }

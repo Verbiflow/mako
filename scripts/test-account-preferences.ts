@@ -208,55 +208,17 @@ test("when a plan runs out: one choice on the account, with the switch older bui
   await preferences.sync()
   assert.equal(cloud.held()["limits.onRunOut"]?.value, "wait")
   assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false, "an older build on another Mac holds its Fins too")
-  // An older web client may still send continue: Mako never moves work by itself, so it's ask, held for older builds too.
   fins.chooseRunOut("continue")
   await preferences.sync()
-  assert.equal(cloud.held()["limits.onRunOut"]?.value, "ask")
-  assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false, "an older build on another Mac holds its work too")
+  assert.equal(cloud.held()["limits.onRunOut"]?.value, "continue")
+  assert.equal(cloud.held()["fins.moveOnLimit"]?.value ?? undefined, undefined, "continue is the older build's switch on")
   fins.mirror()
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).onRunOut, "ask", "mirrored for a host sharing the file")
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).moveOnLimit, false)
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).onRunOut, "continue", "mirrored for a host sharing the file")
+  assert.equal("moveOnLimit" in JSON.parse(readFileSync(file, "utf8")), false)
 
-  // An older build on another Mac turns its switch back on: this host reads ask, and puts the switch off again.
-  preferences.heard(cloud.elsewhere("fins.moveOnLimit", null, Date.now()), false)
+  // An older build on another Mac turns its switch off: that holds work here too, as ask.
+  preferences.heard(cloud.elsewhere("fins.moveOnLimit", false, Date.now()), false)
   assert.equal(fins.reading().onRunOut, "ask")
-  fins.retireContinue()
-  await preferences.sync()
-  assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false, "retired again")
-})
-
-test("an account that still says continue, or nothing, reads ask, and is written so older builds stop moving work too", async () => {
-  for (const before of ["continue", undefined] as const) {
-    const cloud = account()
-    const root = scratch()
-    const file = join(root, "fin-defaults.json")
-    writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, ...(before && { onRunOut: before }) })}\n`)
-    const preferences = store(root, cloud)
-    const fins = new FinDefaultsStore(file, preferences)
-    fins.offerFromFile()
-    await preferences.sync()
-    assert.equal(fins.reading().onRunOut, "ask", `${before ?? "unset"} reads ask`)
-    fins.retireContinue()
-    await preferences.sync()
-    assert.equal(cloud.held()["limits.onRunOut"]?.value, "ask")
-    assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false)
-    const at = preferences.editedAt("limits.onRunOut")!
-    // Written as an edit just after the one it replaces, never as now: a later choice elsewhere still wins.
-    assert.ok(at < Date.now() - 1_000, "not the person's own edit of now")
-    fins.retireContinue()
-    assert.equal(preferences.editedAt("limits.onRunOut"), at, "done once")
-  }
-  // Wait stays wait.
-  const cloud = account()
-  const root = scratch()
-  const file = join(root, "fin-defaults.json")
-  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, onRunOut: "wait", moveOnLimit: false })}\n`)
-  const preferences = store(root, cloud)
-  const fins = new FinDefaultsStore(file, preferences)
-  fins.offerFromFile()
-  fins.retireContinue()
-  await preferences.sync()
-  assert.equal(fins.reading().onRunOut, "wait")
 })
 
 test("two hosts of one user (the app and a profile) sharing the files: each reads the other's mirror as a mirror, never as an edit", async () => {
